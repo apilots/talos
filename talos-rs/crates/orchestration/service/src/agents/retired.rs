@@ -44,7 +44,7 @@ impl RetiredHarnesses {
             }
             let stop = CancellationToken::new();
             let state = rt.as_ref().map_or(RetiredState::Pending, |h| {
-                RetiredState::Draining(spawn_drain(h, &harness, &stop))
+                RetiredState::Draining(self.spawn_drain(h, &harness, &stop))
             });
             entries.push(Arc::new(RetiredRecord {
                 agent_id,
@@ -63,11 +63,7 @@ impl RetiredHarnesses {
             record.stop.cancel();
             if let Ok(guard) = record.state.try_lock() {
                 match &*guard {
-                    RetiredState::Drained => {
-                        drop(guard);
-                        self.remove(&record);
-                        continue;
-                    }
+                    RetiredState::Drained => continue,
                     RetiredState::Panicked(err) => {
                         talos_logging::report_error(err);
                         first_error.get_or_insert_with(|| err.clone());
@@ -76,10 +72,12 @@ impl RetiredHarnesses {
                     _ => {}
                 }
             }
-            if let Err(err) = record
+            let stop = record
                 .harness
-                .stop_execution(deadline.saturating_duration_since(Instant::now()))
+                .stop_execution(deadline.saturating_duration_since(Instant::now()));
+            if let Err(err) = tokio::time::timeout_at(deadline, stop)
                 .await
+                .unwrap_or_else(|_| Err(record.timeout()))
             {
                 talos_logging::report_error(&err);
                 first_error.get_or_insert(err);
@@ -116,18 +114,18 @@ impl RetiredHarnesses {
         record: &Arc<RetiredRecord>,
         deadline: Instant,
     ) -> TalosResult<()> {
-        let mut guard = record.state.lock().await;
+        let mut guard = tokio::time::timeout_at(deadline, record.state.lock())
+            .await
+            .map_err(|_| record.timeout())?;
         loop {
             match &mut *guard {
-                RetiredState::Drained => {
-                    self.remove(record);
-                    return Ok(());
-                }
+                RetiredState::Drained => return Ok(()),
                 RetiredState::Panicked(err) => return Err(err.clone()),
                 RetiredState::Failed(err) if deadline <= Instant::now() => return Err(err.clone()),
                 RetiredState::Pending | RetiredState::Failed(_) => {
                     let h = tokio::runtime::Handle::current();
-                    *guard = RetiredState::Draining(spawn_drain(&h, &record.harness, &record.stop));
+                    *guard =
+                        RetiredState::Draining(self.spawn_drain(&h, &record.harness, &record.stop));
                 }
                 RetiredState::Draining(task) => {
                     let joined = if task.is_finished() {
@@ -135,19 +133,11 @@ impl RetiredHarnesses {
                     } else {
                         tokio::time::timeout_at(deadline, &mut *task)
                             .await
-                            .map_err(|_| {
-                                let msg = if record.stop.is_cancelled() {
-                                    "Retired Agent drain timed out after host escalation."
-                                } else {
-                                    "Retired Agent drain timed out."
-                                };
-                                TalosError::new(ErrorCode::Timeout, msg)
-                            })?
+                            .map_err(|_| record.timeout())?
                     };
                     return match joined {
                         Ok(Ok(())) => {
                             *guard = RetiredState::Drained;
-                            self.remove(record);
                             Ok(())
                         }
                         Ok(Err(err)) => {
@@ -167,31 +157,47 @@ impl RetiredHarnesses {
         }
     }
 
-    fn remove(&self, target: &Arc<RetiredRecord>) {
-        self.entries
-            .lock()
-            .expect("retired harnesses lock")
-            .retain(|e| !Arc::ptr_eq(e, target));
+    fn spawn_drain(
+        &self,
+        handle: &tokio::runtime::Handle,
+        harness: &Arc<dyn AgentHarness>,
+        stop: &CancellationToken,
+    ) -> JoinHandle<TalosResult<()>> {
+        // The owner holds the JoinHandle. A successful task releases its own record
+        // without waiting on the state lock that a concurrent delete may hold.
+        let entries = Arc::downgrade(&self.entries);
+        let (harness, stop) = (harness.clone(), stop.clone());
+        handle.spawn(async move {
+            if stop.is_cancelled() {
+                let stop_res = harness.stop_execution(ESCALATION_SHUTDOWN_TIMEOUT).await;
+                let shut_res = harness.shutdown(ESCALATION_SHUTDOWN_TIMEOUT).await;
+                if let (Err(_), Err(shut_err)) = (&stop_res, &shut_res) {
+                    talos_logging::report_error(shut_err);
+                }
+                stop_res.and(shut_res)?;
+            } else {
+                harness.drain(BACKGROUND_DRAIN_TIMEOUT).await?;
+            }
+            if let Some(entries) = entries.upgrade() {
+                entries
+                    .lock()
+                    .expect("retired harnesses lock")
+                    .retain(|record| !Arc::ptr_eq(&record.harness, &harness));
+            }
+            Ok(())
+        })
     }
 }
 
-fn spawn_drain(
-    handle: &tokio::runtime::Handle,
-    harness: &Arc<dyn AgentHarness>,
-    stop: &CancellationToken,
-) -> JoinHandle<TalosResult<()>> {
-    let (harness, stop) = (harness.clone(), stop.clone());
-    handle.spawn(async move {
-        if stop.is_cancelled() {
-            let stop_res = harness.stop_execution(ESCALATION_SHUTDOWN_TIMEOUT).await;
-            let shut_res = harness.shutdown(ESCALATION_SHUTDOWN_TIMEOUT).await;
-            if let (Err(_), Err(shut_err)) = (&stop_res, &shut_res) {
-                talos_logging::report_error(shut_err);
-            }
-            return stop_res.and(shut_res);
-        }
-        harness.drain(BACKGROUND_DRAIN_TIMEOUT).await
-    })
+impl RetiredRecord {
+    fn timeout(&self) -> TalosError {
+        let message = if self.stop.is_cancelled() {
+            "Retired Agent drain timed out after host escalation."
+        } else {
+            "Retired Agent drain timed out."
+        };
+        TalosError::new(ErrorCode::Timeout, message)
+    }
 }
 
 fn panic_error(error: JoinError) -> TalosError {

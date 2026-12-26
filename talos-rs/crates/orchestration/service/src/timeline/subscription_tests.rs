@@ -667,3 +667,45 @@ async fn lagged_subscriber_closes_and_recovers_in_committed_cursor_order() {
     }
     assert_eq!(received, expected_seqs);
 }
+
+#[tokio::test]
+async fn shared_automation_changes_deduplicate_broadcasts_and_distinguish_recreated_bindings() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("execution.sqlite");
+    let store = Arc::new(
+        talos_store::SqliteExecutionStore::open(&path)
+            .await
+            .unwrap(),
+    );
+    let pool = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(path)
+            .foreign_keys(true),
+    )
+    .await
+    .unwrap();
+    let mut observer = super::SharedAutomationChanges::new(store, "s")
+        .await
+        .unwrap();
+    let seed = "INSERT INTO automation_sessions(session_id,owner,context_json,remote,coordinator_id)
+                 VALUES ('s','user','{}',0,'peer');
+             INSERT INTO automation_definitions(id,session_id,kind,body)
+                 VALUES ('g','s','goal',json_object('id','g','sessionId','s','status','active','createdAt',123));";
+    sqlx::raw_sql(seed).execute(&pool).await.unwrap();
+    assert!(observer.observe(true).await.unwrap());
+    assert!(!observer.observe(false).await.unwrap());
+    // A peer can delete and recreate an identical definition between ticks.
+    sqlx::query("DELETE FROM automation_sessions WHERE session_id='s'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql(seed).execute(&pool).await.unwrap();
+    assert!(observer.observe(false).await.unwrap());
+    assert!(!observer.observe(true).await.unwrap());
+    sqlx::query("DELETE FROM automation_definitions WHERE session_id='s'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(observer.observe(false).await.unwrap());
+    assert!(!observer.observe(false).await.unwrap());
+}

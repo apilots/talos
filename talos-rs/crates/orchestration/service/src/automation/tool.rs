@@ -11,45 +11,31 @@ impl AutomationControl for ModelControl {
     fn execute(&self, request: AutomationModelRequest) -> AutomationControlFuture<'_> {
         Box::pin(async move {
             let automation = self.attachment.session_automation()?;
+            let caller = &request.caller;
+            let binding = automation
+                .turns
+                .automation_tool_binding(&self.session, caller)?;
+            let context = binding.context();
+            let owner = self
+                .owner
+                .as_deref()
+                .ok_or_else(TalosError::authorization_denied)?;
             automation
-                .execute_model(&self.session, self.owner.as_deref(), request)
-                .await
+                .store
+                .register_session(owner, context, binding.owner.is_some(), &binding.peer)
+                .await?;
+            let result = automation
+                .execute(
+                    context,
+                    request.action,
+                    AutomationCaller::Model {
+                        caller,
+                        call_id: &request.call_id,
+                    },
+                )
+                .await?;
+            automation.turns.automation_changed(&caller.session_id);
+            Ok(result)
         })
-    }
-}
-
-impl SessionAutomationService {
-    pub(crate) async fn execute_model(
-        &self,
-        session: &AgentSessionContext,
-        owner: Option<&str>,
-        request: AutomationModelRequest,
-    ) -> TalosResult<AutomationControlResult> {
-        let caller = &request.caller;
-        if session.provider_kind != caller.provider_kind
-            || session.bound_agent_id != caller.bound_agent_id
-            || session.session_id != caller.session_id
-        {
-            return Err(TalosError::authorization_denied());
-        }
-        let peer = self.turns.core.active_caller_peer(session, caller)?;
-        let binding = self.turns.core.child_parent(session, &peer)?;
-        let context = binding.context();
-        let owner = owner.ok_or_else(TalosError::authorization_denied)?;
-        self.store
-            .register_session(owner, context, binding.owner.is_some(), &peer)
-            .await?;
-        let result = self
-            .execute(
-                context,
-                request.action,
-                AutomationCaller::Model {
-                    caller,
-                    call_id: &request.call_id,
-                },
-            )
-            .await?;
-        self.turns.queue.notify(&caller.session_id);
-        Ok(result)
     }
 }

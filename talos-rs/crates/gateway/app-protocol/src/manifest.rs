@@ -43,6 +43,7 @@ macro_rules! gateway_api_manifest {
             (SessionGet, "session/get", get_session, $crate::__reexports::talos_types::SessionGetRequest, $crate::__reexports::talos_types::SessionGetResponse, [], obj, normal, none);
             (SessionPatch, "session/patch", patch_session, $crate::__reexports::talos_types::SessionPatchRequest, $crate::__reexports::talos_types::SessionUpdateResponse, [], obj, normal, none);
             (SessionDelete, "session/delete", delete_session, $crate::__reexports::talos_types::SessionDeleteRequest, $crate::__reexports::talos_types::SessionDeleteResponse, [], obj, normal, none);
+            (SessionClose, "session/close", close_session, $crate::__reexports::talos_types::SessionCloseRequest, $crate::__reexports::talos_types::SessionCloseResponse, [], obj, normal, none);
             (SessionCompact, "session/compact", compact_session, $crate::__reexports::talos_types::SessionCompactRequest, $crate::__reexports::talos_types::SessionCompactResponse, [], obj, normal, none);
             (SessionClear, "session/clear", clear_session, $crate::__reexports::talos_types::SessionClearRequest, $crate::__reexports::talos_types::SessionClearResponse, [], obj, normal, none);
             (SessionFork, "session/fork", fork_session, $crate::__reexports::talos_types::SessionForkRequest, $crate::__reexports::talos_types::SessionInfo, [], obj, normal, none);

@@ -1,12 +1,12 @@
 //! Reusable computer environment implementation used by runtime assembly.
 use crate::file as files;
 use crate::plugins;
+use crate::workspace::environment_actor as actor;
 use agent_protocol::EnvironmentContext;
 use std::{
     path::PathBuf,
     sync::{Arc, RwLock},
 };
-use talos_auth::Actor;
 use talos_config::Config;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
@@ -16,7 +16,6 @@ pub struct Manager {
     pub(super) store: Option<Arc<talos_store::SqliteExecutionStore>>,
     pub(super) definitions: Option<crate::agents::definitions::AgentDefinitions>,
     pub(super) workspace: crate::workspace::Workspace,
-    pub(super) config: Arc<RwLock<Config>>,
     pub(super) plugins: Option<plugins::PluginManagerService>,
     pub(super) config_service: Option<crate::config::ConfigService>,
     pub(super) browser: Option<Arc<talos_browser::BrowserRuntime>>,
@@ -45,8 +44,7 @@ impl Manager {
             session_owner: None,
             store: None,
             definitions: None,
-            workspace: crate::workspace::Workspace::new(config.clone(), home),
-            config,
+            workspace: crate::workspace::Workspace::new(config, home),
             plugins: None,
             config_service: None,
             browser: None,
@@ -128,7 +126,7 @@ impl Manager {
     ) -> TalosResult<crate::workspace::SkillsService> {
         actor(context)?;
         Ok(crate::workspace::SkillsService::new(
-            self.snapshot().agent.kernel.skills,
+            self.workspace.snapshot().agent.kernel.skills,
             Arc::new(self.plugins()?.clone()),
         ))
     }
@@ -148,28 +146,6 @@ impl Manager {
         }
     }
 
-    /// Starts authorization only for this runtime's configured callback authority.
-    pub async fn start_mcp_authentication(
-        &self,
-        context: EnvironmentContext,
-        params: agent_protocol::McpAuthenticationStartParams,
-    ) -> TalosResult<talos_types::McpAuthenticationStartResponse> {
-        actor(&context)?;
-        if let agent_protocol::McpOAuthCallbackTarget::ControlPlaneRelay { uri } =
-            &params.callback_target
-        {
-            if uri != &talos_mcp::mcp_relay_callback_uri(&self.snapshot().cloud.agent_base_url)? {
-                return Err(TalosError::new(
-                    ErrorCode::PermissionDenied,
-                    "MCP callback origin is not the configured control plane.",
-                ));
-            }
-        }
-        self.plugins()?
-            .start_mcp_authentication_with_callback(params, Some(context.user_id))
-            .await
-    }
-
     pub fn plugins(&self) -> TalosResult<&plugins::PluginManagerService> {
         self.plugins.as_ref().ok_or_else(|| {
             TalosError::new(
@@ -178,14 +154,4 @@ impl Manager {
             )
         })
     }
-    pub(super) fn snapshot(&self) -> Config {
-        self.config
-            .read()
-            .expect("Execution config lock poisoned")
-            .clone()
-    }
-}
-
-pub(super) fn actor(context: &EnvironmentContext) -> TalosResult<Actor> {
-    crate::workspace::environment_actor(context)
 }

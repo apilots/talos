@@ -38,8 +38,7 @@ All crates under `crates/agent/*` are strictly stateless with zero `talos-store`
 
 - `crates/infra/`: errors (`error`), configuration (`config`), logging (`logging`), storage (`storage`), authentication (`auth`), automation (`automation`), and system metadata (`system-info`).
 - `crates/infra/system-info/`: bounded Linux/macOS hardware collection (`collect()` using `sysinfo` and `wgpu`). Identity, authorization, and heartbeat remain with their existing owners.
-- `crates/perception/channels/`: external channel adapters.
-- `crates/cognition/memory/`: typed memory documents (`MemoryRecord`, `MemoryKind`, `MemoryProducer`) and reader/writer ports; `talos-service::turns::dream` owns Dream policy/cursors/receipts, `turns::invocation::dream` runs bounded Provider formation when `AgentCapabilities::dream_memory` is true, and `talos-store` owns the derived SQLite FTS5 index.
+- `crates/cognition/memory/`: typed memory documents (`MemoryRecord`, `MemoryKind`, `MemoryProducer`) and reader/writer ports; `talos-service::sessions::dream` selects eligible Sessions and acknowledges consumption, `turns::dream` coordinates formation and receipts, `turns::invocation::dream` runs bounded Provider formation when `AgentCapabilities::dream_memory` is true, and `talos-store` owns the derived SQLite FTS5 index.
 - `crates/action/`: tools, Skills, plugins, MCP, permission policy, sandbox execution, and browser host backends (`crates/action/browser/`, with no gateway dependency).
 
 ## Orchestration, connections, and gateways
@@ -60,8 +59,8 @@ All crates under `crates/agent/*` are strictly stateless with zero `talos-store`
   `service.rs` (`TalosService`), named root domain modules (`access/`, `account/`,
   `computer/`, `config/`, `desktop/`, `file/`, `model/`, `profile/`, `project/`),
   feature-gated `test_support/`, and seven core domains:
-  1. `agents/` (user-defined Agents, catalog, definitions, `RetiredHarnesses` single shutdown owner, `RuntimeAgentFactory` + `ProviderBinder` traits),
-  2. `sessions/` (CRUD, settings, history, title retention `title.rs`, `send.rs`, `fork.rs`, child tree, deletion),
+  1. `agents/` (user-defined Agents, catalog, definitions, `RetiredHarnesses` single shutdown owner, `RuntimeAgentFactory` trait and concrete `ProviderBinder`),
+  2. `sessions/` (CRUD, settings, history, title retention `title.rs`, Dream maintenance `dream.rs`, `send.rs`, `fork.rs`, child tree, deletion),
   3. `turns/` (single Turn orchestration path: typed `ExecutionCapabilities` / `ExecutionMode` (`Bare | Management | ManagementJournal | Live`), `ExecutionAttachment`, admission, `session_gate.rs` + `session_gate/marker.rs`, delivery, recovery, `dream.rs`, `reflection.rs`, `queue/`, `subagent/`, `tools/`, and private `invocation/` implementing `AgentHarness` and `ExecutionEventJournal`),
   4. `timeline/` (strictly read-only Store queries, cursor, subscription, post-commit replay/broadcast, snapshot),
   5. `automation/` (goals, jobs, scheduler, actions, dispatch),
@@ -79,18 +78,21 @@ All crates under `crates/agent/*` are strictly stateless with zero `talos-store`
   Server decoupled via the `RelayAuthority` trait, speaking `RELAY_VERSION = 1`
   for bounded HTTP/SSE forwarding and bidirectional `RelayLane::Media` streams over
   outbound WSS, with zero dependency on `talos-connections` or `talos-store`.
-- `crates/gateway/`: concrete `ServiceGateway` (`core`), HTTP (`http`), JSON-RPC
-  `app-server`, and protocol definitions (`app-protocol`).
+- `crates/gateway/`: concrete `Gateway` (`core`), HTTP (`http`), JSON-RPC
+  `app-server`, and protocol definitions (`app-protocol`). With `relay-client`,
+  `http/src/relay/` adapts relayed requests, responses and media. Host
+  `relay_host.rs` manages the outbound connection and lease lifecycle.
 - `crates/gateway/sdk/`: Rust client (`talos-sdk`) for Gateway and App Server.
 
 ## Composition and entry points
 
 - `crates/app/talos-base/`: shared runtime composition (`src/assembly/` hosting
   `ExecutionRuntime`, `ExecutionStartup`, `ExecutionManagement`, `ExecutionHost`,
-  `DefinitionFactory` implementing `RuntimeAgentFactory`, and `acp*` provider/binding
+  `DefinitionFactory` implementing `RuntimeAgentFactory`, `hooks.rs` installing Browser,
+  Worktree and Kernel memory hooks, and `acp*` provider/binding
   wiring) plus `application_runtime.rs` / `application_automation.rs` (`shutdown_runtime_sequence`
   and separate host-maintenance vs Session-automation switches). `server` gates
-  channel orchestration and HTTP server assembly, while `relay-client` composes
+  HTTP server assembly, while `relay-client` composes
   personal outbound publishing over `connectionsEndpoint` / `connections_endpoint`
   (`RELAY_VERSION = 1`). Personal entry points do not depend on Server implementation
   libraries.

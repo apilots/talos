@@ -13,7 +13,6 @@ use agent_protocol::{
     AgentCapabilities, AgentDefinitionUpdateParams, AgentUserContentKind, AutomationCommand,
     AutomationCommandAction as Action, EnvironmentContext, NodeEnvironment,
 };
-use std::collections::BTreeMap;
 use std::sync::RwLock;
 use std::time::Duration;
 use talos_agent::{AgentDefinition, AgentProvider};
@@ -34,7 +33,6 @@ struct TestFactory(
     Arc<RwLock<Config>>,
     Arc<talos_store::SqliteExecutionStore>,
     PluginManagerService,
-    BTreeMap<String, String>,
     FakeProvider,
 );
 
@@ -48,19 +46,13 @@ impl RuntimeAgentFactory for TestFactory {
     fn plugin_manager(&self) -> &PluginManagerService {
         &self.2
     }
-    fn provider_env(&self) -> &BTreeMap<String, String> {
-        &self.3
-    }
-    fn launch_environment(&self, l: &ExternalAgentLaunchConfig) -> BTreeMap<String, String> {
-        l.env.clone()
-    }
     fn prepare(
         &self,
         def: AgentDefinition,
         _: &Config,
         binder: &mut ProviderBinder,
     ) -> TalosResult<AgentRuntime> {
-        binder.bind(self.4.clone());
+        binder.bind(self.3.clone());
         Ok(AgentRuntime::new(
             def,
             Arc::new(|_, _| Ok(ConfigReloadPlan::new(|| {}))),
@@ -72,7 +64,7 @@ impl RuntimeAgentFactory for TestFactory {
         _: &Config,
         binder: &mut ProviderBinder,
     ) -> TalosResult<ProviderRuntime> {
-        binder.bind(self.4.clone());
+        binder.bind(self.3.clone());
         Ok(ProviderRuntime::new(
             kind,
             Arc::new(|_| Ok(ConfigReloadPlan::new(|| {}))),
@@ -81,7 +73,7 @@ impl RuntimeAgentFactory for TestFactory {
     fn check_provider(
         &self,
         _: AgentProviderKind,
-        _: &BTreeMap<String, String>,
+        _: Option<&ExternalAgentLaunchConfig>,
     ) -> Option<AgentProviderUnavailableReason> {
         None
     }
@@ -127,6 +119,15 @@ impl HostFixture {
         mode: FakeMode,
         agents_cfg: &[(&str, &str, bool)],
     ) -> Self {
+        Self::open_with_product_database(home, mode, agents_cfg, "product.sqlite").await
+    }
+
+    async fn open_with_product_database(
+        home: &std::path::Path,
+        mode: FakeMode,
+        agents_cfg: &[(&str, &str, bool)],
+        database: &str,
+    ) -> Self {
         let mut cfg = Config::default()
             .with_runtime_paths(TalosPaths::from_home(home.to_owned()))
             .with_workspace_definition(WorkspaceDefinition::new("workspace-1", "/tmp"));
@@ -140,7 +141,6 @@ impl HostFixture {
                 enabled: *en,
                 description: None,
                 conversation_session_id: Some((*sid).into()),
-                revision: 1,
                 workspace_scope: AgentWorkspaceScope::User,
                 provider: None,
             })
@@ -155,6 +155,12 @@ impl HostFixture {
         std::fs::write(cfg.source_path(), serde_json::to_vec(&v).unwrap()).unwrap();
 
         let settings = Arc::new(RwLock::new(cfg.reload().unwrap()));
+        let storage = Arc::new(
+            SqliteStorage::new_with_max_connections(&home.join(database).to_string_lossy(), 1)
+                .await
+                .unwrap(),
+        );
+        crate::test_support::run_test_migrations(storage.pool()).await;
         let store = open_journal(home).await;
         let plugins =
             PluginManagerService::with_manager(talos_plugin::PluginManager::with_state_store(
@@ -172,7 +178,6 @@ impl HostFixture {
                 settings.clone(),
                 store.clone(),
                 plugins.clone(),
-                BTreeMap::new(),
                 provider.clone(),
             )),
             harnesses.clone(),
@@ -216,15 +221,6 @@ impl HostFixture {
             host.clone(),
             attachment,
         );
-        let storage = Arc::new(
-            SqliteStorage::new_with_max_connections(
-                &home.join("product.sqlite").to_string_lossy(),
-                1,
-            )
-            .await
-            .unwrap(),
-        );
-        crate::test_support::run_test_migrations(storage.pool()).await;
         let agents = Arc::new(SqliteAgentStore::new(storage.clone()));
         let cfg_snapshot = settings.read().unwrap().clone();
         let (service, sessions) = crate::test_support::service_fixture::service_from_caps(
@@ -279,7 +275,6 @@ impl HostFixture {
         rec.conf = talos_types::SessionConfigOverridePolicy::single_model_selection_conf(
             &ctx.model_selection,
         );
-        self.sessions.insert_session_record(&rec).await.unwrap();
         if let Some(aid) = agent_id {
             self.agents
                 .save_binding(
@@ -301,6 +296,7 @@ impl HostFixture {
                 .await
                 .unwrap();
         }
+        self.sessions.insert_session_record(&rec).await.unwrap();
         ctx
     }
 
@@ -387,6 +383,130 @@ impl HostFixture {
         .await
         .unwrap()
     }
+}
+
+#[tokio::test]
+async fn foreground_loop_runs_twice_without_claiming_other_work() {
+    let home = tempfile::tempdir().unwrap();
+    let f = HostFixture::open(home.path(), FakeMode::Immediate, &[]).await;
+    let actor = crate::Actor::regular("user-1");
+    let sid = "foreground";
+    let ctx = f.seed_session(sid, None).await;
+    let auto = f.service.automation().unwrap();
+    let mut tasks = Vec::new();
+    for _ in 0..2 {
+        let result = auto
+            .automation_command(
+                ctx.clone(),
+                AutomationCommand {
+                    owner: actor.user_id.clone(),
+                    action: Action::Execute(AutomationAction::Loop {
+                        action: LoopAction::Create {
+                            prompt: "check".into(),
+                            schedule: LoopSchedule::FixedInterval { minutes: 1 },
+                        },
+                    }),
+                },
+            )
+            .await
+            .unwrap()
+            .result
+            .unwrap();
+        let Some(AutomationObjectRef::Loop { loop_id }) = result.created_object else {
+            panic!("missing Loop identity");
+        };
+        tasks.push(auto.store.loop_task(&loop_id).await.unwrap());
+    }
+    let other = &tasks[0];
+    let selected = &tasks[1];
+    let target = AutomationObjectRef::Loop {
+        loop_id: selected.id.clone(),
+    };
+    let tick = |now| {
+        f.service
+            .advance_foreground_automation_at(&actor, sid, &target, now)
+    };
+    let first_due = selected.next_due_at.unwrap();
+    tick(first_due - 1).await.unwrap();
+    assert_eq!(f.started_turns(sid).await, 0);
+    tick(first_due).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while f.store.active_turn_state(sid).await.unwrap().is_some()
+            || f.host.session_gate.is_reserved(sid)
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let before = auto.store.loop_task(&selected.id).await.unwrap();
+    f.service
+        .advance_foreground_automation_at(
+            &actor,
+            sid,
+            &AutomationObjectRef::Goal {
+                goal_id: "missing".into(),
+            },
+            first_due,
+        )
+        .await
+        .unwrap();
+    assert_eq!(auto.store.loop_task(&selected.id).await.unwrap(), before);
+    // The next tick settles the first receipt without consuming the next interval.
+    tick(first_due).await.unwrap();
+    let first = auto.store.loop_task(&selected.id).await.unwrap();
+    let first_turn = first.latest_turn_id.unwrap();
+    let second_due = first.next_due_at.unwrap();
+    tick(second_due - 1).await.unwrap();
+    assert_eq!(f.started_turns(sid).await, 1);
+    tick(second_due).await.unwrap();
+    let second = auto.store.loop_task(&selected.id).await.unwrap();
+    assert_ne!(second.latest_turn_id.unwrap(), first_turn);
+    assert_eq!(f.started_turns(sid).await, 2);
+    assert_eq!(&auto.store.loop_task(&other.id).await.unwrap(), other);
+    assert!(auto.turns.pending_inputs(sid).unwrap().is_empty());
+    assert!(!f.host.has_automation_scheduler());
+    f.host.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn foreground_goal_requires_the_authorized_current_object() {
+    let home = tempfile::tempdir().unwrap();
+    let f = HostFixture::open(home.path(), FakeMode::Immediate, &[]).await;
+    let now = chrono::Utc::now().timestamp();
+    let sid = "foreground";
+    f.seed_goal("current", sid, None, now).await;
+    let actor = crate::Actor::regular("user-1");
+    let target = AutomationObjectRef::Goal {
+        goal_id: "current".into(),
+    };
+    let error = f
+        .service
+        .advance_foreground_automation(&crate::Actor::regular("other"), sid, &target)
+        .await
+        .unwrap_err();
+    assert!(error.is_code(ErrorCode::ResourceNotFound));
+    for stale in [
+        AutomationObjectRef::Goal {
+            goal_id: "previous".into(),
+        },
+        AutomationObjectRef::Loop {
+            loop_id: "current".into(),
+        },
+    ] {
+        f.service
+            .advance_foreground_automation_at(&actor, sid, &stale, now)
+            .await
+            .unwrap();
+    }
+    assert_eq!(f.started_turns(sid).await, 0);
+    f.service
+        .advance_foreground_automation_at(&actor, sid, &target, now)
+        .await
+        .unwrap();
+    assert_eq!(f.started_turns(sid).await, 1);
+    assert!(!f.host.has_automation_scheduler());
+    f.host.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -712,4 +832,208 @@ async fn execution_host_shutdown_awaits_inflight_automation_scan_tick() {
         .unwrap()
         .unwrap();
     assert!(!f.host.has_automation_scheduler());
+}
+
+#[tokio::test]
+async fn automation_turn_entry_rejects_stale_callers_and_replaced_occurrences() {
+    let home = tempfile::tempdir().unwrap();
+    let f = HostFixture::open(home.path(), FakeMode::Immediate, &[]).await;
+    let sid = "automation-admission";
+    let ctx = f.seed_session(sid, None).await;
+    let turns = f.service.turns();
+    let caller = AgentCaller {
+        provider_kind: ctx.session.provider_kind,
+        bound_agent_id: ctx.session.bound_agent_id.clone(),
+        session_id: sid.into(),
+        turn_id: "no-longer-active".into(),
+    };
+    let denied = turns
+        .automation_tool_binding(&ctx.session, &caller)
+        .unwrap_err();
+    assert!(denied.is_code(ErrorCode::PermissionDenied));
+    let enqueue = || {
+        turns.enqueue_loop_occurrence(sid, "loop", crate::test_support::test_user_input("check"))
+    };
+    enqueue().unwrap();
+    let first = turns.pending_inputs(sid).unwrap().remove(0);
+    let QueuedMessageSource::Loop {
+        loop_id,
+        occurrence_id,
+    } = first.source
+    else {
+        panic!("expected an automatic occurrence");
+    };
+    turns.withdraw_loop(sid, &loop_id).unwrap();
+    enqueue().unwrap();
+    assert!(turns
+        .reserve_loop(sid, &loop_id, &occurrence_id)
+        .await
+        .unwrap()
+        .is_none());
+    let replacement = turns.pending_inputs(sid).unwrap().remove(0);
+    assert_ne!(replacement.id, first.id);
+    assert!(!turns.is_dispatching_input(sid, &replacement.id).unwrap());
+    assert_eq!(f.started_turns(sid).await, 0);
+    f.host.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn timeline_captures_loop_changes_during_subscription_and_admission() {
+    use crate::TimelineSubscriptionMessage;
+    let home = tempfile::tempdir().unwrap();
+    // Production opens both pools on the same migrated database. An empty Session
+    // has product settings but no execution binding or journal yet.
+    let mut f = HostFixture::open_with_product_database(
+        home.path(),
+        FakeMode::Immediate,
+        &[],
+        "execution.sqlite",
+    )
+    .await;
+    f.service.events.set_shared_home(true);
+    let sid = "observe";
+    let actor = crate::Actor::regular("user-1");
+    let ctx = f.seed_session(sid, None).await;
+    assert!(f.store.session_scope(sid).await.unwrap().is_none());
+    let turns = f.service.turns();
+    let auto = f.service.automation().unwrap();
+    // Hold the only product connection so the live changes fall inside subscription setup.
+    let connection = f.storage.pool().acquire().await.unwrap();
+    let mut opening = std::pin::pin!(f.service.open_timeline_subscription(
+        &actor,
+        SubscribeTimelineRequest {
+            session_id: sid.into(),
+            turn_id: None,
+            since_event_id: None,
+            replay_limit: Some(64),
+            close_when_idle: Some(false),
+            close_on_terminal: Some(false),
+        }
+    ));
+    assert!(futures_util::poll!(&mut opening).is_pending());
+    for session in ["other", sid] {
+        turns
+            .enqueue_loop_occurrence(
+                session,
+                "prior",
+                crate::test_support::test_user_input("queued"),
+            )
+            .unwrap();
+        auto.emit(session);
+        turns.withdraw_loop(session, "prior").unwrap();
+    }
+    drop(connection);
+    let mut stream = opening.await.unwrap();
+    assert!(f.store.session_scope(sid).await.unwrap().is_none());
+    async fn expect_changes(stream: &mut crate::TimelineSubscription, sid: &str, expected: &[u64]) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut revisions = Vec::new();
+            let mut automation_seen = false;
+            while revisions.len() < expected.len() || !automation_seen {
+                match stream.events.recv().await.unwrap() {
+                    TimelineSubscriptionMessage::AutomationChanged(change) => {
+                        assert_eq!(change.session_id, sid);
+                        automation_seen = true;
+                    }
+                    TimelineSubscriptionMessage::MessageQueueChanged(change) => {
+                        assert_eq!(change.session_id, sid);
+                        revisions.push(change.revision);
+                    }
+                    TimelineSubscriptionMessage::Closed(_) => {
+                        panic!("unexpected subscription close")
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(revisions, expected);
+        })
+        .await
+        .unwrap();
+    }
+    expect_changes(&mut stream, sid, &[1, 2]).await;
+    let created = auto
+        .automation_command(
+            ctx,
+            AutomationCommand {
+                owner: actor.user_id.clone(),
+                action: Action::Execute(AutomationAction::Loop {
+                    action: LoopAction::Create {
+                        prompt: "check".into(),
+                        schedule: LoopSchedule::FixedInterval { minutes: 1 },
+                    },
+                }),
+            },
+        )
+        .await
+        .unwrap()
+        .result
+        .unwrap()
+        .created_object
+        .unwrap();
+    let AutomationObjectRef::Loop { ref loop_id } = created else {
+        panic!("expected Loop")
+    };
+    let due = auto
+        .store
+        .loop_task(loop_id)
+        .await
+        .unwrap()
+        .next_due_at
+        .unwrap();
+    f.service
+        .advance_foreground_automation_at(&actor, sid, &created, due)
+        .await
+        .unwrap();
+    expect_changes(&mut stream, sid, &[3, 4]).await;
+    assert!(turns.pending_inputs(sid).unwrap().is_empty());
+    f.host.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn reading_automation_metadata_never_publishes_a_refresh() {
+    let home = tempfile::tempdir().unwrap();
+    let f = HostFixture::open(home.path(), FakeMode::Immediate, &[]).await;
+    let sid = "read-only";
+    let ctx = f
+        .seed_goal("g", sid, None, chrono::Utc::now().timestamp())
+        .await;
+    let auto = f.service.automation().unwrap();
+    let mut changes = auto.subscribe_changed();
+    let mut queue = f.service.turns().subscribe_queue_changes();
+    let command = |action| {
+        auto.automation_command(
+            ctx.clone(),
+            AutomationCommand {
+                owner: "user-1".into(),
+                action,
+            },
+        )
+    };
+    let initial = command(Action::Snapshot).await.unwrap();
+    for action in [
+        Action::Watch(initial.revision.wrapping_add(1)),
+        Action::List(AutomationListRequest {
+            session_id: Some(sid.into()),
+            scope: AutomationListScope::Unfinished,
+            cursor: None,
+            limit: None,
+        }),
+        Action::Execute(AutomationAction::Goal {
+            action: GoalAction::Read {},
+        }),
+        Action::Execute(AutomationAction::Loop {
+            action: LoopAction::List {},
+        }),
+    ] {
+        assert_eq!(command(action).await.unwrap().snapshot, initial.snapshot);
+    }
+    assert!(matches!(
+        changes.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+    assert!(matches!(
+        queue.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+    f.host.shutdown().await.unwrap();
 }

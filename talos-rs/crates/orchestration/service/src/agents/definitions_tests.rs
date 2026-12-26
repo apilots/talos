@@ -416,6 +416,16 @@ async fn session_maintenance_uses_the_execution_binding_and_preserves_identity_c
     let mut other_user = session.clone();
     other_user.workspace.user_id = "other-user".into();
     assert!(harness
+        .close_session(other_user.clone(), state.history_cursor.clone())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    assert!(harness
+        .close_session(session.clone(), Default::default())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::EventCursorExpired));
+    assert!(harness
         .clear_session(other_user.clone(), state.history_cursor.clone())
         .await
         .unwrap_err()

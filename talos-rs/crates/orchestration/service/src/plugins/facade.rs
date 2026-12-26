@@ -224,18 +224,47 @@ impl TalosService {
             .disable_plugin(crate::access::environment_context(actor), request)
             .await
     }
+    /// Local Desktop IPC uses the same actor-authorized environment as browser settings.
+    /// Neither the wire operation nor a request target may choose this capability.
+    pub async fn open_desktop_browser(
+        &self,
+        actor: &Actor,
+        local_alias: &str,
+        computer_id: Option<&str>,
+        node_id: Option<&str>,
+    ) -> TalosResult<BrowserSnapshot> {
+        let is_local = |target: &str| target == LOCAL_COMPUTER_ID || target == local_alias;
+        if self.runtime_policy != RuntimePolicy::PersonalDesktop
+            || actor.request_origin.is_remote()
+            || local_alias.trim().is_empty()
+            || node_id != Some(local_alias)
+            || computer_id.is_some_and(|target| !is_local(target))
+            || actor
+                .selected_computer
+                .as_deref()
+                .is_some_and(|target| !is_local(target))
+        {
+            return Err(desktop_browser_required());
+        }
+        self.local_environment(actor, Some(LOCAL_COMPUTER_ID))
+            .await?
+            .browser(
+                crate::access::environment_context(actor),
+                BrowserRequest {
+                    node_id: None,
+                    operation: BrowserOperation::OpenLocal,
+                },
+            )
+            .await
+    }
+
     pub async fn browser(
         &self,
         actor: &Actor,
         mut request: BrowserRequest,
     ) -> TalosResult<BrowserSnapshot> {
         if matches!(request.operation, BrowserOperation::OpenLocal) {
-            return Err(TalosError::localized(
-                talos_error::ErrorLocalization::BrowserCapabilityUnavailable {
-                    operation: talos_error::BrowserCapabilityOperation::OpenLocal,
-                    reason: talos_error::BrowserCapabilityReason::ClientMismatch,
-                },
-            ));
+            return Err(desktop_browser_required());
         }
         let node = request.node_id.take().ok_or_else(|| {
             TalosError::new(
@@ -335,4 +364,13 @@ impl TalosService {
             .import_mcp_server(crate::access::environment_context(actor), request)
             .await
     }
+}
+
+fn desktop_browser_required() -> TalosError {
+    TalosError::localized(
+        talos_error::ErrorLocalization::BrowserCapabilityUnavailable {
+            operation: talos_error::BrowserCapabilityOperation::OpenLocal,
+            reason: talos_error::BrowserCapabilityReason::ClientMismatch,
+        },
+    )
 }

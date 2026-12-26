@@ -3,7 +3,7 @@ pub(crate) use super::dispatch::automation_object;
 #[cfg(test)]
 pub(crate) use super::management::next_due_at;
 use crate::sessions::SessionService;
-use crate::turns::{SessionMessageQueueService, TurnService};
+use crate::turns::TurnService;
 use agent_protocol::AgentContext;
 use futures_util::future::BoxFuture;
 use std::collections::HashMap;
@@ -36,7 +36,6 @@ pub struct SessionAutomationService {
     pub(crate) turns: Arc<TurnService>,
     pub(crate) agent_metadata: Arc<RwLock<Option<Arc<dyn talos_store::agent::AgentStore>>>>,
     pub(crate) mutations: Arc<tokio::sync::RwLock<()>>,
-    pub(super) queue: SessionMessageQueueService,
     #[cfg(not(test))]
     resolver: Arc<dyn AutomationSkillResolver>,
     #[cfg(test)]
@@ -54,7 +53,6 @@ impl SessionAutomationService {
         turns: Arc<TurnService>,
         resolver: Arc<dyn AutomationSkillResolver>,
     ) -> Self {
-        let queue = turns.queue.messages.clone();
         Self {
             store,
             execution,
@@ -62,7 +60,6 @@ impl SessionAutomationService {
             turns,
             agent_metadata: Default::default(),
             mutations: Default::default(),
-            queue,
             #[cfg(not(test))]
             resolver,
             #[cfg(test)]
@@ -165,7 +162,7 @@ impl SessionAutomationService {
         {
             return Err(conflict());
         }
-        for message in self.queue.list(session)?.messages {
+        for message in self.turns.pending_inputs(session)? {
             if Some(message.id.as_str()) == own_message {
                 continue;
             }
@@ -173,7 +170,7 @@ impl SessionAutomationService {
                 // Preserve the original queue identity as the canonical initial
                 // User message ID. Equality of prompt text is not an identity.
                 if let Some(turn_id) = own_turn {
-                    if self.queue.is_reserved(&message.id, session)?
+                    if self.turns.is_dispatching_input(session, &message.id)?
                         && self
                             .store
                             .active_turn(session)
@@ -309,14 +306,10 @@ impl SessionAutomationService {
         task: &SessionLoop,
         input: AgentUserInput,
     ) -> TalosResult<()> {
-        match self.turns.core.with_queue_write(|| {
-            self.queue.add_loop(
-                &session.session.session_id,
-                input,
-                task.id.clone(),
-                format!("occ_{}", uuid::Uuid::now_v7().simple()),
-            )
-        }) {
+        match self
+            .turns
+            .enqueue_loop_occurrence(&session.session.session_id, &task.id, input)
+        {
             Ok(_) => Ok(()),
             Err(error) if error.is_code(ErrorCode::MessageQueueFull) => {
                 let mut next = task.clone();
@@ -396,7 +389,7 @@ impl SessionAutomationService {
             Err(e) => return Err(e),
         };
         if task.status != LoopStatus::Active {
-            self.queue.remove_loop(&task.session_id, &task.id)?;
+            self.turns.withdraw_loop(&task.session_id, &task.id)?;
             return Ok(());
         }
         if !error.is_code(ErrorCode::Conflict)
@@ -452,33 +445,18 @@ impl SessionAutomationService {
         &self,
         session: &crate::automation::SessionRecord,
     ) -> TalosResult<()> {
+        // A scan holds the shared guard while reserving pending input. Never
+        // wait for the exclusive guard from inside the queue commit hook.
+        let _mutation = self.write_lock().await;
         let automation = self.clone();
-        let before_commit: crate::turns::QueueBeforeCommit = Box::pin(async move {
-            let guard = automation.write_lock().await;
-            Ok(Box::new(guard) as Box<dyn Send>)
+        let hook: crate::turns::TurnBeforeCommit = Box::new(move |context, peer| {
+            let context = context.clone();
+            let peer = peer.to_owned();
+            Box::pin(async move {
+                automation.refresh_context(&context, &peer, true).await?;
+                Ok(Box::new(()) as Box<dyn Send>)
+            })
         });
-        let context = self
-            .sessions
-            .build_prepared_agent_context(session, AgentTurnRef::new(&session.id, ""), None)
-            .await?;
-        let automation = self.clone();
-        let peer = self.turns.core.require_peer_id()?;
-        let hook_context = context.clone();
-        let hook: crate::turns::QueueBeforeCommit = Box::pin(async move {
-            let guard = automation.write_lock().await;
-            let validated = automation
-                .turns
-                .core
-                .validate_local_session(hook_context.session.clone(), false)?;
-            let mut normalized = hook_context;
-            normalized.session = validated;
-            let bound = automation.turns.core.bind_session(normalized, &peer)?;
-            automation
-                .refresh_context(bound.context(), &bound.peer, true)
-                .await?;
-            Ok(Box::new(guard) as Box<dyn Send>)
-        });
-        drop(before_commit);
         self.turns
             .queue_command_with_hook(
                 session,
@@ -494,66 +472,5 @@ impl SessionAutomationService {
             self.settle_pending(&context).await?;
         }
         Ok(())
-    }
-
-    /// Watch automation snapshot changes for a Session without waking sleeping execution.
-    pub(crate) async fn watch(
-        &self,
-        session: crate::automation::SessionRecord,
-    ) -> tokio::sync::broadcast::Receiver<AutomationChangedNotification> {
-        let automation = self.clone();
-        let (tx, rx) = tokio::sync::broadcast::channel(8);
-        let ready = automation
-            .sessions
-            .ensure_execution_supported(&session.id)
-            .await
-            .is_ok();
-        let mut previous = if ready {
-            automation.snapshot(&session.id).await.ok()
-        } else {
-            None
-        };
-        tokio::spawn(async move {
-            let mut changes = automation.subscribe_changed();
-            loop {
-                if previous.is_none() {
-                    tokio::select! {
-                        _ = tx.closed() => return,
-                        _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {}
-                    }
-                    if automation
-                        .sessions
-                        .ensure_execution_supported(&session.id)
-                        .await
-                        .is_err()
-                    {
-                        continue;
-                    }
-                } else {
-                    loop {
-                        tokio::select! {
-                            _ = tx.closed() => return,
-                            recv = changes.recv() => match recv {
-                                Ok(change) if change.session_id == session.id => break,
-                                Ok(_) => continue,
-                                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
-                                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
-                            }
-                        }
-                    }
-                }
-                let Ok(current) = automation.snapshot(&session.id).await else {
-                    previous = None;
-                    continue;
-                };
-                if previous.as_ref().is_none_or(|prev| prev != &current) {
-                    let _ = tx.send(AutomationChangedNotification {
-                        session_id: session.id.clone(),
-                    });
-                }
-                previous = Some(current);
-            }
-        });
-        rx
     }
 }

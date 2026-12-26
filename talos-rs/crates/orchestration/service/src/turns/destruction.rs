@@ -13,7 +13,7 @@ impl TurnService {
         self.sessions
             .ensure_execution_supported(&session.id)
             .await?;
-        let (context, source) = self.sessions.ensure_session_idle(session).await?;
+        let (context, source) = self.ensure_session_idle(session).await?;
         self.deliver_events(&context).await?;
         self.settle_product_before_destruction(&session.id).await?;
         Ok(source)

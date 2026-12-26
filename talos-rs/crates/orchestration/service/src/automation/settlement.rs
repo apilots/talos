@@ -14,9 +14,25 @@ impl SessionAutomationService {
     }
 
     pub(crate) async fn settle_pending(&self, session: &AgentContext) -> TalosResult<()> {
+        self.settle_pending_for(session, None).await
+    }
+
+    pub(super) async fn settle_pending_for(
+        &self,
+        session: &AgentContext,
+        target: Option<&AutomationObjectRef>,
+    ) -> TalosResult<()> {
+        let _guard = self.lock(&session.session.session_id).await;
+        self.settle_pending_locked(session, target).await
+    }
+
+    pub(super) async fn settle_pending_locked(
+        &self,
+        session: &AgentContext,
+        target: Option<&AutomationObjectRef>,
+    ) -> TalosResult<()> {
         let id = &session.session.session_id;
-        let _guard = self.lock(id).await;
-        for event in self.store.pending_settlements(Some(id)).await? {
+        for event in self.store.pending_settlements_for(Some(id), target).await? {
             let metrics = self
                 .execution
                 .settlement(&event.identity)
@@ -69,42 +85,42 @@ impl SessionAutomationService {
         if !waiting && !normal && failed.is_none() {
             return Ok(());
         }
-        if let Some(origin) = origin.as_ref() {
-            self.forget_explicit_dispatch(&session.session.session_id, &automation_object(origin));
-        }
-        if let Some(goal) = self.store.snapshot(&session.session.session_id).await?.goal {
-            let current_work = matches!(
-                origin.as_ref(),
-                Some(AutomationTurnOrigin::Goal { goal_id, objective_revision })
-                    if goal_id == &goal.id
-                        && *objective_revision == goal.objective_revision
-                        && goal.latest_turn_id.as_deref().is_none_or(|turn_id| turn_id == event.identity.turn_id)
-            );
-            if current_work && goal.status == GoalStatus::Active && (waiting || failed.is_some()) {
-                self.pause(
-                    &goal,
-                    if waiting {
-                        GoalPauseReason::WaitingForUser
-                    } else if failed == Some(ErrorCode::Cancelled) {
-                        GoalPauseReason::UserCancelled
-                    } else {
-                        GoalPauseReason::ExecutionFailed
-                    },
-                    now,
-                )
-                .await?;
-            }
-        }
         match origin {
             Some(AutomationTurnOrigin::Goal {
                 goal_id,
                 objective_revision,
-            }) if normal => {
+            }) => {
                 let goal = self.store.goal(&goal_id).await?;
-                if goal.status != GoalStatus::Active
-                    || goal.objective_revision != objective_revision
+                // Late receipts still own their usage, but cannot pause or complete newer work.
+                if goal.objective_revision != objective_revision
+                    || goal
+                        .latest_turn_id
+                        .as_deref()
+                        .is_some_and(|id| id != event.identity.turn_id)
                 {
                     return Ok(());
+                }
+                self.forget_explicit_dispatch(
+                    &session.session.session_id,
+                    &AutomationObjectRef::Goal { goal_id },
+                );
+                if goal.status != GoalStatus::Active {
+                    return Ok(());
+                }
+                if waiting || failed.is_some() {
+                    return self
+                        .pause(
+                            &goal,
+                            if waiting {
+                                GoalPauseReason::WaitingForUser
+                            } else if failed == Some(ErrorCode::Cancelled) {
+                                GoalPauseReason::UserCancelled
+                            } else {
+                                GoalPauseReason::ExecutionFailed
+                            },
+                            now,
+                        )
+                        .await;
                 }
                 // Registration is bound to the Input but has admitted no work yet.
                 let registered = goal.latest_turn_id.is_none();
@@ -132,6 +148,12 @@ impl SessionAutomationService {
                 config_revision,
                 occurrence_id,
             }) => {
+                self.forget_explicit_dispatch(
+                    &session.session.session_id,
+                    &AutomationObjectRef::Loop {
+                        loop_id: loop_id.clone(),
+                    },
+                );
                 let task = match self.store.loop_task(&loop_id).await {
                     Ok(task) => task,
                     Err(e) if e.is_code(ErrorCode::ResourceNotFound) => return Ok(()),
@@ -162,7 +184,7 @@ impl SessionAutomationService {
                     // A duplicate terminal callback cannot replace a known schedule
                     // or recreate a subsequent occurrence. A fast Turn can finish
                     // before the current occurrence is acknowledged and removed.
-                    if task.next_due_at.is_some() || self.queue.list(&session.session.session_id)?.messages.iter()
+                    if task.next_due_at.is_some() || self.turns.pending_inputs(&session.session.session_id)?.iter()
                         .any(|message| matches!(&message.source, QueuedMessageSource::Loop { loop_id, occurrence_id: queued } if loop_id == &task.id && queued != &occurrence_id))
                     {
                         return Ok(());
@@ -226,16 +248,26 @@ impl SessionAutomationService {
         now: i64,
         ownership: Option<&talos_run_control::SessionLease>,
     ) -> TalosResult<()> {
+        self.scan_loops(session, now, ownership, None).await
+    }
+
+    pub(super) async fn scan_loops(
+        &self,
+        session: &AgentContext,
+        now: i64,
+        ownership: Option<&talos_run_control::SessionLease>,
+        target: Option<&str>,
+    ) -> TalosResult<()> {
         let _gate = self.lock(&session.session.session_id).await;
         if ownership.is_some_and(talos_run_control::SessionLease::can_reconcile) {
-            self.heal_stuck_loops(session, now).await?;
+            self.heal_stuck_loops(session, now, target).await?;
         }
         for task in self
             .store
             .loops(&session.session.session_id)
             .await?
             .into_iter()
-            .filter(|l| l.status == LoopStatus::Active)
+            .filter(|l| l.status == LoopStatus::Active && target.is_none_or(|id| id == l.id))
         {
             if task.next_due_at.is_some_and(|due| due <= now) {
                 self.enqueue_loop(session, &task).await?;
@@ -246,7 +278,12 @@ impl SessionAutomationService {
 
     /// A claimed occurrence that never started is not replayed. The next
     /// interval is written only while this process holds the session lock.
-    async fn heal_stuck_loops(&self, session: &AgentContext, now: i64) -> TalosResult<()> {
+    async fn heal_stuck_loops(
+        &self,
+        session: &AgentContext,
+        now: i64,
+        target: Option<&str>,
+    ) -> TalosResult<()> {
         if self
             .store
             .active_turn(&session.session.session_id)
@@ -256,7 +293,10 @@ impl SessionAutomationService {
             return Ok(());
         }
         for task in self.store.loops(&session.session.session_id).await? {
-            if task.status != LoopStatus::Active || task.next_due_at.is_some() {
+            if target.is_some_and(|id| id != task.id)
+                || task.status != LoopStatus::Active
+                || task.next_due_at.is_some()
+            {
                 continue;
             }
             if self
@@ -296,12 +336,16 @@ impl SessionAutomationService {
     }
 
     async fn loop_is_queued(&self, session_id: &str, loop_id: &str) -> TalosResult<bool> {
-        Ok(self.queue.list(session_id)?.messages.iter().any(|message| {
-            matches!(
-                &message.source,
-                QueuedMessageSource::Loop { loop_id: id, .. } if id == loop_id
-            )
-        }))
+        Ok(self
+            .turns
+            .pending_inputs(session_id)?
+            .iter()
+            .any(|message| {
+                matches!(
+                    &message.source,
+                    QueuedMessageSource::Loop { loop_id: id, .. } if id == loop_id
+                )
+            }))
     }
 }
 

@@ -260,10 +260,13 @@ impl SessionStore for SqliteSessionStore {
                     }
                 }
                 Some(agent_id) => {
-                    if transaction
+                    // A local definition alone cannot establish ownership. Reads derive
+                    // this identity from the same published row, including after restart.
+                    if !transaction
                         .exists(
-                            "SELECT 1 FROM agents WHERE pending=0 AND ((agent_id=? AND (retired=1 OR (conversation_session_id IS NOT NULL AND conversation_session_id<>?))) OR (conversation_session_id=? AND agent_id<>?))",
-                            &[agent_id, &record.id, &record.id, agent_id],
+                            "SELECT 1 FROM agents WHERE pending=0 AND retired=0
+                             AND agent_id=? AND conversation_session_id=?",
+                            &[agent_id, &record.id],
                         )
                         .await?
                     {

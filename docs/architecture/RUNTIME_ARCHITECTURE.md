@@ -5,10 +5,10 @@
 ## Ownership chain
 
 ```text
-HTTP / app-server / Relay Host
+HTTP / app-server / Embedded / Relay HTTP adapter
     |
     v
-ServiceGateway -> TalosService
+Gateway -> TalosService
     |
     +-- Ordinary Provider Session (persists provider_kind; optional bound_agent_id = None)
     +-- Agent-dedicated primary Session (bound via agents.conversation_session_id)
@@ -35,10 +35,22 @@ Execution journal commit (SqliteExecutionStore) -> read-only timeline/ (+ post-c
 ```
 
 `TalosService` is the product-facing facade. Protocol adapters enter through
-concrete `ServiceGateway` instead of constructing stores, Providers, or
+concrete `Gateway` instead of constructing stores, Providers, or
 harnesses directly. The Agent Kernel subsystem (`talos-agent-kernel`) is the
 private execution engine used by `Kernel`; it is not the universal
 implementation behind every Agent Provider.
+
+Host manages the outbound Relay connection and its lease. The adapter in
+`gateway/http/src/relay/` validates the request identity, projects product HTTP
+and media operations, and streams responses. Desktop enrollment calls Gateway
+for account operations. Only the local Desktop IPC adapter can request a private
+browser launch. Service verifies the actor, alias and execution environment.
+The general Browser operation rejects `OpenLocal` over HTTP and app-server.
+This restriction applies to showing the local window. Authorized local and
+remote sessions can use browser tools on the target Computer. For remote
+viewing and human input, the target must expose a managed Docker display
+with a working backend and media connector. Control handoff and release use
+the target's control state and revision. A native host screen is never shared.
 
 Each Computer (`talos-server`, `app-server`, or `talos` TUI) runs one
 in-process `ExecutionRuntime` / `ExecutionHost` assembled in
@@ -90,8 +102,9 @@ Multiple `AgentDefinition` entries may target the same `AgentProviderKind` with
 different identities, models, or typed Provider config. Host assembly lives in
 `talos-base/src/assembly/`, where `DefinitionFactory` (`RuntimeAgentFactory`)
 constructs concrete `Kernel` and ACP (`Codex`, `Claude`, `Pi`, `Antigravity`)
-providers and binds them via `&mut ProviderBinder` without introducing
-concrete provider or LLM crate dependencies into `talos-service`.
+providers and binds them via `&mut ProviderBinder`. Assembly `hooks.rs` installs
+worktree and browser hooks. Only Kernel receives the LLM-backed memory observer.
+Service verifies the stored Provider and Agent identity before reflection.
 
 `RetiredHarnesses` (`agents/retired.rs`) is the single shutdown owner for
 retired instances across reload, `AgentDefinitions::delete`, and host shutdown,
@@ -222,8 +235,15 @@ retains admission, the Session stream stays open, and the warning is not a
 terminal fact. A later execution fact supersedes the old warning during replay. A valid resumed
 cursor receives the same typed close as a live observer; invalid cursors are
 rejected independently.
-CLI and channel callers must not report a successful reply merely because the
-observation stream closed.
+CLI callers require a successful terminal fact before reporting success.
+
+JSON-RPC includes the subscription ID on Timeline events, active Turn changes,
+queue revisions, automation invalidations and termination. A Session ID alone
+cannot identify an observer. Desktop restores each Computer, cursor and Turn
+filter after restart, then maps the new subscription ID back to the renderer
+handle. Cancelling one reader leaves other observers and execution running.
+HTTP SSE keeps the invalidations scoped to the response stream. After a gap,
+read the latest snapshots and replay durable events from the retained cursor.
 
 The Kernel keeps live text and File IDs in the pending tool continuation until
 the original tool batch finishes. Another user action carries the same input
@@ -274,12 +294,14 @@ Only Agent facts --> Agent reducer / checkpoint / Provider continuation
 ```
 
 Eligible Memory reflection (`turns/reflection.rs`, `UserWorkspaceMemoryReflection`)
-runs before terminal commit on primary-Agent Turns. Title generation
+runs before terminal commit on eligible primary Kernel Turns. Title generation
 (`sessions/title.rs` and `turns/title.rs`) keeps retention, Kernel LLM title
 generation, and Pi input-derived titles in `sessions/title.rs`, invoking
 `AgentHarness::native_session_title` only when `capabilities().native_sessions`
-is true. Dream Memory policy, cursor state machine, and durable usage receipts
-live in `turns/dream.rs` + `SqliteExecutionStore`, while bounded Provider
+is true. Host schedules Dream maintenance. Service `sessions/dream.rs` selects
+eligible Kernel Sessions and holds the idle lease across receipt lookup,
+formation and acknowledgement. `turns/dream.rs` coordinates formation with
+`SqliteExecutionStore`, which persists progress and usage. Bounded Provider
 execution (`AgentHarness::form_session_memory`) runs in `turns/invocation/dream.rs`
 only when `AgentCapabilities::dream_memory` is true. Auxiliary failures produce
 warnings without replacing the main execution result; product accounting retries

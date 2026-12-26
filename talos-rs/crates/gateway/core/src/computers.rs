@@ -1,8 +1,39 @@
-use crate::ServiceGateway;
+use crate::Gateway;
 use talos_error::TalosResult;
 use talos_service::Actor;
 
-impl ServiceGateway {
+impl Gateway {
+    /// Desktop IPC only. The host resolves the public alias before dispatch.
+    pub async fn open_desktop_browser(
+        &self,
+        actor: &Actor,
+        local_alias: &str,
+        computer_id: Option<&str>,
+        node_id: Option<&str>,
+    ) -> TalosResult<talos_types::BrowserSnapshot> {
+        self.service
+            .open_desktop_browser(actor, local_alias, computer_id, node_id)
+            .await
+    }
+
+    pub async fn local_computer(
+        &self,
+        actor: &Actor,
+    ) -> TalosResult<talos_types::LocalComputerResponse> {
+        self.service.local_computer(actor).await
+    }
+
+    pub async fn consume_desktop_ticket(
+        &self,
+        actor: &Actor,
+        ticket: String,
+        expected_stream: Option<&str>,
+    ) -> TalosResult<talos_service::DesktopTransport> {
+        self.service
+            .consume_desktop_ticket(actor, ticket, expected_stream)
+            .await
+    }
+
     pub async fn delete_computer(
         &self,
         actor: &Actor,

@@ -1,6 +1,6 @@
-pub(crate) use crate::access::CreateSessionRequest;
 pub(crate) use crate::agents::catalog as agent_catalog;
 pub(crate) use crate::desktop::ViewerRoute;
+pub(crate) use crate::sessions::CreateSessionRequest;
 pub(crate) use crate::test_support::{run_test_migrations, start_turn_request};
 pub(crate) use crate::{Actor, ServiceResult, TalosService, TimelineEventService};
 pub(crate) use agent_protocol::{AgentContext, AgentSessionContext};
@@ -227,7 +227,7 @@ impl TalosService {
         actor: &Actor,
         params: CreateSessionRequest,
     ) -> ServiceResult<SessionInfo> {
-        let record = self.access.create_session(actor, params).await?;
+        let record = self.create_session_record(actor, params).await?;
         self.sessions.session_info(&record).await
     }
 }
@@ -498,7 +498,8 @@ pub(crate) async fn test_application_with_execution_storage(
         auth_service,
         user_service,
         capabilities,
-    );
+    )
+    .unwrap();
     let runtime_handle = crate::test_support::automation::AutomationHarness::new(
         service.turns().clone(),
         service
@@ -612,7 +613,8 @@ pub(crate) async fn service_from_caps(
         auth.clone(),
         auth,
         caps,
-    );
+    )
+    .unwrap();
     (svc, sessions)
 }
 

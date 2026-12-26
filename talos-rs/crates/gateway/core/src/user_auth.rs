@@ -10,9 +10,43 @@ use talos_types::{
     UserCurrentResponse,
 };
 
-use crate::ServiceGateway;
+use crate::Gateway;
 
-impl ServiceGateway {
+impl Gateway {
+    pub fn record_verified_access_token_use(&self, token: &str, now_ms: i64) -> TalosResult<()> {
+        self.service
+            .account
+            .record_verified_access_token_use(token, now_ms)
+    }
+
+    pub fn clear_rejected_access_token(&self, token: &str, now_ms: i64) -> TalosResult<()> {
+        self.service
+            .account
+            .clear_rejected_access_token(token, now_ms)
+    }
+
+    pub fn set_cloud_session_touch_interval_ms(&self, interval_ms: i64) -> TalosResult<()> {
+        self.service
+            .account
+            .set_cloud_session_touch_interval_ms(interval_ms)
+    }
+
+    pub async fn suspend_account_host(&self, actor: &Actor) -> TalosResult<()> {
+        self.service.suspend_account_host(actor).await
+    }
+
+    pub fn resume_account_host(&self, actor: &Actor) {
+        self.service.resume_account_host(actor);
+    }
+
+    pub fn set_cloud_session_cache(&self, cache: talos_auth::CloudSessionCache) -> TalosResult<()> {
+        self.service.account.set_cloud_session_cache(cache)
+    }
+
+    pub fn set_cloud_api_base_url(&self, api_base_url: impl Into<String>) -> TalosResult<()> {
+        self.service.account.set_cloud_api_base_url(api_base_url)
+    }
+
     pub async fn logout(
         &self,
         actor: &Actor,

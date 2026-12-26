@@ -17,6 +17,12 @@ use talos_agent::{
     MemoryUsageObserver,
 };
 
+#[derive(Default)]
+struct CleanupBarrier {
+    entered: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+
 #[derive(Clone)]
 struct MemoryProvider {
     inner: FakeProvider,
@@ -24,6 +30,7 @@ struct MemoryProvider {
     calls: Arc<AtomicUsize>,
     fail_after_usage: bool,
     block_after_usage: Option<Arc<tokio::sync::Notify>>,
+    cleanup_barrier: Option<Arc<CleanupBarrier>>,
 }
 
 impl AgentProvider for MemoryProvider {
@@ -45,7 +52,7 @@ impl AgentProvider for MemoryProvider {
         &self,
         _session: AgentSessionContext,
         observe: MemoryUsageObserver,
-        _control: AgentOperationControl,
+        control: AgentOperationControl,
     ) -> AgentResult<Option<u64>> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         observe(AgentMemoryModelUsage {
@@ -64,6 +71,17 @@ impl AgentProvider for MemoryProvider {
             timezone: "UTC".into(),
         })
         .await?;
+        if let Some(barrier) = self.cleanup_barrier.clone() {
+            let _task = control
+                .tasks()
+                .spawn(move |cancel| async move {
+                    cancel.requested().await;
+                    barrier.entered.notify_one();
+                    barrier.release.notified().await;
+                    talos_run_control::RunTaskCompletion::CleanupUnconfirmed(())
+                })
+                .unwrap();
+        }
         if let Some(started) = &self.block_after_usage {
             started.notify_one();
             std::future::pending::<()>().await;
@@ -106,7 +124,7 @@ async fn run_dream_policy(
 #[tokio::test]
 async fn memory_formation_retains_usage_and_replays_without_another_provider_call() {
     for fail_after_usage in [false, true] {
-        let (_directory, journal) = super::test_support::execution_store().await;
+        let (directory, journal) = super::test_support::execution_store().await;
         let inner = FakeProvider::new(FakeMode::Release);
         let calls = Arc::new(AtomicUsize::new(0));
         let harness: Arc<dyn AgentHarness> = Arc::new(DefaultAgentHarness::new(
@@ -120,6 +138,7 @@ async fn memory_formation_retains_usage_and_replays_without_another_provider_cal
                 calls: calls.clone(),
                 fail_after_usage,
                 block_after_usage: None,
+                cleanup_barrier: None,
             },
             journal.clone(),
         ));
@@ -139,9 +158,53 @@ async fn memory_formation_retains_usage_and_replays_without_another_provider_cal
             managed: false,
             acknowledge: false,
         };
-        let result = run_dream_policy(&journal, Some(&harness), params.clone())
-            .await
+        let path = directory.path().join("execution-admission");
+        let gate = crate::turns::SessionGate::new(path.clone());
+        let owner = talos_run_control::SessionOwner::new(
+            directory.path().join("locks"),
+            talos_error::SessionOwnerKind::Server,
+        );
+        let lease = owner.pin(&params.session.session_id).unwrap();
+        let reservation = gate
+            .reflection(&params.session, &uuid::Uuid::new_v4().to_string())
             .unwrap();
+        let result = crate::turns::dream::form_dream_memory_with(
+            &journal,
+            params.clone(),
+            |_| Ok(harness.clone()),
+            |_| async { Ok(Box::new(()) as Box<dyn Send>) },
+            &tokio_util::sync::CancellationToken::new(),
+            Some((
+                reservation,
+                Some(lease),
+                tokio_util::task::TaskTracker::new().token(),
+            )),
+        )
+        .await
+        .unwrap();
+        drop((gate, owner));
+        let marker = std::fs::read_dir(&path)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let marker: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(marker).unwrap()).unwrap();
+        if fail_after_usage {
+            assert!(marker["pending"]["completion"].is_null());
+        } else {
+            let pending = &marker["pending"];
+            assert_eq!(pending["completion"]["operation"], "Dream");
+            assert_eq!(pending["completion"]["id"], pending["id"]);
+            assert_eq!(
+                pending["completion"]["session_id"],
+                params.session.session_id
+            );
+        }
+        let restarted = crate::turns::SessionGate::new(path);
+        assert!(restarted.read(&params.session).unwrap().handoff_ready);
+        let journal = super::test_support::open_journal(directory.path()).await;
         let formation = result.formation.as_ref().unwrap();
         assert_eq!(formation.model_usage.request_id, "memory-model-call");
         assert_eq!(formation.model_usage.usage.total_tokens, 3);
@@ -196,6 +259,7 @@ async fn unsupported_dream_memory_capability_skips_provider_without_error() {
             calls: calls.clone(),
             fail_after_usage: false,
             block_after_usage: None,
+            cleanup_barrier: None,
         },
         journal.clone(),
     ));
@@ -242,6 +306,7 @@ async fn memory_cancellation_keeps_usage_and_excludes_session_maintenance() {
                 calls: Default::default(),
                 fail_after_usage: false,
                 block_after_usage: Some(started.clone()),
+                cleanup_barrier: None,
             },
             journal.clone(),
         );
@@ -321,4 +386,152 @@ async fn memory_cancellation_keeps_usage_and_excludes_session_maintenance() {
         assert_eq!(journal.read_dream_formation(&params).await.unwrap(), result);
         assert!(raw.inner.active.is_empty());
     }
+}
+
+#[tokio::test]
+async fn cancelled_dream_holds_lease_until_cleanup_and_fences_unconfirmed_restart() {
+    use crate::turns::SessionGate;
+    use sqlx::Connection;
+    use std::time::Duration;
+    use talos_error::SessionOwnerKind;
+    use talos_run_control::SessionOwner;
+
+    let (directory, journal) = super::test_support::execution_store().await;
+    let started = Arc::new(tokio::sync::Notify::new());
+    let barrier = Arc::new(CleanupBarrier::default());
+    let inner = FakeProvider::new(FakeMode::Release);
+    let harness: Arc<dyn AgentHarness> = Arc::new(DefaultAgentHarness::new(
+        talos_agent::ProviderInstanceKey::Agent(TEST_AGENT_ID.into()),
+        MemoryProvider {
+            inner: inner.clone(),
+            capabilities: AgentCapabilities {
+                dream_memory: true,
+                ..inner.capabilities().clone()
+            },
+            calls: Default::default(),
+            fail_after_usage: false,
+            block_after_usage: Some(started.clone()),
+            cleanup_barrier: Some(barrier.clone()),
+        },
+        journal.clone(),
+    ));
+    let execution = harness
+        .start(run_params(
+            talos_agent_api::AgentTurnRef::new("session-1", "memory-turn"),
+            "message-1",
+        ))
+        .await
+        .unwrap();
+    execution.admission.permit.consume().await.unwrap();
+    inner.release.notify_one();
+    execution.settlement.recv().await.unwrap();
+
+    let path = directory.path().join("execution-admission");
+    let gate = SessionGate::new(path.clone());
+    let owner = SessionOwner::new(directory.path().join("locks"), SessionOwnerKind::Server);
+    let peer = SessionOwner::new(directory.path().join("locks"), SessionOwnerKind::Tui);
+    let session = session_params();
+    let lease = owner.pin(&session.session_id).unwrap();
+    let reservation = gate
+        .reflection(&session, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let params = DreamMemoryParams {
+        session: session.clone(),
+        after_cursor: None,
+        managed: false,
+        acknowledge: false,
+    };
+    let tracker = tokio_util::task::TaskTracker::new();
+    let admission = tracker.token();
+    let operation = tokio::spawn(async move {
+        crate::turns::dream::form_dream_memory_with(
+            &journal,
+            params,
+            |_| Ok(harness),
+            |_| async { Ok(Box::new(()) as Box<dyn Send>) },
+            &tokio_util::sync::CancellationToken::new(),
+            Some((reservation, Some(lease), admission)),
+        )
+        .await
+    });
+    tokio::time::timeout(Duration::from_secs(2), started.notified())
+        .await
+        .unwrap();
+    operation.abort();
+    assert!(operation.await.unwrap_err().is_cancelled());
+    tokio::time::timeout(Duration::from_secs(2), barrier.entered.notified())
+        .await
+        .unwrap();
+    assert!(gate.is_reserved(&session.session_id));
+    assert!(peer.try_pin(&session.session_id).unwrap().is_none());
+    tracker.close();
+    let mut drain = std::pin::pin!(tracker.wait());
+    assert!(futures_util::poll!(&mut drain).is_pending());
+    // Block the final SQLite write after Provider cancellation. The owner
+    // must remain tracked even though the calling future has been dropped.
+    let mut writer = sqlx::SqliteConnection::connect_with(
+        &sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(directory.path().join("execution.sqlite")),
+    )
+    .await
+    .unwrap();
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut writer)
+        .await
+        .unwrap();
+    barrier.release.notify_one();
+    assert!(tokio::time::timeout(Duration::from_millis(100), &mut drain)
+        .await
+        .is_err());
+    assert!(peer.try_pin(&session.session_id).unwrap().is_none());
+    sqlx::query("COMMIT").execute(&mut writer).await.unwrap();
+    writer.close().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), &mut drain)
+        .await
+        .unwrap();
+    let _lease = peer.pin(&session.session_id).unwrap();
+    // Open the actual SQLite file and the on-disk marker from a fresh owner.
+    // The cancelled call's usage remains replayable without invoking a model.
+    drop(owner);
+    drop(gate);
+    let journal = super::test_support::open_journal(directory.path()).await;
+    let retained = journal
+        .read_dream_formation(&DreamMemoryParams {
+            session: session.clone(),
+            after_cursor: None,
+            managed: false,
+            acknowledge: false,
+        })
+        .await
+        .unwrap()
+        .formation
+        .unwrap();
+    assert_eq!(retained.model_usage.request_id, "memory-model-call");
+    assert_eq!(
+        retained.failure.unwrap().code,
+        ErrorCode::RunCleanupUnconfirmed
+    );
+    let restarted = SessionGate::new(path);
+    let observed = restarted.read(&session).unwrap();
+    let cursor = journal
+        .execution_state(&session)
+        .await
+        .unwrap()
+        .unwrap()
+        .into_idle_cursor()
+        .unwrap();
+    restarted
+        .reconcile_idle_journal(&session, &observed, &cursor, &peer)
+        .unwrap();
+    let stale = talos_agent_api::AgentTurnRef::new(&session.session_id, "memory-turn");
+    assert!(restarted.settled(&session, &stale, cursor).is_err());
+    assert!(!restarted.read(&session).unwrap().handoff_ready);
+    assert!(restarted
+        .reserve_maintenance_with_token(
+            &session.session_id,
+            restarted.next_operation_token(),
+            Some(crate::turns::SessionMaintenance::Clear),
+        )
+        .unwrap_err()
+        .is_code(ErrorCode::RunCleanupUnconfirmed));
 }

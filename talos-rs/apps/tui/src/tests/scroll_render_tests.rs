@@ -1064,6 +1064,29 @@ async fn test_quit_exits_after_shutdown_completes() {
 }
 
 #[tokio::test]
+async fn quit_closes_the_idle_session_before_shutdown_even_when_close_fails() {
+    for fail in [false, true] {
+        let (mut app, state) = mock_app_init_with(|s| {
+            s.close_error = fail.then(|| talos_error::TalosError::internal("close failed"));
+        })
+        .await;
+        app.session_id = Some("idle".into());
+        assert!(!submit_quit(&mut app).await);
+        tick_until(&mut app, 20, |app| app.should_exit).await;
+        assert!(app.should_exit && app.client_shutdown_completed);
+        let state = state.lock().unwrap();
+        assert_eq!(state.closed_sessions, ["idle"]);
+        assert_eq!(state.shutdown_calls, 1);
+        assert_eq!(
+            app.right_panel_events
+                .iter()
+                .any(|line| line.contains("session close failed")),
+            fail
+        );
+    }
+}
+
+#[tokio::test]
 async fn test_quit_reports_shutdown_failure_without_exiting() {
     let (mut app, state) =
         mock_app_init_with(|s| s.shutdown_error = Some(talos_error::TalosError::internal("boom")))

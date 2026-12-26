@@ -85,8 +85,8 @@ CREATE TABLE sessions (
     workspace_id TEXT NOT NULL DEFAULT 'default' CHECK (length(trim(workspace_id)) > 0),
     project_id TEXT,
     user_id TEXT NOT NULL DEFAULT 'anonymous' CHECK (length(trim(user_id)) > 0),
-    source_type TEXT NOT NULL DEFAULT 'system' CHECK (source_type IN ('http', 'desktop', 'im', 'cli', 'ws', 'system')),
-    source_provider TEXT NOT NULL DEFAULT 'system' CHECK (source_provider IN ('http', 'sdk', 'cli', 'telegram', 'websocket', 'system')),
+    source_type TEXT NOT NULL DEFAULT 'system' CHECK (source_type IN ('http', 'desktop', 'cli', 'ws', 'system')),
+    source_provider TEXT NOT NULL DEFAULT 'system' CHECK (source_provider IN ('http', 'sdk', 'cli', 'websocket', 'system')),
     created_at INTEGER NOT NULL DEFAULT 0,
     tree_root_session_id TEXT,
     workspace_user_id TEXT,
@@ -287,6 +287,7 @@ CREATE TABLE automation_sessions (
     context_json TEXT NOT NULL,
     remote INTEGER NOT NULL,
     coordinator_id TEXT NOT NULL,
+    change_token BLOB,
     imported INTEGER NOT NULL DEFAULT 0
 );
 
@@ -315,6 +316,22 @@ CREATE INDEX definitions_by_session
 CREATE INDEX definitions_by_state
     ON automation_definitions(status, session_id)
     WHERE cleared = 0;
+
+-- Process-local broadcasts cannot observe a peer's writes to a shared home.
+-- Fresh tokens also distinguish a deleted and recreated Session binding.
+CREATE TRIGGER automation_created AFTER INSERT ON automation_definitions
+BEGIN
+    UPDATE automation_sessions SET change_token=randomblob(16) WHERE session_id=NEW.session_id;
+END;
+CREATE TRIGGER automation_changed AFTER UPDATE OF body,cleared ON automation_definitions
+WHEN OLD.body<>NEW.body OR OLD.cleared<>NEW.cleared
+BEGIN
+    UPDATE automation_sessions SET change_token=randomblob(16) WHERE session_id=NEW.session_id;
+END;
+CREATE TRIGGER automation_removed AFTER DELETE ON automation_definitions
+BEGIN
+    UPDATE automation_sessions SET change_token=randomblob(16) WHERE session_id=OLD.session_id;
+END;
 
 CREATE TABLE timeline (
     event_seq INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -2,7 +2,7 @@ use super::*;
 use crate::execution::test_fixtures::{checkpoint, session};
 use agent_protocol::{AgentExecutionCommand, AgentRunIntent, AgentRunParams};
 use talos_agent_api::{AgentMessage, AgentMessageRole, AgentMessageStatus, AgentTurnStarted};
-use talos_types::{LoopSchedule, ModelRef, ModelSelection};
+use talos_types::{AutomationObjectRef, LoopSchedule, ModelRef, ModelSelection};
 
 const PEER: &str = "00000000-0000-0000-0000-000000000001";
 
@@ -406,6 +406,30 @@ async fn pending_settlement_and_receipt_survive_restart_without_replaying_ordina
         .await
         .unwrap()
         .is_empty());
+    for other in [
+        AutomationObjectRef::Goal {
+            goal_id: "other".into(),
+        },
+        AutomationObjectRef::Loop {
+            loop_id: "g".into(),
+        },
+    ] {
+        assert!(automation
+            .pending_settlements_for(Some("session"), Some(&other))
+            .await
+            .unwrap()
+            .is_empty());
+    }
+    let goal = AutomationObjectRef::Goal {
+        goal_id: "g".into(),
+    };
+    assert_eq!(
+        automation
+            .pending_settlements_for(Some("session"), Some(&goal))
+            .await
+            .unwrap(),
+        vec![terminal.clone()]
+    );
     automation.mark_settled(&terminal).await.unwrap();
     automation.mark_settled(&terminal).await.unwrap();
     drop(automation);

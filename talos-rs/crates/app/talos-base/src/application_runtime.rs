@@ -4,7 +4,7 @@ use std::sync::Arc;
 use talos_auth::{AuthService, CloudAuthService, OpenModeUserService, UserService};
 use talos_config::Config;
 use talos_error::TalosResult;
-use talos_gateway::ServiceGateway;
+use talos_gateway::Gateway;
 use talos_service::file::FileService;
 use talos_service::{ExecutionCapabilities, TalosService, TimelineEventService};
 use talos_store::node::SqliteNodeStore;
@@ -49,6 +49,10 @@ pub(crate) async fn build_application_runtime_with_policy(
             "This product does not include Server composition.",
         ));
     }
+    // Read once before opening execution resources or starting maintenance.
+    let session_cache =
+        talos_auth::CloudSessionCache::for_talos_home(config.talos_paths().talos_home);
+    let saved_session = session_cache.load_candidate(talos_auth::CloudSessionCache::now_ms())?;
     let ProductStores {
         storage_connection,
         storage,
@@ -133,12 +137,12 @@ pub(crate) async fn build_application_runtime_with_policy(
             product_nodes,
             session_store.clone(),
             project_store,
-            event_service.clone(),
+            event_service,
             config.clone(),
             auth_service.clone(),
             user_service,
             capabilities,
-        )
+        )?
         .with_runtime_policy(runtime_policy)
         .with_agent_management(agent_catalog),
     );
@@ -157,11 +161,7 @@ pub(crate) async fn build_application_runtime_with_policy(
     if embedded_inventory_updates.is_some() {
         service.refresh_local_agent_inventory().await?;
     }
-    service
-        .account
-        .set_cloud_session_cache(talos_auth::CloudSessionCache::for_talos_home(
-            config.talos_paths().talos_home,
-        ))?;
+    service.account.set_cloud_session_cache(session_cache)?;
     service.install_session_automation(session_store_impl.automation_store())?;
     let stores = Arc::new(super::application_host::ApplicationStores {
         #[cfg(test)]
@@ -169,30 +169,10 @@ pub(crate) async fn build_application_runtime_with_policy(
         sessions: session_store_impl.clone(),
         nodes: node_store.clone(),
     });
-    execution.use_local_resources({
-        let sessions = session_store.clone();
-        let files = file_service;
-        move |session| {
-            let sessions = sessions.clone();
-            let files = files.clone();
-            Box::pin(async move {
-                let record = super::agent_resource_authorization::authorize_local_session(
-                    sessions.as_ref(),
-                    &session,
-                )
-                .await?;
-                let files = talos_service::file::InvocationFiles::for_session(
-                    files,
-                    record.user_id.clone(),
-                );
-                Ok(SessionResources {
-                    attachment_reader: files.clone(),
-                    tool_image_store: files,
-                    session_owner: Some(record.user_id),
-                })
-            })
-        }
-    });
+    execution.use_local_resources(talos_service::local_session_resources(
+        session_store.clone(),
+        file_service,
+    ));
     service.reconcile_interrupted_deliveries().await?;
     let resource_stop = tokio_util::sync::CancellationToken::new();
     let resource_stop_guard = std::sync::Arc::new(resource_stop.clone().drop_guard());
@@ -212,9 +192,8 @@ pub(crate) async fn build_application_runtime_with_policy(
             }))?;
     }
 
-    let gateway = Arc::new(ServiceGateway::new(service.clone()));
-    let dream_memory_maintenance = crate::dream_memory_maintenance::DreamMemoryMaintenance::new(
-        session_store_impl,
+    let gateway = Arc::new(Gateway::new(service.clone()));
+    let dream_memory_maintenance = talos_service::DreamMemoryMaintenance::new(
         service.clone(),
         config.automation.dream_memory_maintenance.clone(),
     );
@@ -242,10 +221,10 @@ pub(crate) async fn build_application_runtime_with_policy(
         registration_policy,
         computer_directory: Default::default(),
         registration_retirement: Default::default(),
+        gateway: gateway.clone(),
         #[cfg(feature = "relay-client")]
         product_router: talos_gateway_http::HttpServer::new(
-            service.clone(),
-            event_service.clone(),
+            gateway.clone(),
             auth_service.clone(),
             config.clone(),
             "127.0.0.1",
@@ -271,7 +250,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         reconciliation_stop: Default::default(),
         reconciliation_task: Default::default(),
     });
-    let automation = application_automation::start_maintenance(
+    let automation = match application_automation::start_maintenance(
         node_store,
         service.clone(),
         &config,
@@ -279,43 +258,89 @@ pub(crate) async fn build_application_runtime_with_policy(
         initial_paused,
         host_maintenance_enabled,
     )
-    .await?;
+    .await
+    {
+        Ok(automation) => automation,
+        Err(error) => {
+            // MCP is active, but no maintenance scheduler was installed.
+            if let Err(cleanup) = execution.shutdown().await {
+                talos_logging::report_error(&cleanup);
+            }
+            auth_service.shutdown().await;
+            return Err(error);
+        }
+    };
     let native_job_host: Arc<dyn talos_service::NativeJobHost> =
         Arc::new(super::application_native_jobs::ApplicationNativeJobHost {
             host: Arc::downgrade(&host),
             automation: automation.clone(),
             execution_instance_id: host_id.as_str().to_owned(),
         });
-    if let Err(error) = service.install_native_job_control(Arc::new(
-        talos_service::automation::NativeJobService::new(
-            native_job_controls,
-            Arc::downgrade(&native_job_host),
-        ),
-    )) {
-        let _ = automation.shutdown().await;
-        return Err(error);
-    }
-    let management: Arc<dyn talos_service::ManagementHost> = host.clone();
-    service.set_management_host(Arc::downgrade(&management));
-    if let Some(session) = service
-        .account
-        .read_auth_session(
-            &talos_service::Actor::regular("anonymous"),
-            Default::default(),
-        )?
-        .session
-    {
-        service.resume_account_host(
-            &talos_service::Actor::regular(session.user.user_id)
-                .with_role(session.user.role)
-                .with_user_type(session.user.r#type)
-                .with_access_token(session.access_token),
-        );
-    }
+    let startup: TalosResult<()> = async {
+        service.install_native_job_control(Arc::new(
+            talos_service::automation::NativeJobService::new(
+                native_job_controls,
+                Arc::downgrade(&native_job_host),
+            ),
+        ))?;
+        let management: Arc<dyn talos_service::ManagementHost> = host.clone();
+        service.set_management_host(Arc::downgrade(&management));
+        if let Some(session) = saved_session {
+            service.resume_account_host(
+                &talos_service::Actor::regular(session.user.user_id)
+                    .with_role(session.user.role)
+                    .with_user_type(session.user.r#type)
+                    .with_access_token(session.access_token),
+            );
+        }
 
-    // All fallible assembly steps have succeeded; start background tasks now.
-    if let Err(error) = execution.start_background_tasks() {
-        let _ = application_automation::shutdown_runtime_sequence(
+        execution.start_background_tasks()?;
+        if session_automation_enabled {
+            service.start_session_automation()?;
+        }
+        // A shared home can contain another host's runner. Leave it untouched.
+        if let (crate::ComputerRegistration::Enabled, Some(runner)) =
+            (registration_policy, &config.agent_node.runner)
+        {
+            match start_runner_session(&config, runner, execution.system_info().clone()) {
+                Ok(session) => *connections_session.lock().await = Some(session),
+                Err(error) => {
+                    // Registration failure belongs to the cloud surface. The
+                    // already assembled local management runtime remains usable.
+                    talos_logging::report_error(&error);
+                    registration_failures.send_replace(Some(error.to_api_error()));
+                }
+            }
+        }
+        if host_maintenance_enabled {
+            host.start_background_reconciliation().await;
+        }
+        if let Some(mut updates) = embedded_inventory_updates {
+            let stop = resource_stop.clone();
+            let service = service.clone();
+            *host.agent_inventory.lock().await = Some(tokio::spawn(async move {
+                loop {
+                    tokio::select! {
+                        _ = stop.cancelled() => break,
+                        changed = updates.changed() => if changed.is_err() { break; },
+                    }
+                    let result = service.refresh_local_agent_inventory().await;
+                    if let Err(error) = result {
+                        talos_logging::report_error(&error);
+                    }
+                }
+            }));
+        }
+        if registration_policy == crate::ComputerRegistration::Enabled {
+            host.install_remote_management();
+            #[cfg(feature = "relay-client")]
+            host.refresh_product_relay().await?;
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(error) = startup {
+        if let Err(cleanup) = application_automation::shutdown_runtime_sequence(
             &host,
             Some(&execution_host),
             &automation,
@@ -323,60 +348,12 @@ pub(crate) async fn build_application_runtime_with_policy(
             Some(&connections_session),
             Some(&resource_stop),
         )
-        .await;
+        .await
+        {
+            talos_logging::report_error(&cleanup);
+        }
+        auth_service.shutdown().await;
         return Err(error);
-    }
-    if session_automation_enabled {
-        service.start_session_automation()?;
-    }
-    // A shared home can contain another host's runner. Leave it untouched.
-    if let (crate::ComputerRegistration::Enabled, Some(runner)) =
-        (registration_policy, &config.agent_node.runner)
-    {
-        match start_runner_session(&config, runner, execution.system_info().clone()) {
-            Ok(session) => *connections_session.lock().await = Some(session),
-            Err(error) => {
-                // Registration failure belongs to the cloud surface. The
-                // already assembled local management runtime remains usable.
-                talos_logging::report_error(&error);
-                registration_failures.send_replace(Some(error.to_api_error()));
-            }
-        }
-    }
-    if host_maintenance_enabled {
-        host.start_background_reconciliation().await;
-    }
-    if let Some(mut updates) = embedded_inventory_updates {
-        let stop = resource_stop.clone();
-        let service = service.clone();
-        *host.agent_inventory.lock().await = Some(tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    _ = stop.cancelled() => break,
-                    changed = updates.changed() => if changed.is_err() { break; },
-                }
-                let result = service.refresh_local_agent_inventory().await;
-                if let Err(error) = result {
-                    talos_logging::report_error(&error);
-                }
-            }
-        }));
-    }
-    if registration_policy == crate::ComputerRegistration::Enabled {
-        host.install_remote_management();
-        #[cfg(feature = "relay-client")]
-        if let Err(error) = host.refresh_product_relay().await {
-            let _ = application_automation::shutdown_runtime_sequence(
-                &host,
-                Some(&execution_host),
-                &automation,
-                &service,
-                Some(&connections_session),
-                Some(&resource_stop),
-            )
-            .await;
-            return Err(error);
-        }
     }
     Ok(TalosApplicationRuntime {
         host,
@@ -389,7 +366,6 @@ pub(crate) async fn build_application_runtime_with_policy(
         registration_failures,
         config,
         service,
-        event_service,
         auth_service,
         gateway,
         #[cfg(test)]
@@ -510,12 +486,12 @@ pub(crate) async fn build_product_runtime(
             product_nodes,
             stores.session_store_impl.clone(),
             stores.project_store_impl,
-            stores.event_service.clone(),
+            stores.event_service,
             config.clone(),
             auth_service.clone(),
             users,
             capabilities,
-        )
+        )?
         .with_runtime_policy(talos_types::RuntimePolicy::PersonalDesktop)
         .with_agent_management(agent_catalog),
     );
@@ -525,11 +501,10 @@ pub(crate) async fn build_product_runtime(
             config.talos_paths().talos_home,
         ))?;
     service.install_session_automation(stores.session_store_impl.automation_store())?;
-    let gateway = Arc::new(ServiceGateway::new(service.clone()));
+    let gateway = Arc::new(Gateway::new(service.clone()));
     Ok(super::TalosProductRuntime {
         config,
         service,
-        event_service: stores.event_service,
         auth_service,
         gateway,
     })

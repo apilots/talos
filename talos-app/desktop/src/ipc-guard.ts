@@ -263,6 +263,7 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
   "session/active_turn": sessionParams,
   "session/clear": sessionParams,
   "session/rebuildView": sessionParams,
+  "session/close": sessionParams,
   "session/compact": sessionParams,
   "session/delete": sessionParams,
   "session/activity": (params) => {

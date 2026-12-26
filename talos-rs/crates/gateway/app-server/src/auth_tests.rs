@@ -56,6 +56,33 @@ impl UserService for FakeAuthService {
     }
 }
 
+async fn test_gateway(auth: Arc<FakeAuthService>) -> Arc<Gateway> {
+    let storage = talos_store::in_memory_storage_with_max_connections(1)
+        .await
+        .unwrap();
+    let nodes = talos_service::NodeAccess::local(
+        Arc::new(talos_store::node::SqliteNodeStore::new(&storage)),
+        Default::default(),
+    );
+    let sessions = talos_store::session::SqliteSessionStore::new(storage.clone())
+        .await
+        .unwrap();
+    let projects = talos_store::project::SqliteProjectStore::new(storage)
+        .await
+        .unwrap();
+    let mut config = talos_types::TalosConfig::default();
+    config.cloud.api_base_url = "http://127.0.0.1:8080".into();
+    Arc::new(Gateway::new(Arc::new(talos_service::TalosService::new(
+        nodes,
+        Arc::new(sessions),
+        Arc::new(projects),
+        Arc::new(talos_service::TimelineEventService::new()),
+        config,
+        auth.clone(),
+        auth,
+    ))))
+}
+
 #[tokio::test]
 async fn verified_local_token_touches_stale_cache_without_remote_admission() {
     let now_ms = CloudSessionCache::now_ms();
@@ -66,12 +93,8 @@ async fn verified_local_token_touches_stale_cache_without_remote_admission() {
         .store(&test_entry("token", old_last_used))
         .expect("cache should store");
     let auth_service = Arc::new(FakeAuthService::default());
-    let account = AccountService::new(
-        auth_service.clone(),
-        auth_service.clone(),
-        "http://127.0.0.1:8080",
-    );
-    let validator = AuthServiceCredentialValidator::new(auth_service.clone(), account)
+    let gateway = test_gateway(auth_service.clone()).await;
+    let validator = AuthServiceCredentialValidator::new(auth_service.clone(), gateway)
         .with_cloud_session_cache(cache.clone())
         .with_cloud_session_touch_interval_ms(1_000);
 
@@ -109,12 +132,8 @@ async fn rejected_existing_token_clears_cache() {
         .store(&test_entry("reject", now_ms))
         .expect("cache should store");
     let auth_service = Arc::new(FakeAuthService::default());
-    let account = AccountService::new(
-        auth_service.clone(),
-        auth_service.clone(),
-        "http://127.0.0.1:8080",
-    );
-    let validator = AuthServiceCredentialValidator::new(auth_service, account)
+    let gateway = test_gateway(auth_service.clone()).await;
+    let validator = AuthServiceCredentialValidator::new(auth_service, gateway)
         .with_cloud_session_cache(cache.clone());
 
     let result = validator

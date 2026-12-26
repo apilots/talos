@@ -18,3 +18,6 @@ pub use talos_mcp::mcp_relay_callback_uri;
 mod mcp_callback_tests;
 #[cfg(test)]
 mod plugin_preparation_tests;
+
+#[cfg(test)]
+mod browser_tests;

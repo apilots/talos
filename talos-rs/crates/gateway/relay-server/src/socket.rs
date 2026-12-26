@@ -14,6 +14,7 @@ use talos_app_protocol::relay::{
     HostToRelay, RelayLane, RelayToHost, RELAY_MAX_FRAME_BYTES, RELAY_VERSION,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use tokio::sync::mpsc::error::TrySendError;
 use tokio_util::sync::CancellationToken;
 
 impl RelayServer {
@@ -351,14 +352,20 @@ async fn dispatch(connection: &Connection, frame: HostToRelay) -> TalosResult<()
                     .sender
                     .as_ref()
                     .ok_or_else(|| invalid("Product relay data arrived after end of stream."))?;
-                sender
-                    .try_send(Chunk::Data {
-                        sequence,
-                        bytes: data.into(),
-                    })
-                    .map_err(|_| {
-                        invalid("Product relay stream exceeded its bounded receive queue.")
-                    })?;
+                match sender.try_send(Chunk::Data {
+                    sequence,
+                    bytes: data.into(),
+                }) {
+                    Ok(()) => {}
+                    // A disconnected response reader only cancels its own upload.
+                    // The stream owner sends Cancel and removes the stream.
+                    Err(TrySendError::Closed(_)) => stream.cancel.cancel(),
+                    Err(TrySendError::Full(_)) => {
+                        return Err(invalid(
+                            "Product relay stream exceeded its bounded receive queue.",
+                        ))
+                    }
+                }
                 Ok(())
             }
             HostToRelay::Window { acknowledged, .. } => {
@@ -411,4 +418,56 @@ async fn send_handshake_error(socket: &mut WebSocket, error: &TalosError) {
             tokio::time::timeout(Duration::from_secs(2), socket.send(Message::Text(payload))).await;
     }
     let _ = tokio::time::timeout(Duration::from_millis(250), socket.close()).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn closed_response_reader_cancels_only_that_stream_without_protocol_failure() {
+        let (connection, mut receivers) = Connection::new(talos_types::ConnectionAuth {
+            node_id: "host".into(),
+            token: "lease".into(),
+        });
+        let (closed, _reply, body) = state::Stream::new();
+        let (live, _reply2, mut sibling) = state::Stream::new();
+        drop(body);
+        for (stream_id, stream) in [(1, closed.clone()), (2, live.clone())] {
+            stream.started.store(true, Ordering::Release);
+            connection.streams.lock().await.insert(stream_id, stream);
+            dispatch(
+                &connection,
+                HostToRelay::Data {
+                    stream_id,
+                    sequence: 1,
+                    data: vec![1],
+                },
+            )
+            .await
+            .unwrap();
+        }
+        assert!(closed.cancel.is_cancelled());
+        assert!(!live.cancel.is_cancelled());
+        assert!(matches!(
+            sibling.recv().await,
+            Some(Chunk::Data { sequence: 1, .. })
+        ));
+        assert!(receivers.lanes[0].try_recv().is_err());
+        dispatch(
+            &connection,
+            HostToRelay::Data {
+                stream_id: 2,
+                sequence: 1,
+                data: vec![1],
+            },
+        )
+        .await
+        .unwrap();
+        assert!(live.cancel.is_cancelled());
+        assert!(
+            matches!(receivers.lanes[0].recv().await, Some(RelayToHost::Failure { stream_id:2, error }) if error.code == ErrorCode::InvalidRequest)
+        );
+        assert!(!connection.cancel.is_cancelled());
+    }
 }

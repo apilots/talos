@@ -256,6 +256,81 @@ async fn existing_session_start_turn_rejects_a_project_override() {
 }
 
 #[tokio::test]
+async fn live_attachment_rejects_foreign_and_duplicate_hosts_without_replacing_services() {
+    use crate::test_support::turn::{TestDefinitionsRuntime, TestExecutionPort};
+    use talos_store::node::NodeStore;
+
+    let home = tempfile::tempdir().unwrap();
+    let mut config = configured_test_config()
+        .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()));
+    config.apply_derived_paths();
+    let runtime = TestDefinitionsRuntime::open(home.path(), config.clone()).await;
+    let storage = Arc::new(SqliteStorage::from_pool(
+        talos_store::test_fixtures::pool(&runtime.store).clone(),
+    ));
+    let sessions = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
+    let nodes = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
+    nodes
+        .upsert_local(talos_types::NodeStatus::Enabled, 1)
+        .await
+        .unwrap();
+    let projects = Arc::new(SqliteProjectStore::new(storage).await.unwrap());
+    let auth = Arc::new(TestAuthService);
+    let assemble = |caps| {
+        TalosService::with_execution_capabilities(
+            crate::NodeAccess::local(nodes.clone(), Default::default()),
+            sessions.clone(),
+            projects.clone(),
+            Arc::new(TimelineEventService::new(sessions.clone())),
+            config.clone(),
+            auth.clone(),
+            auth.clone(),
+            caps,
+        )
+    };
+    let caps = runtime.capabilities(&uuid::Uuid::new_v4().to_string());
+    let mut foreign = caps.clone();
+    let crate::turns::ExecutionMode::Live { host, .. } = &mut foreign.mode else {
+        unreachable!()
+    };
+    *host = Arc::new(TestExecutionPort::new(home.path()));
+    assert!(assemble(foreign)
+        .err()
+        .unwrap()
+        .is_code(ErrorCode::Conflict));
+    assert!(runtime.attachment.session_automation().is_err());
+
+    let service = assemble(caps.clone()).unwrap();
+    assert!(assemble(caps).err().unwrap().is_code(ErrorCode::Conflict));
+    let automation = runtime.attachment.session_automation().unwrap();
+    assert!(Arc::ptr_eq(&automation, service.automation().unwrap()));
+    assert!(Arc::ptr_eq(&automation.turns, service.turns()));
+
+    let actor = Actor::regular("member-user");
+    service
+        .start_turn(
+            &actor,
+            request_source(),
+            start_turn_request("first", "hello"),
+            None,
+        )
+        .await
+        .unwrap();
+    runtime.shutdown().await.unwrap();
+    assert!(runtime.attachment.session_automation().is_err());
+    assert!(service
+        .start_turn(
+            &actor,
+            request_source(),
+            start_turn_request("second", "hello"),
+            None
+        )
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::ServiceUnavailable));
+}
+
+#[tokio::test]
 async fn management_only_mode_serves_catalog_and_rejects_turns_without_journal_or_binding_changes()
 {
     let storage = Arc::new(
@@ -293,7 +368,8 @@ async fn management_only_mode_serves_catalog_and_rejects_turns_without_journal_o
         auth.clone(),
         auth,
         crate::ExecutionCapabilities::with_environment(manager),
-    );
+    )
+    .unwrap();
     let actor = Actor::regular("member-user");
     let mut existing = crate::test_support::test_session_record("existing-mgmt-session");
     existing.user_id = actor.user_id.clone();
@@ -377,4 +453,28 @@ async fn management_only_mode_serves_catalog_and_rejects_turns_without_journal_o
         .unwrap_err()
         .is_code(talos_error::ErrorCode::ServiceUnavailable));
     assert!(std::fs::read_dir(home.path()).unwrap().next().is_none());
+}
+
+#[tokio::test]
+async fn sessions_and_turns_share_one_owner_and_peer_during_admission() {
+    use talos_error::{ErrorCode, SessionOwnerKind};
+    use talos_run_control::SessionOwner;
+
+    let (service, _store) = test_application_mode(TestAgentExecutionMode::Accepted).await;
+    let locks = tempfile::tempdir().unwrap();
+    let peer = SessionOwner::new(locks.path(), SessionOwnerKind::Tui);
+    let id = "shared-owner";
+    service.set_session_owner(SessionOwner::new(locks.path(), SessionOwnerKind::Desktop));
+    service.set_coordinator_id("local-peer".into());
+    let (owner, peer_id) = {
+        let ownership = service.sessions.ownership.read().unwrap();
+        (ownership.owner.clone().unwrap(), ownership.peer_id.clone())
+    };
+    let maintenance = owner.pin(id).unwrap();
+    let admission = service.turns.core.pin_session(id).unwrap().unwrap();
+    assert_eq!(service.turns.core.peer_id(), peer_id);
+    drop(maintenance);
+    assert!(peer.pin(id).err().unwrap().is_code(ErrorCode::SessionHeld));
+    drop(admission);
+    peer.pin(id).unwrap();
 }

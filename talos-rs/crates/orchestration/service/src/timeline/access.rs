@@ -20,6 +20,14 @@ impl TalosService {
         actor: &Actor,
         request: SubscribeTimelineRequest,
     ) -> ServiceResult<TimelineSubscription> {
+        // Subscribe before the first asynchronous read. The authorized primary stream
+        // filters both invalidations by Session and closes explicitly on lag.
+        let queue_changes = self.turns.subscribe_queue_changes();
+        let automation_changes = self
+            .session_automation
+            .as_ref()
+            .filter(|_| self.product_automation.get().is_some())
+            .map(|automation| automation.subscribe_changed());
         let (session, events) = self
             .history_reader_with_session(actor, &request.session_id)
             .await?;
@@ -33,17 +41,9 @@ impl TalosService {
             close_on_terminal: request.close_on_terminal.unwrap_or(false),
         };
         let subscription = if request.turn_id.is_none() && session.tree_root_session_id.is_none() {
-            let automation = match &self.session_automation {
-                Some(automation)
-                    if self.product_automation.get().is_some()
-                        && events.event_service().source.is_some() =>
-                {
-                    Some(automation.watch(session).await)
-                }
-                _ => None,
-            };
+            let automation = automation_changes.filter(|_| events.event_service().source.is_some());
             events
-                .subscribe_with_changes(command, self.turns.queue.subscribe_changed(), automation)
+                .subscribe_with_changes(command, queue_changes, automation)
                 .await?
         } else {
             events.subscribe(command).await?

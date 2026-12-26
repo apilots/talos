@@ -19,8 +19,9 @@ impl TurnService {
         &self,
         session: &SessionRecord,
         command: QueueCommand,
-        before_commit: Option<crate::turns::QueueBeforeCommit>,
+        before_commit: Option<crate::turns::TurnBeforeCommit>,
     ) -> TalosResult<QueueReply> {
+        let listing = matches!(command, QueueCommand::List);
         let steer = matches!(command, QueueCommand::Steer { .. });
         let id = &session.id;
         let context = self
@@ -31,6 +32,9 @@ impl TurnService {
         let reply = self
             .message_queue_command_with_hook(context, command, before_commit)
             .await?;
+        if listing {
+            return Ok(reply);
+        }
         self.queue.publish(id, reply.queue.revision);
         let observe = reply.started.is_some() || (reply.active && !reply.queue.messages.is_empty());
         if steer || observe {

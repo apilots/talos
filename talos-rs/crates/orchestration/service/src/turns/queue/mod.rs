@@ -44,10 +44,6 @@ impl TurnQueue {
         }
     }
 
-    pub(crate) fn subscribe_changed(&self) -> broadcast::Receiver<MessageQueueChangedNotification> {
-        self.changed.subscribe()
-    }
-
     pub(super) fn publish(&self, id: &str, revision: u64) {
         let mut revisions = self.revisions.lock().expect("queue projection");
         if changed_revision(&mut revisions, id, revision) {
@@ -66,6 +62,7 @@ impl TurnQueue {
 
     pub(crate) fn forget(&self, session: &str) -> TalosResult<()> {
         self.messages.clear_session(session)?;
+        self.publish(session, 0);
         self.dispatches
             .lock()
             .expect("queue dispatch lock")
@@ -160,6 +157,12 @@ impl SessionDispatch {
 }
 
 impl TurnService {
+    pub(crate) fn subscribe_queue_changes(
+        &self,
+    ) -> broadcast::Receiver<MessageQueueChangedNotification> {
+        self.queue.changed.subscribe()
+    }
+
     pub(crate) async fn message_queue_command(
         &self,
         context: AgentContext,
@@ -173,7 +176,7 @@ impl TurnService {
         &self,
         mut context: AgentContext,
         command: QueueCommand,
-        before_commit: Option<crate::turns::QueueBeforeCommit>,
+        before_commit: Option<crate::turns::TurnBeforeCommit>,
     ) -> TalosResult<QueueReply> {
         let peer = self.core.require_peer_id()?;
         ExecutionCore::validate_coordinator_id(&peer)?;
@@ -210,7 +213,7 @@ impl TurnService {
         coordinator: &str,
         command: QueueCommand,
         bind: QueueResourceBinder,
-        before_commit: Option<crate::turns::QueueBeforeCommit>,
+        before_commit: Option<crate::turns::TurnBeforeCommit>,
     ) -> TalosResult<QueueReply> {
         let id = context.session.session_id.clone();
         self.core.authorize_queue(&context.session)?;
@@ -247,6 +250,7 @@ impl TurnService {
                     }
                     let before = engine.queue.messages.list(&id)?.revision;
                     let mut started = None;
+                    let mut added_message_id = None;
                     if !matches!(command, QueueCommand::List | QueueCommand::Watch(_)) {
                         let _ownership = engine.core.pin_session(&id)?;
                         let _reservation = if refresh {
@@ -265,7 +269,13 @@ impl TurnService {
                             source: Some((binding.clone(), bind)),
                         };
                         started = engine
-                            .apply_queue(&id, &mut candidate, command, before_commit)
+                            .apply_queue(
+                                &id,
+                                &mut candidate,
+                                command,
+                                before_commit,
+                                &mut added_message_id,
+                            )
                             .await
                             .inspect_err(|_| {
                                 if let Some(previous) = &previous {
@@ -282,13 +292,21 @@ impl TurnService {
                         state.notify();
                     }
                     let revision = *state.changed.borrow();
-                    let active = engine
-                        .core
-                        .durable_state(&context.session)
-                        .await?
-                        .active_turn
-                        .is_some()
-                        || state.dispatching.load(std::sync::atomic::Ordering::Acquire) > 0;
+                    let active = if reading {
+                        engine
+                            .sessions
+                            .read_session_execution_state(context.session.clone())
+                            .await?
+                            .is_some_and(|state| state.active_turn.is_some())
+                    } else {
+                        engine
+                            .core
+                            .durable_state(&context.session)
+                            .await?
+                            .active_turn
+                            .is_some()
+                    } || state.dispatching.load(std::sync::atomic::Ordering::Acquire)
+                        > 0;
                     let waiting_for_input =
                         match &engine.core.execution_store {
                             Some(store) if active => store
@@ -300,6 +318,7 @@ impl TurnService {
                             _ => false,
                         };
                     Ok(QueueReply {
+                        added_message_id,
                         waiting_for_input,
                         queue,
                         started,
@@ -339,18 +358,23 @@ impl TurnService {
         id: &str,
         pending: &mut Pending,
         command: QueueCommand,
-        before_commit: Option<crate::turns::QueueBeforeCommit>,
+        before_commit: Option<crate::turns::TurnBeforeCommit>,
+        added_message_id: &mut Option<String>,
     ) -> TalosResult<Option<StartTurnResponse>> {
         use QueueCommand::*;
+        let binding = &pending.source.as_ref().expect("bound queue").0;
         let queue = &self.queue.messages;
         match command {
             Add(input) => {
                 let _guard = match before_commit {
-                    Some(check) => Some(check.await?),
+                    Some(check) => Some(check(binding.context(), &binding.peer).await?),
                     None => None,
                 };
                 agent_protocol::validate_user_input(&input)?;
-                self.core.with_queue_write(|| queue.add(id, input))?;
+                let (_, added) = self
+                    .core
+                    .with_queue_write(|| queue.add_with_receipt(id, input))?;
+                *added_message_id = Some(added);
                 drop(_guard);
                 match self.try_dispatch_next(id, pending).await {
                     Ok(result) => return Ok(result),
@@ -361,7 +385,7 @@ impl TurnService {
             }
             Update { message_id, input } => {
                 let _guard = match before_commit {
-                    Some(check) => Some(check.await?),
+                    Some(check) => Some(check(binding.context(), &binding.peer).await?),
                     None => None,
                 };
                 agent_protocol::validate_user_input(&input)?;
@@ -384,13 +408,12 @@ impl TurnService {
                 turn_id,
                 command,
             } => {
-                let binding = &pending.source.as_ref().expect("bound queue").0;
                 self.steer_queued_entry(binding, &message_id, &turn_id, command)
                     .await?;
             }
             RefreshBinding => {
                 if let Some(check) = before_commit {
-                    let _guard = check.await?;
+                    let _guard = check(binding.context(), &binding.peer).await?;
                 }
             }
             List | Watch(_) => unreachable!(),

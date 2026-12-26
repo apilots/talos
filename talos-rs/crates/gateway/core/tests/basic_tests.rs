@@ -5,7 +5,7 @@ use talos_agent_api::{AgentEventPayload, AgentTurnCompleted};
 use talos_auth::{AuthService, RequestIdentity, UserDto, UserRole, UserService};
 use talos_config::{InMemoryLlmConfigStore, ProviderModelConfig};
 use talos_error::TalosResult;
-use talos_gateway::ServiceGateway;
+use talos_gateway::Gateway;
 use talos_service::config::{ConfigReloadHook, ConfigReloadPlan, ConfigReloadTrigger};
 use talos_service::{Actor, ExecutionCapabilities, TalosService, TimelineEventService};
 use talos_storage::SqliteStorage;
@@ -174,7 +174,7 @@ impl UserService for TestAuthService {
     }
 }
 
-async fn test_gateway() -> ServiceGateway {
+async fn test_gateway() -> Gateway {
     let config = test_config();
     let (storage, store) = test_session_storage().await;
     let directory = tempfile::tempdir().unwrap();
@@ -211,7 +211,7 @@ async fn test_gateway_with_capabilities(
     storage: Arc<SqliteStorage>,
     store: Arc<SqliteSessionStore>,
     capabilities: ExecutionCapabilities,
-) -> ServiceGateway {
+) -> Gateway {
     let nodes = talos_service::NodeAccess::local(
         Arc::new(talos_store::node::SqliteNodeStore::new(&storage)),
         Default::default(),
@@ -223,17 +223,20 @@ async fn test_gateway_with_capabilities(
     let auth = Arc::new(TestAuthService);
     let auth_service: Arc<dyn AuthService> = auth.clone();
     let user_service: Arc<dyn UserService> = auth;
-    let service = Arc::new(TalosService::with_execution_capabilities(
-        nodes,
-        session_store,
-        project_store,
-        event_service,
-        config,
-        auth_service,
-        user_service,
-        capabilities,
-    ));
-    ServiceGateway::new(service)
+    let service = Arc::new(
+        TalosService::with_execution_capabilities(
+            nodes,
+            session_store,
+            project_store,
+            event_service,
+            config,
+            auth_service,
+            user_service,
+            capabilities,
+        )
+        .unwrap(),
+    );
+    Gateway::new(service)
 }
 
 #[path = "basic_tests/context_usage_tests.rs"]
@@ -409,10 +412,4 @@ async fn gateway_patch_session_rejects_missing_session_id() {
     assert!(result
         .as_ref()
         .is_err_and(|error| error.is_code(talos_error::ErrorCode::InvalidRequest)));
-}
-
-#[tokio::test]
-async fn gateway_start_is_available() {
-    let gateway = test_gateway().await;
-    gateway.start().await.expect("gateway should start");
 }

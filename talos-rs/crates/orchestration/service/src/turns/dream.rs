@@ -11,20 +11,28 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::SqliteExecutionStore;
 
 use super::driver::execution_unavailable;
-use super::session_gate::SessionGate;
+use super::session_gate::Reservation;
 use super::{session_instance_key, ExecutionCore};
+use tokio_util::task::task_tracker::TaskTrackerToken;
+
+type DreamGuards = (
+    Reservation,
+    Option<talos_run_control::SessionLease>,
+    TaskTrackerToken,
+);
 
 impl ExecutionCore {
     pub(crate) async fn form_dream_memory(
         &self,
         mut params: DreamMemoryParams,
+        admission: TaskTrackerToken,
     ) -> TalosResult<DreamMemoryResult> {
         let peer = self.require_peer_id()?;
         Self::validate_coordinator_id(&peer)?;
         let session = self.validate_local_session(params.session, false)?;
         params.session = session.clone();
-        let _owner = self.pin_session(&session.session_id)?;
-        let _reflection = self.session_gate.reflection(&session, &peer)?;
+        let owner = self.pin_session(&session.session_id)?;
+        let reflection = self.session_gate.reflection(&session, &peer)?;
         let store = self
             .execution_store
             .as_ref()
@@ -37,7 +45,7 @@ impl ExecutionCore {
             |context| self.harness(&session_instance_key(context)),
             |context| bind(context),
             &self.stopped,
-            Some(&self.session_gate),
+            Some((reflection, owner, admission)),
         )
         .await
     }
@@ -49,7 +57,7 @@ pub(crate) async fn form_dream_memory_with<FH, FB, FutB>(
     resolve_harness: FH,
     bind_resources: FB,
     stopped: &tokio_util::sync::CancellationToken,
-    session_gate: Option<&SessionGate>,
+    guards: Option<DreamGuards>,
 ) -> TalosResult<DreamMemoryResult>
 where
     FH: FnOnce(&AgentSessionContext) -> TalosResult<Arc<dyn AgentHarness>>,
@@ -145,22 +153,36 @@ where
     let (mut sender, receiver) = tokio::sync::oneshot::channel();
     let store = store.clone();
     let stopped = stopped.clone();
-    let session_gate = session_gate.cloned();
     tokio::spawn(async move {
-        let _resources = resources;
-        let result = tokio::select! {
-            biased;
-            () = sender.closed() => Err(TalosError::new(ErrorCode::Cancelled, "Dream Memory formation was cancelled.")),
-            _ = stopped.cancelled() => Err(execution_unavailable()),
-            result = harness.form_session_memory(context.clone(), observe) => result,
-        };
-        if let Err(error) = &result {
-            if error.is_code(ErrorCode::RunCleanupUnconfirmed) {
-                if let Some(gate) = &session_gate {
-                    let _ = gate.mark_maintenance_cleanup_unconfirmed(&context.session_id);
+        let cancellation = tokio_util::sync::CancellationToken::new();
+        // Caller cancellation must not release the lease until RunControl settles.
+        let result = {
+            let formation = async {
+                let call =
+                    harness.form_session_memory(context.clone(), observe, cancellation.clone());
+                match &guards {
+                    Some((reservation, _, _)) => {
+                        reservation
+                            .track_cleanup(super::session_gate::CleanupOperation::Dream, call)
+                            .await
+                    }
+                    None => call.await,
                 }
+            };
+            tokio::pin!(formation);
+            tokio::select! {
+                biased;
+                () = sender.closed() => {
+                    cancellation.cancel();
+                    formation.await
+                },
+                () = stopped.cancelled() => {
+                    cancellation.cancel();
+                    formation.await
+                },
+                result = &mut formation => result,
             }
-        }
+        };
         let outcome = async {
             let Some((cursor, mut formation)) = observation.lock().await.take() else {
                 result?;
@@ -186,6 +208,9 @@ where
             })
         }
         .await;
+        // Keep shutdown waiting for the final Store write even if the caller left.
+        drop(resources);
+        drop(guards);
         if let Err(Err(error)) = sender.send(outcome) {
             talos_logging::report_error(&error);
         }

@@ -1,5 +1,6 @@
 //! Protocol adaptation for local execution management APIs.
-use super::manager::{actor, Manager};
+use super::manager::Manager;
+use crate::workspace::environment_actor as actor;
 use agent_protocol::{
     AgentFuture, EnvironmentContext, NodeEnvironment, PluginChange, PluginInstall, PluginPrepared,
     PluginUpdate,
@@ -161,35 +162,8 @@ impl NodeEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<SessionActivityResponse>> {
         Box::pin(async move {
             actor(&context)?;
-            let agents = self.agents()?;
-            let key = talos_agent::ProviderInstanceKey::for_session(
-                params.provider_kind,
-                params.bound_agent_id.as_deref(),
-            );
-            let harness = agents.target_harnesses().harness(&key)?;
-            let workspace = agents.workspace(&context, &key)?;
-            let _source = if params.action == SessionActivityAction::NativeHistory {
-                let owner = self.session_owner.as_ref().ok_or_else(|| {
-                    TalosError::new(
-                        ErrorCode::ServiceUnavailable,
-                        "Execution runtime is unavailable.",
-                    )
-                })?;
-                Some(owner.pin(&params.session_id)?)
-            } else {
-                None
-            };
-            harness
-                .session_activity(
-                    agent_protocol::AgentSessionContext {
-                        provider_kind: params.provider_kind,
-                        bound_agent_id: params.bound_agent_id,
-                        session_id: params.session_id,
-                        workspace,
-                        definition: None,
-                    },
-                    params.action,
-                )
+            self.agents()?
+                .session_activity(&context, params, self.session_owner.as_ref())
                 .await
         })
     }
@@ -200,30 +174,9 @@ impl NodeEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<AgentProviderListResponse>> {
         Box::pin(async move {
             actor(&context)?;
-            Ok(AgentProviderListResponse {
-                data: [
-                    AgentProviderKind::Kernel,
-                    AgentProviderKind::Codex,
-                    AgentProviderKind::Antigravity,
-                    AgentProviderKind::Pi,
-                    AgentProviderKind::Claude,
-                ]
-                .into_iter()
-                .map(|provider_kind| {
-                    // Server-only environments expose the kernel catalog without Agent management.
-                    let unavailable_reason = match &self.definitions {
-                        Some(agents) => agents.unavailable_reason(provider_kind),
-                        None if provider_kind == AgentProviderKind::Kernel => None,
-                        None => Some(AgentProviderUnavailableReason::NotBundled),
-                    };
-                    AgentProviderAvailability {
-                        provider_kind,
-                        available: unavailable_reason.is_none(),
-                        unavailable_reason,
-                    }
-                })
-                .collect(),
-            })
+            Ok(crate::agents::catalog::provider_availability(
+                self.definitions.as_ref(),
+            ))
         })
     }
 
@@ -412,7 +365,26 @@ impl NodeEnvironment for Manager {
         context: EnvironmentContext,
         params: agent_protocol::McpAuthenticationStartParams,
     ) -> AgentFuture<'_, TalosResult<McpAuthenticationStartResponse>> {
-        Box::pin(Manager::start_mcp_authentication(self, context, params))
+        Box::pin(async move {
+            actor(&context)?;
+            if let agent_protocol::McpOAuthCallbackTarget::ControlPlaneRelay { uri } =
+                &params.callback_target
+            {
+                if uri
+                    != &talos_mcp::mcp_relay_callback_uri(
+                        &self.workspace.snapshot().cloud.agent_base_url,
+                    )?
+                {
+                    return Err(TalosError::new(
+                        ErrorCode::PermissionDenied,
+                        "MCP callback origin is not the configured control plane.",
+                    ));
+                }
+            }
+            self.plugins()?
+                .start_mcp_authentication_with_callback(params, Some(context.user_id))
+                .await
+        })
     }
     fn complete_mcp_authentication(
         &self,
@@ -490,35 +462,54 @@ impl NodeEnvironment for Manager {
         context: EnvironmentContext,
         params: MemoryFileListRequest,
     ) -> AgentFuture<'_, TalosResult<MemoryFileListResponse>> {
-        self.workspace.list_memory_files(context, params)
+        Box::pin(async move {
+            let (actor, memory) = self.workspace.memory(&context)?;
+            memory.list_files_with_request(&actor, params).await
+        })
     }
     fn read_memory_file(
         &self,
         context: EnvironmentContext,
         params: MemoryFileReadRequest,
     ) -> AgentFuture<'_, TalosResult<MemoryFileReadResponse>> {
-        self.workspace.read_memory_file(context, params)
+        Box::pin(async move {
+            let (actor, memory) = self.workspace.memory(&context)?;
+            Ok(MemoryFileReadResponse {
+                file: memory.read_file_with_request(&actor, params).await?,
+            })
+        })
     }
     fn write_memory_file(
         &self,
         context: EnvironmentContext,
         params: MemoryFileWriteRequest,
     ) -> AgentFuture<'_, TalosResult<MemoryFileWriteResponse>> {
-        self.workspace.write_memory_file(context, params)
+        Box::pin(async move {
+            let (actor, memory) = self.workspace.memory(&context)?;
+            Ok(MemoryFileWriteResponse {
+                file: memory.write_file_with_request(&actor, params).await?,
+            })
+        })
     }
     fn search_memory(
         &self,
         context: EnvironmentContext,
         params: MemorySearchRequest,
     ) -> AgentFuture<'_, TalosResult<MemorySearchResponse>> {
-        self.workspace.search_memory(context, params)
+        Box::pin(async move {
+            let (actor, memory) = self.workspace.memory(&context)?;
+            memory.search(&actor, params).await
+        })
     }
     fn get_memory(
         &self,
         context: EnvironmentContext,
         params: MemoryGetRequest,
     ) -> AgentFuture<'_, TalosResult<MemoryGetResponse>> {
-        self.workspace.get_memory(context, params)
+        Box::pin(async move {
+            let (actor, memory) = self.workspace.memory(&context)?;
+            memory.get(&actor, params).await
+        })
     }
     fn list_skills(
         &self,
@@ -613,49 +604,21 @@ impl NodeEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<ModelListResponse>> {
         Box::pin(async move {
             actor(&context)?;
-            if params.provider_kind.is_some() && params.agent_id.is_some() {
+            crate::model::validate_selection(params.provider_kind, params.agent_id.as_deref())?;
+            if let Some(agents) = &self.definitions {
+                if let Some(catalog) = agents.model_catalog(&context, params).await? {
+                    return Ok(catalog);
+                }
+            } else if params
+                .provider_kind
+                .is_some_and(|kind| kind != AgentProviderKind::Kernel)
+            {
                 return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "Specify either providerKind or agentId, not both.",
+                    ErrorCode::ServiceUnavailable,
+                    "Agent definitions unavailable",
                 ));
             }
-            if let Some(agent_id) = params.agent_id {
-                if let Some(agents) = &self.definitions {
-                    let key = talos_agent::ProviderInstanceKey::Agent(agent_id);
-                    let harness = agents.catalog_harness(&key)?;
-                    if let Some(catalog) = harness
-                        .model_catalog(agents.workspace(&context, &key)?, params.refresh)
-                        .await?
-                    {
-                        return Ok(catalog);
-                    }
-                }
-                let config = self.snapshot();
-                return ModelListResponse::configured(&config, None);
-            }
-            match params.provider_kind.unwrap_or(AgentProviderKind::Kernel) {
-                AgentProviderKind::Kernel => {
-                    if let Some(agents) = &self.definitions {
-                        return agents
-                            .provider_models(&context, AgentProviderKind::Kernel, params.refresh)
-                            .await;
-                    }
-                    let config = self.snapshot();
-                    ModelListResponse::configured(&config, None)
-                }
-                provider => {
-                    self.definitions
-                        .as_ref()
-                        .ok_or_else(|| {
-                            TalosError::new(
-                                ErrorCode::ServiceUnavailable,
-                                "Agent definitions unavailable",
-                            )
-                        })?
-                        .provider_models(&context, provider, params.refresh)
-                        .await
-                }
-            }
+            ModelListResponse::configured(&self.workspace.snapshot(), None)
         })
     }
     fn preview_resource(

@@ -39,34 +39,30 @@ fn valid_allocated_name(name: &str) -> bool {
 
 /// Persisted Git identity, distinct from the caller's idempotency key.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum OperationId<'a> {
-    Legacy(Uuid),
-    Named { id: Uuid, name: &'a str },
+pub(super) struct OperationId<'a> {
+    pub(super) id: Uuid,
+    pub(super) name: &'a str,
 }
 
 impl<'a> OperationId<'a> {
     pub(super) fn decode(raw: &'a str) -> TalosResult<Self> {
         let (id, name) = raw
             .split_once(':')
-            .map_or((raw, None), |(id, name)| (id, Some(name)));
+            .filter(|(_, name)| valid_allocated_name(name))
+            .ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "Invalid worktree operation name.",
+                )
+            })?;
         let id = Uuid::parse_str(id).map_err(|error| {
             TalosError::internal_with_source("Read worktree operation identity.", error)
         })?;
-        match name {
-            None => Ok(Self::Legacy(id)),
-            Some(name) if valid_allocated_name(name) => Ok(Self::Named { id, name }),
-            Some(_) => Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Invalid worktree operation name.",
-            )),
-        }
+        Ok(Self { id, name })
     }
 
     fn encode(&self) -> String {
-        match self {
-            Self::Legacy(id) => id.to_string(),
-            Self::Named { id, name } => format!("{id}:{name}"),
-        }
+        format!("{}:{}", self.id, self.name)
     }
 }
 
@@ -111,7 +107,7 @@ pub(crate) async fn canonicalize_existing_ancestor(path: &Path) -> TalosResult<P
     }
 }
 
-async fn resolve_project(home: &Path, list: Option<&str>, create: bool) -> TalosResult<PathBuf> {
+async fn resolve_project(home: &Path, list: &str, create: bool) -> TalosResult<PathBuf> {
     let home = if create {
         fs::create_dir_all(home).await.map_err(path_error)?;
         fs::canonicalize(home).await.map_err(path_error)?
@@ -120,17 +116,15 @@ async fn resolve_project(home: &Path, list: Option<&str>, create: bool) -> Talos
     };
     let mut dir = home.join("worktrees");
     ensure_dir(&dir, create).await?;
-    if let Some(list) = list {
-        // The first porcelain record is the main worktree, even from a linked checkout.
-        let name = list
-            .split('\0')
-            .next()
-            .and_then(|line| line.strip_prefix("worktree "))
-            .and_then(|path| Path::new(path).file_name())
-            .ok_or_else(TalosError::authorization_denied)?;
-        dir.push(name);
-        ensure_dir(&dir, create).await?;
-    }
+    // The first porcelain record is the main worktree, even from a linked checkout.
+    let name = list
+        .split('\0')
+        .next()
+        .and_then(|line| line.strip_prefix("worktree "))
+        .and_then(|path| Path::new(path).file_name())
+        .ok_or_else(TalosError::authorization_denied)?;
+    dir.push(name);
+    ensure_dir(&dir, create).await?;
     Ok(dir)
 }
 
@@ -149,7 +143,7 @@ async fn resolve_slot(
         ));
     }
     let list = git(repo, &["worktree", "list", "--porcelain", "-z"]).await?;
-    let parent = resolve_project(home, Some(&list), create).await?;
+    let parent = resolve_project(home, &list, create).await?;
     let registered: HashSet<_> = list
         .split('\0')
         .filter_map(|field| field.strip_prefix("worktree "))
@@ -212,7 +206,7 @@ pub(super) async fn allocate(
 ) -> TalosResult<String> {
     let (name, _) = resolve_slot(home, repo, requested, store, true).await?;
     // Keep the suffix stable if Git succeeds but the final receipt fails.
-    Ok(OperationId::Named {
+    Ok(OperationId {
         id: Uuid::new_v4(),
         name: &name,
     }
@@ -220,16 +214,11 @@ pub(super) async fn allocate(
 }
 
 pub(super) async fn checkout(home: &Path, repo: &Path, operation: &str) -> TalosResult<PathBuf> {
-    match OperationId::decode(operation)? {
-        OperationId::Named { name, .. } => {
-            let list = git(repo, &["worktree", "list", "--porcelain", "-z"]).await?;
-            Ok(resolve_project(home, Some(&list), true).await?.join(name))
-        }
-        // Started receipts from before named worktrees used a flat UUID path.
-        OperationId::Legacy(id) => Ok(resolve_project(home, None, true)
-            .await?
-            .join(id.simple().to_string())),
-    }
+    let operation = OperationId::decode(operation)?;
+    let list = git(repo, &["worktree", "list", "--porcelain", "-z"]).await?;
+    Ok(resolve_project(home, &list, true)
+        .await?
+        .join(operation.name))
 }
 
 #[cfg(test)]
@@ -237,13 +226,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn operation_codec_accepts_legacy_and_allocator_suffixes_only() {
+    fn operation_codec_requires_a_name_and_accepts_allocator_suffixes() {
         let id = Uuid::new_v4();
         let full = "a".repeat(MAX_SLUG_LEN);
         assert!(valid_slug(&full));
         assert!(!valid_slug(&format!("{full}-2")));
+        assert!(OperationId::decode(&id.to_string()).is_err());
         for raw in [
-            id.to_string(),
             format!("{id}:fix-v2"),
             format!("{id}:{full}-2"),
             format!("{id}:{full}-{MAX_INDEX}"),

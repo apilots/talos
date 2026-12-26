@@ -13,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 /// Local host execution boundary owning one execution lifecycle and its resource ports.
 pub struct ExecutionHost {
     pub(crate) attached: AtomicBool,
+    pub(crate) delivery_drain: tokio::sync::OnceCell<TalosResult<()>>,
     pub(crate) session_owner: talos_run_control::SessionOwner,
     pub(crate) session_gate: SessionGate,
     pub(crate) environment: Arc<dyn agent_protocol::NodeEnvironment>,
@@ -192,6 +193,7 @@ impl crate::assembly::ExecutionRuntime {
         let manager = Arc::new(self.build_manager(Some(session_owner.clone())));
         let host = Arc::new(ExecutionHost {
             attached: AtomicBool::new(false),
+            delivery_drain: Default::default(),
             session_owner,
             session_gate,
             environment: manager,
@@ -430,16 +432,25 @@ pub(crate) mod tests {
         .await
         .unwrap();
         let auth = Arc::new(crate::assembly::runtime_tests::TestAuthService);
-        let service = talos_service::TalosService::with_execution_capabilities(
-            talos_service::NodeAccess::local(node_store, Default::default()),
-            sessions.clone(),
-            projects,
-            Arc::new(talos_service::TimelineEventService::new()),
-            config,
-            auth.clone(),
-            auth,
-            capabilities,
-        );
+        let assemble = |capabilities| {
+            talos_service::TalosService::with_execution_capabilities(
+                talos_service::NodeAccess::local(node_store.clone(), Default::default()),
+                sessions.clone(),
+                projects.clone(),
+                Arc::new(talos_service::TimelineEventService::new()),
+                config.clone(),
+                auth.clone(),
+                auth.clone(),
+                capabilities,
+            )
+        };
+        let service = assemble(capabilities.clone()).unwrap();
+        assert!(assemble(capabilities)
+            .err()
+            .unwrap()
+            .is_code(ErrorCode::Conflict));
+        service.start_session_automation().unwrap();
+        assert!(host.has_automation_scheduler());
         host.shutdown().await.unwrap();
         let err = service
             .start_turn(

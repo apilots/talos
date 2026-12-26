@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
@@ -362,7 +361,8 @@ pub(crate) async fn service_from_caps(
         auth.clone(),
         auth,
         caps,
-    );
+    )
+    .unwrap();
     (svc, sessions)
 }
 
@@ -410,7 +410,6 @@ pub(crate) fn bind_provider_harness<P: AgentProvider + Clone>(
         config: Arc<RwLock<Config>>,
         store: Arc<SqliteExecutionStore>,
         plugins: PluginManagerService,
-        env: BTreeMap<String, String>,
         provider: P,
         target_agent_id: Option<String>,
     }
@@ -423,12 +422,6 @@ pub(crate) fn bind_provider_harness<P: AgentProvider + Clone>(
         }
         fn plugin_manager(&self) -> &PluginManagerService {
             &self.plugins
-        }
-        fn provider_env(&self) -> &BTreeMap<String, String> {
-            &self.env
-        }
-        fn launch_environment(&self, l: &ExternalAgentLaunchConfig) -> BTreeMap<String, String> {
-            l.env.clone()
         }
         fn prepare(
             &self,
@@ -459,7 +452,7 @@ pub(crate) fn bind_provider_harness<P: AgentProvider + Clone>(
         fn check_provider(
             &self,
             _: AgentProviderKind,
-            _: &BTreeMap<String, String>,
+            _: Option<&ExternalAgentLaunchConfig>,
         ) -> Option<AgentProviderUnavailableReason> {
             None
         }
@@ -497,7 +490,6 @@ pub(crate) fn bind_provider_harness<P: AgentProvider + Clone>(
         config: Arc::new(RwLock::new(config)),
         store,
         plugins,
-        env: BTreeMap::new(),
         provider,
         target_agent_id: bound_agent_id.map(str::to_owned),
     });

@@ -3,7 +3,7 @@ use super::*;
 
 talos_app_protocol::gateway_method_policy! {
     app_server_dispatch_policy, standard;
-    no_arg: TrajectoryCapabilities;
+    no_arg: TrajectoryCapabilities, ComputerLocal;
     reject:
         Initialize, DesktopStreamOpen, DesktopStreamSend, DesktopStreamClose,
         DesktopComputerIdentity, DesktopComputerEnroll, TurnStart, EventSubscribe, EventUnsubscribe;
@@ -12,13 +12,6 @@ talos_app_protocol::gateway_method_policy! {
 macro_rules! dispatch_arm {
     (@policy reject $self:ident, $actor:ident, $variant:ident, $fn:ident, $params:ident) => {
         Err(ApiError::new(ErrorCode::InvalidRequest))
-    };
-    (@policy standard $self:ident, $actor:ident, ComputerLocal, $fn:ident, $params:ident) => {
-        to_value(
-            Box::pin(async move { $self.app.local_computer($actor).await })
-                .await
-                .map_err(talos_error_to_api_error)?,
-        )
     };
     (@policy no_arg $self:ident, $actor:ident, $variant:ident, $fn:ident, $params:ident) => {
         to_value(
@@ -41,8 +34,7 @@ macro_rules! dispatch_arm {
             request,
             data_base64,
         } = $params;
-        let data =
-            decode_file_upload_data(&data_base64, $self.app.files.limits().max_upload_bytes)?;
+        let data = decode_file_upload_data(&data_base64, $self.gateway.max_upload_bytes())?;
         let body = Box::pin(futures_util::stream::iter([Ok(data)]));
         to_value(
             Box::pin(async move { $self.gateway.upload_file($actor, request, body).await })

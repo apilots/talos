@@ -40,10 +40,7 @@ impl AgentRuntime {
             launch.command.is_some()
                 || agents
                     .factory
-                    .check_provider(
-                        definition.provider_kind(),
-                        &agents.factory.launch_environment(launch),
-                    )
+                    .check_provider(definition.provider_kind(), Some(launch))
                     .is_none()
         })
     }
@@ -412,7 +409,6 @@ impl AgentDefinitions {
                 name: params.name,
                 enabled: params.enabled,
                 description: nonempty_description(params.description),
-                revision: 0,
                 workspace_scope: AgentWorkspaceScope::Agent,
                 conversation_session_id: Some(uuid::Uuid::new_v4().to_string()),
                 provider: (params.provider_kind != AgentProviderKind::Kernel)
@@ -600,8 +596,7 @@ fn provider_config(kind: AgentProviderKind) -> AgentProviderConfig {
 impl AgentDefinitions {
     /// Check the standard launch entrypoint without starting the adapter.
     pub(crate) fn unavailable_reason(&self, kind: AgentProviderKind) -> Option<Reason> {
-        self.factory
-            .check_provider(kind, self.factory.provider_env())
+        self.factory.check_provider(kind, None)
     }
 
     fn require_default_provider(&self, kind: AgentProviderKind) -> TalosResult<()> {

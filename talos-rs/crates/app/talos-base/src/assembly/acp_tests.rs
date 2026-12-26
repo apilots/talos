@@ -24,7 +24,7 @@ use talos_types::{
 };
 
 use crate::assembly::binding::SqliteAcpBindingStore;
-use talos_service::test_support::harness::{bind_closable_harness_for_test, TestProviderHarness};
+use talos_service::test_support::harness::bind_harness_for_test;
 use talos_store::SqliteExecutionStore;
 
 type Store = Arc<SqliteExecutionStore>;
@@ -55,7 +55,7 @@ mod worktree;
 struct Fixture {
     _home: tempfile::TempDir,
     journal: Store,
-    harness: TestProviderHarness,
+    harness: Arc<dyn AgentHarness>,
     session: AgentSessionContext,
     log: std::path::PathBuf,
 }
@@ -101,7 +101,7 @@ impl Fixture {
         let db = home.path().join("execution.sqlite");
         let journal = Arc::new(SqliteExecutionStore::open(&db).await.unwrap());
         let provider = setup(home.path(), &log, journal.clone());
-        let harness = bind_closable_harness_for_test(
+        let harness = bind_harness_for_test(
             talos_types::AgentProviderKind::Kernel,
             bound_agent_id,
             provider,
@@ -175,14 +175,14 @@ impl Fixture {
             .history_cursor
     }
 
-    fn reopen(&self) -> TestProviderHarness {
+    fn reopen(&self) -> Arc<dyn AgentHarness> {
         let provider = make_provider(
             self._home.path(),
             &self.log,
             self.journal.clone(),
             "agent.py",
         );
-        bind_closable_harness_for_test(
+        bind_harness_for_test(
             self.session.provider_kind,
             self.session.bound_agent_id.as_deref(),
             provider,
@@ -692,7 +692,10 @@ async fn acp_shared_connection_survives_session_close_and_native_restart_resume(
     }
     fixture
         .harness
-        .close_session(fixture.session.clone())
+        .close_session(
+            fixture.session.clone(),
+            fixture.cursor(&fixture.session).await,
+        )
         .await
         .unwrap();
     fixture.run_ok("session-2", "third", "still running").await;
@@ -702,7 +705,10 @@ async fn acp_shared_connection_survives_session_close_and_native_restart_resume(
     // Cold close preserves a binding. Retirement clears the other one locally.
     let before = fixture.methods();
     reopened
-        .close_session(fixture.session.clone())
+        .close_session(
+            fixture.session.clone(),
+            fixture.cursor(&fixture.session).await,
+        )
         .await
         .unwrap();
     let other = AgentSessionContext {
@@ -948,7 +954,10 @@ async fn background_read_resumes_the_bound_session_without_repeating_the_prompt(
     fixture.run_ok("session-1", "start", "watch").await;
     fixture
         .harness
-        .close_session(fixture.session.clone())
+        .close_session(
+            fixture.session.clone(),
+            fixture.cursor(&fixture.session).await,
+        )
         .await
         .unwrap();
     let Response::BackgroundWork { items } = fixture.activity(Action::BackgroundWork).await else {

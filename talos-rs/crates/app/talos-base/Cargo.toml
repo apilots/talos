@@ -8,8 +8,8 @@ license.workspace = true
 # Native cross-project scenario; requires the separately built Sync binary.
 [features]
 default = ["relay-client"]
-server = ["dep:talos-channel"]
-relay-client = ["dep:tower", "dep:tungstenite"]
+server = []
+relay-client = ["dep:tungstenite", "talos-gateway-http/relay-client"]
 acp = ["acp-codex", "acp-antigravity", "acp-pi", "acp-claude"]
 acp-provisioning = ["dep:talos-agent-provider-acp"]
 acp-codex = ["acp-provisioning", "dep:talos-agent-provider-codex"]
@@ -18,7 +18,6 @@ acp-pi = ["acp-provisioning", "dep:talos-agent-provider-pi"]
 acp-claude = ["acp-provisioning", "dep:talos-agent-provider-claude"]
 
 [dependencies]
-tower = { version = "0.4", features = ["util"], optional = true }
 tungstenite = { version = "0.27", optional = true }
 axum = "0.7"
 chrono = { workspace = true }
@@ -51,7 +50,6 @@ talos-agent-provider-claude = { workspace = true, optional = true }
 talos-service = { workspace = true }
 talos-auth = { path = "../../infra/auth" }
 talos-automation = { workspace = true }
-talos-channel = { workspace = true, optional = true }
 talos-config = { workspace = true }
 talos-error = { workspace = true }
 talos-fs = { workspace = true }

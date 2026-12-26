@@ -76,8 +76,6 @@ fn source() -> SessionSource {
     SessionSource {
         source_type: SessionSourceType::System,
         source_provider: SessionSourceProvider::Http,
-        channel_id: None,
-        thread_id: None,
         environment: None,
     }
 }
@@ -108,13 +106,8 @@ async fn agent_context_is_built_once_from_session_authorities() {
     let config = config_with_model("anthropic", "global-model");
     let mut expected_workspace = config.resolve_workspace("default", "user-1").unwrap();
     expected_workspace.root.clear();
-    let (sessions, projects) = sqlite_stores().await;
-    let service = leaked_session_service(sessions, projects.clone(), config).await;
+    let (service, projects, mut session) = compatibility_tests::dedicated_session(config).await;
     let project = seed_project(&service, &projects, "user-1").await;
-    let mut session = service
-        .create_session(create_session_params(source(), "agent-1", None))
-        .await
-        .unwrap();
     session.project_id = Some(project.project_id.clone());
     session.environment = Some(talos_types::talos::TalosSessionEnvironment {
         directory: std::path::PathBuf::from("/remote/workspace"),
@@ -743,11 +736,7 @@ async fn existing_control_plane_workspace_is_not_an_implicit_working_directory()
     );
     let workspace = config.resolve_workspace("default", "user-1").unwrap();
     std::fs::create_dir_all(&workspace.root).unwrap();
-    let service = isolated_session_service(config).await;
-    let session = service
-        .create_session(create_session_params(source(), "agent-1", None))
-        .await
-        .unwrap();
+    let (service, _, session) = compatibility_tests::dedicated_session(config).await;
     let context = service
         .build_agent_context(&session, AgentTurnRef::new(&session.id, "turn-1"))
         .await

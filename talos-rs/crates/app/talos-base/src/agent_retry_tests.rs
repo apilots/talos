@@ -241,10 +241,10 @@ async fn deleted_agent_keeps_history_until_owner_deletes_the_session() {
         .await
         .unwrap();
     let journal = runtime.execution.as_ref().unwrap().execution_store();
-    tokio::time::timeout(Duration::from_secs(10), async {
+    let terminal_offset = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let terminal = journal.terminal_events(session_id, None, 1).await.unwrap();
-            if let Some((_, event)) = terminal.first() {
+            if let Some((offset, event)) = terminal.first() {
                 assert!(
                     matches!(
                         event.payload,
@@ -252,17 +252,23 @@ async fn deleted_agent_keeps_history_until_owner_deletes_the_session() {
                     ),
                     "{event:?}"
                 );
-                break;
+                break *offset;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await
     .expect("Execution runtime did not finish the Agent turn");
-    tokio::time::timeout(
-        Duration::from_secs(10),
-        runtime.service.drain_execution_delivery(),
-    )
+    // Draining shuts down delivery permanently. This runtime must still admit deletion.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while talos_store::test_fixtures::delivery_cursor(&journal, session_id)
+            .await
+            .unwrap()
+            .is_none_or(|cursor| cursor.offset < terminal_offset)
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
     .await
     .expect("Post-turn execution delivery did not settle");
     let scope = journal.session_scope(session_id).await.unwrap().unwrap();

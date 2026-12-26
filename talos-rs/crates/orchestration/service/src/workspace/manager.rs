@@ -29,19 +29,18 @@ impl Workspace {
             memory_service: None,
         }
     }
-    pub fn memory(
+    pub(crate) fn memory(
         &self,
         context: &EnvironmentContext,
-    ) -> TalosResult<crate::workspace::MemoryService> {
-        self.memory_service
-            .as_ref()
-            .ok_or_else(|| {
-                TalosError::new(
-                    ErrorCode::ServiceUnavailable,
-                    "Memory service is unavailable",
-                )
-            })?
-            .with_config(self.workspace_config(context)?)
+    ) -> TalosResult<(talos_auth::Actor, crate::workspace::MemoryService)> {
+        let service = self.memory_service.as_ref().ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Memory service is unavailable",
+            )
+        })?;
+        let (actor, config) = self.workspace_config(context)?;
+        Ok((actor, service.with_config(config)?))
     }
     pub(crate) fn set_worktrees(&mut self, worktrees: Arc<super::WorktreeService>) {
         self.worktrees = Some(worktrees);
@@ -55,25 +54,27 @@ impl Workspace {
         self.workspace_memory = memory;
     }
 
-    fn workspace_config(&self, context: &EnvironmentContext) -> TalosResult<Config> {
-        environment_actor(context)?;
+    fn workspace_config(
+        &self,
+        context: &EnvironmentContext,
+    ) -> TalosResult<(talos_auth::Actor, Config)> {
+        let actor = environment_actor(context)?;
         let mut config = self.snapshot();
         if let Some(id) = &context.workspace_id {
             config.resolve_workspace(id, &context.user_id)?;
             config.workspaces.default_workspace_id = id.clone();
         }
-        Ok(config)
+        Ok((actor, config))
     }
     pub fn docs(
         &self,
         context: &EnvironmentContext,
     ) -> TalosResult<crate::workspace::WorkspaceDocService> {
-        Ok(
-            crate::workspace::WorkspaceDocService::new(self.workspace_config(context)?)
-                .with_user_workspace_memory(self.workspace_memory.clone()),
-        )
+        let (_, config) = self.workspace_config(context)?;
+        Ok(crate::workspace::WorkspaceDocService::new(config)
+            .with_user_workspace_memory(self.workspace_memory.clone()))
     }
-    fn snapshot(&self) -> Config {
+    pub(crate) fn snapshot(&self) -> Config {
         self.config
             .read()
             .expect("Execution config lock poisoned")
@@ -83,67 +84,6 @@ impl Workspace {
         FsService::new(self.snapshot().fs.directory_picker, self.home.clone())
     }
 
-    pub fn list_memory_files(
-        &self,
-        context: EnvironmentContext,
-        params: MemoryFileListRequest,
-    ) -> AgentFuture<'_, TalosResult<MemoryFileListResponse>> {
-        Box::pin(async move {
-            self.memory(&context)?
-                .list_files_with_request(&environment_actor(&context)?, params)
-                .await
-        })
-    }
-    pub fn read_memory_file(
-        &self,
-        context: EnvironmentContext,
-        params: MemoryFileReadRequest,
-    ) -> AgentFuture<'_, TalosResult<MemoryFileReadResponse>> {
-        Box::pin(async move {
-            Ok(MemoryFileReadResponse {
-                file: self
-                    .memory(&context)?
-                    .read_file_with_request(&environment_actor(&context)?, params)
-                    .await?,
-            })
-        })
-    }
-    pub fn write_memory_file(
-        &self,
-        context: EnvironmentContext,
-        params: MemoryFileWriteRequest,
-    ) -> AgentFuture<'_, TalosResult<MemoryFileWriteResponse>> {
-        Box::pin(async move {
-            Ok(MemoryFileWriteResponse {
-                file: self
-                    .memory(&context)?
-                    .write_file_with_request(&environment_actor(&context)?, params)
-                    .await?,
-            })
-        })
-    }
-    pub fn search_memory(
-        &self,
-        context: EnvironmentContext,
-        params: MemorySearchRequest,
-    ) -> AgentFuture<'_, TalosResult<MemorySearchResponse>> {
-        Box::pin(async move {
-            self.memory(&context)?
-                .search(&environment_actor(&context)?, params)
-                .await
-        })
-    }
-    pub fn get_memory(
-        &self,
-        context: EnvironmentContext,
-        params: MemoryGetRequest,
-    ) -> AgentFuture<'_, TalosResult<MemoryGetResponse>> {
-        Box::pin(async move {
-            self.memory(&context)?
-                .get(&environment_actor(&context)?, params)
-                .await
-        })
-    }
     pub fn workspace_info(
         &self,
         context: EnvironmentContext,

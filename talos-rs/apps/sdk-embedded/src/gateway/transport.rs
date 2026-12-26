@@ -15,7 +15,7 @@ impl EmbeddedServerClient {
         Ok(())
     }
 
-    pub(super) fn gateway(&self) -> &talos_gateway::ServiceGateway {
+    pub(super) fn gateway(&self) -> &talos_gateway::Gateway {
         self.runtime.gateway.as_ref()
     }
 
@@ -68,9 +68,8 @@ impl EmbeddedServerClient {
     ) -> TalosResult<talos_sdk::FileDownloadResponse> {
         let content = self
             .runtime
-            .service
-            .files
-            .read_content(&self.actor, request)
+            .gateway
+            .download_file(&self.actor, request)
             .await?;
         Ok(talos_sdk::FileDownloadResponse {
             file: content.file,
@@ -84,18 +83,7 @@ impl EmbeddedServerClient {
         }
         self.shutdown_result
             .get_or_init(|| async {
-                let subscriptions = self
-                    .subscriptions
-                    .lock()
-                    .expect("embedded subscription lock poisoned")
-                    .take()
-                    .unwrap_or_default();
-                for task in subscriptions.values() {
-                    task.abort();
-                }
-                for (_, task) in subscriptions {
-                    let _ = task.await;
-                }
+                self.subscriptions.shutdown().await;
                 self.runtime.shutdown().await
             })
             .await

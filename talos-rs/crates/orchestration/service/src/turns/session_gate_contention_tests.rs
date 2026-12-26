@@ -183,16 +183,19 @@ async fn build_contention_harness(
     capabilities.test_fixture_mut().test_faults = Some(Arc::new(faults));
     let event_service = Arc::new(TimelineEventService::new(store.clone()));
     let auth = Arc::new(TestAuthService);
-    let service = Arc::new(TalosService::with_execution_capabilities(
-        nodes,
-        store.clone(),
-        project_store,
-        event_service,
-        config,
-        auth.clone(),
-        auth,
-        capabilities,
-    ));
+    let service = Arc::new(
+        TalosService::with_execution_capabilities(
+            nodes,
+            store.clone(),
+            project_store,
+            event_service,
+            config,
+            auth.clone(),
+            auth,
+            capabilities,
+        )
+        .unwrap(),
+    );
     assert!(service.turns().session_gate().shares_state(&expected_gate));
     let locks_dir = tempfile::tempdir().unwrap();
     service.set_session_owner(SessionOwner::new(

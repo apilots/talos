@@ -2,6 +2,8 @@
 //!
 //! Provides HTTP interface for the Talos gateway system.
 
+#[cfg(feature = "relay-client")]
+pub mod relay;
 mod server;
 
 pub use server::{HttpServer, PersonalPreviewRoute, ServerLifecycle, ServerLifecycleState};

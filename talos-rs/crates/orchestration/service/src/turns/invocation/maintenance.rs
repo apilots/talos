@@ -502,6 +502,18 @@ where
         let cache_key = SessionCacheKey::from(&params);
         let (operation_id, invocation_id, control, previous_pending) = self
             .reserve_session_operation(&cache_key, matches!(kind, SessionOperationKind::Close))?;
+        // Cold and repeated closes must not acquire a new Provider handle just to release it.
+        if matches!(kind, SessionOperationKind::Close)
+            && !self.inner.sessions.contains_key(&cache_key)
+        {
+            self.finish_session_operation(
+                &cache_key,
+                &operation_id,
+                invocation_id,
+                previous_pending,
+            );
+            return Ok(());
+        }
         let cached = match self.session(params, &control, Some(invocation_id)).await {
             Ok(session) => session,
             Err(error) => {
@@ -547,6 +559,21 @@ where
                 Arc::ptr_eq(&current.session, &cached.session)
             });
         }
+        if result.is_ok() {
+            use crate::turns::{session_gate, SessionMaintenance};
+            let phase = match kind {
+                SessionOperationKind::Close => Some(SessionMaintenance::Close),
+                SessionOperationKind::Clear => Some(SessionMaintenance::Clear),
+                SessionOperationKind::CancelWaiting(_) => None,
+            };
+            if let Some(phase) = phase {
+                session_gate::provider_cleanup_completed(
+                    &cache_key.session_id,
+                    &operation_id,
+                    session_gate::CleanupOperation::Session(phase),
+                );
+            }
+        }
         self.finish_session_operation(
             &cache_key,
             &operation_id,
@@ -575,7 +602,8 @@ where
                 "Agent Harness is shutting down",
             ));
         }
-        let operation_id = format!("session_operation_{}", Uuid::new_v4().simple());
+        let operation_id = crate::turns::session_gate::cleanup_operation_id(&cache_key.session_id)
+            .unwrap_or_else(|| format!("session_operation_{}", Uuid::new_v4().simple()));
         let invocation_id = self.allocate_invocation_id();
         let control = Arc::new(ActiveRunControl::new(RunControlScope::SessionOperation {
             session_id: cache_key.session_id.clone(),

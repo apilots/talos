@@ -3,15 +3,10 @@ use talos_store::session::SessionRecord;
 
 use super::SessionService;
 
-#[derive(Default)]
-pub(super) struct SessionExecutionOwnership {
-    peer_id: Option<String>,
-}
-
-impl SessionExecutionOwnership {
-    pub(super) fn with_peer(peer_id: Option<String>) -> Self {
-        Self { peer_id }
-    }
+/// Sessions and Turns must observe the same local lease owner and peer identity.
+pub(crate) struct SessionExecutionOwnership {
+    pub(crate) owner: Option<talos_run_control::SessionOwner>,
+    pub(crate) peer_id: Option<String>,
 }
 
 impl SessionService {
@@ -51,14 +46,10 @@ impl SessionService {
         if self.execution_store.is_none() && self.environment.is_none() {
             return Ok(None);
         }
-        let owner = self
-            .session_owner
-            .read()
-            .expect("session owner lock")
-            .clone();
+        // Reading committed facts must never acquire a lease or repair an orphan.
         crate::turns::durable_state_with(
             &self.session_gate,
-            owner.as_ref(),
+            None,
             self.execution_store.as_ref(),
             self.management_targets.is_some(),
             &session,
@@ -85,23 +76,7 @@ impl SessionService {
         Ok(())
     }
 
-    pub(crate) async fn ensure_session_idle(
-        &self,
-        record: &SessionRecord,
-    ) -> TalosResult<(
-        agent_protocol::AgentSessionContext,
-        talos_types::SessionHistoryCursor,
-    )> {
-        let session = self.build_agent_session_context(record).await?;
-        let cursor = self
-            .read_session_execution_state(session.clone())
-            .await?
-            .map(agent_protocol::SessionExecutionState::into_idle_cursor)
-            .transpose()?
-            .unwrap_or_default();
-        Ok((session, cursor))
-    }
-
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_coordinator_id(&self, peer_id: String) {
         self.ownership
             .write()

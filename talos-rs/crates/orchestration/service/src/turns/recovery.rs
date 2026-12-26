@@ -10,7 +10,9 @@ use super::driver::{execution_unavailable, invalid_request};
 use super::{session_instance_key, ExecutionCore, TurnService};
 use crate::turns::session_gate::SessionGate;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum SessionMaintenance {
+    Close,
     Clear,
     Retire,
 }
@@ -353,29 +355,30 @@ pub(crate) async fn fork_execution_history(
     }
     target.definition = source.definition.clone();
     target.workspace = source.workspace.clone();
-    let native_sessions = harness.is_some_and(|harness| harness.capabilities().native_sessions);
-    store
-        .fork_session_history(&source, &target, at_turn_id, async {
-            if !native_sessions {
-                return Ok(());
-            }
-            // Native forks inherit the cwd, but a checkout belongs to one Session.
-            if store
-                .worktree_binding(&source.workspace.user_id, &source.session_id)
-                .await?
-                .is_some()
-            {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "Cannot fork a native Session bound to a managed worktree.",
-                ));
-            }
-            let harness = harness.ok_or_else(execution_unavailable)?;
-            harness
-                .fork_native_session(source.clone(), target.clone(), at_turn_id.to_owned())
-                .await
-        })
-        .await
+    let prepared = match store
+        .prepare_session_fork(&source, &target, at_turn_id)
+        .await?
+    {
+        talos_store::SessionFork::Replayed(cutoff) => return Ok(cutoff),
+        talos_store::SessionFork::Prepared(prepared) => prepared,
+    };
+    if let Some(harness) = harness.filter(|harness| harness.capabilities().native_sessions) {
+        // Native forks inherit the cwd, but a checkout belongs to one Session.
+        if store
+            .worktree_binding(&source.workspace.user_id, &source.session_id)
+            .await?
+            .is_some()
+        {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Cannot fork a native Session bound to a managed worktree.",
+            ));
+        }
+        harness
+            .fork_native_session(source.clone(), target.clone(), at_turn_id.to_owned())
+            .await?;
+    }
+    prepared.commit().await
 }
 
 impl TurnService {
@@ -404,16 +407,30 @@ impl TurnService {
                 fault(&session.session_id).await?;
             }
         }
-        let _owner = self.core.pin_session(&session.session_id)?;
+        let owner = self.core.pin_session(&session.session_id)?;
         let cursor = self
             .core
             .durable_state(&session)
             .await?
             .into_idle_cursor()?;
-        let _reservation = self
-            .core
-            .session_gate
-            .maintenance(&session, &peer, &cursor)?;
+        // Only destructive maintenance invalidates the bound Session.
+        let reservation = match operation {
+            SessionMaintenance::Close => {
+                self.core
+                    .session_gate
+                    .binding_update(&session, &peer, cursor.clone())?
+            }
+            SessionMaintenance::Clear | SessionMaintenance::Retire => self
+                .core
+                .session_gate
+                .maintenance(&session, &peer, &cursor)?,
+        };
+        // A successful Store reset may have preceded a crash while updating the marker.
+        // Reuse the original cursor so Harness replay cannot advance the generation twice.
+        let retry = reservation.cleanup_retry(operation, owner.as_ref())?;
+        let expected = retry
+            .as_ref()
+            .map_or(expected, |cleanup| cleanup.cursor.clone());
         if let Some(check) = before_clear {
             check.await?;
         }
@@ -421,15 +438,29 @@ impl TurnService {
             &operation,
             self.core.harness(&session_instance_key(&session)),
         ) {
-            (SessionMaintenance::Clear, Ok(harness)) => {
-                harness.clear_session(session.clone(), expected).await
+            (_, Ok(harness)) if retry.is_some() && harness.capabilities().native_sessions => {
+                return Err(TalosError::new(
+                    ErrorCode::RunCleanupUnconfirmed,
+                    "Native Session cleanup requires confirmation from the original Provider.",
+                ));
             }
-            (SessionMaintenance::Retire, Ok(harness)) => {
-                harness.retire_session(session.clone(), expected).await
+            (_, Ok(harness)) => {
+                let call = match operation {
+                    SessionMaintenance::Close => harness.close_session(session.clone(), expected),
+                    SessionMaintenance::Clear => harness.clear_session(session.clone(), expected),
+                    SessionMaintenance::Retire => harness.retire_session(session.clone(), expected),
+                };
+                reservation
+                    .track_cleanup(
+                        super::session_gate::CleanupOperation::Session(operation),
+                        call,
+                    )
+                    .await
             }
             (SessionMaintenance::Retire, Err(error))
-                if error.is_code(ErrorCode::ResourceNotFound)
-                    || error.is_code(ErrorCode::ServiceUnavailable) =>
+                if retry.is_none()
+                    && (error.is_code(ErrorCode::ResourceNotFound)
+                        || error.is_code(ErrorCode::ServiceUnavailable)) =>
             {
                 let (Some(store), Some(worktrees)) =
                     (&self.core.execution_store, &self.core.worktrees)
@@ -445,14 +476,10 @@ impl TurnService {
             }
             (_, Err(error)) => return Err(error),
         };
-        if let Err(error) = &result {
-            if error.is_code(ErrorCode::RunCleanupUnconfirmed) {
-                self.core
-                    .session_gate
-                    .mark_maintenance_cleanup_unconfirmed(&session.session_id)?;
-            }
-        }
         result?;
+        if matches!(operation, SessionMaintenance::Close) {
+            return Ok(());
+        }
         if matches!(operation, SessionMaintenance::Retire) {
             self.queue.forget(&session.session_id)?;
         }
@@ -462,10 +489,48 @@ impl TurnService {
                 .await?
                 .unwrap_or_else(|| session.clone());
             if let Some(state) = store.execution_state(&saved).await? {
-                self.core
-                    .session_gate
-                    .reset_cursor(&session, state.history_cursor)?;
+                self.core.session_gate.reset_cursor(
+                    &session,
+                    state.history_cursor,
+                    retry.as_ref(),
+                )?;
             }
+        }
+        Ok(())
+    }
+
+    /// A crash can leave an active marker before the first Store admission,
+    /// with no delivery backlog for the reconciliation sweep to discover.
+    pub(crate) async fn recover_aborted_admission(
+        &self,
+        record: &talos_store::session::SessionRecord,
+    ) -> TalosResult<()> {
+        let Some(owner) = self.core.session_owner() else {
+            return Ok(());
+        };
+        let gate = &self.core.session_gate;
+        if self.core.is_management_only() || gate.is_reserved(&record.id) {
+            return Ok(());
+        }
+        let session = self.sessions.build_agent_session_context(record).await?;
+        let observed = gate.read(&session)?;
+        let Some(identity) = &observed.active_turn else {
+            return Ok(());
+        };
+        if identity.session_id != record.id || owner.holds_turn(identity) {
+            return Ok(());
+        }
+
+        // Recheck the exact marker under the OS lease. In-process reservations
+        // and retained Turns are independently fenced by reconcile_idle_journal.
+        let _lease = owner.pin(&record.id)?;
+        let cursor = match self.core.read_store_execution_state(&session).await? {
+            Some(state) if state.active_turn.is_some() => return Ok(()),
+            Some(state) => state.history_cursor,
+            None => Default::default(),
+        };
+        if cursor == observed.history_cursor {
+            gate.reconcile_idle_journal(&session, &observed, &cursor, &owner)?;
         }
         Ok(())
     }
@@ -546,7 +611,15 @@ impl TurnService {
         let Some(store) = &self.core.execution_store else {
             return Ok(0);
         };
-        let candidates = store.sessions_needing_reconciliation().await?;
+        // Serialize page selection across clones, never Session ownership or settlement.
+        let candidates = {
+            let mut after = self.reconciliation_after.lock().await;
+            let (ids, next) = store
+                .sessions_needing_reconciliation(after.as_deref())
+                .await?;
+            *after = next;
+            ids
+        };
         let mut reconciled = 0usize;
         for session_id in candidates {
             match self.reconcile_session_delivery_if_owned(&session_id).await {

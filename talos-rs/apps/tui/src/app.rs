@@ -60,6 +60,7 @@ impl TuiApp {
             rendered_chat_cache_key: None,
             chat_content_rect: None,
             chat_viewport_height: 0,
+            foreground_automation: Default::default(),
             automation_snapshot: None,
             automation_error: None,
             automation_edit: None,
@@ -323,6 +324,9 @@ impl TuiApp {
             self.model_request.agent_id = None;
         }
         self.model_request.node_id = Some(session.node_id.clone());
+        if self.session_id.as_deref() != Some(session.id.as_str()) {
+            self.foreground_automation = Default::default();
+        }
         self.session_id = Some(session.id.clone());
         self.set_current_model_selection(&session.model_selection);
         self.native_session = session.model_selection.agent_options.is_some();

@@ -40,6 +40,9 @@ pub(crate) struct RecordingAgentExecution {
     pub(crate) hold_compaction: AtomicBool,
     pub(crate) compaction_reached: Notify,
     pub(crate) compaction_release: Notify,
+    pub(crate) opened_sessions: Mutex<Vec<String>>,
+    pub(crate) closed_sessions: Mutex<Vec<String>>,
+    pub(crate) close_error: Mutex<Option<TalosError>>,
     pub(crate) hold_clear: AtomicBool,
     pub(crate) unconfirmed_clear: AtomicBool,
     pub(crate) clear_reached: Notify,
@@ -77,6 +80,7 @@ pub(crate) async fn wait_for_stream_requests(execution: &RecordingAgentExecution
 
 #[derive(Clone)]
 pub(crate) struct RecordingProvider {
+    session_id: Option<String>,
     execution: Arc<RecordingAgentExecution>,
     capabilities: agent_protocol::AgentCapabilities,
 }
@@ -86,6 +90,7 @@ impl RecordingProvider {
         rich_input.extend_from_slice(&execution.extra_rich_input);
         Self {
             execution,
+            session_id: None,
             capabilities: agent_protocol::AgentCapabilities {
                 rich_input,
                 dynamic_input: true,
@@ -108,8 +113,20 @@ impl AgentProvider for RecordingProvider {
     fn capabilities(&self) -> &agent_protocol::AgentCapabilities {
         &self.capabilities
     }
-    async fn session(&self, _: AgentSessionContext, _: AgentOperationControl) -> TalosResult<Self> {
-        Ok(self.clone())
+    async fn session(
+        &self,
+        context: AgentSessionContext,
+        _: AgentOperationControl,
+    ) -> TalosResult<Self> {
+        self.execution
+            .opened_sessions
+            .lock()
+            .unwrap()
+            .push(context.session_id.clone());
+        Ok(Self {
+            session_id: Some(context.session_id),
+            ..self.clone()
+        })
     }
     async fn shutdown(&self, _: AgentOperationControl) -> TalosResult<()> {
         Ok(())
@@ -280,6 +297,14 @@ impl AgentSession for RecordingProvider {
         Ok(())
     }
     async fn close(&self, _: AgentOperationControl) -> TalosResult<()> {
+        if let Some(error) = self.execution.close_error.lock().unwrap().take() {
+            return Err(error);
+        }
+        self.execution
+            .closed_sessions
+            .lock()
+            .unwrap()
+            .push(self.session_id.clone().expect("close acquired handle"));
         Ok(())
     }
     fn has_live_continuation(

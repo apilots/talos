@@ -9,8 +9,7 @@ async fn send_checks_both_session_owners_and_execution_before_dispatch() {
     let alice = Actor::regular("alice");
     let bob = Actor::regular("bob");
     let target = service
-        .access
-        .create_session(
+        .create_session_record(
             &alice,
             create_session_params("target", request_source(), None),
         )
@@ -163,6 +162,7 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
         user_service,
         capabilities,
     )
+    .unwrap()
     .with_runtime_policy(RuntimePolicy::SharedServer)
     .with_agent_management(Arc::new(talos_store::agent::SqliteAgentStore::new(storage)));
 

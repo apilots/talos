@@ -652,3 +652,76 @@ async fn interrupted_management_writes_recover_across_restart_preserving_deletio
 
     restarted.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn fresh_tui_cannot_persist_an_unpublished_agent_conversation() {
+    use talos_config::{AgentDefinitionConfig, AgentProviderConfig, AgentWorkspaceScope};
+    use talos_store::session::SessionStore;
+    use talos_types::{AgentUserContent, AgentUserInput, StartTurnRequest};
+
+    let home = tempfile::tempdir().unwrap();
+    let mut config = isolated_home_config(home.path());
+    let id = uuid::Uuid::new_v4().to_string();
+    config.agent.agents = vec![AgentDefinitionConfig {
+        id: "reviewer".into(),
+        name: "Reviewer".into(),
+        enabled: true,
+        conversation_session_id: Some(id.clone()),
+        workspace_scope: AgentWorkspaceScope::Agent,
+        provider: Some(AgentProviderConfig::Kernel {
+            kernel: Box::new(config.agent.kernel.clone()),
+        }),
+        ..Default::default()
+    }];
+    crate::tests::persist_fixture_config(&config);
+    let runtime = open_tui_runtime(config.reload().unwrap(), SessionOwnerKind::Tui).await;
+    let sessions = &runtime.host.stores.sessions;
+    assert!(sessions
+        .find_agent_conversation(&id)
+        .await
+        .unwrap()
+        .is_none());
+    for (provider_kind, node_id, current_directory) in [
+        (
+            Some(AgentProviderKind::Kernel),
+            None,
+            Some(home.path().to_owned()),
+        ),
+        (None, Some(LOCAL_COMPUTER_ID.to_owned()), None),
+    ] {
+        let request = StartTurnRequest {
+            provider_kind,
+            node_id,
+            session_id: id.clone(),
+            input: AgentUserInput {
+                content: vec![AgentUserContent::Text {
+                    text: "Review".into(),
+                }],
+            },
+            current_directory,
+            git_placement: None,
+            model_selection: None,
+            user_permission_mode: None,
+            project_id: None,
+            client_request_id: None,
+        };
+        let error = runtime
+            .gateway
+            .start_turn(
+                &Actor::auth_disabled(),
+                talos_types::talos::SessionSource::cli(),
+                request,
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(error.is_code(ErrorCode::InvalidRequest), "{error:?}");
+        assert!(sessions.get_session_record(&id).await.unwrap().is_none());
+        assert!(sessions
+            .find_agent_conversation(&id)
+            .await
+            .unwrap()
+            .is_none());
+    }
+    runtime.shutdown().await.unwrap();
+}

@@ -1,12 +1,8 @@
-//! Outbound product relay adapter. The existing HTTP router remains the API owner.
-mod request;
-mod state;
-
+//! Maintain the outgoing Relay socket for the current Computer lease.
 use crate::connections_session::{ConnectionLeaseUpdate, RelayTlsTrust};
 use axum::Router;
 use futures_util::{SinkExt, StreamExt};
 use reqwest_websocket::{Message, RequestBuilderExt};
-use state::Connection;
 use std::{
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -16,157 +12,9 @@ use std::{
 };
 use talos_app_protocol::relay::{HostToRelay, RelayToHost, RELAY_MAX_FRAME_BYTES, RELAY_VERSION};
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_gateway_http::relay::{Connection, Receivers, RelayMediaHandler};
 use talos_types::ConnectionAuth;
 use tokio::{sync::watch, task::JoinHandle};
-
-pub struct RelayHostMediaChannel {
-    pub tx: tokio::sync::mpsc::Sender<Vec<u8>>,
-    pub rx: tokio::sync::mpsc::Receiver<TalosResult<axum::body::Bytes>>,
-    pub cancel: tokio_util::sync::CancellationToken,
-    ready: Option<tokio::sync::oneshot::Sender<()>>,
-}
-
-impl RelayHostMediaChannel {
-    pub(crate) fn new(
-        tx: tokio::sync::mpsc::Sender<Vec<u8>>,
-        rx: tokio::sync::mpsc::Receiver<TalosResult<axum::body::Bytes>>,
-        cancel: tokio_util::sync::CancellationToken,
-        ready: tokio::sync::oneshot::Sender<()>,
-    ) -> Self {
-        Self {
-            tx,
-            rx,
-            cancel,
-            ready: Some(ready),
-        }
-    }
-
-    /// Signal that ticket & admission checks succeeded and the host is ready to stream media.
-    pub fn accept(&mut self) {
-        if let Some(ready) = self.ready.take() {
-            let _ = ready.send(());
-        }
-    }
-}
-
-pub type RelayMediaHandler = Arc<
-    dyn Fn(
-            talos_app_protocol::relay::RelayMediaOpen,
-            RelayHostMediaChannel,
-        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = TalosResult<()>> + Send>>
-        + Send
-        + Sync,
->;
-
-/// Bridge inbound Relay media streams to the local `TalosService` desktop ticket consumer.
-pub fn desktop_media_handler(service: Arc<talos_service::TalosService>) -> RelayMediaHandler {
-    Arc::new(move |open, mut channel| {
-        let service = service.clone();
-        Box::pin(async move {
-            if open.kind != talos_app_protocol::relay::RelayMediaKind::Desktop {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "Unsupported relay media kind.",
-                ));
-            }
-            let identity = open.identity.0;
-            if identity.auth_disabled
-                || identity.access_token.is_some()
-                || identity.user_id.trim().is_empty()
-            {
-                return Err(TalosError::new(
-                    ErrorCode::PermissionDenied,
-                    "Desktop media identity is invalid.",
-                ));
-            }
-            let actor = talos_service::Actor::regular(identity.user_id)
-                .with_username(identity.username)
-                .with_role(identity.role)
-                .with_user_type(identity.user_type)
-                .with_request_origin(talos_auth::RequestOrigin::RelayDelegated);
-            let mut transport = service
-                .consume_desktop_ticket(&actor, open.ticket, Some(open.media_stream_id.as_str()))
-                .await?;
-            // Ticket and live desktop admission succeeded; notify Connections that streaming is ready.
-            channel.accept();
-            let result = async {
-                loop {
-                    tokio::select! {
-                        biased;
-                        _ = transport.stopped.cancelled() => break,
-                        _ = channel.cancel.cancelled() => break,
-                        incoming = channel.rx.recv() => {
-                            let Some(incoming) = incoming else { break; };
-                            let bytes = incoming?.to_vec();
-                            if bytes.is_empty() || bytes.len() > 64 * 1024 {
-                                return Err(TalosError::new(
-                                    ErrorCode::PermissionDenied,
-                                    "Desktop media frame size is invalid.",
-                                ));
-                            }
-                            tokio::time::timeout(
-                                Duration::from_secs(2),
-                                transport.outgoing.send(bytes),
-                            )
-                            .await
-                            .map_err(|error| {
-                                TalosError::from_source(
-                                    ErrorCode::Timeout,
-                                    "Desktop viewer input exceeded bounded queue.",
-                                    error,
-                                )
-                            })?
-                            .map_err(|_| {
-                                TalosError::new(
-                                    ErrorCode::ServiceUnavailable,
-                                    "Desktop media stream closed.",
-                                )
-                            })?;
-                        }
-                        outgoing = transport.incoming.recv() => {
-                            let Some(outgoing) = outgoing else { break; };
-                            let bytes = outgoing?;
-                            if bytes.is_empty() || bytes.len() > 64 * 1024 {
-                                return Err(TalosError::new(
-                                    ErrorCode::InvalidRequest,
-                                    "Desktop host frame size is invalid.",
-                                ));
-                            }
-                            tokio::time::timeout(
-                                Duration::from_secs(2),
-                                channel.tx.send(bytes),
-                            )
-                            .await
-                            .map_err(|error| {
-                                TalosError::from_source(
-                                    ErrorCode::Timeout,
-                                    "Desktop relay consumer exceeded bounded queue.",
-                                    error,
-                                )
-                            })?
-                            .map_err(|_| {
-                                TalosError::new(
-                                    ErrorCode::ServiceUnavailable,
-                                    "Desktop relay transport closed.",
-                                )
-                            })?;
-                        }
-                    }
-                }
-                Ok::<_, TalosError>(())
-            }
-            .await;
-            transport.stopped.cancel();
-            result
-        })
-    })
-}
-
-#[derive(Clone)]
-struct HostDispatch {
-    router: Router,
-    media: Option<RelayMediaHandler>,
-}
 
 /// Reconnect delivery independently of the local execution runtime and its admitted turns.
 /// Lease changes invalidate only this transport and its open HTTP streams.
@@ -244,19 +92,19 @@ pub(crate) fn spawn_with_failures(
                 }
                 continue;
             };
-            let (connection, receivers) =
-                Connection::new(lease.owner_user_id.clone(), lease.auth.node_id.clone());
-            let _lifetime = ConnectionLifetime(connection.cancel.clone());
+            let (connection, receivers) = Connection::new(
+                lease.owner_user_id.clone(),
+                lease.auth.node_id.clone(),
+                router.clone(),
+                media.clone(),
+            );
+            let _lifetime = connection.cancel_on_drop();
             let host_id = lease.auth.node_id.clone();
             let session = connected(
                 &http,
                 &endpoint,
                 lease.auth.clone(),
                 &host_id,
-                HostDispatch {
-                    router: router.clone(),
-                    media: media.clone(),
-                },
                 connection.clone(),
                 receivers,
             );
@@ -362,9 +210,8 @@ async fn connected(
     endpoint: &str,
     auth: ConnectionAuth,
     host_id: &str,
-    dispatch: HostDispatch,
     connection: Arc<Connection>,
-    mut receivers: state::Receivers,
+    mut receivers: Receivers,
 ) -> Result<(), ConnectError> {
     let mut socket = tokio::time::timeout(Duration::from_secs(10), async {
         http.get(endpoint)
@@ -408,7 +255,7 @@ async fn connected(
                 error,
             ))
         })?
-        .ok_or_else(|| ConnectError::Retryable(state::unavailable()))?
+        .ok_or_else(|| ConnectError::Retryable(unavailable()))?
         .map_err(|error| ConnectError::Retryable(socket_error(error)))?;
     match decode(first).map_err(ConnectError::Fatal)? {
         Some(RelayToHost::Ready { version }) if version == RELAY_VERSION => {}
@@ -434,7 +281,6 @@ async fn connected(
     let received_pong = AtomicU64::new(0);
     let pong_ready = tokio::sync::Notify::new();
     let writer = async {
-        let mut position = 0;
         let mut nonce = 0_u64;
         let mut pending_probe = None;
         let mut interval = tokio::time::interval_at(
@@ -450,11 +296,11 @@ async fn connected(
                 _=pong_ready.notified()=>{if pending_probe.is_some_and(|(nonce,_)|received_pong.load(Ordering::Acquire)==nonce){pending_probe=None;}continue;},
                 _=tokio::time::sleep_until(deadline),if pending_probe.is_some()=>return Err(TalosError::new(ErrorCode::Timeout,"Product relay liveness timed out.")),
                 _=interval.tick(),if pending_probe.is_none()=>{
-                    nonce=nonce.checked_add(1).ok_or_else(state::unavailable)?;
+                    nonce=nonce.checked_add(1).ok_or_else(unavailable)?;
                     tokio::time::timeout(Duration::from_secs(30),sink.send(Message::Ping(nonce.to_be_bytes().to_vec().into()))).await.map_err(|error|TalosError::from_source(ErrorCode::Timeout,"Product relay write timed out.",error))?.map_err(socket_error)?;
                     pending_probe=Some((nonce,tokio::time::Instant::now()+Duration::from_secs(30)));continue;
                 },
-                frame=receivers.next(&mut position)=>frame.ok_or_else(state::unavailable)?,
+                frame=receivers.recv()=>frame.ok_or_else(unavailable)?,
             };
             let bytes = serde_json::to_string(&frame).map_err(|error| {
                 TalosError::internal_with_source("Encode product relay frame.", error)
@@ -487,19 +333,13 @@ async fn connected(
                 return Ok(());
             }
             if let Some(frame) = decode(frame)? {
-                request::dispatch(
-                    &connection,
-                    &dispatch.router,
-                    dispatch.media.as_ref(),
-                    frame,
-                )
-                .await?;
+                connection.dispatch(frame).await?;
             }
         }
         Ok(())
     };
     tokio::select! {
-        _ = connection.cancel.cancelled() => Ok(()),
+        _ = connection.cancelled() => Ok(()),
         r = writer => r.map_err(ConnectError::Retryable),
         r = reader => r.map_err(ConnectError::Retryable),
     }
@@ -520,7 +360,6 @@ fn decode(message: Message) -> TalosResult<Option<RelayToHost>> {
             error,
         )
     })?;
-    frame.validate()?;
     Ok(Some(frame))
 }
 fn socket_error(error: reqwest_websocket::Error) -> TalosError {
@@ -530,15 +369,15 @@ fn socket_error(error: reqwest_websocket::Error) -> TalosError {
         error,
     )
 }
-fn invalid(message: &'static str) -> TalosError {
-    TalosError::new(ErrorCode::InvalidRequest, message)
+fn unavailable() -> TalosError {
+    TalosError::new(
+        ErrorCode::ServiceUnavailable,
+        "Personal computer product connection is unavailable.",
+    )
 }
 
-struct ConnectionLifetime(tokio_util::sync::CancellationToken);
-impl Drop for ConnectionLifetime {
-    fn drop(&mut self) {
-        self.0.cancel();
-    }
+fn invalid(message: &'static str) -> TalosError {
+    TalosError::new(ErrorCode::InvalidRequest, message)
 }
 
 #[cfg(test)]

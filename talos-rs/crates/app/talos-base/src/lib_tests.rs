@@ -145,7 +145,6 @@ fn apply_runtime_options_updates_gateway_and_logging() {
         port: Some(18080),
         logging_stdout: Some(false),
         auth_disabled: None,
-        enable_channels: None,
         webui_dir: None,
         session_ownership: None,
         computer_registration: Default::default(),
@@ -304,7 +303,6 @@ async fn application_runtime_registers_configured_default_agent() {
     config.llm.anthropic.models = vec![provider_model("global-model")];
     config.agent.agents = vec![AgentDefinitionConfig {
         conversation_session_id: None,
-        revision: 1,
         workspace_scope: Default::default(),
         id: "reviewer".to_string(),
         name: "Reviewer".to_string(),
@@ -344,7 +342,6 @@ async fn application_runtime_checks_agent_eligibility_explicitly() {
     config.agent.agents = vec![
         AgentDefinitionConfig {
             conversation_session_id: None,
-            revision: 1,
             workspace_scope: Default::default(),
             id: "disabled".to_string(),
             name: "Disabled".to_string(),
@@ -354,7 +351,6 @@ async fn application_runtime_checks_agent_eligibility_explicitly() {
         },
         AgentDefinitionConfig {
             conversation_session_id: None,
-            revision: 1,
             workspace_scope: Default::default(),
             id: "enabled".to_string(),
             name: "Enabled".to_string(),

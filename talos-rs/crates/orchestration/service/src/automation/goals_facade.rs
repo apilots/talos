@@ -48,23 +48,9 @@ impl TalosService {
             .sessions
             .build_prepared_agent_context(&session, AgentTurnRef::new(&session.id, ""), None)
             .await?;
-        let peer = self.turns.core.require_peer_id()?;
-        let binder = self.turns.core.default_binder();
-        let bind: crate::turns::QueueResourceBinder =
-            std::sync::Arc::new(move |scope, _| binder(scope));
-        let validated = self
-            .turns
-            .core
-            .validate_local_session(context.session, false)?;
-        let context = agent_protocol::AgentContext {
-            session: validated,
-            ..context
-        };
         automation
-            .automation(
+            .automation_command(
                 context,
-                &peer,
-                bind,
                 agent_protocol::AutomationCommand {
                     owner: session.user_id,
                     action,
@@ -93,6 +79,49 @@ impl TalosService {
             .await?
             .result
             .ok_or_else(|| TalosError::internal("Execution runtime omitted automation result."))
+    }
+
+    /// Advance only the object whose foreground command is still running.
+    pub async fn advance_foreground_automation(
+        &self,
+        actor: &Actor,
+        session_id: &str,
+        object: &AutomationObjectRef,
+    ) -> ServiceResult<()> {
+        self.advance_foreground_automation_at(
+            actor,
+            session_id,
+            object,
+            chrono::Utc::now().timestamp(),
+        )
+        .await
+    }
+
+    pub(super) async fn advance_foreground_automation_at(
+        &self,
+        actor: &Actor,
+        session_id: &str,
+        object: &AutomationObjectRef,
+        now: i64,
+    ) -> ServiceResult<()> {
+        self.product_automation_store()?;
+        if actor.request_origin.is_remote() {
+            return Err(TalosError::authorization_denied());
+        }
+        let binder = self.turns.live_resource_binder()?;
+        self.access.load_session_binding(actor, session_id).await?;
+        // A foreground observer may switch Sessions after an occurrence was
+        // reserved. Finish this admission and release its queue reservation.
+        let automation = self.automation()?.clone();
+        let object = object.clone();
+        let session_id = session_id.to_owned();
+        self.turns
+            .run_foreground_admission(async move {
+                automation
+                    .scan_session_for(&session_id, &binder, now, Some(&object))
+                    .await
+            })
+            .await
     }
 
     pub async fn list_automation(

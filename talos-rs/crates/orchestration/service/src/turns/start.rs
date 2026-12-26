@@ -2,7 +2,7 @@ use super::{
     admission_conflict, start_turn_hash, validate_user_input, PlacementAccepted,
     PreparedTurnSubmission, StartTurnPatch, TurnService, TurnSubmission,
 };
-use crate::access::CreateSessionRequest;
+use crate::sessions::CreateSessionRequest;
 use crate::{Actor, ServiceResult, TalosService};
 use agent_protocol::{AgentRunIntent, AgentRunParams};
 use talos_agent_api::AgentTurnRef;
@@ -51,14 +51,13 @@ impl TalosService {
             Ok(session) => {
                 Self::validate_turn_binding(&session, &request)?;
                 if let Some(agent_id) = session.bound_agent_id.as_deref() {
-                    self.access
-                        .ensure_active_agent_conversation(
-                            actor,
-                            agent_id,
-                            &session.id,
-                            session.provider_kind,
-                        )
-                        .await?;
+                    self.ensure_active_agent_conversation(
+                        actor,
+                        agent_id,
+                        &session.id,
+                        session.provider_kind,
+                    )
+                    .await?;
                 }
                 Some(session)
             }
@@ -68,16 +67,15 @@ impl TalosService {
         let (resolved_provider_kind, resolved_bound_agent_id) = match &existing_session {
             Some(session) => (session.provider_kind, session.bound_agent_id.clone()),
             None => {
-                self.access
-                    .resolve_new_session_ownership(
-                        actor,
-                        &session_id,
-                        request.provider_kind,
-                        request.node_id.as_deref(),
-                        request.project_id.as_deref(),
-                        request.current_directory.as_ref(),
-                    )
-                    .await?
+                self.resolve_new_session_ownership(
+                    actor,
+                    &session_id,
+                    request.provider_kind,
+                    request.node_id.as_deref(),
+                    request.project_id.as_deref(),
+                    request.current_directory.as_ref(),
+                )
+                .await?
             }
         };
         let prepared = self.turns.prepare_start_turn(
@@ -91,8 +89,7 @@ impl TalosService {
             Some(session) => (session, false),
             None => {
                 let created = self
-                    .access
-                    .create_session(
+                    .create_session_record(
                         actor,
                         CreateSessionRequest {
                             provider_kind: request.provider_kind,
@@ -114,14 +111,13 @@ impl TalosService {
                         let session = self.access.load_session_binding(actor, &session_id).await?;
                         Self::validate_turn_binding(&session, &request)?;
                         if let Some(agent_id) = session.bound_agent_id.as_deref() {
-                            self.access
-                                .ensure_active_agent_conversation(
-                                    actor,
-                                    agent_id,
-                                    &session.id,
-                                    session.provider_kind,
-                                )
-                                .await?;
+                            self.ensure_active_agent_conversation(
+                                actor,
+                                agent_id,
+                                &session.id,
+                                session.provider_kind,
+                            )
+                            .await?;
                         }
                         (session, false)
                     }
@@ -144,6 +140,13 @@ impl TalosService {
             user_permission_mode: request.user_permission_mode,
             current_directory: request.current_directory.clone(),
         });
+        // The routing record omits settings. Compare against a hydrated snapshot so
+        // a rejected placement cannot cause a spurious automation binding refresh.
+        let session = if apply_patch {
+            self.sessions.resolve_settings(session).await?
+        } else {
+            session
+        };
         let prev_conf = session.conf.clone();
         let prev_dir = session.current_directory.clone();
         let (normalized_input, before_commit) = self
@@ -243,13 +246,10 @@ impl TalosService {
 }
 
 impl TurnService {
-    async fn apply_start_turn_patch(
-        &self,
-        binding: SessionRecord,
+    fn start_turn_patch(
+        session: &SessionRecord,
         request: &StartTurnPatch,
-    ) -> ServiceResult<crate::sessions::PatchedSession> {
-        // Only a new submission needs settings from the local execution runtime.
-        let session = self.sessions.resolve_settings(binding).await?;
+    ) -> ServiceResult<SessionPatch> {
         if request.user_permission_mode.is_some()
             && request.user_permission_mode != session.conf.user_permission_mode
             && matches!(&session.conf.model_selection, Some(m) if m.agent_options.is_some())
@@ -291,26 +291,7 @@ impl TurnService {
             }
         }
 
-        self.settle_pending_if_idle(&session.id).await?;
-        if patch == SessionPatch::default() {
-            return Ok(crate::sessions::PatchedSession {
-                record: session,
-                settings_changed: false,
-            });
-        }
-        let session_id = session.id.clone();
-        self.sessions
-            .ensure_execution_supported(&session_id)
-            .await?;
-        self.sessions
-            .patch_session(session, patch)
-            .await?
-            .ok_or_else(|| {
-                TalosError::new(
-                    talos_error::ErrorCode::ResourceNotFound,
-                    format!("Session {session_id} was not found."),
-                )
-            })
+        Ok(patch)
     }
 }
 
@@ -357,16 +338,30 @@ impl TalosService {
         Ok((input, before_commit))
     }
 
-    pub(crate) async fn refresh_automation_binding(
+    pub(crate) async fn refresh_session_settings_binding(
         &self,
-        session: &SessionRecord,
-    ) -> ServiceResult<()> {
+        record: &SessionRecord,
+    ) -> ServiceResult<super::SettingsRefreshOutcome> {
+        if self.turns.core.environment.is_none() {
+            return Ok(super::SettingsRefreshOutcome::Unsupported);
+        }
+        self.nodes
+            .validate_environment_node(talos_types::LOCAL_COMPUTER_ID)
+            .await?;
+        if self.refresh_automation_binding(record).await? {
+            return Ok(super::SettingsRefreshOutcome::Refreshed);
+        }
+        self.turns.refresh_settings_binding(record).await
+    }
+
+    async fn refresh_automation_binding(&self, session: &SessionRecord) -> ServiceResult<bool> {
         if let Some(automation) = &self.session_automation {
             if self.turns.core.supports_binding_refresh() {
                 automation.refresh_session_binding(session).await?;
+                return Ok(true);
             }
         }
-        Ok(())
+        Ok(false)
     }
 }
 
@@ -538,6 +533,7 @@ impl TurnService {
     ) -> TalosResult<StartTurnResponse> {
         let ownership = self.pin_session(&session.id)?;
         let session_id = session.id.clone();
+        self.recover_aborted_admission(&session).await?;
         self.reconcile_session_on_acquisition(&session_id).await?;
         let PreparedTurnSubmission {
             request_id,
@@ -575,19 +571,31 @@ impl TurnService {
                 .read_owned()
                 .await;
             let sessions = &self.sessions;
-            let mut session = sessions.load_record(&session_id).await?.ok_or_else(|| {
+            let session = sessions.load_record(&session_id).await?.ok_or_else(|| {
                 TalosError::new(
                     talos_error::ErrorCode::ResourceNotFound,
                     "The Session no longer exists.",
                 )
             })?;
-            if let Some(start_patch) = submission.start_patch {
-                let patched = self.apply_start_turn_patch(session, &start_patch).await?;
-                if patched.settings_changed {
-                    patched_session = Some(patched.record.clone());
+            let prepared_patch = if let Some(start_patch) = submission.start_patch {
+                let patch = Self::start_turn_patch(&session, &start_patch)?;
+                self.settle_pending_if_idle(&session_id).await?;
+                if patch == SessionPatch::default() {
+                    None
+                } else {
+                    sessions.ensure_execution_supported(&session_id).await?;
+                    Some(
+                        sessions
+                            .prepare_session_patch(session.clone(), patch)
+                            .await?,
+                    )
                 }
-                session = patched.record;
-            }
+            } else {
+                None
+            };
+            let proposed = prepared_patch
+                .as_ref()
+                .map_or(&session, |patch| &patch.record);
             let git_placement = submission.git_placement;
             let input = super::completed_agent_user_input(
                 &turn_id,
@@ -597,15 +605,28 @@ impl TurnService {
             )?;
             let context = if let Some(placement) = git_placement {
                 let context = self
-                    .prepare_placement(&session, identity.clone(), placement, &input)
+                    .prepare_placement(proposed, identity.clone(), placement, &input)
                     .await?;
                 placement_completed = true;
                 context
             } else {
                 sessions
-                    .build_agent_context(&session, identity.clone())
+                    .build_agent_context(proposed, identity.clone())
                     .await?
             };
+            // Placement authorizes the proposed effective checkout before any
+            // settings write. Its operation receipt remains replayable on conflict.
+            if let Some(patch) = prepared_patch {
+                let patched = sessions.commit_session_patch(patch).await?.ok_or_else(|| {
+                    TalosError::new(
+                        talos_error::ErrorCode::ResourceNotFound,
+                        format!("Session {session_id} was not found."),
+                    )
+                })?;
+                if patched.settings_changed {
+                    patched_session = Some(patched.record);
+                }
+            }
             Ok(AgentRunParams {
                 session_input: None,
                 subagent_limit: None,
@@ -635,9 +656,7 @@ impl TurnService {
             }
         }
         if let (Err(_), Some(record)) = (&execution_result, patched_session.as_ref()) {
-            // `apply_start_turn_patch` runs inside `prepare` while `SessionGate` holds
-            // Turn ingress. Success runs `start_turn_run`, which updates the binding
-            // directly; failures after persistence refresh once Turn ingress drops.
+            // Admission failed after settings committed. Refresh once Turn ingress drops.
             if let Err(error) = self.refresh_settings_binding(record).await {
                 talos_logging::report_error(&error);
             }

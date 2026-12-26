@@ -324,10 +324,16 @@ export class JsonRpcStdioTransport implements AppServerTransport {
         this.events.emit("transportError", new Error("Invalid Talos timeline event."));
         return;
       }
+      if ((message.method === "session/activeTurnChanged" && (!isSubscribedChange(message.params) || !("state" in message.params))) ||
+        (message.method === "automation/changed" && !isSubscribedChange(message.params)) ||
+        (message.method === "messageQueue/changed" && !isMessageQueueChangedNotification(message.params))) {
+        this.events.emit("transportError", new Error("Invalid Talos subscription identity."));
+        return;
+      }
       this.events.emit("notification", message);
       if (isTimelineEventNotification(message.params)) {
         try {
-          this.events.emit("event", parseTimelineEvent(message.params.event));
+          this.events.emit("event", parseTimelineEvent(message.params.event), message.params.subscriptionId);
         } catch (error) {
           // The renderer may receive events before its subscribe promise has settled.
           this.events.emit("subscriptionTerminated", {
@@ -342,18 +348,9 @@ export class JsonRpcStdioTransport implements AppServerTransport {
       if (isSubscriptionTerminatedNotification(message.params)) {
         this.events.emit("subscriptionTerminated", message.params);
       }
-      if (message.method === "session/activeTurnChanged" && message.params && typeof message.params === "object" && "sessionId" in message.params && "state" in message.params) {
-        this.events.emit("activeTurnChanged", message.params);
-      }
-      if (message.method === "automation/changed" && isAutomationChangedNotification(message.params)) {
-        this.events.emit("automationChanged", message.params);
-      }
-      if (
-        message.method === "messageQueue/changed" &&
-        isMessageQueueChangedNotification(message.params)
-      ) {
-        this.events.emit("messageQueueChanged", message.params);
-      }
+      if (message.method === "session/activeTurnChanged") this.events.emit("activeTurnChanged", message.params);
+      if (message.method === "automation/changed") this.events.emit("automationChanged", message.params);
+      if (message.method === "messageQueue/changed") this.events.emit("messageQueueChanged", message.params);
       return;
     }
 
@@ -534,7 +531,7 @@ function isTimelineEventNotification(
   const payload = event?.event;
   const identity = payload?.data?.identity;
   return (
-    typeof candidate.subscriptionId === "string" &&
+    typeof candidate.subscriptionId === "string" && !!candidate.subscriptionId.trim() &&
     !!event &&
     typeof event.eventId === "string" &&
     typeof event.eventSeq === "number" &&
@@ -551,7 +548,7 @@ function isSubscriptionTerminatedNotification(value: unknown): value is AppProto
   }
   const candidate = value as Partial<AppProtocol.SubscriptionTerminatedNotification>;
   return (
-    typeof candidate.subscriptionId === "string" &&
+    typeof candidate.subscriptionId === "string" && !!candidate.subscriptionId.trim() &&
     typeof candidate.sessionId === "string" &&
     typeof candidate.reason === "string" &&
     typeof candidate.message === "string"
@@ -560,12 +557,8 @@ function isSubscriptionTerminatedNotification(value: unknown): value is AppProto
 
 function isMessageQueueChangedNotification(
   value: unknown,
-): value is AppProtocol.MessageQueueChangedNotification {
-  if (!value || typeof value !== "object") {
-    return false;
-  }
-  const candidate = value as Partial<AppProtocol.MessageQueueChangedNotification>;
-  return typeof candidate.sessionId === "string" && typeof candidate.revision === "number";
+): value is AppProtocol.SubscribedMessageQueueChanged {
+  return isSubscribedChange(value) && "revision" in value && typeof value.revision === "number";
 }
 
 function unwrapAppServerResult(value: unknown): unknown {
@@ -594,6 +587,8 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function isAutomationChangedNotification(value: unknown): value is AppProtocol.AutomationChangedNotification {
-  return !!value && typeof value === "object" && "sessionId" in value && typeof value.sessionId === "string";
+function isSubscribedChange(value: unknown): value is AppProtocol.SubscribedAutomationChanged {
+  return !!value && typeof value === "object" &&
+    "subscriptionId" in value && typeof value.subscriptionId === "string" && !!value.subscriptionId.trim() &&
+    "sessionId" in value && typeof value.sessionId === "string" && !!value.sessionId.trim();
 }

@@ -70,8 +70,7 @@ impl talos_auth::AuthService for ProductAuth {
 }
 fn http(runtime: &TalosApplicationRuntime, token: &'static str) -> HttpServer {
     HttpServer::new(
-        runtime.service.clone(),
-        runtime.event_service.clone(),
+        runtime.gateway.clone(),
         Arc::new(ProductAuth(token)),
         runtime.config.clone(),
         "127.0.0.1",

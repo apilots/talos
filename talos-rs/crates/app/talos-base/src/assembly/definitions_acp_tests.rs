@@ -281,7 +281,7 @@ async fn default_launch_definitions_follow_provider_availability_without_rewriti
     assert_eq!(
         available,
         talos_agent_provider_acp::provisioning::CODEX
-            .discover(home.path(), execution.definition_factory.provider_env())
+            .discover(home.path(), &execution.definition_factory.provider_env)
             .is_none()
     );
     assert_eq!(definition.provider_available, available);
@@ -986,7 +986,7 @@ async fn explicit_launch_path_overrides_tool_discovery() {
     assert_eq!(
         execution
             .definition_factory
-            .check_provider(AgentProviderKind::Codex, &env),
+            .check_provider(AgentProviderKind::Codex, Some(&launch)),
         Some(Reason::MissingCli)
     );
     execution.shutdown().await.unwrap();

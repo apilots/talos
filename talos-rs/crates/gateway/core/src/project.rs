@@ -6,9 +6,9 @@ use talos_types::{
     ProjectReadRequest, ProjectReadResponse,
 };
 
-use crate::{require_non_empty, ServiceGateway};
+use crate::{require_non_empty, Gateway};
 
-impl ServiceGateway {
+impl Gateway {
     pub async fn list_projects(
         &self,
         actor: &Actor,

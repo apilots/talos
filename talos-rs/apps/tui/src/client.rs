@@ -10,11 +10,11 @@ use talos_sdk::{
     MessageQueueListRequest, MessageQueueReorderRequest, MessageQueueStartRequest,
     MessageQueueUpdateRequest, ModelListRequest, ModelListResponse, ModelSelection,
     RecoverTimelineRequest, RecoverTimelineResponse, SessionActiveTurnRequest, SessionClearRequest,
-    SessionCompactRequest, SessionConf, SessionGetRequest, SessionHistoryRequest,
-    SessionHistoryResponse, SessionInfo, SessionListRequest, SessionPatchRequest, SkillSuggestion,
-    SkillsSuggestRequest, StartTurnRequest, StartTurnResponse, SubmitTurnInputRequest,
-    SubmitTurnInputResponse, SubscribeTimelineRequest, TimelineActiveTurn, TimelineEvent,
-    UserPermissionMode,
+    SessionCloseRequest, SessionCompactRequest, SessionConf, SessionGetRequest,
+    SessionHistoryRequest, SessionHistoryResponse, SessionInfo, SessionListRequest,
+    SessionPatchRequest, SkillSuggestion, SkillsSuggestRequest, StartTurnRequest,
+    StartTurnResponse, SubmitTurnInputRequest, SubmitTurnInputResponse, SubscribeTimelineRequest,
+    TimelineActiveTurn, TimelineEvent, UserPermissionMode,
 };
 use talos_sdk_embedded::EmbeddedServerClient;
 use tokio::sync::mpsc;
@@ -85,6 +85,12 @@ impl Drop for SessionSubscription {
 
 #[async_trait]
 pub trait GatewayClient: Send + Sync {
+    fn owns_foreground_automation(&self) -> bool;
+    async fn advance_foreground_automation(
+        &self,
+        session_id: &str,
+        object: &talos_sdk::AutomationObjectRef,
+    ) -> TalosResult<()>;
     async fn session_automation(
         &self,
         request: talos_sdk::SessionAutomationReadRequest,
@@ -128,12 +134,13 @@ pub trait GatewayClient: Send + Sync {
     ) -> TalosResult<FileUploadResponse>;
     async fn list_sessions(&self) -> TalosResult<Vec<SessionInfo>>;
     async fn get_session(&self, session_id: &str) -> TalosResult<SessionInfo>;
+    async fn close_session(&self, session_id: &str) -> TalosResult<()>;
     async fn cancel_active_turn(&self, session_id: &str, turn_id: &str) -> TalosResult<()>;
     /// Adds one message to the server-owned Session queue.
     async fn add_queued_message(
         &self,
         request: MessageQueueAddRequest,
-    ) -> TalosResult<MessageQueue>;
+    ) -> TalosResult<(MessageQueue, Option<String>)>;
     /// Reads the complete server-owned Session queue.
     async fn list_message_queue(
         &self,
@@ -251,6 +258,9 @@ impl<C: SdkGatewayClient> SdkRequest<'_, C> {
 }
 
 trait SdkRequestSource: Send + Sync {
+    fn foreground_owner(&self) -> Option<&EmbeddedServerClient> {
+        None
+    }
     type Client: SdkGatewayClient + Send;
 
     fn request(&self) -> impl Future<Output = SdkRequest<'_, Self::Client>> + Send;
@@ -265,6 +275,9 @@ impl<C: SdkGatewayClient + Send> SdkRequestSource for Mutex<C> {
 }
 
 impl SdkRequestSource for EmbeddedServerClient {
+    fn foreground_owner(&self) -> Option<&EmbeddedServerClient> {
+        Some(self)
+    }
     type Client = Self;
 
     async fn request(&self) -> SdkRequest<'_, Self> {
@@ -274,6 +287,24 @@ impl SdkRequestSource for EmbeddedServerClient {
 
 #[async_trait]
 impl<C: SdkRequestSource> GatewayClient for C {
+    fn owns_foreground_automation(&self) -> bool {
+        self.foreground_owner()
+            .is_some_and(EmbeddedServerClient::owns_foreground_automation)
+    }
+    async fn advance_foreground_automation(
+        &self,
+        session_id: &str,
+        object: &talos_sdk::AutomationObjectRef,
+    ) -> TalosResult<()> {
+        match self.foreground_owner() {
+            Some(owner) => {
+                owner
+                    .advance_foreground_automation(session_id, object)
+                    .await
+            }
+            None => Ok(()),
+        }
+    }
     async fn session_automation(
         &self,
         request: talos_sdk::SessionAutomationReadRequest,
@@ -389,6 +420,18 @@ impl<C: SdkRequestSource> GatewayClient for C {
         .map(|response| response.session)
     }
 
+    async fn close_session(&self, session_id: &str) -> TalosResult<()> {
+        let mut client = self.request().await;
+        SdkGatewayClient::close_session(
+            client.client(),
+            SessionCloseRequest {
+                session_id: session_id.to_string(),
+            },
+        )
+        .await
+        .map(|_| ())
+    }
+
     async fn cancel_active_turn(&self, session_id: &str, turn_id: &str) -> TalosResult<()> {
         let mut client = self.request().await;
         SdkGatewayClient::interrupt_turn(
@@ -404,9 +447,20 @@ impl<C: SdkRequestSource> GatewayClient for C {
     async fn add_queued_message(
         &self,
         request: MessageQueueAddRequest,
-    ) -> TalosResult<MessageQueue> {
+    ) -> TalosResult<(MessageQueue, Option<String>)> {
+        if let Some(owner) = self
+            .foreground_owner()
+            .filter(|client| client.owns_foreground_automation())
+        {
+            return owner
+                .add_queued_message_with_receipt(request)
+                .await
+                .map(|(queue, id)| (queue, Some(id)));
+        }
         let mut client = self.request().await;
-        SdkGatewayClient::add_queued_message(client.client(), request).await
+        SdkGatewayClient::add_queued_message(client.client(), request)
+            .await
+            .map(|queue| (queue, None))
     }
 
     async fn list_message_queue(

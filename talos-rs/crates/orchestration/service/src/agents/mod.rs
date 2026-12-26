@@ -1,5 +1,6 @@
 //! User-defined Agents: registration, catalog, availability, and ACP bindings.
 pub(crate) mod catalog;
+mod conversation;
 pub(crate) mod definitions;
 mod facade;
 mod inventory;
@@ -12,7 +13,7 @@ mod catalog_tests;
 use crate::config::ConfigReloadPlan;
 use crate::plugins::PluginManagerService;
 use agent_protocol::AgentHarness;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, RwLock};
 use talos_agent::{
@@ -53,6 +54,23 @@ impl ProviderBinder {
         }
     }
 
+    /// Install host callbacks without giving the host access to the definition,
+    /// admission gate, retirement state or the private invocation harness.
+    pub fn install_host_hooks(
+        &mut self,
+        workspace_lock: Arc<talos_agent::AgentWorkspaceLock>,
+        prepare_workspace: Arc<talos_agent::AgentWorkspacePreparation>,
+        finish_turn: Arc<talos_agent::AgentTurnFinalizer>,
+        kernel_observer: Option<Arc<talos_agent::LocalTerminalObserver>>,
+    ) {
+        self.services.workspace_lock = Some(workspace_lock);
+        self.services.prepare_workspace = Some(prepare_workspace);
+        self.services.finish_turn = Some(finish_turn);
+        if self.provider_kind == AgentProviderKind::Kernel {
+            self.services.terminal_observer = kernel_observer;
+        }
+    }
+
     /// Construct and store the private execution harness for `provider`.
     pub fn bind<P: AgentProvider>(&mut self, provider: P) {
         self.harness = Some(crate::turns::create_agent_harness(
@@ -83,20 +101,6 @@ pub trait RuntimeAgentFactory: Send + Sync {
     fn config(&self) -> &Arc<RwLock<talos_config::Config>>;
     fn execution_store(&self) -> &Arc<talos_store::SqliteExecutionStore>;
     fn plugin_manager(&self) -> &PluginManagerService;
-    fn provider_env(&self) -> &BTreeMap<String, String>;
-    fn launch_environment(&self, launch: &ExternalAgentLaunchConfig) -> BTreeMap<String, String>;
-    fn worktrees(&self) -> Option<&Arc<crate::workspace::WorktreeService>> {
-        None
-    }
-    fn browser(&self) -> Option<&Arc<talos_browser::BrowserRuntime>> {
-        None
-    }
-    fn llm_provider_router(&self) -> Option<&Arc<dyn talos_llm_provider::LlmProviderRouter>> {
-        None
-    }
-    fn user_workspace_memory(&self) -> Option<&Arc<crate::workspace::UserWorkspaceMemoryService>> {
-        None
-    }
     fn prepare(
         &self,
         definition: AgentDefinition,
@@ -112,7 +116,7 @@ pub trait RuntimeAgentFactory: Send + Sync {
     fn check_provider(
         &self,
         kind: AgentProviderKind,
-        env: &BTreeMap<String, String>,
+        launch: Option<&ExternalAgentLaunchConfig>,
     ) -> Option<Reason>;
 }
 
@@ -168,12 +172,11 @@ pub fn external_launch(provider: &AgentProviderConfig) -> Option<&ExternalAgentL
 
 fn harness_services(
     factory: &dyn RuntimeAgentFactory,
-    provider_kind: AgentProviderKind,
     definition: Option<Arc<RwLock<AgentDefinition>>>,
     admission_gate: Option<Arc<tokio::sync::RwLock<bool>>>,
     retired: Option<Arc<AtomicBool>>,
 ) -> AgentHarnessServices {
-    let mut services = AgentHarnessServices {
+    AgentHarnessServices {
         binding: Some(AgentHarnessBinding {
             definition,
             config: factory.config().clone(),
@@ -182,48 +185,7 @@ fn harness_services(
         admission_gate,
         retired,
         ..Default::default()
-    };
-    if let Some(worktrees) = factory.worktrees() {
-        services.workspace_lock = Some(Arc::new({
-            let worktrees = worktrees.clone();
-            move || {
-                let worktrees = worktrees.clone();
-                Box::pin(async move { worktrees.execution_guard().await })
-            }
-        }));
-        services.prepare_workspace = Some(Arc::new({
-            let worktrees = worktrees.clone();
-            move |context| {
-                let worktrees = worktrees.clone();
-                Box::pin(async move { worktrees.prepare_admission(&context, provider_kind).await })
-            }
-        }));
     }
-    if let Some(browser) = factory.browser() {
-        services.finish_turn = Some(Arc::new({
-            let browser = browser.clone();
-            move |identity| browser.finish_turn(&identity.session_id, &identity.turn_id)
-        }));
-    }
-    // Never send a native Agent's transcript to the built-in LLM.
-    if provider_kind == AgentProviderKind::Kernel {
-        if let (Some(provider), Some(memory)) = (
-            factory.llm_provider_router(),
-            factory.user_workspace_memory(),
-        ) {
-            let reflection = crate::turns::reflection::UserWorkspaceMemoryReflection {
-                config: factory.config().clone(),
-                provider: provider.clone(),
-                history: factory.execution_store().clone(),
-                memory: memory.clone(),
-            };
-            services.terminal_observer = Some(Arc::new(move |context, event| {
-                let reflection = reflection.clone();
-                Box::pin(async move { reflection.reflect(&context, &event).await })
-            }));
-        }
-    }
-    services
 }
 
 pub(crate) fn prepare_provider_with_factory(
@@ -231,7 +193,7 @@ pub(crate) fn prepare_provider_with_factory(
     kind: AgentProviderKind,
     config: &talos_config::Config,
 ) -> TalosResult<ProviderRuntime> {
-    let services = harness_services(factory, kind, None, None, None);
+    let services = harness_services(factory, None, None, None);
     let mut binder = ProviderBinder::new(kind, None, factory.execution_store().clone(), services);
     let mut runtime = factory.prepare_provider(kind, config, &mut binder)?;
     runtime.harness = binder.into_harness();
@@ -250,7 +212,6 @@ pub(crate) fn prepare_agent_with_factory(
     let retired = Arc::new(AtomicBool::new(false));
     let services = harness_services(
         factory,
-        kind,
         Some(shared_definition.clone()),
         Some(admission_gate.clone()),
         Some(retired.clone()),

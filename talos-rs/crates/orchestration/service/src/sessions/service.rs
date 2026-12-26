@@ -16,6 +16,15 @@ use talos_types::{
 use super::CreateSessionParams;
 use super::{execution_boundary, settings};
 
+/// Validated settings for a pending mutation. The Store compares the captured
+/// settings again at commit, including after a journaled Git operation.
+pub(crate) struct PreparedSessionPatch {
+    pub(crate) record: SessionRecord,
+    expected: agent_protocol::SessionSettings,
+    next: agent_protocol::SessionSettings,
+    pinned: Option<bool>,
+}
+
 #[derive(Clone)]
 pub(crate) struct SessionService {
     pub(super) session_store: Arc<dyn SessionStore>,
@@ -27,8 +36,7 @@ pub(crate) struct SessionService {
     pub(super) management_targets:
         Option<Arc<std::collections::HashSet<talos_agent::ProviderInstanceKey>>>,
     pub(super) session_gate: crate::turns::SessionGate,
-    pub(super) session_owner: Arc<RwLock<Option<talos_run_control::SessionOwner>>>,
-    pub(super) ownership: Arc<RwLock<execution_boundary::SessionExecutionOwnership>>,
+    pub(crate) ownership: Arc<RwLock<execution_boundary::SessionExecutionOwnership>>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) test_faults: Option<Arc<crate::test_support::runtime::TestExecutionFaults>>,
 }
@@ -60,12 +68,10 @@ impl SessionService {
             execution_store: capabilities.execution_store().cloned(),
             management_targets: capabilities.management_targets().cloned(),
             session_gate: capabilities.session_gate(),
-            session_owner: Arc::new(RwLock::new(capabilities.session_owner().cloned())),
-            ownership: Arc::new(RwLock::new(
-                execution_boundary::SessionExecutionOwnership::with_peer(
-                    capabilities.peer_id().map(str::to_owned),
-                ),
-            )),
+            ownership: Arc::new(RwLock::new(execution_boundary::SessionExecutionOwnership {
+                owner: capabilities.session_owner().cloned(),
+                peer_id: capabilities.peer_id().map(str::to_owned),
+            })),
             #[cfg(any(test, feature = "test-support"))]
             test_faults: capabilities
                 .test_fixture()
@@ -73,8 +79,12 @@ impl SessionService {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_session_owner(&self, owner: talos_run_control::SessionOwner) {
-        *self.session_owner.write().expect("session owner lock") = Some(owner);
+        self.ownership
+            .write()
+            .expect("Session ownership lock")
+            .owner = Some(owner);
     }
 
     fn persisted_model_selection(
@@ -140,23 +150,14 @@ impl SessionService {
                 .project_store
                 .get_project(id)
                 .await?
-                .filter(|p| p.user_id == record.user_id)
+                .filter(|p| p.user_id == record.user_id && !p.directory.as_os_str().is_empty())
                 .ok_or_else(|| {
                     TalosError::new(
                         talos_error::ErrorCode::ResourceNotFound,
                         "Project not found.",
                     )
                 })?;
-            return Ok(Some(
-                crate::project::ProjectService::resolve(
-                    self.project_store.as_ref(),
-                    Self::environment_context(&record.user_id, None),
-                    p,
-                    None,
-                )
-                .await?
-                .directory,
-            ));
+            return Ok(Some(p.directory));
         }
         if record.current_directory.is_some() {
             return Ok(record.current_directory.clone());
@@ -355,6 +356,21 @@ impl SessionService {
             .map(|rows| rows.into_iter().map(Self::routing_record).collect())
     }
 
+    pub(crate) async fn patch_existing_session(
+        &self,
+        session: SessionRecord,
+        patch: SessionPatch,
+    ) -> TalosResult<crate::sessions::PatchedSession> {
+        self.ensure_execution_supported(&session.id).await?;
+        let session_id = session.id.clone();
+        self.patch_session(session, patch).await?.ok_or_else(|| {
+            TalosError::new(
+                talos_error::ErrorCode::ResourceNotFound,
+                format!("Session {session_id} was not found."),
+            )
+        })
+    }
+
     pub(crate) async fn patch_session(
         &self,
         mut record: SessionRecord,
@@ -380,10 +396,8 @@ impl SessionService {
                 settings_changed: false,
             }));
         }
-        Self::persisted_model_selection(&record)?;
-        SessionConfigOverridePolicy::validate_conf(&record.conf)?;
-        let patch = self.normalize_session_patch(&record, patch).await?;
-        self.apply_session_patch(record, patch).await
+        let prepared = self.prepare_session_patch(record, patch).await?;
+        self.commit_session_patch(prepared).await
     }
 
     pub(crate) async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool> {
@@ -541,13 +555,15 @@ impl SessionService {
         Ok(record)
     }
 
-    async fn apply_session_patch(
+    pub(crate) async fn prepare_session_patch(
         &self,
         mut record: SessionRecord,
         patch: SessionPatch,
-    ) -> TalosResult<Option<super::PatchedSession>> {
+    ) -> TalosResult<PreparedSessionPatch> {
+        Self::persisted_model_selection(&record)?;
+        SessionConfigOverridePolicy::validate_conf(&record.conf)?;
+        let patch = self.normalize_session_patch(&record, patch).await?;
         let expected = settings::settings(&record)?;
-        let previous_conf = record.conf.clone();
         let previous_directory = record.current_directory.clone();
         if patch.reset_permission_mode {
             if patch
@@ -616,15 +632,34 @@ impl SessionService {
             }
             record.conf = SessionConfigOverridePolicy::merge_conf(&record.conf, conf);
         }
-        let settings_changed =
-            previous_conf != record.conf || previous_directory != record.current_directory;
         if self.execution_store.is_some() {
-            self.ensure_session_idle(&record).await?;
+            let context = self.build_agent_session_context(&record).await?;
+            if let Some(state) = self.read_session_execution_state(context).await? {
+                state.into_idle_cursor()?;
+            }
         }
-        let next_settings = settings::settings(&record)?;
+        Ok(PreparedSessionPatch {
+            expected,
+            next: settings::settings(&record)?,
+            record,
+            pinned: patch.pinned,
+        })
+    }
+
+    pub(crate) async fn commit_session_patch(
+        &self,
+        prepared: PreparedSessionPatch,
+    ) -> TalosResult<Option<super::PatchedSession>> {
+        let PreparedSessionPatch {
+            mut record,
+            expected,
+            next,
+            pinned,
+        } = prepared;
+        let settings_changed = expected != next;
         let Some(pinned) = self
             .session_store
-            .update_session_settings(&record.id, &expected, &next_settings, patch.pinned)
+            .update_session_settings(&record.id, &expected, &next, pinned)
             .await?
         else {
             return Ok(None);

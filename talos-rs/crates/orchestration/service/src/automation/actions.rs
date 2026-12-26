@@ -47,12 +47,15 @@ impl SessionAutomationService {
                 action: GoalAction::Read {}
             }
         );
+        // Pause and stop publish from their shared transition helpers.
         let notify = !matches!(
             &action,
             AutomationAction::Goal {
-                action: GoalAction::Read {} | GoalAction::Complete { .. }
+                action: GoalAction::Read {}
+                    | GoalAction::Complete { .. }
+                    | GoalAction::Pause { .. }
             } | AutomationAction::Loop {
-                action: LoopAction::List {} | LoopAction::Decide { .. }
+                action: LoopAction::List {} | LoopAction::Decide { .. } | LoopAction::Stop { .. }
             }
         );
         let now = chrono::Utc::now().timestamp();
@@ -205,7 +208,7 @@ impl SessionAutomationService {
                     if !snapshot.loops.is_empty() {
                         return Err(conflict());
                     }
-                    for message in self.queue.list(&session.session.session_id)?.messages {
+                    for message in self.turns.pending_inputs(&session.session.session_id)? {
                         if explicit_automation_mode(&message.input)? == Some(AutomationMode::Loop) {
                             return Err(conflict());
                         }
@@ -219,6 +222,21 @@ impl SessionAutomationService {
                         {
                             return Err(conflict());
                         }
+                    }
+                    // Consume the previous Turn while paused, before a delayed resume can
+                    // make its outstanding receipt look like current work again.
+                    self.settle_pending_locked(
+                        session,
+                        Some(&AutomationObjectRef::Goal {
+                            goal_id: goal_id.clone(),
+                        }),
+                    )
+                    .await?;
+                    let goal = self
+                        .owned_goal(&session.session.session_id, &goal_id)
+                        .await?;
+                    if goal.status != GoalStatus::Paused {
+                        return Err(conflict());
                     }
                     let mut next = goal.clone();
                     next.status = GoalStatus::Active;
@@ -343,7 +361,7 @@ impl SessionAutomationService {
                     next.prompt = prompt;
                     next.schedule = schedule;
                     next.updated_at = now;
-                    let queued=self.queue.list(&session.session.session_id)?.messages.iter().any(|m|matches!(&m.source,QueuedMessageSource::Loop{loop_id,..} if loop_id==&task.id));
+                    let queued=self.turns.pending_inputs(&session.session.session_id)?.iter().any(|m|matches!(&m.source,QueuedMessageSource::Loop{loop_id,..} if loop_id==&task.id));
                     let running = if let Some(active) =
                         self.store.active_turn(&session.session.session_id).await?
                     {
@@ -388,8 +406,8 @@ impl SessionAutomationService {
                         .owned_loop(&session.session.session_id, &loop_id)
                         .await?;
                     self.store.clear_loop(&task).await?;
-                    self.queue
-                        .remove_loop(&session.session.session_id, &loop_id)?;
+                    self.turns
+                        .withdraw_loop(&session.session.session_id, &loop_id)?;
                     self.forget_explicit_dispatch(
                         &session.session.session_id,
                         &AutomationObjectRef::Loop { loop_id },
@@ -486,7 +504,7 @@ impl SessionAutomationService {
         next.next_due_at = None;
         next.updated_at = now;
         self.store.replace_loop(task, &next).await?;
-        self.queue.remove_loop(&task.session_id, &task.id)?;
+        self.turns.withdraw_loop(&task.session_id, &task.id)?;
         self.emit(&task.session_id);
         Ok(())
     }

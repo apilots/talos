@@ -6,9 +6,21 @@ use talos_types::{
     FileReadResponse, FileUpdateRequest, FileUpdateResponse, FileUploadRequest, FileUploadResponse,
 };
 
-use crate::ServiceGateway;
+use crate::Gateway;
 
-impl ServiceGateway {
+impl Gateway {
+    pub fn max_upload_bytes(&self) -> u64 {
+        self.service.files.limits().max_upload_bytes
+    }
+
+    pub async fn download_file(
+        &self,
+        actor: &Actor,
+        request: FileReadRequest,
+    ) -> TalosResult<talos_service::FileContent> {
+        self.service.files.read_content(actor, request).await
+    }
+
     pub async fn upload_file(
         &self,
         actor: &Actor,
@@ -39,7 +51,7 @@ impl ServiceGateway {
         actor: &Actor,
         request: FileReadRequest,
     ) -> TalosResult<talos_types::FileContentResponse> {
-        let content = self.service.files.read_content(actor, request).await?;
+        let content = self.download_file(actor, request).await?;
         Ok(talos_types::FileContentResponse {
             file: content.file,
             data_base64: base64::engine::general_purpose::STANDARD.encode(content.bytes),
@@ -63,7 +75,7 @@ impl ServiceGateway {
     }
 }
 
-impl ServiceGateway {
+impl Gateway {
     pub async fn read_file_preview(
         &self,
         actor: &Actor,

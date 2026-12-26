@@ -94,7 +94,7 @@ async fn retry_uses_execution_terminal_while_product_still_shows_running() {
     let (service, _, store, _) = test_service(execution.clone()).await;
     let locks = tempfile::tempdir().unwrap();
     service
-        .core
+        .sessions
         .set_session_owner(talos_run_control::SessionOwner::new(
             locks.path(),
             talos_error::SessionOwnerKind::Server,

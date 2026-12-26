@@ -35,6 +35,7 @@ struct MockApp {
     cancelled_turns: Mutex<Vec<String>>,
     cancelled_actors: Mutex<Vec<String>>,
     drained: Mutex<usize>,
+    fail_drain: bool,
     live_subscriptions: bool,
     stream_txs: Mutex<Vec<mpsc::Sender<TimelineSubscriptionMessage>>>,
 }
@@ -201,6 +202,9 @@ impl AppServerApplication for MockApp {
         _timeout: std::time::Duration,
     ) -> talos_error::TalosResult<()> {
         *self.drained.lock().expect("drain lock") += 1;
+        if self.fail_drain {
+            return Err(TalosError::internal("injected drain failure"));
+        }
         Ok(())
     }
 }
@@ -559,6 +563,29 @@ async fn turn_start_uses_initialized_client_kind_as_session_source() {
 }
 
 #[tokio::test]
+async fn stdio_reports_failed_background_drain_after_flushing_responses() {
+    let app = Arc::new(MockApp {
+        fail_drain: true,
+        ..Default::default()
+    });
+    let (mut output, writer) = duplex(4096);
+    let error = run_jsonl(
+        &b"invalid json\n"[..],
+        writer,
+        app.clone(),
+        Arc::new(RejectingValidator),
+        AppServerConfig::default(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, AppServerErrorCode::InternalError);
+    assert_eq!(*app.drained.lock().unwrap(), 1);
+    let mut response = String::new();
+    output.read_to_string(&mut response).await.unwrap();
+    assert!(response.contains("error"));
+}
+
+#[tokio::test]
 async fn idle_subscription_does_not_block_shutdown_after_background_drain() {
     let app = Arc::new(MockApp {
         live_subscriptions: true,
@@ -695,6 +722,7 @@ async fn assert_subscription_close(
     assert_eq!(notification["params"]["subscriptionId"], subscription_id);
     assert_eq!(notification["params"]["sessionId"], "s1");
     assert_eq!(notification["params"]["reason"], expected_reason);
+    assert_eq!(notification["params"]["message"], message);
     connection.finish().await;
 }
 
@@ -709,10 +737,47 @@ async fn closed_subscription_sends_completed_notification() {
 }
 
 #[tokio::test]
-async fn message_queue_change_uses_live_notification_without_subscription_envelope() {
+async fn forwarded_terminations_preserve_all_reasons_messages_and_errors() {
+    use talos_gateway::TimelineSubscriptionCloseReason as Reason;
+    for (reason, wire) in [
+        (Reason::Completed, "completed"),
+        (Reason::Interrupted, "interrupted"),
+        (Reason::ServerShutdown, "server_shutdown"),
+        (Reason::SessionDeleted, "session_deleted"),
+        (Reason::Lagged, "lagged"),
+        (Reason::SlowConsumer, "slow_consumer"),
+    ] {
+        let (app, mut connection) = TestConnection::subscribe(&[2]).await;
+        let _initialize = connection.response().await;
+        let _subscribe = connection.response().await;
+        let closed = TimelineSubscriptionClosed {
+            reason,
+            message: format!("remote {wire}"),
+            error: Some(talos_error::ApiError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+            )),
+        };
+        app.first_sender()
+            .send(TimelineSubscriptionMessage::Closed(Box::new(
+                closed.clone(),
+            )))
+            .await
+            .unwrap();
+        let notification = connection.response().await;
+        let params = &notification["params"];
+        assert_eq!(params["reason"], wire);
+        assert_eq!(params["message"], closed.message);
+        assert_eq!(params["error"], serde_json::to_value(closed.error).unwrap());
+        connection.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn live_changes_include_the_originating_subscription() {
     let (app, mut connection) = TestConnection::subscribe(&[2]).await;
     let _initialize = connection.response().await;
-    let _subscribe = connection.response().await;
+    let subscribe = connection.response().await;
+    let id = &result_data(&subscribe)["subscriptionId"];
     app.first_sender()
         .send(TimelineSubscriptionMessage::MessageQueueChanged(
             talos_types::MessageQueueChangedNotification {
@@ -726,9 +791,36 @@ async fn message_queue_change_uses_live_notification_without_subscription_envelo
     assert_eq!(notification["method"], "messageQueue/changed");
     assert_eq!(
         notification["params"],
-        json!({ "sessionId": "s1", "revision": 7 })
+        json!({ "subscriptionId": id, "sessionId": "s1", "revision": 7 })
     );
-    assert!(notification["params"].get("subscriptionId").is_none());
+    for (message, method) in [
+        (
+            TimelineSubscriptionMessage::AutomationChanged(
+                talos_types::AutomationChangedNotification {
+                    session_id: "s1".into(),
+                },
+            ),
+            "automation/changed",
+        ),
+        (
+            TimelineSubscriptionMessage::ActiveTurnChanged(Box::new(
+                talos_agent_api::SessionActiveTurnChangedNotification {
+                    session_id: "s1".into(),
+                    state: talos_agent_api::SessionActiveTurnStatus {
+                        active_turn: None,
+                        latest_event_id: None,
+                    },
+                },
+            )),
+            "session/activeTurnChanged",
+        ),
+    ] {
+        app.first_sender().send(message).await.unwrap();
+        let notification = connection.response().await;
+        assert_eq!(notification["method"], method);
+        assert_eq!(&notification["params"]["subscriptionId"], id);
+        assert_eq!(notification["params"]["sessionId"], "s1");
+    }
     connection.finish().await;
 }
 

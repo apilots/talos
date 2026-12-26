@@ -16,7 +16,7 @@ use talos_app_protocol::relay::RelayRequestIdentity;
 use talos_auth::{Actor, AuthService, RequestIdentity, UserRole, UserType};
 use talos_connections::{run_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_gateway_http::SelectedComputer;
+use talos_gateway_http::{relay::RelayMediaHandler, SelectedComputer};
 use talos_storage::SqliteStorage;
 use talos_types::{
     ApiResponse, BrowserInputMode, ConnectionAuth, ConnectionRegisterRequest, CreateNodeRequest,
@@ -28,7 +28,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     connections_client::ConnectionsClient,
     connections_session::{ConnectionLeaseUpdate, RelayTlsTrust},
-    relay_host::{spawn_with_media, RelayMediaHandler},
+    relay_host::spawn_with_media,
 };
 
 const EXPECTED_STREAM_ID: &str = "ds-e2e-1";
@@ -909,12 +909,13 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
             NodeAccess::local(nodes_impl.clone(), Default::default()),
             session_store,
             project_store,
-            event_service.clone(),
+            event_service,
             config.clone(),
             auth_service.clone(),
             Arc::new(OpenModeUserService),
             ExecutionCapabilities::with_environment(env),
         )
+        .unwrap()
         .with_runtime_policy(RuntimePolicy::SharedServer),
     );
     service
@@ -935,9 +936,9 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
         },
         Some(sample_system_info()),
     );
+    let gateway = Arc::new(talos_gateway::Gateway::new(service.clone()));
     let product_router = talos_gateway_http::HttpServer::new(
-        service.clone(),
-        event_service,
+        gateway.clone(),
         auth_service.clone(),
         config.clone(),
         "127.0.0.1",
@@ -950,6 +951,7 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
         computer_directory: Default::default(),
         registration_retirement: Default::default(),
         product_router,
+        gateway,
         product_relay: Default::default(),
         config,
         runtime_policy: RuntimePolicy::SharedServer,

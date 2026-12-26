@@ -106,6 +106,7 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
         &self,
         session: AgentSessionContext,
         observe: MemoryUsageObserver,
+        cancellation: tokio_util::sync::CancellationToken,
     ) -> AgentFuture<'_, AgentResult<Option<u64>>> {
         Box::pin(async move {
             let _guard = self.execution_permit().await?;
@@ -113,7 +114,7 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
                 return Ok(None);
             }
             let session = self.resolve_session(session).await?;
-            DefaultAgentHarness::run_session_memory(self, session, observe).await
+            DefaultAgentHarness::run_session_memory(self, session, observe, cancellation).await
         })
     }
     fn start(&self, mut params: AgentRunParams) -> AgentFuture<'_, AgentResult<AgentRunExecution>> {
@@ -184,6 +185,22 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
             let generation = expected.history_generation;
             DefaultAgentHarness::clear_session(self, session.clone()).await?;
             self.inner.execution_store.clear(&session, generation).await
+        })
+    }
+    fn close_session(
+        &self,
+        session: AgentSessionContext,
+        expected: talos_types::SessionHistoryCursor,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(async move {
+            self.ensure_not_retired()?;
+            let Some(session) = self
+                .prepare_idle_maintenance(session, &expected, super::IdleMaintenanceMode::Close)
+                .await?
+            else {
+                return Ok(());
+            };
+            DefaultAgentHarness::close_session(self, session).await
         })
     }
     fn retire_session(

@@ -2,6 +2,7 @@
 //! delivery, recovery, private invocation, and scoped queue/subagent/tools.
 
 mod admission;
+mod automation;
 mod bound;
 pub mod builtin_model;
 mod compact;
@@ -19,7 +20,7 @@ pub(crate) mod invocation;
 mod notice;
 pub(crate) mod queue;
 mod recovery;
-pub(crate) mod reflection;
+mod reflection;
 pub mod resources;
 mod retry;
 mod service;
@@ -42,8 +43,8 @@ pub(crate) use context::TestExecutionCapabilities;
 pub(crate) use context::{
     admission_conflict, retry_idempotency_key, start_turn_hash, turn_submission_hash,
     validate_retry_request, ExecutionMode, MaintenanceBeforeCommit, PreparedTurnSubmission,
-    QueueBeforeCommit, QueueResourceBinder, SettingsRefreshOutcome, StartTurnPatch,
-    TurnBeforeCommit, TurnRetryParams, TurnSubmission,
+    QueueResourceBinder, SettingsRefreshOutcome, StartTurnPatch, TurnBeforeCommit, TurnRetryParams,
+    TurnSubmission,
 };
 pub use context::{
     ExecutionAttachment, ExecutionCapabilities, JournalCapabilities, LocalExecutionPort,
@@ -54,10 +55,12 @@ pub(crate) use driver::{durable_state_with, session_instance_key, ExecutionCore}
 pub(crate) use git_placement::PlacementAccepted;
 pub use history::{ExecutionHistory, MAX_LOCAL_HISTORY_BYTES};
 pub(crate) use invocation::create_agent_harness;
+#[cfg(test)]
 pub(crate) use queue::SessionMessageQueueService;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use recovery::fork_execution_history;
 pub(crate) use recovery::SessionMaintenance;
+pub use reflection::kernel_memory_observer;
 pub use resources::{ResourceBindings, SessionResources};
 pub(crate) use service::TurnService;
 pub use session_gate::SessionGate;

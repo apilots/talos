@@ -613,6 +613,7 @@ async fn open_agent_catalog_instance(
         auth,
         crate::ExecutionCapabilities::with_environment(environment),
     )
+    .unwrap()
     .with_runtime_policy(RuntimePolicy::SharedServer)
     .with_agent_management(catalog.clone());
     service.refresh_local_agent_inventory().await.unwrap();

@@ -88,10 +88,10 @@ use self::projects::{
     patch_project_handler,
 };
 use self::sessions::{
-    clear_session_handler, compact_session_handler, delete_session_handler, fork_session_handler,
-    get_session_handler, get_session_history_handler, list_sessions_handler, patch_session_handler,
-    rebuild_session_view_handler, send_session_message_handler, session_activity_handler,
-    session_subagents_handler,
+    clear_session_handler, close_session_handler, compact_session_handler, delete_session_handler,
+    fork_session_handler, get_session_handler, get_session_history_handler, list_sessions_handler,
+    patch_session_handler, rebuild_session_view_handler, send_session_message_handler,
+    session_activity_handler, session_subagents_handler,
 };
 use self::skills::list_skills_handler;
 use self::state::HttpApiState;
@@ -103,12 +103,17 @@ use self::workspace_docs::{
 use errors::ApiError;
 use talos_auth::AuthService;
 use talos_error::{ErrorCode, TalosResult};
+use talos_gateway::Gateway;
+#[cfg(test)]
 use talos_service::TalosService;
+#[cfg(test)]
 use talos_service::TimelineEventService;
 use talos_types::TalosConfig;
 
 /// HTTP Server for the Talos Gateway.
 pub struct HttpServer {
+    gateway: Arc<Gateway>,
+    #[cfg(test)]
     service: Arc<TalosService>,
     #[cfg(test)]
     event_service: Arc<TimelineEventService>,
@@ -126,16 +131,17 @@ pub struct HttpServer {
 impl HttpServer {
     /// Create a new HTTP server instance.
     pub fn new(
-        service: Arc<TalosService>,
-        event_service: Arc<TimelineEventService>,
+        gateway: Arc<Gateway>,
+        #[cfg(test)] service: Arc<TalosService>,
+        #[cfg(test)] event_service: Arc<TimelineEventService>,
         auth_service: Arc<dyn AuthService>,
         base_config: TalosConfig,
         host: impl Into<String>,
         port: u16,
     ) -> Self {
-        #[cfg(not(test))]
-        let _ = event_service;
         Self {
+            gateway,
+            #[cfg(test)]
             service,
             #[cfg(test)]
             event_service,
@@ -347,6 +353,10 @@ impl HttpServer {
                 get(get_active_turn_handler),
             )
             .route(
+                "/v1/sessions/:session_id/close",
+                post(close_session_handler),
+            )
+            .route(
                 "/v1/sessions/:session_id/compact",
                 post(compact_session_handler),
             )
@@ -419,7 +429,9 @@ impl HttpServer {
 
     /// Build the original product handlers for in-process dispatch without opening a listener.
     pub fn router(&self) -> Router {
-        let mut state = HttpApiState::from_service(
+        let mut state = HttpApiState::new(
+            self.gateway.clone(),
+            #[cfg(test)]
             self.service.clone(),
             #[cfg(test)]
             self.event_service.clone(),

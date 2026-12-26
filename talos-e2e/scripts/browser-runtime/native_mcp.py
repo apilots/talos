@@ -1,7 +1,7 @@
 import json,os,subprocess,uuid
 from pathlib import Path
 import fixture
-from e2e_net import JsonFixtureHandler, start_http_server
+from e2e_net import MACOS_BROWSER_FLAGS, JsonFixtureHandler, start_http_server
 from lifecycle import own_process
 from native_engine import owned_chrome, stop_owned
 from native_panel import exercise_panel
@@ -29,7 +29,7 @@ result_file=fixture.REPORT/'native-mcp-acceptance.json';result_file.unlink(missi
 try:
  exercise_panel(home, electron, env, mock)
  with owned_chrome(fixture.REPORT, home, env):
-  native=subprocess.Popen([str(electron),str(Path(os.environ['TALOS_E2E_NATIVE_ROOT'])/'mcp-dist')],env=env,start_new_session=True)
+  native=subprocess.Popen([str(electron), *MACOS_BROWSER_FLAGS, str(Path(os.environ['TALOS_E2E_NATIVE_ROOT'])/'mcp-dist')],env=env,start_new_session=True)
   own_process(native)
   try:
    if native.wait(timeout=210):raise RuntimeError('Desktop MCP acceptance failed')

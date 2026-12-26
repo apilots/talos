@@ -36,7 +36,7 @@ impl TalosService {
         session: &talos_store::session::SessionRecord,
         mut input: AgentUserInput,
         own_message: Option<String>,
-    ) -> ServiceResult<(AgentUserInput, Option<crate::turns::QueueBeforeCommit>)> {
+    ) -> ServiceResult<(AgentUserInput, Option<crate::turns::TurnBeforeCommit>)> {
         if explicit_automation_mode(&input)?.is_none() {
             return Ok((input, None));
         }
@@ -48,12 +48,14 @@ impl TalosService {
         input = automation.normalize_activation(&context, input).await?;
         let session_id = session.id.clone();
         let normalized = input.clone();
-        let hook: crate::turns::QueueBeforeCommit = Box::pin(async move {
-            let guard = automation.lock(&session_id).await;
-            automation
-                .validate_user_input(&session_id, &normalized, own_message.as_deref())
-                .await?;
-            Ok(Box::new(guard) as Box<dyn Send>)
+        let hook: crate::turns::TurnBeforeCommit = Box::new(move |_, _| {
+            Box::pin(async move {
+                let guard = automation.lock(&session_id).await;
+                automation
+                    .validate_user_input(&session_id, &normalized, own_message.as_deref())
+                    .await?;
+                Ok(Box::new(guard) as Box<dyn Send>)
+            })
         });
         Ok((input, Some(hook)))
     }
@@ -62,10 +64,23 @@ impl TalosService {
         actor: &Actor,
         request: MessageQueueAddRequest,
     ) -> ServiceResult<MessageQueue> {
-        Ok(self
+        self.add_queued_message_with_receipt(actor, request)
+            .await
+            .map(|(queue, _)| queue)
+    }
+
+    pub async fn add_queued_message_with_receipt(
+        &self,
+        actor: &Actor,
+        request: MessageQueueAddRequest,
+    ) -> ServiceResult<(MessageQueue, String)> {
+        let reply = self
             .queue_operation(actor, &request.session_id, QueueCommand::Add(request.input))
-            .await?
-            .queue)
+            .await?;
+        let id = reply
+            .added_message_id
+            .ok_or_else(|| talos_error::TalosError::internal("Missing queue admission receipt"))?;
+        Ok((reply.queue, id))
     }
     pub async fn list_message_queue(
         &self,

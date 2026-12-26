@@ -101,7 +101,7 @@ async fn recover_active_turn_returns_session_held_without_projecting_foreign_exe
     // Leave a terminal in the execution journal, beyond the product's active-turn cursor.
     fail_execution_fixture(execution.as_ref(), ErrorCode::InternalError).await;
     service
-        .core
+        .sessions
         .set_session_owner(SessionOwner::new(locks.path(), SessionOwnerKind::Desktop));
 
     let failure = service.reconcile_execution_events("s1").await.unwrap_err();
@@ -173,7 +173,7 @@ async fn released_session_owner_lock_does_not_terminate_a_running_execution() {
     let (service, execution, _store, active) = restarted_manager().await;
     let directory = tempfile::tempdir().unwrap();
     service
-        .core
+        .sessions
         .set_session_owner(talos_run_control::SessionOwner::new(
             directory.path(),
             talos_error::SessionOwnerKind::Tui,

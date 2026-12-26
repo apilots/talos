@@ -97,6 +97,17 @@ describe("TalosClient", () => {
     );
   });
 
+  it("uses the dedicated close route for session shutdown", async () => {
+    const request = vi.fn().mockResolvedValue({ success: true });
+    const client = createHttpClient(request);
+
+    await client.sessions.close({ sessionId: "session-1" });
+
+    expect(request).toHaveBeenCalledWith("http://localhost:8080/v1/sessions/session-1/close", {
+      method: "POST",
+    });
+  });
+
   it("reads the active turn recovery snapshot", async () => {
     const request = vi.fn().mockResolvedValue({
       latestEventId: "ev_00000000000000000007",

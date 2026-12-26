@@ -265,6 +265,21 @@ impl TurnService {
         self.send_direct(Some(context), peer, send, bind).await
     }
 
+    // A claimed Session keeps its original workspace namespace. Sharing that
+    // namespace alone does not prove the product Sessions have the same owner.
+    async fn tool_send_owner(&self, id: &str, namespace: &str) -> TalosResult<String> {
+        let Some(record) = self.sessions.load_binding(id).await? else {
+            // Execution-only Sessions have no separate product identity.
+            return Ok(namespace.to_owned());
+        };
+        if record.tree_root_session_id.is_some()
+            || self.sessions.workspace_user_id(&record).await? != namespace
+        {
+            return Err(TalosError::authorization_denied());
+        }
+        Ok(record.user_id)
+    }
+
     async fn send_direct(
         &self,
         context: Option<AgentContext>,
@@ -300,23 +315,35 @@ impl TurnService {
                 .or_else(|| context.as_ref().map(|client| &client.session))
                 .ok_or_else(TalosError::authorization_denied)?;
             self.core.authorize_queue(session)?;
+            let product_owner = if send.origin.caller.is_some() {
+                let owner = self.tool_send_owner(id, &send.owner).await?;
+                for (turn, _) in send.origin.caller.iter().chain(&send.origin.source) {
+                    if self.tool_send_owner(&turn.session_id, &send.owner).await? != owner {
+                        return Err(TalosError::authorization_denied());
+                    }
+                }
+                Some(owner)
+            } else {
+                None
+            };
             if let Some(turn) = store.accepted_session_input(&send.origin).await? {
                 return Ok(response(turn));
             }
             let ownership = self.core.pin_session(id)?;
             let context = if let Some(client) = &context {
                 client.clone()
-            } else if let Some(record) = self.sessions.load_binding(id).await? {
-                if record.user_id != send.owner || record.tree_root_session_id.is_some() {
+            } else if let Some(record) = self.sessions.load_record(id).await? {
+                if product_owner.as_deref() != Some(record.user_id.as_str())
+                    || record.tree_root_session_id.is_some()
+                {
                     return Err(TalosError::authorization_denied());
                 }
-                self.sessions
-                    .build_prepared_agent_context(
-                        &record,
-                        talos_types::AgentTurnRef::new(id, ""),
-                        None,
-                    )
-                    .await?
+                let mut prepared = self
+                    .sessions
+                    .build_prepared_agent_context(&record, AgentTurnRef::new(id, ""), None)
+                    .await?;
+                prepared.session = self.core.validate_local_session(prepared.session, true)?;
+                prepared
             } else {
                 store
                     .session_send_context(id, send.origin.target_generation)
@@ -436,3 +463,7 @@ impl TurnService {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "send_tests.rs"]
+mod tests;

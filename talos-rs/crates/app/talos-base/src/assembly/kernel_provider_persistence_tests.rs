@@ -668,6 +668,7 @@ async fn test_service(root: &Path, provider: KernelAgentProvider) -> TalosServic
         auth,
         capabilities,
     )
+    .unwrap()
 }
 
 async fn recover_agent_events(

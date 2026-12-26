@@ -37,7 +37,7 @@ mod write;
 pub use history::ExecutionHistoryMessages;
 pub use read::CancelledDispatchBoundary;
 pub use session_title::ExecutionTitleText;
-pub use turn::{RecordRange, TurnLog};
+pub use turn::{PreparedSessionFork, RecordRange, SessionFork, TurnLog};
 pub use worktree::{WorktreeOperationRecord, WorktreeRemoval};
 
 pub const EXECUTION_ACTIVATION: &str = "PRAGMA user_version = 1;";

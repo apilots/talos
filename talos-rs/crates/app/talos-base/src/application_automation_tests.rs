@@ -110,7 +110,6 @@ async fn maintenance_fixture(
         Arc::new(OpenModeUserService),
     ));
     let memory = DreamMemoryMaintenance::new(
-        sessions,
         service.clone(),
         config.automation.dream_memory_maintenance.clone(),
     );
@@ -306,6 +305,53 @@ async fn shutdown_runtime(runtime: crate::TalosApplicationRuntime) {
     runtime.shutdown().await.unwrap();
     runtime.shutdown_host().await.unwrap();
     runtime.auth_service.shutdown().await;
+}
+
+#[tokio::test]
+async fn failed_startup_releases_the_home_before_and_after_maintenance_starts() {
+    use talos_auth::CloudSessionCache;
+    use talos_error::SessionOwnerKind;
+
+    let home = tempfile::tempdir().unwrap();
+    let config = test_runtime_config(home.path(), ":memory:", None);
+    let cache = CloudSessionCache::for_talos_home(home.path());
+    std::fs::create_dir_all(cache.path().parent().unwrap()).unwrap();
+    std::fs::write(cache.path(), "{").unwrap();
+    let lock = config.talos_paths().data_dir.join("execution.lock");
+    let start = |config| async move {
+        crate::application_runtime::build_application_runtime_with_policy(
+            config,
+            Some(&migrations_dir()),
+            crate::SessionOwnershipPolicy {
+                kind: SessionOwnerKind::Desktop,
+            },
+            crate::LocalProduct::Desktop,
+            crate::ComputerRegistration::LocalOnly,
+        )
+        .await
+    };
+    let error = start(config.clone()).await.err().expect("invalid cache");
+    assert!(error.is_code(talos_error::ErrorCode::InternalError));
+    assert!(!lock.exists());
+    assert!(!maintenance_lock_path(&config).exists());
+    std::fs::remove_file(cache.path()).unwrap();
+
+    // The first GuardTask rejects a zero interval after the maintenance scheduler starts.
+    let mut invalid = config.clone();
+    invalid
+        .agent
+        .kernel
+        .tools
+        .bash
+        .output_log
+        .cleanup_interval_secs = 0;
+    let error = start(invalid).await.err().expect("invalid guard interval");
+    assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
+    assert!(maintenance_lock_path(&config).exists());
+    assert!(talos_fs::std_fs().try_file_lock(&lock).unwrap().is_some());
+
+    let runtime = start(config).await.unwrap();
+    shutdown_runtime(runtime).await;
 }
 
 #[tokio::test]

@@ -75,6 +75,13 @@ pub trait AgentHarness: Send + Sync {
         expected_history_cursor: talos_types::SessionHistoryCursor,
     ) -> AgentFuture<'_, AgentResult<()>>;
 
+    /// Release the live Provider handle for one idle Session without changing history.
+    fn close_session(
+        &self,
+        session: AgentSessionContext,
+        expected: talos_types::SessionHistoryCursor,
+    ) -> AgentFuture<'_, AgentResult<()>>;
+
     /// Permanently retire a deleted Session after confirmed idle Provider cleanup.
     fn retire_session(
         &self,
@@ -93,6 +100,7 @@ pub trait AgentHarness: Send + Sync {
         &self,
         session: AgentSessionContext,
         observe: MemoryUsageObserver,
+        cancellation: tokio_util::sync::CancellationToken,
     ) -> AgentFuture<'_, AgentResult<Option<u64>>>;
 
     /// Stop admission and settle active execution while retaining Provider resources.

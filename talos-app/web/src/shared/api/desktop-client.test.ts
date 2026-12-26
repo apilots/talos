@@ -74,7 +74,7 @@ describe("createDesktopTalosClient", () => {
         if (method === "session/active_turn") {
           return Promise.resolve({ activeTurn: null, latestEventId: null } as T);
         }
-        if (method === "project/delete") {
+        if (method === "session/close" || method === "project/delete") {
           return Promise.resolve({ success: true } as T);
         }
         return Promise.reject(new Error(`unexpected method: ${method} ${JSON.stringify(params)}`));
@@ -91,6 +91,7 @@ describe("createDesktopTalosClient", () => {
     });
     await expect(client.sessions.subagents({ sessionId: "session-1", cursor: null, limit: 32 }))
       .resolves.toEqual({ data: [], nextCursor: "page-2" });
+    await expect(client.sessions.close({ sessionId: "session-1" })).resolves.toEqual({ success: true });
     await client.projects.delete({ project_id: "project-1" });
 
     expect(calls).toEqual([
@@ -101,6 +102,7 @@ describe("createDesktopTalosClient", () => {
       },
       { method: "session/active_turn", params: { sessionId: "session-1" } },
       { method: "session/subagents", params: { sessionId: "session-1", cursor: null, limit: 32 } },
+      { method: "session/close", params: { sessionId: "session-1" } },
       { method: "project/delete", params: { project_id: "project-1" } },
     ]);
   });
@@ -276,6 +278,7 @@ describe("createDesktopTalosClient", () => {
     const client = createDesktopTalosClient(bridge);
 
     await client.turns.start({
+      providerKind: "kernel",
       sessionId: "session-1",
       input: { content: [{ type: "text", text: "hello" }] },
       modelSelection: {
@@ -292,6 +295,7 @@ describe("createDesktopTalosClient", () => {
       {
         method: "turn/start",
         params: expect.objectContaining({
+          providerKind: "kernel",
           sessionId: "session-1",
           modelSelection: {
             modelRef: { provider: "bailian", id: "kimi-k2.5" },

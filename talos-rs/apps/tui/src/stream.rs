@@ -79,6 +79,12 @@ impl TuiApp {
             .as_ref()
             .and_then(|start| start.ack.borrow().clone());
         if let Some(turn_id) = accepted {
+            if self.foreground_automation.selected.is_some() && !interrupted_start {
+                self.foreground_automation.accepted = self
+                    .retry_request
+                    .as_ref()
+                    .map(|request| talos_sdk::AgentTurnRef::new(&request.session_id, &turn_id));
+            }
             self.active_stream_turn_id = Some(turn_id);
             self.pending_turn_start = None;
             self.last_stream_event_at = Some(Instant::now());
@@ -224,6 +230,7 @@ impl TuiApp {
 
         self.ensure_session_subscription().await;
         self.poll_session_events().await;
+        self.advance_foreground_tasks().await;
     }
 
     async fn poll_stream_reconnect(&mut self) {

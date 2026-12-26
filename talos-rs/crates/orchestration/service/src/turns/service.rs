@@ -14,13 +14,20 @@ use crate::{ServiceResult, TalosService};
 
 #[derive(Clone)]
 pub(crate) struct TurnService {
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub(super) core: ExecutionCore,
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) core: ExecutionCore,
     pub(crate) delivery: DeliveryTracker,
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub(super) queue: TurnQueue,
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) queue: TurnQueue,
     pub(crate) sessions: Arc<SessionService>,
     pub(super) send_gates: Arc<KeyedLocks>,
     pub(crate) execution_gate: Arc<KeyedLocks>,
     pub(super) reconcile_locks: Arc<KeyedLocks>,
+    pub(super) reconciliation_after: Arc<tokio::sync::Mutex<Option<String>>>,
 }
 
 impl TurnService {
@@ -31,7 +38,8 @@ impl TurnService {
         sessions: Arc<SessionService>,
         execution_gate: Arc<KeyedLocks>,
     ) -> Self {
-        let (core, message_queue) = ExecutionCore::from_capabilities(capabilities);
+        let (core, message_queue) =
+            ExecutionCore::from_capabilities(capabilities, sessions.ownership.clone());
         Self {
             core,
             delivery: DeliveryTracker::new(event_service),
@@ -40,6 +48,7 @@ impl TurnService {
             send_gates: Arc::new(KeyedLocks::default()),
             execution_gate,
             reconcile_locks: Arc::new(KeyedLocks::default()),
+            reconciliation_after: Default::default(),
         }
     }
 
@@ -55,6 +64,7 @@ impl TurnService {
             send_gates: self.send_gates.clone(),
             execution_gate: self.execution_gate.clone(),
             reconcile_locks: self.reconcile_locks.clone(),
+            reconciliation_after: Default::default(),
         }
     }
 
@@ -65,6 +75,50 @@ impl TurnService {
     ) -> TalosResult<()> {
         let context = self.sessions.build_agent_session_context(child).await?;
         self.deliver_through(&context, Some(cutoff)).await
+    }
+
+    /// Only a mutating owner may finish an orphan before verifying idleness.
+    pub(crate) async fn ensure_session_idle(
+        &self,
+        record: &SessionRecord,
+    ) -> TalosResult<(
+        agent_protocol::AgentSessionContext,
+        talos_types::SessionHistoryCursor,
+    )> {
+        let session = self.sessions.build_agent_session_context(record).await?;
+        let cursor = self
+            .core
+            .read_session_execution_state(session.clone())
+            .await?
+            .map(agent_protocol::SessionExecutionState::into_idle_cursor)
+            .transpose()?
+            .unwrap_or_default();
+        Ok((session, cursor))
+    }
+
+    pub(crate) async fn close_session(&self, session: SessionRecord) -> TalosResult<()> {
+        let service = self.clone();
+        // A disconnected client must not release ownership while Provider cleanup is running.
+        super::await_admission(self.delivery.track_admission()?, async move {
+            let id = &session.id;
+            let _owner = service.pin_session(id)?;
+            service
+                .run_session_maintenance(id, || async {
+                    let _execution = service
+                        .execution_gate
+                        .for_key(talos_types::LOCAL_COMPUTER_ID)
+                        .read_owned()
+                        .await;
+                    service.sessions.ensure_execution_supported(id).await?;
+                    service.reconcile_session_if_needed(id).await?;
+                    let (context, cursor) = service.ensure_session_idle(&session).await?;
+                    service
+                        .maintain_session(context, cursor, super::SessionMaintenance::Close, None)
+                        .await
+                })
+                .await
+        })
+        .await
     }
 
     pub(crate) async fn clear_session_with_hook(
@@ -196,6 +250,46 @@ impl TurnService {
         self.core.pin_session(session_id)
     }
 
+    /// A management host may read state but cannot acquire execution resources.
+    pub(crate) fn live_resource_binder(&self) -> TalosResult<super::LocalResourceBinder> {
+        self.core.ensure_active()?;
+        if self.core.is_management_only() {
+            return Err(talos_error::TalosError::authorization_denied());
+        }
+        Ok(self.core.default_binder())
+    }
+
+    /// Dedicated Agents resolve their provider through their registered definition.
+    pub(crate) fn ensure_session_provider(
+        &self,
+        provider_kind: talos_types::AgentProviderKind,
+        agent: Option<&str>,
+    ) -> TalosResult<()> {
+        if let Some(id) = agent {
+            if id.trim().is_empty() {
+                return Err(talos_error::TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Agent ID cannot be empty",
+                ));
+            }
+            if self.core.harnesses.is_none() && self.core.management_targets.is_none() {
+                return Err(super::driver::execution_unavailable());
+            }
+            return Ok(());
+        }
+        let key = talos_agent::ProviderInstanceKey::Shared(provider_kind);
+        if let Some(targets) = &self.core.management_targets {
+            if !targets.contains(&key) {
+                return Err(talos_error::TalosError::new(
+                    talos_error::ErrorCode::ProviderUnavailable,
+                    format!("Provider '{provider_kind}' is unavailable on this Computer."),
+                ));
+            }
+            return Ok(());
+        }
+        self.core.harness(&key).map(drop)
+    }
+
     pub(crate) fn uses_native_sessions(&self, session: &SessionRecord) -> bool {
         let key = talos_agent::ProviderInstanceKey::for_session(
             session.provider_kind,
@@ -224,6 +318,20 @@ impl TurnService {
             let _reservation = reservation;
             operation().await
         })
+        .await
+    }
+
+    /// Track the admitted destructive step through Provider settlement and marker persistence.
+    /// Dropping the request stops subsequent steps, but cannot release the running step's guards.
+    pub(crate) async fn finish_maintenance<T: Send + 'static>(
+        &self,
+        token: u64,
+        operation: impl std::future::Future<Output = TalosResult<T>> + Send + 'static,
+    ) -> TalosResult<T> {
+        super::await_admission(
+            self.delivery.track_admission()?,
+            super::session_gate::with_maintenance_token(token, operation),
+        )
         .await
     }
 
@@ -267,11 +375,14 @@ impl TurnService {
 }
 
 impl TalosService {
-    pub async fn form_dream_memory(
+    pub(crate) async fn form_dream_memory(
         &self,
         params: agent_protocol::DreamMemoryParams,
     ) -> ServiceResult<agent_protocol::DreamMemoryResult> {
-        self.turns.core.form_dream_memory(params).await
+        self.turns
+            .core
+            .form_dream_memory(params, self.turns.delivery.track_admission()?)
+            .await
     }
 
     #[cfg(any(test, feature = "test-support"))]

@@ -206,7 +206,6 @@ pub(crate) struct TestAgentFactory {
     pub(crate) config: std::sync::Arc<std::sync::RwLock<talos_config::Config>>,
     pub(crate) store: std::sync::Arc<talos_store::SqliteExecutionStore>,
     pub(crate) plugins: crate::plugins::PluginManagerService,
-    pub(crate) env: std::collections::BTreeMap<String, String>,
     pub(crate) provider: FakeProvider,
 }
 
@@ -220,15 +219,6 @@ impl crate::agents::RuntimeAgentFactory for TestAgentFactory {
     }
     fn plugin_manager(&self) -> &crate::plugins::PluginManagerService {
         &self.plugins
-    }
-    fn provider_env(&self) -> &std::collections::BTreeMap<String, String> {
-        &self.env
-    }
-    fn launch_environment(
-        &self,
-        launch: &talos_config::ExternalAgentLaunchConfig,
-    ) -> std::collections::BTreeMap<String, String> {
-        launch.env.clone()
     }
     fn prepare(
         &self,
@@ -257,7 +247,7 @@ impl crate::agents::RuntimeAgentFactory for TestAgentFactory {
     fn check_provider(
         &self,
         _kind: talos_types::AgentProviderKind,
-        _env: &std::collections::BTreeMap<String, String>,
+        _launch: Option<&talos_config::ExternalAgentLaunchConfig>,
     ) -> Option<talos_types::AgentProviderUnavailableReason> {
         None
     }
@@ -306,7 +296,6 @@ impl TestDefinitionsRuntime {
             config: config_lock.clone(),
             store: store.clone(),
             plugins: plugins.clone(),
-            env: std::collections::BTreeMap::new(),
             provider: FakeProvider::new(FakeMode::Immediate),
         });
         let harnesses = crate::agents::InstanceHarnesses::default();

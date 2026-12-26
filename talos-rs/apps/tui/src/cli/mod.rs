@@ -119,14 +119,40 @@ pub(crate) async fn run_cli_with_client(
 }
 
 async fn run_foreground_result(
-    client: Arc<dyn TerminalGatewayClient>,
+    client: Arc<Mutex<EmbeddedServerClient>>,
     result: talos_error::TalosResult<automation::CommandOutput>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let output = result?;
     println!("{}", serde_json::to_string_pretty(&output.value)?);
     if let Some((session, object)) = output.foreground {
         eprintln!("Keeping this embedded automation owner in the foreground. Keep this process running; Ctrl-C retains the existing process termination behavior.");
-        talos_tui::wait_for_session_automation(client, session, object).await?;
+        // The observer stays read-only. This explicit command owns progression
+        // until it observes completion or exits, without starting a host scheduler.
+        let owner = client.lock().await.request_handle();
+        let observer =
+            talos_tui::wait_for_session_automation(client, session.clone(), object.clone());
+        tokio::pin!(observer);
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        tick.tick().await;
+        loop {
+            tokio::select! {
+                biased;
+                result = &mut observer => {
+                    result?;
+                    break;
+                }
+                _ = tick.tick() => {
+                    if let Err(error) = owner.advance_foreground_automation(&session, &object).await {
+                        if !error.is_code(ErrorCode::SessionHeld)
+                            && !error.is_code(ErrorCode::ActiveTurnRunning)
+                        {
+                            return Err(error.into());
+                        }
+                    }
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -198,18 +224,24 @@ async fn execute_turn(
     } else {
         None
     };
+    // Replaying a first Kernel Turn must preserve both fields in its request
+    // fingerprint. A dedicated conversation owns its Provider and workspace.
+    let (provider_kind, current_directory) = match session.as_ref() {
+        Some(info) if info.bound_agent_id.is_some() => (None, None),
+        Some(info) => (Some(info.provider_kind), info.current_directory.clone()),
+        None => (
+            Some(talos_sdk::AgentProviderKind::Kernel),
+            current_terminal_directory(),
+        ),
+    };
     let mut request = TerminalTurnRequest {
+        provider_kind,
         session_id,
         message,
         skills: Vec::new(),
         file_ids: Vec::new(),
         model_selection,
-        // Preserve the original directory for retries, including an unbound Agent Session.
-        current_directory: session
-            .as_ref()
-            .map_or_else(current_terminal_directory, |info| {
-                info.current_directory.clone()
-            }),
+        current_directory,
         project_id: None,
         client_request_id: Some(match cmd.request_id.as_deref() {
             Some(request_id) if !request_id.trim().is_empty() => request_id.to_owned(),

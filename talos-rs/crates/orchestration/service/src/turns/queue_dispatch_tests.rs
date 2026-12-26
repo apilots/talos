@@ -197,13 +197,20 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
     // The fixture seeded a terminal receipt without an in-process invocation.
     // Recovery projects that fact. A new enqueue runs at the execution runtime itself.
     assert!(execution.stream_requests.lock().unwrap().is_empty());
-    service
+    let reply = service
         .queue_command(
             &test_session(),
             agent_protocol::QueueCommand::Add(test_user_input("next")),
         )
         .await
         .unwrap();
+    let id = reply
+        .added_message_id
+        .expect("Add must acknowledge an immediately dispatched input");
+    assert_eq!(
+        reply.started.unwrap().message_id.as_deref(),
+        Some(id.as_str())
+    );
     assert!(queue.list("s1").unwrap().messages.is_empty());
     wait_for_stream_requests(execution.as_ref(), 1).await;
     let usage_journal = execution_journal(&execution);

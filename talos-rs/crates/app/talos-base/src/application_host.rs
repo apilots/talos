@@ -25,6 +25,7 @@ pub(crate) struct ApplicationHost {
     pub registration_retirement: tokio::sync::Mutex<()>,
     #[cfg(feature = "relay-client")]
     pub product_router: axum::Router,
+    pub gateway: Arc<talos_gateway::Gateway>,
     #[cfg(feature = "relay-client")]
     pub product_relay: tokio::sync::Mutex<Option<ProductRelayTask>>,
     pub config: talos_config::Config,
@@ -128,8 +129,8 @@ impl ApplicationHost {
             tls,
             leases,
             self.product_router.clone(),
-            Some(crate::relay_host::desktop_media_handler(
-                self.service.clone(),
+            Some(talos_gateway_http::relay::desktop_media_handler(
+                self.gateway.clone(),
             )),
             Some(self.registration_failures.clone()),
             stop.clone(),

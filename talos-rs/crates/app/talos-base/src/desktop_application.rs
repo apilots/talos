@@ -6,20 +6,19 @@ use std::{sync::Arc, time::Duration};
 use talos_app_protocol::requests::{ClientRequest, ClientRequestParams};
 use talos_app_server::AppServerApplication;
 use talos_app_server::{ApplicationResponse, ApplicationResult};
+use talos_auth::Actor;
 use talos_auth::AuthService;
 use talos_config::{Config, YamlConfigStore};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_service::{AccountService, Actor, TimelineSubscription};
+use talos_gateway::TimelineSubscription;
 use talos_types::{DesktopComputerIdentityResponse, StartTurnRequest, SubscribeTimelineRequest};
 use tokio::sync::Mutex;
 
 pub(crate) struct DesktopApplication {
-    service: Arc<talos_service::TalosService>,
     media: crate::desktop_media::DesktopMedia,
     account_change: Mutex<()>,
     pub(crate) config: Config,
     pub(crate) store: YamlConfigStore,
-    pub(crate) account: AccountService,
     pub(crate) auth: Arc<dyn AuthService>,
     pub(crate) connections_session:
         Arc<Mutex<Option<crate::connections_session::ConnectionsSession>>>,
@@ -41,13 +40,11 @@ impl DesktopApplication {
         host: Arc<talos_app_server::DesktopHostBridge>,
     ) -> Self {
         Self {
-            service: runtime.service.clone(),
             media: crate::desktop_media::DesktopMedia::new(host),
             account_change: Mutex::new(()),
             host: runtime.host.clone(),
             store: YamlConfigStore::new(runtime.config.source_path()),
             config: runtime.config.clone(),
-            account: runtime.service.account.clone(),
             auth: runtime.auth_service.clone(),
             connections_session: runtime.connections_session.clone(),
             execution: runtime
@@ -84,7 +81,7 @@ impl DesktopApplication {
             None
         };
         self.media
-            .open(&self.service, cloud, actor, ticket, viewer)
+            .open(&self.host.gateway, cloud, actor, ticket, viewer)
             .await
     }
 
@@ -190,6 +187,27 @@ impl AppServerApplication for DesktopApplication {
         actor: &Actor,
         mut request: ClientRequest,
     ) -> ApplicationResult<ApplicationResponse> {
+        // OpenLocal is a Desktop IPC operation. Never forward it to a remote product.
+        if let ClientRequestParams::Browser(params) = &request.params {
+            if matches!(params.operation, talos_types::BrowserOperation::OpenLocal) {
+                let local_alias = self.host.local_computer_id().await.map_err(project_error)?;
+                let snapshot = self
+                    .host
+                    .gateway
+                    .open_desktop_browser(
+                        actor,
+                        &local_alias,
+                        request.computer_id.as_deref(),
+                        params.node_id.as_deref(),
+                    )
+                    .await
+                    .map_err(project_error)?;
+                return Ok(ApplicationResponse {
+                    body: value(snapshot).map_err(project_error)?,
+                    started_turn: None,
+                });
+            }
+        }
         if let Some(call) = CloudCall::for_request(actor, &request, &self.host)
             .await
             .map_err(project_error)?
@@ -219,46 +237,6 @@ impl AppServerApplication for DesktopApplication {
         request.computer_id = request
             .computer_id
             .map(|_| talos_types::LOCAL_COMPUTER_ID.into());
-        if let ClientRequestParams::Browser(params) = &request.params {
-            if matches!(params.operation, talos_types::BrowserOperation::OpenLocal) {
-                let local_node = self.host.local_computer_id().await.map_err(project_error)?;
-                if params.node_id.as_deref() != Some(local_node.as_str()) {
-                    return Err(project_error(TalosError::localized(
-                        talos_error::ErrorLocalization::BrowserCapabilityUnavailable {
-                            operation: talos_error::BrowserCapabilityOperation::OpenLocal,
-                            reason: talos_error::BrowserCapabilityReason::ClientMismatch,
-                        },
-                    )));
-                }
-                // Verify the same local execution runtime through the regular actor-scoped Service read.
-                self.local
-                    .dispatch(
-                        actor,
-                        ClientRequest {
-                            computer_id: None,
-                            method: talos_app_protocol::ClientMethod::Browser,
-                            params: ClientRequestParams::Browser(talos_types::BrowserRequest {
-                                node_id: Some(talos_types::LOCAL_COMPUTER_ID.into()),
-                                operation: talos_types::BrowserOperation::Read,
-                            }),
-                        },
-                    )
-                    .await?;
-                let snapshot = self
-                    .execution
-                    .browser()
-                    .operate(
-                        actor.user_id.clone(),
-                        talos_types::BrowserOperation::OpenLocal,
-                    )
-                    .await
-                    .map_err(project_error)?;
-                return Ok(ApplicationResponse {
-                    body: value(snapshot).map_err(project_error)?,
-                    started_turn: None,
-                });
-            }
-        }
         let local_node = self.host.local_computer_id().await.map_err(project_error)?;
         request
             .params
@@ -285,8 +263,10 @@ impl AppServerApplication for DesktopApplication {
                 // Cancel its account owner before taking that lock for logout.
                 let account = if matches!(request.params, ClientRequestParams::AuthSessionClear(_))
                 {
-                    self.account
+                    self.host
+                        .gateway
                         .read_auth_session(actor, Default::default())
+                        .await
                         .map_err(project_error)?
                         .session
                         .map(|session| Actor::regular(session.user.user_id))
@@ -294,7 +274,8 @@ impl AppServerApplication for DesktopApplication {
                     Some(actor.clone())
                 };
                 if let Some(account) = account {
-                    self.service
+                    self.host
+                        .gateway
                         .suspend_account_host(&account)
                         .await
                         .map_err(project_error)?;
@@ -391,6 +372,7 @@ impl AppServerApplication for DesktopApplication {
                 )
                 .await;
         }
+        use futures_util::StreamExt;
         use talos_sdk::GatewayClient;
         let token = actor.access_token.clone().ok_or_else(|| {
             project_error(TalosError::new(
@@ -398,7 +380,7 @@ impl AppServerApplication for DesktopApplication {
                 "Sign in to view a remote Computer.",
             ))
         })?;
-        let ca = talos_service::read_trusted_ca(self.config.cloud.agent_trusted_ca_file.as_deref())
+        let ca = talos_gateway::read_trusted_ca(self.config.cloud.agent_trusted_ca_file.as_deref())
             .map_err(project_error)?;
         let mut client = talos_sdk::AppServerClient::connect_computer_http(
             &self.config.cloud.agent_base_url,
@@ -407,22 +389,20 @@ impl AppServerApplication for DesktopApplication {
             ca.as_deref(),
         )
         .map_err(project_error)?;
-        let mut subscription = client
-            .open_timeline_stream(params)
+        let (response, messages) = client
+            .open_remote_timeline_messages(params)
             .await
             .map_err(project_error)?;
         let (sender, events) = tokio::sync::mpsc::channel(256);
         tokio::spawn(async move {
-            let mut timeline = subscription.stream.into_inner();
+            let mut messages = std::pin::pin!(messages);
             loop {
-                let event = tokio::select! {
+                tokio::select! {
                     _ = sender.closed() => break,
-                    event = timeline.recv() => match event { Some(event) => talos_service::TimelineSubscriptionMessage::Event(Box::new(event)), None => break },
-                    change = subscription.message_queue_changes.recv() => match change { Some(change) => talos_service::TimelineSubscriptionMessage::MessageQueueChanged(change), None => break },
-                    change = subscription.automation_changes.recv() => match change { Some(change) => talos_service::TimelineSubscriptionMessage::AutomationChanged(change), None => break },
-                };
-                if sender.send(event).await.is_err() {
-                    break;
+                    message = messages.next() => {
+                        let Some(message) = message else { break };
+                        if sender.send(message).await.is_err() { break; }
+                    }
                 }
             }
             if let Err(error) = client.shutdown().await {
@@ -430,8 +410,8 @@ impl AppServerApplication for DesktopApplication {
             }
         });
         Ok(TimelineSubscription {
-            subscription_id: subscription.response.subscription_id,
-            session_id: subscription.response.session_id,
+            subscription_id: response.subscription_id,
+            session_id: response.session_id,
             high_water_mark_event_id: None,
             replay: talos_agent_api::TimelineReplay {
                 events: Vec::new(),
@@ -459,8 +439,11 @@ impl AppServerApplication for DesktopApplication {
     async fn drain_background_tasks(&self, timeout: Duration) -> TalosResult<()> {
         self.host.shutdown_refreshes().await;
         self.media.close_all();
-        self.stop_registration().await?;
-        self.local.drain_background_tasks(timeout).await
+        let registration = self.stop_registration().await;
+        crate::application_automation::combine(
+            registration,
+            self.local.drain_background_tasks(timeout).await,
+        )
     }
 }
 

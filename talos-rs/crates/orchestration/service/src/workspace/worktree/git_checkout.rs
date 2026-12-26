@@ -56,7 +56,7 @@ impl TalosService {
                         "Worktree management requires a standard Session.",
                     ));
                 }
-                self.sessions.ensure_session_idle(&session).await?;
+                self.turns.ensure_session_idle(&session).await?;
                 let result = self.sessions.worktree_result(&session, command).await?;
                 Ok(GitWorktreeResponse {
                     checkout: result.binding.map(|binding| binding.checkout_root),
@@ -75,7 +75,7 @@ impl TalosService {
     ) -> ServiceResult<GitCheckoutResponse> {
         let directory = match request.source {
             GitCheckoutSource::Project { project_id } => {
-                self.access.get_project(actor, &project_id).await?.directory
+                self.project_record(actor, &project_id).await?.directory
             }
             GitCheckoutSource::Session { session_id } => {
                 let session = self.access.load_session(actor, &session_id).await?;

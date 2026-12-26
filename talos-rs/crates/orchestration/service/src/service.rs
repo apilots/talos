@@ -6,7 +6,6 @@ use talos_store::session::SessionStore;
 use talos_types::TalosConfig;
 
 use crate::access::ResourceAccessService;
-use crate::project::ProjectService;
 use crate::sessions::SessionService;
 use crate::turns::TurnService;
 use crate::{
@@ -37,6 +36,7 @@ pub struct TalosService {
     >,
     pub(crate) oauth_capacity: Arc<tokio::sync::Semaphore>,
     pub(crate) access: ResourceAccessService,
+    pub(crate) projects: Arc<dyn ProjectStore>,
     pub(crate) sessions: Arc<SessionService>,
     pub account: AccountService,
     pub nodes: crate::NodeAccess,
@@ -72,14 +72,13 @@ impl TalosService {
         self.turns.reconcile_interrupted_deliveries().await
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_coordinator_id(&self, peer_id: String) {
-        self.sessions.set_coordinator_id(peer_id.clone());
-        self.turns.core.set_peer_id(peer_id);
+        self.sessions.set_coordinator_id(peer_id);
     }
 
-    /// Share the local runtime fence with the cohosted execution runtime through composition.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_session_owner(&self, owner: talos_run_control::SessionOwner) {
-        self.turns.core.set_session_owner(owner.clone());
         self.sessions.set_session_owner(owner);
     }
 
@@ -141,8 +140,9 @@ impl TalosService {
         auth_service: Arc<dyn AuthService>,
         user_service: Arc<dyn UserService>,
         capabilities: crate::turns::ExecutionCapabilities,
-    ) -> Self {
-        Self::assemble(
+    ) -> ServiceResult<Self> {
+        let attachment = capabilities.host_attachment().cloned();
+        let service = Self::assemble(
             nodes,
             session_store,
             project_store,
@@ -151,7 +151,18 @@ impl TalosService {
             auth_service,
             user_service,
             capabilities,
-        )
+        );
+        if let Some(attachment) = attachment {
+            let (Some(host), Some(automation)) =
+                (&service.execution_host, &service.session_automation)
+            else {
+                return Err(talos_error::TalosError::internal(
+                    "Live execution services are incomplete.",
+                ));
+            };
+            attachment.attach_services(host, &service.turns, automation)?;
+        }
+        Ok(service)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -178,15 +189,12 @@ impl TalosService {
             capabilities.environment().cloned(),
         ));
         let execution_gate = nodes.admission_gates();
-        let projects = Arc::new(ProjectService::new(project_store.clone()));
         let access = ResourceAccessService::with_services(
             sessions.clone(),
-            projects,
+            project_store.clone(),
             Some(nodes.clone()),
-            &capabilities,
         );
         let execution_host = capabilities.host().cloned();
-        let host_attachment = capabilities.host_attachment().cloned();
         let execution_store = capabilities.execution_store().cloned();
         let environment = capabilities.environment().cloned();
         let turns = Arc::new(TurnService::new(
@@ -204,18 +212,6 @@ impl TalosService {
                 crate::automation::local_skills(environment),
             ))
         });
-        if let Some(attachment) = &host_attachment {
-            if let Err(error) = attachment.attach_turns(&turns) {
-                panic!("execution host allows only one attached TurnService: {error}");
-            }
-            if let Some(automation) = &session_automation {
-                if let Err(error) = attachment.attach_automation(automation) {
-                    panic!(
-                        "execution host allows only one attached SessionAutomationService: {error}"
-                    );
-                }
-            }
-        }
         let files = Arc::new(FileGateway::new(
             base_config.storage.files.limits.clone(),
             access.clone(),
@@ -237,6 +233,7 @@ impl TalosService {
             desktop_routes: Default::default(),
             nodes: nodes.clone(),
             access,
+            projects: project_store,
             sessions: sessions.clone(),
             account: AccountService::new(
                 auth_service,

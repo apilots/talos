@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
 import { createQueryWrapper } from "@/shared/test/query-wrapper";
-import { act, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
@@ -42,6 +42,8 @@ vi.mock("./useSessionQueryInvalidation", () => ({
 }));
 
 describe("useSessionStreaming", () => {
+  afterEach(cleanup);
+
   beforeEach(() => {
     resetSessionGenerationRegistry();
     useAppStore.setState({ streams: {}, transientStatuses: {} });

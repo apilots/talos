@@ -65,7 +65,15 @@ impl AutomationHarness {
     }
     pub fn with_session_owner(&self, owner: talos_run_control::SessionOwner) -> Self {
         let mut turns = (*self.turns).clone();
-        turns.core.session_owner = Arc::new(std::sync::RwLock::new(Some(owner)));
+        let mut sessions = (*turns.sessions).clone();
+        sessions.ownership = Arc::new(std::sync::RwLock::new(
+            crate::sessions::SessionExecutionOwnership {
+                owner: Some(owner),
+                peer_id: turns.core.peer_id(),
+            },
+        ));
+        turns.core.ownership = sessions.ownership.clone();
+        turns.sessions = Arc::new(sessions);
         turns.execution_gate = Arc::new(agent_protocol::KeyedLocks::default());
         let turns = Arc::new(turns);
         let skills = self
@@ -77,7 +85,7 @@ impl AutomationHarness {
         let automation = Arc::new(SessionAutomationService::new(
             self.automation.store.clone(),
             self.automation.execution.clone(),
-            self.automation.sessions.clone(),
+            turns.sessions.clone(),
             turns.clone(),
             skills,
         ));

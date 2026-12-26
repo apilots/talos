@@ -1,14 +1,14 @@
-use crate::agent_resource_authorization::tests::session_record;
+use crate::agent_resource_tests::session_record;
 use std::path::Path;
 use std::sync::Arc;
+use talos_auth::Actor;
 use talos_auth::{
     AuthService, CloudSessionCache, CloudSessionCacheEntry, CloudSessionUserSnapshot,
-    OpenModeUserService, RequestIdentity, UserRole, UserType,
+    RequestIdentity, UserRole, UserType,
 };
 use talos_config::{Config, TalosPaths, YamlConfigStore};
 use talos_connections::{run_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_service::{AccountService, Actor};
 use talos_storage::SqliteStorage;
 use tokio_util::sync::CancellationToken;
 
@@ -135,8 +135,7 @@ impl DesktopFixture {
         .unwrap();
         runtime.auth_service = Arc::new(TestAuth);
         runtime
-            .service
-            .account
+            .gateway
             .set_cloud_session_cache(CloudSessionCache::for_talos_home(home.path()))
             .unwrap();
         Self {
@@ -171,26 +170,16 @@ impl DesktopFixture {
     }
 
     fn host(&self, device_name: &str) -> DesktopApplication {
-        let account = AccountService::new(
-            Arc::new(TestAuth),
-            Arc::new(OpenModeUserService),
-            self.config.cloud.api_base_url.clone(),
-        );
-        account
-            .set_cloud_session_cache(CloudSessionCache::for_talos_home(self.home.path()))
-            .unwrap();
         let app = Arc::new(talos_app_server::TalosApplicationAdapter::new(
-            self.runtime.service.clone(),
+            self.runtime.gateway.clone(),
             128,
         ));
-        let mut host = DesktopApplication::new(
+        DesktopApplication::new(
             &self.runtime,
             device_name.into(),
             app,
             talos_app_server::DesktopHostBridge::new(),
-        );
-        host.account = account;
-        host
+        )
     }
 
     async fn registered(&self, node_id: &str) -> talos_types::NodeInfo {
@@ -513,7 +502,7 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
         host.clone(),
         Arc::new(talos_app_server::AuthServiceCredentialValidator::new(
             Arc::new(TestAuth),
-            host.account.clone(),
+            fixture.runtime.gateway.clone(),
         )),
         talos_app_server::AppServerConfig {
             auth_enabled: true,
@@ -584,7 +573,7 @@ async fn desktop_observes_revoked_saved_registration_and_recovers_same_uuid() {
         restored.clone(),
         Arc::new(talos_app_server::AuthServiceCredentialValidator::new(
             Arc::new(TestAuth),
-            restored.account.clone(),
+            fixture.runtime.gateway.clone(),
         )),
         talos_app_server::AppServerConfig {
             auth_enabled: true,

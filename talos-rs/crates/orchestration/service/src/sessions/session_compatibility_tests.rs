@@ -6,8 +6,7 @@ async fn ordinary_and_agent_sessions_expose_explicit_provider_and_readonly_agent
     let (service, store) = test_application_mode(TestAgentExecutionMode::Accepted).await;
     let actor = Actor::regular("user-1");
     let ordinary = service
-        .access
-        .create_session(
+        .create_session_record(
             &actor,
             create_session_params("ordinary-session", request_source(), None),
         )
@@ -431,4 +430,45 @@ async fn fork_enforces_ordinary_primary_only_and_idempotent_replay_after_parent_
             .len(),
         3
     );
+}
+
+#[tokio::test]
+async fn creating_session_uses_actor_user_id() {
+    let (service, _) = test_application_mode(TestAgentExecutionMode::Accepted).await;
+    let source = request_source();
+
+    let session = service
+        .create_session_record(
+            &Actor::regular("member-user"),
+            CreateSessionRequest {
+                provider_kind: Some(talos_types::AgentProviderKind::Kernel),
+                node_id: None,
+                session_id: "session-created".to_string(),
+                source,
+                model_selection: None,
+                user_permission_mode: None,
+                project_id: None,
+                current_directory: None,
+            },
+        )
+        .await
+        .expect("session should be created");
+
+    assert_eq!(session.user_id, "member-user");
+    assert_eq!(
+        service
+            .sessions
+            .session_info(&session)
+            .await
+            .unwrap()
+            .node_id,
+        talos_types::LOCAL_COMPUTER_ID
+    );
+    let saved = service
+        .sessions
+        .load_record(&session.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.user_id, "member-user");
 }

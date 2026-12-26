@@ -160,6 +160,7 @@ pub struct AppProtocolSchemaRoot {
     pub file_delete_response: talos_types::FileDeleteResponse,
     pub session_update_response: talos_types::SessionUpdateResponse,
     pub session_delete_response: talos_types::SessionDeleteResponse,
+    pub session_close_response: talos_types::SessionCloseResponse,
     pub session_compact_response: talos_types::SessionCompactResponse,
     pub session_send_response: talos_types::SessionSendResponse,
     pub session_clear_response: talos_types::SessionClearResponse,
@@ -257,6 +258,8 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::SessionUpdateResponse>());
     output.push_str(&export::<talos_types::SessionDeleteRequest>());
     output.push_str(&export::<talos_types::SessionDeleteResponse>());
+    output.push_str(&export::<talos_types::SessionCloseRequest>());
+    output.push_str(&export::<talos_types::SessionCloseResponse>());
     output.push_str(&export::<talos_types::SessionCompactRequest>());
     output.push_str(&export::<talos_types::SessionCompactResponse>());
     output.push_str(&export::<talos_types::SessionSendInput>());
@@ -749,6 +752,9 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<crate::events::TimelineEventNotification>());
     output.push_str(&export::<crate::events::SubscriptionTerminatedEvent>());
     output.push_str(&export::<crate::events::SubscriptionTerminatedReason>());
+    output.push_str(&export::<crate::events::SubscribedActiveTurnChanged>());
+    output.push_str(&export::<crate::events::SubscribedMessageQueueChanged>());
+    output.push_str(&export::<crate::events::SubscribedAutomationChanged>());
     output.push_str(&export::<crate::notifications::ServerNotification>());
     output.push_str(&export::<crate::notifications::InitializedNotification>());
     output.push_str(&export::<crate::server_requests::ServerRequest>());

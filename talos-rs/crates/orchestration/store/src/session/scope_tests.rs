@@ -20,8 +20,8 @@ fn record(
         provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: None,
         user_id: user_id.to_string(),
-        source_type: SessionSourceType::Im,
-        source_provider: SessionSourceProvider::Telegram,
+        source_type: SessionSourceType::Http,
+        source_provider: SessionSourceProvider::Http,
         workspace_id: "workspace-alpha".to_string(),
         project_id,
         current_directory,
@@ -446,10 +446,14 @@ async fn session_kind_is_derived_as_standard_across_create_list_restart_and_fork
         .await
         .unwrap();
 
-    let copied = exec_store
-        .fork_session_history(&exec_ctx, &exec_target, "turn", async { Ok(()) })
+    let crate::SessionFork::Prepared(prepared) = exec_store
+        .prepare_session_fork(&exec_ctx, &exec_target, "turn")
         .await
-        .unwrap();
+        .unwrap()
+    else {
+        panic!("expected a fresh fork")
+    };
+    let copied = prepared.commit().await.unwrap();
     assert!(copied > 0);
 
     let mut forked = source.clone();

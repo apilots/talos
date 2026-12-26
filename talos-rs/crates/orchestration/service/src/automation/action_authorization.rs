@@ -118,9 +118,8 @@ impl SessionAutomationService {
             .await?
             .is_some()
             || !self
-                .queue
-                .list(&session.session.session_id)?
-                .messages
+                .turns
+                .pending_inputs(&session.session.session_id)?
                 .is_empty()
         {
             return Err(conflict());

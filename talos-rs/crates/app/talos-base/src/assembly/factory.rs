@@ -139,6 +139,7 @@ impl DefinitionFactory {
         config: &Config,
         binder: &mut ProviderBinder,
     ) -> TalosResult<AgentRuntime> {
+        self.install_host_hooks(definition.provider_kind(), binder);
         let Some(launch) = external_launch(&definition.provider) else {
             return self.prepare_kernel(definition, config, binder);
         };
@@ -163,6 +164,7 @@ impl DefinitionFactory {
         config: &Config,
         binder: &mut ProviderBinder,
     ) -> TalosResult<ProviderRuntime> {
+        self.install_host_hooks(kind, binder);
         if kind == AgentProviderKind::Kernel {
             let mut kernel = config.agent.kernel.clone();
             kernel.tools.sandbox_policy.user_permission_mode =
@@ -393,30 +395,6 @@ impl RuntimeAgentFactory for DefinitionFactory {
         &self.plugin_manager
     }
 
-    fn provider_env(&self) -> &BTreeMap<String, String> {
-        &self.provider_env
-    }
-
-    fn launch_environment(&self, launch: &ExternalAgentLaunchConfig) -> BTreeMap<String, String> {
-        DefinitionFactory::launch_environment(self, launch)
-    }
-
-    fn worktrees(&self) -> Option<&Arc<WorktreeService>> {
-        Some(&self.worktrees)
-    }
-
-    fn browser(&self) -> Option<&Arc<talos_browser::BrowserRuntime>> {
-        Some(&self.browser)
-    }
-
-    fn llm_provider_router(&self) -> Option<&Arc<dyn LlmProviderRouter>> {
-        Some(&self.llm_provider_router)
-    }
-
-    fn user_workspace_memory(&self) -> Option<&Arc<UserWorkspaceMemoryService>> {
-        Some(&self.user_workspace_memory)
-    }
-
     fn prepare(
         &self,
         definition: AgentDefinition,
@@ -438,11 +416,13 @@ impl RuntimeAgentFactory for DefinitionFactory {
     fn check_provider(
         &self,
         kind: AgentProviderKind,
-        env: &BTreeMap<String, String>,
+        launch: Option<&ExternalAgentLaunchConfig>,
     ) -> Option<talos_types::AgentProviderUnavailableReason> {
         if kind == AgentProviderKind::Kernel {
             return None;
         }
+        let override_env = launch.map(|launch| self.launch_environment(launch));
+        let env = override_env.as_ref().unwrap_or(&self.provider_env);
         #[cfg(feature = "acp-provisioning")]
         if let Some(adapter) = crate::assembly::provisioning::adapter(kind) {
             let home = &self

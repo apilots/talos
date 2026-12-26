@@ -372,6 +372,10 @@ async fn test_submit_input_sends_model_and_directory_after_first_turn() {
     let state = state.lock().unwrap();
     let request = state.sent_requests.last().expect("expected sent request");
     assert_eq!(
+        request.provider_kind,
+        Some(talos_sdk::AgentProviderKind::Kernel)
+    );
+    assert_eq!(
         request.model_selection.as_ref().map(|selection| {
             (
                 selection.model_ref.provider.as_str(),
@@ -423,6 +427,7 @@ async fn resumed_session_inherits_its_workspace_and_model() {
     let mut app = TuiApp::new_with_gateway_client(client.clone());
     app.initialize_session().await;
     let mut session = client.get_session("sess-test").await.unwrap();
+    session.provider_kind = talos_sdk::AgentProviderKind::Codex;
     session.bound_agent_id = Some("reviewer".into());
     session.model_selection.agent_options = Some(Default::default());
     app.current_project_id = Some("unrelated".into());
@@ -448,6 +453,7 @@ async fn resumed_session_inherits_its_workspace_and_model() {
     let state = client.state.lock().unwrap();
     let request = state.sent_requests.last().unwrap();
     assert_eq!(request.session_id, state.session_id);
+    assert_eq!(request.provider_kind, None);
     assert_eq!(request.current_directory, None);
     assert_eq!(request.project_id, None);
     assert_eq!(request.model_selection, None);

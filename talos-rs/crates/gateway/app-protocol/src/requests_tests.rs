@@ -147,6 +147,10 @@ fn client_method_parser_accepts_current_methods() {
         ClientMethod::from_str("turn/input").unwrap(),
         ClientMethod::TurnInput
     );
+    assert_eq!(
+        ClientMethod::from_str("session/close").unwrap(),
+        ClientMethod::SessionClose
+    );
     assert!(ClientMethod::from_str("unknown.method").is_err());
 }
 
@@ -297,13 +301,16 @@ fn automation_public_methods_decode_closed_shared_contracts() {
 #[test]
 fn automation_notification_is_a_session_invalidation_without_runtime_identity() {
     let change =
-        crate::ServerNotification::AutomationChanged(talos_types::AutomationChangedNotification {
-            session_id: "s1".into(),
+        crate::ServerNotification::AutomationChanged(crate::events::SubscribedAutomationChanged {
+            subscription_id: "sub-1".into(),
+            change: talos_types::AutomationChangedNotification {
+                session_id: "s1".into(),
+            },
         });
     assert_eq!(
         serde_json::to_value(change).unwrap(),
         json!({
-            "method":"automation/changed", "params":{"sessionId":"s1"}
+            "method":"automation/changed", "params":{"subscriptionId":"sub-1", "sessionId":"s1"}
         })
     );
     let request = talos_types::AutomationRequest {

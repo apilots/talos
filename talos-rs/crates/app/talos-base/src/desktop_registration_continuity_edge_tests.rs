@@ -61,8 +61,7 @@ async fn restart_runtime(fixture: &mut DesktopFixture) {
     .unwrap();
     rebuilt.auth_service = Arc::new(TestAuth);
     rebuilt
-        .service
-        .account
+        .gateway
         .set_cloud_session_cache(CloudSessionCache::for_talos_home(fixture.home.path()))
         .unwrap();
     fixture.runtime = rebuilt;

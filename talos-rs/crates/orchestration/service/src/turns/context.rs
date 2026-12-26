@@ -44,8 +44,6 @@ pub(crate) type TurnBeforeCommit = Box<
         ) -> agent_protocol::AgentFuture<'static, TalosResult<Box<dyn Send>>>
         + Send,
 >;
-pub(crate) type QueueBeforeCommit =
-    agent_protocol::AgentFuture<'static, TalosResult<Box<dyn Send>>>;
 pub(crate) type MaintenanceBeforeCommit = agent_protocol::AgentFuture<'static, TalosResult<()>>;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -72,8 +70,12 @@ pub struct ExecutionAttachment {
 #[derive(Default)]
 struct ExecutionAttachmentInner {
     host: OnceLock<Weak<dyn LocalExecutionPort>>,
-    turns: OnceLock<Weak<TurnService>>,
-    automation: OnceLock<Weak<crate::automation::SessionAutomationService>>,
+    services: OnceLock<AttachedServices>,
+}
+
+struct AttachedServices {
+    turns: Weak<TurnService>,
+    automation: Weak<crate::automation::SessionAutomationService>,
 }
 
 impl ExecutionAttachment {
@@ -83,25 +85,36 @@ impl ExecutionAttachment {
         })
     }
 
-    pub(crate) fn attach_turns(&self, turns: &Arc<TurnService>) -> TalosResult<()> {
-        self.inner.turns.set(Arc::downgrade(turns)).map_err(|_| {
-            TalosError::new(ErrorCode::Conflict, "Execution entry is already attached.")
+    pub(crate) fn attach_services(
+        &self,
+        host: &Arc<dyn LocalExecutionPort>,
+        turns: &Arc<TurnService>,
+        automation: &Arc<crate::automation::SessionAutomationService>,
+    ) -> TalosResult<()> {
+        if !Arc::ptr_eq(&self.active_host()?, host) {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Execution attachment belongs to another host.",
+            ));
+        }
+        self.publish(AttachedServices {
+            turns: Arc::downgrade(turns),
+            automation: Arc::downgrade(automation),
         })
     }
 
-    pub(crate) fn attach_automation(
-        &self,
-        automation: &Arc<crate::automation::SessionAutomationService>,
-    ) -> TalosResult<()> {
-        self.inner
-            .automation
-            .set(Arc::downgrade(automation))
-            .map_err(|_| {
-                TalosError::new(
-                    ErrorCode::Conflict,
-                    "Session automation is already attached.",
-                )
-            })
+    #[cfg(test)]
+    pub(in crate::turns) fn attach_turns(&self, turns: &Arc<TurnService>) -> TalosResult<()> {
+        self.publish(AttachedServices {
+            turns: Arc::downgrade(turns),
+            automation: Weak::new(),
+        })
+    }
+
+    fn publish(&self, services: AttachedServices) -> TalosResult<()> {
+        self.inner.services.set(services).map_err(|_| {
+            TalosError::new(ErrorCode::Conflict, "Execution entry is already attached.")
+        })
     }
 
     pub(crate) fn is_host_bound(&self) -> bool {
@@ -140,9 +153,9 @@ impl ExecutionAttachment {
         let host = self.active_host()?;
         let turns = self
             .inner
-            .turns
+            .services
             .get()
-            .and_then(Weak::upgrade)
+            .and_then(|services| services.turns.upgrade())
             .ok_or_else(|| {
                 TalosError::new(
                     ErrorCode::ServiceUnavailable,
@@ -157,9 +170,9 @@ impl ExecutionAttachment {
     ) -> TalosResult<Arc<crate::automation::SessionAutomationService>> {
         let _host = self.active_host()?;
         self.inner
-            .automation
+            .services
             .get()
-            .and_then(Weak::upgrade)
+            .and_then(|services| services.automation.upgrade())
             .ok_or_else(|| {
                 TalosError::new(
                     ErrorCode::ServiceUnavailable,
@@ -371,6 +384,7 @@ impl ExecutionCapabilities {
         None
     }
 
+    #[cfg(test)]
     pub(crate) fn harnesses(&self) -> Option<&crate::agents::InstanceHarnesses> {
         match &self.mode {
             ExecutionMode::Live { harnesses, .. } => Some(harnesses),

@@ -21,7 +21,6 @@ pub(crate) struct ComputerEnrollment<'a> {
     pub host: &'a crate::application_host::ApplicationHost,
     pub config: &'a talos_config::Config,
     pub store: &'a talos_config::YamlConfigStore,
-    pub account: &'a talos_service::AccountService,
     pub auth: &'a std::sync::Arc<dyn talos_auth::AuthService>,
     pub connections_session: &'a std::sync::Arc<tokio::sync::Mutex<Option<ConnectionsSession>>>,
     pub execution: &'a crate::assembly::ExecutionRuntime,
@@ -32,7 +31,7 @@ pub(crate) struct ComputerEnrollment<'a> {
 pub(super) fn connections_trusted_ca_pem(
     config: &talos_config::CloudConfig,
 ) -> TalosResult<Option<String>> {
-    talos_service::read_trusted_ca(config.agent_trusted_ca_file.as_deref())?
+    talos_gateway::read_trusted_ca(config.agent_trusted_ca_file.as_deref())?
         .map(String::from_utf8)
         .transpose()
         .map_err(|error| {
@@ -44,13 +43,12 @@ impl DesktopApplication {
     pub(crate) async fn enroll_computer(
         &self,
         recover_node_id: Option<String>,
-        request_actor: Option<&talos_service::Actor>,
+        request_actor: Option<&talos_auth::Actor>,
     ) -> TalosResult<DesktopComputerIdentityResponse> {
         let identity = ComputerEnrollment {
             host: &self.host,
             config: &self.config,
             store: &self.store,
-            account: &self.account,
             auth: &self.auth,
             connections_session: &self.connections_session,
             execution: &self.execution,
@@ -78,15 +76,17 @@ impl ComputerEnrollment<'_> {
         &self,
         recover_node_id: Option<String>,
         signed_in: Option<&talos_auth::RequestIdentity>,
-        request_actor: Option<&talos_service::Actor>,
+        request_actor: Option<&talos_auth::Actor>,
     ) -> TalosResult<DesktopComputerIdentityResponse> {
         // Serialize host enrollment and shutdown; ConfigStore's barrier also prevents a second process creating a duplicate.
         let mut active = self.connections_session.lock().await;
         let expected_token = match request_actor {
             Some(actor) if actor.access_token.is_some() => {
                 if self
-                    .account
-                    .read_auth_session(actor, Default::default())?
+                    .host
+                    .gateway
+                    .read_auth_session(actor, Default::default())
+                    .await?
                     .session
                     .is_none()
                 {
@@ -235,7 +235,8 @@ impl ComputerEnrollment<'_> {
                     error.error_code(),
                     ErrorCode::Unauthenticated | ErrorCode::ResourceExpired
                 ) {
-                    self.account
+                    self.host
+                        .gateway
                         .clear_rejected_access_token(token, CloudSessionCache::now_ms())
                         .inspect_err(talos_logging::report_error)?;
                 }
@@ -261,7 +262,8 @@ impl ComputerEnrollment<'_> {
                 "Saved login identity does not match the verified account",
             ));
         }
-        self.account
+        self.host
+            .gateway
             .record_verified_access_token_use(token, CloudSessionCache::now_ms())?;
         if let Some(owner) = self.store.removed_registration_owner()? {
             if signed_in.is_some() || recover_node_id.is_some() {
@@ -400,7 +402,7 @@ impl ComputerEnrollment<'_> {
         }
         self.host
             .cache_confirmed_computer(
-                &talos_service::Actor::regular(&actor.user_id)
+                &talos_auth::Actor::regular(&actor.user_id)
                     .with_role(actor.role)
                     .with_user_type(actor.user_type)
                     .with_access_token(token),

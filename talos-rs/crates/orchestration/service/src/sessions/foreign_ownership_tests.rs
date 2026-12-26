@@ -144,7 +144,7 @@ async fn seed_orphan_active_turn_and_due_goal(fixture: &Fixture, session_id: &st
         .unwrap()
         .unwrap();
     let peer = fixture.service.turns().core.require_peer_id().unwrap();
-    let _reservation = fixture
+    let mut reservation = fixture
         .service
         .turns()
         .session_gate()
@@ -157,6 +157,9 @@ async fn seed_orphan_active_turn_and_due_goal(fixture: &Fixture, session_id: &st
         )
         .unwrap();
 
+    // A dropped unconsumed reservation would remove the very marker we need to protect.
+    reservation.consuming(&orphan_id).unwrap();
+    drop(reservation);
     let automation = talos_store::SqliteExecutionAutomationStore::new(fixture.journal.clone());
     automation
         .register_session(&fixture.actor.user_id, &context, false, &peer)
@@ -224,7 +227,60 @@ async fn snapshot_mutable_state(
 }
 
 async fn exercise_all_reads(fixture: &Fixture, session_id: &str) {
+    use talos_types::{AutomationAction, AutomationRequest, GoalAction, LoopAction};
     for _ in 0..2 {
+        let queue = fixture
+            .service
+            .list_message_queue(
+                &fixture.actor,
+                talos_types::MessageQueueListRequest {
+                    session_id: session_id.into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(queue.messages.len(), 1);
+        let snapshot = fixture
+            .service
+            .session_automation(&fixture.actor, session_id)
+            .await
+            .unwrap();
+        assert_eq!(snapshot.goal.as_ref().unwrap().id, "due-goal");
+        for action in [
+            AutomationAction::Goal {
+                action: GoalAction::Read {},
+            },
+            AutomationAction::Loop {
+                action: LoopAction::List {},
+            },
+        ] {
+            let result = fixture
+                .service
+                .execute_automation(
+                    &fixture.actor,
+                    AutomationRequest {
+                        session_id: session_id.into(),
+                        action,
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(result.snapshot, snapshot);
+        }
+        let page = fixture
+            .service
+            .list_automation(
+                &fixture.actor,
+                talos_types::AutomationListRequest {
+                    session_id: Some(session_id.into()),
+                    scope: talos_types::AutomationListScope::Unfinished,
+                    cursor: None,
+                    limit: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.data.len(), 1);
         let recovered = fixture
             .service
             .recover_timeline(
@@ -289,6 +345,22 @@ async fn repeated_owner_and_peer_reads_never_advance_delivery_settle_recover_or_
     let fixture = Fixture::new().await;
     let projected = backlog(&fixture).await;
     seed_orphan_active_turn_and_due_goal(&fixture, A).await;
+    fixture
+        .service
+        .install_session_automation(fixture.product.automation_store())
+        .unwrap();
+    fixture
+        .service
+        .turns()
+        .queue
+        .messages
+        .add(A, crate::test_support::test_user_input("queued"))
+        .unwrap();
+    let scope = fixture.journal.session_scope(A).await.unwrap().unwrap();
+    let marker = fixture.service.turns().session_gate().read(&scope).unwrap();
+    assert_eq!(marker.active_turn.as_ref().unwrap().turn_id, "orphan-turn");
+    let automation = talos_store::SqliteExecutionAutomationStore::new(fixture.journal.clone());
+    let receipts = automation.pending_settlements(Some(A)).await.unwrap();
 
     let locks = tempfile::tempdir().unwrap();
     fixture
@@ -302,7 +374,69 @@ async fn repeated_owner_and_peer_reads_never_advance_delivery_settle_recover_or_
     exercise_all_reads(&fixture, A).await;
     assert_eq!(snapshot_mutable_state(&fixture, A).await, before);
 
-    let _foreign = hold_a(&fixture.service, locks.path());
+    assert_eq!(
+        fixture.service.turns().session_gate().read(&scope).unwrap(),
+        marker
+    );
+    assert_eq!(
+        automation.pending_settlements(Some(A)).await.unwrap(),
+        receipts
+    );
+    assert_eq!(std::fs::read_dir(locks.path()).unwrap().count(), 0);
+    let foreign = hold_a(&fixture.service, locks.path());
     exercise_all_reads(&fixture, A).await;
     assert_eq!(snapshot_mutable_state(&fixture, A).await, before);
+    assert_eq!(
+        fixture.service.turns().session_gate().read(&scope).unwrap(),
+        marker
+    );
+    assert_eq!(
+        automation.pending_settlements(Some(A)).await.unwrap(),
+        receipts
+    );
+    drop(foreign);
+    // An explicit owner maintenance pass still performs recovery.
+    assert!(fixture
+        .service
+        .turns()
+        .reconcile_session_delivery_if_owned(A)
+        .await
+        .unwrap());
+    assert!(fixture
+        .journal
+        .active_turn_state(A)
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn automation_reads_do_not_register_an_unbound_session() {
+    let f = Fixture::new().await;
+    f.service
+        .install_session_automation(f.product.automation_store())
+        .unwrap();
+    f.service.create_http_session(&f.actor, A).await.unwrap();
+    let store = talos_store::SqliteExecutionAutomationStore::new(f.journal.clone());
+    assert!(store.binding(A).await.unwrap().is_none());
+    for action in [
+        talos_types::AutomationAction::Goal {
+            action: talos_types::GoalAction::Read {},
+        },
+        talos_types::AutomationAction::Loop {
+            action: talos_types::LoopAction::List {},
+        },
+    ] {
+        f.service
+            .execute_automation(
+                &f.actor,
+                talos_types::AutomationRequest {
+                    session_id: A.into(),
+                    action,
+                },
+            )
+            .await
+            .unwrap();
+        assert!(store.binding(A).await.unwrap().is_none());
+    }
 }

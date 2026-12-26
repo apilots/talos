@@ -38,6 +38,8 @@ interface RequestControlOptions {
 
 export interface SessionEventStreamOptions {
   persistent?: boolean;
+  /** Override terminal handling independently of idle closure and Turn selection. */
+  closeOnTerminal?: boolean;
   turnId?: string;
   onOpen?: () => void;
   onAutomationChanged?: (notification: AppProtocol.AutomationChangedNotification) => void;
@@ -316,6 +318,13 @@ export class TalosClient {
       this.httpCall("session/get", request),
     getById: (sessionId: string): Promise<AppProtocol.SessionGetResponse> =>
       this.sessions.get({ sessionId }),
+    close: async (request: AppProtocol.SessionCloseRequest): Promise<AppProtocol.SessionCloseResponse> => {
+      const response = await this.sessionRpc.close(request);
+      if (!response.success) throw new Error("Session close did not succeed.");
+      return response;
+    },
+    closeById: (sessionId: string): Promise<AppProtocol.SessionCloseResponse> =>
+      this.sessions.close({ sessionId }),
     delete: async (request: AppProtocol.SessionDeleteRequest): Promise<AppProtocol.SessionDeleteResponse> => {
       const response = await this.sessionRpc.delete(request);
       if (!response.success) throw new Error("Session delete did not succeed.");
@@ -585,6 +594,9 @@ export class TalosClient {
       }
       if (options?.persistent) {
         query.set("close_when_idle", "false");
+      }
+      if (options?.closeOnTerminal !== undefined) {
+        query.set("close_on_terminal", String(options.closeOnTerminal));
       }
       const serializedQuery = query.toString();
       return this.streamAdapter.stream(

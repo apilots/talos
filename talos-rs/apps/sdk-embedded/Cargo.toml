@@ -25,7 +25,6 @@ talos-base = { workspace = true }
 talos-error = { workspace = true }
 talos-gateway = { workspace = true }
 talos-sdk = { workspace = true }
-talos-service = { workspace = true }
 talos-types = { workspace = true }
 tokio = { workspace = true }
 

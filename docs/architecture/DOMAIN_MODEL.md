@@ -105,7 +105,7 @@ target does not itself create a new memory scope.
   `Agent(agent_id)`) at Session creation; dispatch later work with the Session's
   exact binding. Do not silently re-route each Turn.
 - All product gateways (HTTP, App Server, embedded SDK) enter through concrete
-  `ServiceGateway` into `TalosService`. Single-node Turn orchestration lives under
+  `Gateway` into `TalosService`. Single-node Turn orchestration lives under
   `turns/`, with `turns/session_gate.rs` as the sole local admission boundary and
   private `turns/invocation/` owning Provider harness composition.
 - Service supplies the saved Agent, Session, Workspace and user IDs in
@@ -119,11 +119,11 @@ target does not itself create a new memory scope.
   continue under the same identity. A terminal Turn is distinct from a waiting one.
 - Provider `clear_session` / `AgentSession::clear` deletes reconstructable
   Provider-owned state while keeping the handle usable (Kernel clear deletes
-  private Session artifacts). `AgentHarness::retire_session` permanently retires
-  a deleted Session after confirmed cleanup, using internal `AgentSession::close`
-  to release live resources during `retire_session` / `shutdown` (with no
-  separate public Session-close RPC). Product clear/history semantics belong to
-  `TalosService`, not those SPI names.
+  private Session artifacts). A client can call `session/close` to release live
+  Provider resources for one authorized idle Session. Service checks ownership,
+  reserves the Session gate and validates the history cursor. Close preserves
+  history and native bindings for resume. Other Sessions continue running.
+  Deletion retires the Session after confirmed cleanup. Shutdown drains the host.
 - Control-plane connectivity configures `connectionsEndpoint` / `connections_endpoint`
   (single `RELAY_VERSION = 1` relay protocol for Computer registration, lease
   authority, and HTTP/SSE/Media forwarding).

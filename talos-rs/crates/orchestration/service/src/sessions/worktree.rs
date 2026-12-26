@@ -29,10 +29,11 @@ impl SessionService {
             ));
         }
         let directory = self.resolve_unbound_directory(record).await?;
+        let namespace = self.workspace_user_id(record).await?;
         self.local_environment(talos_types::LOCAL_COMPUTER_ID, &record.user_id)
             .await?
             .worktree(
-                Self::environment_context(&record.user_id, Some(record.workspace_id.clone())),
+                Self::environment_context(&namespace, Some(record.workspace_id.clone())),
                 WorktreeRequest {
                     session_id: record.id.clone(),
                     operation_id,

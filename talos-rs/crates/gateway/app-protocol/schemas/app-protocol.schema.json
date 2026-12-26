@@ -5424,6 +5424,24 @@
           "properties": {
             "method": {
               "enum": [
+                "session/close"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SessionCloseRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "session/compact"
               ],
               "type": "string"
@@ -9628,6 +9646,9 @@
         "session/clear": {
           "$ref": "#/definitions/SessionClearResponse"
         },
+        "session/close": {
+          "$ref": "#/definitions/SessionCloseResponse"
+        },
         "session/compact": {
           "$ref": "#/definitions/SessionCompactResponse"
         },
@@ -9812,6 +9833,7 @@
         "session/active_turn",
         "session/activity",
         "session/clear",
+        "session/close",
         "session/compact",
         "session/delete",
         "session/fork",
@@ -16158,7 +16180,7 @@
               "type": "string"
             },
             "params": {
-              "$ref": "#/definitions/SessionActiveTurnChangedNotification"
+              "$ref": "#/definitions/SubscribedActiveTurnChanged"
             }
           },
           "required": [
@@ -16428,7 +16450,7 @@
               "type": "string"
             },
             "params": {
-              "$ref": "#/definitions/MessageQueueChangedNotification"
+              "$ref": "#/definitions/SubscribedMessageQueueChanged"
             }
           },
           "required": [
@@ -16446,7 +16468,7 @@
               "type": "string"
             },
             "params": {
-              "$ref": "#/definitions/AutomationChangedNotification"
+              "$ref": "#/definitions/SubscribedAutomationChanged"
             }
           },
           "required": [
@@ -16564,23 +16586,6 @@
           "type": "object"
         }
       ]
-    },
-    "SessionActiveTurnChangedNotification": {
-      "additionalProperties": false,
-      "description": "Live invalidation of the existing active Turn projection, without an Agent event or execution claim. Subscribers recover through the original API.",
-      "properties": {
-        "sessionId": {
-          "type": "string"
-        },
-        "state": {
-          "$ref": "#/definitions/SessionActiveTurnStatus"
-        }
-      },
-      "required": [
-        "sessionId",
-        "state"
-      ],
-      "type": "object"
     },
     "SessionActiveTurnRequest": {
       "additionalProperties": false,
@@ -16890,6 +16895,30 @@
       },
       "required": [
         "session"
+      ],
+      "type": "object"
+    },
+    "SessionCloseRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SessionCloseResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "success": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "success"
       ],
       "type": "object"
     },
@@ -17864,7 +17893,6 @@
         "http",
         "sdk",
         "cli",
-        "telegram",
         "web_socket",
         "system"
       ],
@@ -17875,7 +17903,6 @@
       "enum": [
         "http",
         "desktop",
-        "im",
         "cli",
         "ws",
         "system"
@@ -19398,6 +19425,63 @@
         }
       },
       "required": [
+        "sessionId",
+        "subscriptionId"
+      ],
+      "type": "object"
+    },
+    "SubscribedActiveTurnChanged": {
+      "description": "Live invalidation of the existing active Turn projection, without an Agent event or execution claim. Subscribers recover through the original API.",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/definitions/SessionActiveTurnStatus"
+        },
+        "subscriptionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "state",
+        "subscriptionId"
+      ],
+      "type": "object"
+    },
+    "SubscribedAutomationChanged": {
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "subscriptionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "subscriptionId"
+      ],
+      "type": "object"
+    },
+    "SubscribedMessageQueueChanged": {
+      "description": "Live invalidation signal emitted after a visible queue mutation.",
+      "properties": {
+        "revision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "subscriptionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "revision",
         "sessionId",
         "subscriptionId"
       ],
@@ -22361,6 +22445,9 @@
     "session_clear_response": {
       "$ref": "#/definitions/SessionClearResponse"
     },
+    "session_close_response": {
+      "$ref": "#/definitions/SessionCloseResponse"
+    },
     "session_compact_response": {
       "$ref": "#/definitions/SessionCompactResponse"
     },
@@ -22593,6 +22680,7 @@
     "session_automation_read_request",
     "session_automation_snapshot",
     "session_clear_response",
+    "session_close_response",
     "session_compact_response",
     "session_delete_response",
     "session_get_response",

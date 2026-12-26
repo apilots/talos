@@ -37,8 +37,7 @@ pub(super) fn execution_unavailable() -> TalosError {
 #[derive(Clone)]
 pub(crate) struct ExecutionCore {
     pub(crate) session_gate: SessionGate,
-    pub(crate) session_owner: Arc<RwLock<Option<talos_run_control::SessionOwner>>>,
-    pub(crate) peer_id: Arc<RwLock<Option<String>>>,
+    pub(crate) ownership: Arc<RwLock<crate::sessions::SessionExecutionOwnership>>,
     pub(crate) execution_store: Option<Arc<talos_store::SqliteExecutionStore>>,
     pub(crate) harnesses: Option<crate::agents::InstanceHarnesses>,
     pub(crate) management_targets: Option<Arc<HashSet<ProviderInstanceKey>>>,
@@ -56,6 +55,7 @@ pub(crate) struct ExecutionCore {
 impl ExecutionCore {
     pub(crate) fn from_capabilities(
         capabilities: ExecutionCapabilities,
+        ownership: Arc<RwLock<crate::sessions::SessionExecutionOwnership>>,
     ) -> (Self, crate::turns::queue::SessionMessageQueueService) {
         let queue_limit = capabilities.config().map_or(10, |cfg| {
             cfg.read()
@@ -78,8 +78,7 @@ impl ExecutionCore {
             .expect("validated queue capacity");
         let mut core = Self {
             session_gate,
-            session_owner: Arc::new(RwLock::new(None)),
-            peer_id: Arc::new(RwLock::new(None)),
+            ownership,
             execution_store: None,
             harnesses: None,
             management_targets: None,
@@ -94,8 +93,6 @@ impl ExecutionCore {
             test_faults: None,
         };
         let apply_journal = |core: &mut Self, j: JournalCapabilities| {
-            core.session_owner = Arc::new(RwLock::new(Some(j.session_owner)));
-            core.peer_id = Arc::new(RwLock::new(Some(j.peer_id)));
             core.execution_store = Some(j.execution_store);
             core.config = Some(j.config);
             core.worktrees = Some(j.worktrees);
@@ -127,8 +124,6 @@ impl ExecutionCore {
             }
             #[cfg(any(test, feature = "test-support"))]
             ExecutionMode::TestFixture(fixture) => {
-                core.session_owner = Arc::new(RwLock::new(fixture.session_owner));
-                core.peer_id = Arc::new(RwLock::new(fixture.peer_id));
                 core.execution_store = fixture.execution_store;
                 core.harnesses = fixture.harnesses;
                 core.management_targets = fixture.management_targets;
@@ -142,14 +137,11 @@ impl ExecutionCore {
         (core, message_queue)
     }
 
-    pub(crate) fn set_session_owner(&self, owner: talos_run_control::SessionOwner) {
-        *self.session_owner.write().expect("session owner lock") = Some(owner);
-    }
-
     pub(crate) fn session_owner(&self) -> Option<talos_run_control::SessionOwner> {
-        self.session_owner
+        self.ownership
             .read()
-            .expect("session owner lock")
+            .expect("Session ownership lock")
+            .owner
             .clone()
     }
 
@@ -162,12 +154,12 @@ impl ExecutionCore {
             .transpose()
     }
 
-    pub(crate) fn set_peer_id(&self, peer_id: String) {
-        *self.peer_id.write().expect("peer id lock") = Some(peer_id);
-    }
-
     pub(crate) fn peer_id(&self) -> Option<String> {
-        self.peer_id.read().expect("peer id lock").clone()
+        self.ownership
+            .read()
+            .expect("Session ownership lock")
+            .peer_id
+            .clone()
     }
 
     pub(crate) fn require_peer_id(&self) -> TalosResult<String> {

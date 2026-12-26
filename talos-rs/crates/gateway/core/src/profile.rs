@@ -2,9 +2,9 @@ use talos_error::TalosResult;
 use talos_service::Actor;
 use talos_types::{ProfileReadRequest, ProfileReadResponse};
 
-use crate::ServiceGateway;
+use crate::Gateway;
 
-impl ServiceGateway {
+impl Gateway {
     pub async fn read_profile(
         &self,
         actor: &Actor,

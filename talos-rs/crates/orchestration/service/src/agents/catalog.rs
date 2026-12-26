@@ -5,6 +5,89 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::agent::AgentCatalogParams;
 use talos_types::*;
 
+pub(crate) fn provider_availability(
+    definitions: Option<&super::AgentDefinitions>,
+) -> AgentProviderListResponse {
+    AgentProviderListResponse {
+        data: AgentProviderKind::ALL
+            .into_iter()
+            .map(|provider_kind| {
+                // Server-only environments expose the kernel catalog without Agent management.
+                let unavailable_reason = match definitions {
+                    Some(agents) => agents.unavailable_reason(provider_kind),
+                    None if provider_kind == AgentProviderKind::Kernel => None,
+                    None => Some(AgentProviderUnavailableReason::NotBundled),
+                };
+                AgentProviderAvailability {
+                    provider_kind,
+                    available: unavailable_reason.is_none(),
+                    unavailable_reason,
+                }
+            })
+            .collect(),
+    }
+}
+
+impl super::AgentDefinitions {
+    pub(crate) async fn model_catalog(
+        &self,
+        context: &agent_protocol::EnvironmentContext,
+        params: agent_protocol::ModelListParams,
+    ) -> TalosResult<Option<ModelListResponse>> {
+        if let Some(agent_id) = params.agent_id {
+            let key = talos_agent::ProviderInstanceKey::Agent(agent_id);
+            return self
+                .catalog_harness(&key)?
+                .model_catalog(self.workspace(context, &key)?, params.refresh)
+                .await;
+        }
+        self.provider_models(
+            context,
+            params.provider_kind.unwrap_or(AgentProviderKind::Kernel),
+            params.refresh,
+        )
+        .await
+        .map(Some)
+    }
+
+    pub(crate) async fn session_activity(
+        &self,
+        context: &agent_protocol::EnvironmentContext,
+        params: SessionActivityRequest,
+        session_owner: Option<&talos_run_control::SessionOwner>,
+    ) -> TalosResult<SessionActivityResponse> {
+        let key = talos_agent::ProviderInstanceKey::for_session(
+            params.provider_kind,
+            params.bound_agent_id.as_deref(),
+        );
+        let harness = self.target_harnesses().harness(&key)?;
+        let workspace = self.workspace(context, &key)?;
+        let _source = if params.action == SessionActivityAction::NativeHistory {
+            let owner = session_owner.ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::ServiceUnavailable,
+                    "Execution runtime is unavailable.",
+                )
+            })?;
+            Some(owner.pin(&params.session_id)?)
+        } else {
+            None
+        };
+        harness
+            .session_activity(
+                agent_protocol::AgentSessionContext {
+                    provider_kind: params.provider_kind,
+                    bound_agent_id: params.bound_agent_id,
+                    session_id: params.session_id,
+                    workspace,
+                    definition: None,
+                },
+                params.action,
+            )
+            .await
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct AgentCatalogCursor {
     last_activity: u64,

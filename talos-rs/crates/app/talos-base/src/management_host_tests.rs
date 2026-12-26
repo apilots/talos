@@ -46,6 +46,7 @@ async fn test_host(
         computer_directory: Default::default(),
         registration_retirement: Default::default(),
         product_router: axum::Router::new(),
+        gateway: Arc::new(talos_gateway::Gateway::new(service.clone())),
         product_relay: tokio::sync::Mutex::new(Some(relay_task)),
         config,
         runtime_policy,

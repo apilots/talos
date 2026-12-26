@@ -1,5 +1,9 @@
 mod children;
+mod create;
+pub(crate) use create::CreateSessionRequest;
 mod delete;
+mod dream;
+pub use dream::{DreamMemoryMaintenance, DreamMemoryMaintenanceReport};
 mod execution_boundary;
 mod fork;
 pub(crate) mod history;
@@ -13,6 +17,7 @@ mod types;
 mod update;
 mod worktree;
 
+pub(crate) use execution_boundary::SessionExecutionOwnership;
 pub(crate) use service::SessionService;
 pub(crate) use types::{CreateSessionParams, PatchedSession};
 

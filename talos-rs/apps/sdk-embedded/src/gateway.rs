@@ -24,7 +24,7 @@ macro_rules! impl_embedded_gateway_client {
             $($items)*
 
             async fn local_computer(&mut self) -> TalosResult<talos_types::LocalComputerResponse> {
-                self.runtime.service.local_computer(&self.actor).await
+                self.runtime.gateway.local_computer(&self.actor).await
             }
 
             async fn clear_auth_session(
@@ -99,7 +99,7 @@ macro_rules! impl_embedded_gateway_client {
                     return remote.lock().await.unsubscribe_timeline(request).await;
                 }
 
-                self.unsubscribe_embedded_timeline(request).await
+                Ok(self.subscriptions.unsubscribe(request).await)
             }
 
             async fn start_turn(

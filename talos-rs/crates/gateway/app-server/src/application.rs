@@ -7,9 +7,9 @@ use serde_json::Value;
 use talos_agent_api::AgentTurnRef;
 use talos_app_protocol::errors::AppServerErrorBody;
 use talos_app_protocol::requests::{ClientRequest, ClientRequestParams, FileUploadParams};
+use talos_auth::Actor;
 use talos_auth::CloudSessionCache;
-use talos_gateway::ServiceGateway;
-use talos_service::{Actor, TalosService, TimelineSubscription};
+use talos_gateway::{Gateway, TimelineSubscription};
 use talos_types::{StartTurnRequest, SubscribeTimelineRequest};
 
 use std::sync::Arc;
@@ -131,18 +131,15 @@ pub trait AppServerApplication: Send + Sync + 'static {
 
 #[derive(Clone)]
 pub struct TalosApplicationAdapter {
-    app: std::sync::Arc<TalosService>,
-    gateway: Arc<ServiceGateway>,
+    gateway: Arc<Gateway>,
     replay_limit: usize,
     drain_provider: Arc<Option<Box<dyn BackgroundTaskDrain>>>,
 }
 
 impl TalosApplicationAdapter {
-    pub fn new(app: std::sync::Arc<TalosService>, replay_limit: usize) -> Self {
-        let gateway = Arc::new(ServiceGateway::new(app.clone()));
+    pub fn new(gateway: Arc<Gateway>, replay_limit: usize) -> Self {
         Self {
             gateway,
-            app,
             replay_limit: replay_limit.max(1),
             drain_provider: Arc::new(None),
         }
@@ -154,16 +151,14 @@ impl TalosApplicationAdapter {
     }
 
     pub fn with_cloud_session_cache(self, cache: CloudSessionCache) -> Self {
-        self.app
-            .account
+        self.gateway
             .set_cloud_session_cache(cache)
             .expect("cloud session cache should configure");
         self
     }
 
     pub fn with_cloud_api_base_url(self, api_base_url: impl Into<String>) -> Self {
-        self.app
-            .account
+        self.gateway
             .set_cloud_api_base_url(api_base_url)
             .expect("cloud api base URL should configure");
         self
@@ -186,7 +181,7 @@ impl AppServerApplication for TalosApplicationAdapter {
         mut request: SubscribeTimelineRequest,
     ) -> ApplicationResult<TimelineSubscription> {
         request.replay_limit = Some(request.replay_limit.unwrap_or(self.replay_limit).max(1));
-        self.app
+        self.gateway
             .open_timeline_subscription(actor, request)
             .await
             .map_err(talos_error_to_api_error)

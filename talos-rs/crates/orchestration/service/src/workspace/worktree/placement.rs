@@ -36,11 +36,7 @@ pub(crate) async fn place(
                 .file_name()
                 .and_then(|name| name.to_str())
                 .ok_or_else(TalosError::authorization_denied)?;
-            let matches_target = match identity {
-                target::OperationId::Named { name: expected, .. } => name == expected,
-                target::OperationId::Legacy(id) => name == id.simple().to_string(),
-            };
-            if !matches_target {
+            if name != identity.name {
                 return Err(TalosError::authorization_denied());
             }
             let branch = format!("talos/{name}");
@@ -82,21 +78,19 @@ pub(crate) async fn place(
             }
             // A different operation can reuse the same name after an interruption.
             // Keep proof in Git's per-checkout metadata, never in tracked files.
-            if let target::OperationId::Named { id, .. } = identity {
-                let marker = binding.git_directory.join(format!("talos-{id}"));
-                if created {
-                    tokio::fs::File::create_new(marker)
-                        .await
-                        .map_err(path_error)?;
-                } else if !tokio::fs::symlink_metadata(marker)
+            let marker = binding.git_directory.join(format!("talos-{}", identity.id));
+            if created {
+                tokio::fs::File::create_new(marker)
                     .await
-                    .is_ok_and(|m| m.is_file())
-                {
-                    return Err(TalosError::new(
-                        ErrorCode::Conflict,
-                        "The checkout belongs to another worktree operation.",
-                    ));
-                }
+                    .map_err(path_error)?;
+            } else if !tokio::fs::symlink_metadata(marker)
+                .await
+                .is_ok_and(|m| m.is_file())
+            {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "The checkout belongs to another worktree operation.",
+                ));
             }
             Ok(binding)
         }

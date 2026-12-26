@@ -48,9 +48,8 @@ impl SessionAutomationService {
             None
         };
         let before = self
-            .queue
-            .list(&session.session.session_id)?
-            .messages
+            .turns
+            .pending_inputs(&session.session.session_id)?
             .into_iter()
             .map(|m| m.id)
             .collect::<std::collections::HashSet<_>>();
@@ -58,9 +57,8 @@ impl SessionAutomationService {
             .execute(session, action, AutomationCaller::User)
             .await?;
         let new_wake = self
-            .queue
-            .list(&session.session.session_id)?
-            .messages
+            .turns
+            .pending_inputs(&session.session.session_id)?
             .iter()
             .any(|m| !before.contains(&m.id));
         if start_goal || created_loop || new_wake {

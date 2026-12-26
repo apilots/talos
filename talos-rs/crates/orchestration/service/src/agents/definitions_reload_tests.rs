@@ -3,7 +3,6 @@ use crate::agents::ProviderBinder;
 use crate::plugins::PluginManagerService;
 use crate::test_support::harness::{FakeMode, FakeProvider};
 use crate::test_support::turn::run_params;
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use talos_config::ExternalAgentLaunchConfig;
 
@@ -32,9 +31,10 @@ impl AgentHarness for ControllableHarness {
         interrupt(p: AgentInterruptParams) -> talos_agent_api::AgentInterruptOutcome;
         compact_session(c: AgentContext) -> AgentRunExecution;
         clear_session(p: AgentSessionContext, e: talos_types::SessionHistoryCursor) -> ();
+        close_session(s: AgentSessionContext, e: talos_types::SessionHistoryCursor) -> ();
         retire_session(s: AgentSessionContext, e: talos_types::SessionHistoryCursor) -> ();
         native_session_title(s: AgentSessionContext) -> Option<String>;
-        form_session_memory(s: AgentSessionContext, o: MemoryUsageObserver) -> Option<u64>;
+        form_session_memory(s: AgentSessionContext, o: MemoryUsageObserver, token: tokio_util::sync::CancellationToken) -> Option<u64>;
         stop_execution(t: std::time::Duration) -> ();
         shutdown(t: std::time::Duration) -> ();
     }
@@ -93,7 +93,6 @@ async fn setup_reload_fixture(agent_ids: &[&str]) -> ReloadTestFixture {
         config: Arc<RwLock<Config>>,
         store: Arc<talos_store::SqliteExecutionStore>,
         plugins: PluginManagerService,
-        env: BTreeMap<String, String>,
         providers: Arc<std::sync::Mutex<HashMap<String, FakeProvider>>>,
         panic_flags: Arc<std::sync::Mutex<HashMap<String, Arc<AtomicBool>>>>,
     }
@@ -106,12 +105,6 @@ async fn setup_reload_fixture(agent_ids: &[&str]) -> ReloadTestFixture {
         }
         fn plugin_manager(&self) -> &PluginManagerService {
             &self.plugins
-        }
-        fn provider_env(&self) -> &BTreeMap<String, String> {
-            &self.env
-        }
-        fn launch_environment(&self, l: &ExternalAgentLaunchConfig) -> BTreeMap<String, String> {
-            l.env.clone()
         }
         fn prepare(
             &self,
@@ -166,7 +159,7 @@ async fn setup_reload_fixture(agent_ids: &[&str]) -> ReloadTestFixture {
         fn check_provider(
             &self,
             _: AgentProviderKind,
-            _: &BTreeMap<String, String>,
+            _: Option<&ExternalAgentLaunchConfig>,
         ) -> Option<Reason> {
             None
         }
@@ -214,7 +207,6 @@ async fn setup_reload_fixture(agent_ids: &[&str]) -> ReloadTestFixture {
         config: Arc::new(RwLock::new(config.clone())),
         store,
         plugins,
-        env: BTreeMap::new(),
         providers: Arc::clone(&providers),
         panic_flags: Arc::clone(&panic_flags),
     });
@@ -369,10 +361,64 @@ async fn reload_during_active_turn_keeps_unchanged_reuses_live_handle_and_drains
 }
 
 #[tokio::test]
+async fn reload_releases_each_drained_harness_without_an_explicit_wait() {
+    let f = setup_reload_fixture(&["alpha"]).await;
+    let key = ProviderInstanceKey::Agent("alpha".into());
+    for _ in 0..3 {
+        let provider = f.provider("alpha");
+        let retired = Arc::downgrade(&f.harnesses.harness(&key).unwrap());
+        f.publish_agents(&[]);
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while retired.upgrade().is_some() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("successful reload must release its last Harness reference");
+        assert_eq!(provider.shutdown_count.load(Ordering::SeqCst), 1);
+        f.publish_agents(&["alpha"]);
+    }
+}
+
+#[tokio::test]
+async fn shutdown_deadline_includes_waiting_for_a_slow_delete() {
+    let f = setup_reload_fixture(&["alpha"]).await;
+    let provider = f.provider("alpha");
+    provider.block_shutdown.store(true, Ordering::Release);
+    let delete = f.delete_rev("alpha", f.rev("alpha"));
+    tokio::pin!(delete);
+    // Poll delete through publication and leave it waiting on the borrowed drain
+    // handle. No other waiter can acquire the record lock until delete resumes.
+    tokio::select! {
+        biased;
+        result = &mut delete => panic!("delete finished before provider release: {result:?}"),
+        () = async {
+            while f.definitions.runtime("alpha").is_some() {
+                tokio::task::yield_now().await;
+            }
+        } => {}
+    }
+    let error = tokio::time::timeout(std::time::Duration::from_secs(2), f.drain(20))
+        .await
+        .expect("a shorter shutdown deadline must not inherit the delete timeout")
+        .unwrap_err();
+    assert!(error.is_code(ErrorCode::Timeout));
+    assert_eq!(provider.shutdown_count.load(Ordering::SeqCst), 0);
+
+    provider.block_shutdown.store(false, Ordering::Release);
+    provider.shutdown_release.notify_one();
+    delete.await.unwrap();
+    f.drain(5000).await.unwrap();
+    assert_eq!(provider.shutdown_count.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
 async fn failed_drain_retains_unresolved_instance_and_succeeds_on_retry() {
     let f = setup_reload_fixture(&["alpha", "beta"]).await;
     let (alpha, beta) = (f.provider("alpha"), f.provider("beta"));
     alpha.shutdown_fails.store(true, Ordering::Release);
+    let key = ProviderInstanceKey::Agent("alpha".into());
+    let retired = Arc::downgrade(&f.harnesses.harness(&key).unwrap());
 
     f.publish_agents(&["beta"]);
     assert!(f
@@ -385,8 +431,10 @@ async fn failed_drain_retains_unresolved_instance_and_succeeds_on_retry() {
     assert!(f.drain(5000).await.is_err());
     assert_eq!(beta.shutdown_count.load(Ordering::SeqCst), 1);
 
+    assert!(retired.upgrade().is_some());
     alpha.shutdown_fails.store(false, Ordering::Release);
     f.drain(5000).await.unwrap();
+    assert!(retired.upgrade().is_none());
     assert_eq!(alpha.shutdown_count.load(Ordering::SeqCst), 3);
     f.drain(5000).await.unwrap();
     assert_eq!(alpha.shutdown_count.load(Ordering::SeqCst), 3);

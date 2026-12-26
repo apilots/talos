@@ -193,33 +193,27 @@ impl NodeEnvironment for LocalEnvironment {
         &self,
         params: agent_protocol::AgentSessionEventsParams,
     ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentSessionEventsResult>> {
-        Box::pin(async move {
-            let environment = self.environment.as_ref();
-            self.invoke_environment(false, || environment.read_session_events(params))
-                .await
-        })
+        Box::pin(
+            self.invoke_environment(false, move || self.environment.read_session_events(params)),
+        )
     }
 
     fn read_execution_payload(
         &self,
         params: agent_protocol::AgentExecutionPayloadParams,
     ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentExecutionPayloadResult>> {
-        Box::pin(async move {
-            let environment = self.environment.as_ref();
-            self.invoke_environment(false, || environment.read_execution_payload(params))
-                .await
-        })
+        Box::pin(self.invoke_environment(false, move || {
+            self.environment.read_execution_payload(params)
+        }))
     }
 
     fn history_generation(
         &self,
         session: agent_protocol::AgentSessionContext,
     ) -> AgentFuture<'_, TalosResult<Option<u64>>> {
-        Box::pin(async move {
-            let environment = self.environment.as_ref();
-            self.invoke_environment(false, || environment.history_generation(session))
-                .await
-        })
+        Box::pin(
+            self.invoke_environment(false, move || self.environment.history_generation(session)),
+        )
     }
 
     agent_protocol::for_each_environment_method!(expand_local_environment_method);
@@ -261,7 +255,9 @@ impl NodeEnvironment for LocalEnvironment {
     ) -> AgentFuture<'_, AgentResult<agent_protocol::WorktreeUpdateStream>> {
         Box::pin(async move {
             let environment = self.authorized_environment(&context)?;
-            let updates = environment.worktree(context, request).await?;
+            let updates = self
+                .invoke_environment(false, || environment.worktree(context, request))
+                .await?;
             Ok(leased_worktree_updates(self.stopped.clone(), updates))
         })
     }
@@ -274,33 +270,96 @@ fn service_unavailable() -> TalosError {
     )
 }
 
-pub(super) fn leased_worktree_updates(
+fn leased_worktree_updates(
     stopped: CancellationToken,
-    mut updates: agent_protocol::WorktreeUpdateStream,
+    updates: agent_protocol::WorktreeUpdateStream,
 ) -> agent_protocol::WorktreeUpdateStream {
-    let (sender, receiver) = tokio::sync::mpsc::channel(4);
-    tokio::spawn(async move {
-        loop {
+    // The workspace producer already applies backpressure. Stop before draining buffered updates.
+    Box::pin(futures_util::stream::unfold(
+        Some((stopped, updates)),
+        |state| async move {
+            let (stopped, mut updates) = state?;
             let update = tokio::select! {
                 biased;
-                _ = stopped.cancelled() => {
-                    let _ = sender.send(Err(service_unavailable())).await;
-                    break;
-                }
-                update = updates.next() => update,
+                _ = stopped.cancelled() => return Some((Err(service_unavailable()), None)),
+                update = updates.next() => update?,
             };
-            match update {
-                Some(update) => {
-                    if sender.send(update).await.is_err() {
-                        break;
-                    }
-                }
-                None => break,
-            }
-        }
-    });
-    Box::pin(futures_util::stream::unfold(
-        receiver,
-        |mut receiver| async move { receiver.recv().await.map(|update| (update, receiver)) },
+            Some((update, Some((stopped, updates))))
+        },
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn local_environment_fences_configuration_and_shutdown_in_both_modes() {
+        let home = tempfile::tempdir().unwrap();
+        for management_only in [false, true] {
+            let gate = SessionGate::ephemeral();
+            let stopped = CancellationToken::new();
+            let environment = LocalEnvironment::build(
+                Arc::new(crate::computer::Manager::new(Default::default(), None)),
+                gate.clone(),
+                None,
+                talos_run_control::SessionOwner::new(
+                    home.path(),
+                    talos_error::SessionOwnerKind::Server,
+                ),
+                stopped.clone(),
+                management_only,
+            );
+            let context = EnvironmentContext {
+                user_id: "owner".into(),
+                ..Default::default()
+            };
+            assert!(environment
+                .workspace_info(Default::default())
+                .await
+                .unwrap_err()
+                .is_code(ErrorCode::InvalidRequest));
+            let reservation = gate.reserve_configuration().unwrap();
+            let reload = || {
+                environment.reload_config(
+                    context.clone(),
+                    talos_types::ConfigReloadRequest { node_id: None },
+                )
+            };
+            assert!(reload().await.unwrap_err().is_code(ErrorCode::Conflict));
+            drop(reservation);
+            assert!(environment
+                .local_active_session_ids()
+                .await
+                .unwrap()
+                .is_empty());
+            stopped.cancel();
+            assert!(environment
+                .local_active_session_ids()
+                .await
+                .unwrap_err()
+                .is_code(ErrorCode::ServiceUnavailable));
+            assert!(environment
+                .workspace_info(context)
+                .await
+                .unwrap_err()
+                .is_code(ErrorCode::ServiceUnavailable));
+        }
+    }
+
+    #[tokio::test]
+    async fn worktree_stream_reports_shutdown_once_and_drops_its_source() {
+        let stopped = CancellationToken::new();
+        let mut stream =
+            leased_worktree_updates(stopped.clone(), Box::pin(futures_util::stream::pending()));
+        assert!(futures_util::poll!(stream.next()).is_pending());
+        stopped.cancel();
+        assert!(stream
+            .next()
+            .await
+            .unwrap()
+            .unwrap_err()
+            .is_code(ErrorCode::ServiceUnavailable));
+        assert!(stream.next().await.is_none());
+    }
 }

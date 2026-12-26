@@ -152,8 +152,7 @@ async fn exercise_preview_and_oauth_for_product(
     *host_runtime.host.local_owner.write().unwrap() = Some(actor.user_id.clone());
 
     let host_router = HttpServer::new(
-        host_runtime.service.clone(),
-        host_runtime.event_service.clone(),
+        host_runtime.gateway.clone(),
         Arc::new(Phase2Auth),
         host_runtime.config.clone(),
         "127.0.0.1",
@@ -167,8 +166,8 @@ async fn exercise_preview_and_oauth_for_product(
         RelayTlsTrust::default(),
         leases,
         host_router,
-        Some(crate::relay_host::desktop_media_handler(
-            host_runtime.service.clone(),
+        Some(talos_gateway_http::relay::desktop_media_handler(
+            host_runtime.gateway.clone(),
         )),
         relay_stop.clone(),
     );
@@ -678,12 +677,13 @@ async fn exercise_desktop_open_for_policy(label: &str, policy: RuntimePolicy) {
             NodeAccess::local(nodes_impl, Default::default()),
             session_store,
             project_store,
-            event_service.clone(),
+            event_service,
             config.clone(),
             auth_service.clone(),
             Arc::new(talos_auth::OpenModeUserService),
             ExecutionCapabilities::with_environment(Arc::new(DesktopEnv(browser))),
         )
+        .unwrap()
         .with_runtime_policy(policy),
     );
     service
@@ -716,22 +716,16 @@ async fn exercise_desktop_open_for_policy(label: &str, policy: RuntimePolicy) {
         owner_user_id: "alice".into(),
         lease_expires_at: reg.lease_expires_at,
     }));
-    let host_router = HttpServer::new(
-        service.clone(),
-        event_service,
-        auth_service,
-        config,
-        "127.0.0.1",
-        0,
-    )
-    .router();
+    let gateway = Arc::new(talos_gateway::Gateway::new(service));
+    let host_router =
+        HttpServer::new(gateway.clone(), auth_service, config, "127.0.0.1", 0).router();
     let relay_stop = CancellationToken::new();
     let relay_handle = crate::relay_host::spawn_with_media(
         endpoint.clone(),
         RelayTlsTrust::default(),
         leases,
         host_router,
-        Some(crate::relay_host::desktop_media_handler(service)),
+        Some(talos_gateway_http::relay::desktop_media_handler(gateway)),
         relay_stop.clone(),
     );
 
@@ -861,6 +855,25 @@ async fn exercise_desktop_open_for_policy(label: &str, policy: RuntimePolicy) {
         assert_eq!(echoed, b"desktop:RFB-OK");
         let _ = ws.close(reqwest_websocket::CloseCode::Normal, None).await;
     }
+
+    super::cloud_grant_tests::assert_remote_browser_control(&endpoint, &cred.node_id).await;
+    let denied = http_client
+        .post(format!("{endpoint}/v1/browser"))
+        .bearer_auth("alice-token")
+        .header("x-talos-computer", &cred.node_id)
+        .json(&BrowserRequest {
+            node_id: Some(cred.node_id.clone()),
+            operation: BrowserOperation::OpenLocal,
+        })
+        .send()
+        .await
+        .unwrap()
+        .json::<ApiResponse<BrowserSnapshot>>()
+        .await
+        .unwrap();
+    assert!(
+        matches!(denied, ApiResponse::Error { error } if error.code == talos_error::ErrorCode::InvalidRequest)
+    );
 
     relay_stop.cancel();
     let _ = relay_handle.await;

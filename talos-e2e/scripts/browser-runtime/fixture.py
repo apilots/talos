@@ -16,7 +16,10 @@ import time
 import urllib.request
 import urllib.error
 import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from e2e_net import (
+    MACOS_BROWSER_FLAGS,
     api_data,
     allocate_ephemeral_port,
     caddy_env,
@@ -377,7 +380,7 @@ def native_media(document,node,container):
     electron=ROOT/'talos-app/desktop/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'
     if not electron.exists():electron=ROOT/'talos-app/desktop/node_modules/electron/dist/electron'
     with (REPORT/'native-docker-media.log').open('wb') as log:
-        subprocess.run([str(electron),str(Path(os.environ['TALOS_E2E_NATIVE_ROOT'])/'media-dist')],env=env,stdout=log,stderr=log,timeout=100,check=True)
+        subprocess.run([str(electron), *MACOS_BROWSER_FLAGS, str(Path(os.environ['TALOS_E2E_NATIVE_ROOT'])/'media-dist')],env=env,stdout=log,stderr=log,timeout=100,check=True)
     require('NATIVE_DOCKER_MEDIA_ACCEPTANCE_PASS' in (REPORT/'native-docker-media.log').read_text(),'Desktop viewer exited without completing acceptance')
     return env
 

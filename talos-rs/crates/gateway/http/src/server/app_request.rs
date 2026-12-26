@@ -116,7 +116,7 @@ pub(super) async fn dispatch(
     };
     let method = params.method();
     let adapter = TalosApplicationAdapter::new(
-        state.app.clone(),
+        state.gateway.clone(),
         state.base_config.agent.timeline_replay_batch_size,
     );
     let response = Box::pin(adapter.dispatch(

@@ -31,7 +31,9 @@ const NEEDS_RECONCILIATION: &str = "
             WHERE c.session_id = s.session_key AND c.generation = s.generation
               AND c.turn_id = s.active_turn_id
               AND (c.cancellation_requested = 1 OR COALESCE((
-                  SELECT json_extract(e.settlement_json, '$.type') FROM execution_events e
+                  SELECT CASE WHEN json_valid(e.settlement_json)
+                              THEN json_extract(e.settlement_json, '$.type') END
+                  FROM execution_events e
                   WHERE e.session_id = s.session_key AND e.generation = s.generation
                     AND e.turn_id = s.active_turn_id
                   ORDER BY e.event_offset DESC LIMIT 1
@@ -40,13 +42,30 @@ const NEEDS_RECONCILIATION: &str = "
     )";
 
 impl SqliteExecutionStore {
-    pub async fn sessions_needing_reconciliation(&self) -> TalosResult<Vec<String>> {
-        sqlx::query_scalar(&format!(
-            "SELECT s.session_key FROM sessions s WHERE {NEEDS_RECONCILIATION} LIMIT 256"
+    /// The continuation is the last key offered, even when its owner cannot reconcile it.
+    /// Probe one extra row so a full final page wraps without an empty sweep.
+    pub async fn sessions_needing_reconciliation(
+        &self,
+        after: Option<&str>,
+    ) -> TalosResult<(Vec<String>, Option<String>)> {
+        const PAGE_SIZE: usize = 256;
+        let mut ids: Vec<String> = sqlx::query_scalar(&format!(
+            "SELECT s.session_key FROM sessions s
+             WHERE s.session_key > ? AND {NEEDS_RECONCILIATION}
+             ORDER BY s.session_key LIMIT {}",
+            PAGE_SIZE + 1
         ))
+        .bind(after.unwrap_or_default())
         .fetch_all(&self.pool)
         .await
-        .map_err(database_error)
+        .map_err(database_error)?;
+        let next = if ids.len() > PAGE_SIZE {
+            ids.truncate(PAGE_SIZE);
+            ids.last().cloned()
+        } else {
+            None
+        };
+        Ok((ids, next))
     }
 
     pub async fn session_needs_reconciliation(&self, session_id: &str) -> TalosResult<bool> {

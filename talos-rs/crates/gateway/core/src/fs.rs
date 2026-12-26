@@ -2,9 +2,9 @@ use talos_error::TalosResult;
 use talos_service::Actor;
 use talos_types::{FsDirectoryReadRequest, FsDirectoryReadResponse};
 
-use crate::ServiceGateway;
+use crate::Gateway;
 
-impl ServiceGateway {
+impl Gateway {
     pub async fn read_fs_directory(
         &self,
         actor: &Actor,

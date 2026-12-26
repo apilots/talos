@@ -39,11 +39,38 @@ impl SessionAutomationService {
         binder: &LocalResourceBinder,
         now: i64,
     ) -> TalosResult<()> {
+        self.scan_session_for(id, binder, now, None).await
+    }
+
+    pub(super) async fn scan_session_for(
+        &self,
+        id: &str,
+        binder: &LocalResourceBinder,
+        now: i64,
+        target: Option<&AutomationObjectRef>,
+    ) -> TalosResult<()> {
         let _mutation = self.mutations.read().await;
         let binding = self.reauthorize_scheduled_session(id).await?;
         let binder = binder.clone();
         let bind: QueueResourceBinder = Arc::new(move |session, _turn_id| binder(session));
-        self.run_automation(&binding, &bind, now).await
+        let session = binding.context();
+        let ownership = self.turns.pin_session(id)?;
+        self.settle_pending_for(session, target).await?;
+        match target {
+            None => {
+                self.scan(session, now, ownership.as_ref()).await?;
+                self.advance_automation(&binding, &bind, now, false).await
+            }
+            Some(AutomationObjectRef::Loop { loop_id }) => {
+                self.scan_loops(session, now, ownership.as_ref(), Some(loop_id))
+                    .await?;
+                self.dispatch_loop(&binding, &bind, Some(loop_id)).await
+            }
+            Some(AutomationObjectRef::Goal { goal_id }) => {
+                self.continue_goal_for(&binding, &bind, now, false, Some(goal_id))
+                    .await
+            }
+        }
     }
 
     /// Re-authorize a scheduled run against `SessionService` and `AgentStore` (`enabled && !retired`).
@@ -146,22 +173,7 @@ impl SessionAutomationService {
             }
         }
         self.sessions.ensure_execution_supported(id).await?;
-        self.turns.core.authorize_queue(&context.session)?;
-        self.turns.core.reuse_or_bind_session(context, &peer)
-    }
-
-    pub(crate) async fn run_automation(
-        &self,
-        binding: &Arc<BoundSession>,
-        bind: &QueueResourceBinder,
-        now: i64,
-    ) -> TalosResult<()> {
-        let session = binding.context();
-        let id = &session.session.session_id;
-        let ownership = self.turns.pin_session(id)?;
-        self.settle_pending(session).await?;
-        self.scan(session, now, ownership.as_ref()).await?;
-        self.advance_automation(binding, bind, now, false).await
+        self.turns.bind_scheduled_automation(context, &peer)
     }
 
     pub(crate) async fn advance_automation(
@@ -187,78 +199,63 @@ impl SessionAutomationService {
         {
             return Ok(());
         }
+        self.dispatch_loop(binding, bind, None).await
+    }
+
+    async fn dispatch_loop(
+        &self,
+        binding: &Arc<BoundSession>,
+        bind: &QueueResourceBinder,
+        target: Option<&str>,
+    ) -> TalosResult<()> {
         let session = binding.context();
         let id = &session.session.session_id;
-        let mut pending = self.turns.queue.lock_dispatch(id).await;
-        let queue = self.queue.list(id)?;
+        let pending = self.turns.pending_inputs(id)?;
         let Some(QueuedMessageSource::Loop {
             loop_id,
             occurrence_id,
-        }) = queue.messages.first().map(|m| &m.source)
+        }) = pending.first().map(|message| &message.source)
         else {
             return Ok(());
         };
-        if !self
-            .can_dispatch_automation(
-                id,
-                &AutomationObjectRef::Loop {
-                    loop_id: loop_id.clone(),
-                },
-            )
-            .await?
+        let object = AutomationObjectRef::Loop {
+            loop_id: loop_id.clone(),
+        };
+        if target.is_some_and(|expected| expected != loop_id)
+            || !self.can_dispatch_automation(id, &object).await?
         {
             return Ok(());
         }
         self.reauthorize_scheduled_session(id).await?;
-        let Some(reserved) = self
-            .queue
-            .reserve_front(id, Some(&queue.messages[0].source))?
-        else {
+        let Some(reserved) = self.turns.reserve_loop(id, loop_id, occurrence_id).await? else {
             return Ok(());
         };
-        // Skill lookup cannot block a User enqueue or a newer cancellation.
-        drop(pending);
-        let prepared = self.prepare_loop(session, loop_id, occurrence_id).await;
-        pending = self.turns.queue.lock_dispatch(id).await;
-        let result = match prepared {
-            Ok(Some((input, origin))) => {
-                let before_commit = self.automatic_before_commit(origin.clone());
-                self.turns
-                    .submit_local_input(
-                        binding,
-                        bind,
-                        input,
-                        Some(origin),
-                        crate::turns::queue::LocalInputSource::Queue(Some(reserved.message_id())),
-                        Some(before_commit),
-                    )
-                    .await
+        let prepared = self
+            .prepare_loop(session, loop_id, occurrence_id)
+            .await
+            .map(|input| {
+                input.map(|(input, origin)| {
+                    let check = self.automatic_before_commit(origin.clone());
+                    (input, origin, check)
+                })
+            });
+        match self
+            .turns
+            .finish_loop_dispatch(binding, bind, reserved, prepared)
+            .await
+        {
+            Ok(true) => {
+                self.forget_explicit_dispatch(id, &object);
+                self.emit(id);
+                Ok(())
             }
-            Ok(None) => {
-                self.queue.discard(reserved)?;
-                pending.clear_source_if_empty(self.queue.list(id)?.messages.is_empty());
-                pending.notify();
-                return Ok(());
+            Ok(false) => Ok(()),
+            Err(error) => {
+                if !agent_protocol::AgentAdmissionUnconfirmed::contains(&error) {
+                    self.failed_loop_admission(loop_id, &error).await?;
+                }
+                Err(error)
             }
-            Err(error) => Err(error),
-        };
-        self.queue.finish_dispatch(reserved, &result)?;
-        if let Err(error) = result {
-            if !agent_protocol::AgentAdmissionUnconfirmed::contains(&error) {
-                self.failed_loop_admission(loop_id, &error).await?;
-            }
-            pending.notify();
-            return Err(error);
         }
-        self.forget_explicit_dispatch(
-            id,
-            &AutomationObjectRef::Loop {
-                loop_id: loop_id.clone(),
-            },
-        );
-        self.emit(id);
-        pending.clear_source_if_empty(self.queue.list(id)?.messages.is_empty());
-        pending.notify();
-        Ok(())
     }
 }

@@ -13,6 +13,8 @@ mod checkpoint;
 pub(super) mod events;
 mod fork;
 
+pub use fork::{PreparedSessionFork, SessionFork};
+
 #[derive(Clone)]
 /// Execution Turn record storage, also used for offline Upgrade.
 pub struct TurnLog {

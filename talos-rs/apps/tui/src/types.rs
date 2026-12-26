@@ -2,6 +2,11 @@ use ratatui::text::Line;
 use talos_error::TalosResult;
 use talos_sdk::{RecoverTimelineResponse, SessionHistoryResponse, SessionInfo};
 
+pub(crate) struct ShutdownUpdate {
+    pub(crate) close: TalosResult<()>,
+    pub(crate) shutdown: TalosResult<()>,
+}
+
 // ── Suggestions ──────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]

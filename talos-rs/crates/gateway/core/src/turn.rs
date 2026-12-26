@@ -3,9 +3,9 @@ use talos_service::Actor;
 use talos_types::{StartTurnRequest, StartTurnResponse};
 use tracing::info;
 
-use crate::ServiceGateway;
+use crate::Gateway;
 
-impl ServiceGateway {
+impl Gateway {
     pub async fn start_turn(
         &self,
         actor: &Actor,

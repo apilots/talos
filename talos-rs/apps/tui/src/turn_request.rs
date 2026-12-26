@@ -7,6 +7,7 @@ use talos_sdk::{
 
 pub struct TerminalTurnRequest {
     pub session_id: String,
+    pub provider_kind: Option<AgentProviderKind>,
     pub message: String,
     pub skills: Vec<SkillSuggestion>,
     pub file_ids: Vec<String>,
@@ -21,7 +22,7 @@ impl TerminalTurnRequest {
         let input = build_terminal_input(self.message, &self.skills, self.file_ids);
 
         StartTurnRequest {
-            provider_kind: Some(AgentProviderKind::Kernel),
+            provider_kind: self.provider_kind,
             git_placement: None,
             node_id: None,
             session_id: self.session_id,

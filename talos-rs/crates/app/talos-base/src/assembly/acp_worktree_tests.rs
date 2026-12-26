@@ -38,6 +38,7 @@ struct Env {
     wt2: PathBuf,
     wt1_link: PathBuf,
     spawn_log: PathBuf,
+    acp_log: PathBuf,
     config: TalosConfig,
     peer_id: String,
     storage: Arc<SqliteStorage>,
@@ -101,10 +102,21 @@ impl Env {
             wt2,
             wt1_link,
             spawn_log,
+            acp_log,
             config,
             peer_id: uuid::Uuid::new_v4().to_string(),
             storage,
         }
+    }
+
+    fn native_sessions_for(&self, method: &str) -> Vec<String> {
+        std::fs::read_to_string(&self.acp_log)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|request| request["method"] == method)
+            .map(|request| request["params"]["sessionId"].as_str().unwrap().to_owned())
+            .collect()
     }
 
     fn spawns(&self) -> usize {
@@ -148,6 +160,8 @@ impl Env {
         i64,
         Vec<(String, String)>,
         Option<Option<String>>,
+        Vec<(String, String)>,
+        Vec<(i64, String)>,
         Vec<String>,
         Vec<String>,
     ) {
@@ -176,6 +190,8 @@ impl Env {
             sqlx::query_scalar("SELECT COUNT(*) FROM execution_events WHERE session_id = ?").bind(sid).fetch_one(pool).await.unwrap(),
             sqlx::query_as("SELECT session_id, binding_json FROM native_session_bindings ORDER BY session_id").fetch_all(pool).await.unwrap(),
             sqlx::query_scalar("SELECT settings FROM sessions WHERE session_key = ?").bind(sid).fetch_optional(pool).await.unwrap(),
+            sqlx::query_as("SELECT input_id, request_json FROM turn_admissions WHERE session_id = ? ORDER BY input_id").bind(sid).fetch_all(pool).await.unwrap(),
+            sqlx::query_as("SELECT event_seq, notice_json FROM timeline WHERE session_id = ? AND notice_json IS NOT NULL ORDER BY event_seq").bind(sid).fetch_all(pool).await.unwrap(),
             branches, dirs,
         )
     }
@@ -649,4 +665,84 @@ async fn r01_runtime_and_management_enforce_worktree_and_directory_immutability_
     drop(_active);
     restarted_host.shutdown().await.unwrap();
     restarted.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn bound_acp_rejects_combined_model_and_checkout_change_without_partial_writes() {
+    let e = Env::new().await;
+    let sid = "combined-acp";
+    let selection = |id: &str| ModelSelection {
+        model_ref: ModelRef {
+            provider: "codex".into(),
+            id: id.into(),
+        },
+        agent_options: Some(Default::default()),
+        reasoning_effort: None,
+    };
+    let original = selection("opaque-small");
+    let proposed = selection("opaque-large");
+    let (rt, host, svc, sessions) = e.open_live().await;
+    seed(&sessions, sid, AgentProviderKind::Codex, &original, &e.repo).await;
+    wt(&svc, rebind(sid, &e.wt1)).await;
+    let first = start_codex(&svc, sid, &original, None, None).await.unwrap();
+    e.wait_idle(&svc, sid, &first.turn_id).await;
+    let before = e.snap(sid).await;
+    let prompts = e.native_sessions_for("session/prompt");
+    assert_eq!(prompts.len(), 1);
+    for _ in 0..2 {
+        let error = start_codex(
+            &svc,
+            sid,
+            &proposed,
+            Some(GitPlacement::BindWorktree {
+                checkout: e.wt2.clone(),
+            }),
+            Some("combined-retry"),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.is_code(ErrorCode::Conflict), "{error}");
+        assert_eq!(e.snap(sid).await, before);
+    }
+    svc.close_session(&actor(), sid).await.unwrap();
+    svc.close_session(&actor(), sid).await.unwrap();
+    assert_eq!(e.snap(sid).await, before);
+    assert_eq!(e.native_sessions_for("session/close"), prompts);
+    host.shutdown().await.unwrap();
+    rt.shutdown().await.unwrap();
+    drop((svc, host, rt, sessions));
+
+    let (rt, host, svc, sessions) = e.open_live().await;
+    assert_eq!(e.snap(sid).await, before);
+    // The same model change succeeds on the original native checkout.
+    let next = start_codex(&svc, sid, &proposed, None, None).await.unwrap();
+    e.wait_idle(&svc, sid, &next.turn_id).await;
+    assert_eq!(e.native_sessions_for("session/resume"), prompts);
+    assert_eq!(
+        e.native_sessions_for("session/prompt"),
+        [prompts[0].clone(), prompts[0].clone()]
+    );
+    assert_eq!(
+        sessions
+            .load_hydrated_session(sid)
+            .await
+            .unwrap()
+            .unwrap()
+            .conf
+            .model_selection,
+        Some(proposed)
+    );
+    assert_eq!(
+        wt(
+            &svc,
+            GitWorktreeRequest::Status {
+                session_id: sid.into()
+            }
+        )
+        .await
+        .checkout,
+        Some(e.wt1.clone())
+    );
+    host.shutdown().await.unwrap();
+    rt.shutdown().await.unwrap();
 }

@@ -742,6 +742,7 @@ impl TuiApp {
         let (tx, rx) = mpsc::channel(1);
         self.pending_shutdown_update = Some(rx);
         self.shutdown_in_progress = true;
+        self.foreground_automation = Default::default();
         self.pending_image_upload = None;
         self.pending_reconnect = None;
         self.pending_interrupt = None;
@@ -751,9 +752,16 @@ impl TuiApp {
         self.show_status_hint("Shutting down TUI.", Duration::from_secs(2));
         self.push_right_event("shutdown started".to_string());
 
+        // An observing TUI must never close another owner's running Turn.
+        let idle_session = self.session_id.clone().filter(|_| !self.in_flight);
         let handle = tokio::spawn(async move {
-            let result = client.shutdown().await;
-            if tx.send(result).await.is_err() {
+            let close = match idle_session {
+                Some(id) => client.close_session(&id).await,
+                None => Ok(()),
+            };
+            let shutdown = client.shutdown().await;
+            let update = crate::types::ShutdownUpdate { close, shutdown };
+            if tx.send(update).await.is_err() {
                 error!("failed to deliver shutdown result to TUI task");
             }
         });

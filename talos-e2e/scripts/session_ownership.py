@@ -151,7 +151,8 @@ async def check_peer_loop_stop(one, two, second_process, session):
     snapshot = await two('automation/read', {'sessionId': session})
     [loop] = snapshot['loops']
     loop_id = loop['id']
-    await two('event/subscribe', {'sessionId': session})
+    subscription = await two('event/subscribe', {'sessionId': session})
+    assert subscription['subscriptionId'], subscription
     await one('automation/execute', {'sessionId': session, 'action': {
         'target': 'loop', 'action': {'type': 'stop', 'loopId': loop_id}}})
 
@@ -160,6 +161,7 @@ async def check_peer_loop_stop(one, two, second_process, session):
             notification = json.loads(line)
             if notification.get('method') == 'automation/changed':
                 assert notification['params']['sessionId'] == session, notification
+                assert notification['params']['subscriptionId'] == subscription['subscriptionId'], notification
                 return
         raise AssertionError('observer exited before receiving the Loop update')
 

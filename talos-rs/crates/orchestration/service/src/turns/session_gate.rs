@@ -1,7 +1,7 @@
 //! One execution boundary shared by every Turn ingress, maintenance operation,
 //! and local execution runtime. Only a small causal marker fences ingress;
 //! complete execution facts stay in the execution journal.
-use super::BoundSession;
+use super::{BoundSession, SessionMaintenance};
 use agent_protocol::{AgentSessionContext, SessionExecutionState, SessionHistoryCursor};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -62,6 +62,35 @@ struct Marker {
     coordinator_id: String,
     active: Option<AgentTurnRef>,
     cleanup_confirmed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending: Option<PendingCleanup>,
+}
+
+/// The containing marker supplies the immutable binding and original history cursor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PendingCleanup {
+    id: String,
+    operation: CleanupOperation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    completion: Option<Box<CleanupReceipt>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CleanupReceipt {
+    id: String,
+    session_id: String,
+    operation: CleanupOperation,
+    binding: Binding,
+    cursor: SessionHistoryCursor,
+    active: Option<AgentTurnRef>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum CleanupOperation {
+    Session(SessionMaintenance),
+    Dream,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,6 +128,7 @@ enum IngressKind {
         admission: RunAdmission,
     },
     Maintenance,
+    Retry(PendingCleanup),
 }
 
 #[derive(Debug)]
@@ -399,7 +429,7 @@ impl SessionGate {
         session_id: &str,
     ) -> TalosResult<IngressReservation> {
         let token = self.allocate_token();
-        self.reserve_maintenance_with_token(session_id, token)
+        self.reserve_maintenance_with_token(session_id, token, None)
     }
 
     pub(crate) fn reserve_native_history_ingress(
@@ -523,6 +553,7 @@ impl SessionGate {
         &self,
         session_id: &str,
         token: u64,
+        retry: Option<SessionMaintenance>,
     ) -> TalosResult<IngressReservation> {
         if session_id.is_empty() {
             return Err(TalosError::new(
@@ -534,19 +565,36 @@ impl SessionGate {
         if state.configuration_reserved || state.is_locally_reserved(session_id) {
             return Err(busy());
         }
+        let mut kind = IngressKind::Maintenance;
         if let Some(marker) = self.load(&state, session_id)? {
             if marker.active.is_some() {
                 return Err(busy());
             }
             if !marker.cleanup_confirmed {
-                return Err(cleanup_unconfirmed());
+                // A cold Close has no handle to prove release. Only Kernel can redo
+                // destructive maintenance without opening a native Session.
+                if marker.binding.provider_kind != AgentProviderKind::Kernel
+                    || !matches!(
+                        retry,
+                        Some(SessionMaintenance::Clear | SessionMaintenance::Retire)
+                    )
+                {
+                    return Err(cleanup_unconfirmed());
+                }
+                let pending = marker
+                    .pending
+                    .filter(|pending| {
+                        Some(pending.operation) == retry.map(CleanupOperation::Session)
+                    })
+                    .ok_or_else(cleanup_unconfirmed)?;
+                kind = IngressKind::Retry(pending);
             }
         }
         state.ingress.insert(
             session_id.to_owned(),
             IngressLock {
                 token,
-                kind: IngressKind::Maintenance,
+                kind,
                 notify: watch::channel(()).0,
                 handed_off: false,
             },
@@ -576,7 +624,7 @@ impl SessionGate {
         }
     }
 
-    /// Serialize capacity changes with the final idle-sleep check.
+    /// Reject queue insertion while configuration changes exclude admission.
     pub(crate) fn with_queue_write<T>(
         &self,
         operation: impl FnOnce() -> TalosResult<T>,
@@ -724,6 +772,61 @@ fn io_error(error: std::io::Error) -> TalosError {
         "Execution marker could not be persisted",
         error,
     )
+}
+
+// A fresh operation ID is shared with the Harness RunControl. Only the
+// matching invocation can attest to a completed Provider phase.
+tokio::task_local! {
+    static CLEANUP_CALL: CleanupCall;
+}
+
+struct CleanupCall {
+    session_id: String,
+    id: String,
+    completed: std::cell::Cell<Option<CleanupOperation>>,
+}
+
+impl CleanupCall {
+    async fn run<T>(
+        receipt: &CleanupReceipt,
+        future: impl std::future::Future<Output = T>,
+    ) -> (T, bool) {
+        let call = Self {
+            session_id: receipt.session_id.clone(),
+            id: receipt.id.clone(),
+            completed: std::cell::Cell::new(None),
+        };
+        CLEANUP_CALL
+            .scope(call, async {
+                let result = future.await;
+                (
+                    result,
+                    CLEANUP_CALL.with(|call| call.completed.get() == Some(receipt.operation)),
+                )
+            })
+            .await
+    }
+}
+
+pub(super) fn cleanup_operation_id(session_id: &str) -> Option<String> {
+    CLEANUP_CALL
+        .try_with(|call| (call.session_id == session_id).then(|| call.id.clone()))
+        .ok()
+        .flatten()
+}
+
+pub(super) fn provider_cleanup_completed(session_id: &str, id: &str, phase: CleanupOperation) {
+    let _ = CLEANUP_CALL.try_with(|call| {
+        if call.session_id == session_id && call.id == id {
+            use CleanupOperation::{Dream, Session};
+            use SessionMaintenance::{Clear, Close, Retire};
+            call.completed.set(match (call.completed.get(), phase) {
+                (None, Session(Clear | Close) | Dream) => Some(phase),
+                (Some(Session(Clear)), Session(Close)) => Some(Session(Retire)),
+                _ => None,
+            });
+        }
+    });
 }
 
 #[cfg(test)]

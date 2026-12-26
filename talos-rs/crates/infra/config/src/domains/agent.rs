@@ -274,10 +274,6 @@ pub struct AgentDefinitionConfig {
     /// Fixed personal conversation; absent for the ordinary system route.
     pub conversation_session_id: Option<String>,
 
-    /// Read legacy configuration that carried an explicitly persisted revision.
-    #[serde(skip_serializing)]
-    pub revision: u64,
-
     /// Durable workspace layout; independent of display name and Provider kind.
     pub workspace_scope: AgentWorkspaceScope,
 
@@ -308,7 +304,6 @@ impl Default for AgentDefinitionConfig {
             enabled: true,
             description: None,
             conversation_session_id: None,
-            revision: 0,
             workspace_scope: AgentWorkspaceScope::User,
             provider: None,
         }

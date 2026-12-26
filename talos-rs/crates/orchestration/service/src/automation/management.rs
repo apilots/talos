@@ -1,47 +1,23 @@
 use super::*;
-use crate::turns::QueueResourceBinder;
 use agent_protocol::{AutomationCommand, AutomationCommandAction as Action, AutomationReply};
 
 impl SessionAutomationService {
-    #[cfg(test)]
     pub(crate) async fn automation_command(
         &self,
         mut context: AgentContext,
         command: AutomationCommand,
     ) -> TalosResult<AutomationReply> {
-        let peer = self.turns.core.require_peer_id()?;
-        if uuid::Uuid::parse_str(&peer).is_err() {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Agent request is invalid",
-            ));
-        }
-        context.session = self
-            .turns
-            .core
-            .validate_local_session(context.session, false)?;
-        let binder = self.turns.core.default_binder();
-        let bind: QueueResourceBinder = Arc::new(move |session, _| binder(session));
-        self.automation(context, &peer, bind, command).await
-    }
-
-    pub(crate) async fn automation(
-        &self,
-        context: AgentContext,
-        peer: &str,
-        bind: QueueResourceBinder,
-        command: AutomationCommand,
-    ) -> TalosResult<AutomationReply> {
+        let (peer, management_only) = self.turns.authorize_automation(&mut context)?;
         let AutomationCommand { owner, action } = command;
-        // Sleep takes the exclusive guard while collecting a wake deadline.
-        // Watches and snapshots cannot delay it.
+        // Clear and idle binding refresh take the exclusive guard. Snapshot and
+        // watch requests cannot delay those operations.
         let _mutation = if matches!(action, Action::Execute(_)) {
             Some(self.mutations.read().await)
         } else {
             None
         };
-        let id = &context.session.session_id;
-        self.turns.core.authorize_queue(&context.session)?;
+        let session_id = context.session.session_id.clone();
+        let id = &session_id;
         if owner.is_empty() || !matches!(context.tree_identity, SessionTreeIdentity::Primary) {
             return Err(TalosError::authorization_denied());
         }
@@ -80,7 +56,7 @@ impl SessionAutomationService {
                     })
                     .await;
                 }
-                self.turns.core.authorize_queue(&context.session)?;
+                self.turns.authorize_automation(&mut context)?;
             }
             Action::List(request) => {
                 if request.session_id.as_ref().is_some_and(|key| key != id) {
@@ -88,17 +64,28 @@ impl SessionAutomationService {
                 }
                 list = Some(self.store.list(&owner, remote, &request).await?);
             }
-            Action::Execute(action) if self.turns.core.is_management_only() => {
+            Action::Execute(
+                action @ (AutomationAction::Goal {
+                    action: GoalAction::Read {},
+                }
+                | AutomationAction::Loop {
+                    action: LoopAction::List {},
+                }),
+            ) => {
+                result = Some(
+                    self.execute(&context, action, AutomationCaller::User)
+                        .await?,
+                );
+            }
+            Action::Execute(action) if management_only => {
                 if !matches!(
                     &action,
                     AutomationAction::Goal {
-                        action: GoalAction::Read {}
-                            | GoalAction::Edit { .. }
+                        action: GoalAction::Edit { .. }
                             | GoalAction::Pause { .. }
                             | GoalAction::Clear { .. }
                     } | AutomationAction::Loop {
-                        action: LoopAction::List {}
-                            | LoopAction::Edit { .. }
+                        action: LoopAction::Edit { .. }
                             | LoopAction::Stop { .. }
                             | LoopAction::Clear { .. }
                     }
@@ -111,27 +98,12 @@ impl SessionAutomationService {
                 );
             }
             Action::Execute(action) => {
-                // An in-flight Turn keeps its admitted authority. Once idle,
-                // prefer the authenticated settings over an older queue handle.
-                let binding = if self
-                    .turns
-                    .core
-                    .durable_state(&context.session)
-                    .await?
-                    .active_turn
-                    .is_some()
-                {
-                    self.turns
-                        .core
-                        .reuse_or_bind_session(context.clone(), peer)?
-                } else {
-                    self.turns.core.bind_session(context.clone(), peer)?
-                };
+                let (binding, bind) = self.turns.bind_automation_command(context, &peer).await?;
                 self.store
                     .register_session(&owner, binding.context(), remote, &binding.peer)
                     .await?;
                 result = Some(self.execute_user(&binding, &bind, action).await?);
-                self.turns.queue.notify(id);
+                self.turns.automation_changed(id);
             }
         }
         let snapshot = self.snapshot(id).await?;

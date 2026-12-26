@@ -1,10 +1,10 @@
-use super::{Actor, CreateSessionRequest, ResourceAccessService};
+use super::{Actor, ResourceAccessService};
 use crate::test_support::{counting_storage::CountingStorage, test_session_record};
 use std::sync::Arc;
 use talos_storage::Storage;
 use talos_store::project::SqliteProjectStore;
 use talos_store::session::{SessionRecord, SessionStore, SqliteSessionStore};
-use talos_types::talos::{SessionSource, SessionSourceProvider, SessionSourceType};
+use talos_types::talos::{SessionSourceProvider, SessionSourceType};
 use talos_types::{ModelRef, ModelSelection, SessionConf, SessionListRequest, TalosConfig};
 
 async fn access_service(
@@ -42,9 +42,8 @@ async fn access_service_with_store(
     for record in records {
         store.insert_session_record(&record).await.unwrap();
     }
-    let projects = Arc::new(crate::project::ProjectService::new(project_store));
     (
-        ResourceAccessService::with_services(sessions, projects, None, &capabilities),
+        ResourceAccessService::with_services(sessions, project_store, None),
         storage,
         store,
     )
@@ -151,47 +150,6 @@ async fn open_mode_actor_only_sees_anonymous_sessions() {
 
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].session.id, "session-anonymous");
-}
-
-#[tokio::test]
-async fn creating_session_uses_actor_user_id() {
-    let (access, _) = access_service([]).await;
-    let source = SessionSource::http();
-
-    let session = access
-        .create_session(
-            &Actor::regular("member-user"),
-            CreateSessionRequest {
-                provider_kind: Some(talos_types::AgentProviderKind::Kernel),
-                node_id: None,
-                session_id: "session-created".to_string(),
-                source,
-                model_selection: None,
-                user_permission_mode: None,
-                project_id: None,
-                current_directory: None,
-            },
-        )
-        .await
-        .expect("session should be created");
-
-    assert_eq!(session.user_id, "member-user");
-    assert_eq!(
-        access
-            .sessions
-            .session_info(&session)
-            .await
-            .unwrap()
-            .node_id,
-        talos_types::LOCAL_COMPUTER_ID
-    );
-    let saved = access
-        .sessions
-        .load_record(&session.id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(saved.user_id, "member-user");
 }
 
 #[tokio::test]

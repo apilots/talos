@@ -324,8 +324,6 @@ async fn cancel_waiting_and_continuation_serialize_via_session_gate() {
         .unwrap();
     assert!(h
         .service
-        .turns()
-        .core
         .form_dream_memory(agent_protocol::DreamMemoryParams {
             session: scope,
             after_cursor: None,
@@ -420,95 +418,6 @@ async fn cancellation_cleanup_handoff_excludes_until_gate_release_then_allows_ne
     *h.execution.hold_running_turn.lock().unwrap() = false;
     h.start("after handoff").await;
     wait_for_stream_requests(&h.execution, 2).await;
-    h.service.drain_execution_delivery().await;
-}
-
-#[tokio::test]
-async fn unconfirmed_maintenance_cleanup_marks_session_gate_and_persists_across_restart() {
-    let h = build_contention_harness(None).await;
-    h.execution.unconfirmed_clear.store(true, Ordering::SeqCst);
-    h.clear_err(ErrorCode::RunCleanupUnconfirmed).await;
-    h.start_err("blocked", ErrorCode::RunCleanupUnconfirmed)
-        .await;
-    assert_eq!(h.execution.stream_requests.lock().unwrap().len(), 0);
-    h.clear_err(ErrorCode::RunCleanupUnconfirmed).await;
-
-    let session = h
-        .service
-        .sessions()
-        .load_record("s1")
-        .await
-        .unwrap()
-        .unwrap();
-    let scope = h
-        .service
-        .sessions()
-        .build_agent_session_context(&session)
-        .await
-        .unwrap();
-    assert!(h
-        .service
-        .turns()
-        .core
-        .form_dream_memory(agent_protocol::DreamMemoryParams {
-            session: scope.clone(),
-            after_cursor: None,
-            managed: false,
-            acknowledge: false
-        })
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::RunCleanupUnconfirmed));
-
-    let restarted_gate = SessionGate::new(h.gate_dir.clone());
-    let new_turn = crate::turns::session_gate::RunAdmission::NewTurn;
-    assert!(restarted_gate
-        .reserve_turn_ingress(&AgentTurnRef::new("s1", "after-restart"), new_turn)
-        .unwrap_err()
-        .is_code(ErrorCode::RunCleanupUnconfirmed));
-    assert!(restarted_gate
-        .reserve_maintenance_ingress("s1")
-        .unwrap_err()
-        .is_code(ErrorCode::RunCleanupUnconfirmed));
-
-    let recovery_dir = tempfile::tempdir().unwrap();
-    let initial_gate = SessionGate::new(recovery_dir.path().join("gate"));
-    let crashed_turn = AgentTurnRef::new("s1", "crashed-turn");
-    let mut reserved = initial_gate
-        .reserve(
-            &scope,
-            &crashed_turn,
-            &uuid::Uuid::new_v4().to_string(),
-            &Default::default(),
-            new_turn,
-        )
-        .unwrap();
-    reserved.consuming(&crashed_turn).unwrap();
-    std::mem::forget(reserved);
-    drop(initial_gate);
-
-    let restarted = SessionGate::new(recovery_dir.path().join("gate"));
-    assert!(restarted
-        .reserve_turn_ingress(&AgentTurnRef::new("s1", "next-turn"), new_turn)
-        .unwrap_err()
-        .is_code(ErrorCode::RunCleanupUnconfirmed));
-    let owner = SessionOwner::new(recovery_dir.path().join("locks"), SessionOwnerKind::Server);
-    let observed = restarted.read(&scope).unwrap();
-    restarted
-        .reconcile_idle_journal(
-            &scope,
-            &observed,
-            &talos_types::SessionHistoryCursor {
-                history_generation: 0,
-                completed_turn_id: Some("crashed-turn".into()),
-                completed_event_sequence: 5,
-            },
-            &owner,
-        )
-        .unwrap();
-    assert!(restarted
-        .reserve_turn_ingress(&AgentTurnRef::new("s1", "next-turn"), new_turn)
-        .is_ok());
     h.service.drain_execution_delivery().await;
 }
 
@@ -698,16 +607,19 @@ async fn native_history_and_native_fork_source_exclude_via_session_gate() {
             false,
         ));
     let auth = Arc::new(TestAuthService);
-    let service = Arc::new(TalosService::with_execution_capabilities(
-        nodes,
-        store.clone(),
-        project_store,
-        Arc::new(TimelineEventService::new(store.clone())),
-        config,
-        auth.clone(),
-        auth,
-        caps,
-    ));
+    let service = Arc::new(
+        TalosService::with_execution_capabilities(
+            nodes,
+            store.clone(),
+            project_store,
+            Arc::new(TimelineEventService::new(store.clone())),
+            config,
+            auth.clone(),
+            auth,
+            caps,
+        )
+        .unwrap(),
+    );
     service.set_session_owner(owner);
     service.set_coordinator_id(peer);
     let actor = Actor::regular("user-1");
@@ -830,3 +742,6 @@ async fn native_history_and_native_fork_source_exclude_via_session_gate() {
     );
     service.drain_execution_delivery().await;
 }
+
+#[path = "session_maintenance_tests.rs"]
+mod maintenance;

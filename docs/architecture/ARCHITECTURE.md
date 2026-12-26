@@ -17,7 +17,7 @@ boundaries; `[planned]` identifies an explicit evolution target.
 ```text
 +--------------------------------------------------------------------------------+
 | Products and integrations [current]                                            |
-| Web | Desktop | TUI | Command mode | External applications | Channels          |
+| Web | Desktop | TUI | Command mode | External applications                     |
 +-----------------------------------------+--------------------------------------+
                                           |
                                           v
@@ -31,8 +31,8 @@ boundaries; `[planned]` identifies an explicit evolution target.
                                           v
 +--------------------------------------------------------------------------------+
 | Gateway and application lifecycle [current]                                    |
-| HTTP / app-server / Relay Host -> ServiceGateway -> TalosService               |
-| Channels -> adapters | auth | validation | protocol and event projection       |
+| HTTP / app-server / Embedded / Relay HTTP adapter -> Gateway -> TalosService    |
+| Transport authentication | validation | protocol and event projection         |
 | TalosService: Ordinary Provider Sessions vs Agent-dedicated primary Sessions   |
 | (bound via agents.conversation_session_id) | Project | Timeline | Plugin |     |
 | Host assembly in talos-base/src/assembly/ (RuntimeAgentFactory + ProviderBinder)|
@@ -46,14 +46,10 @@ boundaries; `[planned]` identifies an explicit evolution target.
 |   -> AgentSession (in-memory Provider handle)                                  |
 | Admission & commit via Service/Store | read-only timeline/ (+ post-commit bcast)|
 +--------------------------+--------------------------+--------------------------+
-| Semantic capability domains; these columns are not an execution sequence       |
-+--------------------------+--------------------------+--------------------------+
-| Perception               | Cognition                | Action                   |
-| Channel I/O [current]    | Memory/Prompt [current]  | Tools/Skills [current]   |
-| Media [current]          | Context/LLM [current]    | MCP/Policy [current]     |
-| Environment [planned]    | Strategy [planned]       | Approval [current]       |
-|                          |                          | Sandbox [current]        |
-+--------------------------+--------------------------+--------------------------+
+| Capability domains [current]                                                   |
+| Cognition                | Memory, prompts, context and LLM                     |
+| Action                   | Tools, Skills, MCP, policy, approval and sandbox     |
++--------------------------+-----------------------------------------------------+
 | Infrastructure [current]                                                       |
 | Store | Storage | Filesystem | Config | Auth | Automation | Logging            |
 | timeline/: read-only Store queries + post-commit broadcast | one durable cursor|
@@ -66,11 +62,11 @@ boundaries; `[planned]` identifies an explicit evolution target.
 +--------------------------------------------------------------------------------+
 ```
 
-The capability-domain rows describe semantic ownership, not a second request
-sequence or a one-to-one crate map. Channel integrations enter through their
-transport and Gateway adapters; Perception owns event/media normalization and
-outbound adaptation. The selected Agent Provider consumes Cognition and Action
-capabilities while retaining ownership of its private reasoning and tool loop.
+The selected Agent Provider uses Cognition and Action capabilities in its
+private reasoning and tool loop. Host owns the outbound Relay connection,
+lease renewal, reconnects and shutdown. The HTTP Gateway Relay adapter
+validates the delegated identity, dispatches product requests through the
+local router and carries responses and media back to the connection.
 
 ## Boundary ownership
 
@@ -86,7 +82,6 @@ capabilities while retaining ownership of its private reasoning and tool loop.
 | Agent Provider SPI | `AgentProvider` (`AgentProviderKind` / `ProviderInstanceKey`): Kernel or ACP (`Codex`, `Claude`, `Pi`, `Antigravity`) | Session ownership or durable product lifecycle |
 | LLM Provider | `LlmProviderRouter` model API routing consumed inside Kernel and built-in model ops | Agent identity or Agent Provider lifecycle |
 | Agent kernel | Built-in Kernel Agent reasoning and tool-loop subsystem | Other Provider implementations or durable product lifecycle |
-| Perception | External event and media normalization plus inbound/outbound Channel adaptation | Session lifecycle or Agent decisions |
 | Cognition | Memory, bounded context, model and prompt capabilities | Product lifecycle or side-effect policy |
 | Action | Tool, Skill, MCP, permission, approval, and sandbox capabilities | Agent routing or protocol projection |
 | Infrastructure | Technical persistence, configuration, and observability | Product policy |
@@ -97,10 +92,10 @@ capabilities while retaining ownership of its private reasoning and tool loop.
 All clients enter the same product lifecycle:
 
 ```text
-HTTP / app-server / Relay Host
+HTTP / app-server / Embedded / Relay HTTP adapter
      |
      v
-ServiceGateway validation and projection
+Gateway validation and projection
      |
      v
 TalosService creates or resumes an ordinary Provider Session or an
@@ -191,7 +186,7 @@ requiring independent per-language copies of server orchestration or the domain 
 - `AgentProvider` implementations (`Kernel`, plus ACP `Codex`, `Claude`, `Pi`, and `Antigravity`) emit the same Agent events and results through their `AgentSession` contract.
 - User Agent (`AgentDefinition` / `bound_agent_id`), Agent Provider (`AgentProviderKind` / `ProviderInstanceKey`), and LLM Provider (`LlmProviderRouter`) remain distinct concepts across persistence, routing, and APIs.
 - Subagents create child Sessions and Turns and re-enter the normal dispatch path.
-- Perception, Cognition, and Action remain focused capability domains with explicit owners.
+- Cognition and Action each have an explicit owner.
 - Metacognition may observe and evaluate the system, but cannot bypass Service, Agent Provider, policy, or state boundaries.
 - Core domain objects are strongly typed and shared across protocol projections.
 - Context, tool results, file reads, and list APIs have explicit size bounds.
@@ -211,7 +206,6 @@ Future capabilities should extend an existing boundary:
 | New client or protocol | Extend the SDK first; place protocol differences in its transport or Gateway adapter |
 | New language SDK | Reuse the language-neutral product contract and prove capability parity |
 | New persistence backend | Store or storage implementation behind its interface |
-| New channel | Perception/channel adapter into the same application service |
 | New metacognition capability | Add an explicit observer/evaluator boundary; state changes re-enter existing typed Service APIs |
 
 Create a new crate only when no existing owner can preserve cohesion. Do not add

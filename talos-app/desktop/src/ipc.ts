@@ -42,10 +42,10 @@ export interface TalosDesktopBridge extends AppIconDesktopBridge, DesktopUpdateB
     options?: { actorCredentials?: AppProtocol.ActorCredentials | null },
   ): Promise<AppProtocol.ApiResponse<T>>;
   openExternal(url: string): Promise<void>;
-  onActiveTurnChanged(handler: (notification: AppProtocol.SessionActiveTurnChangedNotification) => void): () => void;
-  onAutomationChanged(handler: (notification: AppProtocol.AutomationChangedNotification) => void): () => void;
-  onMessageQueueChanged(handler: (notification: AppProtocol.MessageQueueChangedNotification) => void): () => void;
-  onEvent(handler: (event: AppProtocol.TimelineEvent) => void): () => void;
+  onActiveTurnChanged(handler: (notification: AppProtocol.SubscribedActiveTurnChanged) => void): () => void;
+  onAutomationChanged(handler: (notification: AppProtocol.SubscribedAutomationChanged) => void): () => void;
+  onMessageQueueChanged(handler: (notification: AppProtocol.SubscribedMessageQueueChanged) => void): () => void;
+  onEvent(handler: (event: AppProtocol.TimelineEvent, subscriptionId: string) => void): () => void;
   onSubscriptionTerminated(handler: (notification: AppProtocol.SubscriptionTerminatedNotification) => void): () => void;
   onRuntimeState(handler: (state: TalosRuntimeState) => void): () => void;
 }

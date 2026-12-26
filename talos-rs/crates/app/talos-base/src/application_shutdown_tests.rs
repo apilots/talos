@@ -12,11 +12,7 @@ async fn stdio_delivery_drain_then_runtime_shutdown_closes_the_execution_once() 
     let runtime = build_application_runtime_with_migration_dir(config, &test_migrations_dir())
         .await
         .unwrap();
-    let drain = crate::ProductDeliveryDrain {
-        execution: runtime.execution.as_ref().unwrap().clone(),
-        service: runtime.service.clone(),
-        automation: runtime.automation.clone(),
-    };
+    let drain = crate::ProductDeliveryDrain::new(&runtime).unwrap();
     drain.drain(Duration::from_secs(5)).await.unwrap();
     runtime
         .shutdown()
@@ -26,6 +22,32 @@ async fn stdio_delivery_drain_then_runtime_shutdown_closes_the_execution_once() 
     runtime.auth_service.shutdown().await;
     drop(drain);
     drop(runtime);
+    fs::remove_dir_all(workspace).unwrap();
+}
+
+#[tokio::test]
+async fn stdio_drain_failure_survives_runtime_teardown() {
+    let mut config = Config::default();
+    let workspace = isolate_runtime_workspace(&mut config, "stdio-failed-drain");
+    config.gateway.auth = false;
+    config.storage.connection_string = ":memory:".into();
+    config.llm.anthropic.models = vec![provider_model(&config.llm.model)];
+    let runtime = build_application_runtime_with_migration_dir(config, &test_migrations_dir())
+        .await
+        .unwrap();
+    runtime.host.stop_background_reconciliation().await.unwrap();
+    // Joining a failed task consumes the handle. A second join alone would report success.
+    *runtime.host.reconciliation_task.lock().await = Some(tokio::spawn(async {
+        panic!("injected reconciliation failure");
+    }));
+    let drain = crate::ProductDeliveryDrain::new(&runtime).unwrap();
+    let failure = drain.drain(Duration::from_secs(5)).await.unwrap_err();
+    assert!(failure.to_string().contains("reconciliation task panicked"));
+    let shutdown = runtime.shutdown().await.unwrap_err();
+    assert_eq!(shutdown.to_string(), failure.to_string());
+    assert!(runtime.execution_host.as_ref().unwrap().is_finished());
+    runtime.auth_service.shutdown().await;
+    drop((drain, runtime));
     fs::remove_dir_all(workspace).unwrap();
 }
 
@@ -227,6 +249,13 @@ impl agent_protocol::AgentHarness for FailingRetiredHarness {
     ) -> agent_protocol::AgentFuture<'_, agent_protocol::AgentResult<()>> {
         Box::pin(async { Ok(()) })
     }
+    fn close_session(
+        &self,
+        _: agent_protocol::AgentSessionContext,
+        _: talos_types::SessionHistoryCursor,
+    ) -> agent_protocol::AgentFuture<'_, agent_protocol::AgentResult<()>> {
+        Box::pin(async { Ok(()) })
+    }
     fn native_session_title(
         &self,
         _: agent_protocol::AgentSessionContext,
@@ -237,6 +266,7 @@ impl agent_protocol::AgentHarness for FailingRetiredHarness {
         &self,
         _: agent_protocol::AgentSessionContext,
         _: agent_protocol::MemoryUsageObserver,
+        _: tokio_util::sync::CancellationToken,
     ) -> agent_protocol::AgentFuture<'_, agent_protocol::AgentResult<Option<u64>>> {
         Box::pin(async { Ok(None) })
     }

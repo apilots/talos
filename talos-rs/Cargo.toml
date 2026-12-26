@@ -27,7 +27,6 @@ members = [
     "crates/infra/automation",
     "crates/infra/system-info",
     # Perception
-    "crates/perception/channels",
     # Cognition
     "crates/cognition/memory",
     # Action
@@ -199,7 +198,6 @@ talos-llm-openai = { path = "crates/common/llm/openai" }
 talos-config = { path = "crates/infra/config" }
 talos-logging = { path = "crates/infra/logging" }
 talos-storage = { path = "crates/infra/storage" }
-talos-channel = { path = "crates/perception/channels" }
 talos-sdk = { path = "crates/gateway/sdk" }
 talos-sdk-embedded = { path = "apps/sdk-embedded" }
 talos-base = { path = "crates/app/talos-base", default-features = false }

@@ -1,7 +1,7 @@
 use super::*;
 use talos_agent::ProviderInstanceKey;
 use talos_service::agents::InstanceHarnesses;
-use talos_service::test_support::harness::bind_closable_harness_for_test;
+use talos_service::test_support::harness::bind_harness_for_test;
 use talos_service::workspace::WorktreeService;
 use talos_store::session::{SessionStore, SqliteSessionStore};
 use talos_types::{AgentProviderKind, GitPlacement, WorktreeCommand, WorktreeRequest};
@@ -92,20 +92,18 @@ async fn shared_kind_reuses_harness_and_connection_while_isolating_owners_worksp
     );
 
     let key = ProviderInstanceKey::Shared(AgentProviderKind::Codex);
-    let concrete1 = bind_closable_harness_for_test(
+    let concrete1 = bind_harness_for_test(
         AgentProviderKind::Codex,
         None,
         make_provider(home1.path(), &log1, journal1.clone(), "agent.py"),
         journal1.clone(),
-    )
-    .into_arc();
-    let concrete2 = bind_closable_harness_for_test(
+    );
+    let concrete2 = bind_harness_for_test(
         AgentProviderKind::Codex,
         None,
         make_provider(home2.path(), &log2, journal2.clone(), "agent.py"),
         journal2.clone(),
-    )
-    .into_arc();
+    );
     let harnesses1 = InstanceHarnesses::new([(key.clone(), concrete1)]);
     let harnesses2 = InstanceHarnesses::new([(key.clone(), concrete2)]);
 
@@ -356,9 +354,7 @@ async fn worktree_directory_check_enforces_original_bound_directory_offline_and_
     )
     .unwrap()
     .with_terminal_stop_grace(Duration::ZERO);
-    let harness =
-        bind_closable_harness_for_test(AgentProviderKind::Codex, None, acp, journal.clone())
-            .into_arc();
+    let harness = bind_harness_for_test(AgentProviderKind::Codex, None, acp, journal.clone());
     let mut ctx = AgentSessionContext::from_saved_ids(
         AgentProviderKind::Codex,
         None,
@@ -491,13 +487,12 @@ async fn durable_sqlite_bindings_enforce_isolation_fail_closed_cleanup_and_snaps
     };
 
     let make_harness = |j: Arc<talos_store::SqliteExecutionStore>| {
-        bind_closable_harness_for_test(
+        bind_harness_for_test(
             AgentProviderKind::Codex,
             None,
             make_provider(&root, &log, j.clone(), "agent.py"),
             j,
         )
-        .into_arc()
     };
 
     let harness = make_harness(journal.clone());

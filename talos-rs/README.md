@@ -14,12 +14,11 @@ talos-rs/
 |-- crates/
 |   |-- common/          Shared types, LLM providers, prompts, and filesystem
 |   |-- infra/           Error, config, logging, storage, auth, and automation
-|   |-- perception/      External channel adapters
 |   |-- cognition/       Memory capabilities
 |   |-- action/          Tools, Skills, MCP, policy, and sandboxing
 |   |-- orchestration/   Store (`talos-store`) and seven-domain service (`talos-service`)
 |   |-- connections/     Computer connection plane (`talos-connections`)
-|   |-- gateway/         Concrete `ServiceGateway` (`core`), HTTP, app-server, relay, SDK, protocol
+|   |-- gateway/         Concrete `Gateway` (`core`), HTTP, app-server, relay, SDK, protocol
 |   `-- app/             Runtime composition (`talos-base`), files, and upgrade capability
 |-- apps/                Rust SDKs, TUI, and app-server test client
 `-- bin/                 `app-server`, `talos-connections`, and `talos-server` binaries
@@ -65,11 +64,11 @@ shape changes also require `just gen-app-protocol`.
 
 ## Boundary rules
 
-- Gateways enter through concrete `ServiceGateway`; `TalosService` owns single-node product lifecycle semantics across its seven core domains (`agents/`, `sessions/`, `turns/`, `timeline/`, `automation/`, `workspace/`, `plugins/`) plus root domain modules.
+- Gateways enter through concrete `Gateway`; `TalosService` owns single-node product lifecycle semantics across its seven core domains (`agents/`, `sessions/`, `turns/`, `timeline/`, `automation/`, `workspace/`, `plugins/`) plus root domain modules.
 - Store records (`talos-store`) do not cross service, protocol, SDK, or UI boundaries.
 - Ownership is single-direction: `Session -> Provider` (via immutable `provider_kind` and `ProviderInstanceKey`) and `Agent -> Session` (via `agents.conversation_session_id`). Agent identity (`AgentDefinition`), Agent Provider (`AgentProviderKind`), and LLM Provider (`LlmProvider`) remain distinct concepts.
 - Local Turn orchestration flows along the single `turns/` path, with `turns/session_gate.rs` gating local admission and private `turns/invocation/` owning `AgentHarness` lifecycle and `ExecutionEventJournal`.
-- Host assembly lives in `talos-base/src/assembly/` (`RuntimeAgentFactory` + `&mut ProviderBinder`), wiring `Kernel` and ACP Providers (`Codex`, `Claude`, `Pi`, `Antigravity`) through the `AgentProvider` SPI without adding concrete Provider/LLM dependencies to `talos-service` or changing `TalosService` / `ServiceGateway` semantics.
+- Host assembly lives in `talos-base/src/assembly/` (`RuntimeAgentFactory` + `&mut ProviderBinder`), wiring `Kernel` and ACP Providers (`Codex`, `Claude`, `Pi`, `Antigravity`) through the `AgentProvider` SPI without adding concrete Provider/LLM dependencies to `talos-service` or changing `TalosService` / `Gateway` semantics.
 - Rust `AppServerClient` and `EmbeddedServerClient` implement the same `GatewayClient` capability contract; remote Computer connectivity configures `connectionsEndpoint` / `connections_endpoint` over `RELAY_VERSION = 1`.
 - Tools, Skills, MCP, permissions, and sandbox failures remain explicit.
 - Admission precedes Provider effects; Store commit precedes Timeline publication.

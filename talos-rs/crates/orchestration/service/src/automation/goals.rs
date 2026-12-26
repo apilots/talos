@@ -32,7 +32,7 @@ impl SessionAutomationService {
                         "Automation awaits an explicit request after cancellation.",
                     ));
                 }
-                let waiting = automation.queue.list(&id)?.messages;
+                let waiting = automation.turns.pending_inputs(&id)?;
                 let human_waiting = waiting
                     .iter()
                     .any(|message| message.source == QueuedMessageSource::User);
@@ -56,9 +56,21 @@ impl SessionAutomationService {
         now: i64,
         explicit: bool,
     ) -> TalosResult<()> {
+        self.continue_goal_for(binding, bind, now, explicit, None)
+            .await
+    }
+
+    pub(super) async fn continue_goal_for(
+        &self,
+        binding: &Arc<BoundSession>,
+        bind: &QueueResourceBinder,
+        now: i64,
+        explicit: bool,
+        target: Option<&str>,
+    ) -> TalosResult<()> {
         let session = binding.context();
         let id = &session.session.session_id;
-        if self.store.active_turn(id).await?.is_some() || !self.queue.list(id)?.messages.is_empty()
+        if self.store.active_turn(id).await?.is_some() || !self.turns.pending_inputs(id)?.is_empty()
         {
             return Ok(());
         }
@@ -66,7 +78,7 @@ impl SessionAutomationService {
             .snapshot(id)
             .await?
             .goal
-            .filter(|g| g.status == GoalStatus::Active)
+            .filter(|g| g.status == GoalStatus::Active && target.is_none_or(|id| id == g.id))
         else {
             return Ok(());
         };
@@ -105,15 +117,13 @@ impl SessionAutomationService {
             let input = self
                 .skill_input(session, AutomationMode::Goal, goal.objective)
                 .await?;
-            let before_commit = self.automatic_before_commit(origin.clone());
             self.turns
-                .submit_local_input(
+                .submit_goal(
                     binding,
                     bind,
                     input,
-                    Some(origin.clone()),
-                    crate::turns::queue::LocalInputSource::Queue(None),
-                    Some(before_commit),
+                    origin.clone(),
+                    self.automatic_before_commit(origin.clone()),
                 )
                 .await
         }

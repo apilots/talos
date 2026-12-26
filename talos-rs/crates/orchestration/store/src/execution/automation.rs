@@ -20,6 +20,20 @@ pub struct SqliteExecutionAutomationStore {
     history: Arc<SqliteExecutionStore>,
 }
 
+impl SqliteExecutionStore {
+    /// Internal cross-process invalidation marker, independent of the public snapshot revision.
+    pub async fn automation_change_token(&self, session_id: &str) -> TalosResult<Option<Vec<u8>>> {
+        sqlx::query_scalar::<_, Option<Vec<u8>>>(
+            "SELECT change_token FROM automation_sessions WHERE session_id=?",
+        )
+        .bind(session_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map(Option::flatten)
+        .map_err(database_error)
+    }
+}
+
 impl SqliteExecutionAutomationStore {
     pub fn new(history: Arc<SqliteExecutionStore>) -> Self {
         Self { history }

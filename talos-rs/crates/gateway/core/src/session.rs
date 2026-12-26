@@ -2,16 +2,30 @@ use talos_agent_api::SessionActiveTurnResponse;
 use talos_error::TalosResult;
 use talos_service::Actor;
 use talos_types::{
-    SessionActiveTurnRequest, SessionClearRequest, SessionClearResponse, SessionCompactRequest,
-    SessionCompactResponse, SessionDeleteRequest, SessionDeleteResponse, SessionForkRequest,
-    SessionGetRequest, SessionGetResponse, SessionInfo, SessionPatchRequest,
-    SessionRebuildViewRequest, SessionRebuildViewResponse, SessionSendRequest, SessionSendResponse,
-    SessionUpdateResponse,
+    SessionActiveTurnRequest, SessionClearRequest, SessionClearResponse, SessionCloseRequest,
+    SessionCloseResponse, SessionCompactRequest, SessionCompactResponse, SessionDeleteRequest,
+    SessionDeleteResponse, SessionForkRequest, SessionGetRequest, SessionGetResponse, SessionInfo,
+    SessionPatchRequest, SessionRebuildViewRequest, SessionRebuildViewResponse, SessionSendRequest,
+    SessionSendResponse, SessionUpdateResponse,
 };
 
-use crate::{require_non_empty, ServiceGateway};
+use crate::{require_non_empty, Gateway};
 
-impl ServiceGateway {
+impl Gateway {
+    pub async fn local_session_count(&self, actor: &Actor) -> TalosResult<usize> {
+        self.service.local_session_count(actor).await
+    }
+
+    pub async fn open_timeline_subscription(
+        &self,
+        actor: &Actor,
+        request: talos_types::SubscribeTimelineRequest,
+    ) -> TalosResult<talos_service::TimelineSubscription> {
+        self.service
+            .open_timeline_subscription(actor, request)
+            .await
+    }
+
     pub async fn get_session(
         &self,
         actor: &Actor,
@@ -46,6 +60,17 @@ impl ServiceGateway {
             .patch_session(actor, &session_id, request.into_patch())
             .await?;
         Ok(SessionUpdateResponse { session })
+    }
+
+    pub async fn close_session(
+        &self,
+        actor: &Actor,
+        request: SessionCloseRequest,
+    ) -> TalosResult<SessionCloseResponse> {
+        self.service
+            .close_session(actor, &request.session_id)
+            .await?;
+        Ok(SessionCloseResponse { success: true })
     }
 
     pub async fn delete_session(

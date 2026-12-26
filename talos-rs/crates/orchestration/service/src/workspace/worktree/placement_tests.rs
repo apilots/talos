@@ -114,27 +114,24 @@ async fn explicit_slug_limit_excludes_allocator_suffix_on_replay() {
 }
 
 #[tokio::test]
-async fn pending_legacy_operation_recovers_flat_checkout_without_marker() {
+async fn worktree_without_an_allocated_name_is_rejected_before_mutation() {
     let temp = tempfile::tempdir().unwrap();
-    let home = temp.path().canonicalize().unwrap();
-    let repo = home.join("repo");
+    let root = temp.path().canonicalize().unwrap();
+    let repo = root.join("repo");
+    let home = root.join(".talos");
     repository(&repo).await;
     let id = uuid::Uuid::new_v4();
-    let checkout = target::checkout(&home, &repo, &id.to_string())
+    let trees = ["worktree", "list", "--porcelain"];
+    let refs = ["show-ref", "--heads"];
+    let before = git(&repo, &trees).await.unwrap();
+    let branches = git(&repo, &refs).await.unwrap();
+    assert!(target::checkout(&home, &repo, &id.to_string())
         .await
-        .unwrap();
-    assert_eq!(
-        checkout,
-        home.join("worktrees").join(id.simple().to_string())
-    );
-    let branch = format!("talos/{}", id.simple());
-    git(
-        &repo,
-        &["worktree", "add", "-b", &branch, checkout.to_str().unwrap()],
-    )
-    .await
-    .unwrap();
-    let binding = place(
+        .unwrap_err()
+        .is_code(ErrorCode::InvalidRequest));
+    assert!(!home.exists());
+    let checkout = root.join(id.simple().to_string());
+    let error = place(
         &checkout,
         &repo,
         None,
@@ -145,8 +142,11 @@ async fn pending_legacy_operation_recovers_flat_checkout_without_marker() {
         },
     )
     .await
-    .unwrap();
-    assert_eq!(binding.checkout_root, checkout);
+    .unwrap_err();
+    assert!(error.is_code(ErrorCode::InvalidRequest));
+    assert!(!checkout.exists());
+    assert_eq!(git(&repo, &trees).await.unwrap(), before);
+    assert_eq!(git(&repo, &refs).await.unwrap(), branches);
 }
 
 #[tokio::test]

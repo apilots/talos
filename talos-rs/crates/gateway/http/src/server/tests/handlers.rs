@@ -332,6 +332,20 @@ async fn test_patch_session_handler_returns_success_ack() {
 }
 
 #[tokio::test]
+async fn test_close_session_handler_returns_success() {
+    for data in session_change::<talos_types::SessionCloseResponse>(
+        ClientMethod::SessionClose,
+        "POST",
+        "/close",
+        Value::Null,
+    )
+    .await
+    {
+        assert!(data.success);
+    }
+}
+
+#[tokio::test]
 async fn test_delete_session_handler_returns_success() {
     for data in session_change::<talos_types::SessionDeleteResponse>(
         ClientMethod::SessionDelete,
@@ -790,6 +804,7 @@ async fn test_search_memory_files_handler_returns_matching_data() {
 async fn test_http_server_listen_addr_uses_configured_host() {
     let state = test_state(false).await;
     let server = HttpServer::new(
+        state.gateway.clone(),
         state.app.clone(),
         state.event_service.clone(),
         state.auth_service.clone(),
@@ -831,7 +846,7 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
     })
     .await;
     let app = HttpServer::computer_routes().with_state(state.clone());
-    let adapter = TalosApplicationAdapter::new(state.app.clone(), 32);
+    let adapter = TalosApplicationAdapter::new(state.gateway.clone(), 32);
 
     let public_id = "ad2353e8-d6b5-4347-a925-a962934228b5";
     for (authorized_local, expected) in [
@@ -989,4 +1004,37 @@ async fn workspace_info_http_and_rpc_share_actor_scoped_storage_locations() {
     assert_eq!(actual, expected);
     assert!(!workspace_dir.join("static-token/profile.json").exists());
     std::fs::remove_dir_all(workspace_dir).unwrap();
+}
+
+#[tokio::test]
+async fn session_list_provider_filters_match_rpc_and_reject_legacy_fields() {
+    let state = test_state(false).await;
+    for (wire, provider, expected) in [
+        ("kernel", talos_types::AgentProviderKind::Kernel, 1),
+        ("codex", talos_types::AgentProviderKind::Codex, 0),
+    ] {
+        let request = SessionListRequest {
+            provider_kind: Some(provider),
+            ..Default::default()
+        };
+        let data: talos_types::SessionListResponse = shared_get(
+            &state,
+            &format!("/v1/sessions?providerKind={wire}"),
+            rpc_test_params!(list_sessions, request),
+        )
+        .await;
+        assert_eq!(data.sessions.len(), expected);
+    }
+    for field in ["agentId", "includeAgentIdentity"] {
+        let response = get_response(
+            test_router(state.clone()),
+            &format!("/v1/sessions?{field}=true"),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert!(
+            ClientRequest::decode("session/list", Some(serde_json::json!({(field): true})))
+                .is_err()
+        );
+    }
 }

@@ -6,7 +6,7 @@ export class FakeBridge implements AppServerBridge {
   closed = false;
   readonly requests: Array<{ method: AppProtocol.ClientMethod; params: unknown }> = [];
   private notificationHandler?: (notification: AppProtocol.JsonRpcNotification) => void;
-  private eventHandler?: (event: AppProtocol.TimelineEvent) => void;
+  private eventHandler?: (event: AppProtocol.TimelineEvent, subscriptionId: string) => void;
   private subscriptionTerminatedHandler?: (notification: AppProtocol.SubscriptionTerminatedNotification) => void;
   private exitHandler?: (status: { code: number | null; signal: NodeJS.Signals | null }) => void;
   private stderrHandler?: (chunk: string) => void;
@@ -52,7 +52,7 @@ export class FakeBridge implements AppServerBridge {
 
   emitNotification(notification: AppProtocol.JsonRpcNotification): void { this.notificationHandler?.(notification); }
 
-  onEvent(handler: (event: AppProtocol.TimelineEvent) => void): () => void {
+  onEvent(handler: (event: AppProtocol.TimelineEvent, subscriptionId: string) => void): () => void {
     this.eventHandler = handler;
     return () => {
       this.eventHandler = undefined;
@@ -89,8 +89,10 @@ export class FakeBridge implements AppServerBridge {
     return () => undefined;
   }
 
-  emitEvent(event: AppProtocol.TimelineEvent): void {
-    this.eventHandler?.(event);
+  emitEvent(event: AppProtocol.TimelineEvent, subscriptionId?: string): void {
+    const index = this.requests.findIndex(request => request.method === "event/subscribe" &&
+      (request.params as AppProtocol.SubscribeTimelineRequest).sessionId === event.event.data.identity.sessionId);
+    this.eventHandler?.(event, subscriptionId ?? `${this.subscriptionPrefix}-${index + 1}`);
   }
 
   emitExit(code = 1): void {

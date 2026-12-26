@@ -58,20 +58,20 @@ const bridge: TalosDesktopBridge = {
     unwrapTalosApiResponse<null>(await ipcRenderer.invoke(TALOS_IPC.setAppIcon, id));
   },
   onActiveTurnChanged: (handler) => {
-    const listener = (_event: IpcRendererEvent, notice: AppProtocol.SessionActiveTurnChangedNotification) => handler(notice);
+    const listener = (_event: IpcRendererEvent, notice: AppProtocol.SubscribedActiveTurnChanged) => handler(notice);
     ipcRenderer.on(TALOS_IPC.activeTurnChanged, listener); return () => ipcRenderer.off(TALOS_IPC.activeTurnChanged, listener);
   },
   onAutomationChanged: (handler) => {
-    const listener = (_event: IpcRendererEvent, notice: AppProtocol.AutomationChangedNotification) => handler(notice);
+    const listener = (_event: IpcRendererEvent, notice: AppProtocol.SubscribedAutomationChanged) => handler(notice);
     ipcRenderer.on(TALOS_IPC.automationChanged, listener); return () => ipcRenderer.off(TALOS_IPC.automationChanged, listener);
   },
   onMessageQueueChanged: (handler) => {
-    const listener = (_event: IpcRendererEvent, notice: AppProtocol.MessageQueueChangedNotification) => handler(notice);
+    const listener = (_event: IpcRendererEvent, notice: AppProtocol.SubscribedMessageQueueChanged) => handler(notice);
     ipcRenderer.on(TALOS_IPC.messageQueueChanged, listener); return () => ipcRenderer.off(TALOS_IPC.messageQueueChanged, listener);
   },
   onEvent: (handler) => {
-    const listener = (_event: IpcRendererEvent, timelineEvent: AppProtocol.TimelineEvent) => {
-      handler(timelineEvent);
+    const listener = (_event: IpcRendererEvent, notice: AppProtocol.TimelineEventNotification) => {
+      handler(notice.event, notice.subscriptionId);
     };
     ipcRenderer.on(TALOS_IPC.event, listener);
     return () => ipcRenderer.off(TALOS_IPC.event, listener);

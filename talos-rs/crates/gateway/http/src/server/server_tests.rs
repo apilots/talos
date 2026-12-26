@@ -343,21 +343,25 @@ async fn state_with_journal(
         peer_id.clone(),
     );
     Box::leak(Box::new(execution_directory));
-    let app = Arc::new(TalosService::with_execution_capabilities(
-        nodes,
-        store.clone(),
-        project_store,
-        event_service.clone(),
-        config.base_config.clone(),
-        auth_service.clone(),
-        user_service,
-        capabilities,
-    ));
+    let app = Arc::new(
+        TalosService::with_execution_capabilities(
+            nodes,
+            store.clone(),
+            project_store,
+            event_service.clone(),
+            config.base_config.clone(),
+            auth_service.clone(),
+            user_service,
+            capabilities,
+        )
+        .unwrap(),
+    );
     if let Some(identity) = waiting_identity {
         app.seed_waiting_marker(&identity, &peer_id).await.unwrap();
     }
     (
-        Arc::new(HttpApiState::from_service(
+        Arc::new(HttpApiState::new(
+            Arc::new(talos_gateway::Gateway::new(app.clone())),
             app,
             event_service,
             config.base_config,

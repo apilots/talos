@@ -12,15 +12,19 @@ impl TalosService {
     /// permits the original Store deletion and transactional Sync capture.
     pub async fn delete_session(&self, actor: &Actor, session_id: &str) -> ServiceResult<bool> {
         let session = self.access.load_session_binding(actor, session_id).await?;
-        let _ownership = self.turns.pin_session(session_id)?;
+        let ownership = self.turns.pin_session(session_id)?;
         self.sessions.ensure_execution_supported(session_id).await?;
         let gate = self.turns.session_gate().clone();
         let op_token = gate.next_operation_token();
-        let mut _reservations = vec![gate.reserve_maintenance_with_token(session_id, op_token)?];
+        let mut reservations = vec![gate.reserve_maintenance_with_token(
+            session_id,
+            op_token,
+            Some(crate::turns::SessionMaintenance::Retire),
+        )?];
         let (session, _guards) =
             crate::turns::session_gate::with_maintenance_token(op_token, async {
                 tokio::time::timeout(DELETION_PREFLIGHT_TIMEOUT, async {
-                    let guard = self
+                    let computer = self
                         .execution_gate
                         .for_key(talos_types::LOCAL_COMPUTER_ID)
                         .write_owned()
@@ -47,24 +51,38 @@ impl TalosService {
                     let mut leases = Vec::new();
                     for child in &tree {
                         leases.extend(self.turns.pin_session(&child.id)?);
-                        _reservations
-                            .push(gate.reserve_maintenance_with_token(&child.id, op_token)?);
+                        reservations.push(gate.reserve_maintenance_with_token(
+                            &child.id,
+                            op_token,
+                            Some(crate::turns::SessionMaintenance::Retire),
+                        )?);
                     }
                     tree.push(session.clone());
                     // Settle the entire tree before retiring any source. Retire exactly
                     // the history we settled, even if another peer has since run a Turn.
                     let mut prepared = Vec::with_capacity(tree.len());
-                    for record in &tree {
-                        let cursor = self.turns.prepare_session_destruction(record).await?;
+                    for record in tree {
+                        let cursor = self.turns.prepare_session_destruction(&record).await?;
                         prepared.push((record, cursor));
                     }
+                    // Only the Session tree outlives a timeout. The caller owns Computer
+                    // admission through product deletion, or until the preflight is dropped.
+                    let mut guards = (ownership, reservations, leases);
                     for (record, cursor) in prepared {
-                        self.turns.retire_session(record, cursor).await?;
-                        if let Some(automation) = &self.session_automation {
-                            automation.forget_session_dispatch(&record.id);
-                        }
+                        let turns = self.turns.clone();
+                        let automation = self.session_automation.clone();
+                        guards = self
+                            .turns
+                            .finish_maintenance(op_token, async move {
+                                turns.retire_session(&record, cursor).await?;
+                                if let Some(automation) = automation {
+                                    automation.forget_session_dispatch(&record.id);
+                                }
+                                Ok(guards)
+                            })
+                            .await?;
                     }
-                    Ok::<_, TalosError>((session, (guard, leases)))
+                    Ok::<_, TalosError>((session, (computer, guards)))
                 })
                 .await
                 .map_err(|_| {

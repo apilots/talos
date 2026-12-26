@@ -3,6 +3,9 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use talos_run_control::SessionOwner;
 
+#[path = "cleanup.rs"]
+mod cleanup;
+
 impl SessionGate {
     fn load_required(&self, state: &State, session_id: &str) -> TalosResult<Marker> {
         self.load(state, session_id)?.ok_or_else(conflict)
@@ -40,9 +43,14 @@ impl SessionGate {
         for entry in entries {
             let path = entry.map_err(io_error)?.path();
             if path.extension() == Some(std::ffi::OsStr::new("json")) {
-                visit(Self::decode_marker(
-                    &std::fs::read(path).map_err(io_error)?,
-                )?)?;
+                let mut marker = Self::decode_marker(&std::fs::read(&path).map_err(io_error)?)?;
+                if let Some(receipt) = marker.pending.as_ref().and_then(|p| p.completion.as_ref()) {
+                    let id = receipt.session_id.clone();
+                    if self.path(&id).as_ref() == Some(&path) {
+                        marker.reconcile_completion(&id);
+                    }
+                }
+                visit(marker)?;
             }
         }
         Ok(())
@@ -128,7 +136,8 @@ impl SessionGate {
             return Ok(None);
         };
         binding(&marker, context)?;
-        if marker.active.as_ref() != Some(identity)
+        if marker.pending.is_some()
+            || marker.active.as_ref() != Some(identity)
             || observed.coordinator_id.as_deref() != Some(&marker.coordinator_id)
             || observed.history_cursor != marker.history_cursor
         {
@@ -184,7 +193,7 @@ impl SessionGate {
             return Err(busy());
         }
         if !marker.cleanup_confirmed {
-            if !can_confirm() {
+            if marker.pending.is_some() || !can_confirm() {
                 return Err(cleanup_unconfirmed());
             }
             marker.cleanup_confirmed = true;
@@ -227,7 +236,7 @@ impl SessionGate {
             return Err(conflict());
         }
         if !marker.cleanup_confirmed {
-            if !can_confirm() {
+            if marker.pending.is_some() || !can_confirm() {
                 return Err(cleanup_unconfirmed());
             }
             marker.cleanup_confirmed = true;
@@ -251,7 +260,11 @@ impl SessionGate {
         };
         // Without a local reservation, another owner may have advanced the marker.
         match std::fs::read(path) {
-            Ok(bytes) => Self::decode_marker(&bytes).map(Some),
+            Ok(bytes) => {
+                let mut marker = Self::decode_marker(&bytes)?;
+                marker.reconcile_completion(session_id);
+                Ok(Some(marker))
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(io_error(error)),
         }
@@ -392,6 +405,7 @@ impl SessionGate {
             coordinator_id: peer.into(),
             active: None,
             cleanup_confirmed: true,
+            pending: None,
         });
         marker.coordinator_id = peer.into();
         marker.active = Some(identity.clone());
@@ -440,7 +454,7 @@ impl SessionGate {
     pub(crate) fn cleaned(&self, identity: &AgentTurnRef) -> TalosResult<()> {
         let mut state = self.lock_state();
         let mut marker = self.load_required(&state, &identity.session_id)?;
-        if marker.active.as_ref() != Some(identity) {
+        if marker.pending.is_some() || marker.active.as_ref() != Some(identity) {
             return Err(conflict());
         }
         marker.cleanup_confirmed = true;
@@ -457,10 +471,12 @@ impl SessionGate {
         let mut state = self.lock_state();
         let mut marker = self.load_required(&state, &context.session_id)?;
         binding(&marker, context)?;
-        if marker
-            .active
-            .as_ref()
-            .is_some_and(|active| active != identity)
+        if marker.pending.is_some()
+            || (marker.active.is_none() && !marker.cleanup_confirmed)
+            || marker
+                .active
+                .as_ref()
+                .is_some_and(|active| active != identity)
             || history_cursor.completed_turn_id.as_deref() != Some(identity.turn_id.as_str())
             || history_cursor.history_generation != marker.history_cursor.history_generation
             || history_cursor.completed_event_sequence == 0
@@ -488,7 +504,10 @@ impl SessionGate {
             return Ok(());
         };
         binding(&marker, context)?;
-        if marker.active.as_ref() != Some(identity) || marker.history_cursor != history_cursor {
+        if marker.pending.is_some()
+            || marker.active.as_ref() != Some(identity)
+            || marker.history_cursor != history_cursor
+        {
             return Ok(());
         }
         marker.active = None;
@@ -513,7 +532,8 @@ impl SessionGate {
             return Ok(());
         };
         binding(&marker, context)?;
-        if marker.active != observed.active_turn
+        if marker.pending.is_some()
+            || marker.active != observed.active_turn
             || marker.history_cursor != observed.history_cursor
             || Some(marker.coordinator_id.as_str()) != observed.coordinator_id.as_deref()
         {
@@ -544,28 +564,6 @@ impl SessionGate {
             owner.release_turn(&identity);
         }
         Ok(())
-    }
-
-    pub(crate) fn reset_cursor(
-        &self,
-        context: &AgentSessionContext,
-        history_cursor: SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        let mut state = self.lock_state();
-        let mut marker = self.load_required(&state, &context.session_id)?;
-        binding(&marker, context)?;
-        if marker.active.is_some()
-            || !marker.cleanup_confirmed
-            || (history_cursor.history_generation != marker.history_cursor.history_generation
-                && history_cursor.history_generation
-                    != marker.history_cursor.history_generation + 1)
-            || history_cursor.completed_turn_id.is_some()
-            || history_cursor.completed_event_sequence != 0
-        {
-            return Err(conflict());
-        }
-        marker.history_cursor = history_cursor;
-        self.save_and_sync(&mut state, &context.session_id, marker)
     }
 
     pub(crate) fn maintenance(
@@ -653,6 +651,7 @@ impl SessionGate {
                     coordinator_id: peer.into(),
                     active: None,
                     cleanup_confirmed: true,
+                    pending: None,
                 });
             binding(&marker, context)?;
             if !marker.cleanup_confirmed {
@@ -713,13 +712,19 @@ impl SessionGate {
         if state.configuration_reserved || state.reservations.contains_key(&context.session_id) {
             return Err(busy());
         }
-        if let Some(ingress) = state.ingress.get(&context.session_id) {
-            let matched = matches!(ingress.kind, IngressKind::Maintenance)
-                && current_maintenance_token() == Some(ingress.token);
-            if !matched {
-                return Err(busy());
+        let retry = match state.ingress.get(&context.session_id) {
+            Some(ingress) if current_maintenance_token() == Some(ingress.token) => {
+                match &ingress.kind {
+                    IngressKind::Maintenance => None,
+                    IngressKind::Retry(pending) if matches!(operation, Maintenance::Idle(_)) => {
+                        Some(pending)
+                    }
+                    _ => return Err(busy()),
+                }
             }
-        }
+            Some(_) => return Err(busy()),
+            None => None,
+        };
         let mut marker = self
             .load(&state, &context.session_id)?
             .unwrap_or_else(|| Marker {
@@ -735,14 +740,21 @@ impl SessionGate {
                 coordinator_id: peer.into(),
                 active: None,
                 cleanup_confirmed: true,
+                pending: None,
             });
         binding(&marker, context)?;
+        if retry != marker.pending.as_ref() {
+            return Err(cleanup_unconfirmed());
+        }
         if let Maintenance::Idle(expected) | Maintenance::Binding(expected) = &operation {
-            if marker.history_cursor != *expected {
+            if marker.history_cursor != *expected
+                && !(retry.is_some()
+                    && expected.is_cleared_successor_of(marker.history_cursor.history_generation))
+            {
                 return Err(conflict());
             }
         }
-        if !marker.cleanup_confirmed {
+        if !marker.cleanup_confirmed && retry.is_none() {
             if marker.active.is_some() && !matches!(operation, Maintenance::Reflection) {
                 return Err(busy());
             }

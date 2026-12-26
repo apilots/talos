@@ -28,7 +28,6 @@ fn config(home: &std::path::Path, agent: Option<(&str, &str)>) -> Arc<RwLock<Con
             enabled: true,
             description: None,
             conversation_session_id: Some(session_id.into()),
-            revision: 1,
             workspace_scope: talos_config::AgentWorkspaceScope::User,
             provider: None,
         });
@@ -94,7 +93,6 @@ async fn seed_session_record(
         current_directory: None,
         pinned: false,
     };
-    sessions.insert_session_record(&record).await.unwrap();
     if let Some(agent_id) = agent {
         agents
             .save_binding(
@@ -116,6 +114,7 @@ async fn seed_session_record(
             .await
             .unwrap();
     }
+    sessions.insert_session_record(&record).await.unwrap();
 }
 
 async fn execution_host(
@@ -143,7 +142,6 @@ async fn execution_host(
             config: settings.clone(),
             store: store.clone(),
             plugins: plugins.clone(),
-            env: Default::default(),
             provider: provider.clone(),
         }),
         harnesses.clone(),
@@ -215,6 +213,7 @@ async fn execution_host(
         auth,
         capabilities,
     )
+    .unwrap()
     .with_agent_management(agent_store.clone());
     service.set_session_owner(host.session_owner.clone());
     service

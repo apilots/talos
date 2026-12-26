@@ -1,4 +1,3 @@
-use super::*;
 use async_trait::async_trait;
 use opendal::{services::Memory, Operator};
 use std::collections::{BTreeMap, VecDeque};
@@ -10,13 +9,17 @@ use talos_agent_api::{
     AgentTurnStarted,
 };
 use talos_auth::{AuthService, OpenModeUserService, RequestIdentity};
+use talos_config::DreamMemoryMaintenanceConfig;
+use talos_error::TalosResult;
 use talos_memory::{
     DreamMemoryDate, DreamMemoryDocument, DreamMemoryDocumentContext, DreamMemoryProvenance,
     MemoryScope, MemoryTimezone, MemoryUserId, UserWorkspaceMemoryEntry,
     UserWorkspaceMemorySection,
 };
+use talos_service::{DreamMemoryMaintenance, DreamMemoryMaintenanceReport};
 use talos_storage::SqliteStorage;
 use talos_store::file::SqliteFileStore;
+use talos_store::session::SessionStore;
 
 use talos_store::project::SqliteProjectStore;
 use talos_store::session::{SessionRecord, SqliteSessionStore};
@@ -80,7 +83,6 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     agent_kernel.timezone = "Pacific/Kiritimati".to_string();
     config.agent.agents = vec![talos_config::AgentDefinitionConfig {
         conversation_session_id: None,
-        revision: 1,
         workspace_scope: Default::default(),
         id: "dream-agent".to_string(),
         name: "Dream Agent".to_string(),
@@ -231,26 +233,10 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     )
     .await
     .unwrap();
-    execution.use_local_resources({
-        let sessions = sessions.clone();
-        let files = file_service.clone();
-        move |context| {
-            let sessions = sessions.clone();
-            let files = files.clone();
-            Box::pin(async move {
-                crate::agent_resource_authorization::authorize_local_session(
-                    sessions.as_ref(),
-                    &context,
-                )
-                .await?;
-                Ok(crate::assembly::SessionResources {
-                    attachment_reader: files.clone(),
-                    tool_image_store: talos_service::file::InvocationFiles::for_execution(files),
-                    session_owner: None,
-                })
-            })
-        }
-    });
+    execution.use_local_resources(talos_service::local_session_resources(
+        sessions.clone(),
+        file_service.clone(),
+    ));
     for (session_id, user) in [("s1", "u1"), ("s2", "u2")] {
         seed_execution_turn(
             &execution,
@@ -271,18 +257,20 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         .execution_capabilities(&execution_host, "11111111-1111-4111-8111-111111111111")
         .unwrap();
     let auth = Arc::new(TestAuthService);
-    let service = Arc::new(talos_service::TalosService::with_execution_capabilities(
-        nodes,
-        sessions.clone(),
-        project_store,
-        Arc::new(talos_service::TimelineEventService::new()),
-        config.clone(),
-        auth,
-        Arc::new(OpenModeUserService),
-        capabilities,
-    ));
+    let service = Arc::new(
+        talos_service::TalosService::with_execution_capabilities(
+            nodes,
+            sessions.clone(),
+            project_store,
+            Arc::new(talos_service::TimelineEventService::new()),
+            config.clone(),
+            auth,
+            Arc::new(OpenModeUserService),
+            capabilities,
+        )
+        .unwrap(),
+    );
     let maintenance = DreamMemoryMaintenance::new(
-        sessions.clone(),
         service.clone(),
         DreamMemoryMaintenanceConfig {
             batch_size: 1,
@@ -425,7 +413,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         .execute(&execution_pool).await.unwrap();
 
     maintenance
-        .process_session(record_before_failure.clone())
+        .process_session(&record_before_failure.id)
         .await
         .expect_err("Dream Memory must fail when usage recording fails");
     assert_eq!(
@@ -439,7 +427,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         .await
         .unwrap();
     assert!(maintenance
-        .process_session(record_before_failure.clone())
+        .process_session(&record_before_failure.id)
         .await
         .unwrap());
     assert_eq!(
@@ -448,7 +436,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         "retry must replay execution usage without another model call"
     );
     assert!(!maintenance
-        .process_session(record_before_failure)
+        .process_session(&record_before_failure.id)
         .await
         .unwrap());
     assert_eq!(
@@ -476,7 +464,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     )
     .await;
     let record = sessions.get_session_record("s1").await.unwrap().unwrap();
-    let error = maintenance.process_session(record).await.unwrap_err();
+    let error = maintenance.process_session(&record.id).await.unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::InternalError));
     assert_ne!(
         dream_state(&execution, &exec_config, "s1", "u1").await.0,
@@ -499,8 +487,16 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         .await
         .unwrap()
         .unwrap();
-    assert!(!maintenance.process_session(empty).await.unwrap());
+    assert!(!maintenance.process_session(&empty.id).await.unwrap());
     assert!(!dream_state(&execution, &exec_config, "s2", "u2").await.1);
+    // A native Session must be skipped before resolving its environment, memory or model.
+    let calls = model.requests.lock().unwrap().len();
+    let mut native = session_record("native-session", "u1", 0);
+    native.provider_kind = talos_types::AgentProviderKind::Codex;
+    native.workspace_id = "unavailable-native-workspace".into();
+    sessions.insert_session_record(&native).await.unwrap();
+    assert!(!maintenance.process_session(&native.id).await.unwrap());
+    assert_eq!(model.requests.lock().unwrap().len(), calls);
     // Reuse the same real execution/model fixture for the migrated title path.
     let context = agent_protocol::AgentSessionContext {
         definition: None,
@@ -524,8 +520,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     let requests_before_title = model.requests.lock().unwrap().len();
     sqlx::query("CREATE TRIGGER fail_title_usage BEFORE INSERT ON turn_usage WHEN NEW.usage_kind='title' BEGIN SELECT RAISE(ABORT,'injected execution title usage failure'); END")
         .execute(&execution_pool).await.unwrap();
-    maintenance
-        .service
+    service
         .generate_session_title(title.clone())
         .await
         .expect_err("paid title stays retained when local accounting fails");
@@ -538,8 +533,8 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         .await
         .unwrap();
     let (generated, replayed) = tokio::join!(
-        maintenance.service.generate_session_title(title.clone()),
-        maintenance.service.generate_session_title(title.clone())
+        service.generate_session_title(title.clone()),
+        service.generate_session_title(title.clone())
     );
     let generated = generated.unwrap().unwrap();
     assert_eq!(replayed.unwrap().as_ref(), Some(&generated));
@@ -556,11 +551,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     let requests_after_title = model.requests.lock().unwrap().len();
     assert_eq!(requests_after_title, requests_before_title + 1);
     assert_eq!(
-        maintenance
-            .service
-            .generate_session_title(title.clone())
-            .await
-            .unwrap(),
+        service.generate_session_title(title.clone()).await.unwrap(),
         Some(generated)
     );
     assert_eq!(model.requests.lock().unwrap().len(), requests_after_title);
@@ -580,18 +571,13 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         identity: AgentTurnRef::new("s2", "turn-s2"),
         mode: agent_protocol::AgentSessionTitleMode::Generate,
     };
-    let failed = maintenance
-        .service
+    let failed = service
         .generate_session_title(failed_params.clone())
         .await
         .unwrap()
         .unwrap();
     assert_eq!(
-        maintenance
-            .service
-            .generate_session_title(failed_params)
-            .await
-            .unwrap(),
+        service.generate_session_title(failed_params).await.unwrap(),
         Some(failed.clone()),
         "Malformed paid title replay must retain the original execution result"
     );

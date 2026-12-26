@@ -58,8 +58,6 @@ fn source() -> SessionSource {
     SessionSource {
         source_type: SessionSourceType::System,
         source_provider: SessionSourceProvider::Http,
-        channel_id: None,
-        thread_id: None,
         environment: None,
     }
 }
@@ -143,7 +141,8 @@ async fn setup_full_service(
         auth.clone(),
         auth,
         capabilities,
-    );
+    )
+    .unwrap();
     let automation_store = talos_store::SqliteExecutionAutomationStore::new(journal);
     service
         .install_session_automation(
@@ -221,7 +220,7 @@ async fn settings_refresh_runs_after_supported_settings_change() {
 }
 
 #[tokio::test]
-async fn start_turn_patch_refreshes_binding_on_success_and_post_patch_failure() {
+async fn start_turn_patch_refreshes_binding_on_success_and_preserves_it_on_placement_failure() {
     let (_home, service, automation_store) = setup_full_service(None).await;
     let actor = Actor::regular("user-1");
 
@@ -276,8 +275,7 @@ async fn start_turn_patch_refreshes_binding_on_success_and_post_patch_failure() 
     assert_eq!(refreshed_s1.model_selection.model_ref.id, "model-b");
     service.drain_execution_delivery().await;
 
-    // 2. start_turn that persists a settings patch and then fails during placement
-    // still refreshes the binding once Turn ingress is released.
+    // 2. A rejected Git placement must leave both settings and automation unchanged.
     let (_home2, service2, automation_store2) = setup_full_service(None).await;
     let s2 = service2
         .sessions()
@@ -330,26 +328,13 @@ async fn start_turn_patch_refreshes_binding_on_success_and_post_patch_failure() 
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(
-        persisted_s2
-            .conf
-            .model_selection
-            .as_ref()
-            .unwrap()
-            .model_ref
-            .id,
-        "model-b",
-        "start_turn failed before persisting patch: {err}"
-    );
-    let (_, refreshed_s2, _, _) = automation_store2
+    assert_eq!(persisted_s2.conf, s2.conf);
+    let (_, unchanged, _, _) = automation_store2
         .binding(&s2.id)
         .await
         .unwrap()
-        .expect("registered automation binding after post-patch failure");
-    assert_eq!(
-        refreshed_s2.model_selection.model_ref.id, "model-b",
-        "post-patch failure did not refresh binding (err={err})"
-    );
+        .expect("registered automation binding after placement failure");
+    assert_eq!(unchanged.model_selection, initial_s2.model_selection);
 }
 
 #[tokio::test]
@@ -498,7 +483,8 @@ async fn settings_refresh_returns_explicit_unsupported_without_execution_capabil
         auth.clone(),
         auth.clone(),
         crate::ExecutionCapabilities::with_environment(manager),
-    );
+    )
+    .unwrap();
     let actor = Actor::regular(&record.user_id);
     let patched = service
         .patch_session(
@@ -557,7 +543,8 @@ async fn settings_refresh_returns_explicit_unsupported_without_execution_capabil
         auth.clone(),
         auth,
         no_env_caps,
-    );
+    )
+    .unwrap();
     assert_eq!(
         no_env_service
             .refresh_session_settings_binding(&reloaded)
@@ -641,4 +628,159 @@ async fn settings_refresh_propagates_backend_failures_regardless_of_wording() {
     assert!(direct_error
         .to_string()
         .contains("unsupported backend failure: execution store offline"));
+}
+
+#[tokio::test]
+async fn prepared_patch_rechecks_settings_after_a_competing_write() {
+    let (_home, service, _) = setup_full_service(None).await;
+    let sessions = service.sessions();
+    let original = sessions
+        .create_session(session_params("stale-settings"))
+        .await
+        .unwrap();
+    let model_patch = SessionPatch {
+        conf: Some(SessionConf {
+            model_selection: Some(ModelSelection::without_reasoning(ModelRef {
+                provider: "anthropic".into(),
+                id: "model-b".into(),
+            })),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let prepared = sessions
+        .prepare_session_patch(original.clone(), model_patch)
+        .await
+        .unwrap();
+    let concurrent = SessionPatch {
+        conf: Some(SessionConf {
+            user_permission_mode: Some(talos_types::UserPermissionMode::AskForApproval),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let committed = sessions
+        .patch_session(original, concurrent)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(sessions
+        .commit_session_patch(prepared)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::Conflict));
+    let current = sessions
+        .load_record(&committed.record.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.conf, committed.record.conf);
+}
+
+#[tokio::test]
+async fn clear_waiting_for_computer_admission_does_not_exclude_other_session_updates() {
+    let (_home, service, _) = setup_full_service(None).await;
+    let actor = Actor::regular("user-1");
+    service
+        .sessions()
+        .create_session(session_params("clear-wait"))
+        .await
+        .unwrap();
+    let computer = service
+        .execution_gate
+        .for_key(talos_types::LOCAL_COMPUTER_ID);
+    let admission = computer.read().await;
+    let clear = tokio::spawn({
+        let service = service.clone();
+        async move { service.clear_session(&actor, "clear-wait").await }
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        // Tokio queues a writer ahead of later readers. The Clear is now
+        // waiting for admission, so a concurrent settings update can finish.
+        while computer.try_read().is_ok() {
+            tokio::task::yield_now().await;
+        }
+        let _other_session_update = service.automation().unwrap().write_lock().await;
+    })
+    .await
+    .expect("Clear must wait for Computer admission before excluding automation");
+    drop(admission);
+    tokio::time::timeout(std::time::Duration::from_secs(5), clear)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn disconnected_settings_refresh_allows_scan_to_finish_and_keeps_admission_until_commit() {
+    let (_home, service, store) = setup_full_service(None).await;
+    let actor = Actor::regular("user-1");
+    let id = "refresh-disconnect";
+    let session = service
+        .sessions()
+        .create_session(session_params(id))
+        .await
+        .unwrap();
+    let initial = service
+        .sessions()
+        .build_agent_context(&session, AgentTurnRef::new(id, "initial"))
+        .await
+        .unwrap();
+    store
+        .register_session(&actor.user_id, &initial, false, "peer-old")
+        .await
+        .unwrap();
+    let computer = service
+        .execution_gate
+        .for_key(talos_types::LOCAL_COMPUTER_ID);
+    let mutations = &service.automation().unwrap().mutations;
+    let scan = mutations.read().await;
+    let patch = tokio::spawn({
+        let service = service.clone();
+        async move {
+            service
+                .patch_session(
+                    &actor,
+                    id,
+                    SessionPatch {
+                        conf: Some(SessionConf {
+                            model_selection: Some(ModelSelection::without_reasoning(ModelRef {
+                                provider: "anthropic".into(),
+                                id: "model-b".into(),
+                            })),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    },
+                )
+                .await
+        }
+    });
+    let pending = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        // Wait until refresh queues for the exclusive automation guard.
+        while mutations.try_read().is_ok() {
+            tokio::task::yield_now().await;
+        }
+        service.turns().queue.lock_dispatch(id).await
+    })
+    .await
+    .expect("a scan must still be able to reserve pending input");
+    drop(scan);
+    patch.abort();
+    assert!(patch.await.unwrap_err().is_cancelled());
+    let mut drain = std::pin::pin!(service.drain_execution_delivery());
+    assert!(futures_util::poll!(&mut drain).is_pending());
+    assert!(computer.try_read().is_err());
+    assert!(mutations.try_read().is_err());
+    assert!(service.turns().session_gate().is_reserved(id));
+    drop(pending);
+    tokio::time::timeout(std::time::Duration::from_secs(5), drain)
+        .await
+        .expect("binding refresh must finish once dispatch is free");
+    assert!(computer.try_write().is_ok());
+    assert!(mutations.try_write().is_ok());
+    assert!(!service.turns().session_gate().is_reserved(id));
+    let (_, refreshed, _, _) = store.binding(id).await.unwrap().unwrap();
+    assert_eq!(refreshed.model_selection.model_ref.id, "model-b");
 }

@@ -116,6 +116,13 @@ async fn concurrent_snapshots_do_not_wait_for_execution_reconciliation() {
     assert!(history.data.is_empty());
 }
 
+#[derive(Default)]
+struct TitleLatch {
+    identity: std::sync::OnceLock<AgentTurnRef>,
+    reached: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+
 struct TitleFixture {
     service: TalosService,
     store: Arc<SqliteSessionStore>,
@@ -130,19 +137,38 @@ impl TitleFixture {
         locks_dir: &std::path::Path,
         owner_kind: talos_error::SessionOwnerKind,
     ) -> Self {
+        Self::open_with_provider(
+            storage,
+            locks_dir,
+            owner_kind,
+            TestAgentExecution {
+                mode: TestAgentExecutionMode::Accepted,
+            },
+            None,
+        )
+        .await
+    }
+
+    async fn open_with_provider(
+        storage: Arc<SqliteStorage>,
+        locks_dir: &std::path::Path,
+        owner_kind: talos_error::SessionOwnerKind,
+        provider: impl talos_agent::AgentProvider,
+        latch: Option<Arc<TitleLatch>>,
+    ) -> Self {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use talos_agent::AgentHarnessServices;
 
         run_test_migrations(storage.pool()).await;
         let config = configured_test_config();
-        let dir = tempfile::tempdir().unwrap();
+        // All owners and restarts share the same execution log and gate markers.
         let journal = Arc::new(talos_store::test_fixtures::store_from_pool(
-            &dir.path().join("execution.sqlite"),
+            &locks_dir.join("execution.sqlite"),
             storage.pool().clone(),
         ));
         let worktrees = Arc::new(crate::workspace::WorktreeService::new(
             journal.clone(),
-            dir.path().to_owned(),
+            locks_dir.to_owned(),
         ));
         let env: Arc<dyn agent_protocol::NodeEnvironment> = Arc::new(
             crate::computer::Manager::new(
@@ -152,7 +178,11 @@ impl TitleFixture {
             .with_execution_history(journal.clone())
             .with_worktrees(worktrees.clone()),
         );
-        struct TestTitleModel(Arc<AtomicUsize>);
+        struct TestTitleModel {
+            calls: Arc<AtomicUsize>,
+            journal: Arc<talos_store::SqliteExecutionStore>,
+            latch: Option<Arc<TitleLatch>>,
+        }
         #[async_trait::async_trait]
         impl talos_llm_provider::LlmProvider for TestTitleModel {
             fn name(&self) -> &str {
@@ -165,7 +195,16 @@ impl TitleFixture {
                 &self,
                 request: talos_llm_provider::ChatRequest,
             ) -> TalosResult<talos_llm_provider::ChatResponse> {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                if let Some(latch) = &self.latch {
+                    let identity = latch
+                        .identity
+                        .get()
+                        .expect("title started before provider completion");
+                    assert!(self.journal.settlement(identity).await?.is_some());
+                    latch.reached.notify_one();
+                    latch.release.notified().await;
+                }
                 Ok(talos_llm_provider::ChatResponse {
                     content: "Recovered Title".into(),
                     reasoning: Default::default(),
@@ -197,15 +236,16 @@ impl TitleFixture {
             }
         }
         let title_calls = Arc::new(AtomicUsize::new(0));
-        let title_router: Arc<dyn talos_llm_provider::LlmProviderRouter> = Arc::new(
-            TestTitleRouter(Arc::new(TestTitleModel(title_calls.clone()))),
-        );
+        let title_router: Arc<dyn talos_llm_provider::LlmProviderRouter> =
+            Arc::new(TestTitleRouter(Arc::new(TestTitleModel {
+                calls: title_calls.clone(),
+                journal: journal.clone(),
+                latch,
+            })));
         let harness = crate::turns::create_agent_harness(
             talos_types::AgentProviderKind::Kernel,
             None,
-            TestAgentExecution {
-                mode: TestAgentExecutionMode::Accepted,
-            },
+            provider,
             journal.clone(),
             AgentHarnessServices::default(),
         );
@@ -217,7 +257,7 @@ impl TitleFixture {
                 harnesses: Some(crate::agents::InstanceHarnesses::new(vec![(key, harness)])),
                 config: Some(Arc::new(std::sync::RwLock::new(config.clone()))),
                 worktrees: Some(worktrees),
-                session_gate: Some(crate::turns::SessionGate::new(dir.path().join("admission"))),
+                session_gate: Some(crate::turns::SessionGate::new(locks_dir.join("admission"))),
                 session_owner: Some(talos_run_control::SessionOwner::new(locks_dir, owner_kind)),
                 environment: Some(env),
                 peer_id: Some(peer_id.clone()),
@@ -225,7 +265,6 @@ impl TitleFixture {
                 ..Default::default()
             },
         );
-        std::mem::forget(dir);
         let (service, store) = service_from_caps(storage, &config, caps).await;
         service.set_coordinator_id(peer_id);
         Self {
@@ -269,6 +308,65 @@ impl TitleFixture {
     fn calls(&self) -> usize {
         self.title_calls.load(std::sync::atomic::Ordering::SeqCst)
     }
+}
+
+#[tokio::test]
+async fn runtime_schedules_title_after_commit_without_a_server_request() {
+    use crate::test_support::harness::{FakeMode, FakeProvider};
+    let home = tempfile::tempdir().unwrap();
+    let latch = Arc::new(TitleLatch::default());
+    let provider = FakeProvider::new(FakeMode::Release);
+    let release_turn = provider.release.clone();
+    let owner = TitleFixture::open_with_provider(
+        Arc::new(
+            SqliteStorage::new_with_max_connections(":memory:", 1)
+                .await
+                .unwrap(),
+        ),
+        home.path(),
+        talos_error::SessionOwnerKind::Desktop,
+        provider,
+        Some(latch.clone()),
+    )
+    .await;
+    let sid = "slow-title";
+    let started = owner
+        .service
+        .start_turn(
+            &owner.actor,
+            request_source(),
+            start_turn_request(sid, "Title this conversation"),
+            None,
+        )
+        .await
+        .unwrap();
+    let identity = AgentTurnRef::new(sid, &started.turn_id);
+    latch.identity.set(identity.clone()).unwrap();
+    release_turn.notify_one();
+    tokio::time::timeout(Duration::from_secs(5), latch.reached.notified())
+        .await
+        .expect("completion must schedule the title without another request");
+    // The live writer drains both progress and settlement before releasing its stream.
+    // A slow model may delay acknowledgement of the title effect only.
+    assert!(!owner
+        .service
+        .turns()
+        .delivery
+        .has_stream_for_turn(&identity));
+    let events = owner.service.events.event_service();
+    assert!(events.delivery_cursor(sid).await.unwrap().is_some());
+    let pending = events.pending_settlements(sid).await.unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].identity, identity);
+    latch.release.notify_one();
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        owner.service.drain_execution_delivery(),
+    )
+    .await
+    .expect("the title effect must finish after release");
+    owner.assert_reconciled(sid).await;
+    assert_eq!(owner.calls(), 1);
 }
 
 #[tokio::test]
@@ -444,4 +542,201 @@ async fn ownership_handoff_reconciles_after_peer_crash_via_background_and_acquis
         .await
         .unwrap()
         .is_empty());
+}
+
+#[tokio::test]
+async fn reconciliation_advances_past_held_and_failed_sessions_and_wraps_after_restart() {
+    use talos_error::SessionOwnerKind;
+    use talos_run_control::SessionOwner;
+    let locks = tempfile::tempdir().unwrap();
+    let db = locks.path().join("execution.sqlite");
+    let open_storage = || SqliteStorage::new_with_max_connections(db.to_str().unwrap(), 1);
+    let storage = Arc::new(open_storage().await.unwrap());
+    let peer = SessionOwner::new(locks.path(), SessionOwnerKind::Tui);
+    let desktop =
+        TitleFixture::open(storage.clone(), locks.path(), SessionOwnerKind::Desktop).await;
+    let (service, journal) = (&desktop.service, &desktop.journal);
+    // Insert the last key first to rule out relying on insertion order.
+    let mut leases = Vec::new();
+    for n in (0..=256).rev() {
+        let id = format!("scan-{n:03}");
+        desktop
+            .seed_completed_unsettled(&id, &format!("t{n}"), true)
+            .await;
+        if n < 256 {
+            leases.push(peer.pin(&id).unwrap());
+        }
+    }
+    assert_eq!(service.reconcile_interrupted_deliveries().await.unwrap(), 0);
+    assert!(journal
+        .session_needs_reconciliation("scan-256")
+        .await
+        .unwrap());
+    drop(desktop);
+    storage.pool().close().await;
+    let storage = Arc::new(open_storage().await.unwrap());
+
+    // Reopen the same journal with a fresh scan cursor. The last key of the first
+    // page is now available but fails to decode, so progress cannot depend on success.
+    let desktop =
+        TitleFixture::open(storage.clone(), locks.path(), SessionOwnerKind::Desktop).await;
+    let (service, journal) = (&desktop.service, &desktop.journal);
+    drop(leases.remove(0));
+    let pool = storage.pool();
+    let binding: String =
+        sqlx::query_scalar("SELECT binding_json FROM sessions WHERE session_key='scan-255'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    sqlx::query("UPDATE sessions SET binding_json='{}' WHERE session_key='scan-255'")
+        .execute(pool)
+        .await
+        .unwrap();
+    assert!(service
+        .turns()
+        .reconcile_session_delivery_if_owned("scan-255")
+        .await
+        .is_err());
+    assert_eq!(service.reconcile_interrupted_deliveries().await.unwrap(), 0);
+    let cloned = service.turns().as_ref().clone();
+    assert_eq!(
+        cloned.reconciliation_after.lock().await.as_deref(),
+        Some("scan-255")
+    );
+    assert_eq!(cloned.reconcile_interrupted_deliveries().await.unwrap(), 1);
+    assert!(!journal
+        .session_needs_reconciliation("scan-256")
+        .await
+        .unwrap());
+    assert!(journal
+        .session_needs_reconciliation("scan-255")
+        .await
+        .unwrap());
+
+    sqlx::query("UPDATE sessions SET binding_json=? WHERE session_key='scan-255'")
+        .bind(binding)
+        .execute(pool)
+        .await
+        .unwrap();
+    drop(leases);
+    assert_eq!(
+        service.reconcile_interrupted_deliveries().await.unwrap(),
+        256
+    );
+    assert_eq!(service.reconcile_interrupted_deliveries().await.unwrap(), 0);
+    assert!(journal
+        .sessions_needing_reconciliation(None)
+        .await
+        .unwrap()
+        .0
+        .is_empty());
+    let notices: (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), COUNT(DISTINCT session_id) FROM timeline WHERE notice_json IS NOT NULL",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(notices, (257, 257));
+    assert_eq!(desktop.calls(), 257);
+}
+
+#[tokio::test]
+async fn reopened_store_requires_matching_cleanup_and_replays_committed_clear_once() {
+    use crate::test_support::recording_provider::{RecordingAgentExecution, RecordingProvider};
+    use talos_error::{ErrorCode, SessionOwnerKind};
+    use talos_types::AgentProviderKind;
+
+    let home = tempfile::tempdir().unwrap();
+    let db = home.path().join("execution.sqlite");
+    let open = || SqliteStorage::new_with_max_connections(db.to_str().unwrap(), 1);
+    let storage = Arc::new(open().await.unwrap());
+    let owner = TitleFixture::open(storage.clone(), home.path(), SessionOwnerKind::Desktop).await;
+    let kind = AgentProviderKind::Kernel;
+    let execution = Arc::new(RecordingAgentExecution::default());
+    execution
+        .unconfirmed_clear
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let provider = crate::turns::create_agent_harness(
+        kind,
+        None,
+        RecordingProvider::new(execution),
+        owner.journal.clone(),
+        Default::default(),
+    );
+    owner
+        .service
+        .turns()
+        .core
+        .harnesses
+        .as_ref()
+        .unwrap()
+        .replace([(talos_agent::ProviderInstanceKey::Shared(kind), provider)]);
+
+    for id in ["retry-clear", "committed-clear"] {
+        owner
+            .service
+            .create_http_session(&owner.actor, id)
+            .await
+            .unwrap();
+        assert!(owner
+            .service
+            .clear_session(&owner.actor, id)
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::RunCleanupUnconfirmed));
+    }
+    drop(owner);
+    storage.pool().close().await;
+    let storage = Arc::new(open().await.unwrap());
+    let restarted =
+        TitleFixture::open(storage.clone(), home.path(), SessionOwnerKind::Server).await;
+    let service = &restarted.service;
+    let actor = &restarted.actor;
+    for id in ["retry-clear", "committed-clear"] {
+        assert!(service
+            .close_session(actor, id)
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::RunCleanupUnconfirmed));
+        let record = service.sessions().load_record(id).await.unwrap().unwrap();
+        let scope = service
+            .sessions()
+            .build_agent_session_context(&record)
+            .await
+            .unwrap();
+        let gate = service.turns().session_gate();
+        assert!(!gate.read(&scope).unwrap().handoff_ready);
+        if id == "committed-clear" {
+            // Crash window after the matching Provider and Store completed, before marker reset.
+            let harness = service
+                .turns()
+                .core
+                .harness(&talos_agent::ProviderInstanceKey::Shared(kind))
+                .unwrap();
+            let _lease = service.turns().pin_session(id).unwrap();
+            harness
+                .clear_session(scope.clone(), Default::default())
+                .await
+                .unwrap();
+            assert!(!gate.read(&scope).unwrap().handoff_ready);
+        }
+        service.clear_session(actor, id).await.unwrap();
+        let state = gate.read(&scope).unwrap();
+        assert!(state.handoff_ready);
+        assert!(state.history_cursor.is_cleared_successor_of(0));
+    }
+    drop(restarted);
+    storage.pool().close().await;
+    let again = TitleFixture::open(
+        Arc::new(open().await.unwrap()),
+        home.path(),
+        SessionOwnerKind::Server,
+    )
+    .await;
+    for id in ["retry-clear", "committed-clear"] {
+        let scope = again.journal.session_scope(id).await.unwrap().unwrap();
+        let state = again.service.turns().session_gate().read(&scope).unwrap();
+        assert!(state.handoff_ready);
+        assert!(state.history_cursor.is_cleared_successor_of(0));
+    }
 }

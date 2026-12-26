@@ -113,3 +113,42 @@ fn ordinary_acp_selection_uses_the_bound_catalog_and_its_default() {
     assert!(resolve(catalog.clone(), &catalog.default_model_selection).is_ok());
     assert!(resolve(catalog, &selection("two", Some(ReasoningEffort::High))).is_err());
 }
+
+pub(super) async fn dedicated_session(
+    config: talos_types::TalosConfig,
+) -> (
+    crate::sessions::SessionService,
+    Arc<SqliteProjectStore>,
+    SessionRecord,
+) {
+    let storage = talos_store::in_memory_storage().await.unwrap();
+    let sessions = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
+    let projects = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
+    let service = leaked_session_service(sessions, projects.clone(), config).await;
+    let mut request = create_session_params(source(), "agent-1", None);
+    request.session_id = Some("dedicated-session".into());
+    SqliteAgentStore::new(storage)
+        .observe(&[AgentDefinitionObservation {
+            agent_id: "agent-1".into(),
+            conversation_session_id: request.session_id.clone(),
+            name: "Agent".into(),
+            enabled: true,
+            provider_kind: AgentProviderKind::Kernel,
+            provider_available: true,
+            definition_revision: 1,
+            system: false,
+        }])
+        .await
+        .unwrap();
+    let session = service.create_session(request).await.unwrap();
+    assert_eq!(
+        service
+            .load_record(&session.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .bound_agent_id,
+        session.bound_agent_id
+    );
+    (service, projects, session)
+}

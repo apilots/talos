@@ -238,8 +238,7 @@ async fn signed_in_desktop_routes_local_and_remote_agent_management_through_comp
         lease_expires_at: registration.lease_expires_at,
     }));
     let remote_http = talos_gateway_http::HttpServer::new(
-        remote_runtime.service.clone(),
-        remote_runtime.event_service.clone(),
+        remote_runtime.gateway.clone(),
         Arc::new(TestAuth),
         remote_config,
         "127.0.0.1",

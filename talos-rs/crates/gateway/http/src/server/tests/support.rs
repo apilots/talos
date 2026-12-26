@@ -77,7 +77,7 @@ pub(super) async fn rpc_body(
     params: ClientRequestParams,
 ) -> Value {
     let method = params.method();
-    let adapter = TalosApplicationAdapter::new(state.app.clone(), 32);
+    let adapter = TalosApplicationAdapter::new(state.gateway.clone(), 32);
     Box::pin(adapter.dispatch(actor, rpc_request(params)))
         .await
         .unwrap_or_else(|error| panic!("{method:?} failed through App Server: {error:?}"))

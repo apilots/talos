@@ -175,8 +175,8 @@ fn generation_reset_is_idempotent_and_rejects_old_terminal_facts() {
         history_generation: 1,
         ..Default::default()
     };
-    gate.reset_cursor(&scope, cleared.clone()).unwrap();
-    gate.reset_cursor(&scope, cleared).unwrap();
+    gate.reset_cursor(&scope, cleared.clone(), None).unwrap();
+    gate.reset_cursor(&scope, cleared, None).unwrap();
     assert!(gate
         .settled(&scope, &identity, terminal(&identity))
         .is_err());
@@ -381,4 +381,194 @@ async fn dropped_and_uncleaned_gate_states_recover_on_restart_and_second_process
     assert!(restarted
         .reserve_turn_ingress(&second, RunAdmission::NewTurn)
         .is_ok());
+}
+
+#[test]
+fn native_and_unidentified_cleanup_stay_fenced_after_restart_and_late_callbacks() {
+    for (kind, operation) in [
+        (AgentProviderKind::Codex, Some(SessionMaintenance::Clear)),
+        (AgentProviderKind::Claude, Some(SessionMaintenance::Retire)),
+        (AgentProviderKind::Kernel, Some(SessionMaintenance::Close)),
+        (AgentProviderKind::Kernel, None),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("gate");
+        let mut scope = context();
+        scope.provider_kind = kind;
+        let identity = AgentTurnRef::new(&scope.session_id, "prior-turn");
+        let cursor = terminal(&identity);
+        let manager = uuid::Uuid::new_v4().to_string();
+        let gate = SessionGate::new(path.clone());
+        let reservation = gate.maintenance(&scope, &manager, &cursor).unwrap();
+        if let Some(operation) = operation {
+            reservation.record_cleanup_failure(operation).unwrap();
+        } else {
+            gate.mark_maintenance_cleanup_unconfirmed(&scope.session_id)
+                .unwrap();
+        }
+        drop(reservation);
+        drop(gate);
+        let peer = SessionOwner::new(home.path(), SessionOwnerKind::Tui);
+        let _lease = peer.pin(&scope.session_id).unwrap();
+        let gate = SessionGate::new(path);
+        let observed = gate.read(&scope).unwrap();
+        gate.reconcile_idle_journal(&scope, &observed, &Default::default(), &peer)
+            .unwrap();
+        assert!(gate.settled(&scope, &identity, cursor.clone()).is_err());
+        assert!(gate.cleaned(&identity).is_err());
+        for retry in [
+            SessionMaintenance::Clear,
+            SessionMaintenance::Retire,
+            SessionMaintenance::Close,
+        ] {
+            assert!(gate
+                .reserve_maintenance_with_token(
+                    &scope.session_id,
+                    gate.next_operation_token(),
+                    Some(retry)
+                )
+                .unwrap_err()
+                .is_code(ErrorCode::RunCleanupUnconfirmed));
+        }
+        let blocked = gate.read(&scope).unwrap();
+        assert_eq!(blocked.history_cursor, cursor);
+        assert!(!blocked.handoff_ready);
+    }
+}
+
+#[tokio::test]
+async fn native_cleanup_receipts_bind_the_exact_call_and_survive_owner_restart() {
+    use crate::test_support::harness::{bind_harness_for_test, open_journal};
+    use crate::test_support::recording_provider::{RecordingAgentExecution, RecordingProvider};
+    use std::time::Duration;
+
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("gate");
+    let journal = open_journal(home.path()).await;
+    let mut scope = context();
+    scope.provider_kind = AgentProviderKind::Codex;
+    let execution = Arc::new(RecordingAgentExecution::default());
+    execution.hold_clear.store(true, Ordering::SeqCst);
+    let harness = bind_harness_for_test(
+        scope.provider_kind,
+        None,
+        RecordingProvider::new(execution.clone()),
+        journal.clone(),
+    );
+    let owner = SessionOwner::new(home.path(), SessionOwnerKind::Server);
+    let peer = SessionOwner::new(home.path(), SessionOwnerKind::Tui);
+    let lease = owner.pin(&scope.session_id).unwrap();
+    let gate = SessionGate::new(path.clone());
+    let manager = uuid::Uuid::new_v4().to_string();
+    let reservation = gate
+        .maintenance(&scope, &manager, &Default::default())
+        .unwrap();
+    let read_marker = || -> Marker {
+        let file = std::fs::read_dir(&path)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+    };
+    let clear = CleanupOperation::Session(SessionMaintenance::Clear);
+    // An unpolled call never starts and must not manufacture a receipt.
+    drop(reservation.track_cleanup(
+        clear,
+        harness.clear_session(scope.clone(), Default::default()),
+    ));
+    assert!(read_marker().pending.is_none());
+    let call = tokio::spawn({
+        let harness = harness.clone();
+        let scope = scope.clone();
+        async move {
+            reservation
+                .track_cleanup(clear, harness.clear_session(scope, Default::default()))
+                .await
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(5), execution.clear_reached.notified())
+        .await
+        .unwrap();
+    let pending = read_marker().pending.unwrap();
+    assert!(pending.completion.is_none());
+    assert!(
+        !SessionGate::new(path.clone())
+            .read(&scope)
+            .unwrap()
+            .handoff_ready
+    );
+    assert!(peer.try_pin(&scope.session_id).unwrap().is_none());
+    execution.clear_release.notify_one();
+    call.await.unwrap().unwrap();
+    let marker = read_marker();
+    let receipt = marker
+        .pending
+        .as_ref()
+        .unwrap()
+        .completion
+        .as_deref()
+        .unwrap();
+    assert_eq!(receipt.id, pending.id);
+    for invalid in 0..6 {
+        let mut wrong = marker.clone();
+        let proof = wrong.pending.as_mut().unwrap().completion.as_mut().unwrap();
+        match invalid {
+            0 => proof.id.push_str("-stale"),
+            1 => proof.operation = CleanupOperation::Dream,
+            2 => proof.session_id.push_str("-other"),
+            3 => proof.cursor.history_generation += 1,
+            4 => proof.binding.provider_kind = AgentProviderKind::Claude,
+            _ => proof.binding.workspace_id.push_str("-other"),
+        }
+        wrong.reconcile_completion(&scope.session_id);
+        assert!(!wrong.cleanup_confirmed);
+    }
+    // A real Close must attest to its own live handle; repeating it cold cannot.
+    let next = journal
+        .execution_state(&scope)
+        .await
+        .unwrap()
+        .unwrap()
+        .history_cursor;
+    assert!(next.is_cleared_successor_of(0));
+    let observed = gate.read(&scope).unwrap();
+    gate.reconcile_idle_journal(&scope, &observed, &next, &owner)
+        .unwrap();
+    let close = CleanupOperation::Session(SessionMaintenance::Close);
+    let reservation = gate.binding_update(&scope, &manager, next.clone()).unwrap();
+    reservation
+        .track_cleanup(close, harness.close_session(scope.clone(), next.clone()))
+        .await
+        .unwrap();
+    drop(reservation);
+    assert_eq!(execution.closed_sessions.lock().unwrap().len(), 1);
+    let closed = read_marker();
+    let close_proof = closed
+        .pending
+        .as_ref()
+        .unwrap()
+        .completion
+        .as_ref()
+        .unwrap();
+    assert_ne!(close_proof.id, receipt.id);
+    assert_eq!(close_proof.operation, close);
+    drop((lease, owner, gate, harness, journal));
+    let _lease = peer.pin(&scope.session_id).unwrap();
+    let gate = SessionGate::new(path.clone());
+    let journal = open_journal(home.path()).await;
+    assert!(gate.read(&scope).unwrap().handoff_ready);
+    assert_eq!(journal.history_generation(&scope).await.unwrap(), Some(1));
+    let reservation = gate.binding_update(&scope, &manager, next).unwrap();
+    reservation
+        .record_cleanup_failure(SessionMaintenance::Close)
+        .unwrap();
+    drop(reservation);
+    // A delayed receipt from the preceding Close cannot acknowledge a new one.
+    let mut newer = read_marker();
+    newer.pending.as_mut().unwrap().completion = Some(close_proof.clone());
+    newer.reconcile_completion(&scope.session_id);
+    assert!(!newer.cleanup_confirmed);
+    assert!(!gate.read(&scope).unwrap().handoff_ready);
 }

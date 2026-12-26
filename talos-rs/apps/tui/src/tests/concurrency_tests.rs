@@ -124,6 +124,7 @@ async fn quit_exits_observing_tui_while_another_process_owns_the_turn() {
     assert!(app.client_shutdown_completed);
     let state = client.state.lock().unwrap();
     assert_eq!(state.shutdown_calls, 1);
+    assert!(state.closed_sessions.is_empty());
     assert!(state.cancelled_sessions.is_empty());
 }
 

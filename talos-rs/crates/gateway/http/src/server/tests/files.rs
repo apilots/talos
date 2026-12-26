@@ -27,7 +27,8 @@ async fn file_upload_never_falls_back_to_local_for_a_selected_machine() {
 
 #[tokio::test]
 async fn file_routes_share_one_metadata_lifecycle() {
-    let app = file_router(test_state(false).await);
+    let state = test_state(false).await;
+    let app = file_router(state.clone());
     let response = app
         .clone()
         .oneshot(multipart_request(
@@ -65,6 +66,21 @@ async fn file_routes_share_one_metadata_lifecycle() {
     let content: talos_types::FileContentResponse = response_success_json(response).await;
     assert_eq!(content.file, uploaded.file);
     assert_eq!(content.data_base64, "iVBORw0KGgo=");
+    let request = talos_types::FileReadRequest {
+        file_id: uploaded.file.file_id.clone(),
+    };
+    let native = state
+        .gateway
+        .download_file(&test_actor().0, request.clone())
+        .await
+        .unwrap();
+    assert_eq!(native.file, uploaded.file);
+    assert_eq!(native.bytes.as_ref(), b"\x89PNG\r\n\x1a\n");
+    let denied = state
+        .gateway
+        .download_file(&talos_service::Actor::regular("other"), request)
+        .await;
+    assert!(matches!(denied, Err(error) if error.is_code(ErrorCode::ResourceNotFound)));
 
     let response = app
         .clone()

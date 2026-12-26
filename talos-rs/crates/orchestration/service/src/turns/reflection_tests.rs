@@ -357,12 +357,12 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
         }
     }))
     .unwrap();
-    let reflection = UserWorkspaceMemoryReflection {
-        config: Arc::new(std::sync::RwLock::new(config)),
-        provider: Arc::new(ReflectionRouter(provider.clone())),
+    let observer = kernel_memory_observer(
+        Arc::new(std::sync::RwLock::new(config)),
+        Arc::new(ReflectionRouter(provider.clone())),
         history,
-        memory: Arc::new(crate::workspace::UserWorkspaceMemoryService::new()),
-    };
+        Arc::new(crate::workspace::UserWorkspaceMemoryService::new()),
+    );
     let event = AgentEvent {
         identity,
         sequence: checkpoint.last_sequence + 1,
@@ -371,7 +371,23 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
             stop_reason: AgentStopReason::EndTurn,
         }),
     };
-    let usage = reflection.reflect(&context, &event).await;
+    // Even an incorrectly routed native callback cannot expose its transcript
+    // to the Kernel model. Exercise the same full history and enabled config.
+    for kind in [
+        talos_types::AgentProviderKind::Codex,
+        talos_types::AgentProviderKind::Claude,
+        talos_types::AgentProviderKind::Pi,
+        talos_types::AgentProviderKind::Antigravity,
+    ] {
+        let mut native = context.clone();
+        native.session.provider_kind = kind;
+        assert!(observer(native, event.clone()).await.is_empty());
+    }
+    let mut stale = event.clone();
+    stale.identity.turn_id = "another-turn".into();
+    assert!(observer(context.clone(), stale).await.is_empty());
+    assert!(provider.0.lock().unwrap().is_empty());
+    let usage = observer(context, event).await;
     let requests = provider.0.lock().unwrap();
     if successful_memory_tool {
         assert!(requests.is_empty());

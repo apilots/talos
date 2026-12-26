@@ -14,6 +14,16 @@ it("shares concurrent initialization and does not send initialize twice", async 
   expect(request).toHaveBeenCalledTimes(1);
 });
 
+it("closes a Session through the stdio RPC without closing the transport", async () => {
+  const client = new StdioAppServerClient({});
+  const request = vi.spyOn(client.transport, "request").mockResolvedValue({ success: true });
+  const close = vi.spyOn(client.transport, "close");
+
+  await expect(client.closeSessionById("s1")).resolves.toEqual({ success: true });
+  expect(request).toHaveBeenCalledWith("session/close", { sessionId: "s1" });
+  expect(close).not.toHaveBeenCalled();
+});
+
 describe("AppServerProtocolError", () => {
   it("preserves protocol error fields", () => {
     const error = new AppServerProtocolError({
@@ -189,16 +199,45 @@ describe("JsonRpcStdioTransport responses", () => {
 });
 
 describe("JsonRpcStdioTransport notifications", () => {
+  it("keeps the subscription identity on Timeline and volatile callbacks", () => {
+    const transport = createTransportHarness();
+    const ids: string[] = [];
+    const stop = transport.instance.onEvent((_event, id) => ids.push(id));
+    const active = vi.fn<(change: AppProtocol.SubscribedActiveTurnChanged) => void>();
+    const errors = vi.fn();
+    transport.instance.onActiveTurnChanged(active);
+    transport.instance.onError(errors);
+    const state = { activeTurn: null, latestEventId: null };
+    for (const subscriptionId of ["a", "b"]) {
+      transport.handleLine(JSON.stringify({ jsonrpc: "2.0", method: "timeline/turn/started", params: {
+        subscriptionId, event: { eventId: "event-1", eventSeq: 1, persistedAt: 1, event: { type: "agent", data: {
+          identity: { sessionId: "same", turnId: "turn-1" }, sequence: 1, occurredAt: 1,
+          payload: { type: "turnStarted", data: {} },
+        } } },
+      } }));
+      stop();
+      transport.handleLine(JSON.stringify({ jsonrpc: "2.0", method: "session/activeTurnChanged", params: { sessionId: "same", subscriptionId, state } }));
+    }
+    expect(ids).toEqual(["a"]);
+    expect(active.mock.calls.map(([notice]) => notice.subscriptionId)).toEqual(["a", "b"]);
+    expect(errors).not.toHaveBeenCalled();
+    for (const method of ["session/activeTurnChanged", "messageQueue/changed", "automation/changed"]) {
+      transport.handleLine(JSON.stringify({ jsonrpc: "2.0", method, params: { sessionId: "same", revision: 1, state } }));
+    }
+    expect(errors).toHaveBeenCalledTimes(3);
+    expect(active).toHaveBeenCalledTimes(2);
+  });
+
   it("routes validated automation changes and rejects malformed identities", () => {
     const transport = createTransportHarness();
     const changes: unknown[] = [];
     const stop = transport.instance.onAutomationChanged((change) => changes.push(change));
-    for (const params of [{ sessionId: "s1" }, { sessionId: 1 }, null]) {
+    for (const params of [{ subscriptionId: "sub-1", sessionId: "s1" }, { sessionId: "s1" }, { subscriptionId: "sub-1", sessionId: 1 }, null]) {
       transport.handleLine(JSON.stringify({ jsonrpc: "2.0", method: "automation/changed", params }));
     }
     stop();
-    transport.handleLine(JSON.stringify({ jsonrpc: "2.0", method: "automation/changed", params: { sessionId: "s2" } }));
-    expect(changes).toEqual([{ sessionId: "s1" }]);
+    transport.handleLine(JSON.stringify({ jsonrpc: "2.0", method: "automation/changed", params: { subscriptionId: "sub-1", sessionId: "s2" } }));
+    expect(changes).toEqual([{ subscriptionId: "sub-1", sessionId: "s1" }]);
   });
 
   it("emits typed message queue change notifications", () => {
@@ -206,13 +245,10 @@ describe("JsonRpcStdioTransport notifications", () => {
     const changes: unknown[] = [];
     transport.instance.onMessageQueueChanged((change) => changes.push(change));
 
-    transport.handleLine(JSON.stringify({
-      jsonrpc: "2.0",
-      method: "messageQueue/changed",
-      params: { sessionId: "session-1", revision: 5 },
-    }));
+    const params = { subscriptionId: "sub-1", sessionId: "session-1", revision: 5 };
+    transport.handleLine(JSON.stringify({ jsonrpc: "2.0", method: "messageQueue/changed", params }));
 
-    expect(changes).toEqual([{ sessionId: "session-1", revision: 5 }]);
+    expect(changes).toEqual([{ subscriptionId: "sub-1", sessionId: "session-1", revision: 5 }]);
   });
 
   it("emits typed subscription termination notifications", () => {
@@ -288,13 +324,12 @@ function createTransportHarness() {
     child?: { stdin: { write(line: string): void } };
     handleLine(line: string): void;
   };
-  unsafe.child = {
-    stdin: {
-      write(line: string) {
-        writes.push(line.trim());
-      },
+  const stdin = {
+    write(line: string) {
+      writes.push(line.trim());
     },
   };
+  unsafe.child = { stdin };
   return {
     instance,
     writes,

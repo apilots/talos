@@ -382,7 +382,10 @@ impl TuiApp {
                 }
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => {
-                    update = Some(Err(TalosError::internal("shutdown channel dropped")));
+                    update = Some(crate::types::ShutdownUpdate {
+                        close: Ok(()),
+                        shutdown: Err(TalosError::internal("shutdown channel dropped")),
+                    });
                     should_clear = true;
                 }
             }
@@ -400,7 +403,19 @@ impl TuiApp {
         self.shutdown_in_progress = false;
         self.shutdown_started_at = None;
         self.shutdown_slow_notice_reported = false;
-        match result {
+        if let Err(error) = result.close {
+            if error.is_code(talos_error::ErrorCode::SessionHeld) {
+                self.push_system_notice("Another process owns this session.".to_string());
+            } else {
+                self.push_system_notice(format!(
+                    "Failed to close session: {}",
+                    error.to_api_error().message
+                ));
+                self.push_right_event("session close failed".to_string());
+                talos_logging::report_error(&error);
+            }
+        }
+        match result.shutdown {
             Ok(()) => {
                 self.client_shutdown_completed = true;
                 self.push_right_event("shutdown completed".to_string());

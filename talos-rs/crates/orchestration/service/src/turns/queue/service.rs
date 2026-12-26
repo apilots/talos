@@ -63,8 +63,25 @@ impl SessionMessageQueueService {
         })
     }
 
+    #[cfg(test)]
     pub fn add(&self, session_id: &str, input: AgentUserInput) -> TalosResult<MessageQueue> {
-        self.add_from(session_id, input, talos_types::QueuedMessageSource::User)
+        self.add_with_receipt(session_id, input)
+            .map(|(queue, _)| queue)
+    }
+
+    pub(super) fn add_with_receipt(
+        &self,
+        session_id: &str,
+        input: AgentUserInput,
+    ) -> TalosResult<(MessageQueue, String)> {
+        let id = format!("qmsg_{}", Uuid::now_v7().simple());
+        let queue = self.add_from(
+            session_id,
+            input,
+            talos_types::QueuedMessageSource::User,
+            id.clone(),
+        )?;
+        Ok((queue, id))
     }
 
     pub fn add_loop(
@@ -81,6 +98,7 @@ impl SessionMessageQueueService {
                 loop_id,
                 occurrence_id,
             },
+            format!("qmsg_{}", Uuid::now_v7().simple()),
         )
     }
     fn add_from(
@@ -88,6 +106,7 @@ impl SessionMessageQueueService {
         session_id: &str,
         input: AgentUserInput,
         source: talos_types::QueuedMessageSource,
+        id: String,
     ) -> TalosResult<MessageQueue> {
         self.with_queue(session_id, QueueAccess::Create, |queue| {
             if let talos_types::QueuedMessageSource::Loop { loop_id, .. } = &source {
@@ -103,7 +122,7 @@ impl SessionMessageQueueService {
 
             let revision = next_revision(queue.revision)?;
             let message=QueuedMessage {
-                id: format!("qmsg_{}", Uuid::now_v7().simple()),
+                id,
                 input,
                 source: source.clone(),
             };
