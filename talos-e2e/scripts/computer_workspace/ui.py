@@ -318,7 +318,9 @@ def run(cluster):
 
 
 if __name__ == '__main__':
-    cluster = EnvironmentCluster(node_transport='outbound')
+    contract_auth = os.environ.get('TALOS_E2E_CONTRACT_AUTH') == '1'
+    print('DETAIL auth=explicit-contract-fixture' if contract_auth else 'DETAIL auth=real-isolated-cloud', flush=True)
+    cluster = EnvironmentCluster(node_transport='outbound', contract_auth=contract_auth)
     try:
         run(cluster)
     finally:

@@ -10,13 +10,13 @@
       "yaml"
     ],
     "checks": [
-      "cloud",
+      "multi_computer_auth",
       "model"
     ],
+    "model_mode": "mock",
     "binaries": [
       "server",
-      "connections",
-      "app_server"
+      "connections"
     ]
   },
   "cases": {
@@ -62,7 +62,7 @@
     },
     "10_oauth.sh": {
       "checks": [
-        "cloud",
+        "multi_computer_auth",
         "model",
         "caddy"
       ]
@@ -76,7 +76,7 @@
         "pnpm"
       ],
       "checks": [
-        "cloud",
+        "multi_computer_auth",
         "model",
         "caddy",
         "chrome"

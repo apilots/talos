@@ -38,6 +38,12 @@ from lifecycle import stop_processes
 REPORT = Path(os.environ["TALOS_SCENARIO_REPORT_DIR"])
 
 
+def _isolate_model_env():
+    if os.environ.get("TALOS_E2E_CASE_EXECUTION_TYPE") == "fixture-only":
+        return True
+    return (os.environ.get("TALOS_E2E_MODEL_MODE") or "mock") != "live"
+
+
 def require(condition, message):
     net_require(condition, message)
 
@@ -158,6 +164,7 @@ class Cluster:
         certificate_san="IP:127.0.0.1",
         node_names=("talos-a", "talos-b"),
         connections_allowed_origins=(),
+        contract_auth=False,
     ):
         require(node_transport == "outbound", "Only outbound WSS Relay transport is supported")
         self.node_transport = node_transport
@@ -165,6 +172,7 @@ class Cluster:
         self.certificate_san = certificate_san
         self.node_names = tuple(node_names)
         self.connections_allowed_origins = list(connections_allowed_origins)
+        self.contract_auth = bool(contract_auth)
         REPORT.mkdir(parents=True, exist_ok=True)
         temporary = Path(os.environ.get("TALOS_E2E_TMP_ROOT", ROOT / "talos-e2e/.tmp"))
         temporary.mkdir(parents=True, exist_ok=True)
@@ -232,8 +240,11 @@ class Cluster:
     def config(self, home, overrides=None, *, port=None, copy_env=True):
         conf = home / "conf"
         conf.mkdir(parents=True, exist_ok=True)
-        config_template = Path(
-            os.environ.get("TALOS_TEST_CONFIG_TEMPLATE", ROOT / "conf/talos-dev.yaml")
+        isolate = _isolate_model_env()
+        config_template = (
+            ROOT / "conf/talos-dev.yaml"
+            if isolate
+            else Path(os.environ.get("TALOS_TEST_CONFIG_TEMPLATE", ROOT / "conf/talos-dev.yaml"))
         )
         document = yaml.safe_load(config_template.read_text())
         document["gateway"].update(port=port or self.connections_port, host="127.0.0.1", auth=True)
@@ -262,15 +273,28 @@ class Cluster:
                     "default_workspace_id": "remote-team",
                     "definitions": [{"workspace_id": "remote-team", "root_prefix": "computer-workspaces"}],
                 }
+        from mock_config import apply_mock_config
+
+        apply_mock_config(document)
         path = conf / "talos.yaml"
         path.write_text(yaml.safe_dump(document, sort_keys=False))
         if copy_env:
-            env_template = Path(os.environ.get("TALOS_TEST_ENV_TEMPLATE", ROOT / ".env"))
-            if env_template.is_file():
-                shutil.copyfile(env_template, home / ".env")
-                (home / ".env").chmod(0o600)
+            env_dst = home / ".env"
+            if isolate:
+                env_dst.write_text("")
+                env_dst.chmod(0o600)
+            else:
+                env_template = Path(os.environ.get("TALOS_TEST_ENV_TEMPLATE", ROOT / ".env"))
+                if env_template.is_file():
+                    shutil.copyfile(env_template, env_dst)
+                    env_dst.chmod(0o600)
+        base_env = (
+            {k: v for k, v in os.environ.items() if not k.startswith("TALOS_LLM_")}
+            if isolate
+            else dict(os.environ)
+        )
         return dict(
-            os.environ,
+            base_env,
             TALOS_HOME=str(home),
             TALOS_CONFIG=str(path),
             TALOS_RESOURCE_DIR=str(ROOT),
@@ -376,7 +400,15 @@ class Cluster:
         return self.start_connections_server()
 
     def start_connections(self):
-        """Start real Cloud Auth and standalone talos-connections."""
+        """Start real Cloud Auth (or contract auth fixture) and standalone talos-connections."""
+        if self.contract_auth:
+            cw_dir = str(ROOT / "talos-e2e/scripts/computer_workspace")
+            if cw_dir not in sys.path:
+                sys.path.insert(0, cw_dir)
+            from deletion_auth_fixture import start_contract_connections
+
+            start_contract_connections(self)
+            return
         self.start_cloud()
         self.start_connections_server()
 

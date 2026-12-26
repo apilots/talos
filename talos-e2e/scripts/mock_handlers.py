@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+from mock_computers import HANDLERS as COMPUTER_HANDLERS
 from mock_common import (
     HandlerFactory,
     _auxiliary_inner_reply,
@@ -155,6 +156,7 @@ HANDLERS: dict[str, HandlerFactory] = {
     "06_tools/cli_bash": lambda: _bash_tool_handler("06_tools/cli_bash", expected_turns=1),
     "06_tools/http_bash": lambda: _bash_tool_handler("06_tools/http_bash", expected_turns=2),
 }
+HANDLERS.update(COMPUTER_HANDLERS)
 
 
 def has_handler(case_id: str) -> bool:

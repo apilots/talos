@@ -119,7 +119,7 @@ def plugins(cluster):
     cluster.wait_node_settlement('alice-a', session)
     cluster.stop(a['process'])
     wait_for(lambda: not cluster.info('alice-a').get('available'), 'Computer disconnect')
-    cluster.start_node('alice-a')
+    a = cluster.restart_node('alice-a')
     wait_for(lambda: cluster.info('alice-a').get('available'), 'Computer restart')
     require(any(s['id']==source_id for s in query('/v1/plugin/sources')['sources']), 'UUID restart lost source')
     require(call('/v1/mcp/servers/auth/read',{'server':owner})['state']['type']=='credentialsStored','Restart lost credential')

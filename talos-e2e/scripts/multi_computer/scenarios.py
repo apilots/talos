@@ -522,26 +522,17 @@ SCENARIOS = {
 }
 
 
-CONTRACT_AUTH_SCENARIOS = frozenset({"registration", "lease_expiry", "rpc_boundaries"})
-
-
 def main():
     args = sys.argv[1:]
     if len(args) not in (1, 2) or args[0] not in SCENARIOS or (len(args) == 2 and args[1] != "--contract-auth"):
         raise SystemExit(f"Usage: {sys.argv[0]} <{'|'.join(SCENARIOS)}> [--contract-auth]")
     scenario = args[0]
     contract_auth = len(args) == 2
-    if contract_auth and scenario not in CONTRACT_AUTH_SCENARIOS:
-        raise SystemExit(f"--contract-auth is only supported for: {', '.join(sorted(CONTRACT_AUTH_SCENARIOS))}")
-    if contract_auth:
-        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "computer_workspace"))
-        from deletion_auth_fixture import ContractAuthCluster
-
-        cluster = ContractAuthCluster()
-        print("DETAIL auth=explicit-contract-fixture", flush=True)
-    else:
-        cluster = Cluster()
-        print("DETAIL auth=real-isolated-cloud", flush=True)
+    cluster = Cluster(contract_auth=contract_auth)
+    print(
+        "DETAIL auth=explicit-contract-fixture" if contract_auth else "DETAIL auth=real-isolated-cloud",
+        flush=True,
+    )
     outcome = "FAIL"
     try:
         SCENARIOS[scenario](cluster)

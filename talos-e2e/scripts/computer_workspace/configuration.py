@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 import uuid
 import json
+import os
 import sys
 import threading
 import yaml
@@ -50,7 +51,12 @@ def configuration(cluster):
     require(not any(model['name'] == marker for model in data(http(f'{cluster.url}/v1/models?{qb}', token=token, computer_id=bid))['models']), 'Configuration leaked to another Computer')
     passed('config_commit_and_runtime_publication_are_node_local')
     # Restore the fixture's real credentials before issuing any model calls.
-    node_env.write_bytes(original_env)
+    if os.environ.get('TALOS_E2E_CASE_MODEL_MODE') == 'mock':
+        # PUT /v1/config migrates mock provider keys into node .env; drop only the test OpenAI secret.
+        kept = [line for line in node_env.read_text().splitlines(keepends=True) if secret not in line]
+        node_env.write_text(''.join(kept))
+    else:
+        node_env.write_bytes(original_env)
     data(http(f'{cluster.url}/v1/config/reload?{qa}', {}, token, computer_id=aid))
 
     search = data(http(f'{cluster.url}/v1/config/webSearch?{qa}', token=token, computer_id=aid))['config']
@@ -143,7 +149,7 @@ def configuration(cluster):
 
 
     cluster.stop(a['process'])
-    cluster.start_node('alice-a')
+    cluster.restart_node('alice-a')
     wait_for(lambda: cluster.info('alice-a').get('available'), 'Configuration Computer restarted')
     catalog = data(http(f'{cluster.url}/v1/models?{qa}', token=token, computer_id=aid))
     require(any(model['name'] == marker for model in catalog['models']), 'Committed configuration was lost on restart')

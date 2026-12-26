@@ -2,7 +2,9 @@
 
 运行：`just e2e-group 17_multi_computer`。
 
-每个场景启动真实 Cloud Auth、一个独立 `talos-connections`（中继与节点注册平面），以及两个完整 `talos-server` 实例（`talos-a` 与 `talos-b`），分别使用隔离的 HOME、Workspace、端口、`data/talos.db` 和日志。两个 `talos-server` 实例均通过出站 WSS Relay（`/talos/product/connect`）注册到 `talos-connections`。首个 Cloud 管理员账号仅用于完成新实例引导，业务节点与孤立校验均基于普通账号 `alice` 与 `bob`。
+> Default mock mode runs `02_routing`–`06_parity` with local `mockllm` and `multi_computer_auth` contract auth (leaving `01_registration`, `07_lease_expiry`, and `08_rpc_boundaries` free with `multi_computer_auth`). To run against real Cloud Auth and live model providers, run `just e2e --group 17_multi_computer --model-mode live`.
+
+每个场景启动真实 Cloud Auth（or local contract auth under `multi_computer_auth`）、一个独立 `talos-connections`（中继与节点注册平面），以及两个完整 `talos-server` 实例（`talos-a` 与 `talos-b`），分别使用隔离的 HOME、Workspace、端口、`data/talos.db` 和日志。两个 `talos-server` 实例均通过出站 WSS Relay（`/talos/product/connect`）注册到 `talos-connections`。首个 Cloud 管理员账号仅用于完成新实例引导，业务节点与孤立校验均基于普通账号 `alice` 与 `bob`。
 
 | 场景 | 必须观察到的行为 |
 | --- | --- |
