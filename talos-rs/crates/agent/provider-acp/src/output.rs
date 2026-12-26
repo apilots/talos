@@ -26,6 +26,7 @@ pub(crate) struct TurnOutput {
     message_positions: HashMap<(bool, schema::MessageId), usize>,
     anonymous_role: Option<bool>,
     tools: BTreeMap<String, Tool>,
+    last_tool_call: Option<String>,
     terminals: BTreeMap<String, Terminal>,
     files: crate::files::TurnFiles,
     context_window: ContextWindowState,
@@ -74,6 +75,7 @@ impl TurnOutput {
             message_positions: HashMap::new(),
             anonymous_role: None,
             tools: BTreeMap::new(),
+            last_tool_call: None,
             terminals: BTreeMap::new(),
             files: Default::default(),
             context_window,
@@ -84,6 +86,38 @@ impl TurnOutput {
 
     pub(crate) fn context_window(&self) -> ContextWindowState {
         self.context_window.clone()
+    }
+
+    pub(crate) fn turn_error(&self, error: TalosError) -> TalosError {
+        let (error, _) = sanitize_turn_sdk_error(error);
+        if error.is_code(ErrorCode::Cancelled) {
+            return error;
+        }
+        let last_tool_call = self
+            .last_tool_call
+            .as_deref()
+            .and_then(|id| self.tools.get(id))
+            .map(|tool| {
+                let kind = tool
+                    .snapshot
+                    .kind
+                    .value()
+                    .filter(|kind| !matches!(kind, schema::ToolKind::Unknown(_)));
+                let status = tool
+                    .snapshot
+                    .status
+                    .value()
+                    .filter(|status| !matches!(status, schema::ToolCallStatus::Other(_)));
+                format!(
+                    "message_id={} kind={kind:?} status={status:?}",
+                    tool.handle.message_id()
+                )
+            })
+            .unwrap_or_else(|| "none".to_owned());
+        error.context(format!(
+            "ACP turn failure: tool_call_count={} last_tool_call={last_tool_call}",
+            self.tools.len()
+        ))
     }
 
     pub(crate) fn take_available_commands(&mut self) -> Option<Vec<schema::AvailableCommand>> {
@@ -240,13 +274,29 @@ impl TurnOutput {
                         ));
                     }
                     schema::StopReason::Error(reason) => {
-                        return Err(TalosError::new(
-                            ErrorCode::InternalError,
-                            reason.error.map_or_else(
-                                || "ACP Agent reported execution failure".into(),
-                                |error| error.to_string(),
-                            ),
-                        ));
+                        let error = match reason.error {
+                            Some(source) => {
+                                let safe = schema::Error::from(source.code);
+                                match source.code {
+                                    schema::ErrorCode::AuthRequired => TalosError::from_source(
+                                        ErrorCode::Unauthenticated,
+                                        "ACP Agent authentication required",
+                                        safe,
+                                    ),
+                                    schema::ErrorCode::RequestCancelled => TalosError::from_source(
+                                        ErrorCode::Cancelled,
+                                        "ACP Agent operation was cancelled",
+                                        safe,
+                                    ),
+                                    _ => {
+                                        TalosError::internal("ACP Agent reported execution failure")
+                                            .with_source(safe)
+                                    }
+                                }
+                            }
+                            None => TalosError::internal("ACP Agent reported execution failure"),
+                        };
+                        return Err(error);
                     }
                     _ => {
                         return Err(TalosError::new(
@@ -340,6 +390,7 @@ impl TurnOutput {
         self.message_positions.clear();
         self.anonymous_role = None;
         self.tools.clear();
+        self.last_tool_call = None;
         Ok(())
     }
 
@@ -452,6 +503,7 @@ impl TurnOutput {
                     blocks: Vec::new(),
                 },
             );
+            self.last_tool_call = Some(key.clone());
         }
         let tool = self.tools.get_mut(&key).expect("inserted ACP Tool");
         let replace = !update.content.is_undefined();
@@ -717,6 +769,33 @@ pub(crate) fn token_usage(usage: &schema::Usage) -> AgentResult<TokenUsage> {
         cache_creation_input_tokens: usage.cached_write_tokens.map(count).transpose()?,
         cache_read_input_tokens: usage.cached_read_tokens.map(count).transpose()?,
     })
+}
+
+/// Redact raw ACP SDK errors during Turn setup before foreground output exists.
+pub(crate) fn turn_setup_error(error: TalosError) -> TalosError {
+    match sanitize_turn_sdk_error(error) {
+        (error, false) => error,
+        (error, true) if error.is_code(ErrorCode::Cancelled) => error,
+        (error, true) => error.context("ACP turn failure: tool_call_count=0 last_tool_call=none"),
+    }
+}
+
+fn sanitize_turn_sdk_error(error: TalosError) -> (TalosError, bool) {
+    let Some(sdk_code) = std::error::Error::source(&error)
+        .and_then(|source| source.downcast_ref::<agent_client_protocol::Error>())
+        .map(|sdk| sdk.code)
+    else {
+        return (error, false);
+    };
+    let message = match error.error_code() {
+        ErrorCode::Cancelled => "ACP Agent operation was cancelled",
+        ErrorCode::Unauthenticated => "ACP Agent authentication required",
+        _ => "ACP Agent operation failed",
+    };
+    let redacted = error
+        .redact_message(message)
+        .with_source(agent_client_protocol::Error::from(sdk_code));
+    (redacted, true)
 }
 
 #[cfg(test)]

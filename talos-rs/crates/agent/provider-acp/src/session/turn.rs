@@ -177,7 +177,11 @@ impl AcpSession {
                     match self.receive(live, foreground, turn, event).await {
                         Ok(Some(result)) => return Ok(result),
                         Ok(None) => (),
-                        Err(error) => { foreground.reject(error.clone()); return Err(error); }
+                        Err(error) => {
+                            let error = foreground.output.turn_error(error);
+                            foreground.reject(error.clone());
+                            return Err(error);
+                        }
                     }
                 }
                 delivery = turn.input.receive(), if accept_input => {
@@ -227,6 +231,7 @@ impl AcpSession {
                     return Ok(Some(result));
                 }
                 Err(error) => {
+                    let error = foreground.output.turn_error(error);
                     delivery.reject(error.clone());
                     return Err(error);
                 }
@@ -243,7 +248,7 @@ impl AcpSession {
         match submission {
             Ok(Submission::Accepted) => delivery.accept(),
             Ok(Submission::AwaitingAck) => foreground.delivery = Some(delivery),
-            Err(error) => delivery.reject(error),
+            Err(error) => delivery.reject(foreground.output.turn_error(error)),
         }
         Ok(None)
     }

@@ -214,6 +214,16 @@ impl TalosError {
         self
     }
 
+    /// Replace the public explanation, reset private diagnostics, and clear the
+    /// raw source while preserving the original classification, location and backtrace.
+    pub fn redact_message(mut self, message: &'static str) -> Self {
+        let code = self.state.error.code;
+        self.state.error = ApiError::with_message(code, message);
+        self.state.diagnostic = message.to_owned();
+        self.state.source = None;
+        self
+    }
+
     /// Append a bounded detail intended for the requesting client.
     pub fn with_public_detail(mut self, detail: &str) -> Self {
         const MAX_DETAIL_CHARS: usize = 2048;

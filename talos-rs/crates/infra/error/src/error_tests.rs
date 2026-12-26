@@ -164,3 +164,30 @@ fn talos_error_keeps_internal_diagnostics_out_of_public_error() {
         )
     );
 }
+
+#[test]
+fn redact_message_preserves_code_and_capture_while_clearing_raw_details() {
+    let original = TalosError::from_source(
+        ErrorCode::ProviderUnavailable,
+        "raw secret public",
+        std::io::Error::other("raw secret source"),
+    )
+    .context("raw secret context");
+    let orig_bt = original.backtrace() as *const _;
+    let orig_loc = original.location();
+
+    let redacted = original
+        .redact_message("Safe public failure")
+        .with_source(std::io::Error::other("safe code"));
+
+    assert!(std::ptr::eq(redacted.backtrace(), orig_bt));
+    assert_eq!(redacted.location(), orig_loc);
+    assert_eq!(
+        redacted.to_api_error(),
+        ApiError::with_message(ErrorCode::ProviderUnavailable, "Safe public failure")
+    );
+    assert_eq!(redacted.diagnostic_message(), "Safe public failure");
+    assert_eq!(redacted.source().unwrap().to_string(), "safe code");
+    assert!(!redacted.diagnostic_message().contains("raw secret"));
+    assert!(!redacted.to_api_error().message.contains("raw secret"));
+}
