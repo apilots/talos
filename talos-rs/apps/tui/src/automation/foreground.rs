@@ -157,10 +157,10 @@ impl ForegroundAutomation {
         identity: &talos_sdk::AgentTurnRef,
         message_id: &str,
     ) -> bool {
-        if !self
+        if self
             .queued
             .get(message_id)
-            .is_some_and(|(session, _)| session == &identity.session_id)
+            .is_none_or(|(session, _)| session != &identity.session_id)
         {
             return false;
         }
