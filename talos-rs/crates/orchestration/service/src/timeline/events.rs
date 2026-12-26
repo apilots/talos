@@ -16,6 +16,7 @@ pub struct TimelineEventService {
     pub(crate) source: Option<agent_protocol::AgentSessionContext>,
     pub(crate) session_store: Option<Arc<dyn talos_store::session::SessionStore>>,
     pub(crate) execution_store: Option<Arc<talos_store::SqliteExecutionStore>>,
+    pub(super) stopped: tokio_util::sync::CancellationToken,
     #[cfg(test)]
     pub(super) test_session_store: Option<Arc<talos_store::session::SqliteSessionStore>>,
     #[cfg(test)]
@@ -27,7 +28,11 @@ pub struct TimelineEventService {
 impl TimelineEventService {
     pub(crate) async fn history_generation(&self, session_id: &str) -> TalosResult<Option<u64>> {
         let scope = self.history_source(session_id).await?;
-        self.journal().await?.history_generation(&scope).await
+        crate::service::while_running(
+            &self.stopped,
+            self.journal().await?.history_generation(&scope),
+        )
+        .await
     }
 
     pub fn new(
@@ -39,6 +44,7 @@ impl TimelineEventService {
             source: None,
             session_store: None,
             execution_store: None,
+            stopped: Default::default(),
             #[cfg(test)]
             test_session_store: Some(execution_store),
             live_tx: broadcast::channel(1_024).0,
@@ -49,12 +55,13 @@ impl TimelineEventService {
     pub(crate) fn with_readers(
         &self,
         session_store: Arc<dyn talos_store::session::SessionStore>,
-        execution_store: Option<Arc<talos_store::SqliteExecutionStore>>,
+        capabilities: &crate::ExecutionCapabilities,
     ) -> Self {
         Self {
             source: self.source.clone(),
             session_store: Some(session_store),
-            execution_store,
+            execution_store: capabilities.execution_store().cloned(),
+            stopped: capabilities.stop_token(),
             #[cfg(test)]
             test_session_store: None,
             #[cfg(test)]
@@ -67,14 +74,7 @@ impl TimelineEventService {
     pub(crate) fn with_source(&self, scope: agent_protocol::AgentSessionContext) -> Self {
         Self {
             source: Some(scope),
-            session_store: self.session_store.clone(),
-            execution_store: self.execution_store.clone(),
-            #[cfg(test)]
-            test_session_store: self.test_session_store.clone(),
-            #[cfg(test)]
-            probe: self.probe.clone(),
-            live_tx: self.live_tx.clone(),
-            active_tx: self.active_tx.clone(),
+            ..self.clone()
         }
     }
 
@@ -128,7 +128,8 @@ impl TimelineEventService {
         params: agent_protocol::AgentSessionEventsParams,
     ) -> TalosResult<agent_protocol::AgentSessionEventsResult> {
         let store = self.journal().await?;
-        let page = store.read_history_events(params).await?;
+        let page =
+            crate::service::while_running(&self.stopped, store.read_history_events(params)).await?;
         #[cfg(test)]
         if self.execution_store.is_none() {
             self.probe.read_events(page.events.len());
@@ -140,8 +141,11 @@ impl TimelineEventService {
         mut params: agent_protocol::AgentExecutionPayloadParams,
     ) -> TalosResult<agent_protocol::AgentExecutionPayloadResult> {
         let store = self.journal().await?;
-        params.session = store.history_scope(params.session).await?;
-        store.read_payload(params).await
+        crate::service::while_running(&self.stopped, async {
+            params.session = store.history_scope(params.session).await?;
+            store.read_payload(params).await
+        })
+        .await
     }
 
     pub(crate) async fn history_source(
@@ -364,7 +368,11 @@ impl TimelineEventService {
         session_id: &str,
     ) -> TalosResult<Option<talos_agent_api::TimelineActiveTurn>> {
         let (store, scope, generation) = self.timeline_scope(session_id).await?;
-        let active = store.timeline_active_turn(&scope, generation).await?;
+        let active = crate::service::while_running(
+            &self.stopped,
+            store.timeline_active_turn(&scope, generation),
+        )
+        .await?;
         #[cfg(test)]
         if self.execution_store.is_none() {
             self.probe.after_query(None).await;

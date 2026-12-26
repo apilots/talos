@@ -605,6 +605,19 @@ async fn r01_runtime_and_management_enforce_worktree_and_directory_immutability_
     .is_code(ErrorCode::Conflict));
     assert_eq!(e.snap("bound-codex").await, before_live);
 
+    let history_request = talos_types::SessionHistoryRequest {
+        session_id: "placed-codex".into(),
+        passive: false,
+        cursor: None,
+        sort: None,
+        limit: Some(20),
+    };
+    let history = svc
+        .get_session_history(&actor(), history_request.clone())
+        .await
+        .unwrap();
+    assert!(!history.data.is_empty());
+    let live_profile = svc.read_profile(&actor()).await.unwrap();
     host.shutdown().await.unwrap();
     rt.shutdown().await.unwrap();
     drop((reg, svc, host, rt));
@@ -617,6 +630,22 @@ async fn r01_runtime_and_management_enforce_worktree_and_directory_immutability_
         .unwrap();
     let (mgmt_svc, _) =
         service_from_caps(e.storage.clone(), &e.config, mgmt.execution_capabilities()).await;
+    // The management journal can replay authorized history without starting ACP.
+    assert_eq!(
+        mgmt_svc
+            .get_session_history(&actor(), history_request.clone())
+            .await
+            .unwrap(),
+        history
+    );
+    assert!(mgmt_svc
+        .get_session_history(&Actor::regular("bob"), history_request)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::ResourceNotFound));
+    let profile = mgmt_svc.read_profile(&actor()).await.unwrap();
+    assert_eq!(profile.session_count, live_profile.session_count);
+    assert_eq!(profile.usage, live_profile.usage);
     assert_bound_codex_matrix(&e, &mgmt_svc, &mgmt.worktrees).await;
     wt(&mgmt_svc, rebind("unbound-codex", &e.wt2)).await;
     wt(&mgmt_svc, unbind("unbound-codex")).await;

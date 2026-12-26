@@ -412,9 +412,7 @@ impl TurnService {
             .ensure_local_node_available(talos_types::LOCAL_COMPUTER_ID)
             .await?;
         let scope = sessions.build_agent_session_context(session).await?;
-        self.core
-            .execution_store()?
-            .command_replay(&scope, command)
+        self.while_running(self.core.execution_store()?.command_replay(&scope, command))
             .await
     }
 

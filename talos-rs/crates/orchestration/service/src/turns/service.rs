@@ -31,6 +31,13 @@ pub(crate) struct TurnService {
 }
 
 impl TurnService {
+    pub(crate) async fn while_running<T>(
+        &self,
+        operation: impl std::future::Future<Output = TalosResult<T>>,
+    ) -> TalosResult<T> {
+        crate::service::while_running(&self.core.stopped, operation).await
+    }
+
     /// Assemble Turn orchestration around focused execution, delivery, and queue owners.
     pub(crate) fn new(
         capabilities: ExecutionCapabilities,

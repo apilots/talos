@@ -30,7 +30,10 @@ impl TimelineEventService {
     ) -> TalosResult<(Arc<SqliteExecutionStore>, AgentSessionContext, u64)> {
         let scope = self.history_source(id).await?;
         let store = self.journal().await?;
-        let generation = store.history_generation(&scope).await?.unwrap_or_default();
+        let generation =
+            crate::service::while_running(&self.stopped, store.history_generation(&scope))
+                .await?
+                .unwrap_or_default();
         #[cfg(test)]
         if self.execution_store.is_none() {
             talos_store::test_fixtures::seed_events(&store, id, generation, &[]).await?;
@@ -43,7 +46,11 @@ impl TimelineEventService {
         query: PositionQuery,
     ) -> TalosResult<PositionPage> {
         let (store, scope, generation) = self.timeline_scope(id).await?;
-        let page = store.timeline_positions(&scope, generation, &query).await?;
+        let page = crate::service::while_running(
+            &self.stopped,
+            store.timeline_positions(&scope, generation, &query),
+        )
+        .await?;
         #[cfg(test)]
         if self.execution_store.is_none() {
             self.probe.after_query(Some(&query.filter)).await;

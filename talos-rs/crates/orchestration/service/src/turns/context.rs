@@ -373,6 +373,13 @@ impl ExecutionCapabilities {
         }
     }
 
+    pub(crate) fn stop_token(&self) -> CancellationToken {
+        match &self.mode {
+            ExecutionMode::Live { stopped, .. } => stopped.clone(),
+            _ => CancellationToken::new(),
+        }
+    }
+
     pub(crate) fn execution_store(&self) -> Option<&Arc<talos_store::SqliteExecutionStore>> {
         if let Some(j) = self.journal() {
             return Some(&j.execution_store);

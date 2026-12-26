@@ -147,3 +147,21 @@ async fn only_committed_records_are_published_to_live_subscribers() {
 
     assert_eq!(received, published[0]);
 }
+
+#[tokio::test]
+async fn stopped_journal_rejects_new_reads_and_cancels_pending_queries() {
+    let (_, events) = timeline_fixture().await;
+    let pending = crate::service::while_running::<()>(&events.stopped, std::future::pending());
+    tokio::pin!(pending);
+    assert!(futures_util::poll!(&mut pending).is_pending());
+    events.stopped.cancel();
+    assert!(pending
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ServiceUnavailable));
+    assert!(events
+        .latest_event_id("session-1")
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ServiceUnavailable));
+}

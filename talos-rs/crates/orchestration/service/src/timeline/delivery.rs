@@ -12,9 +12,11 @@ impl TimelineEventService {
         id: &str,
     ) -> TalosResult<Option<AgentSessionEventCursor>> {
         let (store, scope, generation) = self.timeline_scope(id).await?;
-        let reply = store
-            .read_delivery(&scope, generation, DeliveryRead::Cursor)
-            .await?;
+        let reply = crate::service::while_running(
+            &self.stopped,
+            store.read_delivery(&scope, generation, DeliveryRead::Cursor),
+        )
+        .await?;
         Ok(
             (reply.delivered_offset > 0).then(|| AgentSessionEventCursor {
                 session_id: id.into(),
@@ -26,9 +28,11 @@ impl TimelineEventService {
 
     pub(crate) async fn pending_settlements(&self, id: &str) -> TalosResult<Vec<PendingEffect>> {
         let (store, scope, generation) = self.timeline_scope(id).await?;
-        let reply = store
-            .read_delivery(&scope, generation, DeliveryRead::Pending)
-            .await?;
+        let reply = crate::service::while_running(
+            &self.stopped,
+            store.read_delivery(&scope, generation, DeliveryRead::Pending),
+        )
+        .await?;
         Ok(reply.pending)
     }
 }

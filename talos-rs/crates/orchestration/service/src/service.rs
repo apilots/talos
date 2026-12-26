@@ -14,6 +14,19 @@ use crate::{
 
 pub type ServiceResult<T> = talos_error::TalosResult<T>;
 
+/// Local journal queries stop with their execution host. Committed writes use
+/// their existing transaction and settlement rules instead.
+pub(crate) async fn while_running<T>(
+    stopped: &tokio_util::sync::CancellationToken,
+    operation: impl std::future::Future<Output = ServiceResult<T>>,
+) -> ServiceResult<T> {
+    tokio::select! {
+        biased;
+        _=stopped.cancelled()=>Err(talos_error::TalosError::new(talos_error::ErrorCode::ServiceUnavailable,"Execution entry has stopped.")),
+        result=operation=>result,
+    }
+}
+
 #[derive(Clone)]
 pub struct TalosService {
     pub(crate) agent_metadata: Option<Arc<dyn talos_store::agent::AgentStore>>,
@@ -183,10 +196,8 @@ impl TalosService {
             Some(nodes.clone()),
             &capabilities,
         ));
-        let event_service = Arc::new(event_service.with_readers(
-            session_store.clone(),
-            capabilities.execution_store().cloned(),
-        ));
+        let event_service =
+            Arc::new(event_service.with_readers(session_store.clone(), &capabilities));
         let execution_gate = nodes.admission_gates();
         let access = ResourceAccessService::with_services(
             sessions.clone(),

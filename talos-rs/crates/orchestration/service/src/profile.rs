@@ -91,7 +91,9 @@ impl TalosService {
             )
             .await?;
         self.sessions.ensure_local_node_available(&node).await?;
-        self.profile_store()?.read_profile(&actor.user_id).await
+        self.turns
+            .while_running(self.profile_store()?.read_profile(&actor.user_id))
+            .await
     }
 
     /// Run bounded retention on an already running Computer without waking it.
@@ -108,8 +110,8 @@ impl TalosService {
             return Ok(None);
         }
         self.sessions.ensure_local_node_available(node).await?;
-        self.profile_store()?
-            .retain_profile(request)
+        self.turns
+            .while_running(self.profile_store()?.retain_profile(request))
             .await
             .map(Some)
     }
