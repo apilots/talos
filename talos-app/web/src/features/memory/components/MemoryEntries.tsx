@@ -32,15 +32,18 @@ export function MemoryEntries({ overview, memory, openDate, showGraph, target, r
   const [period, setPeriod] = useState(30);
   const [offset, setOffset] = useState(0);
   const [day, setDay] = useState(0);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDay(offset), 220);
-    return () => window.clearTimeout(timer);
-  }, [offset]);
   const [now, setNow] = useState(currentTime);
+  useEffect(() => {
+    if (offset === day) return;
+    const timer = window.setTimeout(() => {
+      if (offset === 0) setNow(currentTime());
+      setDay(offset);
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [offset, day]);
   useEffect(() => {
     if (!overview || target || day !== 0) return;
     const refresh = () => setNow(currentTime());
-    refresh();
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
   }, [overview, target, day]);
