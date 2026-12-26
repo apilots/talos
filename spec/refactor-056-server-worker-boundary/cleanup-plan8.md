@@ -2,11 +2,11 @@
 
 [Design](design.md) · [PR #347](https://github.com/apilots/talos/pull/347) · [Previous F01–F04, R01–R13 and B01–B09 evidence](https://github.com/apilots/talos/blob/9937c10120838b767e4fa4d182379f36ef81ec54/spec/refactor-056-server-worker-boundary/cleanup-plan8.md)
 
-**Local changes integrated. Merge on hold.** This pass starts at
+**PR validation in progress. Merge on hold.** This pass starts at
 `9937c1012`, which includes main through `f5d0eb126` (#352). The earlier record
 covers multiple builds. Its completed items establish regression expectations.
-This checklist supersedes the earlier work order. The owner has paused CI
-monitoring and requested local work. Publication and merge are separate decisions.
+This checklist supersedes the earlier work order. PR validation resumed
+at `1235f087e`. Publication and merge are separate decisions.
 
 **Retire hosted Managed Talo compute and the messaging Channel integration.** Removing distributed Worker RPC,
 its routing machinery and obsolete abstractions must preserve every other user
@@ -196,8 +196,8 @@ Keep the same client contract across the direct, relayed and embedded paths.
 
 1. Run D01–D03, D04–D05 and D06–D07 in independent worktrees. The Timeline owner also handles the delivery fixture. Integrate shared files once at the main worktree.
 2. Apply D08 to the integrated production interfaces. Keep corrections with the writer responsible for that scope. Review each new diff against its last reviewed commit and check merge resolutions separately.
-3. Run D09–D10 on the assembled code. Update the evidence ledger for every change that affects a previous result. Keep uncertain cleanup fenced even if it blocks a new operation. R09 remains open for cases with no resource-owner proof.
-4. Stop at a locally verified candidate. Resume remote checks only when requested. Wait for explicit authorization before merging into main.
+3. Run D09–D10 on the assembled code. Update the evidence ledger for every change that affects a previous result. Keep uncertain cleanup fenced even if it blocks a new operation. Test rejection when resource-owner proof is unavailable.
+4. Run CI on the reviewed PR head. Wait for explicit authorization before merging into main.
 
 ### Acceptance across twelve surfaces
 
@@ -226,8 +226,8 @@ Keep the same client contract across the direct, relayed and embedded paths.
 ## Current local results
 
 Local integration includes main through `ddbf56afc` (#353), incorporated at
-`a53014d58`. It changes the isolated test infrastructure. The published
-baseline for this worklist remains `9937c1012`.
+`a53014d58`. It changes the isolated test infrastructure. The original
+baseline for this worklist was `9937c1012`.
 
 | Scope | Local disposition |
 | --- | --- |
@@ -235,7 +235,7 @@ baseline for this worklist remains `9937c1012`.
 | D04–D05 | `64073f9f1` removes obsolete flags and the empty gate owner. `677fb606c` uses SessionBinding for identity and reloads SessionRecord to resolve persisted settings. It checks the authorized identity again before use. |
 | D06–D07 | `a07853441`, `c3f05de95`, `3ddf642ec` and `a9ca22cf4` consolidate duplicate assertions and shared setup. Retain distinct Host retirement, Service recovery, authorization, invalid-input, ordering and delivery coverage. |
 | D08 | `de92bc66d` guards Timeline storage access. `5aae3e275` drops a terminal error wrapper and `db75451ce` replaces internal Automation request envelopes with local operations. Keep public error contracts and separate plugin preparation and durable installation identities. |
-| D09 | `3621475f5` makes unknown attachment support visible while preserving plain text. Unconfirmed native and Dream cleanup stays fenced. R09 remains open wherever proof from the resource owner is unavailable. |
+| D09 | `3621475f5` makes unknown attachment support visible while preserving plain text. Unconfirmed native and Dream cleanup stays fenced. The recovery rules below govern confirmed and unknown outcomes. |
 
 ### Independent incremental review
 
@@ -301,12 +301,84 @@ integrated code. The ranges below exclude unrelated upstream work.
   Agent harness or concrete Agent providers. Embedded delegates to Gateway.
   The inferred-call guard uses source patterns and cannot prove every Rust type relationship.
 
-### Outstanding release evidence
+### R09 recovery rules and PR acceptance
 
-The final two commits changed Store tests and Service subscription handling.
-The earlier E2E and 18-package results belong to the indicated revisions.
-This pass does not certify every release surface on one build. Full Desktop
-interaction, live Cloud, the privileged Linux scenario and final CI were
-not repeated here. Unknown native or Dream cleanup still requires resource
-owner evidence. CI monitoring remains paused. No publication, deployment or
-merge into main was performed.
+A cleanup receipt proves resource release only. The operation result, journal
+cursor and product commit remain separate facts. Service owns this distinction.
+
+- Save the pending marker before dispatch. Only the original reservation can
+  record settlement. Match operation ID, Session, user, workspace, Provider,
+  optional Agent, cursor and active Turn. Reject stale or duplicated receipts.
+- Native Clear requires confirmed Clear. Retire requires Clear followed by
+  Close. With a matching receipt, resume the outstanding journal transaction
+  under the home lease without calling the Provider again. Preserve the live
+  target check for Clear. Retire can finish without a removed Provider after
+  the original cursor or an already committed retirement has been verified.
+- Dream records usage before returning. Recover the recorded outcome independently
+  of resource cleanup. A failed formation cannot become a successful result
+  by virtue of the cleanup receipt. Reopening must not repeat the model call.
+- Partial retirement, failed receipt persistence, unidentified operations or
+  unconfirmed resource release remain blocked. A cold cache, timeout or
+  process restart cannot establish release. No automatic override is provided.
+
+The `d1b12dd80` recovery changes passed 543 Service tests at four test threads.
+One Automation test exceeded its existing timeout at higher concurrency.
+Local ACP fixtures exercised the Codex adapter and runtime restart. The 48
+selected Host and 20 transport and ACP checks passed. Abrupt process-exit
+tests used an instrumented Provider and a real journal. They did not kill
+a production ACP process.
+
+At `1235f087e`, official Cloud device authorization used an isolated local
+Connections service and a local Server. Registration, advancing heartbeats,
+Connections restart, routed GET/PUT/GET, Server restart with the same node
+and a final routed read succeeded. The run revoked its node and signed out.
+The first attempt to write a memory document failed. The successful round
+used the identity document. It establishes Relay read/write and persistence,
+without claiming a successful Cloud memory edit.
+
+The follow-up in `f5b06d8a6` verifies that a confirmed release survives
+interruption after successful, failed and cancelled Dream calls. Explicit
+cleanup uncertainty remains fenced. All 543 Service tests passed on this
+revision. The abrupt-exit cases verified one usage record after reopening.
+
+### Desktop and shared Web client
+
+The initial macOS Electron run used the app-server from `1235f087e`, a local
+controlled model, isolated homes and an isolated credential store. Both new
+and existing chats opened the native picker and supported cancellation.
+Separate automated file selection verified PNG and text file bytes, send
+and reloaded history. Screenshots distinguish hands-on interaction, page
+inspection and fault injection. External search and third-party account
+integrations were not exercised by this offline client.
+
+Repeated subscription termination exposed a live Turn with no recovery
+controls. The client now keeps observation status separate from execution.
+Four consecutive failures expose the controls. Opening a subscription alone
+does not reset this count. A new event or a stable connection resets it.
+Settling the Turn clears stale retry metadata while retaining a real error.
+The Service remains authoritative for the outcome. No retry is submitted
+automatically. The Electron run verified reconnect, manual refresh, stop and
+explicit retry in light and dark modes across wide and compact windows.
+The automatic path submitted one model request. Explicit retry added one.
+The final client change passed 390 chat tests.
+
+The first Turn showed refresh and stop in the injected interruption.
+The explicit retry case used an existing Session. In the later checks, 548
+frames of repeated disconnections retained the controls. Successful stop
+cleared the panel. An injected stop failure retained the error. The 102
+grouped screenshots and build fingerprints are kept with the local evidence.
+
+### CI feature ownership
+
+The first remote run at `1235f087e` failed the Server quality job because the
+matrix still requested the removed `acp` feature on `talos-service`. Keep
+the standalone Service library check and build ACP on `talos-base`, the owner
+of concrete Provider assembly. The default feature and standalone Server
+matrix remain required. No compatibility feature was introduced.
+
+### Remaining gates
+
+The isolated Cloud round, Desktop round and Rust package runs used the
+revisions stated above. No production deployment, installed-home migration
+or release is part of this validation. The final PR checks and maintainer
+review remain required before merge.
