@@ -3,6 +3,7 @@ use anyhow::{anyhow, Result};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Scenario {
     Smoke,
+    GatewayContract,
     AgentsE2e,
     Malformed,
     Replay,
@@ -24,6 +25,7 @@ pub(crate) enum Scenario {
 impl Scenario {
     pub(crate) fn parse(value: Option<&str>) -> Result<Self> {
         match value.unwrap_or("smoke") {
+            "gateway-contract" => Ok(Self::GatewayContract),
             "smoke" => Ok(Self::Smoke),
             "agents-e2e" | "personal-agents-e2e" => Ok(Self::AgentsE2e),
             "malformed" => Ok(Self::Malformed),

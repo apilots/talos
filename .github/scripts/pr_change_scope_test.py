@@ -32,6 +32,20 @@ class ChangeScopeTests(unittest.TestCase):
         roots = task_roots({'kind': 'harness', 'rust': [], 'frontend': [], 'binaries': []})
         self.assertIn('talos-bench/runtime', roots)
 
+    def test_gateway_contract_case_and_shared_owners(self):
+        case = '25_gateway_contracts/03_embedded.sh'
+        script = 'talos-e2e/scenarios/' + case
+        isolated = plan([script])
+        self.assertEqual(isolated['categories']['server']['scenarios']['include'][0]['cases'], [case])
+        self.assertEqual(set(isolated['categories']['server']['scenarios']['include'][0]['binaries']), {'test_client', 'mockllm', 'sandbox'})
+        for path in ('talos-e2e/scripts/gateway_contract.py',
+                     'talos-rs/apps/app-server-test-client/src/gateway_contract.rs',
+                     'talos-rs/crates/gateway/sdk/src/contract.rs'):
+            tasks = plan([path, script])['categories']['server']['scenarios']['include']
+            cases = [c for task in tasks for c in task['cases'] if c.startswith('25_gateway_contracts/')]
+            self.assertEqual(len(cases), 4, path)
+            self.assertEqual(len(set(cases)), 4, path)
+
     def test_automation_runtime_owners_select_hosted_business_acceptance(self):
         for path in [
             'talos-rs/crates/common/types/src/automation.rs',
@@ -476,7 +490,10 @@ class ChangeScopeTests(unittest.TestCase):
                             'talos-e2e/scripts/mock_computers.py'):
             handlers = impact([helper_path])
             self.assertFalse(handlers.rust or handlers.frontend, helper_path)
-            self.assertEqual(handlers.targets['server'], {HTTP_CHAT_TARGET} | migrated_all['server'], helper_path)
+            expected = {HTTP_CHAT_TARGET} | migrated_all['server']
+            if Path(helper_path).name in ('mock_config.py', 'mock_common.py', 'mock_tool_helpers.py'):
+                expected.add(SERVER_TARGETS['gateway-contracts'])
+            self.assertEqual(handlers.targets['server'], expected, helper_path)
             self.assertEqual(handlers.targets['tui'], {CLI_MOCK_TARGET} | migrated_all['tui'], helper_path)
             self.assertEqual(handlers.targets['webui'], migrated_all['webui'], helper_path)
             self.assertEqual(handlers.targets['desktop'], migrated_all['desktop'], helper_path)
