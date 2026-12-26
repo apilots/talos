@@ -86,8 +86,13 @@ def attempts(root, runs):
                 result = {"status": "INCOMPLETE", "seconds": None, "usage": []}
             else:
                 continue
+            execution = result.get("model_execution")
+            if execution:
+                billable = execution == "live"
+            else:
+                billable = (run.get("model_mode") or "live") == "live"
             yield case, {**result, "run": run, "directory": directory,
-                         "model_usage": summarize_usage(result.get("usage", []), run["prices"])}
+                         "model_usage": summarize_usage(result.get("usage", []), run["prices"], billable=billable)}
 
 
 def cell(value):
@@ -189,7 +194,7 @@ def render(root, runs, current):
         f"缓存命中 {cache_rate}（覆盖 {cache_denominator}/{inputs} 个已观测输入 tokens），"
         f"已观测估算费用 {priced}，其中补跑 {rerun_cost}。{without_usage} 次执行没有可归属的用量记录。", "",
         f"- 费率快照：{'、'.join(snapshot_links) or '未提供'}。", "",
-        "费用按每次 run 的费率快照估算。汇总耗时和费用包含补跑。"
+        "费用按每次 run 的费率快照估算（仅统计 live 实际模型执行，mock / fixture-only / no-model 不计入真实花费）。汇总耗时和费用包含补跑。"
         "缓存命中率按有缓存读数据的输入 tokens 加权。Profile 是既有用量快照，"
         "无法覆盖所有失败、取消、未落盘或远端调用，金额只代表可估价的部分。", "",
         "## 分组汇总", "",
@@ -212,7 +217,7 @@ def render(root, runs, current):
                               len(history), max(len(history) - 1, 0),
                               f"第 {first_pass} 次" if first_pass else "未通过",
                               duration(history), cost(observed(history))]))
-        lines += ["", *table(["Case", "执行", "结果", "耗时（秒）", "观测费用", "用量来源", "代码版本", "备注", "证据"])]
+        lines += ["", *table(["Case", "执行", "结果", "耗时（秒）", "观测费用", "模型执行", "用量来源", "代码版本", "备注", "证据"])]
         for case, history in cases:
             for n, attempt in enumerate(history, 1):
                 run = attempt["run"]
@@ -220,6 +225,7 @@ def render(root, runs, current):
                 log = attempt["directory"] / "scenario.log"
                 lines.append(row([Path(case).name, f"第 {n} 次" + (f"（补跑 {n - 1}）" if n > 1 else ""),
                                   attempt["status"], duration([attempt]), cost(attempt["model_usage"]),
+                                  attempt.get("model_execution") or "unknown",
                                   attempt.get("coverage", "N/A"),
                                   (run["revision"] or "N/A")[:12], escape(note, quote=False),
                                   f"[日志]({quote(log.relative_to(root).as_posix())})"]))

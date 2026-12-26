@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from pr_change_scope import ROOT, SCOPES, VERSION_PATTERNS, is_document, should_run, version_change_only, version_files
-from ci_impact import impact, rust_graph, frontend_graph, client_group_targets, SERVER_TARGETS, CONTAINER_CASES, SERVER_CONTAINER_CASES, PREVIEW_CASES, WORKSPACE_CASES, EXEC_TARGET, IMAGE_EVIDENCE_TARGET, TUI_TARGET, AUTOMATION_TARGET, AUTOMATION_WEB_TARGET, AUTOMATION_TUI_TARGET, HTTP_CHAT_TARGET, CLI_MOCK_TARGET, MULTI_COMPUTER_TARGET
+from ci_impact import impact, rust_graph, frontend_graph, client_group_targets, migrated_tasks, select_migrated, scenario_runner, CI_PROVIDED_ENV, SERVER_TARGETS, CONTAINER_CASES, SERVER_CONTAINER_CASES, PREVIEW_CASES, WORKSPACE_CASES, EXEC_TARGET, IMAGE_EVIDENCE_TARGET, TUI_TARGET, AUTOMATION_TARGET, AUTOMATION_WEB_TARGET, AUTOMATION_TUI_TARGET, HTTP_CHAT_TARGET, CLI_MOCK_TARGET, MULTI_COMPUTER_TARGET, PLUGIN_API_TARGET, RUNNING_TURN_TARGET
 from ci_plan import plan, scenario_task, task_roots
 
 
@@ -141,12 +141,17 @@ class ChangeScopeTests(unittest.TestCase):
         selected = plan(paths)
         cases = {case for category in selected['categories'].values()
                  for task in category['scenarios']['include'] for case in task['cases']}
+        extra_web = {
+            case for group, category, task_cases, _ in migrated_tasks(ROOT)
+            if group == '18_computer_workspace' and category == 'webui'
+            for case in task_cases
+        }
         self.assertEqual(cases, {'22_workspace_resources/01_resource_tabs.sh',
                                 '22_workspace_resources/02_desktop_resources.sh',
                                 '21_resource_preview/01_web_preview.sh',
                                 '21_resource_preview/02_desktop_preview.sh',
                                 '09_app_server/computer_deletion.sh',
-                                '24_automation/02_web_entry.sh'})
+                                '24_automation/02_web_entry.sh'} | extra_web)
         self.assertEqual(selected['test_build']['tests'], {})
         self.assertFalse(selected['installer'] or selected['mcp'])
 
@@ -243,7 +248,9 @@ class ChangeScopeTests(unittest.TestCase):
     def test_tui_leaf_selects_only_tui(self):
         result = impact(['talos-rs/apps/tui/src/render/chat_lines.rs'])
         self.assertEqual(result.rust, {'talos-tui'})
-        self.assertEqual(result.targets['tui'], {TUI_TARGET, AUTOMATION_TUI_TARGET})
+        extra_tui = (select_migrated(migrated_tasks(ROOT), groups={'08_tui'})['tui']
+                     | select_migrated(migrated_tasks(ROOT), groups={'13_interaction'}, categories={'tui'})['tui'])
+        self.assertEqual(result.targets['tui'], {TUI_TARGET, AUTOMATION_TUI_TARGET} | extra_tui)
         self.assertFalse(result.installer or result.mcp or result.frontend)
         self.assertFalse(result.targets['desktop'] or result.targets['server'] or result.targets['webui'])
 
@@ -253,11 +260,14 @@ class ChangeScopeTests(unittest.TestCase):
         selected = impact(paths)
         self.assertFalse(selected.rust or selected.installer or selected.targets['server'])
         self.assertEqual(selected.frontend, {'talos-web', 'talos-desktop'})
+        extra_desktop = select_migrated(
+            migrated_tasks(ROOT), groups={'13_interaction', '18_computer_workspace'}, categories={'desktop'}
+        )['desktop']
         self.assertEqual(selected.targets['desktop'], {
             'case:20_browser_workspace/03_desktop_browser',
             'case:20_browser_workspace/04_desktop_mcp',
             'case:21_resource_preview/02_desktop_preview',
-            'case:22_workspace_resources/02_desktop_resources'})
+            'case:22_workspace_resources/02_desktop_resources'} | extra_desktop)
 
     def test_mixed_inputs_equal_individual_unions(self):
         paths = ['talos-rs/apps/tui/src/render/chat_lines.rs',
@@ -277,7 +287,8 @@ class ChangeScopeTests(unittest.TestCase):
         self.assertIn('talos-server', graph.closure({'talos-service'}, reverse=True))
         self.assertIn('talos-tui', graph.closure({'talos-types'}, reverse=True))
         result = impact(['talos-rs/crates/orchestration/service/src/lib.rs'])
-        self.assertEqual(result.targets['server'], set(SERVER_TARGETS.values()) | CONTAINER_CASES['server'])
+        extra_server = select_migrated(migrated_tasks(ROOT), categories={'server'})['server']
+        self.assertEqual(result.targets['server'], set(SERVER_TARGETS.values()) | CONTAINER_CASES['server'] | extra_server)
         self.assertIn(TUI_TARGET, result.targets['tui'])
 
     def test_server_submodules_have_focused_scenarios(self):
@@ -346,25 +357,54 @@ class ChangeScopeTests(unittest.TestCase):
             '18_computer_workspace/12_output_logs.sh',
         }
         self.assertTrue(expected_cases <= set(all_cases))
-        excluded_cases = {
+        runner = scenario_runner(ROOT)
+        scenario_root = ROOT / 'talos-e2e/scenarios'
+        private_or_release = {
             '11_auth/cloud_gateway.sh', '18_computer_workspace/01_registration.sh',
             '15_tui_install/01_native_install.sh', '15_tui_install/02_linux_docker.sh',
-            '06_tools/public_deepseek_recovery.sh', '06_tools/read.sh',
         }
+        eligible_cases = {
+            case for case in runner.discover(scenario_root)
+            if case not in private_or_release
+            and runner.case_model_classification(runner.requirements(scenario_root, case, model_mode='mock')) in ('free', 'mock')
+            and 'cloud' not in runner.requirements(scenario_root, case, model_mode='mock').get('checks', [])
+            and not (set(runner.requirements(scenario_root, case, model_mode='mock').get('env', [])) - CI_PROVIDED_ENV)
+        }
+        excluded_cases = set(runner.discover(scenario_root)) - eligible_cases
+        self.assertEqual(set(all_cases), eligible_cases)
         self.assertTrue(excluded_cases.isdisjoint(all_cases))
         self.assertEqual(set(selected['build']['binaries']), {'server','cli','app_server','test_client','connections','mockllm','sandbox'})
         self.assertTrue(selected['installer'] and selected['mcp'])
 
     def test_public_ci_guards_and_binary_staging(self):
         for forbidden in (
-            'case:06_tools/public_deepseek_recovery',
-            'case:06_tools/read',
             'case:11_auth/cloud_gateway',
             'case:18_computer_workspace/01_registration',
         ):
             with self.subTest(forbidden=forbidden):
                 with self.assertRaises(ValueError):
                     scenario_task('server', forbidden)
+
+        import shutil
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'talos-e2e/scripts').mkdir(parents=True)
+            shutil.copyfile(ROOT / 'talos-e2e/scripts/runner.py', root / 'talos-e2e/scripts/runner.py')
+            group = root / 'talos-e2e/scenarios/06_tools'
+            group.mkdir(parents=True)
+            for name in ('live_only.sh', 'incomplete.sh', 'secret_env.sh'):
+                (group / name).write_text('#!/bin/sh\n')
+            (group / 'requirements.json').write_text(json.dumps({
+                'default': {'checks': ['model'], 'binaries': ['server']},
+                'cases': {
+                    'live_only.sh': {'model_mode': 'live_only'},
+                    'secret_env.sh': {'model_mode': 'mock', 'env': ['TALOS_WEB_SEARCH_TAVILY_API_KEY']},
+                },
+            }))
+            for forbidden in ('case:06_tools/live_only', 'case:06_tools/incomplete', 'case:06_tools/secret_env'):
+                with self.subTest(synthetic_forbidden=forbidden):
+                    with self.assertRaises(ValueError):
+                        scenario_task('server', forbidden, root)
 
         with patch.dict(os.environ, {'TALOS_E2E_MODEL_MODE': 'live'}):
             cli_task = scenario_task('tui', CLI_MOCK_TARGET)
@@ -420,17 +460,36 @@ class ChangeScopeTests(unittest.TestCase):
                      'talos-e2e/scripts/multi_computer/run.sh',
                      'talos-e2e/scripts/multi_computer/scenarios.py'):
             mc_tasks = plan([path])['categories']['server']['scenarios']['include']
-            self.assertEqual(len(mc_tasks), 1, path)
-            self.assertEqual(mc_tasks[0]['cases'], [
+            free_task = next(t for t in mc_tasks if '17_multi_computer/01_registration.sh' in t['cases'])
+            self.assertEqual(free_task['cases'], [
                 '17_multi_computer/01_registration.sh',
                 '17_multi_computer/07_lease_expiry.sh',
                 '17_multi_computer/08_rpc_boundaries.sh',
             ])
-            self.assertTrue(mc_tasks[0]['contract_auth'])
+            self.assertTrue(free_task['contract_auth'])
 
-        handlers = impact(['talos-e2e/scripts/mock_handlers.py'])
-        self.assertEqual(handlers.targets['server'], {HTTP_CHAT_TARGET})
-        self.assertEqual(handlers.targets['tui'], {CLI_MOCK_TARGET})
+        migrated_all = select_migrated(migrated_tasks(ROOT))
+        for helper_path in ('talos-e2e/scripts/mock_handlers.py',
+                            'talos-e2e/scripts/mock_common.py',
+                            'talos-e2e/scripts/mock_config.py',
+                            'talos-e2e/scripts/mock_functional.py',
+                            'talos-e2e/scripts/mock_computers.py'):
+            handlers = impact([helper_path])
+            self.assertFalse(handlers.rust or handlers.frontend, helper_path)
+            self.assertEqual(handlers.targets['server'], {HTTP_CHAT_TARGET} | migrated_all['server'], helper_path)
+            self.assertEqual(handlers.targets['tui'], {CLI_MOCK_TARGET} | migrated_all['tui'], helper_path)
+            self.assertEqual(handlers.targets['webui'], migrated_all['webui'], helper_path)
+            self.assertEqual(handlers.targets['desktop'], migrated_all['desktop'], helper_path)
+
+        app_server_decl = impact(['talos-e2e/scenarios/09_app_server/requirements.json'])
+        self.assertFalse(app_server_decl.rust or app_server_decl.frontend)
+        self.assertTrue({SERVER_TARGETS['app-server'], PLUGIN_API_TARGET} <= app_server_decl.targets['server'])
+        self.assertTrue({RUNNING_TURN_TARGET, SERVER_TARGETS['registration']} <= app_server_decl.targets['webui'])
+
+        for req_path in ('talos-e2e/scenarios/13_interaction/requirements.json',
+                         'talos-e2e/scenarios/18_computer_workspace/requirements.json'):
+            decl_impact = impact([req_path])
+            self.assertFalse(decl_impact.rust or decl_impact.frontend or decl_impact.is_full, req_path)
 
         for path in ('talos-rs/crates/common/llm/provider/src/protocol_provider.rs',
                      'talos-rs/crates/action/tools/src/tools/bash.rs'):
@@ -438,10 +497,104 @@ class ChangeScopeTests(unittest.TestCase):
             self.assertIn(CLI_MOCK_TARGET, selected.targets['tui'], path)
             self.assertIn(HTTP_CHAT_TARGET, selected.targets['server'], path)
 
+    def test_incremental_mock_migrations_are_discovered_and_isolated_cleanly(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copytree(ROOT / 'talos-e2e/scenarios', root / 'talos-e2e/scenarios')
+            (root / 'talos-e2e/scripts').mkdir(parents=True)
+            shutil.copyfile(ROOT / 'talos-e2e/scripts/runner.py', root / 'talos-e2e/scripts/runner.py')
+            for name in ('talos-rs', 'talos-app'):
+                (root / name).symlink_to(ROOT / name)
+            for decl in root.glob('talos-e2e/scenarios/*/requirements.json'):
+                group = decl.parent.name[:2]
+                if group not in ('06', '08', '09', '13', '17', '18'):
+                    continue
+                cfg = json.loads(decl.read_text())
+                for case in decl.parent.glob('*.sh'):
+                    row = cfg.setdefault('cases', {}).setdefault(case.name, {})
+                    merged = {**cfg.get('default', {}), **row}
+                    if 'model' not in merged.get('checks', []):
+                        continue
+                    row['model_mode'] = 'mock'
+                    row['checks'] = ['multi_computer_auth' if c == 'cloud' else c for c in merged['checks']]
+                    if 'env' in row:
+                        row['live_env'] = row.pop('env')
+                    if group == '13' and 'desktop' in case.name:
+                        row['binaries'] = ['app_server']
+                    if group == '09' and case.name == 'mcp_e2e.sh' and 'chrome' not in row['checks']:
+                        row['checks'].append('chrome')
+                decl.write_text(json.dumps(cfg))
+
+            full = plan(['justfile'], root=root)
+            all_tasks = [t for c in full['categories'].values() for t in c['scenarios']['include']]
+            all_cases = [case for t in all_tasks for case in t['cases']]
+            self.assertEqual(len(all_cases), len(set(all_cases)))
+            self.assertNotIn('11_auth/cloud_gateway.sh', all_cases)
+            self.assertNotIn('18_computer_workspace/01_registration.sh', all_cases)
+            self.assertIn('06_tools/public_deepseek_recovery.sh', all_cases)
+            self.assertIn('06_tools/web_search.sh', all_cases)
+            self.assertIn('13_interaction/user_action_desktop.sh', all_cases)
+            self.assertIn('17_multi_computer/02_routing.sh', all_cases)
+            self.assertIn('18_computer_workspace/10_oauth.sh', all_cases)
+            self.assertIn('18_computer_workspace/11_product_ui.sh', all_cases)
+            self.assertIn('18_computer_workspace/13_local_without_cloud.sh', all_cases)
+
+            oauth_task = next(t for t in all_tasks if '18_computer_workspace/10_oauth.sh' in t['cases'])
+            ui_task = next(t for t in all_tasks if '18_computer_workspace/11_product_ui.sh' in t['cases'])
+            local_task = next(t for t in all_tasks if '18_computer_workspace/13_local_without_cloud.sh' in t['cases'])
+            self.assertEqual(oauth_task['category'], 'server')
+            self.assertTrue(oauth_task['caddy'] and oauth_task['contract_auth'] and not oauth_task['chrome'])
+            self.assertEqual(ui_task['category'], 'webui')
+            self.assertTrue(ui_task['chrome'] and ui_task['caddy'] and ui_task['contract_auth'])
+            self.assertFalse(local_task['contract_auth'])
+            self.assertNotEqual(oauth_task['cases'], ui_task['cases'])
+
+            mc_scenarios = plan(['talos-e2e/scripts/multi_computer/scenarios.py'], root=root)
+            mc_cases = {c for cat in mc_scenarios['categories'].values() for t in cat['scenarios']['include'] for c in t['cases']}
+            self.assertTrue({'17_multi_computer/02_routing.sh', '18_computer_workspace/02_routing.sh'} <= mc_cases)
+            self.assertFalse(mc_scenarios['categories']['server']['quality'])
+
+            mock_helper = plan(['talos-e2e/scripts/mock_functional.py'], root=root)
+            self.assertFalse(mock_helper['categories']['server']['quality'])
+            self.assertFalse(mock_helper['categories']['tui']['quality'])
+
+            auth_fixture = plan(['talos-e2e/scripts/multi_computer/fixture.py'], root=root)
+            self.assertFalse(auth_fixture['categories']['server']['quality'])
+            auth_cases = {c for cat in auth_fixture['categories'].values() for t in cat['scenarios']['include'] for c in t['cases']}
+            self.assertTrue({'17_multi_computer/02_routing.sh', '18_computer_workspace/02_routing.sh', '09_app_server/computer_deletion.sh'} <= auth_cases)
+
+            reg = impact(['talos-e2e/scripts/computer_workspace/registration.py'], root=root)
+            self.assertTrue((WORKSPACE_CASES['desktop'] | PREVIEW_CASES['desktop']) <= reg.targets['desktop'])
+
+            cli_entry = plan(['talos-rs/apps/tui/src/cli/mod.rs'], root=root)
+            cli_cases = {c for t in cli_entry['categories']['tui']['scenarios']['include'] for c in t['cases']}
+            self.assertIn('06_tools/cli_memory_search.sh', cli_cases)
+            tui_render = plan(['talos-rs/apps/tui/src/render/chat_lines.rs'], root=root)
+            tui_render_cases = {c for t in tui_render['categories']['tui']['scenarios']['include'] for c in t['cases']}
+            self.assertNotIn('06_tools/cli_memory_search.sh', tui_render_cases)
+
+            service = plan(['talos-rs/crates/orchestration/service/src/lib.rs'], root=root)
+            service_tui = {c for t in service['categories']['tui']['scenarios']['include'] for c in t['cases']}
+            service_web = {c for t in service['categories']['webui']['scenarios']['include'] for c in t['cases']}
+            self.assertIn('06_tools/cli_memory_search.sh', service_tui)
+            self.assertIn('09_app_server/mcp_e2e.sh', service_web)
+            app_srv = plan(['talos-rs/crates/gateway/app-server/src/lib.rs'], root=root)
+            app_srv_web = {c for t in app_srv['categories']['webui']['scenarios']['include'] for c in t['cases']}
+            self.assertIn('09_app_server/mcp_e2e.sh', app_srv_web)
+
+            desktop_scripts = plan(['talos-app/desktop/scripts/desktop-cdp.mjs'], root=root)
+            desktop_scripts_web = {c for t in desktop_scripts['categories']['webui']['scenarios']['include'] for c in t['cases']}
+            self.assertIn('18_computer_workspace/11_product_ui.sh', desktop_scripts_web)
+            desktop_src = plan(['talos-app/desktop/src/browser-host.ts'], root=root)
+            desktop_src_web = {c for t in desktop_src['categories']['webui']['scenarios']['include'] for c in t['cases']}
+            self.assertNotIn('18_computer_workspace/11_product_ui.sh', desktop_src_web)
+
     def test_shared_auth_fixtures_preserve_broad_consumers_and_include_multi_computer(self):
         for path in ('talos-e2e/scripts/multi_computer/fixture.py',
                      'talos-e2e/scripts/computer_workspace/deletion_auth_fixture.py'):
             selected = impact([path])
+            self.assertFalse(selected.rust or selected.frontend, path)
             self.assertIn(MULTI_COMPUTER_TARGET, selected.targets['server'], path)
             self.assertIn(SERVER_TARGETS['registration'], selected.targets['server'], path)
             self.assertTrue(PREVIEW_CASES['webui'] <= selected.targets['webui'], path)

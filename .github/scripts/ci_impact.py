@@ -9,6 +9,10 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
 CATEGORIES = ('webui', 'desktop', 'tui', 'server')
+CI_PROVIDED_ENV = frozenset({'TALOS_E2E_SERVER_IMAGE', 'TALOS_E2E_CONNECTIONS_IMAGE'})
+MIGRATION_GROUPS = frozenset({
+    '06_tools', '08_tui', '09_app_server', '13_interaction', '17_multi_computer', '18_computer_workspace',
+})
 AUTOMATION_TARGET = 'case:24_automation/01_session_automation'
 AUTOMATION_WEB_TARGET = 'case:24_automation/02_web_entry'
 AUTOMATION_TUI_TARGET = 'case:24_automation/03_tui_entry'
@@ -43,6 +47,59 @@ def scenario_runner(root: Path = ROOT):
     runner = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(runner)
     return runner
+
+
+EXISTING_MOCK_OWNED = frozenset(
+    item.split(':', 1)[1] + '.sh'
+    for target in (HTTP_CHAT_TARGET, CLI_MOCK_TARGET)
+    for item in target.splitlines()
+)
+
+
+def migrated_tasks(root: Path = ROOT) -> list[tuple[str, str, tuple[str, ...], str]]:
+    """Single catalog pass for newly mock-migrated cases in groups 06/08/09/13/17/18."""
+    runner = scenario_runner(root)
+    scenario_root = root / 'talos-e2e/scenarios'
+    buckets: dict[tuple[str, str, bool, bool], list[str]] = {}
+    for case in runner.discover(scenario_root):
+        group = case.split('/', 1)[0]
+        if group not in MIGRATION_GROUPS or case in EXISTING_MOCK_OWNED:
+            continue
+        req = runner.requirements(scenario_root, case, model_mode='mock')
+        if runner.case_model_classification(req) != 'mock':
+            continue
+        checks = set(req.get('checks', []))
+        if 'cloud' in checks or (set(req.get('env', [])) - CI_PROVIDED_ENV):
+            continue
+        binaries = set(req.get('binaries', []))
+        category = (
+            'desktop' if 'display' in checks
+            else 'webui' if 'chrome' in checks
+            else 'tui' if ('cli' in binaries and 'server' not in binaries)
+            else 'server'
+        )
+        buckets.setdefault((group, category, 'multi_computer_auth' in checks, 'caddy' in checks), []).append(case)
+    return [
+        (group, category, tuple(ordered := sorted(cases)), '\n'.join('case:' + c.removesuffix('.sh') for c in ordered))
+        for (group, category, _, _), cases in sorted(buckets.items())
+    ]
+
+
+def select_migrated(
+    tasks: list[tuple[str, str, tuple[str, ...], str]],
+    *,
+    groups: set[str] | frozenset[str] | None = None,
+    categories: set[str] | frozenset[str] | None = None,
+    case: str | None = None,
+) -> dict[str, set[str]]:
+    selected: dict[str, set[str]] = {c: set() for c in CATEGORIES}
+    for group, category, cases, target in tasks:
+        if (groups is not None and group not in groups) or (categories is not None and category not in categories):
+            continue
+        if case is not None and case not in cases:
+            continue
+        selected[category].add(target)
+    return selected
 
 
 def client_group_targets(group: str, root: Path = ROOT) -> dict[str, set[str]]:
@@ -150,6 +207,7 @@ class Impact:
     installer: bool = False
     mcp: bool = False
     harness: bool = False
+    is_full: bool = False
 
     def full(self, rust: PackageGraph, frontend: PackageGraph, *, frontend_checks: bool = True) -> None:
         self.rust.update(rust.roots)
@@ -164,13 +222,19 @@ class Impact:
             self.targets[category].update(cases)
         self.targets['tui'].update({TUI_TARGET, AUTOMATION_TUI_TARGET, EXEC_TARGET, IMAGE_EVIDENCE_TARGET, PLUGIN_CLI_TARGET, CLI_MOCK_TARGET})
         self.targets['webui'].add(AUTOMATION_WEB_TARGET)
-        self.installer = self.mcp = self.harness = True
+        self.installer = self.mcp = self.harness = self.is_full = True
 
 
 def impact(paths: list[str], root: Path = ROOT) -> Impact:
     rust, frontend = rust_graph(root), frontend_graph(root)
+    migrated = migrated_tasks(root)
+    migrated_cases = {case for _, _, cases, _ in migrated for case in cases}
     result = Impact()
     direct_rust, direct_frontend = set(), set()
+
+    def add_migrated(*, groups=None, categories=None, case=None) -> None:
+        for category, targets in select_migrated(migrated, groups=groups, categories=categories, case=case).items():
+            result.targets[category].update(targets)
     for path in paths:
         if is_document(path):
             continue
@@ -188,6 +252,7 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                     result.targets['tui'].add(IMAGE_EVIDENCE_TARGET)
                 if path.startswith('talos-rs/apps/tui/src/cli/'):
                     result.targets['tui'].update({PLUGIN_CLI_TARGET, CLI_MOCK_TARGET})
+                    add_migrated(groups={'06_tools'}, categories={'tui'})
                 if owner == 'talos-plugin':
                     result.targets['tui'].add(PLUGIN_CLI_TARGET)
                     result.targets['server'].add(PLUGIN_API_TARGET)
@@ -199,6 +264,7 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                 if path in ('talos-rs/apps/tui/src/cli/mod.rs', 'talos-rs/apps/tui/src/cli/types.rs',
                             'talos-rs/apps/tui/src/cli/trajectory.rs', 'talos-rs/apps/tui/src/main.rs', 'talos-rs/apps/tui/src/model_selection.rs'):
                     result.targets['tui'].update({EXEC_TARGET, CLI_MOCK_TARGET})
+                    add_migrated(groups={'06_tools'}, categories={'tui'})
                 if path == 'talos-rs/apps/tui/src/input.rs':
                     result.targets['server'].update(SERVER_CONTAINER_CASES)
                 if path.startswith('talos-rs/crates/action/tools/src/runtimes/bash/output_log'):
@@ -212,6 +278,8 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                 direct_frontend.add(owner)
                 if owner == 'talos-desktop':
                     result.targets['desktop'].update(NATIVE_BROWSER_CASES | WORKSPACE_CASES['desktop'])
+                    if path.startswith('talos-app/desktop/scripts/'):
+                        add_migrated(groups={'18_computer_workspace'}, categories={'webui'})
                     if not path.startswith(('talos-app/desktop/src/', 'talos-app/desktop/resources/')) or any(
                             path.startswith('talos-app/desktop/src/' + name) for name in MEDIA_OWNERS):
                         result.targets['desktop'].update(CONTAINER_CASES['desktop'])
@@ -250,6 +318,7 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
         elif path.startswith(('build/server/', 'build/connections/')):
             result.targets['server'].update(SERVER_TARGETS.values())
             result.targets['server'].update(SERVER_CONTAINER_CASES)
+            add_migrated(categories={'server'})
         elif path.startswith('build/container/'):
             result.targets['desktop'].update(CONTAINER_CASES['desktop'])
             result.targets['server'].update(SERVER_CONTAINER_CASES)
@@ -257,7 +326,10 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
             result.full(rust, frontend)
         elif path.startswith('talos-e2e/'):
             result.harness = True
-            if path.startswith(('talos-e2e/scenarios/21_resource_preview/', 'talos-e2e/scripts/resource_preview/', 'talos-e2e/fixtures/resource-preview/')):
+            rel_case = path.removeprefix('talos-e2e/scenarios/')
+            if path.startswith('talos-e2e/scenarios/') and rel_case in migrated_cases:
+                add_migrated(case=rel_case)
+            elif path.startswith(('talos-e2e/scenarios/21_resource_preview/', 'talos-e2e/scripts/resource_preview/', 'talos-e2e/fixtures/resource-preview/')):
                 for category, cases in client_group_targets('21_resource_preview', root).items():
                     result.targets[category].update(cases)
             elif path.startswith('talos-e2e/scenarios/22_workspace_resources/'):
@@ -290,9 +362,18 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                           'talos-e2e/scenarios/05_cli/bilingual_chat.sh',
                           'talos-e2e/scenarios/06_tools/http_bash.sh'):
                 result.targets['server'].add(SERVER_TARGETS['http-chat'])
-            elif path == 'talos-e2e/scripts/mock_handlers.py':
+            elif path.startswith('talos-e2e/scripts/mock') and path.endswith('.py'):
                 result.targets['server'].add(SERVER_TARGETS['http-chat'])
                 result.targets['tui'].add(CLI_MOCK_TARGET)
+                add_migrated()
+            elif path in ('talos-e2e/scripts/multi_computer/fixture.py',
+                          'talos-e2e/scripts/computer_workspace/deletion_auth_fixture.py'):
+                result.targets['server'].update({SERVER_TARGETS['multi-computer'], SERVER_TARGETS['registration']})
+                add_migrated(groups={'17_multi_computer', '18_computer_workspace'})
+                for group_cases in (PREVIEW_CASES, WORKSPACE_CASES):
+                    for category, cases in group_cases.items():
+                        result.targets[category].update(cases)
+                result.targets['webui'].add(AUTOMATION_WEB_TARGET)
             elif path in ('talos-e2e/scenarios/07_memory/workspace_docs_api.sh',
                           'talos-e2e/scenarios/07_memory/requirements.json'):
                 result.targets['server'].add(SERVER_TARGETS['memory'])
@@ -301,6 +382,9 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
             elif path in ('talos-e2e/scenarios/18_computer_workspace/12_output_logs.sh',
                           'talos-e2e/scripts/output_logs/docker_acceptance.py'):
                 result.targets['server'].add(SERVER_TARGETS['computer-output-logs'])
+            elif path == 'talos-e2e/scenarios/18_computer_workspace/requirements.json':
+                result.targets['server'].add(SERVER_TARGETS['computer-output-logs'])
+                add_migrated(groups={'18_computer_workspace'})
             elif path in ('talos-e2e/scenarios/17_multi_computer/01_registration.sh',
                           'talos-e2e/scenarios/17_multi_computer/07_lease_expiry.sh',
                           'talos-e2e/scenarios/17_multi_computer/08_rpc_boundaries.sh',
@@ -308,6 +392,11 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                           'talos-e2e/scripts/multi_computer/run.sh',
                           'talos-e2e/scripts/multi_computer/scenarios.py'):
                 result.targets['server'].add(SERVER_TARGETS['multi-computer'])
+                if path == 'talos-e2e/scripts/multi_computer/scenarios.py':
+                    add_migrated(groups={'17_multi_computer', '18_computer_workspace'})
+                elif path in ('talos-e2e/scenarios/17_multi_computer/requirements.json',
+                              'talos-e2e/scripts/multi_computer/run.sh'):
+                    add_migrated(groups={'17_multi_computer'})
             elif path in ('talos-e2e/scripts/plugin_cli.py',
                         'talos-e2e/scenarios/05_cli/plugin_lifecycle.sh',
                         'talos-e2e/scenarios/05_cli/requirements.json'):
@@ -327,6 +416,7 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                 result.installer = True
             elif path.startswith(('talos-e2e/scenarios/08_tui/', 'talos-e2e/scripts/tui')):
                 result.targets['tui'].add(TUI_TARGET)
+                add_migrated(groups={'08_tui'})
             elif path in ('talos-e2e/scripts/running_turn.py', 'talos-e2e/scenarios/09_app_server/running_turn.sh'):
                 result.targets['webui'].add(RUNNING_TURN_TARGET)
             elif path in ('talos-e2e/scripts/automation_model_fixture.py',
@@ -346,6 +436,12 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                 result.targets['tui'].add(AUTOMATION_TUI_TARGET)
             elif path == 'talos-e2e/scripts/computer_workspace/deletion.py':
                 result.targets['webui'].add(SERVER_TARGETS['registration'])
+            elif path.startswith('talos-e2e/scripts/computer_workspace/'):
+                add_migrated(groups={'18_computer_workspace'})
+                if path == 'talos-e2e/scripts/computer_workspace/registration.py':
+                    result.targets['desktop'].update(WORKSPACE_CASES['desktop'] | PREVIEW_CASES['desktop'])
+            elif path == 'talos-e2e/scenarios/13_interaction/requirements.json':
+                add_migrated(groups={'13_interaction'})
             elif path.startswith('talos-e2e/scripts/browser-runtime/'):
                 result.targets['desktop'].update(NATIVE_BROWSER_CASES | CONTAINER_CASES['desktop'])
                 result.targets['server'].update(SERVER_CONTAINER_CASES)
@@ -361,6 +457,11 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                 if path == 'talos-e2e/scenarios/06_tools/requirements.json':
                     result.targets['server'].add(SERVER_TARGETS['http-chat'])
                     result.targets['tui'].add(CLI_MOCK_TARGET)
+                    add_migrated(groups={'06_tools'})
+                if path == 'talos-e2e/scenarios/09_app_server/requirements.json':
+                    result.targets['server'].add(PLUGIN_API_TARGET)
+                    result.targets['webui'].update({RUNNING_TURN_TARGET, SERVER_TARGETS['registration']})
+                    add_migrated(groups={'09_app_server'})
                 if path.endswith('computer_deletion.sh'):
                     result.targets['webui'].add('case:09_app_server/computer_deletion')
             else:
@@ -399,6 +500,7 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
             SERVER_TARGETS['app-server'],
             SERVER_TARGETS['computer-output-logs'],
         })
+        add_migrated()
         for category, cases in PREVIEW_CASES.items():
             result.targets[category].update(cases)
     if any(path.startswith(('talos-app/web/src/features/chat/',
@@ -423,8 +525,11 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
     if 'talos-web' in result.frontend:
         result.targets['webui'].update(PREVIEW_CASES['webui'] | {AUTOMATION_WEB_TARGET})
         result.targets['desktop'].update(PREVIEW_CASES['desktop'])
+        add_migrated(groups={'18_computer_workspace'}, categories={'webui'})
     elif 'talos-desktop' in result.frontend:
         result.targets['desktop'].update(PREVIEW_CASES['desktop'])
+    if 'talos-desktop' in result.frontend:
+        add_migrated(groups={'13_interaction', '18_computer_workspace'}, categories={'desktop'})
     if any(path.startswith(('talos-rs/crates/orchestration/service/src/file/',
                             'talos-rs/crates/orchestration/service/src/fs/preview',
                             'talos-rs/crates/orchestration/service/src/service/file_preview',
@@ -440,17 +545,26 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
     # TUI+MCP edit must not accidentally take a broader route than those edits alone.
     for owner in direct_rust:
         consumers = rust.closure({owner}, reverse=True)
+        if owner == 'talos-llm-provider':
+            add_migrated(groups={'06_tools'})
         if 'talos-tui' in consumers:
             result.targets['tui'].update({TUI_TARGET, AUTOMATION_TUI_TARGET})
+            add_migrated(groups={'08_tui'})
+            add_migrated(groups={'13_interaction'}, categories={'tui'})
         focused = rust.roots[owner].startswith((
             'talos-rs/crates/action/', 'talos-rs/apps/sdk', 'talos-rs/crates/gateway/sdk'))
         if focused:
             result.targets['server'].update({SERVER_TARGETS['app-server'], AUTOMATION_TARGET})
+            add_migrated(groups={'09_app_server'})
             if owner in {'talos-tools', 'talos-tools-policy', 'talos-tools-sandbox',
                          'talos-linux-sandbox', 'talos-macos-sandbox', 'talos-browser'}:
                 result.targets['server'].update(SERVER_TARGETS[k] for k in ('models', 'http-chat', 'output-logs', 'sandbox', 'files'))
+                add_migrated(groups={'06_tools'}, categories={'server'})
+                if owner in {'talos-tools', 'talos-tools-policy'}:
+                    add_migrated(groups={'13_interaction'}, categories={'server', 'tui'})
                 if owner == 'talos-tools':
                     result.targets['tui'].add(CLI_MOCK_TARGET)
+                    add_migrated(groups={'06_tools'}, categories={'tui'})
             if owner in {'talos-skills', 'talos-plugin'}:
                 result.targets['server'].add(SERVER_TARGETS['models'])
             if owner in {'talos-plugin', 'talos-mcp', 'talos-browser'}:
@@ -464,8 +578,18 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
             result.targets['server'].update(SERVER_CONTAINER_CASES)
             result.targets['webui'].update(WORKSPACE_CASES['webui'])
             result.targets['desktop'].update(BROWSER_CASES - WORKSPACE_CASES['webui'])
+            add_migrated(categories={'server'})
+            add_migrated(groups={'09_app_server'}, categories={'webui'})
+            add_migrated(groups={'18_computer_workspace'}, categories={'webui', 'desktop'})
+            add_migrated(groups={'13_interaction'}, categories={'desktop'})
+            if 'talos-tui' in consumers:
+                add_migrated(groups={'06_tools'}, categories={'tui'})
         elif consumers & {'app-server', 'talos-app-server-test-client'}:
             result.targets['server'].add(SERVER_TARGETS['app-server'])
             result.targets['desktop'].update(BROWSER_CASES - WORKSPACE_CASES['webui'])
+            add_migrated(groups={'09_app_server', '18_computer_workspace'})
+            add_migrated(groups={'13_interaction'}, categories={'desktop'})
+    if result.is_full:
+        add_migrated()
     result.mcp |= 'talos-mcp' in affected
     return result

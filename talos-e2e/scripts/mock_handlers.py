@@ -4,74 +4,15 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-
-TITLE_PROMPT_MARKER = "Generate a concise session title"
-MEMORY_REFLECTION_MARKER = (
-    "Decide whether this completed primary-agent Turn contains durable information "
-    "that should change User Workspace Memory."
+from mock_common import (
+    HandlerFactory,
+    _auxiliary_inner_reply,
+    _match_tool_result,
+    _offered_tool_names,
+    _request_meta,
+    _role_texts,
+    _tail_tool_results,
 )
-
-HandlerFactory = Callable[[], tuple[Callable[[dict[str, Any]], dict[str, Any]], Callable[[], list[str]]]]
-
-
-def _message_text(content: Any) -> str:
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts = [
-            part["text"]
-            for part in content
-            if isinstance(part, dict) and isinstance(part.get("text"), str)
-        ]
-        return "\n".join(parts)
-    return ""
-
-
-def _role_texts(body: dict[str, Any], role: str) -> list[str]:
-    messages = body.get("messages")
-    if not isinstance(messages, list):
-        return []
-    return [
-        _message_text(msg.get("content"))
-        for msg in messages
-        if isinstance(msg, dict) and msg.get("role") == role
-    ]
-
-
-def _offered_tool_names(body: dict[str, Any]) -> set[str]:
-    names: set[str] = set()
-    tools = body.get("tools")
-    if not isinstance(tools, list):
-        return names
-    for tool in tools:
-        if not isinstance(tool, dict):
-            continue
-        func = tool.get("function")
-        if isinstance(func, dict) and isinstance(func.get("name"), str):
-            names.add(func["name"])
-        elif isinstance(tool.get("name"), str):
-            names.add(tool["name"])
-    return names
-
-
-def _request_meta(req: dict[str, Any]) -> tuple[str, dict[str, Any], str]:
-    path = str(req.get("path") or "")
-    body = req.get("body") if isinstance(req.get("body"), dict) else {}
-    model = str(body.get("model") or "")
-    if not path.startswith("/") or not model:
-        raise AssertionError(f"invalid routed model request: path={path!r} model={model!r}")
-    return path, body, model
-
-
-def _auxiliary_inner_reply(body: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
-    if body.get("stream"):
-        return None
-    system_texts = _role_texts(body, "system")
-    if any(TITLE_PROMPT_MARKER in text for text in system_texts):
-        return "title", {"text": "Mock E2E Session"}
-    if any(MEMORY_REFLECTION_MARKER in text for text in system_texts):
-        return "reflection", {"text": '{"operation":"noop"}'}
-    return None
 
 
 def _scripted_chat_handler(
@@ -140,15 +81,7 @@ def _bash_tool_handler(
                 f"{case_id}: unexpected non-streaming request path={path!r} model={model!r}"
             )
 
-        messages = body.get("messages") if isinstance(body.get("messages"), list) else []
-        last_user_idx = max(
-            (i for i, msg in enumerate(messages) if isinstance(msg, dict) and msg.get("role") == "user"),
-            default=-1,
-        )
-        tail = messages[last_user_idx + 1 :] if last_user_idx >= 0 else []
-        tool_results = [
-            msg for msg in tail if isinstance(msg, dict) and msg.get("role") == "tool"
-        ]
+        last_user_text, tool_results = _tail_tool_results(body)
 
         if not tool_results:
             if state["pending_call_id"] is not None:
@@ -164,7 +97,6 @@ def _bash_tool_handler(
                 raise AssertionError(
                     f"{case_id}: Bash tool was not offered (path={path!r} model={model!r})"
                 )
-            last_user_text = _message_text(messages[last_user_idx].get("content")) if last_user_idx >= 0 else ""
             if "Bash" not in last_user_text or "ls" not in last_user_text:
                 raise AssertionError(
                     f"{case_id}: turn #{state['completed_turns'] + 1} missing Bash/ls prompt marker "
@@ -179,19 +111,7 @@ def _bash_tool_handler(
             raise AssertionError(
                 f"{case_id}: unexpected tool result without pending call (path={path!r} model={model!r})"
             )
-        matched = next(
-            (msg for msg in tool_results if msg.get("tool_call_id") == expected_id),
-            None,
-        )
-        if matched is None:
-            raise AssertionError(
-                f"{case_id}: missing matching tool_call_id {expected_id!r} (path={path!r} model={model!r})"
-            )
-        tool_output = _message_text(matched.get("content")).strip()
-        if not tool_output:
-            raise AssertionError(
-                f"{case_id}: empty Bash tool result for {expected_id!r} (path={path!r} model={model!r})"
-            )
+        tool_output = _match_tool_result(case_id, tool_results, expected_id).strip()
         state["pending_call_id"] = None
         state["completed_turns"] += 1
         return {"text": f"<tool_output>{tool_output}</tool_output>"}

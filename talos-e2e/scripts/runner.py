@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 NUMBERED = re.compile(r"^[0-9]{2}_.+")
-FIELDS = {"commands", "python_modules", "checks", "platforms", "env", "binaries"}
+FIELDS = {"commands", "python_modules", "checks", "platforms", "env", "live_env", "binaries"}
 MODEL_MODES = {"mock", "live_only", "incomplete"}
 RUNTIME_MODEL_MODES = {"mock", "live"}
 CHECKS = {"docker", "cloud", "multi_computer_auth", "model", "chrome", "display", "caddy", "connections_image", "server_image", "sandbox", "standalone_docker"}
@@ -26,6 +26,16 @@ def case_model_classification(req):
     if "model" not in req.get("checks", []):
         return "free"
     return req.get("model_mode", "incomplete")
+
+
+def case_execution_type(req, model_mode=None):
+    mode = resolve_model_mode(model_mode)
+    classification = case_model_classification(req)
+    if classification == "free":
+        return "fixture-only" if "mockllm" in req.get("binaries", []) else "no-model"
+    if mode == "live":
+        return "live"
+    return "mock" if classification == "mock" else "no-model"
 
 
 def discover(root):
@@ -85,9 +95,12 @@ def requirements(root, case, *, model_mode=None):
         raise ValueError(f"Invalid dependency declaration: {path}")
     if set(result.get("checks", [])) - CHECKS or set(result.get("binaries", [])) - {"server", "cli", "connections", "app_server", "test_client", "mockllm", "sandbox"}:
         raise ValueError(f"Unknown dependency or binary: {path}")
+    mode = resolve_model_mode(model_mode)
+    if mode == "live" and result.get("live_env"):
+        result["env"] = list(dict.fromkeys([*result.get("env", []), *result["live_env"]]))
     if case_model_classification(result) == "mock":
         binaries = list(result.get("binaries", []))
-        if resolve_model_mode(model_mode) == "mock":
+        if mode == "mock":
             if "mockllm" not in binaries:
                 binaries.append("mockllm")
         else:
@@ -138,7 +151,7 @@ def check_dependency(kind, value, root, model_mode="mock"):
         return None if has_handler(value) else f"register a mock LLM handler for {value} in talos-e2e/scripts/mock_handlers.py"
     if value == "docker":
         return None if probe(["docker", "info"]) else "start an accessible Docker daemon"
-    if value == "multi_computer_auth" and os.environ.get("TALOS_E2E_CONTRACT_AUTH") == "1":
+    if value == "multi_computer_auth" and model_mode == "mock":
         return None
     if value in ("cloud", "multi_computer_auth"):
         binary = os.environ.get("TALOS_CLOUD_SERVER_BIN", "cloud-server")
@@ -180,7 +193,7 @@ def preflight(root, cases, model_mode=None):
     batch_live_only = []
     batch_incomplete = []
     for case in cases:
-        req = requirements(root, case)
+        req = requirements(root, case, model_mode=mode)
         classification = case_model_classification(req)
         counts[classification] += 1
         if mode == "mock" and classification in ("live_only", "incomplete"):
@@ -193,7 +206,7 @@ def preflight(root, cases, model_mode=None):
             dependencies.setdefault(("model_mode", "mock"), set()).add(case)
             dependencies.setdefault(("mock_handler", case), set()).add(case)
         for kind, values in req.items():
-            if kind in ("binaries", "model_mode"):
+            if kind in ("binaries", "model_mode", "live_env"):
                 continue
             entries = [",".join(values)] if kind == "platforms" else values
             for value in entries:
@@ -252,9 +265,14 @@ def main(argv):
         raise ValueError("Preflight/build selection must come from the discovered catalog")
     if action == "check":
         return preflight(root, args)
-    if action == "classify":
+    if action == "case-meta":
+        mode = resolve_model_mode()
         for case in args:
-            print(case_model_classification(requirements(root, case)))
+            req = requirements(root, case, model_mode=mode)
+            cls = case_model_classification(req)
+            exec_type = case_execution_type(req, model_mode=mode)
+            contract_auth = "1" if mode == "mock" and "multi_computer_auth" in req.get("checks", []) else ""
+            print(f"{cls}\t{exec_type}\t{contract_auth}")
         return 0
     if action == "binaries":
         mode = resolve_model_mode()

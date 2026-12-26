@@ -128,7 +128,7 @@ readonly _talos_e2e_selected_model_mode="${model_mode}"
 load_env
 # Pin resolved model mode after loading .env so provider keys or .env never implicitly enable live mode.
 export TALOS_E2E_MODEL_MODE="${_talos_e2e_selected_model_mode}"
-unset TALOS_E2E_MOCK_LLM_URL TALOS_E2E_CASE_MODEL_MODE
+unset TALOS_E2E_MOCK_LLM_URL TALOS_E2E_CASE_MODEL_MODE TALOS_E2E_CONTRACT_AUTH TALOS_E2E_CASE_EXECUTION_TYPE
 if [[ -d "${TALOS_RS_DIR}/crates/common/llm/mock/python" ]]; then
   export PYTHONPATH="${TALOS_RS_DIR}/crates/common/llm/mock/python${PYTHONPATH:+:${PYTHONPATH}}"
 fi
@@ -244,14 +244,16 @@ for scenario in "${scenarios[@]}"; do
   mkdir -p "${scenario_report_dir}"
   chmod +x "${script_path}"
   echo "Running ${scenario_name}..."
-  case_classification="$(python3 "${RUNNER}" classify "${SCENARIO_ROOT}" "${scenario_name}")"
+  IFS=$'\t' read -r case_classification case_execution_type case_contract_auth < <(
+    python3 "${RUNNER}" case-meta "${SCENARIO_ROOT}" "${scenario_name}"
+  )
   if [[ "${TALOS_E2E_MODEL_MODE}" == "mock" && ( "${case_classification}" == "live_only" || "${case_classification}" == "incomplete" ) ]]; then
     if [[ "${case_classification}" == "live_only" ]]; then
       {
         echo "LIVE_ONLY: ${scenario_name} requires live model execution and is not run in mock mode."
         echo "Rerun explicitly with: talos-e2e/run_e2e.sh --model-mode live --case ${scenario_name%.sh}"
       } > "${log_file}"
-      printf '{"status":"LIVE_ONLY","exit_code":0,"seconds":0,"usage":[],"coverage":"N/A (live_only)"}\n' > "${scenario_report_dir}/result.json"
+      printf '{"status":"LIVE_ONLY","exit_code":0,"seconds":0,"model_execution":"%s","usage":[],"coverage":"N/A (live_only)"}\n' "${case_execution_type}" > "${scenario_report_dir}/result.json"
       status="LIVE_ONLY"
       live_only_count=$((live_only_count + 1))
     else
@@ -259,7 +261,7 @@ for scenario in "${scenarios[@]}"; do
         echo "INCOMPLETE: ${scenario_name} is not yet migrated to local mock mode and was not executed."
         echo "Migrate the case to mock fixtures or rerun with: talos-e2e/run_e2e.sh --model-mode live --case ${scenario_name%.sh}"
       } > "${log_file}"
-      printf '{"status":"INCOMPLETE","exit_code":1,"seconds":0,"usage":[],"coverage":"N/A (incomplete)"}\n' > "${scenario_report_dir}/result.json"
+      printf '{"status":"INCOMPLETE","exit_code":1,"seconds":0,"model_execution":"%s","usage":[],"coverage":"N/A (incomplete)"}\n' "${case_execution_type}" > "${scenario_report_dir}/result.json"
       status="INCOMPLETE"
       incomplete_count=$((incomplete_count + 1))
     fi
@@ -269,10 +271,10 @@ for scenario in "${scenarios[@]}"; do
     effective_group="${group_name}"
     if [[ -z "${case_name}" && "${scenario_name}" == */* ]]; then effective_group="${scenario_name%%/*}"; fi
     case_model_mode=""
-    if [[ "${TALOS_E2E_MODEL_MODE}" == "mock" && "${case_classification}" == "mock" ]]; then
+    if [[ "${case_execution_type}" == "mock" ]]; then
       case_model_mode="mock"
     fi
-    TALOS_E2E_CASE_MODEL_MODE="${case_model_mode}" TALOS_E2E_CASE_ID="${scenario_name%.sh}" TALOS_E2E_GROUP_NAME="${effective_group}" TALOS_SCENARIO_NAME="${scenario_name%.sh}" TALOS_SCENARIO_REPORT_DIR="${scenario_report_dir}" python3 "${TALOS_E2E_DIR}/scripts/case_run.py" "${script_path}" "${scenario_report_dir}/result.json" >"${log_file}" 2>&1 &
+    TALOS_E2E_CASE_MODEL_MODE="${case_model_mode}" TALOS_E2E_CASE_EXECUTION_TYPE="${case_execution_type}" TALOS_E2E_CONTRACT_AUTH="${case_contract_auth}" TALOS_E2E_CASE_ID="${scenario_name%.sh}" TALOS_E2E_GROUP_NAME="${effective_group}" TALOS_SCENARIO_NAME="${scenario_name%.sh}" TALOS_SCENARIO_REPORT_DIR="${scenario_report_dir}" python3 "${TALOS_E2E_DIR}/scripts/case_run.py" "${script_path}" "${scenario_report_dir}/result.json" >"${log_file}" 2>&1 &
     active_case=$!
     if wait "${active_case}"; then
       status="PASS"
@@ -290,6 +292,7 @@ for scenario in "${scenarios[@]}"; do
     echo "### 场景 ${scenario_name}"
     echo
     echo "- 状态: ${status}"
+    echo "- 模型执行: ${case_execution_type}"
     echo "- 耗时(秒): ${scenario_elapsed_secs}"
     echo "- 日志: \`${log_file}\`"
     echo

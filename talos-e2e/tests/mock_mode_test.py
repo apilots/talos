@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import yaml
 
 E2E = Path(__file__).resolve().parents[1]
@@ -16,6 +17,8 @@ SCRIPTS = E2E / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
+import mock_common
+import mock_config
 import mock_handlers
 
 
@@ -205,6 +208,72 @@ class MockConfigIsolationAndHandlerTests(unittest.TestCase):
         )
         self.assertEqual(final_reply, {"text": "<tool_output>actual_dir_entry.txt</tool_output>"})
         self.assertEqual(verify(), [])
+
+    def test_mock_config_apply_in_place_and_rejects_invalid_routes(self):
+        cfg = yaml.safe_load((REPO_ROOT / "conf/talos-dev.yaml").read_text())
+        original_url = cfg["llm"]["deepseek"]["base_url"]
+        with patch.dict(os.environ, {"TALOS_E2E_CASE_MODEL_MODE": ""}, clear=False):
+            mock_config.apply_mock_config(cfg)
+        self.assertEqual(cfg["llm"]["deepseek"]["base_url"], original_url)
+
+        with patch.dict(
+            os.environ,
+            {"TALOS_E2E_CASE_MODEL_MODE": "mock", "TALOS_E2E_MOCK_LLM_URL": "http://127.0.0.1:41234"},
+            clear=False,
+        ):
+            mock_config.apply_mock_config(cfg)
+        self.assertEqual(cfg["llm"]["deepseek"]["base_url"], "http://127.0.0.1:41234/deepseek")
+        for custom_name, custom_cfg in cfg["llm"]["custom_providers"].items():
+            self.assertEqual(custom_cfg["base_url"], f"http://127.0.0.1:41234/custom/{custom_name}")
+
+        bad_route = {
+            "llm": {"provider": "unknown_provider", "deepseek": {"base_url": "https://api.deepseek.com"}},
+            "agent": {"inner_model": {"provider": "deepseek", "id": "deepseek-flash"}},
+        }
+        with patch.dict(
+            os.environ,
+            {"TALOS_E2E_CASE_MODEL_MODE": "mock", "TALOS_E2E_MOCK_LLM_URL": "http://127.0.0.1:41234"},
+            clear=False,
+        ):
+            with self.assertRaises(SystemExit):
+                mock_config.apply_mock_config(bad_route)
+
+        with patch.dict(
+            os.environ,
+            {"TALOS_E2E_CASE_MODEL_MODE": "mock", "TALOS_E2E_MOCK_LLM_URL": "https://example.com:443"},
+            clear=False,
+        ):
+            with self.assertRaises(SystemExit):
+                mock_config.apply_mock_config(cfg)
+
+    def test_mock_common_tail_and_match_tool_result_helpers(self):
+        no_user_body = {
+            "messages": [
+                {"role": "system", "content": "sys"},
+                {"role": "tool", "tool_call_id": "pre_user_call", "content": "ignored"},
+            ]
+        }
+        self.assertEqual(mock_common._tail_tool_results(no_user_body), ("", []))
+        body = {
+            "messages": [
+                {"role": "tool", "tool_call_id": "before_first_user", "content": "ignored"},
+                {"role": "user", "content": "turn 1 prompt"},
+                {"role": "tool", "tool_call_id": "old_call", "content": "stale output"},
+                {"role": "user", "content": [{"type": "text", "text": "turn 2 prompt"}]},
+                {"role": "tool", "tool_call_id": "call_2", "content": "fresh output"},
+                {"role": "tool", "tool_call_id": "call_empty", "content": "   "},
+            ]
+        }
+        user_text, results = mock_common._tail_tool_results(body)
+        self.assertEqual(user_text, "turn 2 prompt")
+        self.assertEqual([r["tool_call_id"] for r in results], ["call_2", "call_empty"])
+        self.assertEqual(mock_common._match_tool_result("case_x", results, "call_2"), "fresh output")
+        with self.assertRaises(AssertionError):
+            mock_common._match_tool_result("case_x", results, "old_call")
+        with self.assertRaises(AssertionError):
+            mock_common._match_tool_result("case_x", results, "call_empty")
+        with self.assertRaises(AssertionError):
+            mock_common._match_tool_result("case_x", results, "")
 
 
 if __name__ == "__main__":
