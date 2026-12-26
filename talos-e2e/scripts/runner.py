@@ -12,7 +12,7 @@ NUMBERED = re.compile(r"^[0-9]{2}_.+")
 FIELDS = {"commands", "python_modules", "checks", "platforms", "env", "binaries"}
 MODEL_MODES = {"mock", "live_only", "incomplete"}
 RUNTIME_MODEL_MODES = {"mock", "live"}
-CHECKS = {"docker", "cloud", "model", "chrome", "display", "caddy", "connections_image", "server_image", "sandbox", "standalone_docker"}
+CHECKS = {"docker", "cloud", "multi_computer_auth", "model", "chrome", "display", "caddy", "connections_image", "server_image", "sandbox", "standalone_docker"}
 
 
 def resolve_model_mode(mode=None):
@@ -61,7 +61,7 @@ def select(root, group="", case=""):
     return selected
 
 
-def requirements(root, case):
+def requirements(root, case, *, model_mode=None):
     folder = (root / case).parent
     path = folder / "requirements.json"
     if not path.is_file():
@@ -87,7 +87,7 @@ def requirements(root, case):
         raise ValueError(f"Unknown dependency or binary: {path}")
     if case_model_classification(result) == "mock":
         binaries = list(result.get("binaries", []))
-        if resolve_model_mode() == "mock":
+        if resolve_model_mode(model_mode) == "mock":
             if "mockllm" not in binaries:
                 binaries.append("mockllm")
         else:
@@ -138,7 +138,9 @@ def check_dependency(kind, value, root, model_mode="mock"):
         return None if has_handler(value) else f"register a mock LLM handler for {value} in talos-e2e/scripts/mock_handlers.py"
     if value == "docker":
         return None if probe(["docker", "info"]) else "start an accessible Docker daemon"
-    if value == "cloud":
+    if value == "multi_computer_auth" and os.environ.get("TALOS_E2E_CONTRACT_AUTH") == "1":
+        return None
+    if value in ("cloud", "multi_computer_auth"):
         binary = os.environ.get("TALOS_CLOUD_SERVER_BIN", "cloud-server")
         return None if executable(binary) else "set TALOS_CLOUD_SERVER_BIN to an executable Cloud fixture"
     if value == "model":

@@ -19,17 +19,17 @@
   "cases": {
     "01_registration.sh": {
       "checks": [
-        "cloud"
+        "multi_computer_auth"
       ]
     },
     "07_lease_expiry.sh": {
       "checks": [
-        "cloud"
+        "multi_computer_auth"
       ]
     },
     "08_rpc_boundaries.sh": {
       "checks": [
-        "cloud"
+        "multi_computer_auth"
       ]
     }
   }

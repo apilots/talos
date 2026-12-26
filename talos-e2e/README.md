@@ -189,6 +189,17 @@ Run `just e2e-case 05_cli/plugin_lifecycle` for the CLI's Marketplace
 commands, legacy Browser migration at startup, installations by name, and offline package replacement. Plugin
 backend and shared catalog fixture changes select both cases.
 
+`17_multi_computer` uses a real isolated Cloud fixture locally by default. Public
+CI enables local contract auth explicitly (`TALOS_E2E_CONTRACT_AUTH=1`) only for
+`01_registration`, `07_lease_expiry`, and `08_rpc_boundaries`, for example:
+
+```bash
+TALOS_E2E_CONTRACT_AUTH=1 just e2e-case 17_multi_computer/01_registration
+```
+
+Other `17_multi_computer` cases remain private Cloud / live-model acceptance and
+are excluded from public CI.
+
 `15_tui_install` runs in release and manual `release-preflight.yml` only. Native
 Linux AMD64/ARM64 and macOS ARM64 acceptance installs the TUI and Connections
 side by side. A fixture supplies an existing test identity and records service

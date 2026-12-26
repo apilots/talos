@@ -419,6 +419,33 @@ exit "${FIXTURE_STATUS}"
                 self.assertFalse(requirements.get("env"))
         self.assertIn("model", runner.requirements(root, "03_messages_http_sse.sh")["checks"])
 
+    def test_multi_computer_auth_requires_cloud_unless_contract_auth_enabled(self):
+        self.add_case("17_multi/reg.sh")
+        self.add_case("17_multi/other_cloud.sh")
+        self.declare(
+            self.scenarios / "17_multi",
+            {"checks": ["cloud"]},
+            {"reg.sh": {"checks": ["multi_computer_auth"]}},
+        )
+        with patch.object(runner, "executable", side_effect=lambda name: name in {"ps", "lsof"}):
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("TALOS_E2E_CONTRACT_AUTH", None)
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    self.assertEqual(runner.preflight(self.scenarios, ["17_multi/reg.sh"]), 1)
+                self.assertIn("BLOCKED checks:multi_computer_auth", stderr.getvalue())
+            with patch.dict(os.environ, {"TALOS_E2E_CONTRACT_AUTH": "1"}):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(runner.preflight(self.scenarios, ["17_multi/reg.sh"]), 0)
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    self.assertEqual(
+                        runner.preflight(self.scenarios, ["17_multi/reg.sh", "17_multi/other_cloud.sh"]),
+                        1,
+                    )
+                self.assertIn("BLOCKED checks:cloud", stderr.getvalue())
+                self.assertNotIn("BLOCKED checks:multi_computer_auth", stderr.getvalue())
+
     def test_model_mode_selection_preflight_and_batch_incomplete_reporting(self):
         self.add_case("06_tools/free_case.sh")
         self.add_case("06_tools/live_only.sh")

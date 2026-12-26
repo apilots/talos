@@ -5,10 +5,11 @@ import subprocess
 import tempfile
 import tomllib
 import unittest
+from unittest.mock import patch
 
 from pr_change_scope import ROOT, SCOPES, VERSION_PATTERNS, is_document, should_run, version_change_only, version_files
-from ci_impact import impact, rust_graph, frontend_graph, client_group_targets, SERVER_TARGETS, CONTAINER_CASES, SERVER_CONTAINER_CASES, PREVIEW_CASES, EXEC_TARGET, IMAGE_EVIDENCE_TARGET, TUI_TARGET, AUTOMATION_TARGET, AUTOMATION_WEB_TARGET, AUTOMATION_TUI_TARGET
-from ci_plan import plan, task_roots
+from ci_impact import impact, rust_graph, frontend_graph, client_group_targets, SERVER_TARGETS, CONTAINER_CASES, SERVER_CONTAINER_CASES, PREVIEW_CASES, WORKSPACE_CASES, EXEC_TARGET, IMAGE_EVIDENCE_TARGET, TUI_TARGET, AUTOMATION_TARGET, AUTOMATION_WEB_TARGET, AUTOMATION_TUI_TARGET, HTTP_CHAT_TARGET, CLI_MOCK_TARGET, MULTI_COMPUTER_TARGET
+from ci_plan import plan, scenario_task, task_roots
 
 
 class ChangeScopeTests(unittest.TestCase):
@@ -329,11 +330,123 @@ class ChangeScopeTests(unittest.TestCase):
 
     def test_full_plan_preserves_public_suites_and_declared_binaries(self):
         selected = plan(['.github/release-toolchain.env'])
-        targets = {t['targets'] for c in selected['categories'].values() for t in c['scenarios']['include']}
+        all_tasks = [t for c in selected['categories'].values() for t in c['scenarios']['include']]
+        targets = {t['targets'] for t in all_tasks}
+        all_cases = [case for t in all_tasks for case in t['cases']]
+        self.assertEqual(len(all_cases), len(set(all_cases)))
         self.assertTrue(set(SERVER_TARGETS.values()) <= targets)
-        self.assertIn(TUI_TARGET, targets)
+        self.assertTrue({TUI_TARGET, CLI_MOCK_TARGET} <= targets)
+        expected_cases = {
+            '02_session_lifecycle.sh', '03_messages_http_sse.sh',
+            '05_cli/bilingual_chat.sh', '05_cli/full_flow.sh',
+            '06_tools/cli_bash.sh', '06_tools/http_bash.sh',
+            '07_memory/workspace_docs_api.sh', '09_app_server/session_ownership.sh',
+            '17_multi_computer/01_registration.sh', '17_multi_computer/07_lease_expiry.sh',
+            '17_multi_computer/08_rpc_boundaries.sh',
+            '18_computer_workspace/12_output_logs.sh',
+        }
+        self.assertTrue(expected_cases <= set(all_cases))
+        excluded_cases = {
+            '11_auth/cloud_gateway.sh', '18_computer_workspace/01_registration.sh',
+            '15_tui_install/01_native_install.sh', '15_tui_install/02_linux_docker.sh',
+            '06_tools/public_deepseek_recovery.sh', '06_tools/read.sh',
+        }
+        self.assertTrue(excluded_cases.isdisjoint(all_cases))
         self.assertEqual(set(selected['build']['binaries']), {'server','cli','app_server','test_client','connections','mockllm','sandbox'})
         self.assertTrue(selected['installer'] and selected['mcp'])
+
+    def test_public_ci_guards_and_binary_staging(self):
+        for forbidden in (
+            'case:06_tools/public_deepseek_recovery',
+            'case:06_tools/read',
+            'case:11_auth/cloud_gateway',
+            'case:18_computer_workspace/01_registration',
+        ):
+            with self.subTest(forbidden=forbidden):
+                with self.assertRaises(ValueError):
+                    scenario_task('server', forbidden)
+
+        with patch.dict(os.environ, {'TALOS_E2E_MODEL_MODE': 'live'}):
+            cli_task = scenario_task('tui', CLI_MOCK_TARGET)
+            http_task = scenario_task('server', HTTP_CHAT_TARGET)
+            mc_task = scenario_task('server', MULTI_COMPUTER_TARGET)
+        self.assertEqual(set(cli_task['binaries']), {'cli', 'mockllm', 'sandbox'})
+        self.assertEqual(set(http_task['binaries']), {'server', 'mockllm', 'sandbox'})
+        self.assertEqual(set(mc_task['binaries']), {'server', 'connections', 'sandbox'})
+        self.assertTrue(mc_task['contract_auth'])
+        self.assertFalse(cli_task['contract_auth'])
+        self.assertFalse(http_task['contract_auth'])
+
+    def test_public_ci_direct_scenario_and_helper_impacts(self):
+        for path in ('talos-e2e/scenarios/07_memory/workspace_docs_api.sh',
+                     'talos-e2e/scenarios/07_memory/requirements.json'):
+            mem_tasks = plan([path])['categories']['server']['scenarios']['include']
+            self.assertEqual([t['cases'] for t in mem_tasks], [['07_memory/workspace_docs_api.sh']])
+            self.assertEqual(set(mem_tasks[0]['binaries']), {'server', 'sandbox'})
+        self.assertNotEqual(impact(['talos-e2e/scenarios/07_memory/future_case.sh']).targets['server'],
+                            {SERVER_TARGETS['memory']})
+
+        for path in ('talos-e2e/scenarios/18_computer_workspace/12_output_logs.sh',
+                     'talos-e2e/scripts/output_logs/docker_acceptance.py'):
+            logs_tasks = plan([path])['categories']['server']['scenarios']['include']
+            self.assertEqual([t['cases'] for t in logs_tasks], [['18_computer_workspace/12_output_logs.sh']])
+            self.assertTrue(logs_tasks[0]['docker'] and logs_tasks[0]['node'])
+            self.assertEqual(logs_tasks[0]['images'], ['server'])
+            self.assertEqual(set(logs_tasks[0]['binaries']), {'server', 'cli', 'connections', 'mockllm', 'sandbox'})
+
+        for path in ('talos-rs/crates/action/tools/src/runtimes/bash/output_log.rs',
+                     'talos-rs/crates/action/tools/src/runtimes/bash/output_log/mod.rs',
+                     'talos-e2e/scripts/browser-runtime/fixture.py'):
+            selected = impact([path])
+            self.assertIn(SERVER_TARGETS['computer-output-logs'], selected.targets['server'], path)
+        fixture_impact = impact(['talos-e2e/scripts/browser-runtime/fixture.py'])
+        self.assertTrue(SERVER_CONTAINER_CASES <= fixture_impact.targets['server'])
+        self.assertTrue(CONTAINER_CASES['desktop'] <= fixture_impact.targets['desktop'])
+        self.assertNotIn(
+            SERVER_TARGETS['computer-output-logs'],
+            impact(['talos-rs/crates/action/tools/src/tools/bash.rs']).targets['server'],
+        )
+
+        ownership = plan(['talos-e2e/scripts/session_ownership.py'])
+        ownership_tasks = ownership['categories']['server']['scenarios']['include']
+        self.assertEqual(len(ownership_tasks), 1)
+        self.assertIn('09_app_server/session_ownership.sh', ownership_tasks[0]['cases'])
+        self.assertFalse(ownership['categories']['tui']['scenarios']['include'])
+
+        for path in ('talos-e2e/scenarios/17_multi_computer/01_registration.sh',
+                     'talos-e2e/scenarios/17_multi_computer/07_lease_expiry.sh',
+                     'talos-e2e/scenarios/17_multi_computer/08_rpc_boundaries.sh',
+                     'talos-e2e/scenarios/17_multi_computer/requirements.json',
+                     'talos-e2e/scripts/multi_computer/run.sh',
+                     'talos-e2e/scripts/multi_computer/scenarios.py'):
+            mc_tasks = plan([path])['categories']['server']['scenarios']['include']
+            self.assertEqual(len(mc_tasks), 1, path)
+            self.assertEqual(mc_tasks[0]['cases'], [
+                '17_multi_computer/01_registration.sh',
+                '17_multi_computer/07_lease_expiry.sh',
+                '17_multi_computer/08_rpc_boundaries.sh',
+            ])
+            self.assertTrue(mc_tasks[0]['contract_auth'])
+
+        handlers = impact(['talos-e2e/scripts/mock_handlers.py'])
+        self.assertEqual(handlers.targets['server'], {HTTP_CHAT_TARGET})
+        self.assertEqual(handlers.targets['tui'], {CLI_MOCK_TARGET})
+
+        for path in ('talos-rs/crates/common/llm/provider/src/protocol_provider.rs',
+                     'talos-rs/crates/action/tools/src/tools/bash.rs'):
+            selected = impact([path])
+            self.assertIn(CLI_MOCK_TARGET, selected.targets['tui'], path)
+            self.assertIn(HTTP_CHAT_TARGET, selected.targets['server'], path)
+
+    def test_shared_auth_fixtures_preserve_broad_consumers_and_include_multi_computer(self):
+        for path in ('talos-e2e/scripts/multi_computer/fixture.py',
+                     'talos-e2e/scripts/computer_workspace/deletion_auth_fixture.py'):
+            selected = impact([path])
+            self.assertIn(MULTI_COMPUTER_TARGET, selected.targets['server'], path)
+            self.assertIn(SERVER_TARGETS['registration'], selected.targets['server'], path)
+            self.assertTrue(PREVIEW_CASES['webui'] <= selected.targets['webui'], path)
+            self.assertTrue(WORKSPACE_CASES['webui'] <= selected.targets['webui'], path)
+            self.assertIn(AUTOMATION_WEB_TARGET, selected.targets['webui'], path)
 
     def test_only_owned_version_values_are_normalized(self):
         for path in version_files():
