@@ -128,8 +128,10 @@ export function Sidebar({
         ? sidebarRef.current?.querySelector<HTMLButtonElement>(`[data-sidebar-section="${section}"] > button`)
         : null);
     targetButton?.focus();
-    if (targetButton && pendingPinSessionIds?.has(pending.sessionId)) {
-      pendingPinFocusRef.current = { sessionId: pending.sessionId, sourceButton: targetButton };
+    if (pendingPinSessionIds?.has(pending.sessionId)) {
+      // The source query can settle before the destination page has arrived.
+      // Retain the disconnected button until the next render can restore focus.
+      pendingPinFocusRef.current = targetButton ? { ...pending, sourceButton: targetButton } : pending;
     }
   }, [pinnedSessions, chats, projectGroups, pendingPinSessionIds]);
 
