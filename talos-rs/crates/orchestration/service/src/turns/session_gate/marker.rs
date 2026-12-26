@@ -85,7 +85,7 @@ impl SessionGate {
             .reservations
             .get(&identity.session_id)
             .is_some_and(|active| {
-                active.consuming
+                active.admitted_through.is_some()
                     && active.marker.active.as_ref() == Some(identity)
                     && active.marker.binding.provider_kind == provider_kind
                     && active.marker.binding.bound_agent_id.as_deref() == bound_agent_id
@@ -149,7 +149,7 @@ impl SessionGate {
             ActiveReservation {
                 marker,
                 token,
-                consuming: false,
+                admitted_through: None,
             },
         );
         Ok(Some(self.reservation(
@@ -205,7 +205,7 @@ impl SessionGate {
             ActiveReservation {
                 marker,
                 token,
-                consuming: false,
+                admitted_through: None,
             },
         );
         Ok(self.reservation(Some(identity.session_id.clone()), token, true, None))
@@ -402,7 +402,7 @@ impl SessionGate {
             ActiveReservation {
                 marker,
                 token,
-                consuming: false,
+                admitted_through: None,
             },
         );
         Ok(self.reservation(
@@ -418,6 +418,7 @@ impl SessionGate {
         identity: &AgentTurnRef,
         token: u64,
         binding: Option<&Arc<BoundSession>>,
+        admitted_through: u64,
     ) -> TalosResult<()> {
         let mut state = self.lock_state();
         if let Some(binding) = binding {
@@ -433,7 +434,7 @@ impl SessionGate {
         marker.cleanup_confirmed = false;
         self.save(&identity.session_id, &marker)?;
         cached.marker = marker;
-        cached.consuming = true;
+        cached.admitted_through = Some(watch::channel(admitted_through).0);
         Ok(())
     }
 
@@ -661,7 +662,7 @@ impl SessionGate {
                 ActiveReservation {
                     marker,
                     token,
-                    consuming: false,
+                    admitted_through: None,
                 },
             );
             let reservation = self.reservation(Some(context.session_id.clone()), token, true, None);
@@ -765,7 +766,7 @@ impl SessionGate {
             ActiveReservation {
                 marker,
                 token,
-                consuming: false,
+                admitted_through: None,
             },
         );
         Ok(self.reservation(Some(context.session_id.clone()), token, true, None))

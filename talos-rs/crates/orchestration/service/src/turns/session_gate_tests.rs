@@ -85,7 +85,7 @@ fn manager_transfer_requires_execution_terminal_settlement_and_idle_marker() {
             RunAdmission::NewTurn,
         )
         .unwrap();
-    reservation.consuming(&identity).unwrap();
+    reservation.consuming(&identity, 0).unwrap();
     gate.cleaned(&identity).unwrap();
     drop(reservation);
     let restarted = SessionGate::new(root.clone());
@@ -144,7 +144,7 @@ fn rejected_admission_restores_idle_without_releasing_another_reservation() {
     assert!(gate.read(&scope).unwrap().active_turn.is_none());
 
     let mut reservation = reserve();
-    reservation.consuming(&identity).unwrap();
+    reservation.consuming(&identity, 0).unwrap();
     reservation.rollback();
     assert!(gate.reserve_configuration().is_ok());
     assert!(gate.read(&scope).unwrap().active_turn.is_none());
@@ -166,7 +166,7 @@ fn generation_reset_is_idempotent_and_rejects_old_terminal_facts() {
             RunAdmission::NewTurn,
         )
         .unwrap();
-    reservation.consuming(&identity).unwrap();
+    reservation.consuming(&identity, 0).unwrap();
     gate.cleaned(&identity).unwrap();
     drop(reservation);
     gate.settled(&scope, &identity, terminal(&identity))
@@ -261,7 +261,7 @@ async fn ingress_and_maintenance_share_gate_and_enforce_token_fenced_release() {
     })
     .await
     .unwrap();
-    execution.consuming(&first).unwrap();
+    execution.consuming(&first, 0).unwrap();
     ingress.release_if_handed_off();
     assert!(gate.is_reserved("session"));
 
@@ -327,7 +327,7 @@ async fn dropped_and_uncleaned_gate_states_recover_on_restart_and_second_process
             RunAdmission::NewTurn,
         )
         .unwrap();
-    execution.consuming(&first).unwrap();
+    execution.consuming(&first, 0).unwrap();
     // Simulate process crash (drop in-memory reservation without cleaned/settled).
     drop(gate);
     std::mem::forget(execution);

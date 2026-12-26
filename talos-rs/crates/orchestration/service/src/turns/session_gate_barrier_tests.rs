@@ -742,3 +742,70 @@ async fn native_history_and_native_fork_source_exclude_via_session_gate() {
 
 #[path = "session_maintenance_tests.rs"]
 mod maintenance;
+
+#[tokio::test]
+async fn immediate_answer_waits_for_the_exact_waiting_turn_to_release_its_reservation() {
+    use talos_agent_api::{SubmitTurnInput, SubmitTurnInputRequest};
+    use talos_types::{QuestionAnswer, UserActionResponse};
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let hook = Arc::new({
+        let (entered, release) = (entered.clone(), release.clone());
+        let first = AtomicBool::new(true);
+        move |_: &AgentTurnRef| -> agent_protocol::AgentFuture<'static, ()> {
+            let (entered, release) = (entered.clone(), release.clone());
+            let pause = first.swap(false, Ordering::SeqCst);
+            Box::pin(async move {
+                if pause {
+                    entered.notify_one();
+                    release.notified().await;
+                }
+            })
+        }
+    });
+    let h = build_contention_harness(Some(hook)).await;
+    set_pending_question(&h.execution, "act", "call", "Continue?");
+    let turn = h.start("question").await;
+    wait_notify(&entered).await;
+    let identity = AgentTurnRef::new("s1", &turn.turn_id);
+    assert!(matches!(
+        h.journal.settlement(&identity).await.unwrap(),
+        Some((
+            _,
+            agent_protocol::AgentExecutionSettlement::WaitingForInput { .. }
+        ))
+    ));
+    let submit = || {
+        h.service.submit_turn_input(
+            &h.actor,
+            SubmitTurnInputRequest {
+                identity: identity.clone(),
+                input: SubmitTurnInput::UserActionResponse {
+                    action_id: "act".into(),
+                    response: UserActionResponse::Question(QuestionAnswer::FreeForm {
+                        text: "yes".into(),
+                    }),
+                },
+                client_request_id: None,
+            },
+        )
+    };
+    let handoff = async {
+        let gate = h.service.turns().session_gate();
+        while !gate.has_turn_release_waiter(&identity) {
+            tokio::task::yield_now().await;
+        }
+        release.notify_one();
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let (answer, ()) = tokio::join!(submit(), handoff);
+        answer.unwrap();
+    })
+    .await
+    .unwrap();
+    wait_for_stream_requests(&h.execution, 2).await;
+    h.wait_settled(&turn.turn_id).await;
+    submit().await.unwrap();
+    assert_eq!(h.execution.stream_requests.lock().unwrap().len(), 2);
+    h.service.drain_execution_delivery().await;
+}

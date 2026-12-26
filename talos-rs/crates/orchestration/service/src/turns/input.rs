@@ -153,10 +153,24 @@ impl crate::TalosService {
         request: SubmitTurnInputRequest,
     ) -> crate::ServiceResult<SubmitTurnInputResponse> {
         let identity = request.identity.clone();
-        let session = self
+        let mut session = self
             .access
             .load_session(actor, &identity.session_id)
             .await?;
+        // Replay may expose the committed question before its local execution
+        // releases the gate. Wait outside the admission lock, then authorize again.
+        if let SubmitTurnInput::UserActionResponse { action_id, .. } = &request.input {
+            if self
+                .turns
+                .wait_for_action_handoff(&identity, action_id)
+                .await?
+            {
+                session = self
+                    .access
+                    .load_session(actor, &identity.session_id)
+                    .await?;
+            }
+        }
         self.turns.submit_turn_input(session, request).await
     }
 }

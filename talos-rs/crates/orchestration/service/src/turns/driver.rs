@@ -483,7 +483,7 @@ impl ExecutionCore {
             &state.history_cursor,
             RunAdmission::NewTurn,
         )?;
-        reservation.consuming(identity)?;
+        reservation.consuming(identity, 0)?;
         self.session_gate.cleaned(identity)
     }
 }

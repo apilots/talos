@@ -118,7 +118,8 @@ impl From<&AgentSessionContext> for Binding {
 struct ActiveReservation {
     marker: Marker,
     token: u64,
-    consuming: bool,
+    // The sender lives exactly as long as this local execution reservation.
+    admitted_through: Option<watch::Sender<u64>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -225,9 +226,17 @@ impl Reservation {
         self.consumed = false;
     }
 
-    pub(crate) fn consuming(&mut self, identity: &AgentTurnRef) -> TalosResult<()> {
-        self.gate
-            .consuming(identity, self.token, self.execution.as_ref())?;
+    pub(crate) fn consuming(
+        &mut self,
+        identity: &AgentTurnRef,
+        admitted_through: u64,
+    ) -> TalosResult<()> {
+        self.gate.consuming(
+            identity,
+            self.token,
+            self.execution.as_ref(),
+            admitted_through,
+        )?;
         self.consumed = true;
         Ok(())
     }
@@ -346,6 +355,27 @@ impl SessionGate {
             .reservations
             .get(&identity.session_id)
             .is_some_and(|active| active.marker.active.as_ref() == Some(identity))
+    }
+
+    /// Subscribe to this invocation only. A continuation reuses the Turn ID,
+    /// but has a new admission sequence and its own release signal.
+    pub(super) fn turn_release(&self, identity: &AgentTurnRef) -> Option<watch::Receiver<u64>> {
+        let state = self.lock_state();
+        let active = state.reservations.get(&identity.session_id)?;
+        if active.marker.active.as_ref() != Some(identity) {
+            return None;
+        }
+        Some(active.admitted_through.as_ref()?.subscribe())
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_turn_release_waiter(&self, identity: &AgentTurnRef) -> bool {
+        self.lock_state()
+            .reservations
+            .get(&identity.session_id)
+            .filter(|active| active.marker.active.as_ref() == Some(identity))
+            .and_then(|active| active.admitted_through.as_ref())
+            .is_some_and(|sender| sender.receiver_count() > 0)
     }
 
     /// The sender drops on admission handoff or rejection, before the Turn runs to completion.

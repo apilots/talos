@@ -8,6 +8,33 @@ use talos_error::{TalosError, TalosResult};
 use talos_types::{UserActionResponse, UserActionState};
 
 impl TurnService {
+    pub(super) async fn wait_for_action_handoff(
+        &self,
+        identity: &AgentTurnRef,
+        action_id: &str,
+    ) -> TalosResult<bool> {
+        let Some(mut release) = self.core.session_gate.turn_release(identity) else {
+            return Ok(false);
+        };
+        let Some((event, agent_protocol::AgentExecutionSettlement::WaitingForInput { .. })) =
+            self.core.execution_store()?.settlement(identity).await?
+        else {
+            return Ok(false);
+        };
+        if event.identity != *identity
+            || event.sequence <= *release.borrow()
+            || !matches!(event.payload, CanonicalAgentEventPayload::WaitingForInput(pending) if pending.action_id() == action_id)
+        {
+            return Ok(false);
+        }
+        // Release only signals that normal admission can be attempted. The
+        // Gate and Harness still verify cleanup, binding, checkpoint and action.
+        tokio::select! {
+            _ = self.core.stopped.cancelled() => Err(super::driver::execution_unavailable()),
+            _ = release.changed() => Ok(true),
+        }
+    }
+
     pub(crate) async fn submit_user_action(
         &self,
         session: talos_store::session::SessionRecord,

@@ -351,7 +351,7 @@ impl TurnService {
             .sequence;
 
         self.core.ensure_active()?;
-        reservation.consuming(&identity)?;
+        reservation.consuming(&identity, admitted_through)?;
         if let Some(ownership) = &ownership {
             ownership.retain_turn(&identity.turn_id);
         }

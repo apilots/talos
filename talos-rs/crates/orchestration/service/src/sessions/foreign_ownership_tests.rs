@@ -158,7 +158,7 @@ async fn seed_orphan_active_turn_and_due_goal(fixture: &Fixture, session_id: &st
         .unwrap();
 
     // A dropped unconsumed reservation would remove the very marker we need to protect.
-    reservation.consuming(&orphan_id).unwrap();
+    reservation.consuming(&orphan_id, 0).unwrap();
     drop(reservation);
     let automation = talos_store::SqliteExecutionAutomationStore::new(fixture.journal.clone());
     automation

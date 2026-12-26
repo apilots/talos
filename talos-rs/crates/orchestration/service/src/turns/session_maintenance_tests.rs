@@ -179,7 +179,7 @@ async fn start_and_patch_recover_pre_admission_crashes_under_the_same_home_lease
                 crate::turns::session_gate::RunAdmission::NewTurn,
             )
             .unwrap();
-        reservation.consuming(&identity).unwrap();
+        reservation.consuming(&identity, 0).unwrap();
         drop(reservation);
         assert_eq!(gate.read(&scope).unwrap().active_turn, Some(identity));
         lease
