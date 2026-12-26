@@ -136,7 +136,12 @@ class OfflineTests(unittest.TestCase):
             "agent:unused",
             *("session:" + key for key in sessions),
         ]
-        report = dict(pending=pending, sessions=sessions)
+        report = dict(
+            pending=pending,
+            sessions=sessions,
+            files={"external": "unverified storage"},
+            file_owners={"external": "owner"},
+        )
         items = review_template([], report, self.home)["items"]
         self.assertEqual(set(items), set(pending))
         self.assertEqual(items["session:large"]["required"], "archive-entire-turn:full")

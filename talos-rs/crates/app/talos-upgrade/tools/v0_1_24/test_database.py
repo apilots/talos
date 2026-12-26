@@ -9,6 +9,7 @@ from contextlib import closing
 from pathlib import Path
 
 from database import import_database
+from disposition import apply_review, review_template
 
 
 class NativeImportTests(unittest.TestCase):
@@ -139,3 +140,68 @@ class NativeImportTests(unittest.TestCase):
                     ORDER BY t.event_seq""").fetchall(),
                 [("history", 1, 2, "message"), ("another", 1, 3, "message")],
             )
+
+    def test_review_missing_remote_bodies_keeps_history_and_project_decision(self):
+        ids = ["lost-one", "lost-two", "lost-three"]
+        message = self.payload["data"]
+        message["role"] = "user"
+        message["blocks"][0]["content"] = dict(
+            type="userContent", data=dict(type="text", text="Hello")
+        )
+        for fid in ids:
+            message["blocks"].append(
+                dict(
+                    message["blocks"][0],
+                    blockId=fid + "-block",
+                    content=dict(
+                        type="userContent", data=dict(type="file", fileId=fid)
+                    ),
+                )
+            )
+        with closing(sqlite3.connect(self.source / "data/talos.db")) as db:
+            db.executescript("""
+                ALTER TABLE projects ADD COLUMN project_id;
+                ALTER TABLE projects ADD COLUMN user_id;
+                ALTER TABLE projects ADD COLUMN execution_node_id;
+                INSERT INTO projects VALUES(1,'project','owner','remote');
+                UPDATE sessions SET project_id='project', execution_node_id='remote';
+                ALTER TABLE files ADD COLUMN owner_user_id;
+                ALTER TABLE files ADD COLUMN status;
+                ALTER TABLE files ADD COLUMN project_id;
+                ALTER TABLE files ADD COLUMN storage_id;
+                ALTER TABLE files ADD COLUMN object_key;
+                ALTER TABLE files ADD COLUMN storage_peer_id;
+                CREATE TABLE file_tags(file_id);
+                CREATE TABLE sync_identity(peer_id);
+                INSERT INTO sync_identity VALUES('here');
+            """)
+            db.executemany(
+                "INSERT INTO files VALUES(?,'owner','ready',?,NULL,NULL,'elsewhere')",
+                [(fid, "project" if i == 0 else None) for i, fid in enumerate(ids)],
+            )
+            db.execute(
+                "UPDATE agent_events SET payload_json=?", (json.dumps(self.payload),)
+            )
+            db.commit()
+        report = import_database(self.source, self.stage)
+        template = review_template([], report, self.source)
+        review = self.source.parent / "review.json"
+        choices = json.loads(json.dumps(template))
+        for fid in ids:
+            choices["items"]["file:" + fid]["disposition"] = (
+                "abandon-missing-remote-attachment-body"
+            )
+        review.write_text(json.dumps(dict(report, review=choices)))
+        apply_review(template, report, review)
+        self.assertEqual(
+            template["items"]["project-location:project"]["required"],
+            "archive-remote-project-location",
+        )
+        self.assertCountEqual(
+            report["pending"], ["project-location:project", "session:history"]
+        )
+        self.assertEqual(report["counts"]["files"], 0)
+        log = next((self.stage / "data/history").glob("*.jsonl"))
+        self.assertEqual(json.loads(log.read_bytes())["payload"], self.payload)
+        with closing(sqlite3.connect(self.source / "data/talos.db")) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM files").fetchone()[0], 3)

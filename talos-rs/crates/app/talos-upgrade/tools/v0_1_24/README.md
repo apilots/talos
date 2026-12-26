@@ -102,6 +102,12 @@ entries blank. Only eligible items appear in the review section.
   its sole read-only session and owner. Never map it to a local path.
 * `archive-remote-file-metadata` requires confirmation of a separate remote body
   backup, matching ownership and no dependent references. Only metadata is local.
+* `abandon-missing-remote-attachment-body` accepts the loss of one referenced
+  attachment after verifying its owner, remote peer and missing content. Confirm
+  each `file:<id>` separately. Messages retain their text and original file IDs.
+  The attachment cannot be opened. No placeholder file is created. Keep the
+  original metadata in the protected backup. A related remote project still
+  requires its own independent location decision.
 * `archive-unused-agent` keeps an unused definition with no linked conversation
   in the private backup. Confirm no external automation depends on it.
 

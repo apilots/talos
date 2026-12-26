@@ -10,6 +10,9 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
+ABANDON_BODY = "abandon-missing-remote-attachment-body"
+
+
 def archive_action(db, report, kind, key):
     if kind == "usage" and key.isdecimal():
         if db.execute(
@@ -35,27 +38,45 @@ def archive_action(db, report, kind, key):
         ).fetchone():
             return "archive-unused-agent"
     elif kind == "file":
-        if db.execute(
-            """SELECT 1 FROM files f WHERE file_id=? AND status='ready'
+        if report["files"].get(key) != "unverified storage" or not key.strip():
+            return
+        file = db.execute(
+            """SELECT owner_user_id FROM files f WHERE file_id=? AND status='ready'
             AND length(trim(owner_user_id))>0 AND storage_id IS NULL AND object_key IS NULL
             AND length(trim(storage_peer_id))>0
             AND EXISTS (SELECT 1 FROM sync_identity WHERE peer_id<>f.storage_peer_id)
             AND NOT EXISTS (SELECT 1 FROM file_tags WHERE file_id=f.file_id)
             AND (project_id IS NULL OR EXISTS (SELECT 1 FROM projects WHERE project_id=f.project_id AND user_id=f.owner_user_id))
-            AND NOT EXISTS (SELECT 1 FROM agent_events WHERE instr(payload_json, f.file_id)>0)""",
+            """,
             (key,),
-        ).fetchone():
-            return "archive-remote-file-metadata"
+        ).fetchone()
+        if file and file[0] == report["file_owners"].get(key):
+            owners = db.execute(
+                """SELECT DISTINCT s.user_id FROM agent_events e
+                   LEFT JOIN sessions s ON s.session_key=e.session_id
+                   WHERE instr(e.payload_json,?)>0""",
+                (key,),
+            ).fetchall()
+            if not owners:
+                return "archive-remote-file-metadata"
+            if owners == [file]:
+                return ABANDON_BODY
     elif kind == "project-location":
         rows = db.execute(
             """SELECT s.session_key,s.user_id FROM projects p JOIN sessions s USING(project_id)
             WHERE p.project_id=? AND p.execution_node_id<>'embedded'
             AND p.user_id=s.user_id AND s.execution_node_id=p.execution_node_id
-            AND NOT EXISTS (SELECT 1 FROM files WHERE project_id=p.project_id)
             AND (SELECT count(*) FROM sessions WHERE project_id=p.project_id)=1""",
             (key,),
         ).fetchall()
-        if len(rows) == 1:
+        # Each missing body keeps its own independent pending item.
+        if len(rows) == 1 and all(
+            "file:" + fid in report["pending"]
+            and archive_action(db, report, "file", fid) == ABANDON_BODY
+            for (fid,) in db.execute(
+                "SELECT file_id FROM files WHERE project_id=?", (key,)
+            )
+        ):
             sid, owner = rows[0]
             row = report["sessions"][sid]
             if (
