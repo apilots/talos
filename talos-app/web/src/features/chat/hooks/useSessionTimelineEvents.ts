@@ -270,7 +270,6 @@ export function useSessionTimelineEvents(
             }
           }
           if (subscriptionError instanceof TalosApiError && subscriptionError.code === AppProtocol.ErrorCode.SessionHeld) {
-            useAppStore.getState().setStreamMeta(sessionId, { showReconnectControls: false, reconnectAttempt: undefined });
             useAppStore.getState().setStreamError(sessionId, userVisibleError(subscriptionError, "Session is held by another owner."));
             return;
           }

@@ -29,9 +29,13 @@ function updateStream(
   sessionId: string,
   update: (stream: StreamSessionState) => StreamSessionState,
 ): void {
-  set((state) => ({
-    streams: { ...state.streams, [sessionId]: update(ensureStreamState(state, sessionId)) },
-  }));
+  set((state) => {
+    const next = update(ensureStreamState(state, sessionId));
+    // History reconciliation and command errors can settle a Turn without a terminal event.
+    const settled = !next.isStreaming && (next.showReconnectControls || next.reconnectAttempt !== undefined);
+    const stream = settled ? { ...next, showReconnectControls: false, reconnectAttempt: undefined } : next;
+    return { streams: { ...state.streams, [sessionId]: stream } };
+  });
 }
 
 export function createChatSlice(commit: ChatSliceSetter): ChatSlice {

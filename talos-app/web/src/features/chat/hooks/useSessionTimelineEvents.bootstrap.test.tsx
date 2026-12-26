@@ -7,7 +7,7 @@ import {
 import { useSessionTimelineEvents } from "./useSessionTimelineEvents";
 import type { SessionHistoryResponse } from "@talos/sdk-core";
 import { useAppStore } from "@/shared/store/app-store";
-import { sessionHistory, textDelta } from "../__tests__/streaming-fixtures";
+import { sessionHistory, textDelta, turnCompleted } from "../__tests__/streaming-fixtures";
 import { runningTurn } from "../__tests__/running-turn-fixture";
 import { restoreActiveTurn } from "../stream-events";
 
@@ -132,6 +132,18 @@ describe("running Turn query to incremental subscription", () => {
     expect(stream()).toMatchObject({ isStreaming: true, reconnectAttempt: 1, showReconnectControls: false });
     await act(() => vi.advanceTimersByTimeAsync(1_999));
     expect(stream()?.reconnectAttempt).toBe(1);
+  });
+
+  it("settles the Turn when its terminal is replayed while controls are visible", () => {
+    restoreActiveTurn("sess-1", runningTurn());
+    useAppStore.getState().setStreamMeta("sess-1", { reconnectAttempt: 4, showReconnectControls: true,
+      error: { code: "internalError", message: "Disconnected", localization: null } });
+    renderHook(() => useSessionTimelineEvents("sess-1", undefined, true, undefined, undefined, historyOptions));
+    act(() => apiMocks.subscribeTimelineEvents.mock.calls[0][1](turnCompleted(10)));
+    const stream = useAppStore.getState().streams["sess-1"];
+    expect(stream).toMatchObject({ isStreaming: false, connectionState: "idle", showReconnectControls: false });
+    expect(stream?.reconnectAttempt).toBeUndefined();
+    expect(stream?.error).toBeUndefined();
   });
 
   it("keeps the committed live cursor when the cached Turn query still reports idle", () => {

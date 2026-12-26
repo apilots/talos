@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
+import { timelineDisconnected, timelineRecovered } from "../timeline-recovery";
 import { useSessionStreaming } from "./useSessionStreaming";
 import { bumpSessionGeneration, resetSessionGenerationRegistry, sessionGenerationScopeKey } from "./rowIdentityLedger";
 
@@ -136,6 +137,22 @@ describe("useSessionStreaming", () => {
       activeTurnId: "queued-turn", activeMessageId: "queued-message",
       isStreaming: true, connectionState: "streaming",
     });
+  });
+
+  it.each([true, false])("clears reconnect controls after stopping offline (success: %s)", async (success) => {
+    const store = useAppStore.getState();
+    store.setStreamMeta("session-1", { isStreaming: true, activeTurnId: "turn-1", reconnectAttempt: 4, showReconnectControls: true });
+    if (success) mocks.invalidateSessionQueries.mockImplementationOnce(() => store.resetLiveResponse("session-1"));
+    else mocks.cancelActiveTurn.mockRejectedValueOnce(new Error("Stop failed"));
+    const { result } = renderHook(() => useSessionStreaming("session-1"), { wrapper: createQueryWrapper() });
+    await act(() => result.current.stopResponse("turn-1").catch(() => undefined));
+    const stream = () => useAppStore.getState().streams["session-1"];
+    expect(stream()).toMatchObject({ isStreaming: false, connectionState: "idle", showReconnectControls: false });
+    expect(stream()?.reconnectAttempt).toBeUndefined();
+    if (!success) act(() => timelineDisconnected("session-1", 5, { code: "internalError", message: "Offline", localization: null }));
+    act(() => timelineRecovered("session-1"));
+    expect(stream()?.error?.message).toBe(success ? undefined : "Stop failed");
+    expect(mocks.retryTimelineTurn).not.toHaveBeenCalled();
   });
 
   it("keeps cancelling while the terminal refresh is pending", async () => {

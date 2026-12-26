@@ -103,7 +103,7 @@ export function timelineDisconnected(sessionId: string, failures: number, error:
   const state = useAppStore.getState();
   const current = state.streams[sessionId];
   if (!current?.isStreaming) {
-    state.setStreamError(sessionId, error);
+    if (!current?.error) state.setStreamError(sessionId, error);
     return;
   }
   state.setStreamMeta(sessionId, {
