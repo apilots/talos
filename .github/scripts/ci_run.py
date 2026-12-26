@@ -152,10 +152,9 @@ def record(directory: Path, key: str, task: dict) -> None:
 def check_product_features(packages: list[str]) -> None:
     """Keep optional product composition covered when its owning runtime changes."""
     if {'talos-base', 'talos-service'} & set(packages):
-        # Keep both product variants independent of test-only Server dependencies.
-        service = ('just', 'check', '--locked', '-p', 'talos-service', '--lib')
-        run(*service)
-        run(*service, '--features', 'acp')
+        # Check the standalone service and the ACP assembly without test dependencies.
+        run('just', 'check', '--locked', '-p', 'talos-service', '--lib')
+        run('just', 'check', '--locked', '-p', 'talos-base', '--lib', '--features', 'acp')
     if {'talos-connections', 'talos-connections-bin'} & set(packages):
         run('just', 'check', '--locked', '-p', 'talos-connections-bin', '--bin', 'talos-connections')
     if 'talos-base' not in packages:
