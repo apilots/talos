@@ -10,6 +10,7 @@ import type { FileInfo, FileUploadOptions } from "@talos/sdk-browser";
 import "@/shared/i18n/setup";
 import { ComposerAttachments } from "../components/ComposerAttachments";
 import {
+  ControlledComposer,
   getComposerInput,
   renderComposer,
   renderControlledComposer,
@@ -75,6 +76,26 @@ describe("ChatComposer attachments", () => {
     view.rerender(menu(["image", "file"]));
     expect(upload).not.toHaveAccessibleDescription();
     expect(input).not.toHaveAttribute("accept");
+  });
+
+  it("keeps pasted text and lets the user retry files when model capabilities arrive", async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    const view = renderWithQueryClient(<ControlledComposer onSend={onSend} />);
+    const image = new File(["png"], "pasted.png", { type: "image/png" });
+    getComposerInput().focus();
+    await user.paste({ files: [image], getData: () => "Review" } as unknown as DataTransfer);
+    expect(getComposerInput()).toHaveValue("Review");
+    expect(screen.getByText(/Attachment support is not yet known/)).toBeVisible();
+    expect(screen.queryByText("pasted.png")).not.toBeInTheDocument();
+    expect(fileApiMocks.upload).not.toHaveBeenCalled();
+
+    view.rerender(<ControlledComposer supportedAttachmentKinds={["image"]} onSend={onSend} />);
+    expect(screen.queryByText(/Attachment support is not yet known/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    fireEvent.paste(getComposerInput(), { clipboardData: { files: [image] } });
+    await user.click(await screen.findByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenCalledWith([expect.objectContaining({ fileId: "file-image" })], undefined);
   });
 
   it("uploads a pasted image and sends an attachment-only input", async () => {

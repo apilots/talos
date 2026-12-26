@@ -1,6 +1,8 @@
-import { useMemo, type ClipboardEvent } from "react";
+import { useMemo, useState, type ClipboardEvent } from "react";
+import { useTranslation } from "react-i18next";
 import type { FileInfo } from "@talos/sdk-browser";
 
+import { EMPTY_ATTACHMENT_KINDS } from "./ChatComposer.defaults";
 import { isUnboundProject } from "@/shared/types/domain";
 import {
   useComposerAttachments,
@@ -10,7 +12,7 @@ import {
 interface ChatComposerAttachmentDraftOptions {
   nodeId?: string;
   activeProjectId: string;
-  supportedKinds: ComposerAttachmentKind[];
+  supportedKinds?: ComposerAttachmentKind[];
   initialFileIds?: string[];
   onChange?: () => void;
 }
@@ -21,6 +23,7 @@ export function useChatComposerAttachmentDraft({
   supportedKinds,
   initialFileIds, onChange,
 }: ChatComposerAttachmentDraftOptions) {
+  const { t } = useTranslation("chat");
   const scope = useMemo(
     () =>
       isUnboundProject(activeProjectId)
@@ -31,9 +34,11 @@ export function useChatComposerAttachmentDraft({
   const draft = useComposerAttachments({
     nodeId,
     scope,
-    supportedKinds,
+    supportedKinds: supportedKinds ?? EMPTY_ATTACHMENT_KINDS,
     initialFileIds, onChange,
-    });
+  });
+  const [pasteAwaitingCapabilities, setPasteAwaitingCapabilities] = useState(false);
+  if (pasteAwaitingCapabilities && supportedKinds) setPasteAwaitingCapabilities(false);
 
   function canSubmit(text: string): boolean {
     return (
@@ -48,6 +53,10 @@ export function useChatComposerAttachmentDraft({
     const files = Array.from(event.clipboardData.files);
     if (!files.length) return;
     // Leave text insertion, selection replacement and undo to the textarea.
+    if (!supportedKinds) {
+      setPasteAwaitingCapabilities(true);
+      return;
+    }
     void draft.upload(files).catch(() => undefined);
   }
 
@@ -62,5 +71,8 @@ export function useChatComposerAttachmentDraft({
     draft.clearSubmitted();
   }
 
-  return { ...draft, canSubmit, handlePaste, submit };
+  const error = pasteAwaitingCapabilities
+    ? t("attachmentSupportUnknown")
+    : draft.hasInvalidAttachments ? t("invalidAttachments") : draft.error;
+  return { ...draft, error, canSubmit, handlePaste, submit };
 }
