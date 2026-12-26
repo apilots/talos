@@ -1,0 +1,15 @@
+{
+  "default": {
+    "commands": ["cargo"],
+    "python_modules": ["yaml"],
+    "binaries": ["test_client", "mockllm"]
+  },
+  "cases": {
+    "01_http.sh": {"binaries": ["server", "test_client", "mockllm"]},
+    "02_stdio.sh": {"binaries": ["app_server", "test_client", "mockllm"]},
+    "04_relay.sh": {
+      "commands": ["cargo", "openssl"],
+      "binaries": ["server", "connections", "test_client", "mockllm"]
+    }
+  }
+}

@@ -302,6 +302,20 @@ Computer live media teardown is covered separately by the Browser acceptance
 and the owning ComputerDesktop component tests; this lightweight case
 does not claim a live remote desktop connection.
 
+### Gateway contracts
+
+Run `just e2e-group 25_gateway_contracts` or select one path with
+`just e2e-case 25_gateway_contracts/04_relay`. Each case uses its own loopback
+`mockllm` even in live mode. The four cases use HTTP/SSE on a local Server,
+App Server stdio JSON-RPC, the Embedded SDK, and a registered Computer's outbound
+WSS Relay through Talos Connections with the local Auth fixture.
+
+The same GatewayClient commands check streaming, real Bash output, an
+AskUserQuestion response on the waiting Turn, compaction and continuation,
+interruption during a held model response, and a rejected model request.
+A fresh client compares canonical history with the first client's results
+and verifies a single durable terminal event per Turn.
+
 ### Session automation group
 
 `just e2e-group 24_automation` owns Goal/Loop product acceptance. The existing
