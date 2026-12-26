@@ -740,3 +740,33 @@ async fn idle_subscription_closes_when_the_execution_host_stops() {
         Some(TimelineSubscriptionMessage::Closed(closed)) if closed.reason==TimelineSubscriptionCloseReason::ServerShutdown
     ));
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn shutdown_before_initial_turn_observation_is_not_lag() {
+    let (store, events, subscriptions) = fixture().await;
+    let identity = AgentTurnRef::new("session-1", "turn-1");
+    let admission = admit_empty_user_turn(&store, &identity, "message-1").await;
+    let mut stream = subscriptions
+        .subscribe(TimelineSubscribeCommand {
+            session_id: identity.session_id,
+            turn_id: Some(identity.turn_id),
+            after_event_id: Some(TimelineEventId::from_seq(
+                admission.events.last().unwrap().event_seq,
+            )),
+            replay_limit: 1,
+            close_when_idle: false,
+            close_on_terminal: true,
+        })
+        .await
+        .unwrap();
+    // The producer cannot run until this task yields. Its first read checks the live Turn.
+    events.stopped.cancel();
+    let Some(TimelineSubscriptionMessage::Closed(closed)) = stream.events.recv().await else {
+        panic!("expected a closed subscription");
+    };
+    assert_eq!(
+        closed.reason,
+        TimelineSubscriptionCloseReason::ServerShutdown
+    );
+    assert!(stream.events.recv().await.is_none());
+}

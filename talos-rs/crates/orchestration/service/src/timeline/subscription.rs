@@ -242,7 +242,9 @@ fn spawn_subscription_stream(
     params: SubscriptionStreamParams,
 ) -> mpsc::Receiver<TimelineSubscriptionMessage> {
     let (tx, rx) = mpsc::channel(256);
-    tokio::spawn(async move {
+    let stopped = params.subscriptions.inner.stopped.clone();
+    let shutdown_tx = tx.clone();
+    let stream = async move {
         let SubscriptionStreamParams {
             subscriptions,
             command,
@@ -296,10 +298,6 @@ fn spawn_subscription_stream(
         loop {
             tokio::select! {
             _ = tx.closed() => return,
-            _ = subscriptions.inner.stopped.cancelled() => {
-                send_subscription_closed(&tx, TimelineSubscriptionCloseReason::ServerShutdown,"execution host stopped",None).await;
-                return;
-            }
             _ = peer_commits.tick(), if subscriptions.shared_home => {
                 const PAGE: usize = 128;
                 let records = match subscriptions.inner.committed_events_after(session_id, last_sent_seq, PAGE).await {
@@ -325,8 +323,7 @@ fn spawn_subscription_stream(
                         if tx.send(TimelineSubscriptionMessage::ActiveTurnChanged(Box::new(change))).await.is_err() { return; }
                     }
                     Err(error) => {
-                        talos_logging::report_error(&error);
-                        send_subscription_closed(&tx, TimelineSubscriptionCloseReason::Lagged, "active Turn display requires recovery", None).await;
+                        close_after_read_error(&tx, &subscriptions.inner.stopped, &error, "active Turn display requires recovery").await;
                         return;
                     }
                 }
@@ -429,8 +426,41 @@ fn spawn_subscription_stream(
             }
             }
         }
+    };
+    tokio::spawn(async move {
+        // Prioritize shutdown across replay and in-flight reads without biasing live sources.
+        tokio::select! {
+            biased;
+            _ = stopped.cancelled() => close_for_shutdown(&shutdown_tx).await,
+            _ = stream => {}
+        }
     });
     rx
+}
+
+async fn close_for_shutdown(tx: &mpsc::Sender<TimelineSubscriptionMessage>) {
+    send_subscription_closed(
+        tx,
+        TimelineSubscriptionCloseReason::ServerShutdown,
+        "execution host stopped",
+        None,
+    )
+    .await;
+}
+
+async fn close_after_read_error(
+    tx: &mpsc::Sender<TimelineSubscriptionMessage>,
+    stopped: &tokio_util::sync::CancellationToken,
+    error: &talos_error::TalosError,
+    message: &str,
+) {
+    // A read can notice cancellation during the same poll as the outer select.
+    if stopped.is_cancelled() {
+        close_for_shutdown(tx).await;
+    } else {
+        talos_logging::report_error(error);
+        send_subscription_closed(tx, TimelineSubscriptionCloseReason::Lagged, message, None).await;
+    }
 }
 
 /// Drain the initial backlog and later publication gaps against their original replay cut.
@@ -554,12 +584,11 @@ async fn check_observation(
             ControlFlow::Break(())
         }
         Err(error) => {
-            talos_logging::report_error(&error);
-            send_subscription_closed(
+            close_after_read_error(
                 tx,
-                TimelineSubscriptionCloseReason::Lagged,
+                &subscriptions.inner.stopped,
+                &error,
                 "Turn observation state requires recovery",
-                None,
             )
             .await;
             ControlFlow::Break(())
@@ -577,23 +606,12 @@ async fn forward_automation(
         match observer.observe(local).await {
             Ok(false) => return ControlFlow::Continue(()),
             Ok(true) => {}
-            Err(_) if observer.stopped.is_cancelled() => {
-                send_subscription_closed(
-                    tx,
-                    TimelineSubscriptionCloseReason::ServerShutdown,
-                    "execution host stopped",
-                    None,
-                )
-                .await;
-                return ControlFlow::Break(());
-            }
             Err(error) => {
-                talos_logging::report_error(&error);
-                send_subscription_closed(
+                close_after_read_error(
                     tx,
-                    TimelineSubscriptionCloseReason::Lagged,
+                    &observer.stopped,
+                    &error,
                     "automation metadata requires refresh",
-                    None,
                 )
                 .await;
                 return ControlFlow::Break(());
