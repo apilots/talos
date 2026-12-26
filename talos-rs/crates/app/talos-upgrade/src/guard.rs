@@ -37,6 +37,12 @@ pub(crate) async fn guard_pool_against_legacy(pool: &SqlitePool) -> TalosResult<
     reject_if_legacy_or_unsupported(&inspection)
 }
 
+/// Product entrypoints must complete both checks before taking a writable lease.
+pub async fn inspect_product_home_read_only(paths: &TalosPaths) -> TalosResult<()> {
+    inspect_legacy_database_read_only(paths).await?;
+    talos_config::upgrade::inspect_product_settings_read_only(paths)
+}
+
 /// Inspect `worker/execution.sqlite` and `talos.db` read-only before any RW/WAL connection opens.
 pub async fn inspect_legacy_database_read_only(paths: &TalosPaths) -> TalosResult<()> {
     reject_legacy_execution_file(&paths.data_dir.join("worker/execution.sqlite"))?;

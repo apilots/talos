@@ -55,6 +55,33 @@ struct NormalizeReport {
     defaulted_paths: Vec<String>,
 }
 
+/// Check the selected product YAML before client admission or logging creates files.
+pub fn inspect_product_settings_read_only(paths: &TalosPaths) -> TalosResult<()> {
+    let explicit = crate::loader::explicit_config_path(None);
+    let path = explicit.as_deref().unwrap_or(&paths.config_file);
+    if explicit.is_none()
+        && !path.try_exists().map_err(|error| {
+            TalosError::internal_with_source("Inspect product configuration.", error)
+        })?
+    {
+        return Ok(());
+    }
+    reject_legacy_settings(&read_yaml_file(path)?)
+}
+
+fn reject_legacy_settings(original: &YamlValue) -> TalosResult<()> {
+    if original.get("agent_node").is_some()
+        || get_path(original, &["cloud", "agent_base_url"]).is_some()
+        || get_path(original, &["cloud", "agent_trusted_ca_file"]).is_some()
+    {
+        return Err(TalosError::new(
+            talos_error::ErrorCode::InvalidRequest,
+            "Legacy Connections settings require an offline upgrade.",
+        ));
+    }
+    Ok(())
+}
+
 /// Upgrade the default `$TALOS_HOME/conf/talos.yaml` to the current strict config shape.
 pub fn upgrade_default_config() -> TalosResult<ConfigUpgradeReport> {
     let paths = TalosPaths::resolve();
@@ -159,15 +186,7 @@ pub(crate) fn upgrade_default_config_from_template(
     let runtime_env = RuntimeEnv::load(&paths.env_file)?;
     let original = read_yaml_file(&paths.config_file)?;
     let template = read_yaml_file(template_path)?;
-    if original.get("agent_node").is_some()
-        || get_path(&original, &["cloud", "agent_base_url"]).is_some()
-        || get_path(&original, &["cloud", "agent_trusted_ca_file"]).is_some()
-    {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "Legacy Connections settings require an offline upgrade.",
-        ));
-    }
+    reject_legacy_settings(&original)?;
     validate_config_value(&template, &runtime_env).map_err(|err| {
         err.context(format!(
             "validate default config template {}",

@@ -32,7 +32,7 @@ pub enum ClientAccess {
 impl LocalProduct {
     pub async fn enter(self) -> TalosResult<ClientAccess> {
         let paths = TalosPaths::resolve();
-        crate::inspect_legacy_database_read_only(&paths).await?;
+        crate::inspect_product_home_read_only(&paths).await?;
         self.admit(
             &paths,
             &parse_version(env!("CARGO_PKG_VERSION"), "client version")?,

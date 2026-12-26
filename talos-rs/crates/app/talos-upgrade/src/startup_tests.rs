@@ -470,3 +470,22 @@ async fn inspecting_checkpointed_product_preserves_the_closed_database_inventory
     inspect_legacy_database_read_only(&paths).await.unwrap();
     assert_eq!(inventory(), before);
 }
+
+#[tokio::test]
+async fn product_preflight_preserves_fresh_and_configured_homes() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = TalosPaths::from_home(temp.path().to_path_buf());
+    inspect_product_home_read_only(&paths).await.unwrap();
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
+    fs::create_dir(&paths.conf_dir).unwrap();
+    fs::write(
+        &paths.config_file,
+        "connections:\n  base_url: https://private.example\n",
+    )
+    .unwrap();
+    let before = sha256_file(&paths.config_file);
+    inspect_product_home_read_only(&paths).await.unwrap();
+    assert_eq!(sha256_file(&paths.config_file), before);
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(&paths.conf_dir).unwrap().count(), 1);
+}

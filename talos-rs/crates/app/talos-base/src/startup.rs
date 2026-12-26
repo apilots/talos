@@ -9,7 +9,7 @@ use super::TalosServerOptions;
 pub async fn prepare_startup(options: Option<&TalosServerOptions>) -> TalosResult<LogGuard> {
     let paths = TalosPaths::resolve();
     // Embedded SDK clients can start without a LocalProduct lease.
-    talos_upgrade::inspect_legacy_database_read_only(&paths).await?;
+    talos_upgrade::inspect_product_home_read_only(&paths).await?;
     let stdout = options
         .and_then(|options| options.logging_stdout)
         .unwrap_or(true);
