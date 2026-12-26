@@ -1,0 +1,104 @@
+"""Exercise a complete native history import using a synthetic 0.1.23 projection."""
+
+import hashlib
+import json
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+from database import import_database
+
+
+class NativeImportTests(unittest.TestCase):
+    def test_read_only_history_reopens_with_native_codec(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        source, stage = root / "snapshot", root / "stage"
+        (source / "data/worker").mkdir(parents=True)
+        with closing(sqlite3.connect(source / "data/worker/execution.sqlite")) as db:
+            db.executescript("""
+                CREATE TABLE sessions(session_id,retired);
+                CREATE TABLE agent_events(event_offset,session_id);
+                INSERT INTO sessions VALUES('retired',1);
+            """)
+        with closing(sqlite3.connect(source / "data/talos.db")) as db:
+            db.executescript("""
+                CREATE TABLE projects(id);
+                CREATE TABLE files(file_id);
+                CREATE TABLE worker_event_projection(product_event_seq, worker_offset);
+                CREATE TABLE profile_turn_usage(id,user_id,usage_kind,session_id,turn_id,last_request_id,
+                    model_provider,model_id,input_tokens,output_tokens,total_tokens,reasoning_tokens,
+                    cache_creation_input_tokens,cache_read_input_tokens,usage_available,finalized,usage_date,
+                    timezone,completed_at_ms);
+                CREATE TABLE agent_definition_observations(node_id,agent_id,system,provider_kind,
+                    conversation_session_id,name,retired,created_at,observed_at);
+                INSERT INTO agent_definition_observations VALUES('embedded','default',1,'kernel',NULL,'Default',0,1,2);
+                CREATE TABLE sessions(id,session_key,agent_id,tree_root_session_id,user_id,workspace_id,
+                    execution_node_id,project_id,history_generation,conf_json,current_directory,environment_json,
+                    created_at,last_activity,usage_json,message_count,source_type,source_provider,title,pinned,
+                    workspace_user_id,parent_session_id);
+                INSERT INTO sessions VALUES(1,'history','default',NULL,'owner','default','embedded',NULL,0,
+                    '{}',NULL,NULL,1,2,NULL,1,'cli','cli','Example',1,NULL,NULL);
+                CREATE TABLE agent_events(event_seq,session_id,history_generation,turn_id,sequence,occurred_at,
+                    persisted_at,payload_json);
+            """)
+            payload = dict(
+                type="messageCompleted",
+                data=dict(
+                    messageId="message",
+                    turnId="turn",
+                    role="agent",
+                    status="completed",
+                    createdAt=1,
+                    completedAt=2,
+                    blocks=[
+                        dict(
+                            blockId="block",
+                            status="completed",
+                            startedAt=1,
+                            completedAt=2,
+                            content=dict(
+                                type="assistantText",
+                                data=dict(phase="finalAnswer", text="Hello"),
+                            ),
+                        )
+                    ],
+                ),
+            )
+            db.execute(
+                "INSERT INTO agent_events VALUES(10,'history',0,'turn',1,2,2,?)",
+                (json.dumps(payload),),
+            )
+            db.commit()
+        report = import_database(source, stage)
+        self.assertEqual(report["sessions"]["retired"]["outcome"], "retired")
+        self.assertEqual(report["sessions"]["history"]["outcome"], "read_only")
+        self.assertEqual(report["pending"], [])
+        log = (
+            stage
+            / "data/history"
+            / (hashlib.sha256(b"history").hexdigest() + "-0.jsonl")
+        )
+        self.assertEqual(json.loads(log.read_bytes())["payload"], payload)
+        with closing(sqlite3.connect(stage / "data/talos.db")) as db:
+            self.assertEqual(
+                db.execute("""
+                SELECT s.session_key,read_only,log_end,body_offset,body_bytes,message_id,has_title_text,persisted_at
+                FROM sessions s JOIN execution_events e ON e.session_id=s.session_key
+                JOIN timeline t ON e.event_offset=t.execution_event_offset""").fetchall(),
+                [
+                    (
+                        "history",
+                        1,
+                        log.stat().st_size,
+                        0,
+                        log.stat().st_size - 1,
+                        "message",
+                        1,
+                        2,
+                    )
+                ],
+            )

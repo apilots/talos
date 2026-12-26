@@ -20,6 +20,8 @@ talos-store.workspace = true
 tracing = { workspace = true }
 
 [dev-dependencies]
+talos-agent-api.workspace = true
+agent-protocol.workspace = true
 sha2 = { workspace = true }
 talos-store = { workspace = true, features = ["test-support"] }
 tempfile = "3"
@@ -27,3 +29,7 @@ tokio = { workspace = true }
 
 [lints]
 workspace = true
+
+[[example]]
+name = "upgrade-store"
+path = "tools/v0_1_24/store.rs"
