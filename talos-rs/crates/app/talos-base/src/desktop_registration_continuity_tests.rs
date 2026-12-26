@@ -413,54 +413,84 @@ async fn registration_removal_and_reregistration_preserve_sessions_projects_and_
     assert_eq!(agent.summary.agent_ref.node_id, old_uuid);
 
     let session_id = "persistent-session-1";
-    host.start_turn(
-        &actor,
-        talos_types::talos::SessionSource::http(),
-        talos_types::StartTurnRequest {
-            agent_id: None,
-            git_placement: None,
-            node_id: Some(old_uuid.clone()),
-            session_id: session_id.into(),
-            input: talos_types::AgentUserInput {
-                content: vec![talos_types::AgentUserContent::Text {
-                    text: "Turn one before unregister".into(),
-                }],
+    let turn1 = host
+        .start_turn(
+            &actor,
+            talos_types::talos::SessionSource::http(),
+            talos_types::StartTurnRequest {
+                agent_id: None,
+                git_placement: None,
+                node_id: Some(old_uuid.clone()),
+                session_id: session_id.into(),
+                input: talos_types::AgentUserInput {
+                    content: vec![talos_types::AgentUserContent::Text {
+                        text: "Turn one before unregister".into(),
+                    }],
+                },
+                model_selection: None,
+                user_permission_mode: None,
+                project_id: Some(project.project_id.clone()),
+                current_directory: None,
+                client_request_id: None,
             },
-            model_selection: None,
-            user_permission_mode: None,
-            project_id: Some(project.project_id.clone()),
-            current_directory: None,
-            client_request_id: None,
-        },
-    )
-    .await
-    .unwrap();
-
-    // Wait until Turn 1 settles in Session history.
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        loop {
-            let hist = host
-                .dispatch(
-                    &actor,
-                    ClientRequest::decode(
-                        "session/history",
-                        Some(serde_json::json!({"sessionId": session_id})),
-                    )
-                    .unwrap(),
-                )
-                .await
-                .unwrap();
-            if hist.body["data"]
-                .as_array()
-                .is_some_and(|rows| !rows.is_empty())
-            {
-                break;
+        )
+        .await
+        .unwrap()
+        .started_turn
+        .expect("turn 1 should return started_turn");
+    let journal = fixture
+        .runtime
+        .execution
+        .as_ref()
+        .unwrap()
+        .execution_store();
+    let session_context = journal.session_scope(session_id).await.unwrap().unwrap();
+    let wait_for_turn = async |turn_id: &str| {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                if fixture
+                    .runtime
+                    .coordinator
+                    .read_session_execution_state(session_context.clone())
+                    .await
+                    .unwrap()
+                    .is_some_and(|state| {
+                        state.handoff_ready
+                            && state.active_turn.is_none()
+                            && state.history_cursor.completed_turn_id.as_deref() == Some(turn_id)
+                    })
+                {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        }
-    })
-    .await
-    .expect("turn 1 should settle in history");
+        })
+        .await
+        .unwrap_or_else(|_| panic!("turn {turn_id} did not complete handoff within 10s"));
+    };
+    let history_len = || async {
+        host.dispatch(
+            &actor,
+            ClientRequest::decode(
+                "session/history",
+                Some(serde_json::json!({"sessionId": session_id})),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap()
+        .body["data"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+
+    // Wait until Turn 1 completes handoff before unregistering.
+    wait_for_turn(&turn1.turn_id).await;
+    assert!(
+        history_len().await >= 1,
+        "turn 1 should be present in history before removal"
+    );
 
     // 2. Delete / revoke the Computer registration.
     fixture
@@ -504,68 +534,43 @@ async fn registration_removal_and_reregistration_preserve_sessions_projects_and_
         .unwrap();
     assert_eq!(read_session.body["session"]["nodeId"], new_uuid);
 
-    let history_before_turn2 = host
-        .dispatch(
-            &actor,
-            ClientRequest::decode(
-                "session/history",
-                Some(serde_json::json!({"sessionId": session_id})),
-            )
-            .unwrap(),
-        )
-        .await
-        .unwrap();
-    let count_before_turn2 = history_before_turn2.body["data"].as_array().unwrap().len();
+    let count_before_turn2 = history_len().await;
     assert!(count_before_turn2 >= 1);
 
     // 4b. A new Turn can still be sent on the old Session under the new Computer UUID.
-    host.start_turn(
-        &actor,
-        talos_types::talos::SessionSource::http(),
-        talos_types::StartTurnRequest {
-            agent_id: None,
-            git_placement: None,
-            node_id: Some(new_uuid.clone()),
-            session_id: session_id.into(),
-            input: talos_types::AgentUserInput {
-                content: vec![talos_types::AgentUserContent::Text {
-                    text: "Turn two after reregister".into(),
-                }],
+    let turn2 = host
+        .start_turn(
+            &actor,
+            talos_types::talos::SessionSource::http(),
+            talos_types::StartTurnRequest {
+                agent_id: None,
+                git_placement: None,
+                node_id: Some(new_uuid.clone()),
+                session_id: session_id.into(),
+                input: talos_types::AgentUserInput {
+                    content: vec![talos_types::AgentUserContent::Text {
+                        text: "Turn two after reregister".into(),
+                    }],
+                },
+                model_selection: None,
+                user_permission_mode: None,
+                project_id: None,
+                current_directory: None,
+                client_request_id: None,
             },
-            model_selection: None,
-            user_permission_mode: None,
-            project_id: None,
-            current_directory: None,
-            client_request_id: None,
-        },
-    )
-    .await
-    .unwrap();
+        )
+        .await
+        .unwrap()
+        .started_turn
+        .expect("turn 2 should return started_turn");
 
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        loop {
-            let hist = host
-                .dispatch(
-                    &actor,
-                    ClientRequest::decode(
-                        "session/history",
-                        Some(serde_json::json!({"sessionId": session_id})),
-                    )
-                    .unwrap(),
-                )
-                .await
-                .unwrap();
-            if hist.body["data"]
-                .as_array()
-                .is_some_and(|rows| rows.len() > count_before_turn2)
-            {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        }
-    })
-    .await
-    .expect("turn 2 on old session should settle after re-registration");
+    wait_for_turn(&turn2.turn_id).await;
+    let count_after_turn2 = history_len().await;
+    assert!(
+        count_after_turn2 > count_before_turn2,
+        "turn 2 on old session should grow history after re-registration \
+         (before={count_before_turn2}, after={count_after_turn2})"
+    );
 
     // 4c. Old Project can still be opened/read and retains its Session count.
     let opened_project_resp = host

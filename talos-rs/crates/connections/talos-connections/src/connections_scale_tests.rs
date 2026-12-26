@@ -39,15 +39,11 @@ async fn idle_100_wss_connections_periodic_sqlite_reads_stay_within_budget() {
     let l0 = default_h
         .register_computer(&c0.node.node_id, &c0.credential.token, None)
         .await;
-    let h0 = default_h
-        .connect_host(
-            "default",
-            ConnectionAuth {
-                node_id: c0.node.node_id.clone(),
-                token: l0.lease_token,
-            },
-        )
-        .await;
+    let auth0 = ConnectionAuth {
+        node_id: c0.node.node_id,
+        token: l0.lease_token,
+    };
+    let h0 = default_h.connect_host("default", auth0.clone()).await;
     default_store.reset_read_count();
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(
@@ -55,6 +51,52 @@ async fn idle_100_wss_connections_periodic_sqlite_reads_stay_within_budget() {
         0,
         "default 30s fallback must do 0 periodic reads in 1.5s"
     );
+
+    // Measure heartbeat, renewal, and forwarded HTTP request SQLite read traffic on the
+    // 30s default host so the 100-connection 800ms validation loop cannot add background reads
+    // to the shared counter while these per-action requests are in flight.
+    default_store.reset_read_count();
+    let (hb_status, _) = default_h
+        .conn_post(
+            PATH_CONNECTION_HEARTBEAT,
+            &auth0.node_id,
+            &auth0.token,
+            Some(&ConnectionHeartbeatRequest {
+                health: NodeHealth::Healthy,
+            }),
+        )
+        .await;
+    assert_eq!(hb_status, StatusCode::OK);
+    let heartbeat_reads = default_store.read_count();
+    assert_eq!(heartbeat_reads, 1);
+
+    default_store.reset_read_count();
+    let (rn_status, _) = default_h
+        .conn_post::<()>(
+            PATH_CONNECTION_RENEW_LEASE,
+            &auth0.node_id,
+            &auth0.token,
+            None,
+        )
+        .await;
+    assert_eq!(rn_status, StatusCode::OK);
+    let renewal_reads = default_store.read_count();
+    assert_eq!(renewal_reads, 1);
+
+    default_store.reset_read_count();
+    let (req_status, _) = default_h
+        .call::<()>(
+            Method::GET,
+            "/v1/workspace/info",
+            Some("alice-token"),
+            Some(&auth0.node_id),
+            None,
+        )
+        .await;
+    assert_eq!(req_status, StatusCode::OK);
+    let request_reads = default_store.read_count();
+    assert_eq!(request_reads, 2);
+
     h0.disconnect.cancel();
     let _ = h0.task.await;
     default_shutdown.cancel();
@@ -94,7 +136,6 @@ async fn idle_100_wss_connections_periodic_sqlite_reads_stay_within_budget() {
 
     const CONN_COUNT: usize = 100;
     let mut hosts = Vec::with_capacity(CONN_COUNT);
-    let mut auths = Vec::with_capacity(CONN_COUNT);
     for idx in 0..CONN_COUNT {
         let comp = h
             .create_computer("alice-token", &format!("IdleBox-{idx:03}"))
@@ -102,12 +143,15 @@ async fn idle_100_wss_connections_periodic_sqlite_reads_stay_within_budget() {
         let lease = h
             .register_computer(&comp.node.node_id, &comp.credential.token, None)
             .await;
-        let auth = ConnectionAuth {
-            node_id: comp.node.node_id,
-            token: lease.lease_token,
-        };
-        let host = h.connect_host("idle", auth.clone()).await;
-        auths.push(auth);
+        let host = h
+            .connect_host(
+                "idle",
+                ConnectionAuth {
+                    node_id: comp.node.node_id,
+                    token: lease.lease_token,
+                },
+            )
+            .await;
         hosts.push(host);
     }
 
@@ -119,46 +163,6 @@ async fn idle_100_wss_connections_periodic_sqlite_reads_stay_within_budget() {
     let periodic_reads = store.read_count();
     let actual_reads_per_sec = periodic_reads as f64 / measure_elapsed.as_secs_f64();
     let prod_reads_per_sec = actual_reads_per_sec * (0.8 / 30.0);
-
-    // 3) Measure heartbeat, renewal, and forwarded HTTP request SQLite read traffic separately.
-    store.reset_read_count();
-    let (hb_status, _) = h
-        .conn_post(
-            PATH_CONNECTION_HEARTBEAT,
-            &auths[0].node_id,
-            &auths[0].token,
-            Some(&ConnectionHeartbeatRequest {
-                health: NodeHealth::Healthy,
-            }),
-        )
-        .await;
-    assert_eq!(hb_status, StatusCode::OK);
-    let heartbeat_reads = store.read_count();
-
-    store.reset_read_count();
-    let (rn_status, _) = h
-        .conn_post::<()>(
-            PATH_CONNECTION_RENEW_LEASE,
-            &auths[0].node_id,
-            &auths[0].token,
-            None,
-        )
-        .await;
-    assert_eq!(rn_status, StatusCode::OK);
-    let renewal_reads = store.read_count();
-
-    store.reset_read_count();
-    let (req_status, _) = h
-        .call::<()>(
-            Method::GET,
-            "/v1/workspace/info",
-            Some("alice-token"),
-            Some(&auths[0].node_id),
-            None,
-        )
-        .await;
-    assert_eq!(req_status, StatusCode::OK);
-    let request_reads = store.read_count();
 
     println!(
         "MEASURED 100_idle_wss elapsed_ms={} periodic_reads_2_ticks={periodic_reads} \
@@ -175,9 +179,6 @@ async fn idle_100_wss_connections_periodic_sqlite_reads_stay_within_budget() {
         prod_reads_per_sec <= 6.0,
         "prod_reads_per_sec={prod_reads_per_sec:.2} exceeded 6.0"
     );
-    assert_eq!(heartbeat_reads, 1);
-    assert_eq!(renewal_reads, 1);
-    assert_eq!(request_reads, 2);
 
     for host in hosts {
         host.disconnect.cancel();
