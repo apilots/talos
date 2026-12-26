@@ -12,6 +12,26 @@ impl TimelineEventService {
         &self,
         session_id: &str,
     ) -> TalosResult<SessionActiveTurnResponse> {
+        for _ in 0..3 {
+            let generation = self.history_generation(session_id).await?;
+            let response = self.read_active_turn_snapshot(session_id).await;
+            if generation == self.history_generation(session_id).await? {
+                return response.map(|mut snapshot| {
+                    snapshot.history_generation = Some(generation.unwrap_or_default());
+                    snapshot
+                });
+            }
+        }
+        Err(talos_error::TalosError::new(
+            talos_error::ErrorCode::Conflict,
+            "Session history changed repeatedly while reading the active Turn.",
+        ))
+    }
+
+    async fn read_active_turn_snapshot(
+        &self,
+        session_id: &str,
+    ) -> TalosResult<SessionActiveTurnResponse> {
         // Capture the record first: execution can advance while reduction runs,
         // but content must never claim an offset newer than the captured record.
         let active = self.display_active_turn(session_id).await?;
@@ -30,12 +50,14 @@ impl TimelineEventService {
         let latest_event_id = latest.map(|id| id.to_string());
         let Some(active_turn) = active else {
             return Ok(SessionActiveTurnResponse {
+                history_generation: None,
                 active_turn: None,
                 last_completed_event_seq,
                 latest_event_id,
             });
         };
         Ok(SessionActiveTurnResponse {
+            history_generation: None,
             active_turn: Some(
                 self.read_turn_snapshot(active_turn, last_completed_event_seq)
                     .await?,

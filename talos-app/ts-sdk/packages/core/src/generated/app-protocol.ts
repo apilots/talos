@@ -145,7 +145,11 @@ export type TimelineUserActionEvent = { "type": "requested", action: PendingUser
 
 export type SessionActiveTurnRequest = { sessionId: string, };
 
-export type SessionActiveTurnResponse = { activeTurn: ActiveTurnSnapshot | null,
+export type SessionActiveTurnResponse = {
+/**
+ * Durable Session history generation; changes only when history is reset.
+ */
+historyGeneration?: number, activeTurn: ActiveTurnSnapshot | null,
 /**
  * Latest terminal Turn covered by the captured running offset (or idle tail).
  * Parallel History reads must cover this position before restoring the Turn.
@@ -272,7 +276,11 @@ passive?: boolean,
  */
 sort?: SessionHistorySort | null, sessionId: string, cursor: string | null, limit: number | null, };
 
-export type SessionHistoryResponse = { data: Array<SessionHistoryTurn>, nextCursor: string | null,
+export type SessionHistoryResponse = {
+/**
+ * Durable Session history generation; changes only when history is reset.
+ */
+historyGeneration?: number, data: Array<SessionHistoryTurn>, nextCursor: string | null,
 /**
  * Newest completed Turn in this page, independent of sort order.
  * Ascending consumers finish pagination before replay; descending consumers

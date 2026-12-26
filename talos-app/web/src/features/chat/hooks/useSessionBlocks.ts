@@ -4,6 +4,7 @@ import type { AppProtocol } from "@talos/sdk-browser";
 
 import type { ChatRenderBlock, StreamSessionState } from "@/shared/types/ui";
 import { buildBlocksFromHistorySnapshot } from "../stream-events";
+import { resolveRowKey } from "./rowIdentityLedger";
 
 export function useSessionBlocks({
   sessionId,
@@ -67,34 +68,58 @@ export function buildSessionBlocks({
     recoveredInputItems,
     streamState?.pendingInput,
   );
+  const rowIdentities = streamState?.rowIdentities;
+  const resolveUserBlockIdentity = (block: ChatRenderBlock): ChatRenderBlock => {
+    if (block.kind !== "user") return block;
+    const rowKey = resolveRowKey(rowIdentities, {
+      messageId: block.messageId,
+      fallbackId: block.rowKey ?? block.id,
+    });
+    return { ...block, rowKey };
+  };
+
   const historyNoticeIds = new Set(historyBlocks.filter((block) => block.kind === "notice").map((block) => block.id));
   const historyById = new Map(historyBlocks.map((block) => [block.id, block]));
   const liveBlocks = (streamState?.blocks ?? []).map((block) => {
     if (block.kind !== "user") return block;
     const historical = historyById.get(block.id);
-    if (historical?.kind !== "user" || ((block.automationOrigin || !historical.automationOrigin) && (block.activationMode || !historical.activationMode))) return block;
-    return { ...block,
-      ...(!block.automationOrigin && historical.automationOrigin ? { automationOrigin: historical.automationOrigin } : {}),
-      ...(!block.activationMode && historical.activationMode ? { activationMode: historical.activationMode } : {}),
-    };
+    const merged = historical?.kind !== "user" || ((block.automationOrigin || !historical.automationOrigin) && (block.activationMode || !historical.activationMode))
+      ? block
+      : { ...block,
+          ...(!block.automationOrigin && historical.automationOrigin ? { automationOrigin: historical.automationOrigin } : {}),
+          ...(!block.activationMode && historical.activationMode ? { activationMode: historical.activationMode } : {}),
+        };
+    return resolveUserBlockIdentity(merged);
   }).filter((block) =>
     block.kind === "notice"
       ? !historyNoticeIds.has(block.id)
       : !historyHasActiveMessage || Boolean(streamState?.isStreaming),
   );
   const liveBlockIds = new Set(liveBlocks.map((block) => block.id));
+  const liveRowKeys = new Set(
+    liveBlocks
+      .filter((block): block is Extract<ChatRenderBlock, { kind: "user" }> => block.kind === "user")
+      .map((block) => block.rowKey ?? block.id),
+  );
   const liveHasPendingInput = Boolean(
     streamState?.pendingInput?.serverMessageId &&
       liveBlocks.some(
         (block) =>
           block.kind === "user" &&
-          block.id.endsWith(`-${streamState.pendingInput?.serverMessageId}`),
+          block.messageId === streamState.pendingInput?.serverMessageId,
       ),
   );
   const pendingInputBlock =
     historyHasPendingInput || liveHasPendingInput ? undefined : createPendingInputBlock(streamState);
+  const resolvedHistoryBlocks = historyBlocks
+    .map(resolveUserBlockIdentity)
+    .filter((block) => {
+      if (liveBlockIds.has(block.id)) return false;
+      if (block.kind === "user" && block.rowKey && liveRowKeys.has(block.rowKey)) return false;
+      return true;
+    });
   const nextBlocks = [
-    ...historyBlocks.filter((block) => !liveBlockIds.has(block.id)),
+    ...resolvedHistoryBlocks,
     ...(pendingInputBlock ? [pendingInputBlock] : []),
     ...liveBlocks,
   ];
@@ -163,8 +188,17 @@ function createPendingInputBlock(
     return undefined;
   }
 
+  const rowKey = resolveRowKey(streamState?.rowIdentities, {
+    clientMessageId: pendingInput.clientMessageId,
+    clientRequestId: pendingInput.clientRequestId,
+    messageId: pendingInput.serverMessageId,
+    fallbackId: pendingInput.rowKey ?? pendingInput.clientMessageId,
+  });
+
   return {
     id: `user-${pendingInput.serverMessageId ?? pendingInput.clientMessageId}`,
+    rowKey,
+    ...(pendingInput.serverMessageId ? { messageId: pendingInput.serverMessageId } : {}),
     kind: "user",
     ...(pendingInput.activationMode ? { activationMode: pendingInput.activationMode } : {}),
     text: pendingInput.text,

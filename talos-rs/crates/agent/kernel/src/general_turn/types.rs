@@ -31,6 +31,8 @@ pub struct CompactionMemoryOutput {
     pub open_tasks: Vec<String>,
     #[serde(default)]
     pub risks: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_memory: Option<crate::KernelWorkingMemory>,
     #[serde(default)]
     pub memory_candidates: Vec<talos_memory::MemoryCandidate>,
 }
@@ -48,6 +50,8 @@ pub(super) enum DreamMemoryModelOutput {
         open_tasks: Vec<String>,
         #[serde(default)]
         risks: Vec<String>,
+        #[serde(default)]
+        working_memory: Option<Box<crate::KernelWorkingMemory>>,
         #[serde(default)]
         memory_candidates: Vec<talos_memory::MemoryCandidate>,
     },

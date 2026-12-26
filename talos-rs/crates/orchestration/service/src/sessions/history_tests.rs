@@ -283,6 +283,7 @@ async fn history_does_not_load_a_long_running_turn() {
     assert_eq!(
         empty,
         talos_agent_api::SessionHistoryResponse {
+            history_generation: Some(0),
             data: Vec::new(),
             next_cursor: None,
             last_stable_event_id: None,

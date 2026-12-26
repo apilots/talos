@@ -72,8 +72,9 @@ export function MessageList({
           );
         }
         if (block.kind === "user") {
+          const rowKey = block.rowKey ?? block.id;
           return (
-            <div data-history-anchor={block.id} key={block.id} className="scroll-mt-6">
+            <div data-history-anchor={rowKey} key={rowKey} className="scroll-mt-6">
             <TextMessageBlock
               activationMode={block.activationMode}
               automationOrigin={block.automationOrigin}

@@ -1,28 +1,54 @@
 import type { SessionHistoryResponse } from "@talos/sdk-browser";
 import { getSessionHistory } from "./api";
+import { getSessionGeneration, sessionGenerationScopeKey } from "./hooks/rowIdentityLedger";
+
+const EMPTY_HISTORY: SessionHistoryResponse = { data: [], nextCursor: null, lastStableEventId: null };
 
 /** Preserve loaded Turns while refreshing only newly completed history. */
-export async function refreshSessionHistory(sessionId: string, computerId: string | undefined, cached: () => SessionHistoryResponse | undefined) {
+export async function refreshSessionHistory(
+  sessionId: string,
+  computerId: string | undefined,
+  cached: () => SessionHistoryResponse | undefined,
+  connectionKey = "",
+) {
+  const scopeKey = sessionGenerationScopeKey(connectionKey, sessionId, computerId);
+  const startGeneration = getSessionGeneration(scopeKey);
   const previous = cached();
-  const firstPage = await getSessionHistory(sessionId, computerId, null, true);
+  const previousTail = previous?.data.at(-1)?.completedEventSeq ?? 0;
+
+  const firstPage = chronological(await getSessionHistory(sessionId, computerId, null, true));
+  const stale = () => getSessionGeneration(scopeKey) !== startGeneration;
+  if (stale()) return cached() ?? EMPTY_HISTORY;
+  const retainedAtRead = cached();
+  const compareGeneration = (retained: SessionHistoryResponse | undefined, page: SessionHistoryResponse) =>
+    retained?.historyGeneration !== undefined && page.historyGeneration !== undefined
+      ? page.historyGeneration - retained.historyGeneration : 0;
+  const change = compareGeneration(retainedAtRead, firstPage);
+  if (change < 0) return retainedAtRead!;
+  if (change > 0) return firstPage;
+  if (!firstPage.data.length) return retainedAtRead ?? firstPage;
+
   let fresh = firstPage;
-  if (!previous?.data.length) {
-    const retained = cached();
-    return retained?.data.length ? mergeHistoryPages(chronological(fresh), retained) : chronological(fresh);
-  }
-  if (!fresh.data.length) return chronological(fresh);
-  const previousTail = previous.data.at(-1)!.completedEventSeq;
-  // Bound background work; the first-page cursor keeps earlier Turns reachable.
-  const maxRefreshPages = 3;
-  let pagesRead = 1;
-  while (pagesRead < maxRefreshPages && fresh.nextCursor && fresh.data.at(-1)!.completedEventSeq > previousTail) {
+  // Bound background reads; retain the first page's cursor if coverage is
+  // disjoint so manual pagination can still traverse the gap.
+  for (let pagesRead = 1; previousTail && pagesRead < 3 && fresh.nextCursor &&
+    fresh.data[0].completedEventSeq > previousTail; pagesRead += 1) {
     const page = await getSessionHistory(sessionId, computerId, fresh.nextCursor, true);
-    fresh = { ...fresh, data: [...fresh.data, ...page.data], nextCursor: page.nextCursor };
-    pagesRead += 1;
+    if (stale()) return cached() ?? EMPTY_HISTORY;
+    if (compareGeneration(firstPage, page) !== 0) throw new Error("Session history changed while refreshing.");
+    fresh = chronological({ ...fresh, data: [...fresh.data, ...page.data], nextCursor: page.nextCursor });
   }
+
   const retained = cached();
-  return hasHistoryTurn(fresh, previousTail) && retained && hasHistoryTurn(retained, previousTail)
-    ? mergeHistoryPages(retained, chronological(fresh)) : chronological(firstPage);
+  const finalChange = compareGeneration(retained, firstPage);
+  if (finalChange < 0) return retained!;
+  if (finalChange > 0 || !retained?.data.length) return firstPage;
+  const overlap = fresh.data.some(turn => retained.data.some(known => known.identity.turnId === turn.identity.turnId));
+  const merged = mergeHistoryPages(retained, overlap ? fresh : firstPage);
+  return overlap ? merged : {
+    ...merged,
+    nextCursor: firstPage.nextCursor ?? retained.nextCursor,
+  };
 }
 
 export function hasHistoryTurn(history: SessionHistoryResponse, terminal: number) {
@@ -31,12 +57,17 @@ export function hasHistoryTurn(history: SessionHistoryResponse, terminal: number
 
 /** Both arguments cover contiguous ranges in the same reset generation. */
 export function mergeHistoryPages(previous: SessionHistoryResponse | undefined, incoming: SessionHistoryResponse): SessionHistoryResponse {
-  if (!previous?.data.length || !incoming.data.length) return chronological(incoming);
+  if (!previous?.data.length) return chronological(incoming);
+  if (!incoming.data.length) {
+    // Merge-only: an empty paginated/stale page within the same generation never drops retained turns.
+    return chronological(previous);
+  }
   const oldest = previous.data[0].completedEventSeq <= incoming.data[0].completedEventSeq ? previous : incoming;
   const newest = previous.data.at(-1)!.completedEventSeq > incoming.data.at(-1)!.completedEventSeq ? previous : incoming;
-  const turns = new Map(previous.data.map(turn => [turn.completedEventSeq, turn]));
-  for (const turn of incoming.data) turns.set(turn.completedEventSeq, turn);
+  const turns = new Map(previous.data.map(turn => [turn.identity.turnId, turn]));
+  for (const turn of incoming.data) turns.set(turn.identity.turnId, turn);
   return {
+    ...previous,
     ...incoming,
     data: [...turns.values()].sort((left, right) => left.completedEventSeq - right.completedEventSeq),
     nextCursor: oldest.nextCursor,
@@ -62,7 +93,7 @@ export function appendHistoryTurn(history: SessionHistoryResponse | undefined, t
     notices: [...notices.values()].sort((left, right) => left.eventSeq - right.eventSeq) };
   const data = [...(history?.data.filter(entry => entry.identity.turnId !== turn.identity.turnId) ?? []), completed]
     .sort((left, right) => left.completedEventSeq - right.completedEventSeq);
-  return { data, nextCursor: history?.nextCursor ?? null,
+  return { ...history, data, nextCursor: history?.nextCursor ?? null,
     lastStableEventId: !history?.data.length || turn.completedEventSeq >= history.data.at(-1)!.completedEventSeq ? eventId : history.lastStableEventId };
 }
 

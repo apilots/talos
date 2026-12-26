@@ -61,6 +61,7 @@ where
             DreamMemoryFormationMode::Maintenance,
             &history.transcript,
             &snapshot,
+            None,
         )?),
     ])
     .await?;

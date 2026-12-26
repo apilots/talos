@@ -12,6 +12,7 @@ import {
 } from "../api";
 import { type SessionDetail } from "@/shared/api/computer-queries";
 import { chatKeys, invalidateSessionsQueries, useConnectionKey } from "./chat-query-keys";
+import { bumpSessionGeneration, sessionGenerationScopeKey } from "./rowIdentityLedger";
 export { chatKeys, useConnectionKey } from "./chat-query-keys";
 export { useSessionHistoryQuery } from "./useSessionHistoryQuery";
 import { sessionRouteComputer } from "@/shared/api/session-route";
@@ -301,8 +302,9 @@ export function useSessionActions(sessionId: string, onHistoryCleared?: () => vo
       onSuccess: async session => {
         const historyKey = chatKeys.sessionHistory(connectionKey, sessionId);
         await queryClient.cancelQueries({ queryKey: historyKey });
+        const nextGeneration = bumpSessionGeneration(sessionGenerationScopeKey(connectionKey, sessionId, sessionRouteComputer(sessionId)));
         onHistoryCleared?.();
-        useAppStore.getState().resetStream(sessionId);
+        useAppStore.getState().resetStream(sessionId, { clearIdentities: true, historyGeneration: nextGeneration });
         queryClient.setQueryData<SessionHistoryResponse>(historyKey, { data: [], nextCursor: null, lastStableEventId: null });
         queryClient.setQueryData(chatKeys.activeTurn(connectionKey, sessionId), { activeTurn: null, lastCompletedEventSeq: 0, latestEventId: null });
         await applySessionResult(session);

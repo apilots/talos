@@ -56,7 +56,10 @@ impl SessionHistoryService {
                 }
                 continue;
             }
-            return result;
+            return result.map(|mut page| {
+                page.history_generation = Some(generation.unwrap_or_default());
+                page
+            });
         }
         Err(history_changed())
     }
@@ -222,6 +225,7 @@ impl SessionHistoryService {
             }
         }
         Ok(SessionHistoryResponse {
+            history_generation: None,
             data,
             next_cursor,
             last_stable_event_id,
@@ -331,6 +335,7 @@ fn parse_history_cursor(cursor: &str, sort: SessionHistorySort) -> TalosResult<(
 
 fn empty_page() -> SessionHistoryResponse {
     SessionHistoryResponse {
+        history_generation: None,
         data: Vec::new(),
         next_cursor: None,
         last_stable_event_id: None,

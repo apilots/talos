@@ -648,3 +648,122 @@ async fn test_prepare_general_turn_uses_compacted_load_policy_during_recovery() 
     assert!(recovery_rendered.contains("historical assistant message 3"));
     assert!(!recovery_rendered.contains("historical assistant message 1"));
 }
+
+#[tokio::test]
+async fn test_working_memory_persists_across_completed_turns_and_clears_on_reset() {
+    let provider = Arc::new(SummaryProvider::new(vec![
+        r#"{
+            "mode": "compaction",
+            "title": "Multi-turn Anchor",
+            "facts": ["initial scan done"],
+            "open_tasks": ["finish step 2"],
+            "working_memory": {
+                "original_request": "Complete multi-turn migration",
+                "done": ["Step 1"],
+                "not_done": ["Step 2"],
+                "first_next_action": "Execute step 2",
+                "hard_facts": ["Do not touch SQLite"]
+            }
+        }"#
+        .to_string(),
+        "Completed turn 1; ready for step 2.".to_string(),
+    ]));
+    let tool_registry = Arc::new(ToolRegistry::new());
+    register_core_local_tools(tool_registry.as_ref());
+    let (workspace_dir, memory_store, mut config) = compaction_fixture(
+        24,
+        32,
+        |idx| format!("historical user message {idx}"),
+        |idx| {
+            format!("historical assistant message {idx} with enough content to stress the prompt window and preserve continuity")
+        },
+    );
+    config.compaction.recent_messages_keep = 24;
+
+    // Turn 1 triggers compaction, persists working_memory, and settles as Completed.
+    let mut turn1_ctx = build_ctx_with_stream(None);
+    turn1_ctx.selected_model_info.model.context_window = 2_400;
+    let turn1_result = run_general_turn(
+        &mut turn1_ctx,
+        "talos",
+        "assistant",
+        "continue migration",
+        provider,
+        tool_registry.clone(),
+        tool_registry.clone(),
+        memory_store.clone(),
+        &config,
+        skill_options_from_config(&workspace_dir, &config),
+    )
+    .await
+    .expect("turn 1 should complete");
+    assert_eq!(turn1_result.stop_reason(), StopReason::EndTurn);
+
+    // Turn 2 after Turn 1 settled still carries hoisted working_memory and states precedence.
+    let mut turn2_ctx = build_ctx_with_stream(None);
+    turn2_ctx.selected_model_info.model.context_window = 16_384;
+    let turn2_prepared = prepare_general_turn(
+        &mut turn2_ctx,
+        "talos",
+        "assistant",
+        "Cancel step 2 and only verify step 1",
+        Arc::new(NoopLlmProvider),
+        tool_registry.clone(),
+        memory_store.clone(),
+        &config,
+        Some(skill_options_from_config(&workspace_dir, &config)),
+    )
+    .await
+    .expect("turn 2 prepare should succeed");
+    let turn2_system = turn2_prepared
+        .messages
+        .iter()
+        .filter(|message| message.role == talos_llm_provider::Role::System)
+        .map(|message| message.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let anchor_pos = turn2_system
+        .find("## Working Memory Anchor")
+        .expect("working memory should persist across completed turns");
+    let summary_id_pos = turn2_system
+        .find("- summary_id:")
+        .expect("summary_id should be rendered");
+    assert!(anchor_pos < summary_id_pos);
+    assert!(turn2_system.contains("Complete multi-turn migration"));
+    assert!(turn2_system.contains("Execute step 2"));
+    let final_user = turn2_prepared
+        .messages
+        .last()
+        .expect("turn 2 should end with the latest user message");
+    assert_eq!(final_user.role, talos_llm_provider::Role::User);
+    assert_eq!(final_user.content, "Cancel step 2 and only verify step 1");
+
+    // `/clear` (`reset_session`) clears summaries including working_memory.
+    memory_store
+        .reset_session(&workspace_dir, "s1")
+        .await
+        .expect("reset_session should succeed");
+    let mut turn3_ctx = build_ctx_with_stream(None);
+    turn3_ctx.selected_model_info.model.context_window = 16_384;
+    let turn3_prepared = prepare_general_turn(
+        &mut turn3_ctx,
+        "talos",
+        "assistant",
+        "start fresh",
+        Arc::new(NoopLlmProvider),
+        tool_registry,
+        memory_store,
+        &config,
+        Some(skill_options_from_config(&workspace_dir, &config)),
+    )
+    .await
+    .expect("turn 3 prepare should succeed");
+    let turn3_rendered = turn3_prepared
+        .messages
+        .iter()
+        .map(|message| message.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!turn3_rendered.contains("## Working Memory Anchor"));
+    assert!(!turn3_rendered.contains("Complete multi-turn migration"));
+}

@@ -27,6 +27,7 @@ talos-skills = { workspace = true }
 talos-tools = { workspace = true }
 talos-types = { workspace = true }
 tokio = { workspace = true }
+tracing = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]

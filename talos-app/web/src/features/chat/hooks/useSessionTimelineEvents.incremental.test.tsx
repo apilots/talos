@@ -177,6 +177,11 @@ it.each([
     pendingPlacementNotices: [stale],
     pendingAutomationInputs: { "turn-2": { messageId: "msg-next", origin: { type: "goal", goalId: "old-goal", objectiveRevision: 1 } } },
   });
+  const settled = sessionHistory([]);
+  settled.data[0].completedEventSeq = 10;
+  settled.lastStableEventId = "ev_10";
+  api.getActiveTurn.mockResolvedValueOnce({ activeTurn: null, lastCompletedEventSeq: 10, latestEventId: "ev_10" });
+  api.getSessionHistory.mockResolvedValueOnce(settled);
   api.subscribeTimelineEvents.mockRejectedValueOnce(error);
   const completed: SessionHistoryResponse["data"] = [];
   renderHook(() => useSessionTimelineEvents("sess-1", undefined, true, undefined, undefined,

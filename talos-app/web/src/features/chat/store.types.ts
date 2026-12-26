@@ -16,7 +16,7 @@ export interface ChatSlice {
   renameSessionLocal: (sessionId: string, title: string) => void;
   deleteSessionAlias: (sessionId: string) => void;
   setSessionStatus: (sessionId: string, status: SessionUiStatus | undefined) => void;
-  resetStream: (sessionId: string) => void;
+  resetStream: (sessionId: string, options?: { clearIdentities?: boolean; historyGeneration?: number }) => void;
   resetLiveResponse: (sessionId: string, options?: { clearNotices?: boolean }) => void;
   restoreTurnContent: (sessionId: string, blocks: ChatRenderBlock[], metrics: ChatTurnMetrics) => void;
   upsertNotice: (sessionId: string, eventId: string, notice: import("@talos/sdk-core").AppProtocol.AgentSystemNotice) => void;
@@ -61,6 +61,8 @@ export interface ChatSlice {
       Pick<
         StreamSessionState,
         | "isStreaming"
+        | "historyGeneration"
+        | "serverHistoryGeneration"
         | "automationInput"
         | "pendingAutomationInputs" | "pendingPlacementNotices"
         | "activeTurnId"
@@ -74,6 +76,9 @@ export interface ChatSlice {
         | "showReconnectControls"
         | "activeInput"
         | "activeClientMessageId"
+        | "activeClientRequestId"
+        | "retryOfMessageId"
+        | "rowIdentities"
       >
     >,
   ) => void;

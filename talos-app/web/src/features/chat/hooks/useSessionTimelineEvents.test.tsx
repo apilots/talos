@@ -208,11 +208,13 @@ describe("useSessionTimelineEvents", () => {
       .mockImplementationOnce(() => new Promise(() => undefined));
     apiMocks.getActiveTurn.mockResolvedValue({ activeTurn: null, lastCompletedEventSeq: 11, latestEventId: "event-11" });
     const completedHistory = sessionHistory([]);
+    // The matching Turn identity, rather than its position, proves completion.
     completedHistory.data[0].completedEventSeq = 11;
     completedHistory.lastStableEventId = "ev_11";
     apiMocks.getSessionHistory.mockResolvedValue(completedHistory);
     useAppStore.getState().setStreamMeta("sess-1", {
       activeMessageId: "message-1",
+      activeTurnId: completedHistory.data[0].identity.turnId,
       isStreaming: true,
       connectionState: "streaming",
       lastEventId: "event-7",

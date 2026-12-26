@@ -232,6 +232,9 @@ impl SessionPromptContextSource for TestMemoryStore {
                                 .take(config.summary_max_chars)
                                 .collect()
                         },
+                        working_memory: summary
+                            .working_memory
+                            .and_then(crate::KernelWorkingMemory::normalized),
                     })
                     .collect()
             } else {

@@ -7,6 +7,8 @@ use talos_error::TalosResult;
 
 use crate::{ExecutionBranch, KernelTranscriptEvent};
 
+pub use talos_prompt::SessionWorkingMemory as KernelWorkingMemory;
+
 /// Metadata stored with one Provider-private Session summary.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct KernelArtifactHeader {
@@ -24,6 +26,8 @@ pub struct KernelSessionSummary {
     pub covers_until_seq: u64,
     pub source_turn_count: usize,
     pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_memory: Option<KernelWorkingMemory>,
 }
 
 /// Persists Kernel-owned transcript and summary state below a resolved workspace root.

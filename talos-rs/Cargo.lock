@@ -5791,6 +5791,7 @@ dependencies = [
  "talos-types",
  "tempfile",
  "tokio",
+ "tracing",
  "uuid",
 ]
 

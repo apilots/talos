@@ -319,7 +319,7 @@ pub fn region_template(kind: PromptSectionKind) -> PromptSectionTemplate {
             RegionPriority::MediumHigh,
             RegionPlacement::DynamicSuffixRequired,
             "compressed_history",
-            "This section contains compressed session history.\nUse it as a compact background summary when the full transcript is unavailable.\nPrefer verified continuity and recent direct evidence when conflict exists.",
+            "This section contains compressed session history and structured working memory.\nUse working memory as resumable multi-turn task context across Turns; a completed Turn does not imply the overarching user task is finished.\nPrecedence rule: latest user instructions, explicit cancellation, `/clear`, or objective revision always override stale working memory or summary entries.\nPrefer recent direct evidence and verified continuity when conflict exists.",
             SectionCacheScope::DynamicOnly,
             BudgetTier::Important,
             false,
