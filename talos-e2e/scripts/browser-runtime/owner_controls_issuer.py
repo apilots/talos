@@ -84,7 +84,10 @@ if __name__ == '__main__':
     from connections_fixture import write_connections_config
     product = yaml.safe_load(Path('/fixture/talos.yaml').read_text())
     connections_conf = write_connections_config(connections_home, product, port=8080,
-        base_url=product['connections']['base_url'])
+        base_url=product['connections']['base_url'], host=product['gateway']['host'])
+    connections_profile = yaml.safe_load(connections_conf.read_text())
+    connections_profile['connections']['allowed_origins'] = [os.environ['OWNER_CONTROLS_WEB_ORIGIN']]
+    connections_conf.write_text(yaml.safe_dump(connections_profile, sort_keys=False))
     connections_env = dict(os.environ, TALOS_HOME=str(connections_home), TALOS_CONNECTIONS_CONFIG=str(connections_conf))
     connections = subprocess.Popen(['talos-connections'], env=connections_env)
     tls_proxy = TlsTcpProxy(Path('/fixture/tls.crt'), Path('/fixture/tls.key'), 8080, host='127.0.0.1', port=0)

@@ -57,6 +57,7 @@ def start_server(stack, directory):
         '-e', 'TALOS_SCENARIO_REPORT_DIR=/tmp/owner-controls',
         '-e', 'TALOS_HOME=/home/talos/.talos',
         '-e', 'TALOS_CONFIG=/home/talos/.talos/conf/talos.yaml',
+        '-e', f'OWNER_CONTROLS_WEB_ORIGIN={web}',
         '-e', f'OWNER_CONTROLS_ISSUER={issuer}', os.environ['TALOS_E2E_SERVER_IMAGE'],
         'python3', '/tests/scripts/browser-runtime/owner_controls_issuer.py']
     subprocess.run(command, check=True, stdout=subprocess.DEVNULL, timeout=60)
