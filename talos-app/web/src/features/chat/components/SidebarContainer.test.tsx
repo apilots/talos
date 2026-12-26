@@ -116,8 +116,8 @@ describe("SidebarContainer", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(100); });
     expect(mocks.listProjects).toHaveBeenCalledExactlyOnceWith("computer");
     expect(mocks.listSessions).toHaveBeenCalledTimes(2);
-    expect(mocks.listSessions).toHaveBeenCalledWith("computer", expect.objectContaining({ pinned: true }));
-    expect(mocks.listSessions).toHaveBeenCalledWith("computer", expect.objectContaining({ withoutProject: true, limit: 20 }));
+    expect(mocks.listSessions).toHaveBeenCalledWith("computer", expect.objectContaining({ pinned: true }), expect.any(AbortSignal));
+    expect(mocks.listSessions).toHaveBeenCalledWith("computer", expect.objectContaining({ withoutProject: true, limit: 20 }), expect.any(AbortSignal));
     expect(screen.getByRole("button", { name: "Retry now" })).toBeTruthy();
     await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
     expect(screen.queryByRole("alert")).toBeNull();
@@ -161,6 +161,36 @@ describe("SidebarContainer", () => {
     order = ["e", "a", "b", "c", "d"];
     await tick(5_100);
     expect(ids()).toEqual(["e", "a", "b", "c"]);
+  });
+
+  it("refreshes from the head when another client updates a project during paging", async () => {
+    const state = useAppStore.getState();
+    state.selectComputer(connectionScope(state.connection), "computer");
+    mocks.listProjects.mockResolvedValue([{
+      id: "atlas", name: "Atlas", directory: "/atlas", createdAt: 1, updatedAt: 1, origin: "server", sessionCount: 6,
+    }]);
+    const client = new QueryClient();
+    const page = { sessions: [], nextCursor: "atlas:5" };
+    const aborted = vi.fn();
+    mocks.listSessions.mockImplementation((_: string, query: { projectId?: string; after?: string }, signal: AbortSignal) => {
+      if (!query.projectId) return Promise.resolve({ sessions: [] });
+      if (!query.after) return Promise.resolve(page);
+      return new Promise(resolve => signal.addEventListener("abort", () => {
+        aborted();
+        resolve({ sessions: [] });
+      }));
+    });
+    render(<MemoryRouter><SidebarContainer /></MemoryRouter>, { wrapper: createQueryWrapper(client) });
+    await waitFor(() => expect(mocks.sidebarProps?.projectGroups).toHaveLength(1));
+    act(() => mocks.sidebarProps?.projectGroups[0].onOpenChange?.(true));
+    await waitFor(() => expect(mocks.sidebarProps?.projectGroups[0].loadNext).toBeDefined());
+    mocks.sidebarProps?.projectGroups[0].loadNext?.();
+    expect(mocks.listSessions).toHaveBeenCalledWith("computer",
+      expect.objectContaining({ projectId: "atlas", limit: 10, after: "atlas:5" }), expect.any(AbortSignal));
+    await act(async () => { await client.invalidateQueries({ predicate: q => q.queryKey.includes("sessions") }); });
+    expect(aborted).toHaveBeenCalledOnce();
+    expect(mocks.listSessions).toHaveBeenLastCalledWith("computer",
+      expect.objectContaining({ projectId: "atlas", limit: 5, after: undefined }), expect.any(AbortSignal));
   });
 
   it("keeps sessions visible when their project is missing from the project list", () => {

@@ -1,9 +1,28 @@
 use super::SessionService;
-use talos_error::TalosResult;
+use talos_error::{TalosError, TalosResult};
 use talos_store::session::SessionQuery;
 use talos_types::{SessionConfigOverridePolicy, SessionInfo};
 
 impl SessionService {
+    pub(crate) fn parse_session_cursor(
+        raw: &str,
+    ) -> TalosResult<talos_store::session::SessionPageCursor> {
+        let invalid = || {
+            TalosError::new(
+                talos_error::ErrorCode::InvalidCursor,
+                "Invalid Session list cursor.",
+            )
+        };
+        let (timestamp, id) = raw
+            .split_once(':')
+            .filter(|(_, id)| !id.is_empty())
+            .ok_or_else(invalid)?;
+        Ok(talos_store::session::SessionPageCursor {
+            timestamp: timestamp.parse().map_err(|_| invalid())?,
+            session_id: id.to_owned(),
+        })
+    }
+
     pub(crate) async fn list_sessions(
         &self,
         query: SessionQuery,
@@ -34,6 +53,14 @@ impl crate::TalosService {
     ) -> crate::ServiceResult<talos_types::SessionListResponse> {
         if let Some(node) = request.node_id.take() {
             request.node_id = Some(self.resolve_computer_metadata_node(actor, &node).await?);
+        }
+        if request.after.is_some() && request.offset.is_some()
+            || request.without_project == Some(true) && request.project_id.is_some()
+        {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Choose either after or offset, and either projectId or withoutProject.",
+            ));
         }
         let limit = request.limit.unwrap_or(usize::MAX);
         request.limit = request.limit.map(|size| size.saturating_add(1));

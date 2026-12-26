@@ -14,7 +14,7 @@ import { useSidebarSessions } from "../hooks/useSidebarSessions";
 import { useToggleSessionPinMutation } from "../hooks/useToggleSessionPinMutation";
 import { useLogout } from "@/features/auth";
 import { useAppStore } from "@/shared/store/app-store";
-import { getEffectiveSessionStatus, isUnboundProject } from "@/shared/types/domain";
+import { getEffectiveSessionStatus, isProjectRemovalPending, isUnboundProject } from "@/shared/types/domain";
 import { Sidebar } from "@/widgets/sidebar/Sidebar";
 import type { SidebarProjectGroup } from "@/widgets/sidebar/SidebarProjectSection";
 import type { SidebarSessionItem } from "@/widgets/sidebar/SidebarSessionRow";
@@ -42,7 +42,7 @@ export function SidebarContainer({ computer, computerEntry }: { computer?: impor
   const projectsView = useProjectsView(undefined, available, "sidebar");
   const projects = projectsView.projects;
   const [open, setOpen] = useState<string[]>([]);
-  const sessionsQuery = useSidebarSessions(available, open.filter(id => projects.some(project => project.id === id)));
+  const sessionsQuery = useSidebarSessions(available, open.filter(id => projects.some(project => project.id === id && !isProjectRemovalPending(project))));
   const loadError = sessionsQuery.error ?? projectsView.error;
   const workspaceError = !available || loadError ? (
     <div role="alert" className="px-3 py-2 text-xs text-danger">
@@ -92,6 +92,7 @@ export function SidebarContainer({ computer, computerEntry }: { computer?: impor
     .filter((project) => !isUnboundProject(project.id))
     .map((project) => ({
       project,
+      expanded: open.includes(project.id),
       loadNext: sessionsQuery.next.get(project.id),
       retry: sessionsQuery.retry.get(project.id),
       onOpenChange: (expanded) => setOpen(ids => expanded ? [...new Set([...ids, project.id])] : ids.filter(id => id !== project.id)),

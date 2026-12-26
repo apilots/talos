@@ -72,8 +72,8 @@ export async function listProjects(nodeId: string) {
   return response.projects.map(mapProjectView);
 }
 
-export function listSessions(nodeId: string, query: AppProtocol.SessionListRequest) {
-  return getTalosClient(nodeId).sessions.list(query);
+export function listSessions(nodeId: string, query: AppProtocol.SessionListRequest, signal?: AbortSignal) {
+  return getTalosClient(nodeId).sessions.list(query, signal);
 }
 
 export async function getSession(

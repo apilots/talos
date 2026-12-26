@@ -50,8 +50,8 @@ export function bindComputerTarget(
           const response = await client.sessions.get(request);
           return { ...response, session: productComputerRecord(response.session, nodeId) };
         },
-        list: async request => {
-          const response = await (await owner(request)).sessions.list({ projectId: null, limit: null, offset: null, ...target, ...request });
+        list: async (request, signal) => {
+          const response = await (await owner(request)).sessions.list({ projectId: null, limit: null, offset: null, ...target, ...request }, signal);
           return { ...response, sessions: response.sessions.map(session => productComputerRecord(session, request?.nodeId ?? nodeId)) };
         },
         patch: async request => {

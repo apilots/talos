@@ -18,6 +18,7 @@ export interface SidebarProjectGroup {
   sessions: SidebarSessionItem[];
   retry?: () => void;
   loadNext?: () => void;
+  expanded?: boolean;
   onOpenChange?: (open: boolean) => void;
 }
 
@@ -48,7 +49,6 @@ export function SidebarProjectSection({
 }: SidebarProjectSectionProps) {
   const { t } = useTranslation(["sidebar", "common"]);
   const [open, setOpen] = useState(true);
-  const [expandedProjectIds, setExpandedProjectIds] = useState<Set<string>>(() => new Set());
   const [menuProjectId, setMenuProjectId] = useState<string | null>(null);
   const [renameProject, setRenameProject] = useState<ProjectView | null>(null);
   const [removeProject, setRemoveProject] = useState<ProjectView | null>(null);
@@ -77,21 +77,18 @@ export function SidebarProjectSection({
     return () => document.removeEventListener("pointerdown", closeMenuOnOutsidePointer, true);
   }, [menuProjectId]);
 
-  function toggleProject(projectId: string) {
-    setExpandedProjectIds((current) => {
-      const next = new Set(current);
-      if (next.has(projectId)) {
-        next.delete(projectId);
-      } else {
-        next.add(projectId);
+  function toggleProjects() {
+    if (open) {
+      for (const group of groups) {
+        if (group.expanded) group.onOpenChange?.(false);
       }
-      return next;
-    });
+    }
+    setOpen(!open);
   }
 
   return (
     <section className="mt-1" data-sidebar-section="projects">
-      <SidebarSectionHeader label={t("projects")} onToggle={() => setOpen((value) => !value)} open={open} />
+      <SidebarSectionHeader label={t("projects")} onToggle={toggleProjects} open={open} />
       {open ? (
         <div className="mt-1 space-y-1">
           {groups.map((group) => {
@@ -110,7 +107,7 @@ export function SidebarProjectSection({
                 </div>
               );
             }
-            const projectOpen = expandedProjectIds.has(group.project.id);
+            const projectOpen = group.expanded ?? false;
             return (
               <ProjectGroup
                 currentPath={currentPath}
@@ -131,7 +128,7 @@ export function SidebarProjectSection({
                 onSelectSession={onSelectSession}
                 onTogglePinSession={onTogglePinSession}
                 pendingPinSessionIds={pendingPinSessionIds}
-                onToggleProject={() => { group.onOpenChange?.(!projectOpen); toggleProject(group.project.id); }}
+                onToggleProject={() => group.onOpenChange?.(!projectOpen)}
                 open={projectOpen}
               />
             );
@@ -272,7 +269,7 @@ function ProjectGroup({
               session={session}
             />
           ))}
-          <SessionPageEnd load={group.loadNext} retry={group.retry} />
+          <SessionPageEnd project load={group.loadNext} retry={group.retry} />
         </div>
       ) : null}
     </div>
