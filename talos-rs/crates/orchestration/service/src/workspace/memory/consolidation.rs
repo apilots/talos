@@ -16,6 +16,7 @@ use super::MemoryService;
 type Entry = (DreamMemoryDate, DreamMemoryEntry);
 type Pair = [usize; 2];
 const MAX_PAIRS: usize = 4;
+const RECENT_WINDOW_SECONDS: i64 = 30 * 86_400;
 
 fn fingerprints(entries: &[Entry], pair: Pair) -> [&str; 2] {
     pair.map(|index| {
@@ -170,6 +171,9 @@ fn candidates(
             super::super::trigrams(entry.body())
         })
         .collect();
+    // Paid comparison requires recent evidence. Older memories can still
+    // match a recent observation and remain available to explicit searches.
+    let recent_since = now.saturating_sub(RECENT_WINDOW_SECONDS);
     let mut pairs: Vec<Pair> = Vec::new();
     for i in 0..entries.len() {
         if !eligible[i]
@@ -181,7 +185,11 @@ fn candidates(
             continue;
         }
         for j in i + 1..entries.len() {
-            if !eligible[j] || !related(i, j) || grams[j].is_empty() {
+            if !eligible[j]
+                || !related(i, j)
+                || grams[j].is_empty()
+                || entries[i].1.occurred_at().max(entries[j].1.occurred_at()) < recent_since
+            {
                 continue;
             }
             if super::super::similar(&grams[i], &grams[j]) {

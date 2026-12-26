@@ -434,7 +434,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         "consumed execution usage must not be charged again"
     );
     // Both sessions are caught up. Only one user has cross-day candidates.
-    seed_cross_day_sources(&u1_workspace, &agent_kernel.timezone);
+    let [old_path, new_path] = seed_cross_day_sources(&u1_workspace, &agent_kernel.timezone);
     for _ in 0..6 {
         assert_eq!(
             maintenance.run().await.unwrap(),
@@ -461,8 +461,8 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
             .unwrap(),
         5
     );
-    let old = std::fs::read_to_string(u1_workspace.join("memory/2026-07-18.md")).unwrap();
-    let new = std::fs::read_to_string(u1_workspace.join("memory/2026-07-19.md")).unwrap();
+    let old = std::fs::read_to_string(old_path).unwrap();
+    let new = std::fs::read_to_string(new_path).unwrap();
     assert_eq!(old.matches("Archived:** true").count(), 2);
     assert_eq!(new.matches("Archived:** true").count(), 2);
     assert_eq!(new.matches("Archived:** false").count(), 3);
@@ -711,7 +711,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     );
 }
 
-fn seed_cross_day_sources(root: &std::path::Path, timezone: &str) {
+fn seed_cross_day_sources(root: &std::path::Path, timezone: &str) -> [std::path::PathBuf; 2] {
     use talos_memory::{MemoryCandidate, MemoryProducer, MemoryWriteBatch};
     let candidate = |body: &str| MemoryCandidate {
         ttl_seconds: std::num::NonZeroU64::new(3_000_000_000),
@@ -720,16 +720,30 @@ fn seed_cross_day_sources(root: &std::path::Path, timezone: &str) {
         kind: talos_types::MemoryKind::Fact,
         importance: talos_types::MemoryImportance::Normal,
     };
-    for (offset, body) in [
-        (1, "temporary release channel is blue."),
-        (2, "temporary release channel is blue in staging"),
-    ] {
-        let date = format!("2026-07-{}", 17 + offset);
-        let time = 1_784_251_800 + 86_400 * offset;
+    let timezone = talos_config::parse_timezone(timezone).unwrap();
+    let today = chrono::Utc::now().with_timezone(&timezone).date_naive();
+    // One historical source and one recent observation. Keep the fixed
+    // formation fixture above intact even when running on its anniversary.
+    [
+        (32, "temporary release channel is blue."),
+        (1, "temporary release channel is blue in staging"),
+    ]
+    .map(|(offset, body)| {
+        let mut day = today - chrono::Duration::days(offset);
+        if root.join(format!("memory/{day}.md")).exists() {
+            day = day.pred_opt().unwrap();
+        }
+        let date = day.to_string();
+        let time = day
+            .and_hms_opt(12, 0, 0)
+            .unwrap()
+            .and_local_timezone(timezone)
+            .unwrap()
+            .timestamp();
         let context = DreamMemoryDocumentContext::new(
             MemoryUserId::parse("u1").unwrap(),
             DreamMemoryDate::parse(&date).unwrap(),
-            MemoryTimezone::new(talos_config::parse_timezone(timezone).unwrap()),
+            MemoryTimezone::new(timezone),
         );
         let mut doc = DreamMemoryDocument::new(
             context,
@@ -755,12 +769,10 @@ fn seed_cross_day_sources(root: &std::path::Path, timezone: &str) {
             candidates: vec![candidate(&format!("separate maintenance windows {offset}"))],
         })
         .unwrap();
-        std::fs::write(
-            root.join(format!("memory/{date}.md")),
-            doc.render().unwrap(),
-        )
-        .unwrap();
-    }
+        let path = root.join(format!("memory/{date}.md"));
+        std::fs::write(&path, doc.render().unwrap()).unwrap();
+        path
+    })
 }
 
 fn completed_history_events(

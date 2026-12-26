@@ -1114,13 +1114,14 @@ async fn expired_entries_remain_editable_but_are_not_retrieved_after_rebuild() {
 #[tokio::test]
 async fn session_memory_search_prioritizes_projects_before_limiting_both_query_paths() {
     let (_workspace, store, scope) = test_memory_env().await;
+    let now = Utc::now().timestamp();
     for (index, project) in [Some("active"), None, Some("other")]
         .into_iter()
         .enumerate()
     {
         let mut batch = memory_batch(
             &format!("s{index}"),
-            1_784_251_800 + index as i64,
+            now - [60 * 86_400, 86_400, 0][index],
             1,
             3,
             "cinnamon",
@@ -1154,6 +1155,16 @@ async fn session_memory_search_prioritizes_projects_before_limiting_both_query_p
             })
             .collect::<Vec<_>>();
         assert_eq!(projects, [Some("active"), None, Some("other")]);
+        let historical = &ranked[0].memory;
+        assert_eq!(historical.occurred_at, now - 60 * 86_400);
+        assert_eq!(
+            store
+                .get(&scope, historical.memory_id.as_str())
+                .await
+                .unwrap()
+                .as_ref(),
+            Some(historical)
+        );
         query.limit = 1;
         assert_eq!(store.search(&scope, &query).await.unwrap(), ranked[..1]);
         let unrelated = memory_scope(&scope.workspace_root, "bob");

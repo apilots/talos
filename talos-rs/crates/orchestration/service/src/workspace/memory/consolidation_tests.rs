@@ -59,6 +59,27 @@ fn local_selection_filters_expiry_occurrences_and_same_day_or_different_project(
 }
 
 #[test]
+fn similarity_requires_at_least_one_observation_in_the_last_thirty_days() {
+    let mut entries = [
+        entry(1, "a", MemoryKind::Fact, "release channel is blue", END),
+        entry(
+            2,
+            "a",
+            MemoryKind::Fact,
+            "release channel is blue today",
+            END,
+        ),
+    ];
+    let boundary = entries[1].1.occurred_at() + 30 * 86_400;
+    for _ in 0..2 {
+        assert_eq!(candidates(&entries, boundary, &HashSet::new()).1.len(), 1);
+        let (exact, pairs) = candidates(&entries, boundary + 1, &HashSet::new());
+        assert!(exact.is_empty() && pairs.is_empty());
+        entries.reverse();
+    }
+}
+
+#[test]
 fn model_decisions_cannot_wipe_groups_or_extend_earlier_facts() {
     let mut entries = vec![
         entry(1, "a", MemoryKind::Fact, "release channel is blue", END),
@@ -86,13 +107,14 @@ fn model_decisions_cannot_wipe_groups_or_extend_earlier_facts() {
             END,
         ),
     ];
-    let (_, pairs) = candidates(&entries, END - 2, &HashSet::new());
+    let now = entries.last().unwrap().1.occurred_at();
+    let (_, pairs) = candidates(&entries, now, &HashSet::new());
     assert_eq!(pairs, [[1, 0], [4, 5]]);
     let reviewed = pairs
         .iter()
         .map(|&pair| fingerprints(&entries, pair))
         .collect();
-    assert_eq!(candidates(&entries, END - 2, &reviewed).1, [[2, 3]]);
+    assert_eq!(candidates(&entries, now, &reviewed).1, [[2, 3]]);
     for response in [
         "",
         "[]",
@@ -133,7 +155,7 @@ fn model_decisions_cannot_wipe_groups_or_extend_earlier_facts() {
         )
     }));
     assert_eq!(
-        candidates(&entries, END - 2, &HashSet::new()).1.len(),
+        candidates(&entries, now, &HashSet::new()).1.len(),
         MAX_PAIRS
     );
 }

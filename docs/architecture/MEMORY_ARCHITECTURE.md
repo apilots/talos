@@ -95,6 +95,21 @@ At or after the expiry second, ordinary search, ID lookup and formation prompts
 exclude an entry immediately, even without maintenance. Expiry does not change
 the archive flag, the editable Markdown or its index projection.
 
+### Working, recent and historical memory
+
+L1 is the current task’s bounded working context. A fact fetched with
+`MemoryGet` can stay in the existing retrieved-memory budget regardless
+of its original date. Search previews alone do not enter that budget.
+
+For dated entries, L2 covers the last 30 days including the cutoff, measured
+from `Occurred At` in seconds. L3 covers earlier entries that remain active.
+Scheduled similarity comparisons require at least one L2 observation. Two L3
+entries alone never trigger a model call. Age alone never merges, expires or
+archives a fact. Expiry and exact duplicate rules still apply independently.
+
+Explicit searches and ID lookups cover both tiers. Project priority and
+relevance still precede recency in search. No stored tier needs refreshing.
+
 ### Scheduled cross-day consolidation
 
 After formation, scheduled maintenance scans at most 32 recent daily documents
