@@ -132,7 +132,7 @@ async fn remote_runtime(
         .await
         .unwrap();
     // Registration keeps its TLS endpoint; this test only serves the product API.
-    runtime.config.cloud.agent_base_url = endpoint;
+    runtime.config.connections.base_url = endpoint;
     (workspace, runtime)
 }
 

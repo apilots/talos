@@ -126,7 +126,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         Arc::new(ProductAuth("server-token")),
         talos_connections::ConnectionsConfig {
             preview_base_url: Some("https://preview.example.test/".into()),
-            callback_origin: Some(server.config.cloud.agent_base_url.clone()),
+            callback_origin: Some(server.config.connections.base_url.clone()),
             ..Default::default()
         },
     );
@@ -658,7 +658,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
             .unwrap();
         let callback =
             reqwest::Url::parse(authorization.headers()["location"].to_str().unwrap()).unwrap();
-        let expected = reqwest::Url::parse(&server.config.cloud.agent_base_url).unwrap();
+        let expected = reqwest::Url::parse(&server.config.connections.base_url).unwrap();
         assert_eq!(callback.host_str(), expected.host_str());
         let response = server_router
             .clone()

@@ -1,7 +1,8 @@
-# Docker image defaults for the existing runner configuration.
-# Enrollment supplies the real UUID and credential; no identity is generated here.
-  runner:
+# Enrollment supplies the Computer UUID and protected credential.
+connections:
+  base_url: https://connections.talos.love
+  trusted_ca_file: null
+  registration:
     node_id: ${TALOS_NODE_ID}
-    connections_endpoint: https://connections.talos.love
+    issuer: https://connections.talos.love
     credential_file: /home/talos/.talos/conf/node.credential
-    trusted_ca_file: null

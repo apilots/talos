@@ -24,7 +24,7 @@ pub(crate) fn reject_legacy_execution_file(legacy_path: &Path) -> TalosResult<()
     })? {
         return Err(TalosError::new(
             ErrorCode::Conflict,
-            "Legacy data/worker/execution.sqlite detected. Back up your data and start with a fresh TALOS_HOME.",
+            "Legacy data/worker/execution.sqlite detected. Back up this TALOS_HOME and complete the offline upgrade or select a fresh TALOS_HOME.",
         ));
     }
     Ok(())
@@ -35,6 +35,12 @@ pub(crate) async fn guard_pool_against_legacy(pool: &SqlitePool) -> TalosResult<
     let mut conn = pool.acquire().await.map_err(database_error)?;
     let inspection = inspect_connection(&mut conn).await?;
     reject_if_legacy_or_unsupported(&inspection)
+}
+
+/// Product entrypoints must complete both checks before taking a writable lease.
+pub async fn inspect_product_home_read_only(paths: &TalosPaths) -> TalosResult<()> {
+    inspect_legacy_database_read_only(paths).await?;
+    talos_config::upgrade::inspect_product_settings_read_only(paths)
 }
 
 /// Inspect `worker/execution.sqlite` and `talos.db` read-only before any RW/WAL connection opens.
@@ -58,10 +64,20 @@ async fn inspect_database_file_read_only(path: &Path) -> TalosResult<Option<Data
     if !exists {
         return Ok(None);
     }
-    let mut ro =
-        SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(path).read_only(true))
-            .await
-            .map_err(database_error)?;
+    // SQLite can create sidecars even on a read-only WAL database. Inspect a
+    // checkpointed file without them, but include committed frames on live homes.
+    let mut wal = path.as_os_str().to_owned();
+    wal.push("-wal");
+    let has_wal = Path::new(&wal).try_exists().map_err(|error| {
+        TalosError::internal_with_source("Inspect execution database WAL.", error)
+    })?;
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .read_only(true)
+        .immutable(!has_wal);
+    let mut ro = SqliteConnection::connect_with(&options)
+        .await
+        .map_err(database_error)?;
     let inspection = inspect_connection(&mut ro).await;
     let closed = ro.close().await.map_err(database_error);
     let inspection = inspection?;
@@ -132,7 +148,7 @@ fn reject_if_legacy_or_unsupported(inspection: &DatabaseInspection) -> TalosResu
     if inspection.has_legacy_schema {
         return Err(TalosError::new(
             ErrorCode::Conflict,
-            "Legacy database schema detected. Back up your data and start with a fresh TALOS_HOME.",
+            "Legacy database schema detected. Back up this TALOS_HOME and complete the offline upgrade or select a fresh TALOS_HOME.",
         ));
     }
     if inspection.user_version == 1 && !inspection.has_sessions {
@@ -144,7 +160,7 @@ fn reject_if_legacy_or_unsupported(inspection: &DatabaseInspection) -> TalosResu
     if inspection.user_version == 0 && inspection.has_sessions {
         return Err(TalosError::new(
             ErrorCode::Conflict,
-            "Unsupported unversioned sessions table detected. Back up your data and start with a fresh TALOS_HOME.",
+            "Unsupported unversioned sessions table detected. Back up this TALOS_HOME and complete the offline upgrade or select a fresh TALOS_HOME.",
         ));
     }
     Ok(())

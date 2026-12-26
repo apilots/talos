@@ -11,7 +11,7 @@ from workspace import WorkspaceCluster
 class EnvironmentCluster(WorkspaceCluster):
     def config(self, home, node_config=None, *, port=None, copy_env=True):
         env = super().config(home, node_config, port=port, copy_env=copy_env)
-        if node_config and isinstance(node_config.get('agent_node'), dict) and node_config['agent_node'].get('runner'):
+        if node_config and isinstance(node_config.get('connections'), dict) and node_config['connections'].get('registration'):
             skill = home / 'test-skills' / 'computer-review'
             skill.mkdir(parents=True, exist_ok=True)
             (skill / 'SKILL.md').write_text(

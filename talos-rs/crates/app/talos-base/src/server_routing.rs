@@ -111,11 +111,11 @@ impl ServerComputerRouter {
     }
 
     fn proxy_client(&self) -> TalosResult<(url::Url, reqwest::Client)> {
-        let endpoint = self.host.config.cloud.agent_base_url.trim();
+        let endpoint = self.host.config.connections.base_url.trim();
         if endpoint.is_empty() {
             return Err(connections_unavailable());
         }
-        let ca_file = self.host.config.cloud.agent_trusted_ca_file.clone();
+        let ca_file = self.host.config.connections.trusted_ca_file.clone();
         let mut guard = self.proxy_client.lock().expect("proxy client lock");
         if let Some(cached) = guard.as_ref() {
             if cached.endpoint == endpoint && cached.ca_file == ca_file {

@@ -358,7 +358,7 @@ pub(crate) fn validate_runtime_config(config: &Config) -> TalosResult<()> {
         ));
     }
 
-    config.agent_node.validate()?;
+    config.connections.validate()?;
 
     require_resolved(&config.logging.level, "logging.level")?;
     require_resolved(&config.logging.format, "logging.format")?;

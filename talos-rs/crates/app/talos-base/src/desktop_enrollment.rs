@@ -6,7 +6,7 @@ use crate::connections_client::ConnectionsClient;
 use crate::connections_session::ConnectionsSession;
 use crate::desktop_application::DesktopApplication;
 use talos_auth::{CloudSessionCache, RequestIdentity};
-use talos_config::{AgentNodeRunnerConfig, AgentNodeTransport, Config};
+use talos_config::{Config, ConnectionsRegistration};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{
     CreateNodeRequest, DesktopComputerIdentityResponse, NodeInfo, NodeMode, NodeStatus,
@@ -29,9 +29,9 @@ pub(crate) struct ComputerEnrollment<'a> {
 }
 
 pub(super) fn connections_trusted_ca_pem(
-    config: &talos_config::CloudConfig,
+    config: &talos_config::ConnectionsConfig,
 ) -> TalosResult<Option<String>> {
-    talos_gateway::read_trusted_ca(config.agent_trusted_ca_file.as_deref())?
+    talos_gateway::read_trusted_ca(config.trusted_ca_file.as_deref())?
         .map(String::from_utf8)
         .transpose()
         .map_err(|error| {
@@ -96,7 +96,7 @@ impl ComputerEnrollment<'_> {
             }
             _ => None,
         };
-        let previous_runner = self.store.load_agent_node()?.runner;
+        let previous_runner = self.store.load_connections()?.registration;
         if recover_node_id.is_some() {
             if let Some(session) = active.take() {
                 session.shutdown().await?;
@@ -143,8 +143,8 @@ impl ComputerEnrollment<'_> {
         };
         if previous_runner.as_ref().map(|runner| &runner.node_id)
             != config
-                .agent_node
-                .runner
+                .connections
+                .registration
                 .as_ref()
                 .map(|runner| &runner.node_id)
         {
@@ -154,8 +154,8 @@ impl ComputerEnrollment<'_> {
         }
         if active.is_none() {
             let runner = config
-                .agent_node
-                .runner
+                .connections
+                .registration
                 .as_ref()
                 .expect("prepared identity");
             let client = runner_connections_client(&config, runner)?;
@@ -177,12 +177,16 @@ impl ComputerEnrollment<'_> {
             self.registration_failures.send_replace(None);
             *active = Some(ConnectionsSession::start(client, credential, system_info));
         }
-        let runner = config.agent_node.runner.expect("prepared identity");
+        let runner = config
+            .connections
+            .registration
+            .as_ref()
+            .expect("prepared identity");
         Ok(DesktopComputerIdentityResponse {
             system_info: self.execution.system_info().clone(),
-            node_id: Some(runner.node_id),
-            connections_endpoint: Some(runner.connections_endpoint),
-            connections_trusted_ca_pem: connections_trusted_ca_pem(&config.cloud)?,
+            node_id: Some(runner.node_id.clone()),
+            connections_endpoint: Some(config.connections.base_url.clone()),
+            connections_trusted_ca_pem: connections_trusted_ca_pem(&config.connections)?,
         })
     }
 
@@ -287,8 +291,8 @@ impl ComputerEnrollment<'_> {
                 "Desktop enrollment requires the configuration in TALOS_HOME/conf/talos.yaml",
             ));
         }
-        let endpoint = config.cloud.agent_base_url.clone();
-        let existing = self.store.load_agent_node()?.runner;
+        let endpoint = config.connections.base_url.clone();
+        let existing = self.store.load_connections()?.registration;
         let directory_started = std::time::Instant::now();
         let client = enrollment_connections(&config, existing.as_ref())?;
         let expires_at = CloudSessionCache::now_ms() / 1000 + CREDENTIAL_LIFETIME_SECONDS;
@@ -381,15 +385,13 @@ impl ComputerEnrollment<'_> {
             }
             (created.node, Some(created.credential))
         };
-        let runner = existing.unwrap_or_else(|| AgentNodeRunnerConfig {
-            transport: Some(AgentNodeTransport::Outbound),
+        let runner = existing.unwrap_or_else(|| ConnectionsRegistration {
             node_id: node.node_id.clone(),
-            connections_endpoint: endpoint,
+            issuer: endpoint,
             credential_file: config
                 .talos_paths()
                 .conf_dir
                 .join(format!("{}.credential", node.node_id)),
-            trusted_ca_file: config.cloud.agent_trusted_ca_file.clone(),
         });
         let issued_new_credential = credential.is_some();
         if let Some(credential) = credential {
@@ -411,14 +413,14 @@ impl ComputerEnrollment<'_> {
                 directory_started,
             )
             .await?;
-        config.agent_node.runner = Some(runner);
+        config.connections.registration = Some(runner);
         Ok((config, issued_new_credential))
     }
 }
 
 fn enrollment_connections(
     config: &Config,
-    runner: Option<&AgentNodeRunnerConfig>,
+    runner: Option<&ConnectionsRegistration>,
 ) -> TalosResult<ConnectionsClient> {
     match runner {
         Some(runner) => runner_connections_client(config, runner),

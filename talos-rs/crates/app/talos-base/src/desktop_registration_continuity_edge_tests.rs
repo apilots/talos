@@ -531,9 +531,9 @@ async fn stale_leases_and_revoked_credentials_are_rejected_while_current_enrollm
         .unwrap();
     fixture.registered(&uuid_1).await;
     let runner_1 = YamlConfigStore::new(fixture.config.source_path())
-        .load_agent_node()
+        .load_connections()
         .unwrap()
-        .runner
+        .registration
         .unwrap();
     let old_credential = talos_types::ConnectionAuth {
         node_id: runner_1.node_id.clone(),
@@ -593,9 +593,9 @@ async fn stale_leases_and_revoked_credentials_are_rejected_while_current_enrollm
 
     // Capture a lease on uuid_2, then supersede it by re-enrolling/rotating credential.
     let runner_2 = YamlConfigStore::new(fixture.config.source_path())
-        .load_agent_node()
+        .load_connections()
         .unwrap()
-        .runner
+        .registration
         .unwrap();
     let cred_2 = talos_types::ConnectionAuth {
         node_id: uuid_2.clone(),

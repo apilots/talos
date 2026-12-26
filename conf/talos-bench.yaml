@@ -27,16 +27,16 @@ gateway:
   port: 8080
   host: 0.0.0.0
   auth: false
-agent_node:
-  runner: null
-
 cloud:
   api_base_url: http://127.0.0.1:8787
-  agent_base_url: https://127.0.0.1:9210
-  agent_trusted_ca_file: null
   web_base_url: http://127.0.0.1:3000
   auth:
     introspection_cache_ttl_seconds: 300
+connections:
+  base_url: https://127.0.0.1:9210
+  trusted_ca_file: null
+  registration: null
+
 fs:
   directory_picker:
     enabled: true
@@ -53,7 +53,7 @@ agent:
     context_compaction_max_bytes: 262144
     tools:
       environment:
-        # Absolute directories on the Worker, in PATH precedence order.
+        # Absolute directories on the Computer, in PATH precedence order.
         path_prepend: []
       enable_collaboration_tools: true
       sandbox_policy:
@@ -92,7 +92,7 @@ agent:
           max_file_bytes: 67108864
           max_workspace_bytes: 5368709120  # 5 GiB per user Workspace
           retention_days: 7
-          cleanup_interval_secs: 3600  # Worker-owned hourly maintenance
+          cleanup_interval_secs: 3600  # Hourly maintenance
       mcp_runtime:
         enable_resource_tools: true
         enable_tools: true
@@ -969,4 +969,4 @@ storage:
       - "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
       - "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
-# Account data sharing is independent of Worker RPC and registration.
+# Account data sharing is independent of Computer registration.

@@ -50,7 +50,7 @@ Local smoke uses an isolated copy of DEV YAML with explicit local mode and no
 login. Cloud acceptance retains real authentication. Model credentials copied
 for local smoke are removed before retaining screenshot evidence.
 
-The topology uses isolated processes/homes on one Mac. Public agent.talos.love,
+The topology uses isolated processes/homes on one Mac. Public connections.talos.love,
 physical multi-host/network validation and release signing remain unverified;
 the local SNAPSHOT package is ad-hoc signed. See the tracked
 [verification record](../../../spec/feat-043-computer-workspace/verification.md).

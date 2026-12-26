@@ -82,8 +82,8 @@ impl talos_service::ComputerManagement for GatewayComputerManagement {
                     if host
                         .config
                         .reload()?
-                        .agent_node
-                        .runner
+                        .connections
+                        .registration
                         .as_ref()
                         .is_some_and(|runner| runner.node_id == request.node_id) =>
                 {
@@ -102,8 +102,8 @@ impl talos_service::ComputerManagement for GatewayComputerManagement {
                 None if self
                     .config
                     .reload()?
-                    .agent_node
-                    .runner
+                    .connections
+                    .registration
                     .as_ref()
                     .is_some_and(|runner| runner.node_id == request.node_id) =>
                 {

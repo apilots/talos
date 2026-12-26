@@ -46,6 +46,10 @@ verify_server_config_template() {
     echo "Missing server config template in ${archive_path}" >&2
     exit 1
   fi
+  if ! tar -tzf "${archive_path}" | grep -E '^(\./)?conf/talos-connections.yaml$' >/dev/null; then
+    echo "Missing connections config template in ${archive_path}" >&2
+    exit 1
+  fi
   if ! tar -tzf "${archive_path}" | grep -E '^(\./)?conf/migrations/sqlite/.+\.sql$' >/dev/null; then
     echo "Missing server SQLite migrations in ${archive_path}" >&2
     exit 1
@@ -72,7 +76,11 @@ verify_native() {
     echo "Missing ${product} binary in ${archive_path}" >&2
     exit 1
   fi
-  if ! tar -tzf "${archive_path}" | grep -E '^conf/talos.yaml$' >/dev/null; then
+  local template=talos.yaml
+  if [[ "${product}" == "Connections" ]]; then
+    template=talos-connections.yaml
+  fi
+  if ! tar -tzf "${archive_path}" | grep -Fx "conf/${template}" >/dev/null; then
     echo "Missing ${product} config template in ${archive_path}" >&2
     exit 1
   fi

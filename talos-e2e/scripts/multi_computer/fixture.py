@@ -34,6 +34,7 @@ from e2e_net import (
     write_ingress_caddyfile,
 )
 from lifecycle import stop_processes
+from connections_fixture import write_connections_config, registration
 
 REPORT = Path(os.environ["TALOS_SCENARIO_REPORT_DIR"])
 
@@ -251,14 +252,10 @@ class Cluster:
         document["cloud"].update(
             api_base_url=self.cloud_url,
             web_base_url=self.cloud_url,
-            agent_base_url=self.connections_url,
-            agent_trusted_ca_file=str(self.cert),
         )
-        document["agent_node"] = deepcopy(overrides.get("agent_node", {"runner": None})) if overrides else {"runner": None}
+        document["connections"] = {"base_url": self.connections_url, "trusted_ca_file": str(self.cert), "registration": None}
         if overrides:
             for key, value in overrides.items():
-                if key == "agent_node":
-                    continue
                 if isinstance(value, dict) and isinstance(document.get(key), dict):
                     document[key].update(value)
                 else:
@@ -343,14 +340,20 @@ class Cluster:
     def start_connections_server(self):
         self.connections_env = self.config(
             self.connections_home,
-            {"agent_node": {"runner": None}},
+            {},
             port=self.connections_port,
             copy_env=False,
         )
+        product = yaml.safe_load(Path(self.connections_env['TALOS_CONFIG']).read_text())
+        connections_config = write_connections_config(self.connections_home, product,
+            port=self.connections_port, base_url=product['connections']['base_url'],
+            preview_base_url=getattr(self, 'preview_base_url', None))
+        self.connections_env.pop('TALOS_CONFIG', None)
+        self.connections_env['TALOS_CONNECTIONS_CONFIG'] = str(connections_config)
         if self.connections_allowed_origins:
-            self.connections_env["TALOS_CONNECTIONS_ALLOWED_ORIGINS"] = ",".join(
-                self.connections_allowed_origins
-            )
+            profile = yaml.safe_load(connections_config.read_text())
+            profile['connections']['allowed_origins'] = self.connections_allowed_origins
+            connections_config.write_text(yaml.safe_dump(profile, sort_keys=False))
         self.server_env = self.connections_env
         connections_bin = _resolve_binary(
             "TALOS_E2E_CONNECTIONS_BIN",
@@ -456,17 +459,8 @@ class Cluster:
         cred_file.parent.mkdir(parents=True, exist_ok=True)
         cred_file.write_text(credential_token)
         cred_file.chmod(0o600)
-        overrides = {
-            "agent_node": {
-                "runner": {
-                    "transport": "outbound",
-                    "node_id": node_id,
-                    "connections_endpoint": self.connections_url,
-                    "credential_file": str(cred_file),
-                    "trusted_ca_file": str(self.cert),
-                }
-            }
-        }
+        overrides = {"connections": {"base_url": self.connections_url, "trusted_ca_file": str(self.cert),
+            "registration": registration(self.connections_url, node_id, cred_file)}}
         if config_overrides:
             overrides.update(config_overrides)
         env = self.config(home, overrides, port=port, copy_env=True)
@@ -773,7 +767,7 @@ class Cluster:
             return conn.execute(sql, params).fetchall()
 
     def connections_query(self, sql, params=()):
-        db_path = self.connections_home / "data/connections.db"
+        db_path = self.connections_home / "data/talos-connections.db"
         with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
             return conn.execute(sql, params).fetchall()
 

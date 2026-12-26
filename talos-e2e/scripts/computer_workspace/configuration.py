@@ -27,7 +27,7 @@ def configuration(cluster):
     require(bob_config['type'] == 'llm', 'Bob could not read his Computer configuration')
     passed('each_owner_manages_personal_computer_configuration')
 
-    before_server = Path(cluster.server_env['TALOS_CONFIG']).read_bytes()
+    before_server = Path(cluster.server_env['TALOS_CONNECTIONS_CONFIG']).read_bytes()
     node_env = a['home'] / '.env'
     original_env = node_env.read_bytes()
     marker = 'MODEL_' + uuid.uuid4().hex
@@ -47,7 +47,7 @@ def configuration(cluster):
     require(any(model['name'] == marker for model in catalog['models']), 'Committed model metadata was not published on Computer')
     persisted = yaml.safe_load(Path(a['env']['TALOS_CONFIG']).read_text())
     require(any(model['name'] == marker for model in persisted['llm'][cluster.model['provider']]['models']), 'Configuration was not persisted on selected Computer')
-    require(Path(cluster.server_env['TALOS_CONFIG']).read_bytes() == before_server, 'Connections configuration was modified')
+    require(Path(cluster.server_env['TALOS_CONNECTIONS_CONFIG']).read_bytes() == before_server, 'Connections configuration was modified')
     require(not any(model['name'] == marker for model in data(http(f'{cluster.url}/v1/models?{qb}', token=token, computer_id=bid))['models']), 'Configuration leaked to another Computer')
     passed('config_commit_and_runtime_publication_are_node_local')
     # Restore the fixture's real credentials before issuing any model calls.

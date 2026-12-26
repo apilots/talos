@@ -4,7 +4,7 @@ use super::desktop_enrollment::validate_saved_node;
 use crate::connections_client::ConnectionsClient;
 use crate::connections_session::ConnectionsSession;
 use talos_auth::RequestIdentity;
-use talos_config::{AgentNodeRunnerConfig, Config};
+use talos_config::{Config, ConnectionsRegistration};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_service::Actor;
 use talos_types::NodeInfo;
@@ -43,8 +43,8 @@ impl ApplicationHost {
             return Ok(true);
         }
         let local = talos_config::YamlConfigStore::new(self.config.source_path())
-            .load_agent_node()?
-            .runner
+            .load_connections()?
+            .registration
             .map_or_else(
                 || talos_types::LOCAL_COMPUTER_ID.into(),
                 |runner| runner.node_id,
@@ -97,7 +97,7 @@ impl ApplicationHost {
         }
         let store = talos_config::YamlConfigStore::new(self.config.source_path());
         Ok(store.removed_registration_owner()?.is_none()
-            && store.load_agent_node()?.runner.is_none())
+            && store.load_connections()?.registration.is_none())
     }
 
     async fn can_use_local_execution(&self, actor: &Actor) -> TalosResult<bool> {
@@ -188,8 +188,8 @@ impl ApplicationHost {
         }
         let config = self.config.reload()?;
         let Some(runner) = config
-            .agent_node
-            .runner
+            .connections
+            .registration
             .as_ref()
             .filter(|runner| runner.node_id == node_id)
         else {
@@ -277,7 +277,7 @@ impl ApplicationHost {
 async fn verify_saved_computer(
     config: &Config,
     actor: &RequestIdentity,
-    runner: &AgentNodeRunnerConfig,
+    runner: &ConnectionsRegistration,
     system_info: Option<talos_types::NodeSystemInfo>,
 ) -> TalosResult<()> {
     let token = actor.access_token.as_deref().expect("verified token");
@@ -301,30 +301,21 @@ fn local_computer_denied(computer_id: &str) -> TalosError {
 
 pub(crate) fn connections_client(config: &talos_config::Config) -> TalosResult<ConnectionsClient> {
     ConnectionsClient::from_ca_file(
-        &config.cloud.agent_base_url,
-        config.cloud.agent_trusted_ca_file.as_deref(),
+        &config.connections.base_url,
+        config.connections.trusted_ca_file.as_deref(),
     )
 }
 
 pub(crate) fn runner_connections_client(
     config: &Config,
-    runner: &AgentNodeRunnerConfig,
+    runner: &ConnectionsRegistration,
 ) -> TalosResult<ConnectionsClient> {
-    if runner.connections_endpoint != config.cloud.agent_base_url {
-        return Err(TalosError::new(
-            ErrorCode::Conflict,
-            "Saved computer registration belongs to another control plane",
-        ));
-    }
-    let ca_file = runner
-        .trusted_ca_file
-        .as_deref()
-        .or(config.cloud.agent_trusted_ca_file.as_deref());
-    ConnectionsClient::from_ca_file(&runner.connections_endpoint, ca_file)
+    runner.verify_issuer(&config.connections.base_url)?;
+    connections_client(config)
 }
 
 pub(crate) fn read_runner_credential(
-    runner: &AgentNodeRunnerConfig,
+    runner: &ConnectionsRegistration,
 ) -> TalosResult<talos_types::ConnectionAuth> {
     let secret = std::fs::read_to_string(&runner.credential_file).map_err(|error| {
         TalosError::internal_with_source(

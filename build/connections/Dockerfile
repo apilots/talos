@@ -70,7 +70,7 @@ RUN apt-get update \
 
 COPY --chmod=755 --from=product /artifacts/talos-connections /opt/talos/bin/
 COPY --from=product /artifacts/webui/ /opt/talos/webui/
-COPY talos/conf/talos-prod.yaml /opt/talos/conf/talos.yaml
+COPY talos/conf/talos-connections.yaml /opt/talos/conf/
 COPY talos/LICENSE talos/NOTICE talos/THIRD_PARTY_NOTICES /usr/share/licenses/talos/
 
 RUN test -s /usr/share/licenses/talos/LICENSE \
@@ -91,7 +91,9 @@ EXPOSE 8080
 VOLUME ["/home/talos/.talos"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD curl -fsS http://127.0.0.1:8080/health >/dev/null || exit 1
+  CMD response="$(curl -fsS http://127.0.0.1:8080/health)" \
+    && echo "$response" | grep -q '"service":"talos-connections"' \
+    && echo "$response" | grep -q '"auth_enabled":true' || exit 1
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["/opt/talos/bin/talos-connections"]

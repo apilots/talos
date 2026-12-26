@@ -36,9 +36,8 @@ def start_server(stack, directory):
     key.chmod(0o644)  # Disposable certificate read by the packaged non-root user.
     profile = config(directory, 8080, 18080)
     profile['gateway']['host'] = '0.0.0.0'
-    profile['cloud'].update(agent_base_url=ingress,
-                            agent_trusted_ca_file='/fixture/tls.crt', web_base_url=issuer)
-    profile['agent_node'] = {'runner': None}
+    profile['cloud']['web_base_url']=issuer
+    profile['connections']={'base_url':ingress, 'trusted_ca_file':'/fixture/tls.crt', 'registration':None}
     (directory / 'talos.yaml').write_text(yaml.safe_dump(profile))
     name = 'talos-owner-controls-' + uuid.uuid4().hex[:10]
 
@@ -58,6 +57,7 @@ def start_server(stack, directory):
         '-e', 'TALOS_SCENARIO_REPORT_DIR=/tmp/owner-controls',
         '-e', 'TALOS_HOME=/home/talos/.talos',
         '-e', 'TALOS_CONFIG=/home/talos/.talos/conf/talos.yaml',
+        '-e', f'OWNER_CONTROLS_WEB_ORIGIN={web}',
         '-e', f'OWNER_CONTROLS_ISSUER={issuer}', os.environ['TALOS_E2E_SERVER_IMAGE'],
         'python3', '/tests/scripts/browser-runtime/owner_controls_issuer.py']
     subprocess.run(command, check=True, stdout=subprocess.DEVNULL, timeout=60)
@@ -163,7 +163,7 @@ def web_acceptance(web, computer, display_name):
 class Desktop:
     def __init__(self, stack, home, issuer, ingress, cert):
         profile = config(home, 8080, int(issuer.rsplit(':', 1)[1]))
-        profile['cloud'].update(agent_base_url=ingress, agent_trusted_ca_file=str(cert))
+        profile['connections']={'base_url':ingress, 'trusted_ca_file':str(cert), 'registration':None}
         path = home / 'conf/talos.yaml'
         path.parent.mkdir()
         path.write_text(yaml.safe_dump(profile))

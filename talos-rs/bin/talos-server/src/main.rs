@@ -22,7 +22,7 @@ async fn main() {
         std::process::exit(2);
     }
 
-    let _home = match talos_base::LocalProduct::Server.enter() {
+    let _home = match talos_base::LocalProduct::Server.enter().await {
         Ok(talos_base::ClientAccess::Granted(lease)) => lease,
         Ok(
             talos_base::ClientAccess::RequiresVersion(version)

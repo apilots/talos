@@ -44,7 +44,7 @@ def prepare(template, destination, port):
     auth_port_file = Path(destination).parent / "auth-port"
     auth_port = int(auth_port_file.read_text()) if auth_port_file.exists() else port
     config.setdefault("cloud", {})["api_base_url"] = f"http://127.0.0.1:{auth_port}"
-    config["cloud"]["agent_base_url"] = "https://127.0.0.1:9"
+    config["connections"] = {"base_url": "https://127.0.0.1:9", "trusted_ca_file": None, "registration": None}
     config["automation"]["dream_memory_maintenance"]["cron"] = "0 0 0 1 1 *"
     Path(destination).write_text(yaml.safe_dump(config, sort_keys=False))
     Path(destination).with_suffix(".json").write_text(json.dumps(config))

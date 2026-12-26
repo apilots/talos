@@ -2,7 +2,7 @@
 
 This deployment runs one authenticated Talos Server in namespace `talos` with
 a persistent Home. The `talos-server` ClusterIP Service exposes HTTP port `8080`.
-When connected to `talos-connections` (`cloud.agent_base_url`, default
+When connected to `talos-connections` (`connections.base_url`, default
 `https://connections.talos.love`), `talos-server` initiates an outbound WSS
 connection (`/talos/product/connect`) without exposing any inbound node port.
 

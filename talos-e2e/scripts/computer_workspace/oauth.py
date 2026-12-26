@@ -29,9 +29,9 @@ class OAuthCluster(EnvironmentCluster):
         env = super().config(home, node_config, port=port, copy_env=copy_env)
         path=Path(env['TALOS_CONFIG'])
         config=yaml.safe_load(path.read_text())
-        config['cloud']['agent_base_url']=self.ingress
-        if isinstance(config.get('agent_node'), dict) and isinstance(config['agent_node'].get('runner'), dict):
-            config['agent_node']['runner']['connections_endpoint']=self.ingress
+        config['connections']['base_url']=self.ingress
+        if config['connections'].get('registration'):
+            config['connections']['registration']['issuer']=self.ingress
         path.write_text(yaml.safe_dump(config,sort_keys=False))
         return env
 

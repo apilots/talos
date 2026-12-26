@@ -1,7 +1,7 @@
 pub mod agent;
-pub mod agent_node;
 pub mod automation;
 pub mod cloud;
+pub mod connections;
 pub mod fs;
 pub mod kernel;
 pub mod mcp_auth;

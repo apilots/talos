@@ -30,7 +30,7 @@ class WorkspaceCluster(Cluster):
 
     def config(self, home, node_config=None, *, port=None, copy_env=True):
         env = super().config(home, node_config, port=port, copy_env=copy_env)
-        if node_config and isinstance(node_config.get('agent_node'), dict) and node_config['agent_node'].get('runner'):
+        if node_config and isinstance(node_config.get('connections'), dict) and node_config['connections'].get('registration'):
             path = Path(env['TALOS_CONFIG'])
             config = yaml.safe_load(path.read_text())
             config['workspaces'] = {

@@ -28,7 +28,7 @@ deployment.
   outbound WSS Relay (`/talos/product/connect`), Preview subdomain routing, OAuth
   callback routing, and Remote Desktop media routing.
 - `talos-server` exposes HTTP APIs, the Web UI, SSE Timeline streams, and
-  connects **outbound over WSS** to `talos-connections` (`cloud.agent_base_url`,
+  connects **outbound over WSS** to `talos-connections` (`connections.base_url`,
   default `https://connections.talos.love`). Reverse proxies must disable
   response buffering and compression for `/v1/sessions/*/events` so events are
   delivered incrementally.
@@ -50,26 +50,22 @@ For production, use the [Docker production profile](TALOS_CLOUD_DEPLOY.md#docker
 `talos-connections` issues immutable node UUIDs and registration credentials.
 Every registered Computer belongs to a user. Each `talos-server` or Desktop
 `app-server` initiates an outbound WSS connection (`/talos/product/connect`) to
-`cloud.agent_base_url` (or `agent_node.runner.connections_endpoint`) and
+`connections.base_url` and
 publishes execution capabilities only after the authenticated stream is ready. No
 public inbound execution listener is required on the Computer.
 
-Note the distinction between configuration keys and the Desktop JSON-RPC schema:
-runner configuration uses `agent_node.runner.connections_endpoint` (and optional
-`agent_node.runner.trusted_ca_file`), whereas the generated Desktop JSON-RPC
+Set `connections.base_url` and optional `connections.trusted_ca_file` in the
+product config. Enrollment records `connections.registration` with the issuer,
+node ID and protected credential file. The Desktop JSON-RPC
 `DesktopComputerIdentityResponse` exposes `connectionsEndpoint` and
-`connectionsTrustedCaPem`. Do not use `control_plane_endpoint` in YAML
-configuration.
+`connectionsTrustedCaPem`. Configuration, models and MCP operations require
+the selected Computer owner.
 
-Configuration, models, and MCP operations authorize the selected Computer owner.
-Authentication is controlled by `gateway.auth`.
-
-Managed `$TALOS_HOME/conf/talos.yaml` is normalized against the bundled template
-before loading, with a backup before changes. Explicit `TALOS_CONFIG` files are
-operator-owned and skip normalization: remove obsolete keys such as the retired
-`agent_node.control_plane` and `agent_node.embedded_worker` blocks when
-updating those files, keeping any existing `agent_node.runner` and credential
-files intact.
+Use the [Connections deployment unit](docker/talos-connections/README.md) for
+the hosted endpoint. Its authenticated service uses `conf/talos-connections.yaml`
+and `data/talos-connections.db`. Product binaries use `conf/talos.yaml`.
+Plan offline conversion and verify recovery before opening older installations.
+Keep previous registrations offline and enroll with the new issuer.
 
 ## Data upgrades
 

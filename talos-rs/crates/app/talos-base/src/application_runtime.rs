@@ -300,7 +300,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         }
         // A shared home can contain another host's runner. Leave it untouched.
         if let (crate::ComputerRegistration::Enabled, Some(runner)) =
-            (registration_policy, &config.agent_node.runner)
+            (registration_policy, &config.connections.registration)
         {
             match start_runner_session(&config, runner, execution.system_info().clone()) {
                 Ok(session) => *connections_session.lock().await = Some(session),
@@ -512,7 +512,7 @@ pub(crate) async fn build_product_runtime(
 
 fn start_runner_session(
     config: &Config,
-    runner: &talos_config::AgentNodeRunnerConfig,
+    runner: &talos_config::ConnectionsRegistration,
     system_info: talos_types::NodeSystemInfo,
 ) -> TalosResult<crate::connections_session::ConnectionsSession> {
     let client = super::application_computer_identity::runner_connections_client(config, runner)?;

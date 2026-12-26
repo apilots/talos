@@ -554,6 +554,11 @@ pub(super) async fn edge_origin_policy(
     }
 
     let decision = classify_origin(&server, request.headers(), false);
+    // A configured canonical origin makes this a hosted edge. Reject before
+    // dispatch so disallowed browser requests cannot mutate remote state.
+    if server.public_origin.is_some() && matches!(decision, OriginDecision::Denied) {
+        return preflight_denied_response();
+    }
     let is_preflight =
         request.method() == Method::OPTIONS && !request.headers().contains_key(header::UPGRADE);
     if is_preflight {

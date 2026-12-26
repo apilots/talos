@@ -59,6 +59,7 @@ class RuntimeImageInputTests(unittest.TestCase):
         (product / 'conf').mkdir()
         (product / 'bin/talos-server').write_bytes(b'validated-server')
         (product / 'conf/talos.yaml').write_bytes(b'server-config')
+        (product / 'conf/talos-connections.yaml').write_bytes(b'connections-config')
         package = root / 'tui-package'
         package.mkdir()
         members = {'conf/talos.yaml': b'tui-config', 'bin/talos-server': b'unexpected-server',
@@ -83,6 +84,7 @@ class RuntimeImageInputTests(unittest.TestCase):
             self.assertTrue(os.access(product / 'bin/talos', os.X_OK))
             self.assertEqual((product / 'bin/talos-server').read_bytes(), b'validated-server')
             self.assertEqual((product / 'conf/talos.yaml').read_bytes(), b'server-config')
+            self.assertEqual((product / 'conf/talos-connections.yaml').read_bytes(), b'connections-config')
 
 
 class OfficialWebsiteDispatchTests(unittest.TestCase):

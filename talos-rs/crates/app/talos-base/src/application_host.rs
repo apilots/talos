@@ -114,18 +114,17 @@ impl ApplicationHost {
             return Ok(());
         };
         let config = self.config.reload()?;
-        let Some(runner) = config.agent_node.runner else {
+        let Some(runner) = config.connections.registration else {
             return Ok(());
         };
+        runner.verify_issuer(&config.connections.base_url)?;
+        runner.verify_issuer(&self.config.connections.base_url)?;
         let tls = crate::connections_session::RelayTlsTrust::from_ca_file(
-            runner
-                .trusted_ca_file
-                .as_deref()
-                .or(config.cloud.agent_trusted_ca_file.as_deref()),
+            config.connections.trusted_ca_file.as_deref(),
         )?;
         let stop = tokio_util::sync::CancellationToken::new();
         let handle = crate::relay_host::spawn_with_failures(
-            runner.connections_endpoint,
+            config.connections.base_url,
             tls,
             leases,
             self.product_router.clone(),

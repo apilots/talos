@@ -457,7 +457,7 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
     config.llm.model = "global-model".to_string();
     config.llm.anthropic.models = vec![provider_model("global-model")];
     config.llm.anthropic.api_key = None;
-    config.agent_node.runner = None;
+    config.connections.registration = None;
     std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
     persist_fixture_config(&config);
 

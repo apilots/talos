@@ -2,8 +2,7 @@
 # Render published deployment examples only; never start containers or use SSH.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-mkdir -p "$root/output"
-fixture="$(mktemp -d "$root/output/compose-examples.XXXXXX")"
+fixture="$(mktemp -d "${TMPDIR:-/tmp}/compose-examples.XXXXXX")"
 trap 'rm -rf "$fixture"' EXIT
 mkdir -p "$fixture/server"
 cp "$root/deploy/docker/talos-server/.env.example" "$fixture/server/.env"
@@ -43,4 +42,27 @@ assert service["environment"]["TALOS_HOME"] == "/home/talos/.talos"
 for profile in (basic, production):
     assert all(mount["target"] != "/var/run/docker.sock" for mount in profile["services"]["talos-server"]["volumes"])
 print("PASS: Server basic/production Compose examples; optional provider keys remain omitted.")
+PY
+
+connections="$root/deploy/docker/talos-connections"
+export TALOS_CONNECTIONS_DIGEST="sha256:$(printf '%064d' 1)"
+bash "$connections/check.sh"
+docker compose -f "$connections/compose.yaml" config --format json > "$fixture/connections.json"
+python3 - "$fixture/connections.json" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+config = json.loads(Path(sys.argv[1]).read_text())
+service = config["services"]["talos-connections"]
+assert service["image"] == "ghcr.io/apilots/talos-connections@" + os.environ["TALOS_CONNECTIONS_DIGEST"]
+port, = service["ports"]
+assert (port["host_ip"], str(port["published"]), port["target"]) == ("127.0.0.1", "18080", 8080)
+volume, = service["volumes"]
+assert volume["source"] == "connections-home"
+assert volume["target"] == service["environment"]["TALOS_HOME"] == "/home/talos/.talos"
+probe = service["healthcheck"]["test"][1]
+assert '"service":"talos-connections"' in probe and '"auth_enabled":true' in probe
+print("PASS: pinned Connections image, persistent home and authenticated loopback health.")
 PY

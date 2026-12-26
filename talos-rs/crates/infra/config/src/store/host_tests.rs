@@ -1,5 +1,4 @@
 use super::*;
-use crate::AgentNodeTransport;
 
 #[test]
 fn identity_survives_restart_and_preserves_other_configuration() {
@@ -9,16 +8,14 @@ fn identity_survives_restart_and_preserves_other_configuration() {
     let path = conf.join("talos.yaml");
     std::fs::write(
         &path,
-        "timezone: Asia/Shanghai\ncloud:\n  agent_base_url: https://connections.talos.love\n",
+        "timezone: Asia/Shanghai\nconnections:\n  base_url: https://connections.talos.love\n",
     )
     .unwrap();
     let store = YamlConfigStore::new(path.clone());
-    let runner = AgentNodeRunnerConfig {
-        transport: Some(AgentNodeTransport::Outbound),
+    let runner = ConnectionsRegistration {
         node_id: "a03f484f-dfb3-4bf8-8796-35c6ce239d31".into(),
-        connections_endpoint: "https://connections.talos.love".into(),
+        issuer: "https://connections.talos.love".into(),
         credential_file: conf.join("computer.credential"),
-        trusted_ca_file: None,
     };
     store.begin_node_enrollment(None).unwrap();
     assert!(store.begin_node_enrollment(None).is_err());
@@ -27,7 +24,12 @@ fn identity_survives_restart_and_preserves_other_configuration() {
         .unwrap();
     let reopened = YamlConfigStore::new(path.clone());
     assert_eq!(
-        reopened.load_agent_node().unwrap().runner.unwrap().node_id,
+        reopened
+            .load_connections()
+            .unwrap()
+            .registration
+            .unwrap()
+            .node_id,
         runner.node_id
     );
     assert!(!reopened.node_enrollment_pending().unwrap());
@@ -70,15 +72,23 @@ fn failed_credential_save_keeps_uuid_for_recovery() {
     let path = conf.join("talos.yaml");
     std::fs::write(&path, "{}").unwrap();
     let store = YamlConfigStore::new(path);
-    let runner: AgentNodeRunnerConfig = serde_yaml::from_str(&format!(
-        "node_id: stable-uuid\nconnections_endpoint: https://connections.talos.love\ncredential_file: {}\n", conf.join("credential").display())).unwrap();
+    let runner: ConnectionsRegistration = serde_yaml::from_str(&format!(
+        "node_id: stable-uuid\nissuer: https://connections.talos.love\ncredential_file: {}\n",
+        conf.join("credential").display()
+    ))
+    .unwrap();
     std::fs::create_dir(&runner.credential_file).unwrap();
     assert!(store.save_node_identity(&runner, "TOKEN").is_err());
     let reopened = YamlConfigStore::new(conf.join("talos.yaml"));
     assert!(reopened.node_enrollment_pending().unwrap());
     assert!(reopened.begin_node_enrollment(None).is_err());
     assert_eq!(
-        store.load_agent_node().unwrap().runner.unwrap().node_id,
+        store
+            .load_connections()
+            .unwrap()
+            .registration
+            .unwrap()
+            .node_id,
         "stable-uuid"
     );
     std::fs::remove_dir(&runner.credential_file).unwrap();

@@ -135,6 +135,7 @@ jobs:
           cp output/ci-binaries/{talos,talos-linux-sandbox-launcher} "$product/bin/"
           strip --strip-debug "$product/bin/"*
           cp conf/talos-prod.yaml "$product/conf/talos.yaml"
+          cp conf/talos-connections.yaml "$product/conf/"
           cp -R conf/migrations "$product/conf/"
       - name: Test runner and fixture contracts
         if: steps.cache.outputs.hit != 'true'

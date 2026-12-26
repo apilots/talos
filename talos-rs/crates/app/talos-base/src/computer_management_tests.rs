@@ -48,17 +48,14 @@ fn alice_actor() -> Actor {
     Actor::regular("alice").with_access_token("alice-token")
 }
 
-async fn runtime_with_agent_url(
-    home: &Path,
-    agent_base_url: String,
-) -> crate::TalosApplicationRuntime {
+async fn runtime_with_agent_url(home: &Path, base_url: String) -> crate::TalosApplicationRuntime {
     let paths = TalosPaths::from_home(home.to_path_buf());
     paths.ensure_base_dirs().unwrap();
     let mut config = Config::default().with_runtime_paths(paths);
     config.apply_derived_paths();
     config.gateway.auth = true;
     config.agent.kernel.tools.enable_mcp_tools = false;
-    config.cloud.agent_base_url = agent_base_url;
+    config.connections.base_url = base_url;
     config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
         name: config.llm.model.clone(),
         context_window: 32768,

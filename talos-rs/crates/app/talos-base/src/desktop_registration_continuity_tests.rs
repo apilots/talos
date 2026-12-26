@@ -187,6 +187,7 @@ async fn signed_in_desktop_routes_local_and_remote_agent_management_through_comp
         ..talos_config::ProviderModelConfig::new(remote_config.llm.model.clone())
     }];
     remote_config.cloud = fixture.config.cloud.clone();
+    remote_config.connections = fixture.config.connections.clone();
     let actor = Actor::regular("user-1").with_access_token("user-1");
     let directory = fixture.connections.directory().clone();
     let created = directory
@@ -213,12 +214,10 @@ async fn signed_in_desktop_routes_local_and_remote_agent_management_through_comp
         .unwrap();
     let remote_cred_file = remote_home.path().join("remote-credential");
     std::fs::write(&remote_cred_file, &credential.token).unwrap();
-    remote_config.agent_node.runner = Some(talos_config::AgentNodeRunnerConfig {
-        transport: None,
+    remote_config.connections.registration = Some(talos_config::ConnectionsRegistration {
         node_id: credential.node_id.clone(),
-        connections_endpoint: fixture.config.cloud.agent_base_url.clone(),
+        issuer: fixture.config.connections.base_url.clone(),
         credential_file: remote_cred_file,
-        trusted_ca_file: fixture.config.cloud.agent_trusted_ca_file.clone(),
     });
     persist_desktop_config(&remote_config);
     let mut remote_runtime = crate::build_application_runtime_with_migration_dir(
@@ -248,7 +247,7 @@ async fn signed_in_desktop_routes_local_and_remote_agent_management_through_comp
     .router();
     let remote_stop = CancellationToken::new();
     let remote_relay = crate::relay_host::spawn_with_media(
-        fixture.config.cloud.agent_base_url.clone(),
+        fixture.config.connections.base_url.clone(),
         RelayTlsTrust::default(),
         leases,
         remote_http,

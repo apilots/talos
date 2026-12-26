@@ -1,6 +1,6 @@
 # Talos Server: HTTP API, Web UI, and outbound WSS connection to talos-connections.
 # The first signed-in administrator claims the host Computer; enrollment writes
-# runner identity and protected credentials in the writable Talos home.
+# registration and protected credentials in the writable Talos home.
 timezone: Asia/Shanghai
 
 workspaces:
@@ -30,17 +30,16 @@ gateway:
   host: 0.0.0.0
   port: 8080
 
-# runner starts null and is saved by administrator enrollment; preserve it after claim.
-agent_node:
-  runner: null
-
 cloud:
-  agent_base_url: https://connections.talos.love
-  agent_trusted_ca_file: null
   api_base_url: https://api.talos.love
   auth:
     introspection_cache_ttl_seconds: 300
   web_base_url: https://cloud.talos.love
+
+connections:
+  base_url: https://connections.talos.love
+  trusted_ca_file: null
+  registration: null
 
 fs:
   directory_picker:
@@ -48,7 +47,7 @@ fs:
     root: home
     show_hidden: true
 
-# Worker execution settings. No desktop browser command or personal plugin root is included.
+# Execution settings. No desktop browser command or personal plugin root is included.
 agent:
   agents: []
   identity: null
@@ -112,7 +111,7 @@ agent:
     tool_result_max_bytes: 65536
     tools:
       environment:
-        # Absolute directories on the Worker, in PATH precedence order.
+        # Absolute directories on the Computer, in PATH precedence order.
         path_prepend: []
       dynamic:
         on_timeout: error_to_model

@@ -357,3 +357,23 @@ async fn cloud_refresh_removes_admin_access_after_account_downgrade() {
     contexts.shutdown().await;
     server.abort();
 }
+
+#[tokio::test]
+async fn hosted_ttl_refreshes_the_shared_proof_before_expiry() {
+    let (_, client, issuer, server) = issuer().await;
+    let service = AuthContexts::with_ttl(20);
+    let first = service.verify(&client, "hosted").await.unwrap();
+    assert_eq!(service.verify(&client, "hosted").await.unwrap(), first);
+    assert_eq!(issuer.calls.load(Ordering::SeqCst), 1);
+    issuer.blocked.store(true, Ordering::SeqCst);
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(11)).await;
+    tokio::time::resume();
+    tokio::time::timeout(Duration::from_secs(2), issuer.entered.notified())
+        .await
+        .unwrap();
+    assert_eq!(service.identity("hosted").unwrap(), first);
+    assert_eq!(issuer.calls.load(Ordering::SeqCst), 2);
+    service.shutdown().await;
+    server.abort();
+}

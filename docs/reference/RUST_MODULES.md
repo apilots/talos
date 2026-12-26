@@ -69,7 +69,8 @@ All crates under `crates/agent/*` are strictly stateless with zero `talos-store`
 - `crates/connections/talos-connections/` (`talos-connections`): dedicated
   connection plane (`ConnectionsServer`, `ConnectionsDirectory`, `ConnectionsStore`)
   with **zero business tables** (`conf/migrations/connections/0001_init.sql`),
-  configured via `connectionsEndpoint` / `connections_endpoint` on `RELAY_VERSION = 1`.
+  configured via `connections.base_url` on `RELAY_VERSION = 1`.
+  `connectionsEndpoint` is a Desktop response field, not a YAML configuration key.
   Owns Computer directory, lease authority, Preview subdomain routing
   (`PreviewSubdomainRoute`), in-memory OAuth state-hash callback routing
   (`OAuthCallbackRouter`), and Remote Desktop WebSocket ticket routing
@@ -93,7 +94,7 @@ All crates under `crates/agent/*` are strictly stateless with zero `talos-store`
   wiring) plus `application_runtime.rs` / `application_automation.rs` (`shutdown_runtime_sequence`
   and separate host-maintenance vs Session-automation switches). `server` gates
   HTTP server assembly, while `relay-client` composes
-  personal outbound publishing over `connectionsEndpoint` / `connections_endpoint`
+  personal outbound publishing over `connections.base_url`
   (`RELAY_VERSION = 1`). Personal entry points do not depend on Server implementation
   libraries.
 - `crates/app/talos-files/` (`talos-files`): single-node file catalog, validation,
