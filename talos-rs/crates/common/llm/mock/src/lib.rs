@@ -288,14 +288,21 @@ impl MockHttpServer {
                     Some(_) = active.join_next(), if !active.is_empty() => continue,
                 };
                 if let Some(reply) = next_raw {
-                    let bytes = read_http_request(&mut socket).await;
+                    let bytes = tokio::select! {
+                        _ = &mut shutdown_rx => break,
+                        bytes = read_http_request(&mut socket) => bytes,
+                    };
                     {
                         let mut guard = task_state.lock().unwrap();
                         guard.observed += 1;
                         guard.requests.push(bytes);
                     }
                     task_notify.notify_waiters();
-                    if !reply.write_to(&mut socket).await {
+                    let wrote = tokio::select! {
+                        _ = &mut shutdown_rx => break,
+                        wrote = reply.write_to(&mut socket) => wrote,
+                    };
+                    if !wrote {
                         return;
                     }
                     if !reply.wait_for_disconnect && reply.missing_bytes != 0 {
