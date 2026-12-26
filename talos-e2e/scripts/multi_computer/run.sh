@@ -14,15 +14,15 @@ python3 -c 'import yaml' || {
 }
 use_contract_auth=0
 scenario_args=("${1:-}")
+if [[ "${TALOS_E2E_CONTRACT_AUTH:-0}" == "1" ]]; then
+  use_contract_auth=1
+  scenario_args+=(--contract-auth)
+fi
 case "${1:-}" in
   registration|lease_expiry|rpc_boundaries)
-    if [[ "${TALOS_E2E_CONTRACT_AUTH:-0}" == "1" ]]; then
-      use_contract_auth=1
-      scenario_args+=(--contract-auth)
-    fi
     ;;
   *)
-    if ! has_real_llm_key; then
+    if ! is_e2e_mock_case && ! has_real_llm_key; then
       echo 'CASE multi_computer_preflight FAIL real model provider key required in .env'
       exit 1
     fi

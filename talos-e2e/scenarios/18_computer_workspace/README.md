@@ -1,8 +1,6 @@
 # Computer workspace acceptance
 
-Run `just e2e-group 18_computer_workspace` with the configured real model providers funded.
-The user restored DeepSeek funding and real execution acceptance has resumed;
-controlled RPC tests do not replace these scenarios.
+Run `just e2e-group 18_computer_workspace` (default mock mode runs `02_routing`–`11_product_ui` with local `mockllm` and `multi_computer_auth` contract auth, runs `13_local_without_cloud` with local `mockllm` and no Cloud, and keeps `01_registration` as a free real Cloud Auth scenario). To run against real Cloud Auth and live model providers, run `just e2e --group 18_computer_workspace --model-mode live`.
 
 | Scenario | Observable acceptance |
 | --- | --- |
@@ -18,13 +16,8 @@ controlled RPC tests do not replace these scenarios.
 | `07_environment` | Two real nodes: same document/date/Memory ID isolation, stale-version rejection, index replacement, Skills operations, real Harness document context, owner/offline rejection and restart preservation |
 | `11_product_ui` | Two isolated real Chrome clients and one central Server: device login, owned Computer selection, real Computer file effects and live final replies, same-Computer continuation, running-task switch, rename/disable/rejoin, externally-created owned Project continuation with Project/task title in the collapsed header before and after reload, narrow Sidebar/Escape/focus, model settings, drafts, 22-node pagination, unavailable Session and history recovery on reconnect, themes/language and logout/account isolation |
 
-Prerequisites: `TALOS_CLOUD_SERVER_BIN` pointing to the Cloud fixture executable
-(or `cloud-server` on `PATH`), Rust, Node.js, installed pnpm workspace dependencies,
-OpenSSL and PyYAML. Registration additionally needs Caddy 2.9+ on PATH (or
-`TALOS_E2E_CADDY_BIN`); execution needs lsof and a funded provider configured in
-`.env`. Product UI requires installed Google Chrome (or `TALOS_E2E_CHROME_BIN`) and
-the installed Electron workspace dependency. `TALOS_E2E_PREFERRED_MODELS` selects an existing model. Resource callbacks
-may also use the configured inner/vision models; their credentials must work.
+Prerequisites: Rust, Node.js, installed pnpm workspace dependencies, OpenSSL and PyYAML.
+`01_registration` (free) and `--model-mode live` runs require `TALOS_CLOUD_SERVER_BIN` pointing to the Cloud fixture executable (or `cloud-server` on `PATH`); default mock mode uses the local `multi_computer_auth` contract auth fixture for `02_routing`–`11_product_ui` and no Cloud for `13_local_without_cloud`. Registration, OAuth and product UI additionally need Caddy 2.9+ on PATH (or `TALOS_E2E_CADDY_BIN`); execution needs lsof, and `--model-mode live` requires a funded provider configured in `.env`. Product UI requires installed Google Chrome (or `TALOS_E2E_CHROME_BIN`). `TALOS_E2E_PREFERRED_MODELS` selects an existing model in live mode.
 
 `01_registration` starts real Auth, `talos-connections`, TLS ingress and two actual
 Desktop controllers/SDK/app-server hosts. Device approval uses the real Auth API;
@@ -67,7 +60,7 @@ Connect receipt windows also passed ordinary-burst and stalled-consumer regressi
 the existing reliability and direct-routing cases passed again after that change.
 
 The product UI driver clicks the real login button and lets AuthPage poll and save
-identity. Approval uses the actual Cloud Auth API. An isolated main-process CDP
+identity. Approval uses the public device-login API (`multi_computer_auth` stateful contract auth in default mock mode, or real Cloud Auth in `--model-mode live`). An isolated main-process CDP
 observer replaces only Electron's OS browser opener to avoid opening a user's
 browser; native auth RPCs and persistence are unchanged. Chrome uses its isolated
 profile and actual device-approval tab. Pending enrollment and saved-credential recovery remain covered by the existing registration and host tests.

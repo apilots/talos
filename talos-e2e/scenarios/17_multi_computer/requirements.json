@@ -8,9 +8,10 @@
       "yaml"
     ],
     "checks": [
-      "cloud",
+      "multi_computer_auth",
       "model"
     ],
+    "model_mode": "mock",
     "binaries": [
       "server",
       "connections"
