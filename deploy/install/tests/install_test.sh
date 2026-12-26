@@ -202,11 +202,6 @@ run_installer() {
   local arch="$4"
   local version="$5"
   shift 5
-  case "${1:-}" in
-    --tui|--server|--connections) ;;
-    *) set -- --tui "$@" ;;
-  esac
-
   local mock_bin="${case_root}/mock-bin"
   write_mock_uname "${mock_bin}"
   HOME="${case_root}/home" \
@@ -327,7 +322,7 @@ test_installs_latest_release_by_default() {
     TALOS_INSTALL_ROOT="${case_root}/install" \
     TALOS_BIN_DIR="${case_root}/bin" \
     TALOS_RELEASE_BASE_URL="https://fixtures.invalid/releases" \
-    "${INSTALLER}" --tui
+    sh <"${INSTALLER}"
 
   HOME="${case_root}/home" \
     PATH="${mock_bin}:${PATH}" \
@@ -352,31 +347,11 @@ test_installs_latest_release_by_default() {
     sh -s -- --connections <"${INSTALLER}"
 
   assert_eq "$("${case_root}/bin/talos")" \
-    "talos 4.0.0 linux-amd64" "latest TUI launcher"
+    "talos 4.0.0 linux-amd64" "default TUI via stdin"
   assert_eq "$("${case_root}/bin/talos-server")" \
     "talos-server 4.0.0 linux-amd64" "latest Server via stdin"
   assert_eq "$("${case_root}/bin/talos-connections")" \
     "talos-connections 4.0.0 linux-amd64" "latest Connections via stdin"
-}
-
-test_interactive_menu_selects_all_components() {
-  local case_root="${TEST_ROOT}/interactive"
-  local release_root="${case_root}/releases"
-  local mock_bin="${case_root}/mock-bin"
-  create_release_bundle "${release_root}" "4.0.0" "linux" "amd64"
-  create_release_bundle "${release_root}" "4.0.0" "linux" "amd64" valid Server
-  create_release_bundle "${release_root}" "4.0.0" "linux" "amd64" valid Connections
-  write_mock_uname "${mock_bin}"
-  write_mock_release_curl "${mock_bin}"
-  (
-    export HOME="${case_root}/home" PATH="${mock_bin}:${PATH}" MOCK_UNAME_S=Linux MOCK_UNAME_M=x86_64
-    export MOCK_RELEASE_ROOT="${release_root}" REAL_CURL TALOS_RELEASE_BASE_URL="https://fixtures.invalid/releases"
-    export TALOS_INSTALL_ROOT="${case_root}/install" TALOS_BIN_DIR="${case_root}/bin"
-    python3 "${TEST_DIR}/interactive_install.py" "${INSTALLER}"
-  )
-  assert_eq "$("${case_root}/bin/talos")" "talos 4.0.0 linux-amd64" "interactive TUI"
-  assert_eq "$("${case_root}/bin/talos-server")" "talos-server 4.0.0 linux-amd64" "interactive Server"
-  assert_eq "$("${case_root}/bin/talos-connections")" "talos-connections 4.0.0 linux-amd64" "interactive Connections"
 }
 
 test_rejects_unsupported_platform() {
@@ -417,7 +392,7 @@ test_rejects_relative_install_paths() {
       TALOS_INSTALL_ROOT="install" \
       TALOS_BIN_DIR="bin" \
       TALOS_RELEASE_BASE_URL="file://${case_root}/releases" \
-      "${INSTALLER}" --tui --version "5.0.0"
+      "${INSTALLER}" --version "5.0.0"
   ); then
     fail "relative installation paths should fail"
   fi
@@ -439,7 +414,7 @@ test_cleanup_failure_still_releases_lock() {
     TALOS_INSTALL_ROOT="${case_root}/install" \
     TALOS_BIN_DIR="${case_root}/bin" \
     TALOS_RELEASE_BASE_URL="file://${case_root}/releases" \
-    "${INSTALLER}" --tui --version "5.0.0" >/dev/null 2>&1; then
+    "${INSTALLER}" --version "5.0.0" >/dev/null 2>&1; then
     fail "missing release fixture should fail"
   fi
   [[ ! -e "${case_root}/install/.install-lock" ]] \
@@ -461,7 +436,7 @@ test_signal_exits_without_installing() {
     TALOS_INSTALL_ROOT="${case_root}/install" \
     TALOS_BIN_DIR="${case_root}/bin" \
     TALOS_RELEASE_BASE_URL="file://${case_root}/releases" \
-    "${INSTALLER}" --tui --version "5.0.0" >/dev/null 2>&1
+    "${INSTALLER}" --version "5.0.0" >/dev/null 2>&1
   local status=$?
   set -e
 
@@ -486,7 +461,7 @@ test_activation_failure_does_not_expose_command() {
     TALOS_INSTALL_ROOT="${case_root}/install" \
     TALOS_BIN_DIR="${case_root}/bin" \
     TALOS_RELEASE_BASE_URL="file://${case_root}/releases" \
-    "${INSTALLER}" --tui --version "6.0.0"; then
+    "${INSTALLER}" --version "6.0.0"; then
     fail "current activation failure should fail installation"
   fi
   [[ ! -e "${case_root}/bin/talos" ]] || fail "failed activation exposed a command"
@@ -513,7 +488,7 @@ run_local_installer() {
     MOCK_UNAME_S=Linux MOCK_UNAME_M=aarch64 \
     TALOS_INSTALL_ROOT="${case_root}/install" TALOS_BIN_DIR="${case_root}/bin" \
     TALOS_VERSION='' TALOS_RELEASE_BASE_URL=https://must-not-be-contacted.invalid/releases \
-    "${INSTALLER}" --tui --package "${package_path}" "$@"
+    "${INSTALLER}" --package "${package_path}" "$@"
 }
 
 test_local_install_without_curl_and_repeat_integrity() {
@@ -597,11 +572,11 @@ test_independent_components_install() {
   done
   assert_executable "${root}/install/server/current/bin/talos-connections"
 
-  run_installer "${root}" "${releases}" Linux amd64 1.0.0 --tui
+  run_installer "${root}" "${releases}" Linux amd64 1.0.0
 
   local conn_pkg="${releases}/download/v1.0.1/Talos-Connections-1.0.1-linux-amd64.tar.gz"
   local srv_pkg="${releases}/download/v1.0.1/Talos-Server-1.0.1-linux-amd64.tar.gz"
-  if run_installer "${root}" "${releases}" Linux amd64 1.0.1 --tui --package "${conn_pkg}"; then
+  if run_installer "${root}" "${releases}" Linux amd64 1.0.1 --package "${conn_pkg}"; then
     fail "TUI accepted a Connections archive"
   fi
   if run_installer "${root}" "${releases}" Linux amd64 1.0.1 --connections --package "${srv_pkg}"; then
@@ -616,7 +591,7 @@ test_independent_components_install() {
   run_installer "${root}" "${releases}" Linux amd64 1.0.1 --server --package "${srv_pkg}"
   assert_eq "$("${root}/bin/talos-server")" "talos-server 1.0.1 linux-amd64" "Server local upgrade"
 
-  run_installer "${root}" "${releases}" Linux amd64 1.0.1 --tui
+  run_installer "${root}" "${releases}" Linux amd64 1.0.1
   assert_eq "$("${root}/bin/talos-connections")" "talos-connections 1.0.1 linux-amd64" "Connections after TUI upgrade"
 
   create_release_bundle "${releases}" 1.0.2 linux amd64 invalid Connections
@@ -627,9 +602,6 @@ test_independent_components_install() {
     fi
   done
 
-  if run_installer "${root}" "${releases}" Linux amd64 1.0.0 --connections --tui; then
-    fail "conflicting component flags accepted"
-  fi
   if run_installer "${root}" "${releases}" Linux amd64 1.0.0 --server --connections; then
     fail "conflicting server/connections flags accepted"
   fi
@@ -639,7 +611,6 @@ test_independent_components_install() {
 }
 
 test_independent_components_install
-test_interactive_menu_selects_all_components
 test_installs_linux_amd64_bundle
 test_installs_macos_arm64_bundle
 test_maps_remaining_target_aliases

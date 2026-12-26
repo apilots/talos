@@ -37,13 +37,13 @@ Computer 的所有权决定执行和环境配置的权限。详见[系统架构]
 
 ## 安装
 
-运行脚本，选择 TUI、Server 或 Connections。
+脚本默认安装 TUI。安装后在终端运行 `talos`。
 
 ```bash
-curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSL https://talos.love/install.sh | sh
 ```
 
-也可在管道末尾使用 `sh -s -- --tui`、`sh -s -- --server` 或 `sh -s -- --connections` 直接选择。
+自托管时，在管道末尾使用 `sh -s -- --server` 或 `sh -s -- --connections`。
 首次添加 Computer 时，可登录 Talos Desktop，或使用 **连接 Computer** 页面生成的一次性安装码和命令。
 支持 Linux AMD64/ARM64 和 Apple 芯片 Mac。详见[安装指南](deploy/install/README_zh.md)。
 
