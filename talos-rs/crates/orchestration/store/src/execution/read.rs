@@ -8,7 +8,7 @@ use talos_agent_api::{
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
 use super::turn::RecordRange;
-use super::{cursor, database_error, decode, encode, SqliteExecutionStore};
+use super::{cursor, database_error, decode, encode, BindingCheck, SqliteExecutionStore};
 
 type StoredExecutionEvent = (
     i64,
@@ -40,18 +40,10 @@ impl SqliteExecutionStore {
     /// Resolve authorized IDs against the persisted binding, even after Agent removal.
     pub async fn read_history_events(
         &self,
-        mut params: AgentSessionEventsParams,
+        params: AgentSessionEventsParams,
     ) -> TalosResult<AgentSessionEventsResult> {
-        params.session = self.history_scope(params.session).await?;
-        self.read_events(params).await
-    }
-
-    pub async fn history_scope(
-        &self,
-        requested: agent_protocol::AgentSessionContext,
-    ) -> TalosResult<agent_protocol::AgentSessionContext> {
-        validate_history_identity(&requested)?;
-        Ok(self.saved_session(&requested).await?.unwrap_or(requested))
+        validate_history_identity(&params.session)?;
+        self.event_page(params, BindingCheck::History).await
     }
 
     /// Includes waiting Turns: removing their definition would strand a live interaction.
@@ -88,11 +80,7 @@ impl SqliteExecutionStore {
             return Ok(None);
         };
         let saved: AgentSessionContext = decode(&binding)?;
-        if saved.provider_kind != session.provider_kind
-            || saved.bound_agent_id != session.bound_agent_id
-            || saved.workspace.workspace_id != session.workspace.workspace_id
-            || saved.workspace.user_id != session.workspace.user_id
-        {
+        if !BindingCheck::History.matches(&saved, session) {
             return Err(TalosError::new(
                 ErrorCode::PermissionDenied,
                 "Execution Session binding does not match the authorized scope.",
@@ -140,18 +128,22 @@ impl SqliteExecutionStore {
         &self,
         params: AgentSessionEventsParams,
     ) -> TalosResult<AgentSessionEventsResult> {
+        self.event_page(params, BindingCheck::Exact).await
+    }
+
+    async fn event_page(
+        &self,
+        params: AgentSessionEventsParams,
+        check: BindingCheck,
+    ) -> TalosResult<AgentSessionEventsResult> {
         let _reader = self
             .session_gate(&params.session.session_id)?
             .read_owned()
             .await;
-        let exists: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM sessions WHERE session_key=? AND binding_json IS NOT NULL",
-        )
-        .bind(&params.session.session_id)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(database_error)?;
-        if exists == 0 {
+        let mut tx = self.pool.begin().await.map_err(database_error)?;
+        let Some((generation, active)) =
+            Self::binding_snapshot(&mut tx, &params.session, check).await?
+        else {
             if params.after_cursor.as_ref().is_some_and(|cursor| {
                 cursor.session_id != params.session.session_id
                     || cursor.offset != 0
@@ -165,9 +157,7 @@ impl SqliteExecutionStore {
                 has_more: false,
                 active_turn: None,
             });
-        }
-        let mut tx = self.pool.begin().await.map_err(database_error)?;
-        let (generation, active) = Self::binding(&mut tx, &params.session).await?;
+        };
         let after = match params.after_cursor {
             Some(after) => {
                 if after.session_id != params.session.session_id || after.offset < 0 {
@@ -344,18 +334,26 @@ impl SqliteExecutionStore {
         }
     }
 
-    pub async fn read_payload(
+    pub async fn read_history_payload(
         &self,
         params: agent_protocol::AgentExecutionPayloadParams,
     ) -> TalosResult<agent_protocol::AgentExecutionPayloadResult> {
+        validate_history_identity(&params.session)?;
         if params.identity.session_id != params.session.session_id || params.payload_id.is_empty() {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
                 "Execution payload identity does not match Session.",
             ));
         }
+        let _reader = self
+            .session_gate(&params.session.session_id)?
+            .read_owned()
+            .await;
         let mut tx = self.pool.begin().await.map_err(database_error)?;
-        let (generation, _) = Self::binding(&mut tx, &params.session).await?;
+        let (generation, _) =
+            Self::binding_snapshot(&mut tx, &params.session, BindingCheck::History)
+                .await?
+                .ok_or_else(super::missing_session)?;
         let body:Option<String>=sqlx::query_scalar("SELECT payload.value FROM session_history_supplements s,json_each(s.supplement_json,'$.payloads') payload WHERE s.session_id=? AND s.generation=? AND s.turn_id=? AND payload.key=? AND EXISTS (SELECT 1 FROM execution_events e WHERE e.session_id=s.session_id AND e.generation=s.generation AND e.turn_id=s.turn_id AND json_extract(e.settlement_json,'$.type')='finished')").bind(&params.session.session_id).bind(generation as i64).bind(&params.identity.turn_id).bind(&params.payload_id).fetch_optional(&mut *tx).await.map_err(database_error)?;
         let body = body.ok_or_else(|| {
             TalosError::new(

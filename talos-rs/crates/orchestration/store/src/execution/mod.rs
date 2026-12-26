@@ -68,6 +68,33 @@ pub struct SqliteExecutionStore {
     runtime_lease: Option<std::sync::Arc<dyn Send + Sync>>,
 }
 
+fn missing_session() -> TalosError {
+    TalosError::new(
+        ErrorCode::SessionNotFound,
+        "Execution Session does not exist.",
+    )
+}
+
+#[derive(Clone, Copy)]
+enum BindingCheck {
+    Exact,
+    History,
+}
+impl BindingCheck {
+    fn matches(self, saved: &AgentSessionContext, requested: &AgentSessionContext) -> bool {
+        match self {
+            Self::Exact => saved == requested,
+            Self::History => {
+                saved.session_id == requested.session_id
+                    && saved.provider_kind == requested.provider_kind
+                    && saved.bound_agent_id == requested.bound_agent_id
+                    && saved.workspace.workspace_id == requested.workspace.workspace_id
+                    && saved.workspace.user_id == requested.workspace.user_id
+            }
+        }
+    }
+}
+
 impl SqliteExecutionStore {
     /// Retain the runtime's namespace locks across store clones and detached Turn tasks.
     pub fn with_runtime_lease(mut self, lease: std::sync::Arc<dyn Send + Sync>) -> Self {
@@ -114,12 +141,10 @@ impl SqliteExecutionStore {
         session: &AgentSessionContext,
     ) -> TalosResult<Option<AgentSessionContext>> {
         let saved = self.session_scope(&session.session_id).await?;
-        if saved.as_ref().is_some_and(|saved| {
-            saved.provider_kind != session.provider_kind
-                || saved.bound_agent_id != session.bound_agent_id
-                || saved.workspace.workspace_id != session.workspace.workspace_id
-                || saved.workspace.user_id != session.workspace.user_id
-        }) {
+        if saved
+            .as_ref()
+            .is_some_and(|saved| !BindingCheck::History.matches(saved, session))
+        {
             return Err(TalosError::authorization_denied());
         }
         Ok(saved)
@@ -129,6 +154,16 @@ impl SqliteExecutionStore {
         tx: &mut Transaction<'_, Sqlite>,
         session: &AgentSessionContext,
     ) -> TalosResult<(u64, Option<String>)> {
+        Self::binding_snapshot(tx, session, BindingCheck::Exact)
+            .await?
+            .ok_or_else(missing_session)
+    }
+
+    async fn binding_snapshot(
+        tx: &mut Transaction<'_, Sqlite>,
+        session: &AgentSessionContext,
+        check: BindingCheck,
+    ) -> TalosResult<Option<(u64, Option<String>)>> {
         let row: Option<(String, i64, Option<String>)> = sqlx::query_as(
             "SELECT binding_json, generation, active_turn_id FROM sessions WHERE session_key = ? AND binding_json IS NOT NULL",
         )
@@ -136,19 +171,16 @@ impl SqliteExecutionStore {
         .fetch_optional(&mut **tx)
         .await
         .map_err(database_error)?;
-        let (binding, generation, active) = row.ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::SessionNotFound,
-                "Execution Session does not exist.",
-            )
-        })?;
-        if decode::<AgentSessionContext>(&binding)? != *session {
+        let Some((binding, generation, active)) = row else {
+            return Ok(None);
+        };
+        if !check.matches(&decode(&binding)?, session) {
             return Err(TalosError::new(
                 ErrorCode::PermissionDenied,
                 "Execution Session binding does not match the authorized scope.",
             ));
         }
-        Ok((generation as u64, active))
+        Ok(Some((generation as u64, active)))
     }
 
     async fn reserve_writer_binding(

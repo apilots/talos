@@ -138,14 +138,10 @@ impl TimelineEventService {
     }
     pub(crate) async fn read_execution_payload(
         &self,
-        mut params: agent_protocol::AgentExecutionPayloadParams,
+        params: agent_protocol::AgentExecutionPayloadParams,
     ) -> TalosResult<agent_protocol::AgentExecutionPayloadResult> {
         let store = self.journal().await?;
-        crate::service::while_running(&self.stopped, async {
-            params.session = store.history_scope(params.session).await?;
-            store.read_payload(params).await
-        })
-        .await
+        crate::service::while_running(&self.stopped, store.read_history_payload(params)).await
     }
 
     pub(crate) async fn history_source(
