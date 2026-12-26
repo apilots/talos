@@ -55,7 +55,7 @@ def run(cluster):
         node_id = wait_for(registered_host, 'Owned host registration')
 
         def desktop_lease():
-            with sqlite3.connect(f'file:{cluster.connections_home}/data/connections.db?mode=ro', uri=True) as db:
+            with sqlite3.connect(f'file:{cluster.connections_home}/data/talos-connections.db?mode=ro', uri=True) as db:
                 return db.execute('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,)).fetchone()[0]
 
         # Plugin commands use the TUI execution runtime. A models query alone
@@ -73,7 +73,7 @@ def run(cluster):
     finally:
         host.close()
     config_file = home / 'conf/talos.yaml'
-    runner = yaml.safe_load(config_file.read_text())['agent_node']['runner']
+    runner = yaml.safe_load(config_file.read_text())['connections']['registration']
     credential_file = Path(runner['credential_file'])
     credential = credential_file.read_bytes()
     cache = json.loads((home / 'auth/cloud-session.json').read_text())
@@ -90,7 +90,7 @@ def run(cluster):
     require(result.returncode == 0, 'Cached CLI authorization failed; inspect cli-cache.log')
     models = json.loads((REPORT / 'cli-cache.stdout').read_text())
     require(isinstance(models, list) and models, 'CLI did not read the owned Computer model catalog')
-    saved = yaml.safe_load(config_file.read_text())['agent_node']['runner']
+    saved = yaml.safe_load(config_file.read_text())['connections']['registration']
     require(saved['node_id'] == node_id and credential_file.read_bytes() == credential, 'Cache restoration replaced Computer identity')
     owned = data(http(cluster.url + '/v1/computers', token=token))['data']
     require([node['nodeId'] for node in owned] == [node_id], 'Cache restoration created duplicate Computers')

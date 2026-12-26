@@ -356,7 +356,7 @@ def browser_task(url,node,attachment,label,verify_cookie=False):
 def remote_cli_environment(document, node, container):
     home=RUN/('desktop-media-'+uuid.uuid4().hex[:8]);home.mkdir()
     # A cold client discovers remote products through Server APIs, without copying data.
-    desktop=copy.deepcopy(document);desktop['agent_node']={}
+    desktop=copy.deepcopy(document);desktop['connections']['registration']=None
     (home/'conf').mkdir();conf=home/'conf/talos.yaml';conf.write_text(json.dumps(desktop))
     (home/'auth').mkdir();(home/'auth/cloud-session.json').write_text(json.dumps({'schema_version':2,'cloud_api_base_url':desktop['cloud']['api_base_url'],'access_token':TOKEN,'token_type':'Bearer','expires_at_ms':int(time.time()*1000)+3600000,'last_used_at_ms':int(time.time()*1000),'user':USER}))
     (home/'auth/cloud-session.json').chmod(0o600)
@@ -408,12 +408,13 @@ def run(plugin_packages_only=False, desktop_failure=False):
     create_test_server_certificate(cert, key, "host.docker.internal", "DNS:host.docker.internal,IP:127.0.0.1")
     tls_proxy = TlsTcpProxy(cert, key, http_port, host='0.0.0.0', port=0)
     document = config(home, http_port, mock.server_port, model_port=model.port)
-    document['cloud'].update(agent_base_url=ingress, agent_trusted_ca_file=str(cert))
-    document['agent_node'] = {'runner': None}
+    document['connections']={'base_url':ingress, 'trusted_ca_file':str(cert), 'registration':None}
     conf = home / 'talos.yaml'
     conf.write_text(yaml.safe_dump(document, sort_keys=False))
     env = {k: os.environ[k] for k in ('PATH', 'TMPDIR', 'SYSTEMROOT') if k in os.environ}
-    env.update(HOME=str(home), TALOS_HOME=str(home), TALOS_CONFIG=str(conf), TALOS_RESOURCE_DIR=str(ROOT))
+    from connections_fixture import write_connections_config
+    conn_conf=write_connections_config(home, document, port=http_port, base_url=ingress)
+    env.update(HOME=str(home), TALOS_HOME=str(home), TALOS_CONNECTIONS_CONFIG=str(conn_conf), TALOS_RESOURCE_DIR=str(ROOT))
     env['TALOS_WEBUI_DIR']=os.environ.get('TALOS_WEBUI_DIR',str(ROOT/'talos-app/web/dist'))
     log = (REPORT / 'task-connections.log').open('wb')
     server = subprocess.Popen([str(CONNECTIONS)], env=env, stdout=log, stderr=log)
@@ -434,11 +435,9 @@ def run(plugin_packages_only=False, desktop_failure=False):
         node = created['node']['nodeId']
         node_cfg = config(RUN / 'computer-fixture', http_port, mock.server_port, model_port=model.port)
         node_cfg['cloud'].update(api_base_url=f'http://host.docker.internal:{mock.server_port}',
-            agent_base_url=f'https://host.docker.internal:{tls_proxy.port}', agent_trusted_ca_file='/home/talos/.talos/conf/tls.crt')
+            web_base_url=f'http://host.docker.internal:{mock.server_port}')
+        node_cfg['connections']={'base_url':f'https://host.docker.internal:{tls_proxy.port}', 'trusted_ca_file':'/home/talos/.talos/conf/tls.crt', 'registration':{'issuer':f'https://host.docker.internal:{tls_proxy.port}', 'node_id':node, 'credential_file':'/home/talos/.talos/conf/node.credential'}}
         node_cfg['llm']['custom_providers'][MODEL_PROVIDER]['base_url'] = f'http://host.docker.internal:{model.port}/v1'
-        node_cfg['agent_node'] = {'runner': {'transport': 'outbound', 'node_id': node,
-            'connections_endpoint': f'https://host.docker.internal:{tls_proxy.port}',
-            'credential_file': '/home/talos/.talos/conf/node.credential', 'trusted_ca_file': '/home/talos/.talos/conf/tls.crt'}}
         fixture = RUN / 'computer-fixture'
         (fixture / 'talos.yaml').write_text(yaml.safe_dump(node_cfg, sort_keys=False))
         (fixture / 'node.credential').write_text(created['credential']['token'])

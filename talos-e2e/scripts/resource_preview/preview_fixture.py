@@ -65,7 +65,6 @@ class PreviewCluster(ContractAuthCluster):
         path = Path(env['TALOS_CONFIG'])
         config = yaml.safe_load(path.read_text())
         config['agent']['inner_model'] = self.model
-        config['storage']['files']['preview_base_url'] = f'http://preview.localhost:{self.http_port}/'
         # Explicit disposable opt-in; product deployment defaults stay unchanged.
         if self.format_opt_ins:
             cases = json.loads((Path(__file__).resolve().parents[2] / 'fixtures/resource-preview/manifest.json').read_text())
@@ -78,6 +77,10 @@ class PreviewCluster(ContractAuthCluster):
                     'cost': {'input': 0, 'output': 0, 'cache_read': 0, 'cache_write': 0}}]}})
         path.write_text(yaml.safe_dump(config, sort_keys=False))
         return env
+
+    def start_connections(self):
+        self.preview_base_url = f'http://preview.localhost:{self.http_port}/'
+        return super().start_connections()
 
     def session(self, text, file_ids=(), node="preview"):
         ModelReply.text = text

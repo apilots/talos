@@ -446,18 +446,14 @@ def run(home):
         connections_port = free_port()
         connections_home = home / 'connections'
         (connections_home / 'conf').mkdir(parents=True)
-        connections_config_path = connections_home / 'conf/talos.yaml'
-        connections_config = yaml.safe_load((ROOT / 'conf/talos-dev.yaml').read_text())
-        connections_config['gateway'].update(host='127.0.0.1', port=connections_port, auth=True)
-        connections_config['cloud'].update(
-            api_base_url=f'http://127.0.0.1:{auth.server_port}',
-            web_base_url=f'http://127.0.0.1:{auth.server_port}',
-            agent_base_url=f'http://127.0.0.1:{connections_port}',
-            agent_trusted_ca_file=None,
-        )
-        connections_config_path.write_text(yaml.safe_dump(connections_config, sort_keys=False))
+        from connections_fixture import write_connections_config
+        connections_product = yaml.safe_load((ROOT / 'conf/talos-dev.yaml').read_text())
+        connections_product['cloud'].update(api_base_url=f'http://127.0.0.1:{auth.server_port}',
+            web_base_url=f'http://127.0.0.1:{auth.server_port}')
+        connections_config_path = write_connections_config(connections_home, connections_product,
+            port=connections_port, base_url=f'http://127.0.0.1:{connections_port}')
         connections_env = {**os.environ, 'TALOS_HOME': str(connections_home),
-                           'TALOS_CONFIG': str(connections_config_path), 'TALOS_RESOURCE_DIR': str(ROOT)}
+            'TALOS_CONNECTIONS_CONFIG': str(connections_config_path), 'TALOS_RESOURCE_DIR': str(ROOT)}
         connections = start('connections', [os.environ.get('TALOS_E2E_CONNECTIONS_BIN',
                                           str(ROOT / 'talos-rs/target/debug/talos-connections'))], connections_env)
         connections_origin = f'http://127.0.0.1:{connections_port}'
@@ -480,7 +476,7 @@ def run(home):
         config['gateway'].update(host='127.0.0.1', port=port)
         config['gateway']['auth'] = True
         config['cloud']['api_base_url'] = f'http://127.0.0.1:{auth.server_port}'
-        config['cloud'].update(agent_base_url=connections_origin, agent_trusted_ca_file=None)
+        config['connections'] = {'base_url': connections_origin, 'trusted_ca_file': None, 'registration': None}
         config_path.write_text(yaml.safe_dump(config, sort_keys=False))
         env = {**os.environ, 'TALOS_HOME': str(home), 'TALOS_CONFIG': str(config_path),
                'TALOS_RESOURCE_DIR': str(ROOT), 'TALOS_WEBUI_DIR': str(ROOT / 'talos-app/web/dist')}

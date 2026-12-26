@@ -92,27 +92,28 @@ try {
     upstream.pipe(client);
   });
   await new Promise<void>((resolve) => tlsProxy!.listen(tlsPort, "127.0.0.1", resolve));
-  config.cloud.agent_base_url = `https://127.0.0.1:${tlsPort}`;
-  config.cloud.agent_trusted_ca_file = cert;
-  config.agent_node = {};
-  // Existing installations may still have the retired section in their saved configuration.
+  const origin = `https://127.0.0.1:${tlsPort}`;
+  config.connections = { base_url: origin, trusted_ca_file: cert, registration: null };
   config.sync = { enabled: true };
   await writeFile(configPath, JSON.stringify(config));
   const connectionsHome = path.join(home, "connections");
   await mkdir(path.join(connectionsHome, "conf"), { recursive: true });
-  const connectionsConfig = structuredClone(config);
-  connectionsConfig.gateway.port = connectionsPort;
-  connectionsConfig.agent_node = { runner: null };
-  const connectionsPath = path.join(connectionsHome, "selected-config.yaml");
+  const connectionsConfig = {
+    gateway: { host: "127.0.0.1", port: connectionsPort, auth: true },
+    timezone: config.timezone, logging: config.logging,
+    cloud: { api_base_url: config.cloud.api_base_url, web_base_url: config.cloud.web_base_url },
+    connections: { base_url: origin, preview_base_url: null, allowed_origins: [], trust_forwarded_proto: false },
+  };
+  const connectionsPath = path.join(connectionsHome, "conf/talos-connections.yaml");
   await writeFile(connectionsPath, JSON.stringify(connectionsConfig));
-  const connections = spawn(process.env.TALOS_CONNECTIONS_BIN!, [], { env: { ...process.env, TALOS_HOME: connectionsHome, TALOS_CONFIG: connectionsPath, TALOS_DESKTOP_HOSTNAME: undefined }, stdio: ["ignore", "ignore", "inherit"] });
+  const connections = spawn(process.env.TALOS_CONNECTIONS_BIN!, [], { env: { ...process.env, TALOS_HOME: connectionsHome, TALOS_CONNECTIONS_CONFIG: connectionsPath, TALOS_CONFIG: undefined, TALOS_DESKTOP_HOSTNAME: undefined }, stdio: ["ignore", "ignore", "inherit"] });
   connectionsToClose = connections;
   await waitFor(async () => { try { return (await fetch(`http://127.0.0.1:${connectionsPort}/health`)).ok; } catch { return false; } });
   const serverHome = path.join(home, "server");
   await mkdir(path.join(serverHome, "conf"), { recursive: true });
   const serverConfig = structuredClone(config);
   serverConfig.gateway.port = httpPort;
-  serverConfig.agent_node = {};
+  serverConfig.connections.registration = null;
   const serverPath = path.join(serverHome, "selected-config.yaml");
   await writeFile(serverPath, JSON.stringify(serverConfig));
   const server = spawn(process.env.TALOS_SERVER_BIN!, [], { env: { ...process.env, TALOS_HOME: serverHome, TALOS_CONFIG: serverPath, TALOS_DESKTOP_HOSTNAME: undefined }, stdio: ["ignore", "ignore", "inherit"] });

@@ -120,7 +120,7 @@ def configure_desktop(cluster, name):
     path = home / 'conf/talos.yaml'
     import yaml
     config = yaml.safe_load(path.read_text())
-    config['cloud'].update(agent_base_url=cluster.ingress, agent_trusted_ca_file=str(cluster.cert))
+    config['connections'].update(base_url=cluster.ingress, trusted_ca_file=str(cluster.cert))
     path.write_text(yaml.safe_dump(config, sort_keys=False))
     return home
 
@@ -165,9 +165,9 @@ def run(cluster):
         require(node['mode'] == 'remote' and 'endpoint' not in node, 'Desktop exposed a direct listener')
         import yaml
         config = yaml.safe_load((home / 'conf/talos.yaml').read_text())
-        runner = config['agent_node']['runner']
+        runner = config['connections']['registration']
         credential = Path(runner['credential_file'])
-        require(runner['node_id'] == node_id and runner['connections_endpoint'] == cluster.ingress, 'Saved identity mismatch')
+        require(runner['node_id'] == node_id and runner['issuer'] == cluster.ingress and config['connections']['base_url'] == cluster.ingress, 'Saved identity mismatch')
         require(credential.parent == home / 'conf' and credential.stat().st_mode & 0o777 == 0o600, 'Computer credential location/permissions')
         require((home / 'data/talos.db').exists(), 'Desktop management runtime did not create its product DB')
         secrets = [credential.read_text(), json.loads((home / 'auth/cloud-session.json').read_text())['access_token']]
@@ -255,7 +255,7 @@ def run(cluster):
         second_id = second.enrolled_identity()['nodeId']
         require(second_id != node_id, 'Distinct computer reused another computer UUID')
         registered(cluster, second_id)
-        second_runner = yaml.safe_load((home_b / 'conf/talos.yaml').read_text())['agent_node']['runner']
+        second_runner = yaml.safe_load((home_b / 'conf/talos.yaml').read_text())['connections']['registration']
         secrets.append(Path(second_runner['credential_file']).read_text())
         require({node_id, second_id} <= {n['nodeId'] for n in data(public(cluster, '/v1/computers'))['data']},
                 'Same-account API did not list both computers')

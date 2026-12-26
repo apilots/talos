@@ -50,7 +50,7 @@ def tui(env):
     tui_home.mkdir()
     config = tui_home / 'acceptance.json'
     document = json.loads(Path(env['TALOS_CONFIG']).read_text())
-    document['agent_node'] = {}
+    document['connections']['registration'] = None
     config.write_text(json.dumps(document))
     env = dict(env, TALOS_HOME=str(tui_home), TALOS_CONFIG=str(config))
     master, slave = pty.openpty()

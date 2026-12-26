@@ -18,8 +18,8 @@ mock = fixture.start_model_fixture(browser_page_url=browser_page_url)
 mock_port = mock.port
 home=Path(os.environ['TALOS_E2E_TMP_ROOT'])/('mcp-home-'+uuid.uuid4().hex[:8]);home.mkdir()
 config=fixture.config(home,fixture.free_port(),mock_port)
-config['gateway']['auth']=False;config['agent_node']={}
-config['cloud']['agent_base_url']='https://127.0.0.1:'+str(fixture.free_port())
+config['gateway']['auth']=False
+config['connections']={'base_url':'https://127.0.0.1:'+str(fixture.free_port()), 'trusted_ca_file':None, 'registration':None}
 conf=home/'talos.json';conf.write_text(json.dumps(config))
 env={k:os.environ[k] for k in ['PATH','TMPDIR','SYSTEMROOT','DISPLAY','XAUTHORITY','XDG_RUNTIME_DIR'] if k in os.environ}
 env.update(HOME=str(home),TALOS_HOME=str(home),TALOS_CONFIG=str(conf),TALOS_RESOURCE_DIR=str(ROOT),TALOS_SCENARIO_REPORT_DIR=str(fixture.REPORT),TALOS_APP_SERVER_BIN=os.environ.get('TALOS_E2E_APP_SERVER_BIN',str(ROOT/'talos-rs/target/debug/app-server')))

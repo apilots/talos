@@ -79,10 +79,13 @@ if __name__ == '__main__':
     threading.Thread(target=issuer.serve_forever, daemon=True).start()
 
     connections_home = Path('/home/talos/.talos-connections')
-    connections_conf = connections_home / 'conf/talos.yaml'
+    connections_conf = connections_home / 'conf/talos-connections.yaml'
     connections_conf.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile('/fixture/talos.yaml', connections_conf)
-    connections_env = dict(os.environ, TALOS_HOME=str(connections_home), TALOS_CONFIG=str(connections_conf))
+    from connections_fixture import write_connections_config
+    product = yaml.safe_load(Path('/fixture/talos.yaml').read_text())
+    connections_conf = write_connections_config(connections_home, product, port=8080,
+        base_url=product['connections']['base_url'])
+    connections_env = dict(os.environ, TALOS_HOME=str(connections_home), TALOS_CONNECTIONS_CONFIG=str(connections_conf))
     connections = subprocess.Popen(['talos-connections'], env=connections_env)
     tls_proxy = TlsTcpProxy(Path('/fixture/tls.crt'), Path('/fixture/tls.key'), 8080, host='127.0.0.1', port=0)
     try:
@@ -99,19 +102,9 @@ if __name__ == '__main__':
         cred_file.chmod(0o600)
         profile = yaml.safe_load(Path('/fixture/talos.yaml').read_text())
         profile['gateway'].update(host='127.0.0.1', port=allocate_ephemeral_port())
-        profile['cloud'].update(
-            agent_base_url=f'https://127.0.0.1:{tls_proxy.port}',
-            agent_trusted_ca_file='/fixture/tls.crt',
-        )
-        profile['agent_node'] = {
-            'runner': {
-                'transport': 'outbound',
-                'node_id': created['node']['nodeId'],
-                'connections_endpoint': f'https://127.0.0.1:{tls_proxy.port}',
-                'credential_file': str(cred_file),
-                'trusted_ca_file': '/fixture/tls.crt',
-            }
-        }
+        origin = f'https://127.0.0.1:{tls_proxy.port}'
+        profile['connections'] = {'base_url': origin, 'trusted_ca_file': '/fixture/tls.crt',
+            'registration': {'node_id': created['node']['nodeId'], 'issuer': origin, 'credential_file': str(cred_file)}}
         server_conf.write_text(yaml.safe_dump(profile, sort_keys=False))
         raise SystemExit(subprocess.call(['talos-server']))
     finally:
