@@ -112,7 +112,7 @@ jobs:
           NEEDS_DISPLAY: ${{ matrix.display }}
           NEEDS_CADDY: ${{ matrix.caddy }}
         run: |
-          packages=(bubblewrap curl libssl-dev pkg-config ripgrep sqlite3 tmux xvfb openssl)
+          packages=(bubblewrap curl libssl-dev pkg-config ripgrep sqlite3 tmux xvfb openssl lsof)
           if [[ "$CATEGORY" == desktop || "$NEEDS_DISPLAY" == true ]]; then
             packages+=(openbox x11-utils libgtk-3-0 libgbm1 libnss3 libasound2t64)
           fi

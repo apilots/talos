@@ -113,7 +113,7 @@ class WorkflowTests(unittest.TestCase):
             ('just', 'fmt-check'), ('just', 'deps-check'), ('just', 'clippy', '--locked', '--all-targets', '-p', 'talos-tui'),
             ('just', 'test', '--locked', '-p', 'talos-tui')])
         self.calls.clear()
-        task = selected['scenarios']['include'][0]
+        task = next(t for t in selected['scenarios']['include'] if '08_tui/controlled_chat.sh' in t['cases'])
         for binary in task['binaries']:
             self.binary(binary)
         ci_run.execute(task, self.root / 'cache')

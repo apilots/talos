@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ci_impact import CATEGORIES, ROOT, SERVER_TARGETS, frontend_graph, impact, rust_graph, scenario_runner
+from ci_impact import CATEGORIES, CI_PROVIDED_ENV, ROOT, SERVER_TARGETS, frontend_graph, impact, rust_graph, scenario_runner
 
 BINARIES = {
     'server': ('talos-server', 'talos-server', 'TALOS_E2E_SERVER_BIN'),
@@ -35,6 +35,9 @@ def scenario_task(category: str, target: str, root: Path = ROOT) -> dict:
             )
         if 'cloud' in req.get('checks', []):
             raise ValueError(f'Public CI scenario must not require private Cloud: {case}')
+        unexpected_env = sorted(set(req.get('env', [])) - CI_PROVIDED_ENV)
+        if unexpected_env:
+            raise ValueError(f'Public CI scenario must not require external env {unexpected_env}: {case}')
         for key, values in requirements.items():
             values.update(req.get(key, []))
     images = sorted(check.removesuffix('_image') for check in requirements['checks']

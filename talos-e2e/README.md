@@ -92,9 +92,13 @@ empty lists for secretless/platform-independent exceptions. Root legacy cases us
 The declaration is not a case registry: new files inherit their group defaults,
 and a new group must declare its dependencies before execution. Unknown fields,
 stale overrides and missing declarations fail explicitly. Supported fields are
-`commands`, `python_modules`, `checks`, `platforms`, `env`, `binaries`, and
-optional `model_mode`.
-`checks` covers concrete existing prerequisites: Docker daemon, Cloud fixture,
+`commands`, `python_modules`, `checks`, `platforms`, `env`, `live_env`, `binaries`, and
+optional `model_mode`. `live_env` is merged into `env` only in `--model-mode live`
+(leaving `env` enforced in both modes).
+`checks` covers concrete existing prerequisites: Docker daemon, Cloud fixture (`cloud`
+always requires a real Cloud executable in all modes; `multi_computer_auth` uses
+`TALOS_E2E_CONTRACT_AUTH=1` in default mock mode and always requires real Cloud with
+contract auth cleared under explicit `--model-mode live`),
 real model key via `has_real_llm_key` (in live mode), installed Chrome, Linux Desktop display,
 Caddy, current Server image availability and native sandbox dependencies.
 `binaries` declares the shared `server`, `connections`, `cli`, `app_server`,
@@ -154,8 +158,11 @@ Named WebUI, Desktop, TUI and Server (client/SDK/skills/MCP/tools/runtime) workf
 share one change detector and current-run binary build. WebUI and Desktop wrappers
 share `ci-category.yml`, with module-specific quality and E2E plans.
 Server/shared-runtime acceptance retains `01_models`, public `09_app_server`
-smoke/recovery, Computer deletion, `12_files`, `14_sandbox`, `06_tools/output_logs`
-and relevant native Browser/Container cases. Owning Rust package tests include the
+smoke/recovery, Computer deletion, `12_files`, `14_sandbox`, `06_tools/output_logs`,
+relevant native Browser/Container cases, and dynamically discovered mock-migrated
+cases in groups `06_tools`, `08_tui`, `09_app_server`, `13_interaction`,
+`17_multi_computer`, and `18_computer_workspace` (while continuing to reject private
+`cloud`, `incomplete`, `live_only`, and external-secret `env` cases). Owning Rust package tests include the
 controlled DeepSeek transport regressions without provider credentials. Leaf
 modules select relevant packages and representative scenarios rather than every
 Server suite. See [CI ownership and reuse](../docs/development/DEVELOPMENT.md#validation-by-delivery-stage).
@@ -189,16 +196,11 @@ Run `just e2e-case 05_cli/plugin_lifecycle` for the CLI's Marketplace
 commands, legacy Browser migration at startup, installations by name, and offline package replacement. Plugin
 backend and shared catalog fixture changes select both cases.
 
-`17_multi_computer` uses a real isolated Cloud fixture locally by default. Public
-CI enables local contract auth explicitly (`TALOS_E2E_CONTRACT_AUTH=1`) only for
-`01_registration`, `07_lease_expiry`, and `08_rpc_boundaries`, for example:
-
-```bash
-TALOS_E2E_CONTRACT_AUTH=1 just e2e-case 17_multi_computer/01_registration
-```
-
-Other `17_multi_computer` cases remain private Cloud / live-model acceptance and
-are excluded from public CI.
+`17_multi_computer` cases declaring `multi_computer_auth` use local contract auth
+(`TALOS_E2E_CONTRACT_AUTH=1`) automatically in default mock mode and in public CI,
+while explicit `--model-mode live` always requires a real isolated Cloud fixture
+(`TALOS_CLOUD_SERVER_BIN`) and clears contract auth. Cases declaring `checks: ["cloud"]`
+always require real Cloud in every mode and remain excluded from public CI.
 
 `15_tui_install` runs in release and manual `release-preflight.yml` only. Native
 Linux AMD64/ARM64 and macOS ARM64 acceptance installs the TUI and Connections
@@ -238,14 +240,16 @@ selected `output_config.effort`, retain thinking KV siblings and preserve signed
 history. This contract does not imply Chat/Responses endpoints accept adaptive.
 
 Maintainers can manually run the provider-backed `trusted-e2e.yml` workflow from
-`main`, including the full `09_app_server` group whose execution, MCP, memory and
-skills cases need real model credentials. The public app-server smoke case reuses
+`main` with explicit `--model-mode live` for real-provider verification across
+groups including `09_app_server`. The public app-server smoke case reuses
 the existing client to exercise model listing, Session creation, configuration,
 Workspace/Memory API reads, and Personal Agent management without executing a
 model. The Agent scenario checks that create and update return the complete
-Agent in JSON-RPC `result.data` and that reads preserve the saved data. Scenarios `11_auth`,
-`17_multi_computer`, and `18_computer_workspace` still
-use the configured Cloud fixture executable for isolated account setup.
+Agent in JSON-RPC `result.data` and that reads preserve the saved data. Cases
+declaring `checks: ["cloud"]` (such as `11_auth/cloud_gateway` and
+`18_computer_workspace/01_registration`), as well as `17_multi_computer` and
+`18_computer_workspace` under explicit `--model-mode live`, use the configured
+Cloud fixture executable for isolated account setup.
 `11_auth/cloud_gateway` uses real device approval and personal Computer registration
 before restoring App-server/CLI sessions. It checks that terminal execution
 preserves the live Desktop lease, reads the owned model catalog and rejects
@@ -381,27 +385,28 @@ maintainer-owned; it does not run automatically for each outside contribution.
 Each scenario owns its preflight and reports missing variables or tools. Read
 the selected script before running a credentialed or external-service group.
 
-`just e2e-group 17_multi_computer` starts a real Cloud Auth fixture, one `talos-connections`
-instance, and two `talos-server` nodes in isolated homes. Set `TALOS_CLOUD_SERVER_BIN` to the
-fixture executable or make `cloud-server` available on `PATH`; no Cloud source
-checkout is required. It also needs `PyYAML`. Execution scenarios also require a real provider key in `.env`. The attachment
-scenario uses `deepseek-flash` by default; `TALOS_E2E_IMAGE_MODEL`
-can select another configured, accessible vision model.
+`just e2e-group 17_multi_computer` starts one `talos-connections` instance and two
+`talos-server` nodes in isolated homes (`PyYAML` required). Cases declaring
+`multi_computer_auth` use local contract auth in default mock mode; explicit
+`--model-mode live` (and any case declaring `cloud`) starts a real Cloud Auth
+fixture via `TALOS_CLOUD_SERVER_BIN` or `cloud-server` on `PATH` (no Cloud source
+checkout required) and uses real provider keys in `.env` (`TALOS_E2E_IMAGE_MODEL`
+can select another configured vision model in live mode).
 Management uses the public HTTP/Relay APIs; SQLite is
-opened read-only for persistence assertions. No fake Provider or direct database
+opened read-only for persistence assertions. No direct database
 registration is used. Set `TALOS_MULTI_COMPUTER_KEEP_TMP=1` to retain fixture data
 for diagnosis; retained homes contain test credentials. A failed acceptance
 scenario is reported as FAIL even when it exposes a known implementation bug.
 
 Computer registration and outbound execution use `18_computer_workspace`.
-Registration alone: `just e2e-case 18_computer_workspace/01_registration`, with
-Caddy (`TALOS_E2E_CADDY_BIN`), Node.js and pnpm dependencies; no model key required.
-The full group also requires funded execution/inner/vision providers. Real
-execution acceptance has resumed after provider funding. See the
+Registration alone (`18_computer_workspace/01_registration`) requires real Cloud
+(`TALOS_CLOUD_SERVER_BIN`), Caddy (`TALOS_E2E_CADDY_BIN`), Node.js and pnpm
+dependencies; no model key is required. Live model acceptance for the group uses
+`--model-mode live` with configured execution/inner/vision providers. See the
 [scenario contract](scenarios/18_computer_workspace/README.md) for scope and evidence.
 
 `18_computer_workspace/13_local_without_cloud` covers an unregistered local
-Server. It requires the model configuration used by other execution cases.
+Server without Cloud auth; in live mode it uses the configured model providers.
 
 ## Evidence and temporary data
 
@@ -428,7 +433,12 @@ result and its evidence are kept. Rates use PASS and FAIL for the denominator;
 blocked, cancelled and unexecuted cases appear separately from these counts.
 
 Usage is read before runner cleanup from existing Profile snapshots in
-case-owned Talos homes. The model column shows the configured provider/model,
+case-owned Talos homes. Each case report records the actual model execution type
+(`mock`, `live`, `fixture-only` for free cases with explicit `mockllm`, or
+`no-model`) regardless of the requested `--model-mode`. Provider price snapshots
+are never counted as paid or estimated live spend for `mock`, `fixture-only`, or
+`no-model` executions; only `live` (and legacy runs without a recorded execution
+type) are priced. The model column shows the configured provider/model,
 and duplicate snapshots are counted once. A snapshot can lack failed,
 cancelled, remote or not-yet-persisted usage. The report identifies partial
 coverage and shows N/A when it cannot estimate cost. These reads make no model
@@ -497,14 +507,14 @@ Its S3 helper owns a standalone Versity Gateway process and temporary directory
 under `scenarios/12_files/.tmp/`; the scenario EXIT trap stops the process and
 removes the directory, including on failure. No Docker or MinIO client is needed.
 
-`06_tools/public_deepseek_recovery` uses the dev YAML and the real public
-`https://api.deepseek.com` `deepseek-flash` model. It requires
-`TALOS_LLM_DEEPSEEK_API_KEY`, performs a successful Bash call, a deliberate Read
-failure, and a recovery Bash write, then continues the same Session with another
-tool call. It checks streamed events, canonical call/result identities, terminal
-history, model-request tracing and exact file effects. Run it locally with
-`just e2e-case 06_tools/public_deepseek_recovery` or through the existing
-maintainer-only `06_tools` workflow; public PR gates do not receive model secrets.
+`06_tools/public_deepseek_recovery` exercises a Bash call, a deliberate Read
+failure, a recovery Bash write, and a follow-up tool call in the same Session,
+checking streamed events, canonical call/result identities, terminal history,
+model-request tracing and exact file effects. For live verification against
+`https://api.deepseek.com` (`deepseek-flash`), run it explicitly with
+`just e2e --model-mode live --case 06_tools/public_deepseek_recovery` (requires
+`TALOS_LLM_DEEPSEEK_API_KEY`) or through the maintainer-only `trusted-e2e.yml`
+workflow; public PR gates never receive model secrets.
 
 ### Long running Turn JSON load
 

@@ -105,13 +105,13 @@ def estimate(sample, prices):
             + reads * rates["cache_read"] + writes * rates["cache_write"]) / 1_000_000
 
 
-def summarize_usage(samples, prices):
+def summarize_usage(samples, prices, *, billable=True):
     by_model = defaultdict(list)
     for sample in samples:
         by_model[sample["provider"], sample["model"]].append(sample)
     results = []
     for (provider, model), records in sorted(by_model.items()):
-        price = prices.get(f"{provider}/{model}")
+        price = prices.get(f"{provider}/{model}") if billable else None
         measured = [r for r in records if r["input"] is not None and r["output"] is not None]
         cached = [r for r in measured if r["cache_read"] is not None and 0 <= r["cache_read"] <= r["input"]]
         priced = [value for record in measured if (value := estimate(record, price)) is not None]
@@ -122,7 +122,8 @@ def summarize_usage(samples, prices):
             totals[key] = sum(values) if values else None
         results.append({"provider": provider, "model": model, "rows": len(records),
                         "metered": len(measured), "cache_rows": len(cached), "priced": len(priced),
-                        "unpriced": len(records) - len(priced), "cache_input": sum(r["input"] for r in cached),
+                        "unpriced": (len(records) - len(priced)) if billable else 0,
+                        "cache_input": sum(r["input"] for r in cached),
                         "cost": sum(priced, Decimal(0)) if priced else None,
                         "currency": price["currency"] if price else None, **totals})
     return results

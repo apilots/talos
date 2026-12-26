@@ -37,7 +37,14 @@ just e2e-group 14_sandbox
 ```bash
 talos-e2e/run_e2e.sh --case 09_app_server/protocol_e2e
 talos-e2e/run_e2e.sh --group 15_tui_install
+talos-e2e/run_e2e.sh --model-mode live --case 06_tools/public_deepseek_recovery
 ```
+
+模型执行默认使用本地 `mock` 模式（`--model-mode mock` 或 `TALOS_E2E_MODEL_MODE=mock`），
+环境变量或 `.env` 中的模型密钥不会隐式开启 live 模式；真实模型执行需显式传入
+`--model-mode live`（`--rerun-of` 必须与首轮使用相同的模型模式）。每条用例报告会区分
+实际模型执行类型（`mock`、`live`、声明了 `mockllm` 的无密钥用例 `fixture-only` 或
+`no-model`），`mock` 与 `fixture-only` 永远不按真实模型费率计入 live 花费。
 
 默认运行、`--case` 和 `--group` 统一从同一份排序后的目录发现结果筛选：`scenarios/`
 根目录的 `NN_name.sh`，以及编号 `NN_name/` 目录内直接放置的 `*.sh`。不包含嵌套
@@ -54,8 +61,11 @@ helper 或未编号目录；新增用例、编号组不需要修改 runner。精
 按文件名替换个别字段，可用空列表表示无需密钥等例外。根目录旧用例使用根目录的声明，
 组不会继承根声明。这不是另一份 case 注册表：新增 case 自动继承组默认值；新增组
 需补本组依赖声明才能执行。缺失声明、过期 case override、未知字段均显式失败。
-字段为 `commands`、`python_modules`、`checks`、`platforms`、`env` 和 `binaries`；
-`checks` 检查 Docker、Cloud 可执行文件、复用 `has_real_llm_key` 的模型密钥检测、Chrome、
+字段为 `commands`、`python_modules`、`checks`、`platforms`、`env`、`live_env`、`binaries` 和可选 `model_mode`；
+`live_env` 仅在 `--model-mode live` 下合并到 `env` 中生效。
+`checks` 检查 Docker、Cloud 可执行文件（`cloud` 在所有模式下都要求真实 Cloud；`multi_computer_auth`
+在默认 mock 模式下启用 `TALOS_E2E_CONTRACT_AUTH=1`，在显式 `--model-mode live` 下要求真实 Cloud 并清除 contract auth）、
+复用 `has_real_llm_key` 的模型密钥检测（live 模式）、Chrome、
 Linux Desktop 显示、Caddy、Server 镜像是否存在及原生 sandbox 依赖。`binaries` 声明
 `server`、`connections`、`cli`、`app_server`、`test_client`、`sandbox` 的统一预构建；专门构建仍由原场景
 wrapper 负责。Linux launcher 只为选中的原生二进制／sandbox case 预构建；纯容器
@@ -138,13 +148,10 @@ Session 中执行 On→Off 的实际 Bash 工具闭环；Chat 额外覆盖四种
 切换到 high。工具闭环的两轮请求都必须携带所选 `output_config.effort`，保留 thinking
 的兄弟字段及有签名的历史。这不表示 Chat/Responses 服务支持 adaptive。
 
-维护者可从 `main` 手动运行provider集成工作流 `trusted-e2e.yml`，包含需要真实模型
-凭据的完整 `09_app_server` 执行、MCP、Memory和Skills场景。公开app-server smoke
+维护者可从 `main` 手动运行带显式 `--model-mode live` 的 `trusted-e2e.yml` 工作流验证真实 Provider 集成（包含完整 `09_app_server` 等分组）。公开 app-server smoke
 复用原客户端，实际验证模型列表、Session 创建、配置、Workspace/Memory API 读取
 和个人 Agent 管理，且无需执行模型。Agent 场景验证创建和更新在 JSON-RPC 的
-`result.data` 中返回完整 Agent，以及读取能返回已保存的数据。`11_auth`、`17_multi_computer` 和 `18_computer_workspace` 使用配置好的 Cloud fixture
-可执行文件启动本地隔离服务。上述排除项
-均明确记录，不得声称已在 GitHub CI 通过。
+`result.data` 中返回完整 Agent，以及读取能返回已保存的数据。声明 `checks: ["cloud"]` 的场景（如 `11_auth/cloud_gateway`、`18_computer_workspace/01_registration`）以及显式 `--model-mode live` 下的 `17_multi_computer` / `18_computer_workspace` 使用真实 Cloud fixture 可执行文件启动隔离服务，不在公开 PR 门禁中运行。
 
 `09_app_server/computer_deletion` 使用真实 Chrome、HTTP Gateway/Service/Store 和
 Talos Connections HTTP/Relay 接口，显式选择无密钥的上游 Auth 契约 fixture。覆盖所有者权限、离线详情、
@@ -203,10 +210,10 @@ Cloud fixture 验收由维护者负责，不会随每个外部贡献自动运行
 Group 前先阅读所选脚本。
 
 Computer 注册与主动执行验收组：`18_computer_workspace`。仅注册运行
-`just e2e-case 18_computer_workspace/01_registration`，需要 Caddy（可用
-`TALOS_E2E_CADDY_BIN` 指定）、Node.js 和 pnpm 依赖，不需要模型 key。
-完整执行组还需要可用且有额度的执行/inner/vision Provider；该组不在公开 PR 门禁中运行。
-覆盖范围与证据见
+`just e2e-case 18_computer_workspace/01_registration`，需要真实 Cloud
+（`TALOS_CLOUD_SERVER_BIN`）、Caddy（可用 `TALOS_E2E_CADDY_BIN` 指定）、Node.js 和
+pnpm 依赖，不需要模型 key；显式 `--model-mode live` 验收需要已配置的执行/inner/vision
+Provider。覆盖范围与证据见
 [场景说明](scenarios/18_computer_workspace/README.md)。
 
 ## 证据和临时数据

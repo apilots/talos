@@ -27,7 +27,7 @@ def _sanitize_default_mock_env(env):
         "TALOS_TEST_INNER_MODEL_ID",
     ):
         env.pop(key, None)
-    for key in [k for k in env if k.startswith("TALOS_LLM_")]:
+    for key in [k for k in env if k.startswith(("TALOS_LLM_", "TALOS_WEB_SEARCH_"))]:
         env.pop(key, None)
 
 
@@ -45,9 +45,12 @@ def run(script, result_file=None):
     env.pop("TMUX", None)
     run_model_mode = env.get("TALOS_E2E_MODEL_MODE") or "mock"
     case_model_mode = env.get("TALOS_E2E_CASE_MODEL_MODE", "")
-    if run_model_mode != "live":
+    case_execution_type = env.get("TALOS_E2E_CASE_EXECUTION_TYPE", "")
+    if run_model_mode != "live" or case_execution_type == "fixture-only":
         _sanitize_default_mock_env(env)
-    else:
+    if run_model_mode == "live" or env.get("TALOS_E2E_CONTRACT_AUTH") != "1":
+        env.pop("TALOS_E2E_CONTRACT_AUTH", None)
+    if run_model_mode == "live":
         env.pop("TALOS_E2E_MOCK_LLM_URL", None)
     if case_model_mode != "mock":
         env.pop("TALOS_E2E_CASE_MODEL_MODE", None)
@@ -152,9 +155,12 @@ def run(script, result_file=None):
             status = 1
         if result_file:
             outcome = "CANCELLED" if cancelled else "PASS" if status == 0 else "FAIL"
-            write_json(result_file, {"status": outcome, "exit_code": status,
-                                     "seconds": seconds,
-                                     "usage": usage, "coverage": coverage})
+            payload = {"status": outcome, "exit_code": status,
+                       "seconds": seconds,
+                       "usage": usage, "coverage": coverage}
+            if case_execution_type:
+                payload["model_execution"] = case_execution_type
+            write_json(result_file, payload)
     return status if status >= 0 else 128 - status
 
 

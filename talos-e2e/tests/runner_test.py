@@ -25,13 +25,14 @@ class RunnerTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name) / "checkout/e2e"
-        (self.root / "scripts").mkdir(parents=True)
         self.scenarios = self.root / "scenarios"
-        self.scenarios.mkdir()
+        self.scenarios.mkdir(parents=True)
         shutil.copy2(E2E / "run_e2e.sh", self.root / "run_e2e.sh")
-        shutil.copy2(E2E / "scripts/runner.py", self.root / "scripts/runner.py")
-        for helper in ["case_run.py", "lifecycle.py", "e2e_net.py", "result_report.py", "result_usage.py", "report_failures.py", "mock_handlers.py"]:
-            shutil.copy2(E2E / "scripts" / helper, self.root / "scripts" / helper)
+        shutil.copytree(
+            E2E / "scripts",
+            self.root / "scripts",
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
         (self.root / "scripts/common.sh").write_text('''
 export TALOS_E2E_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_ROOT="${TALOS_E2E_DIR}/.."
@@ -229,18 +230,19 @@ has_real_llm_key() { [[ -n "${TALOS_LLM_DEEPSEEK_API_KEY:-}" ]]; }
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / "executed").read_text(), "18_existing/one:\n")
 
-    def test_targeted_reruns_preserve_attempts_and_accumulate_observed_cost(self):
-        case = self.scenarios / "18_existing/one.sh"
+    def write_usage_case(self, case, *, homes=("control", "replica"), extra_body=""):
         shutil.copy2(E2E / "scripts/common.sh", self.root / "scripts/scenario-common.sh")
-        case.write_text("""source "${TALOS_E2E_DIR}/scripts/scenario-common.sh"
+        homes_literal = ", ".join(repr(h) for h in homes)
+        case.write_text(f"""source "${{TALOS_E2E_DIR}}/scripts/scenario-common.sh"
 export FIXTURE_HOME="$(make_e2e_temp_dir profile-fixture)"
 trap 'cleanup_e2e_temp_dir "$FIXTURE_HOME"' EXIT
+{extra_body}
 python3 - <<'PYTHON'
 import os
 from pathlib import Path
 import sqlite3
 home = Path(os.environ["FIXTURE_HOME"])
-for name in ("control", "replica"):
+for name in ({homes_literal},):
     data = home / name / "data"
     data.mkdir(parents=True)
     with sqlite3.connect(data / "talos.db") as db:
@@ -255,8 +257,13 @@ for name in ("control", "replica"):
              1, 1, 1000, 200, 1200, 400, NULL);
         ''')
 PYTHON
-exit "${FIXTURE_STATUS}"
+exit "${{FIXTURE_STATUS:-0}}"
 """)
+
+    def test_targeted_reruns_preserve_attempts_and_accumulate_observed_cost(self):
+        self.declare(self.scenarios / "18_existing", {"checks": ["model"]})
+        self.env["TALOS_LLM_DEEPSEEK_API_KEY"] = "test-only-live-key"
+        self.write_usage_case(self.scenarios / "18_existing/one.sh")
         root = self.root / "reports"
         prices = self.root / "prices.json"
         prices.write_text(json.dumps({"fixture/model": {
@@ -264,7 +271,7 @@ exit "${FIXTURE_STATUS}"
             "input": 2, "output": 5, "cache_read": 0.5, "cache_write": 2,
         }}))
         self.env["FIXTURE_STATUS"] = "7"
-        baseline = self.call("--group", "18_existing", "--prices", str(prices))
+        baseline = self.call("--model-mode", "live", "--group", "18_existing", "--prices", str(prices))
         self.assertEqual(baseline.returncode, 1, baseline.stderr)
         report, = root.glob("e2e_results_*.md")
         initial_id = report.stem.removeprefix("e2e_results_")
@@ -274,7 +281,7 @@ exit "${FIXTURE_STATUS}"
         self.assertFalse((self.root / "tmp/runs" / initial_id).exists())
 
         # Only the selected case runs again. The initial rates carry over.
-        args = ("--case", "18_existing/one", "--rerun-of", initial_id)
+        args = ("--model-mode", "live", "--case", "18_existing/one", "--rerun-of", initial_id)
         failed = self.call(*args, "--note", "服务重启后仍失败，待定位")
         self.assertEqual(failed.returncode, 1, failed.stderr)
         self.env["FIXTURE_STATUS"] = "0"
@@ -419,32 +426,163 @@ exit "${FIXTURE_STATUS}"
                 self.assertFalse(requirements.get("env"))
         self.assertIn("model", runner.requirements(root, "03_messages_http_sse.sh")["checks"])
 
-    def test_multi_computer_auth_requires_cloud_unless_contract_auth_enabled(self):
+    def test_multi_computer_auth_boundary_in_mock_live_and_mixed_groups(self):
         self.add_case("17_multi/reg.sh")
         self.add_case("17_multi/other_cloud.sh")
+        self.add_case("17_multi/plain.sh")
+        for name in ("reg.sh", "other_cloud.sh", "plain.sh"):
+            (self.scenarios / "17_multi" / name).write_text(
+                '#!/bin/bash\nprintf "%s=%s\\n" "${TALOS_SCENARIO_NAME}" "${TALOS_E2E_CONTRACT_AUTH:-UNSET}" >> "${TALOS_E2E_DIR}/auth_seen"\n'
+            )
         self.declare(
             self.scenarios / "17_multi",
             {"checks": ["cloud"]},
-            {"reg.sh": {"checks": ["multi_computer_auth"]}},
+            {
+                "reg.sh": {"checks": ["multi_computer_auth"]},
+                "plain.sh": {"checks": []},
+            },
         )
+        # Default mock: multi_computer_auth passes preflight without Cloud binary, while checks:cloud still blocks.
         with patch.object(runner, "executable", side_effect=lambda name: name in {"ps", "lsof"}):
-            with patch.dict(os.environ, {}, clear=False):
-                os.environ.pop("TALOS_E2E_CONTRACT_AUTH", None)
-                stderr = io.StringIO()
-                with contextlib.redirect_stderr(stderr):
-                    self.assertEqual(runner.preflight(self.scenarios, ["17_multi/reg.sh"]), 1)
-                self.assertIn("BLOCKED checks:multi_computer_auth", stderr.getvalue())
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(runner.preflight(self.scenarios, ["17_multi/reg.sh"], model_mode="mock"), 0)
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                self.assertEqual(
+                    runner.preflight(self.scenarios, ["17_multi/reg.sh", "17_multi/other_cloud.sh"], model_mode="mock"),
+                    1,
+                )
+            self.assertIn("BLOCKED checks:cloud", stderr.getvalue())
+            self.assertNotIn("BLOCKED checks:multi_computer_auth", stderr.getvalue())
+
+            # Explicit live: multi_computer_auth always demands real Cloud even with stale TALOS_E2E_CONTRACT_AUTH=1.
             with patch.dict(os.environ, {"TALOS_E2E_CONTRACT_AUTH": "1"}):
-                with contextlib.redirect_stdout(io.StringIO()):
-                    self.assertEqual(runner.preflight(self.scenarios, ["17_multi/reg.sh"]), 0)
                 stderr = io.StringIO()
                 with contextlib.redirect_stderr(stderr):
-                    self.assertEqual(
-                        runner.preflight(self.scenarios, ["17_multi/reg.sh", "17_multi/other_cloud.sh"]),
-                        1,
-                    )
-                self.assertIn("BLOCKED checks:cloud", stderr.getvalue())
-                self.assertNotIn("BLOCKED checks:multi_computer_auth", stderr.getvalue())
+                    self.assertEqual(runner.preflight(self.scenarios, ["17_multi/reg.sh"], model_mode="live"), 1)
+                self.assertIn("BLOCKED checks:multi_computer_auth", stderr.getvalue())
+
+        # Runtime boundary with a fake executable Cloud binary:
+        cloud_bin = self.bin / "fake-cloud-server"
+        cloud_bin.write_text("#!/bin/sh\nexit 0\n")
+        cloud_bin.chmod(0o755)
+        self.env["TALOS_CLOUD_SERVER_BIN"] = str(cloud_bin)
+        self.env["TALOS_E2E_CONTRACT_AUTH"] = "1"
+        # Mock mixed group: only declared multi_computer_auth gets TALOS_E2E_CONTRACT_AUTH=1.
+        mock_res = self.call("--group", "17_multi")
+        self.assertEqual(mock_res.returncode, 0, mock_res.stdout + mock_res.stderr)
+        self.assertEqual(
+            (self.root / "auth_seen").read_text().splitlines(),
+            [
+                "17_multi/other_cloud=UNSET",
+                "17_multi/plain=UNSET",
+                "17_multi/reg=1",
+            ],
+        )
+        # Explicit --model-mode live clears stale TALOS_E2E_CONTRACT_AUTH=1 for all cases including multi_computer_auth.
+        (self.root / "auth_seen").unlink()
+        live_res = self.call("--model-mode", "live", "--group", "17_multi")
+        self.assertEqual(live_res.returncode, 0, live_res.stdout + live_res.stderr)
+        self.assertEqual(
+            (self.root / "auth_seen").read_text().splitlines(),
+            [
+                "17_multi/other_cloud=UNSET",
+                "17_multi/plain=UNSET",
+                "17_multi/reg=UNSET",
+            ],
+        )
+
+    def test_live_env_enforced_only_in_live_mode_and_explicit_mode_wins(self):
+        self.add_case("05_cli/full_flow.sh")
+        self.declare(
+            self.scenarios / "05_cli",
+            {"checks": ["model"], "env": ["ALWAYS_REQUIRED_ENV"]},
+            {"full_flow.sh": {"model_mode": "mock", "live_env": ["LIVE_ONLY_SECRET_ENV"]}},
+        )
+        # Explicit model_mode overrides inherited TALOS_E2E_MODEL_MODE.
+        with patch.dict(os.environ, {"TALOS_E2E_MODEL_MODE": "live"}):
+            mock_req = runner.requirements(self.scenarios, "05_cli/full_flow.sh", model_mode="mock")
+            self.assertEqual(mock_req["env"], ["ALWAYS_REQUIRED_ENV"])
+            live_req = runner.requirements(self.scenarios, "05_cli/full_flow.sh", model_mode="live")
+            self.assertEqual(live_req["env"], ["ALWAYS_REQUIRED_ENV", "LIVE_ONLY_SECRET_ENV"])
+
+        stub_dir = self.root / "stub_mockllm_check"
+        stub_dir.mkdir()
+        (stub_dir / "mockllm.py").write_text("class MockLlmServer: pass\n")
+        self.env["PYTHONPATH"] = str(stub_dir)
+
+        # Default mock --check enforces env (missing env blocks) without requiring live_env.
+        self.env.pop("ALWAYS_REQUIRED_ENV", None)
+        self.env.pop("LIVE_ONLY_SECRET_ENV", None)
+        missing_env = self.call("--case", "05_cli/full_flow", "--check")
+        self.assertNotEqual(missing_env.returncode, 0)
+        self.assertIn("BLOCKED env:ALWAYS_REQUIRED_ENV", missing_env.stderr)
+
+        self.env["ALWAYS_REQUIRED_ENV"] = "present-always"
+        mock_ok = self.call("--case", "05_cli/full_flow", "--check")
+        self.assertEqual(mock_ok.returncode, 0, mock_ok.stdout + mock_ok.stderr)
+        self.assertIn("Preflight PASS", mock_ok.stdout)
+
+        # Explicit --model-mode live requires live_env and never prints its value.
+        self.env["TALOS_LLM_DEEPSEEK_API_KEY"] = "live-key"
+        live_check = self.call("--model-mode", "live", "--case", "05_cli/full_flow", "--check")
+        self.assertNotEqual(live_check.returncode, 0)
+        self.assertIn("BLOCKED env:LIVE_ONLY_SECRET_ENV", live_check.stderr)
+        self.env["LIVE_ONLY_SECRET_ENV"] = "SUPER_SECRET_LIVE_ENV_TOKEN"
+        live_ok = self.call("--model-mode", "live", "--case", "05_cli/full_flow", "--check")
+        self.assertEqual(live_ok.returncode, 0, live_ok.stdout + live_ok.stderr)
+        self.assertNotIn("SUPER_SECRET_LIVE_ENV_TOKEN", live_ok.stdout + live_ok.stderr)
+
+    def test_live_fixture_only_and_mock_executions_never_bill_provider_prices(self):
+        self.declare(self.scenarios / "18_existing", {"checks": [], "binaries": ["mockllm"]})
+        self.write_usage_case(
+            self.scenarios / "18_existing/one.sh",
+            homes=("single",),
+            extra_body=(
+                'printf "ENV=%s|%s\\n" "${TALOS_LLM_DEEPSEEK_API_KEY:-UNSET}" '
+                '"${TALOS_WEB_SEARCH_TAVILY_API_KEY:-UNSET}" > "${TALOS_E2E_DIR}/fixture_env"'
+            ),
+        )
+        prices = self.root / "prices.json"
+        prices.write_text(json.dumps({"fixture/model": {
+            "currency": "CNY", "source": "test fixture", "as_of": "2026-01-01",
+            "input": 2, "output": 5, "cache_read": 0.5, "cache_write": 2,
+        }}))
+        self.env["TALOS_LLM_DEEPSEEK_API_KEY"] = "SENTINEL_SHOULD_NOT_REACH_FIXTURE_ONLY"
+        self.env["TALOS_WEB_SEARCH_TAVILY_API_KEY"] = "SENTINEL_SEARCH_KEY"
+        res = self.call("--model-mode", "live", "--case", "18_existing/one", "--prices", str(prices))
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual((self.root / "fixture_env").read_text().strip(), "ENV=UNSET|UNSET")
+        report, = (self.root / "reports").glob("e2e_results_*.md")
+        document = report.read_text()
+        self.assertIn("| fixture-only |", document)
+        self.assertNotIn("0.002400 CNY", document)
+        self.assertIn("已观测估算费用 N/A", document)
+        self.assertIn("输入 1000，输出 200 tokens", document)
+
+        # Mock execution and legacy mock receipt without model_execution also never bill provider prices.
+        sys.path.insert(0, str(E2E / "scripts"))
+        try:
+            import result_report
+            run_id = report.stem.removeprefix("e2e_results_")
+            run_json = self.root / "reports/runs" / run_id / "run.json"
+            result_json = self.root / "reports/runs" / run_id / "cases/18_existing/one/result.json"
+            run_data = json.loads(run_json.read_text())
+            run_data["model_mode"] = "mock"
+            run_json.write_text(json.dumps(run_data))
+            rec = json.loads(result_json.read_text())
+            for mode_value, expected_label in (("mock", "| mock |"), (None, "| unknown |")):
+                if mode_value is None:
+                    rec.pop("model_execution", None)
+                else:
+                    rec["model_execution"] = mode_value
+                result_json.write_text(json.dumps(rec))
+                result_report.finish(self.root / "reports", run_id, 0, "finished")
+                rerendered = report.read_text()
+                self.assertIn(expected_label, rerendered)
+                self.assertNotIn("0.002400 CNY", rerendered)
+        finally:
+            sys.path.pop(0)
 
     def test_model_mode_selection_preflight_and_batch_incomplete_reporting(self):
         self.add_case("06_tools/free_case.sh")
@@ -583,18 +721,19 @@ exit "${FIXTURE_STATUS}"
         ext_env.write_text(
             "TALOS_LLM_BASE_URL=http://198.51.100.99:9999/v1\n"
             "TALOS_LLM_OPENAI_API_KEY=SUPER_SECRET_SENTINEL_KEY\n"
+            "TALOS_WEB_SEARCH_FIRECRAWL_API_KEY=SUPER_SECRET_SEARCH_KEY\n"
             "TALOS_CONFIG=/external/config.yaml\n"
         )
         own_cfg = self.root / "own-fixture.yaml"
         own_cfg.write_text(
-            "gateway:\n  auth: true\nagent:\n  kernel:\n    plugins:\n      roots: []\n"
+            "gateway:\n  port: 8080\n  auth: true\nagent:\n  kernel:\n    plugins:\n      roots: []\n"
             "llm:\n  openai:\n    base_url: http://127.0.0.1:18982/v1\n"
         )
         case = self.scenarios / "18_existing/one.sh"
         case.write_text(
             f'''#!/bin/bash
 set -euo pipefail
-printf "INHERITED:%s|%s|%s|%s|%s|%s\\n" "${{TALOS_HOME:-UNSET}}" "${{TALOS_CONFIG:-UNSET}}" "${{TALOS_LLM_BASE_URL:-UNSET}}" "${{TALOS_TEST_CONFIG_TEMPLATE:-UNSET}}" "${{TALOS_TEST_ENV_TEMPLATE:-UNSET}}" "${{TALOS_E2E_PREFERRED_MODELS:-UNSET}}" > "${{TALOS_E2E_DIR}}/seen_env"
+printf "INHERITED:%s|%s|%s|%s|%s|%s|%s\\n" "${{TALOS_HOME:-UNSET}}" "${{TALOS_CONFIG:-UNSET}}" "${{TALOS_LLM_BASE_URL:-UNSET}}" "${{TALOS_WEB_SEARCH_FIRECRAWL_API_KEY:-UNSET}}" "${{TALOS_TEST_CONFIG_TEMPLATE:-UNSET}}" "${{TALOS_TEST_ENV_TEMPLATE:-UNSET}}" "${{TALOS_E2E_PREFERRED_MODELS:-UNSET}}" > "${{TALOS_E2E_DIR}}/seen_env"
 source "${{TALOS_E2E_DIR}}/scripts/scenario-common.sh"
 export TALOS_TEST_CONFIG_TEMPLATE="{own_cfg}"
 export TALOS_TEST_ENV_TEMPLATE="{ext_env}"
@@ -602,7 +741,7 @@ export TALOS_LLM_OPENAI_API_KEY="fixture-own-key"
 prepare_talos_home
 printf "OWN_KEY=%s\\n" "${{TALOS_LLM_OPENAI_API_KEY}}" >> "${{TALOS_E2E_DIR}}/seen_env"
 grep -q "http://127.0.0.1:18982/v1" "${{TALOS_HOME}}/conf/talos.yaml"
-if grep -Eq 'TALOS_LLM_|TALOS_CONFIG|SUPER_SECRET_SENTINEL_KEY' "${{TALOS_HOME}}/.env"; then exit 1; fi
+if grep -Eq 'TALOS_LLM_|TALOS_WEB_SEARCH_|TALOS_CONFIG|SUPER_SECRET_SENTINEL_KEY|SUPER_SECRET_SEARCH_KEY' "${{TALOS_HOME}}/.env"; then exit 1; fi
 '''
         )
         self.env.update(
@@ -610,6 +749,7 @@ if grep -Eq 'TALOS_LLM_|TALOS_CONFIG|SUPER_SECRET_SENTINEL_KEY' "${{TALOS_HOME}}
             TALOS_CONFIG=str(ext_cfg),
             TALOS_LLM_BASE_URL="http://198.51.100.99:9999/v1",
             TALOS_LLM_OPENAI_API_KEY="SUPER_SECRET_SENTINEL_KEY",
+            TALOS_WEB_SEARCH_FIRECRAWL_API_KEY="SUPER_SECRET_SEARCH_KEY",
             TALOS_TEST_CONFIG_TEMPLATE=str(ext_cfg),
             TALOS_TEST_ENV_TEMPLATE=str(ext_env),
             TALOS_E2E_PREFERRED_MODELS="gpt-6.2-astra",
@@ -617,16 +757,17 @@ if grep -Eq 'TALOS_LLM_|TALOS_CONFIG|SUPER_SECRET_SENTINEL_KEY' "${{TALOS_HOME}}
         mock_run = self.call("--case", "18_existing/one")
         self.assertEqual(mock_run.returncode, 0, mock_run.stdout + mock_run.stderr)
         self.assertNotIn("SUPER_SECRET_SENTINEL_KEY", mock_run.stdout + mock_run.stderr)
+        self.assertNotIn("SUPER_SECRET_SEARCH_KEY", mock_run.stdout + mock_run.stderr)
         seen = (self.root / "seen_env").read_text().splitlines()
-        self.assertEqual(seen[0], "INHERITED:UNSET|UNSET|UNSET|UNSET|UNSET|UNSET")
+        self.assertEqual(seen[0], "INHERITED:UNSET|UNSET|UNSET|UNSET|UNSET|UNSET|UNSET")
         self.assertEqual(seen[1], "OWN_KEY=fixture-own-key")
 
-        # Explicit --model-mode live preserves caller's TALOS_HOME and preferred models.
+        # Explicit --model-mode live preserves caller's TALOS_HOME, search keys, and preferred models.
         live_case = self.scenarios / "18_existing/two.sh"
-        live_case.write_text('#!/bin/bash\nprintf "%s|%s" "${TALOS_HOME:-UNSET}" "${TALOS_E2E_PREFERRED_MODELS:-UNSET}" > "${TALOS_E2E_DIR}/live_home"\n')
+        live_case.write_text('#!/bin/bash\nprintf "%s|%s|%s" "${TALOS_HOME:-UNSET}" "${TALOS_E2E_PREFERRED_MODELS:-UNSET}" "${TALOS_WEB_SEARCH_FIRECRAWL_API_KEY:-UNSET}" > "${TALOS_E2E_DIR}/live_home"\n')
         live_run = self.call("--model-mode", "live", "--case", "18_existing/two")
         self.assertEqual(live_run.returncode, 0, live_run.stdout + live_run.stderr)
-        self.assertEqual((self.root / "live_home").read_text(), "/tmp/user-talos-home|gpt-6.2-astra")
+        self.assertEqual((self.root / "live_home").read_text(), "/tmp/user-talos-home|gpt-6.2-astra|SUPER_SECRET_SEARCH_KEY")
 
     def test_mock_fixture_exit_oserror_records_fail_without_leaking_payload(self):
         for exc_name in ("OSError", "InterruptedError"):

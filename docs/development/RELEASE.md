@@ -198,10 +198,12 @@ moving latest backward relative to the current GitHub latest release. Local bug
 fixes need only affected scenario checks; each exact-source candidate runs the
 source suite once and formal publication reuses its validated result.
 Before publishing any release, run the full local E2E suite against the release
-candidate and require every scenario to pass. Record model usage, costs and
-failures in ignored `output/release-<version>/`. After fixing a failure, rerun
-the affected scenarios and preserve the earlier results. An unavailable or
-unverified scenario blocks release until it passes.
+candidate with `just e2e --model-mode live` and require every scenario to pass.
+Record model usage, costs and failures in ignored `output/release-<version>/`.
+After fixing a failure, rerun the affected scenarios with the same
+`--model-mode live` (for example `just e2e --model-mode live --case <case> --rerun-of <initial-run-id>`)
+and preserve the earlier results. An unavailable or unverified scenario blocks
+release until it passes.
 
 Linux TUI and Connections releases each publish one package per CPU architecture,
 AMD64 and ARM64. They do not publish separate Ubuntu or glibc variants. The
