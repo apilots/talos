@@ -14,7 +14,7 @@
 `agents/`（含 `RetiredHarnesses` 与 `RuntimeAgentFactory`/`ProviderBinder`）、`sessions/`（含 Dream 维护 `dream.rs`、`title.rs`、`send.rs`、`fork.rs`）、`turns/`（单一 Turn 执行路径，含类型化 `ExecutionCapabilities`/`ExecutionMode`、`session_gate.rs` 本地准入、`dream.rs`/`reflection.rs` 与私有 `invocation/` 负责 `AgentHarness`、`ExecutionEventJournal`、检查点、结算与恢复）、`timeline/`（严格只读查询与提交后广播）、`automation/`、`workspace/` 与 `plugins/`。
 
 `connections/talos-connections`（及 `bin/talos-connections`）为独立连接面（零业务表），
-通过 `connectionsEndpoint` / `connections_endpoint` 配置并基于单一 `RELAY_VERSION = 1` 协议提供权威 Computer 注册与目录、租约权威、Preview 子域路由、内存 OAuth state-hash 回调路由与
+通过 `connections.base_url` 配置；`connectionsEndpoint` 是 Desktop 返回字段，不是 YAML 配置键。基于单一 `RELAY_VERSION = 1` 协议提供权威 Computer 注册与目录、租约权威、Preview 子域路由、内存 OAuth state-hash 回调路由与
 基于 Relay Media Stream 的远程桌面 WS ticket 路由；`gateway/relay-server` 通过
 `RelayAuthority` trait 解耦，提供 `RELAY_VERSION = 1` HTTP/SSE 转发与双向 `RelayLane::Media` 流，零依赖
 `talos-connections`/`talos-store`。`gateway/core` 提供具体类型 `Gateway`。`app/talos-base`（`src/assembly/` 承载 `ExecutionRuntime`/`ExecutionStartup`/`ExecutionManagement`/`ExecutionHost` 与 `acp*` 装配）按 feature 组合运行时（`server` 装配 HTTP 服务，`relay-client` 管理主动 WSS 连接及租约，`gateway/http/src/relay/` 负责请求、响应和媒体适配）。`app/talos-files` 保留本地

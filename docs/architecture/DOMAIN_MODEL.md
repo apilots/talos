@@ -124,9 +124,10 @@ target does not itself create a new memory scope.
   reserves the Session gate and validates the history cursor. Close preserves
   history and native bindings for resume. Other Sessions continue running.
   Deletion retires the Session after confirmed cleanup. Shutdown drains the host.
-- Control-plane connectivity configures `connectionsEndpoint` / `connections_endpoint`
-  (single `RELAY_VERSION = 1` relay protocol for Computer registration, lease
-  authority, and HTTP/SSE/Media forwarding).
+- Connection-plane connectivity configures `connections.base_url`;
+  `connectionsEndpoint` is a Desktop response field, not a YAML configuration key.
+  Connectivity uses the single `RELAY_VERSION = 1` relay protocol for Computer
+  registration, lease authority, and HTTP/SSE/Media forwarding.
 
 ## Source ownership
 
