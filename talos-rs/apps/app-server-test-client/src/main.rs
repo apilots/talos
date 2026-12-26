@@ -13,6 +13,7 @@ use talos_sdk::{
     UserActionResponse, WorkspaceDocKind, WorkspaceDocListRequest, WorkspaceDocReadRequest,
     WorkspaceDocWriteRequest,
 };
+use talos_sdk_embedded::EmbeddedServerClient;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
@@ -36,6 +37,28 @@ use request::{start_turn_request, test_model_ref};
 use scenario::Scenario;
 use skills_e2e::{prepare_skills_fixture, skills_e2e};
 
+async fn connect_stdio(
+    binary: &str,
+    client_name: &str,
+    use_cloud_session_cache: bool,
+) -> talos_sdk::TalosResult<AppServerClient> {
+    AppServerClient::connect(AppServerClientConfig {
+        app_server_bin: binary.into(),
+        client_name: client_name.into(),
+        client_version: env!("CARGO_PKG_VERSION").into(),
+        actor_credentials: None,
+        use_cloud_session_cache,
+    })
+    .await
+}
+
+// Keep the logging guard alive until the caller shuts down the client.
+async fn connect_embedded() -> Result<(impl Sized, EmbeddedServerClient)> {
+    let server = talos_base::run_embedded_app_server(None).await?;
+    let client = EmbeddedServerClient::from_runtime(server.runtime).await?;
+    Ok((server.log_guard, client))
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("--browser-mcp") {
@@ -47,10 +70,7 @@ async fn main() -> Result<()> {
         return gateway_contract::run().await;
     }
     if scenario == Scenario::AutomationEmbeddedE2e {
-        let server = talos_base::run_embedded_app_server(None).await?;
-        let _logging = server.log_guard;
-        let mut client =
-            talos_sdk_embedded::EmbeddedServerClient::from_runtime(server.runtime).await?;
+        let (_logging, mut client) = connect_embedded().await?;
         let result = automation_e2e::run(&mut client).await;
         GatewayClient::shutdown(&mut client).await?;
         return result;
@@ -73,13 +93,11 @@ async fn main() -> Result<()> {
         prepare_mcp_fixture()?;
     }
 
-    let mut client = AppServerClient::connect(AppServerClientConfig {
-        app_server_bin: binary,
-        client_name: "talos-app-server-test-client".to_string(),
-        client_version: env!("CARGO_PKG_VERSION").to_string(),
-        actor_credentials: None,
-        use_cloud_session_cache: scenario.uses_cloud_session_cache(),
-    })
+    let mut client = connect_stdio(
+        &binary,
+        "talos-app-server-test-client",
+        scenario.uses_cloud_session_cache(),
+    )
     .await?;
     match scenario {
         Scenario::AgentsE2e => {

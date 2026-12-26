@@ -6,32 +6,29 @@ use talos_agent::AgentEventReducer;
 use talos_sdk::{
     AgentEventPayload as Event, AgentInterruptOutcome, AgentMessage,
     AgentMessageBlockContent as Block, AgentMessageBlockDeltaContent, AgentPendingInput,
-    AgentRunResult, AgentStopReason, AgentTurnRef, AppServerClient, AppServerClientConfig,
-    ContextCompactionOutcome, ErrorCode, GatewayClient, InterruptTurnRequest, QuestionAnswer,
-    RecoverTimelineRequest, SessionCompactRequest, SessionHistoryRequest, SessionHistoryTurn,
-    SubmitTurnInput, SubmitTurnInputRequest, SubscribeTimelineRequest, TalosContentItem,
-    TimelineEvent, UserActionParams, UserActionResponse, UserPermissionMode,
+    AgentRunResult, AgentStopReason, AgentTurnRef, AppServerClient, ContextCompactionOutcome,
+    ErrorCode, GatewayClient, InterruptTurnRequest, QuestionAnswer, RecoverTimelineRequest,
+    SessionCompactRequest, SessionHistoryRequest, SessionHistoryTurn, SubmitTurnInput,
+    SubmitTurnInputRequest, SubscribeTimelineRequest, TalosContentItem, TimelineEvent,
+    UserActionParams, UserActionResponse, UserPermissionMode,
 };
 
-use crate::{automation_e2e_support::human_message, start_turn_request};
+use crate::{
+    automation_e2e_support::human_message, connect_embedded, connect_stdio, start_turn_request,
+};
 
 pub(super) async fn run() -> Result<()> {
     match env::var("GATEWAY_TRANSPORT")?.as_str() {
         "embedded" => {
-            let server = talos_base::run_embedded_app_server(None).await?;
-            let _logging = server.log_guard;
-            let client =
-                talos_sdk_embedded::EmbeddedServerClient::from_runtime(server.runtime).await?;
+            let (_logging, client) = connect_embedded().await?;
             exercise(client).await
         }
         "stdio" => {
-            let client = AppServerClient::connect(AppServerClientConfig {
-                app_server_bin: env::var("TALOS_APP_SERVER_BIN")?,
-                client_name: "gateway-contract".into(),
-                client_version: env!("CARGO_PKG_VERSION").into(),
-                actor_credentials: None,
-                use_cloud_session_cache: false,
-            })
+            let client = connect_stdio(
+                &env::var("TALOS_APP_SERVER_BIN")?,
+                "gateway-contract",
+                false,
+            )
             .await?;
             exercise(client).await
         }
