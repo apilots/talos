@@ -19,6 +19,18 @@
         "git",
         "node"
       ]
+    },
+    "protocol_compatibility.sh": {
+      "binaries": [
+        "server",
+        "mockllm"
+      ]
+    },
+    "session_fork.sh": {
+      "binaries": [
+        "server",
+        "mockllm"
+      ]
     }
   }
 }

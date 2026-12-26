@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     # Common
+    "crates/common/llm/mock",
     "crates/common/llm/provider",
     "crates/common/llm/anthropic",
     "crates/common/llm/bailian",
@@ -187,6 +188,7 @@ talos-store = { path = "crates/orchestration/store", default-features = false }
 talos-service = { path = "crates/orchestration/service" }
 talos-relay-server = { path = "crates/gateway/relay-server" }
 talos-connections = { path = "crates/connections/talos-connections" }
+talos-llm-mock = { path = "crates/common/llm/mock" }
 talos-llm-provider = { path = "crates/common/llm/provider" }
 talos-prompt = { path = "crates/common/prompt" }
 talos-llm-anthropic = { path = "crates/common/llm/anthropic" }

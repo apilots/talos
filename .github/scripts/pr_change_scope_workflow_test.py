@@ -57,7 +57,7 @@ class WorkflowTests(unittest.TestCase):
         build = (ROOT / '.github/workflows/ci-build.yml').read_text()
         scenario = (ROOT / '.github/workflows/ci-category.yml').read_text()
         names = re.findall(r'name: (ci-(?:binary|tests)-[^\n]+)', build)
-        self.assertEqual(len(names), 9)
+        self.assertEqual(len(names), 10)
         for attempt in (2, 3):
             # A failed-job retry consumes stable current-run products from attempt one.
             self.assertTrue(all('run_attempt' not in name for name in names))
@@ -303,8 +303,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue({'talos-e2e','talos-app','talos-rs'} <= fixture)
 
     def test_harness_uses_existing_owner_import_path(self):
-        ci_run.execute(dict(kind='harness'), self.root / 'cache')
+        for binary in ('cli', 'mockllm', 'sandbox'):
+            self.binary(binary)
+        ci_run.execute(dict(kind='harness', binaries=['cli', 'mockllm', 'sandbox']), self.root / 'cache')
         commands = [command for command, _ in self.calls]
+        self.assertIn((ci_run.sys.executable, '-m', 'unittest', 'discover', '-s',
+                       'talos-rs/crates/common/llm/mock/python', '-p', 'test_*.py', '-v'), commands)
         self.assertIn((ci_run.sys.executable, '-m', 'unittest', 'discover', '-s',
                        'talos-bench/runtime', '-p', 'test_*.py', '-v'), commands)
         smoke = (ci_run.sys.executable, 'talos-bench/runtime/arena_smoke.py',
@@ -312,9 +316,14 @@ class WorkflowTests(unittest.TestCase):
                  '--dockerfile', 'talos-e2e/docker/tui-install-ubuntu-24.04.Dockerfile')
         self.assertIn(smoke, commands)
         self.assertIn((*smoke, '--provider', 'baseten'), commands)
-        for _, kwargs in self.calls:
+        for command, kwargs in self.calls:
             self.assertEqual(kwargs['env']['PYTHONPATH'].split(os.pathsep)[0],
                              str(self.root / 'talos-e2e/scripts'))
+            if 'talos-e2e/tests' in command:
+                self.assertNotIn('TALOS_E2E_MOCKLLM_BIN', kwargs['env'])
+            else:
+                self.assertEqual(kwargs['env']['TALOS_E2E_MOCKLLM_BIN'],
+                                 str(self.root / 'output/ci-binaries/mockllm'))
 
     def test_sandbox_scenarios_include_native_test_toolchain_and_dependencies(self):
         from ci_plan import scenario_task, task_roots

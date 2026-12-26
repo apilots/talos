@@ -337,6 +337,11 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
         else:
             # Unclassified product/build inputs must never become an implicit skip.
             result.full(rust, frontend)
+    if any(path.startswith('talos-rs/crates/common/llm/mock/') for path in paths):
+        result.harness = True
+        result.targets['tui'].update({EXEC_TARGET, IMAGE_EVIDENCE_TARGET})
+        for category, cases in PREVIEW_CASES.items():
+            result.targets[category].update(cases)
     if any(path.startswith(('talos-app/web/src/features/chat/',
                             'talos-app/web/src/pages/chat/useChatSessionAutoScroll',
                             'talos-app/web/src/widgets/message-list/',

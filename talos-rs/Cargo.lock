@@ -5617,6 +5617,7 @@ dependencies = [
  "talos-llm-anthropic",
  "talos-llm-bailian",
  "talos-llm-deepseek",
+ "talos-llm-mock",
  "talos-llm-ollama",
  "talos-llm-openai",
  "talos-llm-openrouter",
@@ -5988,6 +5989,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "talos-llm-mock"
+version = "0.1.24-SNAPSHOT"
+dependencies = [
+ "futures-util",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "talos-llm-ollama"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
@@ -6041,6 +6053,7 @@ dependencies = [
  "serde",
  "serde_json",
  "talos-error",
+ "talos-llm-mock",
  "talos-types",
  "thiserror 1.0.69",
  "tokio",

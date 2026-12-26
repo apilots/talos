@@ -40,7 +40,8 @@
         "cargo"
       ],
       "binaries": [
-        "cli"
+        "cli",
+        "mockllm"
       ],
       "checks": []
     },
@@ -49,7 +50,8 @@
         "cargo"
       ],
       "binaries": [
-        "cli"
+        "cli",
+        "mockllm"
       ],
       "checks": []
     }

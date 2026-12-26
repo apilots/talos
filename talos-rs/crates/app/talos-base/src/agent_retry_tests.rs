@@ -150,41 +150,15 @@ async fn deleted_agent_keeps_history_until_owner_deletes_the_session() {
     use talos_store::session::SessionStore;
     use talos_types::*;
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
-    let model = axum::Router::new().route(
-        "/v1/chat/completions",
-        axum::routing::post(|axum::Json(request): axum::Json<serde_json::Value>| async move {
-            use axum::response::IntoResponse;
-            if request["stream"] != true {
-                return axum::Json(serde_json::json!({
-                    "id":"title", "model":"review",
-                    "choices":[{"index":0,"message":{"role":"assistant","content":"Review session"},"finish_reason":"stop"}],
-                    "usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}
-                })).into_response();
-            }
-            (
-                [("content-type", "text/event-stream")],
-                concat!(
-                    "data: {\"id\":\"reply\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Reviewed.\"}}]}\n\n",
-                    "data: {\"id\":\"reply\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
-                    "data: [DONE]\n\n",
-                ),
-            ).into_response()
-        }),
-    );
-    let upstream = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
+    let (llm, upstream) =
+        crate::tests::spawn_local_chat_llm_fixture("Review session", "Reviewed.").await;
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "deleted-agent-history");
     config.gateway.auth = false;
     config.storage.connection_string = ":memory:".into();
     config.agent.kernel.plugins.sources.clear();
     config.agent.kernel.plugins.roots.clear();
-    config.llm = serde_json::from_value(serde_json::json!({
-        "provider":"local-test","model":"review","custom_providers":{
-            "local-test":{"name":"Local test","protocol":"chat","base_url":endpoint,"models":[{"id":"review"}]}
-        }
-    })).unwrap();
+    config.llm = llm;
     std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
     persist_fixture_config(&config);
     let runtime = build_application_runtime_with_migration_dir(config, &test_migrations_dir())
@@ -337,7 +311,7 @@ async fn deleted_agent_keeps_history_until_owner_deletes_the_session() {
         .await
         .unwrap_err()
         .is_code(talos_error::ErrorCode::ResourceNotFound));
-    upstream.abort();
+    drop(upstream);
     runtime.shutdown().await.unwrap();
     runtime.shutdown_host().await.unwrap();
     runtime.auth_service.shutdown().await;

@@ -6,10 +6,10 @@
     "binaries": ["server"]
   },
   "cases": {
-    "01_web_preview.sh": { "binaries": ["server", "connections"] },
+    "01_web_preview.sh": { "binaries": ["server", "connections", "mockllm"] },
     "02_desktop_preview.sh": {
       "checks": ["chrome", "display", "caddy"],
-      "binaries": ["server", "connections", "app_server"]
+      "binaries": ["server", "connections", "app_server", "mockllm"]
     }
   }
 }

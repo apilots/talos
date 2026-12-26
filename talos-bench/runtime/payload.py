@@ -12,6 +12,27 @@ REMOTE = "/installed-agent/talos"
 METRICS_PREFIX = "TALOS_EXEC_METRICS "
 
 
+async def upload_fixture(environment, remote_dir):
+    here = Path(__file__).resolve()
+    sibling_helper = here.with_name("mockllm.py")
+    if sibling_helper.is_file():
+        mock_helper = sibling_helper
+        repo_root = None
+    else:
+        repo_root = here.parents[2]
+        mock_helper = repo_root / "talos-rs/crates/common/llm/mock/python/mockllm.py"
+    spec = importlib.util.spec_from_file_location("talos_llm_mock_helper", mock_helper)
+    helper_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper_mod)
+    with helper_mod.linux_mockllm_bin(repo_root=repo_root) as mock_bin:
+        await environment.upload_file(mock_helper, f"{remote_dir}/mockllm.py")
+        await environment.upload_file(mock_bin, f"{remote_dir}/mockllm")
+    chmod_result = await environment.exec(f"chmod 755 {shlex.quote(f'{remote_dir}/mockllm')}", user="root")
+    if chmod_result.return_code:
+        raise RuntimeError(f"Could not mark {remote_dir}/mockllm executable")
+    await environment.upload_file(here.with_name("fixture.py"), f"{remote_dir}/fixture.py")
+
+
 async def upload_payload(environment, product, *, connection=None, fixture=None, mcp_config=None):
     result = await environment.exec(f"mkdir -p {REMOTE}", user="root")
     if result.return_code:
@@ -22,7 +43,7 @@ async def upload_payload(environment, product, *, connection=None, fixture=None,
     if mcp_config is not None:
         await environment.upload_file(mcp_config, f"{REMOTE}/mcp.json")
     if fixture is not None:
-        await environment.upload_file(Path(__file__).with_name("fixture.py"), f"{REMOTE}/fixture.py")
+        await upload_fixture(environment, REMOTE)
         await environment.upload_file(fixture, f"{REMOTE}/bench_fixture.py")
         return
     llm, credential = connection

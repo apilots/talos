@@ -234,13 +234,12 @@ def run():
     for command in ('talos-server', 'talos-connections', 'talos', 'talos-linux-sandbox-launcher',
                     'ssh', 'curl', 'dig', 'ip', 'ps', 'lsof', 'jq', 'vi'):
         assert shutil.which(command), 'Packaged command missing: ' + command
-    model = ThreadingHTTPServer(('127.0.0.1', 0), fixture.Fixture)
+    model = fixture.start_model_fixture()
     page = ThreadingHTTPServer(('127.0.0.1', 18080), Page)
-    for service in (model, page):
-        threading.Thread(target=service.serve_forever, daemon=True).start()
+    threading.Thread(target=page.serve_forever, daemon=True).start()
     home = Path(os.environ['HOME']) / '.talos'
     defaults = json.loads((REPORT / 'default-config.json').read_text())
-    document = fixture.configure(defaults, home, 8080, model.server_port)
+    document = fixture.configure(defaults, home, 8080, model.port)
     # Keep the real pinned official source; the shared fixture disables sources for other consumers.
     document['agent']['kernel']['plugins']['sources'] = defaults['agent']['kernel']['plugins']['sources']
     document['gateway']['auth'] = False
@@ -285,9 +284,9 @@ def run():
         if process is not None:
             stop_processes([process], grace=30, kill_timeout=10)
         log.close()
-        for service in (page, model):
-            service.shutdown()
-            service.server_close()
+        page.shutdown()
+        page.server_close()
+        model.close()
 
 
 if __name__ == '__main__':

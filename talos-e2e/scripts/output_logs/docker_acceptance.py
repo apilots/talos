@@ -25,6 +25,8 @@ from e2e_net import TlsTcpProxy, create_test_server_certificate
 from lifecycle import container_args, docker_create, stop_processes
 
 ROOT, REPORT, RUN = base.ROOT, base.REPORT, base.RUN
+sys.path.insert(0, str(ROOT / 'talos-rs/crates/common/llm/mock/python'))
+from mockllm import MockLlmServer
 IMAGE = os.environ['TALOS_E2E_SERVER_IMAGE']
 CONNECTIONS = Path(os.environ.get('TALOS_E2E_CONNECTIONS_BIN', str(ROOT / 'talos-rs/target/debug/talos-connections')))
 PREFIX = '/home/talos/.talos/workspace-talos/' + base.USER['user_id']
@@ -47,36 +49,35 @@ def tool_values(value):
             pass
 
 
-class Model(base.Fixture):
-    def chat_completion(self, request):
-        if not request.get('tools'):
-            return super().chat_completion(request)
-        messages = request['messages']
-        last = max(i for i, message in enumerate(messages) if message['role'] == 'user')
-        text = messages[last]['content']
-        if isinstance(text, list):
-            text = ''.join(block.get('text', '') for block in text)
-        start = text.index('OUTPUT_LOG_TASK=') + len('OUTPUT_LOG_TASK=')
-        task, _ = json.JSONDecoder().raw_decode(text[start:])
-        replies = [message for message in messages[last + 1:] if message['role'] == 'tool']
-        for reply in replies:
-            size = len(reply['content'].encode())
-            base.require(size <= 10000, f'Model tool projection bypassed cap: {size}')
-        done = any(message.get('tool_call_id', '').startswith('output_log_') for message in replies)
-        names = [tool['function']['name'] for tool in request['tools']]
-        name = next((name for name in names if name.lower() == task['tool'].lower()), None)
-        if done:
-            MODEL_REPLIES.append({'task': task, 'replies': replies})
-            delta, finish = {'role': 'assistant', 'content': 'OUTPUT_LOG_ACCEPTANCE_OK'}, 'stop'
-        else:
-            call_id = 'output_log_' + uuid.uuid4().hex
-            args = task['args']
-            if name is None:
-                name = next(name for name in names if name.lower() == 'toolsearch')
-                args, call_id = {'query': task['tool'], 'limit': 5}, 'discover_' + uuid.uuid4().hex
-            delta = base.tool_call(call_id, name, args)
-            finish = 'tool_calls'
-        self.stream_completion('output_log_fixture', [delta], finish)
+def handle_output_log_model(req):
+    if req['path'] != '/v1/chat/completions':
+        return {'status': 404, 'json': {'error': 'not_found'}}
+    request = req['body']
+    if not request.get('tools'):
+        return base.chat_completion_reply(request)
+    messages = request['messages']
+    last = max(i for i, message in enumerate(messages) if message['role'] == 'user')
+    text = messages[last]['content']
+    if isinstance(text, list):
+        text = ''.join(block.get('text', '') for block in text)
+    start = text.index('OUTPUT_LOG_TASK=') + len('OUTPUT_LOG_TASK=')
+    task, _ = json.JSONDecoder().raw_decode(text[start:])
+    replies = [message for message in messages[last + 1:] if message['role'] == 'tool']
+    for reply in replies:
+        size = len(reply['content'].encode())
+        base.require(size <= 10000, f'Model tool projection bypassed cap: {size}')
+    done = any(message.get('tool_call_id', '').startswith('output_log_') for message in replies)
+    names = [tool['function']['name'] for tool in request['tools']]
+    name = next((name for name in names if name.lower() == task['tool'].lower()), None)
+    if done:
+        MODEL_REPLIES.append({'task': task, 'replies': replies})
+        return {'text': 'OUTPUT_LOG_ACCEPTANCE_OK'}
+    call_id = 'output_log_' + uuid.uuid4().hex
+    args = task['args']
+    if name is None:
+        name = next(name for name in names if name.lower() == 'toolsearch')
+        args, call_id = {'query': task['tool'], 'limit': 5}, 'discover_' + uuid.uuid4().hex
+    return {'tool': {'id': call_id, 'name': name, 'arguments': args}}
 
 
 class Acceptance:
@@ -85,7 +86,8 @@ class Acceptance:
         self.volume = self.name + '-home'
         self.url = 'http://127.0.0.1:' + str(base.free_port())
         self.tls_proxy = None
-        self.mock = ThreadingHTTPServer(('0.0.0.0', 0), Model)
+        self.mock = ThreadingHTTPServer(('0.0.0.0', 0), base.Fixture)
+        self.model = None
         self.server = None
         self.generation = 0
         self.evidence = []
@@ -147,12 +149,13 @@ walk(root)
 
     def start(self):
         threading.Thread(target=self.mock.serve_forever, daemon=True).start()
+        self.model = MockLlmServer(handle_output_log_model, bind='0.0.0.0').start()
         self.home = RUN / 'connections'
         cert, key = RUN / 'tls.crt', RUN / 'tls.key'
         create_test_server_certificate(cert, key, "host.docker.internal", "DNS:host.docker.internal,IP:127.0.0.1")
         http_port = int(self.url.rsplit(':', 1)[1])
         self.tls_proxy = TlsTcpProxy(cert, key, http_port, host='0.0.0.0', port=0)
-        config = base.config(self.home, http_port, self.mock.server_port)
+        config = base.config(self.home, http_port, self.mock.server_port, model_port=self.model.port)
         config['cloud'].update(agent_base_url=f'https://127.0.0.1:{self.tls_proxy.port}', agent_trusted_ca_file=str(cert))
         config['agent_node'] = {'runner': None}
         conf = self.home / 'talos.yaml'
@@ -168,10 +171,10 @@ walk(root)
             'displayName': 'Output log acceptance', 'credentialExpiresAt': int(time.time()) + 3600}))
         self.node = created['node']['nodeId']
         fixture = RUN / 'computer-fixture'
-        node = base.config(fixture, base.free_port(), self.mock.server_port)
+        node = base.config(fixture, base.free_port(), self.mock.server_port, model_port=self.model.port)
         node['cloud'].update(api_base_url=f'http://host.docker.internal:{self.mock.server_port}',
             agent_base_url=f'https://host.docker.internal:{self.tls_proxy.port}', agent_trusted_ca_file='/home/talos/.talos/conf/tls.crt')
-        node['llm']['custom_providers'][base.MODEL_PROVIDER]['base_url'] = f'http://host.docker.internal:{self.mock.server_port}/v1'
+        node['llm']['custom_providers'][base.MODEL_PROVIDER]['base_url'] = f'http://host.docker.internal:{self.model.port}/v1'
         node['agent']['kernel']['tools']['bash']['output_log']['cleanup_interval_secs'] = 1
         node['agent_node'] = {'runner': {'transport': 'outbound', 'node_id': self.node,
             'connections_endpoint': f'https://host.docker.internal:{self.tls_proxy.port}',
@@ -415,6 +418,8 @@ print(json.dumps(dict(ledger=ledger, metadataCharge=charged)))
             self.log.close()
         self.mock.shutdown()
         self.mock.server_close()
+        if self.model:
+            self.model.close()
 
 
 if __name__ == '__main__':

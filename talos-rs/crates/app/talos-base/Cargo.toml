@@ -82,6 +82,7 @@ talos-upgrade = { workspace = true }
 talos-agent-kernel.workspace = true
 talos-agent-provider-acp.workspace = true
 talos-connections.workspace = true
+talos-llm-mock.workspace = true
 talos-relay-server.workspace = true
 sqlx.workspace = true
 opendal = { workspace = true, features = ["services-memory"] }

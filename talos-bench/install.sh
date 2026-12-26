@@ -36,6 +36,12 @@ docker buildx build --platform "$native_platform" \
 mkdir "$staging/install/adapter"
 cp "$bench_dir"/runtime/{atif,delegation_watch,fixture,harbor_talos,payload,run_talos}.py "$staging/install/adapter/"
 cp "$bench_dir/runtime/native.compose.yaml" "$staging/install/adapter/"
+cp "$repo_root/talos-rs/crates/common/llm/mock/python/mockllm.py" "$staging/install/adapter/mockllm.py"
+docker buildx build --platform "$native_platform" --target mockllm \
+  -f "$bench_dir/runtime/build.Dockerfile" \
+  --output "type=local,dest=$staging/mockllm" "$repo_root"
+cp "$staging/mockllm/mockllm" "$staging/install/adapter/mockllm"
+chmod 755 "$staging/install/adapter/mockllm"
 printf '%s\n' "$revision" > "$staging/install/product-revision.txt"
 mv -- "$staging/install" "$destination"
 printf 'Installed Talos product and Harbor adapter at %s\n' "$destination"

@@ -19,8 +19,13 @@ current-run binaries plus `talos-server`, the `talos` CLI and production WebUI
 under `.release-product/webui/`. CI builds these inputs once and uses
 `PRODUCT_STAGE=packaged` without recompiling Rust inside Docker. This case needs
 only Docker, Python, PyYAML and the existing fixture's pinned `websockets` package
-on the host. The case mounts that Python package read-only for its RFB viewer;
-no test dependency is added to the production image. The image supplies the
+on the host. The case mounts that Python package read-only for its RFB viewer
+and bind-mounts a Linux ELF `mockllm` binary read-only at `/fixture-bin/mockllm`
+(`TALOS_E2E_MOCKLLM_BIN`); no test dependency or mock binary is added to the
+production image. CI supplies the current-run Linux `mockllm` via
+`TALOS_E2E_MOCKLLM_BIN`, while local runs without a Linux ELF override build
+only the standalone `mockllm` BuildKit target in `talos-bench/runtime/build.Dockerfile`
+without requiring a host Cargo build. The image supplies the
 Browser runtime and pinned official MCP delivery. It validates a Server process
 restart with the same home and the embedded local media route. Actual pixels and
 state records are grouped under `scenarios/01-view`, `02-takeover`,

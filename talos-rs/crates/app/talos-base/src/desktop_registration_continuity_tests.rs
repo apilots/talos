@@ -351,45 +351,8 @@ async fn registration_removal_and_reregistration_preserve_sessions_projects_and_
     use talos_app_protocol::requests::ClientRequest;
     use talos_app_server::AppServerApplication;
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
-    let model = axum::Router::new().route(
-        "/v1/chat/completions",
-        axum::routing::post(|axum::Json(request): axum::Json<serde_json::Value>| async move {
-            use axum::response::IntoResponse;
-            if request["stream"] != true {
-                return axum::Json(serde_json::json!({
-                    "id":"title", "model":"review",
-                    "choices":[{"index":0,"message":{"role":"assistant","content":"Session title"},"finish_reason":"stop"}],
-                    "usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}
-                }))
-                .into_response();
-            }
-            (
-                [("content-type", "text/event-stream")],
-                concat!(
-                    "data: {\"id\":\"reply\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Acknowledged.\"}}]}\n\n",
-                    "data: {\"id\":\"reply\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
-                    "data: [DONE]\n\n",
-                ),
-            )
-                .into_response()
-        }),
-    );
-    let upstream = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
-    let llm: talos_config::LlmConfig = serde_json::from_value(serde_json::json!({
-        "provider": "local-test",
-        "model": "review",
-        "custom_providers": {
-            "local-test": {
-                "name": "Local test",
-                "protocol": "chat",
-                "base_url": endpoint,
-                "models": [{"id": "review"}]
-            }
-        }
-    }))
-    .unwrap();
+    let (llm, upstream) =
+        crate::tests::spawn_local_chat_llm_fixture("Session title", "Acknowledged.").await;
 
     let fixture = DesktopFixture::with_llm(llm).await;
     fixture.login("user-1");
@@ -664,7 +627,7 @@ async fn registration_removal_and_reregistration_preserve_sessions_projects_and_
     assert_eq!(updated_agent.summary.agent_ref.node_id, new_uuid);
     assert_eq!(updated_agent.summary.name, "Persistent Bot v2");
 
-    upstream.abort();
+    drop(upstream);
     host.stop_registration().await.unwrap();
     fixture.runtime.shutdown().await.unwrap();
     fixture.stop.cancel();

@@ -94,6 +94,15 @@ jobs:
           compression-level: 0
           retention-days: 3
       - uses: actions/upload-artifact@v7
+        if: contains(fromJSON(inputs.task).binaries, 'mockllm')
+        with:
+          name: ci-binary-mockllm
+          overwrite: true
+          path: ${{ steps.cache.outputs.path }}/binary-mockllm.tar.gz*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+      - uses: actions/upload-artifact@v7
         if: contains(fromJSON(inputs.task).binaries, 'sandbox')
         with:
           name: ci-binary-sandbox

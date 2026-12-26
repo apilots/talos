@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use opendal::{services::Memory, Operator};
-use std::collections::{BTreeMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use talos_agent_api::{
     AgentEvent, AgentEventPayload, AgentMessage, AgentMessageBlock, AgentMessageBlockCompleted,
     AgentMessageBlockContent, AgentMessageBlockStarted, AgentMessageBlockStatus, AgentMessageRole,
@@ -28,33 +28,22 @@ use talos_types::talos::{SessionSourceProvider, SessionSourceType};
 
 use talos_types::{ModelRef, ModelSelection, SessionConf, TalosConfig};
 
-#[derive(Clone)]
-struct TestModel {
-    responses: Arc<Mutex<VecDeque<String>>>,
-    requests: Arc<Mutex<Vec<serde_json::Value>>>,
-}
-
-async fn model_completion(
-    axum::extract::State(model): axum::extract::State<TestModel>,
-    headers: axum::http::HeaderMap,
-    axum::Json(request): axum::Json<serde_json::Value>,
-) -> axum::Json<serde_json::Value> {
-    assert_eq!(
-        headers.get("authorization").unwrap(),
-        "Bearer execution-only-credential"
-    );
-    model.requests.lock().unwrap().push(request);
-    let content = model
-        .responses
-        .lock()
-        .unwrap()
-        .pop_front()
-        .expect("queued model response");
-    axum::Json(serde_json::json!({
-        "id":"execution-dream", "object":"chat.completion", "created":1, "model":"execution-inner",
-        "choices":[{"index":0,"message":{"role":"assistant","content":content},"finish_reason":"stop"}],
-        "usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}
-    }))
+fn dream_completion_response(content: &str) -> talos_llm_mock::MockResponse {
+    talos_llm_mock::MockResponse::json(
+        serde_json::json!({
+            "id": "execution-dream",
+            "object": "chat.completion",
+            "created": 1,
+            "model": "execution-inner",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": content},
+                "finish_reason": "stop"
+            }],
+            "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3}
+        })
+        .to_string(),
+    )
 }
 
 struct TestAuthService;
@@ -142,23 +131,16 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
             ),
         );
     }
-    let model = TestModel {
-        responses: Arc::new(Mutex::new(VecDeque::from([
-            candidate_response("first"),
-            candidate_response("second"),
-            candidate_response("failed-metrics"),
-            "invalid formation".into(),
-        ]))),
-        requests: Default::default(),
-    };
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}", listener.local_addr().unwrap());
-    let app = axum::Router::new()
-        .route("/chat/completions", axum::routing::post(model_completion))
-        .with_state(model.clone());
-    let model_server = tokio::spawn(async move {
-        axum::serve(listener, app).await.unwrap();
-    });
+    let model_server = talos_llm_mock::MockHttpServer::start(vec![
+        dream_completion_response(&candidate_response("first")),
+        dream_completion_response(&candidate_response("second")),
+        dream_completion_response(&candidate_response("failed-metrics")),
+        dream_completion_response("invalid formation"),
+        dream_completion_response("Execution-owned title"),
+        dream_completion_response("  "),
+    ])
+    .await;
+    let endpoint = model_server.url();
     use talos_store::node::NodeStore;
     let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
     let nodes = talos_service::NodeAccess::computer(
@@ -357,12 +339,10 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
             failed_sessions: 0,
         }
     );
-    let requested_models = model
-        .requests
-        .lock()
-        .unwrap()
+    let requested_models = model_server
+        .requests()
         .iter()
-        .map(|request| request["model"].as_str().unwrap().to_string())
+        .map(|(_, request)| request["model"].as_str().unwrap().to_string())
         .collect::<Vec<_>>();
     assert_eq!(requested_models, vec!["execution-inner", "execution-inner"]);
     let expected_inner_model = ModelRef {
@@ -421,7 +401,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         cursor_before_failure
     );
     assert!(dream_state(&execution, &exec_config, "s1", "u1").await.1);
-    assert_eq!(model.requests.lock().unwrap().len(), 3);
+    assert_eq!(model_server.requests().len(), 3);
     sqlx::query("DROP TRIGGER fail_dream_usage")
         .execute(&execution_pool)
         .await
@@ -431,7 +411,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         .await
         .unwrap());
     assert_eq!(
-        model.requests.lock().unwrap().len(),
+        model_server.requests().len(),
         3,
         "retry must replay execution usage without another model call"
     );
@@ -512,22 +492,14 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         identity: AgentTurnRef::new("s1", "turn-s1"),
         mode: agent_protocol::AgentSessionTitleMode::Generate,
     };
-    model
-        .responses
-        .lock()
-        .unwrap()
-        .extend(["Execution-owned title".into(), "  ".into()]);
-    let requests_before_title = model.requests.lock().unwrap().len();
+    let requests_before_title = model_server.requests().len();
     sqlx::query("CREATE TRIGGER fail_title_usage BEFORE INSERT ON turn_usage WHEN NEW.usage_kind='title' BEGIN SELECT RAISE(ABORT,'injected execution title usage failure'); END")
         .execute(&execution_pool).await.unwrap();
     service
         .generate_session_title(title.clone())
         .await
         .expect_err("paid title stays retained when local accounting fails");
-    assert_eq!(
-        model.requests.lock().unwrap().len(),
-        requests_before_title + 1
-    );
+    assert_eq!(model_server.requests().len(), requests_before_title + 1);
     sqlx::query("DROP TRIGGER fail_title_usage")
         .execute(&execution_pool)
         .await
@@ -548,13 +520,13 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         generated.model_usage.as_ref().unwrap().model_ref,
         expected_inner_model
     );
-    let requests_after_title = model.requests.lock().unwrap().len();
+    let requests_after_title = model_server.requests().len();
     assert_eq!(requests_after_title, requests_before_title + 1);
     assert_eq!(
         service.generate_session_title(title.clone()).await.unwrap(),
         Some(generated)
     );
-    assert_eq!(model.requests.lock().unwrap().len(), requests_after_title);
+    assert_eq!(model_server.requests().len(), requests_after_title);
     // The successful title already settled s1. Exercise malformed paid title
     // replay on the other completed Session, which still needs its first title.
     let failed_context = agent_protocol::AgentSessionContext {
@@ -581,10 +553,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         Some(failed.clone()),
         "Malformed paid title replay must retain the original execution result"
     );
-    assert_eq!(
-        model.requests.lock().unwrap().len(),
-        requests_after_title + 1
-    );
+    assert_eq!(model_server.requests().len(), requests_after_title + 1);
     assert!(matches!(
         failed.outcome,
         agent_protocol::AgentSessionTitleOutcome::Failed { .. }
@@ -601,7 +570,23 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         2,
         "successful and malformed paid titles are each charged once"
     );
-    model_server.abort();
+    let recorded_requests = model_server.requests();
+    assert_eq!(recorded_requests.len(), 6);
+    for (headers, _) in &recorded_requests {
+        let request_line = headers.lines().next().unwrap_or_default();
+        assert!(
+            request_line.starts_with("POST /chat/completions "),
+            "unexpected request line: {request_line}"
+        );
+        let auth_matches = headers.lines().skip(1).any(|line| {
+            line.split_once(':').is_some_and(|(name, value)| {
+                name.trim().eq_ignore_ascii_case("authorization")
+                    && value.trim() == "Bearer execution-only-credential"
+            })
+        });
+        assert!(auth_matches, "missing or mismatched authorization header");
+    }
+    drop(model_server);
 
     assert!(
         !memory_path.exists(),

@@ -6,47 +6,8 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use talos_app_protocol::requests::ClientRequest;
 use talos_app_server::AppServerApplication;
 
-async fn spawn_mock_llm() -> (talos_config::LlmConfig, tokio::task::JoinHandle<()>) {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
-    let model = axum::Router::new().route(
-        "/v1/chat/completions",
-        axum::routing::post(|axum::Json(request): axum::Json<serde_json::Value>| async move {
-            use axum::response::IntoResponse;
-            if request["stream"] != true {
-                return axum::Json(serde_json::json!({
-                    "id":"title", "model":"review",
-                    "choices":[{"index":0,"message":{"role":"assistant","content":"Continuity session"},"finish_reason":"stop"}],
-                    "usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}
-                }))
-                .into_response();
-            }
-            (
-                [("content-type", "text/event-stream")],
-                concat!(
-                    "data: {\"id\":\"reply\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Acknowledged.\"}}]}\n\n",
-                    "data: {\"id\":\"reply\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
-                    "data: [DONE]\n\n",
-                ),
-            )
-                .into_response()
-        }),
-    );
-    let handle = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
-    let llm: talos_config::LlmConfig = serde_json::from_value(serde_json::json!({
-        "provider": "local-test",
-        "model": "review",
-        "custom_providers": {
-            "local-test": {
-                "name": "Local test",
-                "protocol": "chat",
-                "base_url": endpoint,
-                "models": [{"id": "review"}]
-            }
-        }
-    }))
-    .unwrap();
-    (llm, handle)
+async fn spawn_mock_llm() -> (talos_config::LlmConfig, talos_llm_mock::MockHttpServer) {
+    crate::tests::spawn_local_chat_llm_fixture("Continuity session", "Acknowledged.").await
 }
 
 async fn restart_runtime(fixture: &mut DesktopFixture) {
@@ -333,7 +294,7 @@ async fn repeated_registration_removal_and_reenrollment_preserves_business_conti
     .unwrap();
     wait_for_session_history_len(&host, &actor, "repeated-session", count_before + 1).await;
 
-    upstream.abort();
+    drop(upstream);
     host.stop_registration().await.unwrap();
     fixture.runtime.shutdown().await.unwrap();
     fixture.stop.cancel();
@@ -453,7 +414,7 @@ async fn process_restart_after_removal_and_reenrollment_preserves_data_and_ident
         "across-restart"
     );
 
-    upstream.abort();
+    drop(upstream);
     host.stop_registration().await.unwrap();
     fixture.runtime.shutdown().await.unwrap();
     fixture.stop.cancel();
@@ -548,7 +509,7 @@ async fn interrupted_removal_recovers_cleanly_on_restart_with_business_data_inta
         "safe-across-crash"
     );
 
-    upstream.abort();
+    drop(upstream);
     host.stop_registration().await.unwrap();
     fixture.runtime.shutdown().await.unwrap();
     fixture.stop.cancel();
@@ -857,7 +818,7 @@ async fn cross_account_isolation_blocks_other_user_reads_after_removal_and_reenr
         "top-secret-user-1"
     );
 
-    upstream.abort();
+    drop(upstream);
     host.stop_registration().await.unwrap();
     fixture.runtime.shutdown().await.unwrap();
     fixture.stop.cancel();
@@ -957,7 +918,7 @@ async fn owner_workspace_files_remain_readable_after_removal_and_restart() {
         "# Owner Workspace File\n"
     );
 
-    upstream.abort();
+    drop(upstream);
     host.stop_registration().await.unwrap();
     fixture.runtime.shutdown().await.unwrap();
     fixture.stop.cancel();

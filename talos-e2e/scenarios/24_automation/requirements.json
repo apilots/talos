@@ -20,7 +20,8 @@
       "binaries": [
         "app_server",
         "test_client",
-        "cli"
+        "cli",
+        "mockllm"
       ]
     },
     "02_web_entry.sh": {
@@ -37,7 +38,8 @@
       ],
       "binaries": [
         "server",
-        "connections"
+        "connections",
+        "mockllm"
       ]
     },
     "03_tui_entry.sh": {
@@ -46,7 +48,8 @@
         "tmux"
       ],
       "binaries": [
-        "cli"
+        "cli",
+        "mockllm"
       ]
     }
   }
