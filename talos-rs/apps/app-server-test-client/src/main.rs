@@ -20,6 +20,7 @@ mod agents_e2e;
 mod automation_e2e;
 mod automation_e2e_support;
 mod automation_restart_e2e;
+mod gateway_contract;
 mod mcp_e2e;
 mod memory_e2e;
 mod message_queue_e2e;
@@ -42,6 +43,9 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     let scenario = Scenario::parse(std::env::args().nth(1).as_deref())?;
+    if scenario == Scenario::GatewayContract {
+        return gateway_contract::run().await;
+    }
     if scenario == Scenario::AutomationEmbeddedE2e {
         let server = talos_base::run_embedded_app_server(None).await?;
         let _logging = server.log_guard;
@@ -81,6 +85,7 @@ async fn main() -> Result<()> {
         Scenario::AgentsE2e => {
             unreachable!("Agent scenario uses raw protocol harness")
         }
+        Scenario::GatewayContract => unreachable!("gateway contract owns its clients"),
         Scenario::Smoke => smoke(&mut client).await?,
         Scenario::Malformed => unreachable!("malformed scenario uses raw protocol harness"),
         Scenario::Replay => replay(&mut client).await?,
