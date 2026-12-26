@@ -37,8 +37,8 @@ export function useChatComposerAttachmentDraft({
     supportedKinds: supportedKinds ?? EMPTY_ATTACHMENT_KINDS,
     initialFileIds, onChange,
   });
-  const [pasteAwaitingCapabilities, setPasteAwaitingCapabilities] = useState(false);
-  if (pasteAwaitingCapabilities && supportedKinds) setPasteAwaitingCapabilities(false);
+  const [pasteNotice, setPasteNotice] = useState<symbol>();
+  if (pasteNotice && supportedKinds) setPasteNotice(undefined);
 
   function canSubmit(text: string): boolean {
     return (
@@ -54,7 +54,7 @@ export function useChatComposerAttachmentDraft({
     if (!files.length) return;
     // Leave text insertion, selection replacement and undo to the textarea.
     if (!supportedKinds) {
-      setPasteAwaitingCapabilities(true);
+      setPasteNotice(Symbol());
       return;
     }
     void draft.upload(files).catch(() => undefined);
@@ -69,9 +69,10 @@ export function useChatComposerAttachmentDraft({
     }
     await onSend(draft.attachments);
     draft.clearSubmitted();
+    setPasteNotice(current => current === pasteNotice ? undefined : current);
   }
 
-  const error = pasteAwaitingCapabilities
+  const error = pasteNotice
     ? t("attachmentSupportUnknown")
     : draft.hasInvalidAttachments ? t("invalidAttachments") : draft.error;
   return { ...draft, error, canSubmit, handlePaste, submit };

@@ -42,6 +42,11 @@ class Boundaries(unittest.TestCase):
                 "use agent_protocol::{NodeEnvironment as Environment, AgentFuture};",
                 "let context = agent_protocol /* local */ :: EnvironmentContext { user_id };",
                 "fn read(env: &dyn NodeEnvironment) {}",
+                "let env = self.access.local_environment(actor)?;",
+                "self.access /* inferred */ .desktop_environment(actor)?;",
+                "self.sessions.local_environment(actor)?;",
+                "self.sessions.ensure_local_environment_available(actor)?;",
+                "crate::access::environment_context(actor)",
             ):
                 with self.subTest(layer=layer, source=source):
                     self.assertTrue(list(violations(source, layer)))

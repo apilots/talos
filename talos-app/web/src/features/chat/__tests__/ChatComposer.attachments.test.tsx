@@ -90,12 +90,34 @@ describe("ChatComposer attachments", () => {
     expect(screen.queryByText("pasted.png")).not.toBeInTheDocument();
     expect(fileApiMocks.upload).not.toHaveBeenCalled();
 
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenCalledWith([], undefined);
+    expect(screen.queryByText(/Attachment support is not yet known/)).not.toBeInTheDocument();
+    fireEvent.paste(getComposerInput(), { clipboardData: { files: [image] } });
+    expect(screen.getByText(/Attachment support is not yet known/)).toBeVisible();
     view.rerender(<ControlledComposer supportedAttachmentKinds={["image"]} onSend={onSend} />);
     expect(screen.queryByText(/Attachment support is not yet known/)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
     fireEvent.paste(getComposerInput(), { clipboardData: { files: [image] } });
-    await user.click(await screen.findByRole("button", { name: "Send" }));
+    await screen.findByText("pasted.png");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Send" }));
     expect(onSend).toHaveBeenCalledWith([expect.objectContaining({ fileId: "file-image" })], undefined);
+  });
+
+  it("keeps the paste notice after a failed send or another paste during submission", async () => {
+    let accept!: () => void;
+    const onSend = vi.fn().mockRejectedValueOnce(new Error("Offline"))
+      .mockImplementationOnce(() => new Promise<void>(resolve => { accept = resolve; }));
+    renderControlledComposer({ initialDraft: "First", onSend });
+    const paste = () => fireEvent.paste(getComposerInput(), { clipboardData: { files: [new File(["x"], "x.txt")] } });
+    paste();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenCalledOnce();
+    expect(screen.getByText(/Attachment support is not yet known/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    paste();
+    await act(async () => { accept(); await Promise.resolve(); });
+    expect(screen.getByText(/Attachment support is not yet known/)).toBeVisible();
   });
 
   it("uploads a pasted image and sends an attachment-only input", async () => {
@@ -109,6 +131,7 @@ describe("ChatComposer attachments", () => {
     fireEvent.paste(getComposerInput(), { clipboardData: { files: [image] } });
 
     expect(await screen.findByText("pasted.png")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect(onSend.mock.calls[0]?.[0].map((file: Pick<FileInfo, "fileId">) => file.fileId)).toEqual(["file-image"]);

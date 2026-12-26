@@ -48,7 +48,8 @@ RULES = {
         (r'\bturns\s*::\s*(?:\{[^};]*?\b)?(?:invocation|queue)\b', "private Turns module"),
     ),
     "timeline_storage": (
-        (r'\b(?:NodeEnvironment|EnvironmentContext)\b',
+        (r'\b(?:NodeEnvironment|EnvironmentContext|local_environment|desktop_environment|'
+         r'environment_context|ensure_local_environment_available)\b',
          "Timeline reads execution data directly from Store"),
     ),
     "timeline": (
