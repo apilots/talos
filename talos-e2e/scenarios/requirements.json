@@ -12,10 +12,17 @@
     ]
   },
   "cases": {
+    "02_session_lifecycle.sh": {
+      "checks": [
+        "model"
+      ],
+      "model_mode": "mock"
+    },
     "03_messages_http_sse.sh": {
       "checks": [
         "model"
-      ]
+      ],
+      "model_mode": "mock"
     }
   }
 }

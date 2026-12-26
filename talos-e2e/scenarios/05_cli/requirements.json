@@ -16,10 +16,17 @@
     ]
   },
   "cases": {
+    "full_flow.sh": {
+      "model_mode": "mock",
+      "binaries": [
+        "cli"
+      ]
+    },
     "bilingual_chat.sh": {
       "checks": [
         "model"
       ],
+      "model_mode": "mock",
       "binaries": [
         "server"
       ]

@@ -12,12 +12,13 @@ RESULT_REPORT="${TALOS_E2E_DIR}/scripts/result_report.py"
 usage() {
   cat <<'EOF'
 Usage:
-  talos-e2e/run_e2e.sh [--list | --check]
-  talos-e2e/run_e2e.sh --group 06_tools [--list | --check]
-  talos-e2e/run_e2e.sh --case 05_cli/full_flow [--list | --check]
-  talos-e2e/run_e2e.sh --case 05_cli/full_flow --rerun-of <initial-run-id> [--note <text>]
+  talos-e2e/run_e2e.sh [--model-mode mock|live] [--list | --check]
+  talos-e2e/run_e2e.sh [--model-mode mock|live] --group 06_tools [--list | --check]
+  talos-e2e/run_e2e.sh [--model-mode mock|live] --case 05_cli/full_flow [--list | --check]
+  talos-e2e/run_e2e.sh [--model-mode mock|live] --case 05_cli/full_flow --rerun-of <initial-run-id> [--note <text>]
 
 Options:
+  --model-mode <m> Model execution policy: mock (default) or live (explicit real credentials)
   --group <name>   Select one discovered numbered group
   --case <name>    Select one discovered case by relative path or unique basename
   --list          List selected paths only; no .env, preflight, builds or reports
@@ -28,6 +29,7 @@ Options:
 
 Without a selector, discover every numbered root case and group. Missing
 prerequisites block execution; scenarios are never silently omitted.
+Model mode defaults to mock regardless of provider keys in the environment.
 EOF
 }
 
@@ -57,6 +59,7 @@ build_required_binaries() {
 declare -a scenarios=() selected_cases=()
 case_name=""
 group_name=""
+model_mode="${TALOS_E2E_MODEL_MODE:-mock}"
 list_only=0
 check_only=0
 rerun_of=""
@@ -64,6 +67,14 @@ case_note=""
 prices=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --model-mode)
+      if [[ -z "${2:-}" || "${2}" == -* ]]; then
+        echo "--model-mode requires a value (mock or live)" >&2
+        exit 2
+      fi
+      model_mode="$2"
+      shift 2
+      ;;
     --case|--group)
       if [[ -z "${2:-}" || "${2}" == -* || -n "${case_name}${group_name}" ]]; then
         echo "Provide exactly one --case or --group selector with a value" >&2
@@ -89,6 +100,10 @@ while [[ $# -gt 0 ]]; do
     *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
+if [[ "${model_mode}" != "mock" && "${model_mode}" != "live" ]]; then
+  echo "Invalid --model-mode / TALOS_E2E_MODEL_MODE: ${model_mode} (expected mock or live)" >&2
+  exit 2
+fi
 if [[ "${list_only}" == 1 && "${check_only}" == 1 ]]; then
   echo "--list and --check are mutually exclusive" >&2
   exit 2
@@ -109,7 +124,14 @@ if [[ "${list_only}" == 1 ]]; then
   exit 0
 fi
 
+readonly _talos_e2e_selected_model_mode="${model_mode}"
 load_env
+# Pin resolved model mode after loading .env so provider keys or .env never implicitly enable live mode.
+export TALOS_E2E_MODEL_MODE="${_talos_e2e_selected_model_mode}"
+unset TALOS_E2E_MOCK_LLM_URL TALOS_E2E_CASE_MODEL_MODE
+if [[ -d "${TALOS_RS_DIR}/crates/common/llm/mock/python" ]]; then
+  export PYTHONPATH="${TALOS_RS_DIR}/crates/common/llm/mock/python${PYTHONPATH:+:${PYTHONPATH}}"
+fi
 if [[ -z "${rerun_of}${prices}" ]]; then prices="${TALOS_E2E_PRICES:-}"; fi
 # Preserve the existing standalone sandbox case's extra Linux acceptance.
 export TALOS_E2E_SINGLE_CASE=""
@@ -124,7 +146,9 @@ if [[ "${check_only}" == 0 ]]; then
   python3 "${RESULT_REPORT}" "${REPORT_ROOT}" "${TALOS_E2E_RUN_ID}" start \
     "${rerun_of}" "${case_note}" "${prices}" "${selected_cases[@]}"
 fi
-if ! python3 "${RUNNER}" check "${SCENARIO_ROOT}" "${selected_cases[@]}" >"${preflight_log}" 2>&1; then
+preflight_rc=0
+python3 "${RUNNER}" check "${SCENARIO_ROOT}" "${selected_cases[@]}" >"${preflight_log}" 2>&1 || preflight_rc=$?
+if [[ "${preflight_rc}" != 0 && "${preflight_rc}" != 3 ]]; then
   cat "${preflight_log}" >&2
   echo "E2E blocked before build/execution. Prerequisites: ${preflight_log}" >&2
   if [[ "${check_only}" == 0 ]]; then
@@ -133,7 +157,10 @@ if ! python3 "${RUNNER}" check "${SCENARIO_ROOT}" "${selected_cases[@]}" >"${pre
   exit 1
 fi
 cat "${preflight_log}"
-if [[ "${check_only}" == 1 ]]; then exit 0; fi
+if [[ "${check_only}" == 1 ]]; then
+  [[ "${preflight_rc}" == 0 ]]
+  exit $?
+fi
 mkdir -p "${TALOS_E2E_TMP_ROOT}"
 export npm_config_cache="${TALOS_E2E_NPM_CACHE:-${TALOS_E2E_TMP_ROOT}/npm-cache}"
 mkdir -p "${npm_config_cache}"
@@ -191,6 +218,8 @@ stage="execution"
 
 pass_count=0
 fail_count=0
+live_only_count=0
+incomplete_count=0
 
 {
   echo "# Talos 端到端集成测试报告"
@@ -199,6 +228,7 @@ fail_count=0
   echo "- 工作目录: ${REPO_ROOT}"
   echo "- E2E 目录: ${TALOS_E2E_DIR}"
   echo "- Rust 目录: ${TALOS_RS_DIR}"
+  echo "- 模型模式: ${TALOS_E2E_MODEL_MODE}"
   echo "- 服务端: ${TALOS_E2E_SERVER_BIN:-not required}"
   echo "- 终端客户端: ${TALOS_E2E_CLI_BIN:-not required}"
   echo
@@ -214,20 +244,45 @@ for scenario in "${scenarios[@]}"; do
   mkdir -p "${scenario_report_dir}"
   chmod +x "${script_path}"
   echo "Running ${scenario_name}..."
-  # Full runs use the same group semantics as --group, without repeating
-  # each native sandbox case's standalone Docker expansion before case99.
-  effective_group="${group_name}"
-  if [[ -z "${case_name}" && "${scenario_name}" == */* ]]; then effective_group="${scenario_name%%/*}"; fi
-  TALOS_E2E_CASE_ID="${scenario_name%.sh}" TALOS_E2E_GROUP_NAME="${effective_group}" TALOS_SCENARIO_NAME="${scenario_name%.sh}" TALOS_SCENARIO_REPORT_DIR="${scenario_report_dir}" python3 "${TALOS_E2E_DIR}/scripts/case_run.py" "${script_path}" "${scenario_report_dir}/result.json" >"${log_file}" 2>&1 &
-  active_case=$!
-  if wait "${active_case}"; then
-    status="PASS"
-    pass_count=$((pass_count + 1))
+  case_classification="$(python3 "${RUNNER}" classify "${SCENARIO_ROOT}" "${scenario_name}")"
+  if [[ "${TALOS_E2E_MODEL_MODE}" == "mock" && ( "${case_classification}" == "live_only" || "${case_classification}" == "incomplete" ) ]]; then
+    if [[ "${case_classification}" == "live_only" ]]; then
+      {
+        echo "LIVE_ONLY: ${scenario_name} requires live model execution and is not run in mock mode."
+        echo "Rerun explicitly with: talos-e2e/run_e2e.sh --model-mode live --case ${scenario_name%.sh}"
+      } > "${log_file}"
+      printf '{"status":"LIVE_ONLY","exit_code":0,"seconds":0,"usage":[],"coverage":"N/A (live_only)"}\n' > "${scenario_report_dir}/result.json"
+      status="LIVE_ONLY"
+      live_only_count=$((live_only_count + 1))
+    else
+      {
+        echo "INCOMPLETE: ${scenario_name} is not yet migrated to local mock mode and was not executed."
+        echo "Migrate the case to mock fixtures or rerun with: talos-e2e/run_e2e.sh --model-mode live --case ${scenario_name%.sh}"
+      } > "${log_file}"
+      printf '{"status":"INCOMPLETE","exit_code":1,"seconds":0,"usage":[],"coverage":"N/A (incomplete)"}\n' > "${scenario_report_dir}/result.json"
+      status="INCOMPLETE"
+      incomplete_count=$((incomplete_count + 1))
+    fi
   else
-    status="FAIL"
-    fail_count=$((fail_count + 1))
+    # Full runs use the same group semantics as --group, without repeating
+    # each native sandbox case's standalone Docker expansion before case99.
+    effective_group="${group_name}"
+    if [[ -z "${case_name}" && "${scenario_name}" == */* ]]; then effective_group="${scenario_name%%/*}"; fi
+    case_model_mode=""
+    if [[ "${TALOS_E2E_MODEL_MODE}" == "mock" && "${case_classification}" == "mock" ]]; then
+      case_model_mode="mock"
+    fi
+    TALOS_E2E_CASE_MODEL_MODE="${case_model_mode}" TALOS_E2E_CASE_ID="${scenario_name%.sh}" TALOS_E2E_GROUP_NAME="${effective_group}" TALOS_SCENARIO_NAME="${scenario_name%.sh}" TALOS_SCENARIO_REPORT_DIR="${scenario_report_dir}" python3 "${TALOS_E2E_DIR}/scripts/case_run.py" "${script_path}" "${scenario_report_dir}/result.json" >"${log_file}" 2>&1 &
+    active_case=$!
+    if wait "${active_case}"; then
+      status="PASS"
+      pass_count=$((pass_count + 1))
+    else
+      status="FAIL"
+      fail_count=$((fail_count + 1))
+    fi
+    active_case=""
   fi
-  active_case=""
   scenario_elapsed_secs="$(python3 "${RESULT_REPORT}" "${REPORT_ROOT}" "${TALOS_E2E_RUN_ID}" publish "${scenario_name%.sh}")"
   echo "Finished ${scenario_name} (${status}), elapsed seconds: ${scenario_elapsed_secs}"
 
@@ -251,10 +306,16 @@ done
   echo "- 场景总数: ${#scenarios[@]}"
   echo "- 通过: ${pass_count}"
   echo "- 失败: ${fail_count}"
+  if [[ "${live_only_count}" -gt 0 ]]; then
+    echo "- 仅 Live (Mock 模式未执行): ${live_only_count}"
+  fi
+  if [[ "${incomplete_count}" -gt 0 ]]; then
+    echo "- 未迁移 (Mock 模式未执行): ${incomplete_count}"
+  fi
 } >> "${report_file}"
 stage="finished"
 
-if [[ "${fail_count}" -gt 0 ]]; then
-  echo "E2E failed. Report: ${report_file}" >&2
+if [[ "${fail_count}" -gt 0 || "${incomplete_count}" -gt 0 ]]; then
+  echo "E2E failed (fail=${fail_count}, incomplete=${incomplete_count}). Report: ${report_file}" >&2
   exit 1
 fi

@@ -1,4 +1,5 @@
 """The before/after boundary used by every discovered scenario."""
+import contextlib
 import errno
 import os
 from pathlib import Path
@@ -14,8 +15,20 @@ from result_report import write_json
 from result_usage import collect_usage
 
 
-def interrupted(signum, _frame):
-    raise InterruptedError(signum)
+def _sanitize_default_mock_env(env):
+    for key in (
+        "TALOS_HOME",
+        "TALOS_CONFIG",
+        "TALOS_E2E_MOCK_LLM_URL",
+        "TALOS_E2E_PREFERRED_MODELS",
+        "TALOS_TEST_CONFIG_TEMPLATE",
+        "TALOS_TEST_ENV_TEMPLATE",
+        "TALOS_TEST_INNER_MODEL_PROVIDER",
+        "TALOS_TEST_INNER_MODEL_ID",
+    ):
+        env.pop(key, None)
+    for key in [k for k in env if k.startswith("TALOS_LLM_")]:
+        env.pop(key, None)
 
 
 def run(script, result_file=None):
@@ -30,18 +43,58 @@ def run(script, result_file=None):
     env = dict(os.environ, TALOS_E2E_TMP_ROOT=str(directory), TMPDIR=str(temporary) + '/',
                TMP=str(temporary), TEMP=str(temporary), TALOS_E2E_NATIVE_ROOT=str(directory / "native"), TMUX_TMPDIR=str(temporary))
     env.pop("TMUX", None)
+    run_model_mode = env.get("TALOS_E2E_MODEL_MODE") or "mock"
+    case_model_mode = env.get("TALOS_E2E_CASE_MODEL_MODE", "")
+    if run_model_mode != "live":
+        _sanitize_default_mock_env(env)
+    else:
+        env.pop("TALOS_E2E_MOCK_LLM_URL", None)
+    if case_model_mode != "mock":
+        env.pop("TALOS_E2E_CASE_MODEL_MODE", None)
     os.environ.update(TALOS_E2E_TMP_ROOT=str(directory))
+    interrupted_signal = None
+
+    def on_signal(signum, _frame):
+        nonlocal interrupted_signal
+        if interrupted_signal is None:
+            interrupted_signal = signum
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, signal.SIG_IGN)
+        raise InterruptedError(signum)
+
     for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, interrupted)
+        signal.signal(sig, on_signal)
     status = 1
     child = None
     cancelled = False
+    mock_errors = []
+    verify_mock = None
     try:
-        child = own_process(subprocess.Popen(['bash', script], env=env, cwd=directory, start_new_session=True))
-        status = child.wait()
-    except InterruptedError as error:
-        status = 128 + error.args[0]
-        cancelled = True
+        if case_model_mode == "mock":
+            from mock_handlers import create_handler
+            from mockllm import MockLlmServer
+
+            handler, verify_mock = create_handler(case)
+            fixture_cm = MockLlmServer(handler)
+        else:
+            fixture_cm = contextlib.nullcontext(None)
+
+        with fixture_cm as server:
+            if server is not None:
+                env["TALOS_E2E_MOCK_LLM_URL"] = server.url
+            child = own_process(subprocess.Popen(['bash', script], env=env, cwd=directory, start_new_session=True))
+            status = child.wait()
+        if verify_mock is not None:
+            mock_errors.extend(verify_mock())
+    except Exception as error:
+        if interrupted_signal is None:
+            if case_model_mode != "mock":
+                raise
+            if isinstance(error, AssertionError):
+                mock_errors.append(f"Mock LLM handler assertion failed: {error}")
+            else:
+                mock_errors.append(f"Mock LLM fixture error: {type(error).__name__}")
+            status = status or 1
     finally:
         # Ignore further signals while the bounded cleanup retires this case.
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -53,7 +106,7 @@ def run(script, result_file=None):
                 usage, coverage = collect_usage(directory, temporary)
             except OSError:
                 coverage = "N/A（无法读取场景用量）"
-        errors = []
+        errors = list(mock_errors)
         for socket in temporary.glob('tmux-*/default'):
             if socket.is_socket():
                 try:
@@ -92,7 +145,10 @@ def run(script, result_file=None):
                 errors.append(str(error))
         for error in errors:
             print(error, file=sys.stderr)
-        if errors and status == 0:
+        if interrupted_signal is not None:
+            cancelled = True
+            status = 128 + interrupted_signal
+        elif errors and status == 0:
             status = 1
         if result_file:
             outcome = "CANCELLED" if cancelled else "PASS" if status == 0 else "FAIL"

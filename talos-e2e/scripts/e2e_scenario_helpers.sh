@@ -3,6 +3,10 @@
 
 require_e2e_llm_key() {
   local case_name="$1"
+  if is_e2e_mock_case; then
+    echo "CASE ${case_name} PASS model_mode=mock"
+    return 0
+  fi
   if ! has_real_llm_key; then
     echo "CASE ${case_name} FAIL missing provider key in .env"
     return 1
