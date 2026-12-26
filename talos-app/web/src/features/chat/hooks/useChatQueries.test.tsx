@@ -245,13 +245,13 @@ describe("metadata deletion completion", () => {
     const scope = useAppStore((state) => connectionScope(state.connection));
     const sessionKey = chatKeys.session(scope, "deleted");
     const listKey = chatKeys.sessions(JSON.stringify([scope, "computer"]));
-    queryClient.setQueryData(listKey, [{ id: "deleted" }, { id: "retained" }]);
+    queryClient.setQueryData(listKey, { sessions: [{ id: "deleted" }, { id: "retained" }] });
     queryClient.setQueryData(sessionKey, { id: "deleted" });
     let finishRefresh!: () => void;
     vi.spyOn(queryClient, "invalidateQueries").mockReturnValue(new Promise<void>((resolve) => { finishRefresh = resolve; }));
     const { result } = renderHook(() => useDeleteSessionMutation(), { wrapper });
     await act(() => result.current.mutateAsync("deleted"));
-    expect(queryClient.getQueryData(listKey)).toEqual([{ id: "retained" }]);
+    expect(queryClient.getQueryData(listKey)).toEqual({ sessions: [{ id: "retained" }] });
     expect(queryClient.getQueryData(sessionKey)).toBeUndefined();
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     finishRefresh();

@@ -80,10 +80,10 @@ describe("useToggleSessionPinMutation", () => {
 
     const { queryClient, wrapper, connectionKey, sessionsKey } = createHarness();
     const detailKeyA = chatKeys.conversation(connectionKey, "session-a");
-    queryClient.setQueryData<SessionListEntry[]>(sessionsKey, [
+    queryClient.setQueryData<{sessions: SessionListEntry[]}>(sessionsKey, {sessions: [
       makeListEntry("session-a", false, true),
       makeListEntry("session-b", false, false),
-    ]);
+    ]});
     queryClient.setQueryData<SessionDetail>(detailKeyA, {
       owner: "server",
       session: makeSessionInfo("session-a", false),
@@ -100,15 +100,15 @@ describe("useToggleSessionPinMutation", () => {
 
     await waitFor(() => {
       expect(apiMocks.updateSessionPinned).toHaveBeenCalledTimes(2);
-      const list = queryClient.getQueryData<SessionListEntry[]>(sessionsKey);
+      const list = queryClient.getQueryData<{sessions: SessionListEntry[]}>(sessionsKey)?.sessions;
       expect(list?.find((entry) => entry.id === "session-a")?.pinned).toBe(true);
     });
 
     // Simulate a background poll landing before session-a settles.
-    queryClient.setQueryData<SessionListEntry[]>(sessionsKey, [
+    queryClient.setQueryData<{sessions: SessionListEntry[]}>(sessionsKey, {sessions: [
       makeListEntry("session-a", false, true),
       makeListEntry("session-b", true, false),
-    ]);
+    ]});
 
     // Resolve session-a while session-b is still in flight (isMutating > 1 skips onSettled invalidation).
     await act(async () => {
@@ -116,7 +116,7 @@ describe("useToggleSessionPinMutation", () => {
       await promiseA;
     });
 
-    const listAfterA = queryClient.getQueryData<SessionListEntry[]>(sessionsKey);
+    const listAfterA = queryClient.getQueryData<{sessions: SessionListEntry[]}>(sessionsKey)?.sessions;
     const updatedA = listAfterA?.find((entry) => entry.id === "session-a");
     expect(updatedA?.pinned).toBe(true);
     expect(updatedA?.hasActiveTurn).toBe(true);
@@ -139,9 +139,9 @@ describe("useToggleSessionPinMutation", () => {
 
     const { queryClient, wrapper, connectionKey, sessionsKey } = createHarness();
     const detailKeyA = chatKeys.conversation(connectionKey, "session-a");
-    queryClient.setQueryData<SessionListEntry[]>(sessionsKey, [
+    queryClient.setQueryData<{sessions: SessionListEntry[]}>(sessionsKey, {sessions: [
       makeListEntry("session-a", false, false),
-    ]);
+    ]});
     queryClient.setQueryData<SessionDetail>(detailKeyA, {
       owner: "server",
       session: makeSessionInfo("session-a", false),
@@ -158,7 +158,7 @@ describe("useToggleSessionPinMutation", () => {
 
     await waitFor(() => {
       expect(apiMocks.updateSessionPinned).toHaveBeenCalledTimes(2);
-      const list = queryClient.getQueryData<SessionListEntry[]>(sessionsKey);
+      const list = queryClient.getQueryData<{sessions: SessionListEntry[]}>(sessionsKey)?.sessions;
       expect(list?.[0]?.pinned).toBe(false);
     });
 
@@ -167,7 +167,7 @@ describe("useToggleSessionPinMutation", () => {
       await firstPromise;
     });
 
-    expect(queryClient.getQueryData<SessionListEntry[]>(sessionsKey)?.[0]?.pinned).toBe(false);
+    expect(queryClient.getQueryData<{sessions: SessionListEntry[]}>(sessionsKey)?.sessions?.[0]?.pinned).toBe(false);
     expect(queryClient.getQueryData<SessionDetail>(detailKeyA)?.session.pinned).toBe(false);
 
     await act(async () => {
@@ -175,6 +175,6 @@ describe("useToggleSessionPinMutation", () => {
       await secondPromise;
     });
 
-    expect(queryClient.getQueryData<SessionListEntry[]>(sessionsKey)?.[0]?.pinned).toBe(false);
+    expect(queryClient.getQueryData<{sessions: SessionListEntry[]}>(sessionsKey)?.sessions?.[0]?.pinned).toBe(false);
   });
 });

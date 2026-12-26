@@ -28,6 +28,8 @@ interface SidebarProps {
   showAccount?: boolean;
   pinnedSessions?: SidebarSessionItem[];
   chats: SidebarSessionItem[];
+  retryChats?: () => void;
+  loadNextChats?: () => void;
   connection: AuthConnectionState;
   currentPath: string;
   projectGroups: SidebarProjectGroup[];
@@ -51,6 +53,8 @@ export function Sidebar({
   showAccount = true,
   pinnedSessions = [],
   chats,
+  loadNextChats,
+  retryChats,
   connection,
   currentPath,
   projectGroups,
@@ -124,8 +128,10 @@ export function Sidebar({
         ? sidebarRef.current?.querySelector<HTMLButtonElement>(`[data-sidebar-section="${section}"] > button`)
         : null);
     targetButton?.focus();
-    if (targetButton && pendingPinSessionIds?.has(pending.sessionId)) {
-      pendingPinFocusRef.current = { sessionId: pending.sessionId, sourceButton: targetButton };
+    if (pendingPinSessionIds?.has(pending.sessionId)) {
+      // The source query can settle before the destination page has arrived.
+      // Retain the disconnected button until the next render can restore focus.
+      pendingPinFocusRef.current = targetButton ? { ...pending, sourceButton: targetButton } : pending;
     }
   }, [pinnedSessions, chats, projectGroups, pendingPinSessionIds]);
 
@@ -163,7 +169,7 @@ export function Sidebar({
       <SidebarHomeEntry computer={computer} />
       <SidebarPrimaryNav onCreateThread={onCreateThread} computerEntry={computerEntry} />
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div data-session-scroll className="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]">
         {pinError ? (
           <div
             className="mb-2 rounded-[var(--radius-control)] border border-danger/20 bg-danger/5 px-3 py-2 text-xs text-danger"
@@ -200,6 +206,8 @@ export function Sidebar({
             onTogglePinSession={onTogglePinSession ? handleTogglePinSession : undefined}
             pendingPinSessionIds={pendingPinSessionIds}
             sessions={chats}
+            loadNext={loadNextChats}
+            retry={retryChats}
           />
         </>}
       </div>

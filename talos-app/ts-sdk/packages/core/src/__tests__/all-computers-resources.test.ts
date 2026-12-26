@@ -127,6 +127,12 @@ describe("TalosClient omitted-nodeId aggregation on relay connection planes", ()
       "comp-b:s4",
     ]);
 
+    const filters = { pinned: false, withoutProject: true, projectId: null, limit: 2, offset: null };
+    const first = await client.sessions.list(filters);
+    const second = await client.sessions.list({ ...filters, after: first.nextCursor });
+    expect([...first.sessions, ...second.sessions].map(session => session.id)).toEqual(["s3", "s1", "s4", "s2"]);
+    expect(request.mock.calls.some(([url]) => url.includes("withoutProject=true") && url.includes("pinned=false"))).toBe(true);
+
     const allSessions = await client.sessions.list();
     expect(allSessions.sessions.map((item) => `${item.nodeId}:${item.id}`)).toEqual([
       "comp-b:s3",

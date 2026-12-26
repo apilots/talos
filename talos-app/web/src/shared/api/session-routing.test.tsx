@@ -176,7 +176,7 @@ it.each([false, true])("keeps personal Session and Project display bindings outs
   http.mockImplementation(url => Promise.resolve(Response.json({ status: "success", data: requestUrl(url).includes("/projects")
     ? { projects: [{ project_id: "project", nodeId: "local", name: "Project", directory: "/project" }] }
     : { sessions: [{ id: "session", nodeId: "local" }] } })));
-  expect((await listSessions("computer-a"))[0].nodeId).toBe("computer-a");
+  expect((await listSessions("computer-a", { projectId: null, limit: 20, offset: null })).sessions[0].nodeId).toBe("computer-a");
   expect((await listProjects("computer-a"))[0].nodeId).toBe("computer-a");
 });
 
@@ -199,7 +199,7 @@ it("preserves a remote Computer's actual UUID in detail, list and Project respon
     projects: [{ project_id: "project", nodeId: "remote-computer-uuid", name: "Project", directory: "/project" }],
   } })));
   expect((await getSession("session", "remote-computer-uuid")).session.nodeId).toBe("remote-computer-uuid");
-  expect((await listSessions("remote-computer-uuid"))[0].nodeId).toBe("remote-computer-uuid");
+  expect((await listSessions("remote-computer-uuid", { projectId: null, limit: 20, offset: null })).sessions[0].nodeId).toBe("remote-computer-uuid");
   expect((await listProjects("remote-computer-uuid"))[0].nodeId).toBe("remote-computer-uuid");
 });
 
