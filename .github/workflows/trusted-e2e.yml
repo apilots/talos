@@ -146,9 +146,9 @@ jobs:
             kind="${target%%:*}"
             value="${target#*:}"
             if [[ "${kind}" == "group" ]]; then
-              xvfb-run -a ./talos-e2e/run_e2e.sh --group "${value}" || scenario_result=1
+              xvfb-run -a ./talos-e2e/run_e2e.sh --model-mode live --group "${value}" || scenario_result=1
             else
-              xvfb-run -a ./talos-e2e/run_e2e.sh --case "${value}" || scenario_result=1
+              xvfb-run -a ./talos-e2e/run_e2e.sh --model-mode live --case "${value}" || scenario_result=1
             fi
           done <<<"${E2E_TARGETS}"
           exit "${scenario_result}"

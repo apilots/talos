@@ -222,7 +222,11 @@ def execute(task: dict, directory: Path) -> None:
             run('just', 'test-archive', '--locked', *package_args, '--archive-file', str(archive))
             seal(archive)
     elif task['kind'] == 'e2e':
-        env = dict(os.environ)
+        env = dict(os.environ, TALOS_E2E_MODEL_MODE='mock')
+        if task.get('contract_auth'):
+            env['TALOS_E2E_CONTRACT_AUTH'] = '1'
+        else:
+            env.pop('TALOS_E2E_CONTRACT_AUTH', None)
         if task.get('rust_tests'):
             env['TALOS_TEST_ARCHIVE'] = str(verified(ROOT / 'output/ci-tests/tests-e2e.tar.zst'))
             values = dict(line.split('=', 1) for line in (ROOT / '.github/sandbox-base.env').read_text().splitlines() if '=' in line)

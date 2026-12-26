@@ -27,8 +27,16 @@ def scenario_task(category: str, target: str, root: Path = ROOT) -> dict:
             raise ValueError(f'Invalid scenario target: {item}')
         cases.extend(runner.select(scenario_root, **{kind: value}))
     for case in cases:
+        req = runner.requirements(scenario_root, case, model_mode='mock')
+        classification = runner.case_model_classification(req)
+        if classification not in ('free', 'mock'):
+            raise ValueError(
+                f'Public CI scenario must be free or mock-migrated, got {classification}: {case}'
+            )
+        if 'cloud' in req.get('checks', []):
+            raise ValueError(f'Public CI scenario must not require private Cloud: {case}')
         for key, values in requirements.items():
-            values.update(runner.requirements(scenario_root, case).get(key, []))
+            values.update(req.get(key, []))
     images = sorted(check.removesuffix('_image') for check in requirements['checks']
                     if check in {'connections_image', 'server_image'})
     binaries = requirements['binaries'] | ({'connections'} if images else set())
@@ -41,6 +49,7 @@ def scenario_task(category: str, target: str, root: Path = ROOT) -> dict:
                 kind='e2e', category=category, targets=target, cases=sorted(set(cases)),
                 binaries=sorted(binaries), binary_pattern='ci-binary-' + ('{' + ','.join(sorted(binaries)) + '}' if len(binaries) > 1 else next(iter(binaries), 'none')), node=node, chrome='chrome' in requirements['checks'], office='soffice' in requirements['commands'],
                 docker=bool(images), images=images, display='display' in requirements['checks'], caddy='caddy' in requirements['checks'],
+                contract_auth='multi_computer_auth' in requirements['checks'],
                 rust_tests='cargo-nextest' in requirements['commands'],
                 rust=['talos-tools'] if 'cargo-nextest' in requirements['commands'] else [], frontend=[])
 

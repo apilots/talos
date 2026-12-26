@@ -17,6 +17,7 @@
   },
   "cases": {
     "public_deepseek_recovery.sh": {
+      "model_mode": "live_only",
       "env": ["TALOS_LLM_DEEPSEEK_API_KEY"]
     },
     "output_logs.sh": {
@@ -26,9 +27,13 @@
       "checks": []
     },
     "cli_bash.sh": {
+      "model_mode": "mock",
       "binaries": [
         "cli"
       ]
+    },
+    "http_bash.sh": {
+      "model_mode": "mock"
     },
     "cli_memory_search.sh": {
       "binaries": [
