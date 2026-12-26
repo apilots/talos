@@ -81,6 +81,7 @@ PY
 
 wait_for_session_completed() {
   local session_id="$1"
+  local anchor_text="${2:-}"
   for _ in $(seq 1 160); do
     local state
     state="$(PYTHONPATH="${TALOS_E2E_DIR}/scripts" python3 - "${TALOS_HOME}" "${session_id}" <<'PY'
@@ -99,7 +100,8 @@ else:
 PY
 )"
     if [[ "${state}" == "turnCompleted" ]]; then
-      return 0
+      tui_wait_for_turn_idle "${TUI_SESSION_NAME}" "${anchor_text}" 80 0.25 "${PANE_SNAPSHOT}"
+      return $?
     fi
     if [[ "${state}" == "turnFailed" ]]; then
       echo "Agent Turn failed while waiting for completion." >&2
@@ -139,7 +141,7 @@ wait_for_action_state() {
   return 1
 }
 
-tmux new-session -d -s "${TUI_SESSION_NAME}" \
+tmux new-session -d -x 200 -y 40 -s "${TUI_SESSION_NAME}" \
   "cd '${TALOS_RS_DIR}' && TALOS_HOME='${TALOS_HOME}' TALOS_RESOURCE_DIR='${TALOS_RESOURCE_DIR}' '${TALOS_E2E_CLI_BIN}'"
 if ! tui_wait_for_text "${TUI_SESSION_NAME}" "Type a message, Ctrl+V an image, or use /help" 120 0.25 "${PANE_SNAPSHOT}"; then
   dump_failure_context
@@ -160,7 +162,7 @@ if [[ -z "${session_id:-}" ]]; then
   echo "CASE tui_user_action_session FAIL"
   exit 1
 fi
-if ! wait_for_session_completed "${session_id}"; then
+if ! wait_for_session_completed "${session_id}" "TUI_USER_ACTION_READY"; then
   dump_failure_context
   echo "CASE tui_user_action_session_idle FAIL"
   exit 1
@@ -209,7 +211,7 @@ if ! tui_wait_for_text "${TUI_SESSION_NAME}" "Talos needs your input" 80 0.25 "$
   exit 1
 fi
 tui_stop "${TUI_SESSION_NAME}"
-tmux new-session -d -s "${TUI_SESSION_NAME}" \
+tmux new-session -d -x 200 -y 40 -s "${TUI_SESSION_NAME}" \
   "cd '${TALOS_RS_DIR}' && TALOS_HOME='${TALOS_HOME}' TALOS_RESOURCE_DIR='${TALOS_RESOURCE_DIR}' '${TALOS_E2E_CLI_BIN}'"
 if ! tui_wait_for_text "${TUI_SESSION_NAME}" "Type a message, Ctrl+V an image, or use /help" 120 0.25 "${PANE_SNAPSHOT}"; then
   dump_failure_context
@@ -258,7 +260,7 @@ assert action["response"] == {
 }, action
 PY
 echo "CASE tui_question_option PASS action_id=${first_action_id}"
-if ! wait_for_session_completed "${session_id}"; then
+if ! wait_for_session_completed "${session_id}" "TUI_QUESTION_OPTION_OK"; then
   dump_failure_context
   echo "CASE tui_question_option_resume FAIL"
   exit 1
@@ -297,7 +299,7 @@ assert action["response"] == {
     "response": {"type": "freeForm", "text": "Use a staged rollout"},
 }, action
 PY
-if ! wait_for_session_completed "${session_id}"; then
+if ! wait_for_session_completed "${session_id}" "TUI_QUESTION_OTHER_OK"; then
   dump_failure_context
   echo "CASE tui_question_other_resume FAIL"
   exit 1
@@ -343,7 +345,7 @@ assert action["response"] == {
     "response": "deny",
 }, action
 PY
-if ! wait_for_session_completed "${session_id}"; then
+if ! wait_for_session_completed "${session_id}" "TUI_APPROVAL_DENY_OK"; then
   dump_failure_context
   echo "CASE tui_approval_deny_resume FAIL"
   exit 1

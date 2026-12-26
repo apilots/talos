@@ -31,6 +31,8 @@ if (!appExecutable && !existsSync(appServerBin)) {
   throw new Error(`Missing app-server binary: ${appServerBin}. Run: cargo build -p app-server --bin app-server`);
 }
 
+const isMockModelMode = process.env.TALOS_E2E_CASE_MODEL_MODE === "mock";
+
 mkdirSync(artifactDir, { recursive: true });
 configureSmokeHome();
 
@@ -48,8 +50,17 @@ const childEnv = {
   TALOS_HOME: talosHome,
   TALOS_CONFIG: talosConfig,
   ...(!appExecutable ? { TALOS_RESOURCE_DIR: repoRoot } : {}),
-  TALOS_LLM_ANTHROPIC_API_KEY: process.env.TALOS_LLM_ANTHROPIC_API_KEY ?? "desktop-smoke-dummy",
 };
+if (isMockModelMode) {
+  for (const key of Object.keys(childEnv)) {
+    if (key.startsWith("TALOS_LLM_")) {
+      delete childEnv[key];
+    }
+  }
+} else {
+  childEnv.TALOS_LLM_ANTHROPIC_API_KEY =
+    process.env.TALOS_LLM_ANTHROPIC_API_KEY ?? "desktop-smoke-dummy";
+}
 if (!appExecutable || explicitAppServerBin) {
   childEnv.TALOS_APP_SERVER_BIN = appServerBin;
 }
@@ -63,7 +74,7 @@ function configureSmokeHome() {
   mkdirSync(skillRoot, { recursive: true });
   const config = readFileSync(talosConfigTemplate, "utf8");
   writeFileSync(talosConfig, config);
-  if (existsSync(path.join(repoRoot, ".env"))) {
+  if (!isMockModelMode && existsSync(path.join(repoRoot, ".env"))) {
     copyFileSync(path.join(repoRoot, ".env"), path.join(talosHome, ".env"));
     chmodSync(path.join(talosHome, ".env"), 0o600);
   }
@@ -402,15 +413,8 @@ async function runInteractionSmoke(cdp, outputDir) {
     "Boolean(document.querySelector('section[data-user-action=\"question\"]')) && (document.body.textContent || '').includes('Desktop Choice')",
     60_000,
   );
-  await waitForActiveTurnState(
-    cdp,
-    sessionId,
-    "waitingForInput",
-    30_000,
-  );
-  const pendingBeforeRefresh = await waitForPendingUserAction(cdp, sessionId, 30_000);
-  const actionIdBeforeRefresh = pendingBeforeRefresh?.actionId;
-  assert(actionIdBeforeRefresh, "Desktop pending Question did not expose an action id.");
+  const pendingBeforeRefresh = await waitForPendingUserAction(cdp, sessionId, 30_000, "question");
+  const actionIdBeforeRefresh = pendingBeforeRefresh.actionId;
   await evaluate(cdp, "location.reload(); undefined");
   await waitForExpression(cdp, "Boolean(window.talos)", 30_000);
   await installSmokeInvoke(cdp);
@@ -420,15 +424,9 @@ async function runInteractionSmoke(cdp, outputDir) {
     "Boolean(document.querySelector('section[data-user-action=\"question\"]')) && (document.body.textContent || '').includes('Desktop Choice')",
     60_000,
   );
-  await waitForActiveTurnState(
-    cdp,
-    sessionId,
-    "waitingForInput",
-    30_000,
-  );
-  const pendingAfterRefresh = await waitForPendingUserAction(cdp, sessionId, 30_000);
+  const pendingAfterRefresh = await waitForPendingUserAction(cdp, sessionId, 30_000, "question");
   assert(
-    pendingAfterRefresh?.actionId === actionIdBeforeRefresh,
+    pendingAfterRefresh.actionId === actionIdBeforeRefresh,
     `Desktop refresh changed the pending action: ${JSON.stringify({ pendingBeforeRefresh, pendingAfterRefresh })}`,
   );
   await clickButtonInUserAction(cdp, "Now");
@@ -448,6 +446,13 @@ async function runInteractionSmoke(cdp, outputDir) {
     cdp,
     "Boolean(document.querySelector('section[data-user-action=\"question\"]'))",
     60_000,
+  );
+  const secondQuestion = await waitForPendingUserAction(
+    cdp,
+    sessionId,
+    30_000,
+    "question",
+    actionIdBeforeRefresh,
   );
   await clickButtonInUserAction(cdp, "Other");
   await setElementValue(cdp, "section[data-user-action=\"question\"] input[aria-label=Other]", "Use a staged rollout");
@@ -497,6 +502,13 @@ async function runInteractionSmoke(cdp, outputDir) {
     cdp,
     "Boolean(document.querySelector('section[data-user-action=\"sandbox-approval\"]'))",
     60_000,
+  );
+  await waitForPendingUserAction(
+    cdp,
+    sessionId,
+    30_000,
+    "sandboxApproval",
+    secondQuestion.actionId,
   );
   await clickButtonInUserAction(cdp, "Allow once", "sandbox-approval");
   await waitForUserActionClosed(cdp, 60_000);
@@ -706,18 +718,37 @@ async function waitForCompletedTurnAfter(cdp, sessionId, completedEventSeq, time
   );
 }
 
-async function waitForPendingUserAction(cdp, sessionId, timeoutMs) {
+async function waitForPendingUserAction(
+  cdp,
+  sessionId,
+  timeoutMs,
+  expectedType,
+  previousActionId = null,
+) {
+  await waitForActiveTurnState(cdp, sessionId, "waitingForInput", timeoutMs);
   return waitForEvaluate(
     cdp,
     `window.__talosSmokeInvoke('timeline/recover', {
       sessionId: ${JSON.stringify(sessionId)},
       afterEventId: null,
       replayLimit: null
-    }).then((response) => response.replay.events
-      .map((entry) => entry.event.data.payload)
-      .reverse()
-      .find((payload) => payload.type === 'waitingForInput' && payload.data?.type === 'userAction')
-      ?.data.action ?? null)`,
+    }).then((response) => {
+      const action = response.replay.events
+        .map((entry) => entry.event.data.payload)
+        .reverse()
+        .find((payload) => payload.type === 'waitingForInput' && payload.data?.type === 'userAction')
+        ?.data.action ?? null;
+      if (!action?.actionId) {
+        throw new Error('Desktop pending ' + ${JSON.stringify(expectedType)} + ' did not expose an action id.');
+      }
+      if (${JSON.stringify(previousActionId)} && action.actionId === ${JSON.stringify(previousActionId)}) {
+        throw new Error('Desktop pending ' + ${JSON.stringify(expectedType)} + ' is still stale action ' + action.actionId);
+      }
+      if (action.params?.type !== ${JSON.stringify(expectedType)}) {
+        throw new Error('Desktop pending action had unexpected type: ' + JSON.stringify(action));
+      }
+      return action;
+    })`,
     timeoutMs,
   );
 }

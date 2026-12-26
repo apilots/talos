@@ -169,7 +169,7 @@ PY
 }
 
 mkdir -p "${WORKSPACE_DIR}"
-tmux new-session -d -s "${TUI_SESSION_NAME}" \
+tmux new-session -d -x 200 -y 40 -s "${TUI_SESSION_NAME}" \
   "cd '${WORKSPACE_DIR}' && TALOS_HOME='${TALOS_HOME}' TALOS_RESOURCE_DIR='${TALOS_RESOURCE_DIR}' '${TALOS_E2E_CLI_BIN}'"
 
 if ! tui_wait_for_text "${TUI_SESSION_NAME}" "Type a message, Ctrl+V an image, or use /help" 160 0.25 "${PANE_SNAPSHOT}"; then
@@ -191,7 +191,7 @@ if [[ -z "${session_id}" ]]; then
 fi
 session_dir="${USER_WORKSPACE_DIR}/sessions/${session_id}"
 
-if ! wait_for_message_count "${session_id}" 2; then
+if ! wait_for_message_count "${session_id}" 2 || ! tui_wait_for_turn_idle "${TUI_SESSION_NAME}" "${message_marker}" 360 0.25 "${PANE_SNAPSHOT}"; then
   dump_failure_context
   echo "CASE embedded_tui_session_controls_initial_turn FAIL session_id=${session_id}"
   exit 1
@@ -252,7 +252,7 @@ echo "CASE embedded_tui_session_controls_clear PASS session_id=${session_id}"
 
 post_clear_marker="TUI_POST_CLEAR_${RANDOM}_$$"
 tui_send_input "${TUI_SESSION_NAME}" "Reply briefly with marker ${post_clear_marker} and do not call tools."
-if ! wait_for_message_count "${session_id}" 2; then
+if ! wait_for_message_count "${session_id}" 2 || ! tui_wait_for_turn_idle "${TUI_SESSION_NAME}" "${post_clear_marker}" 360 0.25 "${PANE_SNAPSHOT}"; then
   dump_failure_context
   echo "CASE embedded_tui_session_controls_post_clear_turn FAIL session_id=${session_id}"
   exit 1

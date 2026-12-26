@@ -43,6 +43,45 @@ tui_wait_for_text() {
   return 1
 }
 
+tui_wait_for_turn_idle() {
+  local session_name="$1"
+  local anchor_text="${2:-}"
+  local max_attempts="${3:-240}"
+  local delay_seconds="${4:-0.25}"
+  local snapshot_path="${5:-}"
+
+  if [[ -z "${anchor_text}" ]]; then
+    echo "tui_wait_for_turn_idle requires a non-empty anchor_text" >&2
+    return 1
+  fi
+
+  local anchor_compact="${anchor_text//[[:space:]]/}"
+  for _ in $(seq 1 "${max_attempts}"); do
+    local visible history history_compact tail_compact
+    visible="$(tui_capture "${session_name}" || true)"
+    if [[ -n "${snapshot_path}" ]]; then
+      printf '%s\n' "${visible}" >"${snapshot_path}"
+    fi
+    if grep -Fq "Stream error:" <<<"${visible}"; then
+      return 1
+    fi
+    if grep -Fq "Brewing" <<<"${visible}" || grep -Fq "live ·" <<<"${visible}"; then
+      sleep "${delay_seconds}"
+      continue
+    fi
+    history="$(tmux capture-pane -t "${session_name}" -p -S -200 2>/dev/null || printf '%s\n' "${visible}")"
+    history_compact="${history//[[:space:]]/}"
+    if [[ "${history_compact}" == *"${anchor_compact}"* ]]; then
+      tail_compact="${history_compact##*"${anchor_compact}"}"
+      if [[ "${tail_compact}" == *"Brewedfor"* ]]; then
+        return 0
+      fi
+    fi
+    sleep "${delay_seconds}"
+  done
+  return 1
+}
+
 tui_wait_for_exit() {
   local session_name="$1"
   local max_attempts="${2:-280}"

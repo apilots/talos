@@ -20,12 +20,15 @@
     "protocol_e2e.sh": {
       "checks": [
         "model"
-      ]
+      ],
+      "model_mode": "mock"
     },
     "mcp_e2e.sh": {
       "checks": [
-        "model"
+        "model",
+        "chrome"
       ],
+      "model_mode": "mock",
       "commands": [
         "cargo",
         "timeout",
@@ -36,12 +39,14 @@
     "memory_e2e.sh": {
       "checks": [
         "model"
-      ]
+      ],
+      "model_mode": "mock"
     },
     "skills_e2e.sh": {
       "checks": [
         "model"
-      ]
+      ],
+      "model_mode": "mock"
     },
     "plugin_api_lifecycle.sh": {
       "commands": [
