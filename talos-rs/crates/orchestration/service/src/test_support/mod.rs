@@ -71,6 +71,26 @@ pub fn is_session_reserved(service: &crate::TalosService, session_id: &str) -> b
     service.turns.session_gate().is_reserved(session_id)
 }
 
+pub async fn is_turn_handoff_ready(
+    service: &crate::TalosService,
+    session_id: &str,
+    turn_id: &str,
+) -> talos_error::TalosResult<bool> {
+    let sessions = &service.sessions;
+    let Some(binding) = sessions.load_binding(session_id).await? else {
+        return Ok(false);
+    };
+    let context = sessions.build_agent_session_context(&binding).await?;
+    Ok(sessions
+        .read_session_execution_state(context)
+        .await?
+        .is_some_and(|state| {
+            state.handoff_ready
+                && state.active_turn.is_none()
+                && state.history_cursor.completed_turn_id.as_deref() == Some(turn_id)
+        }))
+}
+
 #[cfg(test)]
 pub(crate) use unit_helpers::*;
 
