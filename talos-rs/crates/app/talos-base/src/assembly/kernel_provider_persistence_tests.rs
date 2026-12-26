@@ -696,37 +696,41 @@ async fn recover_agent_events(
         .collect()
 }
 
-async fn wait_for_idle(service: &TalosService, actor: &Actor, session_id: &str) {
+async fn wait_for_handoff(service: &TalosService, actor: &Actor, session_id: &str, turn_id: &str) {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let active = service.get_active_turn(actor, session_id).await.unwrap();
-            if active.active_turn.is_none() {
+            if active.active_turn.is_none()
+                && talos_service::test_support::is_turn_handoff_ready(service, session_id, turn_id)
+                    .await
+                    .unwrap()
+            {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .expect("turn should settle");
+    .unwrap_or_else(|_| panic!("turn {turn_id} did not complete handoff"));
 }
 
 async fn wait_for_question(
     service: &TalosService,
     actor: &Actor,
-    session_id: &str,
+    identity: &AgentTurnRef,
     call_id: &str,
 ) -> String {
     match tokio::time::timeout(Duration::from_secs(3), async {
         loop {
-            let events = recover_agent_events(service, actor, session_id).await;
-            if let Some(action_id) =
-                events.iter().find_map(|event| match &event.payload {
-                    AgentEventPayload::WaitingForInput(AgentPendingInput::UserAction {
-                        action,
-                    }) if action.call_id == call_id => Some(action.action_id.clone()),
-                    _ => None,
-                })
-            {
+            let events = recover_agent_events(service, actor, &identity.session_id).await;
+            if let Some(action_id) = events.iter().find_map(|event| match &event.payload {
+                AgentEventPayload::WaitingForInput(AgentPendingInput::UserAction { action })
+                    if event.identity == *identity && action.call_id == call_id =>
+                {
+                    Some(action.action_id.clone())
+                }
+                _ => None,
+            }) {
                 return action_id;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -736,7 +740,7 @@ async fn wait_for_question(
     {
         Ok(action_id) => action_id,
         Err(_) => {
-            let events = recover_agent_events(service, actor, session_id).await;
+            let events = recover_agent_events(service, actor, &identity.session_id).await;
             panic!("question action {call_id} must become visible; events={events:#?}");
         }
     }
@@ -826,7 +830,7 @@ async fn kernel_provider_keeps_streaming_while_live_input_waits_for_a_safe_bound
         .unwrap();
     stream_release.notify_one();
 
-    wait_for_idle(&service, &actor, "session-1").await;
+    wait_for_handoff(&service, &actor, "session-1", &started.turn_id).await;
     let facts = recover_agent_events(&service, &actor, "session-1").await;
     let messages: Vec<_> = facts
         .into_iter()
@@ -881,7 +885,7 @@ async fn kernel_provider_clear_session_deletes_only_private_artifacts() {
     let service = test_service(temp_dir.path(), provider).await;
     let actor = Actor::regular("user-1");
 
-    service
+    let started = service
         .start_turn(
             &actor,
             SessionSource::http(),
@@ -905,7 +909,7 @@ async fn kernel_provider_clear_session_deletes_only_private_artifacts() {
         )
         .await
         .unwrap();
-    wait_for_idle(&service, &actor, "session-1").await;
+    wait_for_handoff(&service, &actor, "session-1", &started.turn_id).await;
 
     let workspace_root = test_config(temp_dir.path())
         .resolve_workspace("default", "user-1")
@@ -1025,11 +1029,12 @@ async fn exercise_resume(attachment_available: bool) {
         let events = recover_agent_events(&service, &actor, "session-1").await;
         panic!("gate tool must execute; events={events:#?}");
     }
+    let identity = AgentTurnRef::new("session-1", &started.turn_id);
     service
         .submit_turn_input(
             &actor,
             SubmitTurnInputRequest {
-                identity: AgentTurnRef::new("session-1", &started.turn_id),
+                identity: identity.clone(),
                 input: SubmitTurnInput::Message {
                     input: AgentUserInput {
                         content: vec![
@@ -1049,7 +1054,7 @@ async fn exercise_resume(attachment_available: bool) {
         .unwrap();
     gate_release.notify_one();
 
-    let action_1 = wait_for_question(&service, &actor, "session-1", "call-1").await;
+    let action_1 = wait_for_question(&service, &actor, &identity, "call-1").await;
     reader.0.store(false, Ordering::Relaxed);
     llm.requests.lock().unwrap().clear();
 
@@ -1057,7 +1062,7 @@ async fn exercise_resume(attachment_available: bool) {
         .submit_turn_input(
             &actor,
             SubmitTurnInputRequest {
-                identity: AgentTurnRef::new("session-1", &started.turn_id),
+                identity: identity.clone(),
                 input: SubmitTurnInput::UserActionResponse {
                     action_id: action_1,
                     response: UserActionResponse::Question(QuestionAnswer::SelectedOption {
@@ -1070,7 +1075,7 @@ async fn exercise_resume(attachment_available: bool) {
         .await
         .unwrap();
 
-    let action_2 = wait_for_question(&service, &actor, "session-1", "call-2").await;
+    let action_2 = wait_for_question(&service, &actor, &identity, "call-2").await;
     assert!(llm.requests.lock().unwrap().is_empty());
 
     reader.0.store(attachment_available, Ordering::Relaxed);
@@ -1078,7 +1083,7 @@ async fn exercise_resume(attachment_available: bool) {
         .submit_turn_input(
             &actor,
             SubmitTurnInputRequest {
-                identity: AgentTurnRef::new("session-1", &started.turn_id),
+                identity,
                 input: SubmitTurnInput::UserActionResponse {
                     action_id: action_2,
                     response: UserActionResponse::Question(QuestionAnswer::SelectedOption {
@@ -1091,7 +1096,7 @@ async fn exercise_resume(attachment_available: bool) {
         .await
         .unwrap();
 
-    wait_for_idle(&service, &actor, "session-1").await;
+    wait_for_handoff(&service, &actor, "session-1", &started.turn_id).await;
     let events = recover_agent_events(&service, &actor, "session-1").await;
     let resolved_calls: Vec<_> = events
         .iter()
