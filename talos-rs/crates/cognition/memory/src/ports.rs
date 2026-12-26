@@ -86,6 +86,8 @@ pub trait MemoryReader: Send + Sync {
 /// Candidate selected by memory formation before persistence.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MemoryCandidate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl_seconds: Option<std::num::NonZeroU64>,
     pub title: String,
     pub body: String,
     pub kind: MemoryKind,
@@ -95,6 +97,8 @@ pub struct MemoryCandidate {
 /// One idempotent memory formation result for a contiguous session range.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MemoryWriteBatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     pub session_id: String,
     pub occurred_at: i64,
     pub source_from_seq: u64,
@@ -160,6 +164,25 @@ impl DreamMemoryDaySnapshot {
     #[must_use]
     pub fn revision(&self) -> &DreamMemoryDayRevision {
         &self.revision
+    }
+
+    /// Filter prompt inputs before budgeting. Keep the revision of the complete source for CAS.
+    #[must_use]
+    pub fn for_formation(mut self, project_id: Option<&str>, now: i64) -> Self {
+        self.entries.retain(|entry| {
+            let metadata = entry.metadata();
+            !metadata.archived
+                && metadata
+                    .durability
+                    .expires_at()
+                    .is_none_or(|expiry| expiry > now)
+                && metadata
+                    .project_id
+                    .as_ref()
+                    .map(crate::MemoryProjectId::as_str)
+                    == project_id
+        });
+        self
     }
 
     #[must_use]

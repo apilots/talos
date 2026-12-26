@@ -50,6 +50,14 @@ impl SessionHistoryReader for KernelExecutionHistory {
 
 #[async_trait::async_trait]
 impl KernelMemoryProgressStore for KernelExecutionHistory {
+    async fn memory_formation_state(
+        &self,
+        session_id: &str,
+        scope: &talos_memory::MemoryScope,
+    ) -> AgentResult<(u64, Option<String>)> {
+        self.0 .0.memory_formation_state(session_id, scope).await
+    }
+
     async fn processed_until_event_seq(&self, session_id: &str) -> AgentResult<u64> {
         self.0 .0.memory_progress(session_id).await
     }

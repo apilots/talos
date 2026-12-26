@@ -39,6 +39,7 @@ macro_rules! validated_id {
     };
 }
 
+validated_id!(MemoryProjectId, "memory project id");
 validated_id!(MemoryUserId, "memory user id");
 validated_id!(MemorySessionId, "memory session id");
 
@@ -205,9 +206,90 @@ pub enum DreamMemoryProvenance {
     UserAuthored,
 }
 
+/// Temporary entries expire at an absolute Unix second, independent of rebuild time.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MemoryDurability {
+    #[default]
+    Permanent,
+    Temporary {
+        expires_at: i64,
+    },
+}
+
+impl MemoryDurability {
+    pub fn from_ttl(
+        occurred_at: i64,
+        ttl_seconds: Option<std::num::NonZeroU64>,
+    ) -> DreamMemoryResult<Self> {
+        let Some(ttl) = ttl_seconds else {
+            return Ok(Self::Permanent);
+        };
+        let expires_at = occurred_at.checked_add_unsigned(ttl.get()).ok_or_else(|| {
+            DreamMemoryError::new(
+                DreamMemoryErrorKind::InvalidInput,
+                "Dream Memory TTL overflow",
+            )
+        })?;
+        let durability = Self::Temporary { expires_at };
+        durability.validate(occurred_at)?;
+        Ok(durability)
+    }
+
+    pub fn parse(name: &str, expires_at: Option<i64>, occurred_at: i64) -> DreamMemoryResult<Self> {
+        let durability = match (name, expires_at) {
+            ("permanent", None) => Self::Permanent,
+            ("temporary", Some(expires_at)) => Self::Temporary { expires_at },
+            _ => {
+                return Err(DreamMemoryError::new(
+                    DreamMemoryErrorKind::InvalidInput,
+                    "invalid Dream Memory durability or expiry",
+                ))
+            }
+        };
+        durability.validate(occurred_at)?;
+        Ok(durability)
+    }
+
+    fn validate(self, occurred_at: i64) -> DreamMemoryResult<()> {
+        if self.expires_at().is_some_and(|expires_at| {
+            expires_at <= occurred_at || Utc.timestamp_opt(expires_at, 0).single().is_none()
+        }) {
+            return Err(DreamMemoryError::new(
+                DreamMemoryErrorKind::InvalidInput,
+                "invalid Dream Memory expiry",
+            ));
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Permanent => "permanent",
+            Self::Temporary { .. } => "temporary",
+        }
+    }
+
+    #[must_use]
+    pub const fn expires_at(self) -> Option<i64> {
+        match self {
+            Self::Permanent => None,
+            Self::Temporary { expires_at } => Some(expires_at),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DreamMemoryMetadata {
+    pub durability: MemoryDurability,
+    pub archived: bool,
+    pub project_id: Option<MemoryProjectId>,
+}
+
 /// One validated business entry in a Dream Memory document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DreamMemoryEntry {
+    metadata: Option<DreamMemoryMetadata>,
     memory_id: MemoryId,
     title: String,
     body: String,
@@ -249,6 +331,26 @@ impl DreamMemoryEntry {
     }
 
     #[must_use]
+    pub fn metadata(&self) -> &DreamMemoryMetadata {
+        static LEGACY: DreamMemoryMetadata = DreamMemoryMetadata {
+            durability: MemoryDurability::Permanent,
+            archived: false,
+            project_id: None,
+        };
+        self.metadata.as_ref().unwrap_or(&LEGACY)
+    }
+
+    /// A legacy block has no lifecycle fields. This differs from an explicit restore.
+    #[must_use]
+    pub fn has_explicit_metadata(&self) -> bool {
+        self.metadata.is_some()
+    }
+
+    pub(super) fn initialize_metadata(&mut self) {
+        self.metadata.get_or_insert_default();
+    }
+
+    #[must_use]
     pub fn memory_id(&self) -> &MemoryId {
         &self.memory_id
     }
@@ -287,6 +389,7 @@ impl DreamMemoryEntry {
 /// Builder for one validated Dream Memory entry.
 #[derive(Debug, Clone, Default)]
 pub struct DreamMemoryEntryBuilder {
+    metadata: Option<DreamMemoryMetadata>,
     memory_id: Option<MemoryId>,
     title: Option<String>,
     body: Option<String>,
@@ -297,6 +400,12 @@ pub struct DreamMemoryEntryBuilder {
 }
 
 impl DreamMemoryEntryBuilder {
+    #[must_use]
+    pub fn metadata(mut self, metadata: impl Into<Option<DreamMemoryMetadata>>) -> Self {
+        self.metadata = metadata.into();
+        self
+    }
+
     #[must_use]
     pub fn memory_id(mut self, value: MemoryId) -> Self {
         self.memory_id = Some(value);
@@ -341,6 +450,7 @@ impl DreamMemoryEntryBuilder {
 
     pub fn build(self) -> DreamMemoryResult<DreamMemoryEntry> {
         let entry = DreamMemoryEntry {
+            metadata: self.metadata,
             memory_id: required(self.memory_id, "Dream Memory id")?,
             title: required(self.title, "Dream Memory title")?,
             body: required(self.body, "Dream Memory body")?,
@@ -349,6 +459,7 @@ impl DreamMemoryEntryBuilder {
             importance: required(self.importance, "Dream Memory importance")?,
             provenance: required(self.provenance, "Dream Memory provenance")?,
         };
+        entry.metadata().durability.validate(entry.occurred_at)?;
         validate_text(
             &entry.title,
             "Dream Memory title",

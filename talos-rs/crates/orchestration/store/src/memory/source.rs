@@ -25,6 +25,7 @@ pub(super) fn source_from_markdown(
         .entries()
         .iter()
         .map(|entry| ParsedMemoryRecord {
+            has_explicit_metadata: entry.has_explicit_metadata(),
             record: MemoryRecord {
                 memory_id: entry.memory_id().clone(),
                 title: entry.title().to_string(),
@@ -33,6 +34,7 @@ pub(super) fn source_from_markdown(
                 importance: entry.importance(),
                 occurred_at: entry.occurred_at(),
                 source_date,
+                metadata: entry.metadata().clone(),
                 provenance: entry.provenance().clone(),
             },
         })

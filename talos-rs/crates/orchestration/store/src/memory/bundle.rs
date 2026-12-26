@@ -68,6 +68,7 @@ impl MemoryStore {
                     source
                         .records
                         .iter()
+                        .filter(|record| !record.record.metadata.archived)
                         .map(|record| record.record.title.clone())
                         .collect(),
                 )

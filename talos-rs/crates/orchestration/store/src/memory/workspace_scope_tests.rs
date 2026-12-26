@@ -3,9 +3,14 @@ use sqlx::Row;
 use super::super::store::SQLITE_MIGRATOR;
 
 #[tokio::test]
-async fn memory_index_uses_single_workspace_scoped_init_migration() {
-    assert_eq!(SQLITE_MIGRATOR.iter().count(), 1);
-    assert_eq!(SQLITE_MIGRATOR.iter().next().map(|m| m.version), Some(1));
+async fn memory_index_preserves_workspace_scope_across_lifecycle_migration() {
+    assert_eq!(
+        SQLITE_MIGRATOR
+            .iter()
+            .map(|m| m.version)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
 
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(1)

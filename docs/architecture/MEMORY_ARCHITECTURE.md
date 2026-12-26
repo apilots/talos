@@ -56,6 +56,45 @@ records dated experiences with structured provenance (`generated.by` via
 Dream memory records `provider/<provider_kind>` (e.g., `provider/kernel`)
 alongside the source Session/range.
 
+### Dated entry lifecycle
+
+New entries append the following fields to the existing field block after
+importance and any generated source range, before the blank line and body.
+For example, an event at Unix second 1784251800 with a one-day lifetime has
+
+```markdown
+- **Durability:** temporary
+- **Expires At:** 1784338200
+- **Archived:** false
+- **Project ID:** project-a
+```
+
+Permanent entries omit `Expires At`. Temporary entries require a valid Unix
+second strictly after `Occurred At`. Formation accepts an optional positive
+integer `ttl_seconds` on a new candidate and computes the absolute expiry once
+from the source event. Omission means permanent. A legacy block with none of
+these fields is permanent, active and unassigned. Reading, appending to or
+rebuilding a legacy file leaves existing blocks intact. A whole-file edit must
+specify lifecycle changes explicitly. Removing the block cannot silently
+reactivate an expired or archived entry.
+
+The execution Session binding supplies the optional project ID during both
+compaction and maintenance. The model cannot set attribution. Same-day formation
+compares entries only within the same project, including unassigned with
+unassigned. Project attribution stays immutable on whole-file edits, as do
+the occurrence time and generated Session range. User and Workspace remain
+the authorization boundary.
+
+To soft-archive an entry, change `Archived` to `true` through the versioned
+whole-file editor. Keep its dated block and provenance in place. The source
+and SQLite projection retain it for recovery and idempotent retries. Search,
+direct memory lookup, same-day formation and bundle navigation summaries omit
+archived items. The day remains listed for editing and restoring the flag.
+Bundle revisions fingerprint the full source, including archived entries.
+At or after the expiry second, ordinary search, ID lookup and formation prompts
+exclude an entry immediately, even without maintenance. Expiry does not change
+the archive flag, the editable Markdown or its index projection.
+
 ## Writes and partial failure
 
 ```text

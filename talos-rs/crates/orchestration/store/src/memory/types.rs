@@ -39,6 +39,7 @@ pub struct MemoryRecord {
     pub importance: MemoryImportance,
     pub occurred_at: i64,
     pub source_date: DreamMemoryDate,
+    pub metadata: talos_memory::DreamMemoryMetadata,
     pub provenance: DreamMemoryProvenance,
 }
 
@@ -106,6 +107,7 @@ impl MemoryIndexScope {
 
 #[derive(Debug, Clone)]
 pub(super) struct ParsedMemoryRecord {
+    pub has_explicit_metadata: bool,
     pub record: MemoryRecord,
 }
 

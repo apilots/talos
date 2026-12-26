@@ -280,11 +280,13 @@ fn memory_batch(
     body: &str,
 ) -> MemoryWriteBatch {
     MemoryWriteBatch {
+        project_id: None,
         session_id: session_id.to_string(),
         occurred_at,
         source_from_seq,
         source_until_seq,
         candidates: vec![MemoryCandidate {
+            ttl_seconds: None,
             title: "Durable memory".to_string(),
             body: body.to_string(),
             kind: MemoryKind::Fact,
@@ -517,11 +519,13 @@ async fn write_batch_is_idempotent_and_immediately_searchable() {
     assert!(workspace.path().join("memory/index.md").exists());
     assert!(!workspace.path().join("memory/log.md").exists());
     let batch = MemoryWriteBatch {
+        project_id: None,
         session_id: "session-1".to_string(),
         occurred_at: 1_784_251_800,
         source_from_seq: 12,
         source_until_seq: 18,
         candidates: vec![MemoryCandidate {
+            ttl_seconds: None,
             title: "Durable preference".to_string(),
             body: "The user prefers concise architecture proposals.".to_string(),
             kind: MemoryKind::Preference,
@@ -942,4 +946,159 @@ async fn committed_markdown_recovers_a_stale_index_on_the_next_read_boundary() {
 
     assert_eq!(records.len(), 1);
     assert!(!workspace.path().join(".dream-memory-index-stale").exists());
+}
+
+#[tokio::test]
+async fn lifecycle_survives_edits_archive_rebuild_and_restore() {
+    let (workspace, store, scope) = test_memory_env().await;
+    let mut batch = memory_batch("s1", 1_784_251_800, 1, 3, "archipelago");
+    batch.project_id = Some("project-a".to_string());
+    batch.candidates[0].ttl_seconds = std::num::NonZeroU64::new(3_000_000_000);
+    write_current_batch(&store, &scope, &batch).await.unwrap();
+    let first = store
+        .search(&scope, &search_query("archipelago"))
+        .await
+        .unwrap()
+        .remove(0)
+        .memory;
+    assert_eq!(
+        first.metadata.durability,
+        talos_memory::MemoryDurability::Temporary {
+            expires_at: 4_784_251_800
+        }
+    );
+    assert_eq!(
+        first.metadata.project_id.as_ref().unwrap().as_str(),
+        "project-a"
+    );
+    let id = first.memory_id.as_str();
+    let date = "2026-07-17";
+    let path = workspace.path().join("memory/2026-07-17.md");
+    let original = fs::read_to_string(&path).unwrap();
+    let stale = dream_write_request(workspace.path(), &batch);
+    let forged = original.replace("project-a", "project-b");
+    assert!(replace_doc(&store, &scope, date, &original, &forged)
+        .await
+        .is_err());
+    let invalid = original.replace("temporary", "permanent");
+    assert!(replace_doc(&store, &scope, date, &original, &invalid)
+        .await
+        .is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    let archived = original.replace("Archived:** false", "Archived:** true");
+    replace_doc(&store, &scope, date, &original, &archived)
+        .await
+        .unwrap();
+    assert!(store
+        .write_batch(&scope, "memory", UTC, &stale)
+        .await
+        .is_err());
+    write_current_batch(&store, &scope, &batch).await.unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), archived);
+    fs::remove_file(workspace.path().join("memory/index.md")).unwrap();
+    fs::remove_file(workspace.path().join("memory/log.md")).unwrap();
+    let fresh = MemoryStore::in_memory().await.unwrap();
+    for _ in 0..2 {
+        fresh.rebuild_scope(&scope, "memory", UTC).await.unwrap();
+        assert_eq!(search_len(&fresh, &scope, "ar").await, 0);
+        assert_eq!(search_len(&fresh, &scope, "archipelago").await, 0);
+        assert!(fresh.get(&scope, id).await.unwrap().is_none());
+        let saved: (String, i64, bool, String, String, i64, i64) = sqlx::query_as(
+            "SELECT durability, expires_at, archived, project_id, session_id, source_from_seq, source_until_seq FROM memory_entries WHERE memory_id=?"
+        ).bind(id).fetch_one(&fresh.pool).await.unwrap();
+        assert_eq!(
+            saved,
+            (
+                "temporary".into(),
+                4_784_251_800,
+                true,
+                "project-a".into(),
+                "s1".into(),
+                1,
+                3
+            )
+        );
+        assert!(
+            !fs::read_to_string(workspace.path().join("memory/index.md"))
+                .unwrap()
+                .contains(&first.title)
+        );
+    }
+    replace_doc(&fresh, &scope, date, &archived, &original)
+        .await
+        .unwrap();
+    assert_eq!(fresh.get(&scope, id).await.unwrap().unwrap(), first);
+}
+
+#[tokio::test]
+async fn lifecycle_migration_preserves_existing_rows() {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    use sqlx::migrate::Migrate;
+    let migrations = &super::store::SQLITE_MIGRATOR;
+    {
+        let mut connection = pool.acquire().await.unwrap();
+        connection.ensure_migrations_table().await.unwrap();
+        connection
+            .apply(migrations.iter().next().unwrap())
+            .await
+            .unwrap();
+    }
+    sqlx::query("INSERT INTO memory_entries (workspace_id,user_id,workspace_root,memory_id,title,body,kind,importance,occurred_at,source_path,source_date) VALUES ('w','u','root',?,'title','body','fact','normal',1784251800,'memory/2026-07-17.md','2026-07-17')")
+        .bind(TEST_ID).execute(&pool).await.unwrap();
+    migrations.run(&pool).await.unwrap();
+    let scope = memory_scope_for_workspace(std::path::Path::new("root"), "w", "u");
+    let store = MemoryStore { pool };
+    let record = store.get(&scope, TEST_ID).await.unwrap().unwrap();
+    assert_eq!(
+        record.metadata,
+        talos_memory::DreamMemoryMetadata::default()
+    );
+    assert_eq!(search_len(&store, &scope, "title").await, 1);
+}
+
+#[tokio::test]
+async fn expired_entries_remain_editable_but_are_not_retrieved_after_rebuild() {
+    let (workspace, store, scope) = test_memory_env().await;
+    let mut batch = memory_batch("s1", 946_684_800, 1, 3, "rhinoceros");
+    batch.candidates[0].ttl_seconds = std::num::NonZeroU64::new(10);
+    write_current_batch(&store, &scope, &batch).await.unwrap();
+    let file = workspace.path().join("memory/2000-01-01.md");
+    let original = fs::read_to_string(&file).unwrap();
+    let fresh = MemoryStore::in_memory().await.unwrap();
+    fresh.rebuild_scope(&scope, "memory", UTC).await.unwrap();
+    for index in [&store, &fresh] {
+        let id: String = sqlx::query_scalar(
+            "SELECT memory_id FROM memory_entries WHERE expires_at=946684810 AND archived=0",
+        )
+        .fetch_one(&index.pool)
+        .await
+        .unwrap();
+        assert_eq!(search_len(index, &scope, "rh").await, 0);
+        assert_eq!(search_len(index, &scope, "rhinoceros").await, 0);
+        assert!(index.get(&scope, &id).await.unwrap().is_none());
+    }
+    assert_eq!(fs::read_to_string(file).unwrap(), original);
+    let stripped = original.replace(
+        "- **Durability:** temporary\n- **Expires At:** 946684810\n- **Archived:** false\n",
+        "",
+    );
+    assert!(
+        replace_doc(&fresh, &scope, "2000-01-01", &original, &stripped)
+            .await
+            .unwrap_err()
+            .is_code(talos_error::ErrorCode::Conflict)
+    );
+    let updated = original.replace("rhinoceros", "edited");
+    replace_doc(&fresh, &scope, "2000-01-01", &original, &updated)
+        .await
+        .unwrap();
+    let permanent = updated.replace("temporary\n- **Expires At:** 946684810", "permanent");
+    replace_doc(&fresh, &scope, "2000-01-01", &updated, &permanent)
+        .await
+        .unwrap();
+    assert_eq!(search_len(&fresh, &scope, "edited").await, 1);
 }

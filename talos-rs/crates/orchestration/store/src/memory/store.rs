@@ -405,7 +405,7 @@ async fn replace_source(
         let record = &parsed.record;
         let provenance = SqliteProvenance::from_domain(&record.provenance)?;
         sqlx::query(
-            "INSERT INTO memory_entries (workspace_id, user_id, workspace_root, memory_id, title, body, kind, importance, occurred_at, session_id, source_from_seq, source_until_seq, source_path, source_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO memory_entries (workspace_id, user_id, workspace_root, memory_id, title, body, kind, importance, occurred_at, session_id, source_from_seq, source_until_seq, source_path, source_date, durability, expires_at, archived, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(scope.workspace_id())
         .bind(scope.user_id())
@@ -421,6 +421,10 @@ async fn replace_source(
         .bind(provenance.source_until_seq)
         .bind(&source.source_path)
         .bind(record.source_date.to_string())
+        .bind(record.metadata.durability.as_str())
+        .bind(record.metadata.durability.expires_at())
+        .bind(record.metadata.archived)
+        .bind(record.metadata.project_id.as_ref().map(talos_memory::MemoryProjectId::as_str))
         .execute(&mut **transaction)
         .await
         .map_err(storage_error("insert memory entry"))?;

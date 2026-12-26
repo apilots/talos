@@ -100,6 +100,40 @@ pub(crate) fn attach_stored_session_scope(
 }
 
 impl SqliteExecutionStore {
+    /// Read attribution from the same execution binding that owns the memory cursor.
+    pub async fn memory_formation_state(
+        &self,
+        session_id: &str,
+        scope: &talos_memory::MemoryScope,
+    ) -> TalosResult<(u64, Option<String>)> {
+        let (binding, generation, progress): (String, i64, i64) = sqlx::query_as(
+            "SELECT binding_json, generation, memory_processed_until FROM sessions
+             WHERE session_key = ? AND binding_json IS NOT NULL AND NOT retired",
+        )
+        .bind(session_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(database_error)?
+        .ok_or_else(TalosError::authorization_denied)?;
+        let saved: AgentSessionContext = decode(&binding)?;
+        // As for history reads, the binding owns logical identity. The execution runtime
+        // resolves the current local root, which may differ after a workspace move.
+        if saved.session_id != session_id
+            || saved.workspace.user_id != scope.user_id
+            || saved.workspace.workspace_id != scope.workspace_id
+        {
+            return Err(TalosError::authorization_denied());
+        }
+        let project = resolve_session_scope(&self.pool, session_id, &binding, generation, None)
+            .await?
+            .and_then(|saved| saved.project_id);
+        Ok((
+            u64::try_from(progress)
+                .map_err(|_| TalosError::internal("Invalid memory progress."))?,
+            project,
+        ))
+    }
+
     /// Only an absent row can be initialized by a trusted client.
     pub async fn primary_session_state(
         &self,

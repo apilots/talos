@@ -257,3 +257,29 @@ async fn only_missing_sessions_can_be_initialized() {
         Some(talos_agent_api::ActiveTurnState::WaitingForInput)
     );
 }
+
+#[tokio::test]
+async fn memory_formation_state_uses_authorized_session_project_and_legacy_admission() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SqliteExecutionStore::open(&dir.path().join("execution.sqlite"))
+        .await
+        .unwrap();
+    let binding = start(&store, "s1", Some("project"), 50).await;
+    let mut scope = talos_memory::MemoryScope {
+        workspace_id: binding.workspace.workspace_id,
+        user_id: binding.workspace.user_id,
+        workspace_root: binding.workspace.root,
+    };
+    assert_eq!(
+        store.memory_formation_state("s1", &scope).await.unwrap(),
+        (0, Some("project".to_string()))
+    );
+    sqlx::query("UPDATE sessions SET binding_json=json_remove(binding_json, '$._execution_scope') WHERE session_key='s1'")
+        .execute(&store.pool).await.unwrap();
+    assert_eq!(
+        store.memory_formation_state("s1", &scope).await.unwrap(),
+        (0, Some("project".to_string()))
+    );
+    scope.user_id = "bob".into();
+    assert!(store.memory_formation_state("s1", &scope).await.is_err());
+}

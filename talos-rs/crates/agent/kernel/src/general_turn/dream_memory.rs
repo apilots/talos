@@ -2,7 +2,7 @@ use super::dream_memory_prompt::{
     date_for_timestamp, formation_user_prompt, DreamMemoryFormationMode,
     DREAM_MEMORY_FORMATION_PROMPT,
 };
-use super::memory_summary::validate_memory_candidates;
+use super::memory_summary::resolve_memory_candidates;
 use super::*;
 use talos_llm_provider::ChatResponse;
 
@@ -26,8 +26,8 @@ where
         kernel_config,
         ..
     } = params;
-    let memory_processed_until_event_seq = memory_progress_store
-        .processed_until_event_seq(session_id)
+    let (memory_processed_until_event_seq, project_id) = memory_progress_store
+        .memory_formation_state(session_id, memory_scope)
         .await?;
     let cursor =
         (memory_processed_until_event_seq > 0).then_some(talos_prompt::CompactPromptCursor {
@@ -54,7 +54,10 @@ where
     };
     let occurred_at = coverage.occurred_at;
     let date = date_for_timestamp(occurred_at, &kernel_config.timezone)?;
-    let snapshot = dream_memory_store.read_day(memory_scope, date).await?;
+    let snapshot = dream_memory_store
+        .read_day(memory_scope, date)
+        .await?
+        .for_formation(project_id.as_deref(), Utc::now().timestamp());
     let response = model_call(vec![
         ChatMessage::system(DREAM_MEMORY_FORMATION_PROMPT),
         ChatMessage::user(formation_user_prompt(
@@ -83,12 +86,13 @@ where
             ),
         );
     };
-    validate_memory_candidates(&memory_candidates)?;
+    let memory_candidates = resolve_memory_candidates(memory_candidates, &coverage)?;
     params
         .commit_memory(
             &snapshot,
             memory_processed_until_event_seq,
-            coverage,
+            project_id,
+            &coverage,
             memory_candidates,
         )
         .await?;
