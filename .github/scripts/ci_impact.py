@@ -34,6 +34,7 @@ SERVER_TARGETS = {
     'memory': 'case:07_memory/workspace_docs_api',
     'app-server': 'case:09_app_server/smoke_e2e\ncase:09_app_server/desktop_recovery\ncase:09_app_server/session_ownership',
     'automation': AUTOMATION_TARGET,
+    'gateway-contracts': 'group:25_gateway_contracts',
     'registration': 'case:09_app_server/computer_deletion',
     'files': 'group:12_files', 'sandbox': 'group:14_sandbox',
     'output-logs': 'case:06_tools/output_logs',
@@ -362,6 +363,11 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                           'talos-e2e/scenarios/05_cli/bilingual_chat.sh',
                           'talos-e2e/scenarios/06_tools/http_bash.sh'):
                 result.targets['server'].add(SERVER_TARGETS['http-chat'])
+            elif path in ('talos-e2e/scripts/gateway_contract.py',
+                          'talos-e2e/scenarios/25_gateway_contracts/requirements.json'):
+                result.targets['server'].add(SERVER_TARGETS['gateway-contracts'])
+            elif rel_case.startswith('25_gateway_contracts/') and rel_case.endswith('.sh'):
+                result.targets['server'].add('case:' + rel_case.removesuffix('.sh'))
             elif path.startswith('talos-e2e/scripts/mock') and path.endswith('.py'):
                 result.targets['server'].add(SERVER_TARGETS['http-chat'])
                 result.targets['tui'].add(CLI_MOCK_TARGET)
@@ -492,6 +498,12 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
         else:
             # Unclassified product/build inputs must never become an implicit skip.
             result.full(rust, frontend)
+    if any(path.startswith(('talos-e2e/scripts/multi_computer/fixture.py',
+                            'talos-e2e/scripts/computer_workspace/deletion_auth_fixture.py',
+                            'talos-e2e/scripts/mock_common.py', 'talos-e2e/scripts/mock_config.py',
+                            'talos-e2e/scripts/mock_tool_helpers.py', 'talos-rs/crates/common/llm/mock/'))
+           for path in paths):
+        result.targets['server'].add(SERVER_TARGETS['gateway-contracts'])
     if any(path.startswith('talos-rs/crates/common/llm/mock/') for path in paths):
         result.harness = True
         result.targets['tui'].update({EXEC_TARGET, IMAGE_EVIDENCE_TARGET, CLI_MOCK_TARGET})
@@ -514,6 +526,8 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
         result.targets['webui'].add(AUTOMATION_WEB_TARGET)
     affected = rust.closure(direct_rust, reverse=True)
     result.rust.update(affected)
+    if affected & {'talos-app-server-test-client', 'app-server'}:
+        result.targets['server'].add(SERVER_TARGETS['gateway-contracts'])
     if affected & {'talos-service', 'talos-tools', 'talos-skills', 'talos-sdk'}:
         result.targets['server'].add(AUTOMATION_TARGET)
         result.targets['webui'].add(AUTOMATION_WEB_TARGET)
@@ -591,5 +605,8 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
             add_migrated(groups={'13_interaction'}, categories={'desktop'})
     if result.is_full:
         add_migrated()
+    if SERVER_TARGETS['gateway-contracts'] in result.targets['server']:
+        result.targets['server'] = {target for target in result.targets['server']
+                                    if not target.startswith('case:25_gateway_contracts/')}
     result.mcp |= 'talos-mcp' in affected
     return result
