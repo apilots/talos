@@ -43,7 +43,7 @@ pub struct ExecutionRuntime {
     #[cfg(test)]
     tool_registry: Arc<ToolRegistry>,
     plugin_manager: PluginManagerService,
-    memory_service: MemoryService,
+    pub(crate) memory_service: MemoryService,
     user_workspace_memory: Arc<UserWorkspaceMemoryService>,
     mcp: Arc<talos_mcp::TalosMcpRuntime>,
     browser: Arc<talos_browser::BrowserRuntime>,

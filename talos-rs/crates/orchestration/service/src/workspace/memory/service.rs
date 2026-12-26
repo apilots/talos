@@ -41,9 +41,12 @@ pub struct MemoryService {
     memory_dirname: String,
     live_config: Option<Arc<RwLock<TalosConfig>>>,
     session_search: Option<SessionSearch>,
+    reviewed_pairs: Arc<std::sync::Mutex<consolidation::ReviewedPairs>>,
     query_rewrite_enabled: bool,
 }
 
+#[path = "consolidation.rs"]
+mod consolidation;
 #[path = "session_search.rs"]
 mod session_search;
 use session_search::SessionSearch;
@@ -67,6 +70,7 @@ impl MemoryService {
             memory_dirname,
             live_config: None,
             session_search: None,
+            reviewed_pairs: Arc::default(),
             query_rewrite_enabled: base_config.memory.query_rewrite_enabled,
         })
     }

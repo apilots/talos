@@ -2,6 +2,8 @@ mod bundle;
 mod document;
 mod entry_codec;
 mod error;
+mod formation;
+pub use formation::{FormationStamp, MemoryContribution};
 mod profile;
 mod types;
 

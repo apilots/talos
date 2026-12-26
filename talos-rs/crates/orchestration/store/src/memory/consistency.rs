@@ -117,6 +117,7 @@ impl MemoryStore {
             if existing.occurred_at != record.occurred_at
                 || existing.provenance != record.provenance
                 || existing.metadata.project_id != record.metadata.project_id
+                || existing.formation != record.formation
             {
                 return Err(TalosError::new(
                     talos_error::ErrorCode::Conflict,

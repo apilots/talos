@@ -716,6 +716,44 @@ async fn finish_turn(
         .unwrap();
 }
 
+#[tokio::test]
+async fn concurrent_memory_usage_records_every_completed_call_once() {
+    let root = tempfile::tempdir().unwrap();
+    let store = SqliteExecutionStore::open(&root.path().join("usage.db"))
+        .await
+        .unwrap();
+    admit(&store).await;
+    let session = session();
+    let record = |index: u8| {
+        let call = test_model_usage(&format!("request-{index}"), "test", "inner", 1_784_251_800);
+        let owner = &store;
+        let binding = &session;
+        async move {
+            owner
+                .record_memory_usage(binding, talos_types::ModelUsageKind::Memory, &call)
+                .await
+                .unwrap();
+        }
+    };
+    for i in 0..4 {
+        tokio::join!(
+            record(i * 3),
+            record(i * 3 + 1),
+            record(i * 3 + 2),
+            record(i * 3)
+        );
+    }
+    assert_eq!(
+        store
+            .read_profile("alice")
+            .await
+            .unwrap()
+            .usage
+            .total_tokens,
+        36
+    );
+}
+
 fn test_model_usage(
     request_id: &str,
     provider: &str,

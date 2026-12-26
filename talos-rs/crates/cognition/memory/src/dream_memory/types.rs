@@ -289,7 +289,8 @@ pub struct DreamMemoryMetadata {
 /// One validated business entry in a Dream Memory document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DreamMemoryEntry {
-    metadata: Option<DreamMemoryMetadata>,
+    pub(super) formation: Option<super::FormationStamp>,
+    pub(super) metadata: Option<DreamMemoryMetadata>,
     memory_id: MemoryId,
     title: String,
     body: String,
@@ -450,6 +451,7 @@ impl DreamMemoryEntryBuilder {
 
     pub fn build(self) -> DreamMemoryResult<DreamMemoryEntry> {
         let entry = DreamMemoryEntry {
+            formation: None,
             metadata: self.metadata,
             memory_id: required(self.memory_id, "Dream Memory id")?,
             title: required(self.title, "Dream Memory title")?,

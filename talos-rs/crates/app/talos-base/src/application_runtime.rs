@@ -196,7 +196,8 @@ pub(crate) async fn build_application_runtime_with_policy(
     let dream_memory_maintenance = talos_service::DreamMemoryMaintenance::new(
         service.clone(),
         config.automation.dream_memory_maintenance.clone(),
-    );
+    )
+    .with_memory_service(execution.memory_service.clone());
     use talos_store::automation::native_jobs::NativeJobControlStore;
     let native_job_controls = Arc::new(crate::native_job_controls::YamlNativeJobControlStore::new(
         config.source_path(),

@@ -128,9 +128,15 @@ impl MemoryStore {
         timezone: Tz,
     ) -> TalosResult<()> {
         let index_scope = MemoryIndexScope::from_scope(scope)?;
-        let sources = load_sources(scope, memory_dirname, timezone).await?;
+        let mut sources = load_sources(scope, memory_dirname, timezone).await?;
         validate_scope_sources(&sources)?;
         mark_index_stale(&scope.workspace_root).await?;
+        if super::maintenance::recover_replacements(scope, memory_dirname, timezone, &sources)
+            .await?
+        {
+            sources = load_sources(scope, memory_dirname, timezone).await?;
+            validate_scope_sources(&sources)?;
+        }
         self.sync_bundle_unlocked(
             scope,
             memory_dirname,
@@ -229,11 +235,7 @@ impl MemoryStore {
     }
 }
 
-pub(super) async fn load_sources(
-    scope: &MemoryScope,
-    memory_dirname: &str,
-    timezone: Tz,
-) -> TalosResult<Vec<ParsedMemorySource>> {
+pub(super) fn source_paths(scope: &MemoryScope, memory_dirname: &str) -> TalosResult<Vec<PathBuf>> {
     MemoryIndexScope::from_scope(scope)?;
     let memory_dir = scope.workspace_root.join(memory_dirname);
     let Some(entries) = talos_fs::read_directory(&memory_dir)? else {
@@ -252,6 +254,15 @@ pub(super) async fn load_sources(
         })
         .collect::<Vec<_>>();
     paths.sort();
+    Ok(paths)
+}
+
+pub(super) async fn load_sources(
+    scope: &MemoryScope,
+    memory_dirname: &str,
+    timezone: Tz,
+) -> TalosResult<Vec<ParsedMemorySource>> {
+    let paths = source_paths(scope, memory_dirname)?;
     let mut sources = Vec::with_capacity(paths.len());
     for path in paths {
         let name = path
@@ -405,7 +416,7 @@ async fn replace_source(
         let record = &parsed.record;
         let provenance = SqliteProvenance::from_domain(&record.provenance)?;
         sqlx::query(
-            "INSERT INTO memory_entries (workspace_id, user_id, workspace_root, memory_id, title, body, kind, importance, occurred_at, session_id, source_from_seq, source_until_seq, source_path, source_date, durability, expires_at, archived, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO memory_entries (workspace_id, user_id, workspace_root, memory_id, title, body, kind, importance, occurred_at, session_id, source_from_seq, source_until_seq, source_path, source_date, durability, expires_at, archived, project_id, formation) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(scope.workspace_id())
         .bind(scope.user_id())
@@ -425,6 +436,7 @@ async fn replace_source(
         .bind(record.metadata.durability.expires_at())
         .bind(record.metadata.archived)
         .bind(record.metadata.project_id.as_ref().map(talos_memory::MemoryProjectId::as_str))
+        .bind(record.formation.as_ref().map(talos_memory::FormationStamp::encode).transpose().map_err(super::source::map_dream_memory_error)?)
         .execute(&mut **transaction)
         .await
         .map_err(storage_error("insert memory entry"))?;

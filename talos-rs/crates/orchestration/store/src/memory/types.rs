@@ -40,6 +40,7 @@ pub struct MemoryRecord {
     pub occurred_at: i64,
     pub source_date: DreamMemoryDate,
     pub metadata: talos_memory::DreamMemoryMetadata,
+    pub formation: Option<talos_memory::FormationStamp>,
     pub provenance: DreamMemoryProvenance,
 }
 

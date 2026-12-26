@@ -16,7 +16,7 @@ pub(super) fn to_knowledge_entry(entry: &DreamMemoryEntry) -> DreamMemoryResult<
         .key(entry.memory_id().as_str())
         .section(MEMORIES_SECTION)
         .title(entry.title())
-        .body(render_entry_body(entry))
+        .body(render_entry_body(entry)?)
         .build()
         .map_err(Into::into)
 }
@@ -113,12 +113,23 @@ pub(super) fn from_knowledge_entry(
     } else {
         None
     };
+    let formation = fields
+        .get("Formation")
+        .map(|value| {
+            expected_order.push("Formation");
+            if metadata.is_none() || !matches!(provenance, DreamMemoryProvenance::Generated { .. })
+            {
+                return Err(invalid_document("invalid Dream Memory formation owner"));
+            }
+            super::FormationStamp::parse(value)
+        })
+        .transpose()?;
     if field_order != expected_order {
         return Err(invalid_document(
             "Dream Memory entry fields are not in canonical order",
         ));
     }
-    let parsed = DreamMemoryEntry::builder()
+    let mut parsed = DreamMemoryEntry::builder()
         .memory_id(MemoryId::parse(entry.key.as_str())?)
         .title(entry.title.clone())
         .body(body.to_string())
@@ -128,11 +139,12 @@ pub(super) fn from_knowledge_entry(
         .importance(importance)
         .provenance(provenance)
         .build()?;
+    parsed.formation = formation;
     parsed.validate_for(context)?;
     Ok(parsed)
 }
 
-fn render_entry_body(entry: &DreamMemoryEntry) -> String {
+pub(super) fn render_entry_body(entry: &DreamMemoryEntry) -> DreamMemoryResult<String> {
     let mut fields = vec![format!("- **Occurred At:** {}", entry.occurred_at())];
     if let DreamMemoryProvenance::Generated { session_id, .. } = entry.provenance() {
         fields.push(format!("- **Session:** {}", session_id.as_str()));
@@ -164,7 +176,10 @@ fn render_entry_body(entry: &DreamMemoryEntry) -> String {
     if let Some(project) = &metadata.project_id {
         fields.push(format!("- **Project ID:** {}", project.as_str()));
     }
-    format!("{}\n\n{}", fields.join("\n"), entry.body())
+    if let Some(formation) = entry.formation() {
+        fields.push(format!("- **Formation:** {}", formation.encode()?));
+    }
+    Ok(format!("{}\n\n{}", fields.join("\n"), entry.body()))
 }
 
 fn parse_field(line: &str) -> DreamMemoryResult<(String, String)> {
@@ -183,6 +198,7 @@ fn parse_field(line: &str) -> DreamMemoryResult<(String, String)> {
         "Expires At",
         "Archived",
         "Project ID",
+        "Formation",
     ];
     if !allowed.contains(&content.0) || content.1.is_empty() || content.1.lines().count() != 1 {
         return Err(invalid_document("unknown Dream Memory entry field"));

@@ -15,12 +15,7 @@ pub(super) fn source_from_markdown(
     timezone: Tz,
 ) -> TalosResult<ParsedMemorySource> {
     let source_date = source_date(source_path)?;
-    let context = DreamMemoryDocumentContext::new(
-        MemoryUserId::parse(user_id.to_string()).map_err(map_dream_memory_error)?,
-        source_date,
-        MemoryTimezone::new(timezone),
-    );
-    let document = DreamMemoryDocument::parse(context, content).map_err(map_dream_memory_error)?;
+    let document = parse_day(user_id, source_date, content, timezone)?;
     let records = document
         .entries()
         .iter()
@@ -35,6 +30,7 @@ pub(super) fn source_from_markdown(
                 occurred_at: entry.occurred_at(),
                 source_date,
                 metadata: entry.metadata().clone(),
+                formation: entry.formation().cloned(),
                 provenance: entry.provenance().clone(),
             },
         })
@@ -79,4 +75,18 @@ fn sha256_hex(bytes: &[u8]) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+pub(super) fn parse_day(
+    user_id: &str,
+    source_date: DreamMemoryDate,
+    content: &str,
+    timezone: Tz,
+) -> TalosResult<DreamMemoryDocument> {
+    let context = DreamMemoryDocumentContext::new(
+        MemoryUserId::parse(user_id.to_string()).map_err(map_dream_memory_error)?,
+        source_date,
+        MemoryTimezone::new(timezone),
+    );
+    DreamMemoryDocument::parse(context, content).map_err(map_dream_memory_error)
 }

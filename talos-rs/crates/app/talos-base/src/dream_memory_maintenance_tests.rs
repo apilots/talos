@@ -135,6 +135,8 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         dream_completion_response(&candidate_response("first")),
         dream_completion_response(&candidate_response("second")),
         dream_completion_response(&candidate_response("failed-metrics")),
+        dream_completion_response(r#"[{"group":0,"action":"skip"}]"#),
+        dream_completion_response(r#"[{"group":0,"action":"covered"}]"#),
         dream_completion_response("invalid formation"),
         dream_completion_response("Execution-owned title"),
         dream_completion_response("  "),
@@ -259,7 +261,8 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
             max_batches: 1,
             ..DreamMemoryMaintenanceConfig::default()
         },
-    );
+    )
+    .with_memory_service(execution.memory_service.clone());
 
     // Each scheduled run has room for just one of the two bindings.
     for _ in 0..2 {
@@ -427,6 +430,46 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         3,
         "consumed execution usage must not be charged again"
     );
+    // Both sessions are caught up. Only one user has cross-day candidates.
+    seed_cross_day_sources(&u1_workspace, &agent_kernel.timezone);
+    for _ in 0..6 {
+        assert_eq!(
+            maintenance.run().await.unwrap(),
+            DreamMemoryMaintenanceReport::default()
+        );
+    }
+    let requests = model_server.requests();
+    assert_eq!(
+        requests.len(),
+        5,
+        "skip must not repeatedly bill or block the next project"
+    );
+    assert_eq!(requests[3].1["model"], "execution-inner");
+    let first = requests[3].1["messages"].to_string();
+    assert!(first.contains("separate-project"));
+    assert!(!first.contains("temporary release channel"));
+    let prompt = requests[4].1["messages"].to_string();
+    assert!(prompt.contains("temporary release channel"));
+    assert!(!prompt.contains("identical note"));
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM turn_usage WHERE usage_kind='dream'")
+            .fetch_one(&execution_pool)
+            .await
+            .unwrap(),
+        5
+    );
+    let old = std::fs::read_to_string(u1_workspace.join("memory/2026-07-18.md")).unwrap();
+    let new = std::fs::read_to_string(u1_workspace.join("memory/2026-07-19.md")).unwrap();
+    assert_eq!(old.matches("Archived:** true").count(), 2);
+    assert_eq!(new.matches("Archived:** true").count(), 2);
+    assert_eq!(new.matches("Archived:** false").count(), 3);
+    assert_eq!(
+        new.matches("temporary release channel is blue in staging")
+            .count(),
+        2
+    );
+    assert!(!new.contains("temporary release channel is blue."));
+
     let pending_cursor = dream_state(&execution, &exec_config, "s1", "u1").await.0;
     seed_execution_turn(
         &execution,
@@ -455,7 +498,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
             .fetch_one(&execution_pool)
             .await
             .unwrap(),
-        4,
+        6,
         "paid model usage survives formation failure"
     );
     let mut empty = session_record("empty-session", "u1", 0);
@@ -571,7 +614,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         "successful and malformed paid titles are each charged once"
     );
     let recorded_requests = model_server.requests();
-    assert_eq!(recorded_requests.len(), 6);
+    assert_eq!(recorded_requests.len(), 8);
     for (headers, _) in &recorded_requests {
         let request_line = headers.lines().next().unwrap_or_default();
         assert!(
@@ -592,6 +635,58 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         !memory_path.exists(),
         "Dream Memory maintenance failure must not create User Workspace Memory"
     );
+}
+
+fn seed_cross_day_sources(root: &std::path::Path, timezone: &str) {
+    use talos_memory::{MemoryCandidate, MemoryProducer, MemoryWriteBatch};
+    let candidate = |body: &str| MemoryCandidate {
+        ttl_seconds: std::num::NonZeroU64::new(3_000_000_000),
+        title: "Channel".into(),
+        body: body.into(),
+        kind: talos_types::MemoryKind::Fact,
+        importance: talos_types::MemoryImportance::Normal,
+    };
+    for (offset, body) in [
+        (1, "temporary release channel is blue."),
+        (2, "temporary release channel is blue in staging"),
+    ] {
+        let date = format!("2026-07-{}", 17 + offset);
+        let time = 1_784_251_800 + 86_400 * offset;
+        let context = DreamMemoryDocumentContext::new(
+            MemoryUserId::parse("u1").unwrap(),
+            DreamMemoryDate::parse(&date).unwrap(),
+            MemoryTimezone::new(talos_config::parse_timezone(timezone).unwrap()),
+        );
+        let mut doc = DreamMemoryDocument::new(
+            context,
+            MemoryProducer::Provider(talos_types::AgentProviderKind::Kernel),
+            time,
+        )
+        .unwrap();
+        doc.append_batch(&MemoryWriteBatch {
+            session_id: format!("seed-{offset}"),
+            project_id: Some("same-project".into()),
+            occurred_at: time,
+            source_from_seq: 1,
+            source_until_seq: 3,
+            candidates: vec![candidate(body), candidate("identical note")],
+        })
+        .unwrap();
+        doc.append_batch(&MemoryWriteBatch {
+            session_id: format!("skip-{offset}"),
+            project_id: Some("separate-project".into()),
+            occurred_at: time + 1,
+            source_from_seq: 1,
+            source_until_seq: 3,
+            candidates: vec![candidate(&format!("separate maintenance windows {offset}"))],
+        })
+        .unwrap();
+        std::fs::write(
+            root.join(format!("memory/{date}.md")),
+            doc.render().unwrap(),
+        )
+        .unwrap();
+    }
 }
 
 fn completed_history_events(

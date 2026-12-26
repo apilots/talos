@@ -9,7 +9,7 @@ async fn memory_index_preserves_workspace_scope_across_lifecycle_migration() {
             .iter()
             .map(|m| m.version)
             .collect::<Vec<_>>(),
-        [1, 2]
+        [1, 2, 3]
     );
 
     let pool = sqlx::sqlite::SqlitePoolOptions::new()

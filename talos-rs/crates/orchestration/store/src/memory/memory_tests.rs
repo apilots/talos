@@ -14,6 +14,8 @@ use talos_memory::{
     MemorySessionId, MemoryTimezone, MemoryUserId, MemoryWriteBatch,
 };
 
+#[path = "maintenance_tests.rs"]
+mod maintenance_tests;
 #[path = "workspace_scope_tests.rs"]
 mod workspace_scope_tests;
 
@@ -1083,7 +1085,12 @@ async fn expired_entries_remain_editable_but_are_not_retrieved_after_rebuild() {
         assert!(index.get(&scope, &id).await.unwrap().is_none());
     }
     assert_eq!(fs::read_to_string(file).unwrap(), original);
-    let stripped = original.replace(
+    let stripped = original
+        .lines()
+        .filter(|line| !line.starts_with("- **Formation:** "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let stripped = stripped.replace(
         "- **Durability:** temporary\n- **Expires At:** 946684810\n- **Archived:** false\n",
         "",
     );

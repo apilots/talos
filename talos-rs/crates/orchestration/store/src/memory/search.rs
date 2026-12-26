@@ -208,7 +208,7 @@ fn build_preview(body: &str, query: &str) -> String {
 }
 
 fn record_columns() -> &'static str {
-    "memory_id, title, body, kind, importance, occurred_at, source_date, session_id, source_from_seq, source_until_seq, durability, expires_at, archived, project_id"
+    "memory_id, title, body, kind, importance, occurred_at, source_date, session_id, source_from_seq, source_until_seq, durability, expires_at, archived, project_id, formation"
 }
 
 fn record_columns_with_alias(alias: &str) -> String {
@@ -233,6 +233,12 @@ fn record_from_row(row: &SqliteRow) -> TalosResult<MemoryRecord> {
         kind: parse_memory_kind(&row.col::<String>("kind")?)?,
         importance: parse_memory_importance(&row.col::<String>("importance")?)?,
         occurred_at,
+        formation: row
+            .col::<Option<String>>("formation")?
+            .as_deref()
+            .map(talos_memory::FormationStamp::parse)
+            .transpose()
+            .map_err(invalid_stored_memory)?,
         metadata: DreamMemoryMetadata {
             durability: MemoryDurability::parse(
                 &row.col::<String>("durability")?,

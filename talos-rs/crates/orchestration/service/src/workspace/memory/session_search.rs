@@ -68,7 +68,10 @@ impl SessionSearch {
         let history = self.history.clone();
         let session = session.clone();
         tokio::spawn(async move {
-            if let Err(error) = history.record_memory_usage(&session, &usage).await {
+            if let Err(error) = history
+                .record_memory_usage(&session, talos_types::ModelUsageKind::Memory, &usage)
+                .await
+            {
                 talos_logging::report_error(&error);
             }
         });

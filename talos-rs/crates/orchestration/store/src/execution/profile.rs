@@ -123,11 +123,14 @@ impl SqliteExecutionStore {
     pub async fn record_memory_usage(
         &self,
         session: &AgentSessionContext,
+        kind: talos_types::ModelUsageKind,
         call: &agent_protocol::AgentMemoryModelUsage,
     ) -> TalosResult<()> {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
-        Self::record_model_usage_in(&mut tx, session, talos_types::ModelUsageKind::Memory, call)
-            .await?;
+        // Reserve the writer before the usage lookup to prevent concurrent SQLite
+        // readers from racing to upgrade stale snapshots on insert.
+        Self::reserve_writer_binding(&mut tx, session).await?;
+        Self::record_model_usage_in(&mut tx, session, kind, call).await?;
         tx.commit().await.map_err(database_error)
     }
 

@@ -95,6 +95,35 @@ At or after the expiry second, ordinary search, ID lookup and formation prompts
 exclude an entry immediately, even without maintenance. Expiry does not change
 the archive flag, the editable Markdown or its index projection.
 
+### Scheduled cross-day consolidation
+
+After formation, scheduled maintenance scans at most 32 recent daily documents
+and 96 eligible entries per execution root. Newly generated temporary entries
+carry a `Formation` field with a fingerprint over their content and provenance.
+Edits invalidate eligibility. Legacy, user-authored, permanent and previously
+archived entries are protected. Keep the formation field intact when editing.
+
+1. Soft-archive expired managed entries in place. Across dates, group exact
+   title and body matches within one project and kind, keeping the longest-lived
+   text. Tasks and episodes may represent distinct occurrences and only expire.
+2. Compare remaining bodies locally using character trigrams. Select at most
+   four disjoint pairs in one project, including unassigned with unassigned.
+3. Only when pairs exist, ask the Inner Model once for both judgment and
+   synthesis. Count the call as Dream usage. Only equal expiries permit a
+   rewrite. Otherwise keep the longer-lived text verbatim only when it fully
+   covers the other entry. Invalid or empty decisions leave the pair intact.
+   The process remembers the last 1,024 explicitly skipped pairs by scope
+   and fingerprint to avoid repeat calls and let other projects progress.
+   A restart or eviction makes a pair eligible again.
+
+Inference runs outside the scope lock. Before writing, recheck source revisions
+under the lock. Each replacement records the source dates, IDs and fingerprints
+and a pending flag in its formation field. Recovery verifies the replacement
+and each original before retiring unchanged inputs, then clears the flag.
+Rebuilds finish this work from Markdown before refreshing the bundle and SQLite.
+The stale-index marker only requests a rebuild. The query-time expiry filter
+also covers entries outside the bounded scan.
+
 ### Session search
 
 The execution binding supplies the active project for tool searches. Within
