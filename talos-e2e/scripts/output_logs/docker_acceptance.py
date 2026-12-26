@@ -323,8 +323,14 @@ walk(root)
         base.require('REMOTE_FINAL_SENTINEL' in json.dumps(MODEL_REPLIES[-1]['replies']), 'Retained log unreadable after cleanup')
         self.proof('cleanup_recovery_and_expiry', deletionIntentResumed=True, expiredRemoved=True, retainedReadable=True, foreignPreserved=True)
         (REPORT / 'output-logs-model-replies.json').write_text(json.dumps(MODEL_REPLIES, indent=2))
-        logs = self.docker('logs', self.name)
-        base.require('reason=\"periodic\"' in logs or 'reason=periodic' in logs, 'Periodic execution log missing')
+        base.wait(
+            lambda: any(
+                'output log maintenance run completed' in line
+                and ('reason="periodic"' in line or 'reason=periodic' in line)
+                for line in self.docker('logs', self.name).splitlines()
+            ),
+            'Periodic execution log missing',
+        )
         self.stop_node()
         self.proof('maintenance_task_lifecycle_logs', gracefulStopsVerified=True)
         self.full_round_acceptance(path)
