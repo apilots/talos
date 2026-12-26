@@ -12,8 +12,7 @@ gateway:
 llm:
   provider: deepseek
   model: deepseek-v4-flash
-agent_node:
-  runner: null
-cloud:
-  agent_base_url: https://connections.talos.love
-  agent_trusted_ca_file: null
+connections:
+  base_url: https://connections.talos.love
+  trusted_ca_file: null
+  registration: null

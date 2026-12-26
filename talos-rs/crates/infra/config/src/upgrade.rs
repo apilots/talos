@@ -159,6 +159,15 @@ pub(crate) fn upgrade_default_config_from_template(
     let runtime_env = RuntimeEnv::load(&paths.env_file)?;
     let original = read_yaml_file(&paths.config_file)?;
     let template = read_yaml_file(template_path)?;
+    if original.get("agent_node").is_some()
+        || get_path(&original, &["cloud", "agent_base_url"]).is_some()
+        || get_path(&original, &["cloud", "agent_trusted_ca_file"]).is_some()
+    {
+        return Err(TalosError::new(
+            talos_error::ErrorCode::InvalidRequest,
+            "Legacy Connections settings require an offline upgrade.",
+        ));
+    }
     validate_config_value(&template, &runtime_env).map_err(|err| {
         err.context(format!(
             "validate default config template {}",
@@ -180,16 +189,19 @@ pub(crate) fn upgrade_default_config_from_template(
         &runtime_env,
     )?;
 
-    // An invalid registration must be repaired explicitly. Defaulting it to
-    // null loses the saved UUID and could make the host enroll a new Computer.
-    let runner_path = ["agent_node", "runner"];
-    if get_path(&original, &runner_path).is_some_and(|runner| !runner.is_null())
-        && get_path(&normalized, &runner_path).is_none_or(YamlValue::is_null)
+    // A packaged registration must never replace a saved identity or repair
+    // an issuer mismatch by changing the destination or trust settings.
+    if get_path(&original, &["connections", "registration"])
+        .is_some_and(|registration| !registration.is_null())
+        && ["base_url", "trusted_ca_file", "registration"]
+            .iter()
+            .any(|key| {
+                let path = ["connections", *key];
+                get_path(&original, &path)
+                    .is_some_and(|saved| Some(saved) != get_path(&normalized, &path))
+            })
     {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "Configuration upgrade cannot preserve the Computer identity. Repair agent_node settings before upgrading.",
-        ));
+        return Err(configuration_group_requires_repair(&["connections".into()]));
     }
 
     validate_config_value(&normalized, &runtime_env).map_err(|err| {
@@ -253,10 +265,10 @@ fn build_validation_template(
     runtime_env: &RuntimeEnv,
 ) -> YamlValue {
     let mut validation_template = template.clone();
-    // Keep valid agent_node identity during upgrade validation.
-    if let Some(nodes) = get_path(original, &["agent_node"]) {
+    // Keep valid connections identity during upgrade validation.
+    if let Some(nodes) = get_path(original, &["connections"]) {
         let mut candidate = template.clone();
-        let nodes_path = vec!["agent_node".to_string()];
+        let nodes_path = vec!["connections".to_string()];
         if set_path(&mut candidate, &nodes_path, nodes.clone()).is_ok()
             && validate_config_value(&candidate, runtime_env).is_ok()
         {
@@ -333,16 +345,6 @@ fn align_template_shape(
 ) -> TalosResult<YamlValue> {
     if is_dynamic_map_path(path) {
         return Ok(original.clone());
-    }
-    // A null transport means no selection, just like an omitted field. Only
-    // an existing runner inherits the packaged YAML default; its identity and
-    // explicit carrier stay untouched. Shared profiles keep runner: null.
-    if path == ["agent_node", "runner", "transport"].as_slice()
-        && original.is_null()
-        && !template.is_null()
-    {
-        report.defaulted_paths.push(format_path(path));
-        return Ok(template.clone());
     }
     if path == RESERVED_OUTPUT_POLICY_PATH {
         // This schema-owned sum type has variant-specific fields. Deserialize it

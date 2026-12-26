@@ -328,7 +328,7 @@ impl NodeEnvironment for Manager {
             {
                 if uri
                     != &talos_mcp::mcp_relay_callback_uri(
-                        &self.workspace.snapshot().cloud.agent_base_url,
+                        &self.workspace.snapshot().connections.base_url,
                     )?
                 {
                     return Err(TalosError::new(

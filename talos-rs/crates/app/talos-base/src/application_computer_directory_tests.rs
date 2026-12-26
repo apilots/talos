@@ -699,17 +699,15 @@ async fn directory_refresh_retires_own_deleted_registration_without_ui_polling()
     let store = talos_config::YamlConfigStore::new(fixture.runtime.config.source_path());
     store
         .save_node_identity(
-            &talos_config::AgentNodeRunnerConfig {
-                transport: Some(talos_config::AgentNodeTransport::Outbound),
+            &talos_config::ConnectionsRegistration {
                 node_id: "slow".into(),
-                connections_endpoint: fixture.runtime.config.cloud.agent_base_url.clone(),
+                issuer: fixture.runtime.config.connections.base_url.clone(),
                 credential_file: fixture
                     .runtime
                     .config
                     .talos_paths()
                     .conf_dir
                     .join("node.credential"),
-                trusted_ca_file: fixture.runtime.config.cloud.agent_trusted_ca_file.clone(),
             },
             "controlled-computer-credential",
         )

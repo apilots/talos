@@ -6,8 +6,10 @@ use tracing::info;
 use super::TalosServerOptions;
 
 /// Initializes logging and prepares resources needed for config loading.
-pub fn prepare_startup(options: Option<&TalosServerOptions>) -> TalosResult<LogGuard> {
+pub async fn prepare_startup(options: Option<&TalosServerOptions>) -> TalosResult<LogGuard> {
     let paths = TalosPaths::resolve();
+    // Embedded SDK clients can start without a LocalProduct lease.
+    talos_upgrade::inspect_legacy_database_read_only(&paths).await?;
     let stdout = options
         .and_then(|options| options.logging_stdout)
         .unwrap_or(true);

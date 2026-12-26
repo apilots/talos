@@ -108,7 +108,7 @@ fn repo_root() -> PathBuf {
 }
 
 #[test]
-fn upgrade_removes_retired_config_without_changing_worker_identity() {
+fn upgrade_removes_retired_config_without_changing_registration() {
     for central in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let paths = TalosPaths::from_home(dir.path().join(".talos"));
@@ -121,28 +121,38 @@ fn upgrade_removes_retired_config_without_changing_worker_identity() {
             &["desktop"],
             yaml_parse("connection_mode: local\nenrollment_pending: true\n"),
         );
-        let mut runner = yaml_parse("node_id: a03f484f-dfb3-4bf8-8796-35c6ce239d31\nconnections_endpoint: https://connections.example\ncredential_file: /private/node.credential\ntransport: outbound\ntrusted_ca_file: /private/ca.crt\n");
+        let mut runner = yaml_parse("node_id: a03f484f-dfb3-4bf8-8796-35c6ce239d31\nissuer: https://connections.example\ncredential_file: /private/node.credential\n");
         let credential = paths.conf_dir.join("node.credential");
         set_path_for_test(
             &mut runner,
             &["credential_file"],
             serde_yaml::to_value(&credential).unwrap(),
         );
-        set_path_for_test(&mut old, &["agent_node", "runner"], runner.clone());
         set_path_for_test(
             &mut old,
-            &["agent_node", "embedded_worker"],
+            &["connections", "base_url"],
+            yaml_str("https://connections.example"),
+        );
+        set_path_for_test(
+            &mut old,
+            &["connections", "trusted_ca_file"],
+            yaml_str("/private/ca.crt"),
+        );
+        set_path_for_test(&mut old, &["connections", "registration"], runner);
+        set_path_for_test(
+            &mut old,
+            &["connections", "embedded_worker"],
             YamlValue::Bool(true),
         );
         set_path_for_test(
             &mut old,
-            &["agent_node", "worker_rpc"],
+            &["connections", "worker_rpc"],
             yaml_parse("bind_address: 0.0.0.0:18801\ntls: null\n"),
         );
         if central {
             set_path_for_test(
                 &mut old,
-                &["agent_node", "control_plane"],
+                &["connections", "control_plane"],
                 yaml_parse("bind_address: 127.0.0.1:18800\ntls_certificate_file: /private/server.crt\ntls_private_key_file: /private/server.key\ntrusted_node_ca_file: /private/retired-worker-ca.crt\n"),
             );
         }
@@ -150,13 +160,13 @@ fn upgrade_removes_retired_config_without_changing_worker_identity() {
         for path in [
             vec!["mode"],
             vec!["desktop"],
-            vec!["agent_node", "embedded_worker"],
-            vec!["agent_node", "worker_rpc"],
-            vec!["agent_node", "control_plane"],
+            vec!["connections", "embedded_worker"],
+            vec!["connections", "worker_rpc"],
+            vec!["connections", "control_plane"],
         ] {
             remove_path_for_test(&mut current, &path);
         }
-        let expected_nodes = get_path_for_test(&current, &["agent_node"])
+        let expected_nodes = get_path_for_test(&current, &["connections"])
             .unwrap()
             .clone();
         validate_config_value(&current, &RuntimeEnv::default()).unwrap();
@@ -167,13 +177,13 @@ fn upgrade_removes_retired_config_without_changing_worker_identity() {
         let mut removed = report.removed_paths.clone();
         removed.sort();
         let mut expected_removed = vec![
-            "agent_node.embedded_worker",
-            "agent_node.worker_rpc",
+            "connections.embedded_worker",
+            "connections.worker_rpc",
             "desktop",
             "mode",
         ];
         if central {
-            expected_removed.insert(0, "agent_node.control_plane");
+            expected_removed.insert(0, "connections.control_plane");
         }
         assert_eq!(removed, expected_removed);
         assert_eq!(
@@ -181,7 +191,7 @@ fn upgrade_removes_retired_config_without_changing_worker_identity() {
             old
         );
         assert_eq!(
-            get_path_for_test(&normalized, &["agent_node"]),
+            get_path_for_test(&normalized, &["connections"]),
             Some(&expected_nodes)
         );
         assert_eq!(normalized, current);
@@ -200,64 +210,27 @@ fn upgrade_removes_retired_config_without_changing_worker_identity() {
 }
 
 #[test]
-fn packaged_worker_transport_default_upgrades_existing_identity() {
-    let packaged_runner = yaml_parse("transport: outbound\nnode_id: ${TALOS_WORKER_NODE_ID}\nconnections_endpoint: https://connections.talos.love\ncredential_file: /home/talos/.talos/conf/node.credential\ntrusted_ca_file: null\n");
-    for packaged in [false, true] {
-        for saved_transport in [None, Some("null"), Some("outbound")] {
-            let dir = tempfile::tempdir().unwrap();
-            let paths = TalosPaths::from_home(dir.path().join("home"));
-            let mut template = template_yaml();
-            if packaged {
-                set_path_for_test(
-                    &mut template,
-                    &["agent_node", "runner"],
-                    packaged_runner.clone(),
-                );
-            }
-            let template_path = dir.path().join("template.yaml");
-            write_template_value(&template_path, &template);
-            if packaged && saved_transport.is_none() {
-                write_existing(&paths, &template_yaml());
-                let (_, unconfigured) = run_upgrade_and_read(&paths, &template_path);
-                assert_eq!(
-                    get_path_for_test(&unconfigured, &["agent_node", "runner"]),
-                    Some(&YamlValue::Null)
-                );
-            }
-            let mut original = template_yaml();
-            let mut runner = yaml_parse("node_id: a03f484f-dfb3-4bf8-8796-35c6ce239d31\nconnections_endpoint: https://private-server.example\ncredential_file: /private/worker.credential\ntrusted_ca_file: /private/server-ca.crt\n");
-            if let Some(transport) = saved_transport {
-                set_path_for_test(&mut runner, &["transport"], yaml_parse(transport));
-            }
-            set_path_for_test(&mut original, &["agent_node", "runner"], runner.clone());
-            write_existing(&paths, &original);
-            let (report, normalized) = run_upgrade_and_read(&paths, &template_path);
-            let mut expected = runner;
-            if packaged && matches!(saved_transport, None | Some("null")) {
-                set_path_for_test(&mut expected, &["transport"], yaml_str("outbound"));
-            }
-            assert_eq!(
-                get_path_for_test(&normalized, &["agent_node", "runner"]),
-                Some(&expected)
-            );
-            let config: Config = serde_yaml::from_value(normalized).unwrap();
-            assert_eq!(
-                config.agent_node.runner.unwrap().transport(),
-                crate::AgentNodeTransport::Outbound
-            );
-            if report.changed {
-                assert_eq!(
-                    read_yaml_file(report.backup_path.as_ref().unwrap()).unwrap(),
-                    original
-                );
-            }
-            assert!(
-                !upgrade_default_config_from_template(&paths, &template_path)
-                    .unwrap()
-                    .changed
-            );
-        }
-    }
+fn packaged_registration_preserves_existing_identity_and_trust() {
+    let packaged = read_yaml_file(&repo_root().join("build/runtime/runner.yaml")).unwrap();
+    let mut template = template_yaml();
+    set_path_for_test(
+        &mut template,
+        &["connections"],
+        packaged["connections"].clone(),
+    );
+    let (_dir, paths, template_path) = upgrade_fixture(".talos");
+    write_template_value(&template_path, &template);
+    let mut saved = template_yaml();
+    let connections = yaml_parse("base_url: https://private-server.example\ntrusted_ca_file: /private/server-ca.crt\nregistration:\n  node_id: a03f484f-dfb3-4bf8-8796-35c6ce239d31\n  issuer: https://private-server.example\n  credential_file: /private/node.credential\n");
+    set_path_for_test(&mut saved, &["connections"], connections.clone());
+    write_existing(&paths, &saved);
+    let (_, normalized) = run_upgrade_and_read(&paths, &template_path);
+    assert_eq!(normalized["connections"], connections);
+    assert!(
+        !upgrade_default_config_from_template(&paths, &template_path)
+            .unwrap()
+            .changed
+    );
 }
 
 #[test]
@@ -324,7 +297,7 @@ fn managed_profile_upgrade_preserves_saved_runtime_preferences() {
             &["agent", "kernel", "tools", "environment", "path_prepend"],
             serde_yaml::to_value(configured_path).unwrap(),
         );
-        remove_path_for_test(&mut saved, &["cloud", "agent_trusted_ca_file"]);
+        remove_path_for_test(&mut saved, &["connections", "trusted_ca_file"]);
         let mut expected: Config = serde_yaml::from_value(saved.clone()).unwrap();
         expected.llm.openai.protocol = Some(crate::LlmProtocol::Responses);
         set_path_for_test(
@@ -448,7 +421,7 @@ fn managed_profiles_preserve_complete_valid_operator_config() {
                 &["logging", "file"][..],
                 &["storage", "connection_string"][..],
                 &["agent", "kernel", "timezone"][..],
-                &["cloud", "agent_trusted_ca_file"][..],
+                &["connections", "trusted_ca_file"][..],
             ] {
                 remove_path_for_test(&mut saved, path);
             }
@@ -541,7 +514,7 @@ fn managed_profiles_preserve_complete_valid_operator_config() {
             assert!(
                 report
                     .added_paths
-                    .contains(&"cloud.agent_trusted_ca_file".into()),
+                    .contains(&"connections.trusted_ca_file".into()),
                 "{profile}"
             );
             assert_eq!(
@@ -558,14 +531,14 @@ fn managed_profiles_preserve_complete_valid_operator_config() {
 }
 
 #[test]
-fn upgrade_refuses_to_erase_worker_identity_when_control_endpoint_is_insecure() {
+fn upgrade_refuses_to_erase_registration_when_issuer_is_insecure() {
     let (_dir, paths, template_path) = upgrade_fixture(".talos");
     let mut old = template_yaml();
     set_path_for_test(&mut old, &["mode"], yaml_str("local"));
     set_path_for_test(
         &mut old,
-        &["agent_node", "runner"],
-        yaml_parse("node_id: a03f484f-dfb3-4bf8-8796-35c6ce239d31\nconnections_endpoint: http://connections.example\ncredential_file: /private/node.credential\ntransport: outbound\n"),
+        &["connections", "registration"],
+        yaml_parse("node_id: a03f484f-dfb3-4bf8-8796-35c6ce239d31\nissuer: http://connections.example\ncredential_file: /private/node.credential\n"),
     );
     write_existing(&paths, &old);
     let original = std::fs::read(&paths.config_file).unwrap();
@@ -646,7 +619,7 @@ fn upgrade_adds_missing_current_defaults() {
 }
 
 #[test]
-fn upgrade_strips_retired_agent_node_control_plane_and_embedded_worker() {
+fn upgrade_strips_unknown_connections_fields() {
     let dir = tempfile::tempdir().expect("temp dir should be created");
     let paths = TalosPaths::from_home(dir.path().join(".talos"));
     let template_path = dir.path().join("talos.yaml.template");
@@ -656,12 +629,12 @@ fn upgrade_strips_retired_agent_node_control_plane_and_embedded_worker() {
     let mut old = template;
     set_path_for_test(
         &mut old,
-        &["agent_node", "embedded_worker"],
+        &["connections", "embedded_worker"],
         YamlValue::Bool(false),
     );
     set_path_for_test(
         &mut old,
-        &["agent_node", "control_plane"],
+        &["connections", "control_plane"],
         yaml_parse("bind_address: 127.0.0.1:18800\ntls_certificate_file: /tmp/control.crt\ntls_private_key_file: /tmp/control.key\n"),
     );
     write_existing(&paths, &old);
@@ -671,10 +644,10 @@ fn upgrade_strips_retired_agent_node_control_plane_and_embedded_worker() {
     removed.sort();
     assert_eq!(
         removed,
-        vec!["agent_node.control_plane", "agent_node.embedded_worker"]
+        vec!["connections.control_plane", "connections.embedded_worker"]
     );
-    assert!(get_path_for_test(&normalized, &["agent_node", "control_plane"]).is_none());
-    assert!(get_path_for_test(&normalized, &["agent_node", "embedded_worker"]).is_none());
+    assert!(get_path_for_test(&normalized, &["connections", "control_plane"]).is_none());
+    assert!(get_path_for_test(&normalized, &["connections", "embedded_worker"]).is_none());
 }
 
 #[test]
@@ -878,7 +851,7 @@ fn managed_profiles_preserve_valid_operator_owned_deepseek_aliases() {
             validate_config_value(&saved, &RuntimeEnv::default()).unwrap();
             let expected_llm = saved["llm"].clone();
             let expected_inner = saved["agent"]["inner_model"].clone();
-            remove_path_for_test(&mut saved, &["cloud", "agent_trusted_ca_file"]);
+            remove_path_for_test(&mut saved, &["connections", "trusted_ca_file"]);
             write_existing(&paths, &saved);
 
             let (report, actual) = run_upgrade_and_read(&paths, &template_path);

@@ -8,9 +8,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use std::path::Path;
 use talos_auth::{AuthService, RequestIdentity, UserRole, UserType};
-use talos_config::{
-    AgentNodeRunnerConfig, AgentNodeTransport, Config, ProviderModelConfig, TalosPaths,
-};
+use talos_config::{Config, ConnectionsRegistration, ProviderModelConfig, TalosPaths};
 use talos_types::{ApiResponse, ComputerListResponse, NodeHealth, NodeInfo, NodeMode, NodeStatus};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
@@ -50,7 +48,7 @@ impl AuthService for StaticTokenAuth {
     }
 }
 
-fn test_server_config(dir: &Path, agent_base_url: String, auth: bool) -> Config {
+fn test_server_config(dir: &Path, base_url: String, auth: bool) -> Config {
     let paths = TalosPaths::from_home(dir.to_path_buf());
     paths.ensure_base_dirs().unwrap();
     let mut config = Config::default().with_runtime_paths(paths);
@@ -66,7 +64,7 @@ fn test_server_config(dir: &Path, agent_base_url: String, auth: bool) -> Config 
     }];
     config.agent.kernel.plugins.sources.clear();
     config.agent.kernel.plugins.roots.clear();
-    config.cloud.agent_base_url = agent_base_url;
+    config.connections.base_url = base_url;
     crate::tests::persist_fixture_config(&config);
     config
 }
@@ -281,12 +279,10 @@ async fn server_routes_own_cloud_uuid_locally_and_proxies_remote_http_and_sse() 
     let mut config = test_server_config(dir.path(), base_url.clone(), true);
     let cred_file = config.talos_paths().conf_dir.join("computer.credential");
     std::fs::write(&cred_file, "secret-cred").unwrap();
-    config.agent_node.runner = Some(AgentNodeRunnerConfig {
-        transport: Some(AgentNodeTransport::Outbound),
+    config.connections.registration = Some(ConnectionsRegistration {
         node_id: local_id.to_owned(),
-        connections_endpoint: base_url,
+        issuer: base_url,
         credential_file: cred_file,
-        trusted_ca_file: None,
     });
     crate::tests::persist_fixture_config(&config);
 

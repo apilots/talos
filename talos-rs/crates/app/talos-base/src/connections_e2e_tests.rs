@@ -439,9 +439,7 @@ async fn connections_server_client_and_relay_host_work_end_to_end() {
 #[cfg(feature = "server")]
 #[tokio::test]
 async fn server_product_outbound_relay_serves_models_and_sessions_end_to_end() {
-    use talos_config::{
-        AgentNodeRunnerConfig, AgentNodeTransport, Config, ProviderModelConfig, TalosPaths,
-    };
+    use talos_config::{Config, ConnectionsRegistration, ProviderModelConfig, TalosPaths};
 
     let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
         .await
@@ -506,13 +504,11 @@ async fn server_product_outbound_relay_serves_models_and_sessions_end_to_end() {
     }];
     config.agent.kernel.plugins.sources.clear();
     config.agent.kernel.plugins.roots.clear();
-    config.cloud.agent_base_url = base_url.clone();
-    config.agent_node.runner = Some(AgentNodeRunnerConfig {
-        transport: Some(AgentNodeTransport::Outbound),
+    config.connections.base_url = base_url.clone();
+    config.connections.registration = Some(ConnectionsRegistration {
         node_id: node_id.clone(),
-        connections_endpoint: base_url.clone(),
+        issuer: base_url.clone(),
         credential_file,
-        trusted_ca_file: None,
     });
     crate::tests::persist_fixture_config(&config);
 
@@ -616,7 +612,7 @@ async fn server_product_outbound_relay_serves_models_and_sessions_end_to_end() {
 #[tokio::test]
 async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
     use talos_auth::OpenModeUserService;
-    use talos_config::{AgentNodeRunnerConfig, AgentNodeTransport, Config, TalosPaths};
+    use talos_config::{Config, ConnectionsRegistration, TalosPaths};
     use talos_service::{ExecutionCapabilities, NodeAccess, TalosService, TimelineEventService};
     use talos_store::{
         node::SqliteNodeStore,
@@ -676,13 +672,11 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
     let mut config = Config::default().with_runtime_paths(paths);
     config.apply_derived_paths();
     config.gateway.auth = true;
-    config.cloud.agent_base_url = base_url.clone();
-    config.agent_node.runner = Some(AgentNodeRunnerConfig {
-        transport: Some(AgentNodeTransport::Outbound),
+    config.connections.base_url = base_url.clone();
+    config.connections.registration = Some(ConnectionsRegistration {
         node_id: node_id.clone(),
-        connections_endpoint: base_url.clone(),
+        issuer: base_url.clone(),
         credential_file,
-        trusted_ca_file: None,
     });
     crate::tests::persist_fixture_config(&config);
 

@@ -124,8 +124,8 @@ impl DesktopFixture {
                 ..talos_config::ProviderModelConfig::new(config.llm.model.clone())
             }];
         }
-        config.cloud.agent_base_url = format!("http://{address}");
-        config.cloud.agent_trusted_ca_file = Some(cert);
+        config.connections.base_url = format!("http://{address}");
+        config.connections.trusted_ca_file = Some(cert);
         persist_desktop_config(&config);
         let mut runtime = crate::build_application_runtime_with_migration_dir(
             config.clone(),
@@ -240,9 +240,9 @@ async fn desktop_computer_identity_returns_local_system_info_without_server_or_e
             .system_info()
             .clone(),
         node_id: Some(talos_types::LOCAL_COMPUTER_ID.into()),
-        connections_endpoint: Some(fixture.config.cloud.agent_base_url.clone()),
+        connections_endpoint: Some(fixture.config.connections.base_url.clone()),
         connections_trusted_ca_pem: crate::desktop_enrollment::connections_trusted_ca_pem(
-            &fixture.config.cloud,
+            &fixture.config.connections,
         )
         .unwrap(),
     };
@@ -300,8 +300,8 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
     );
     let trust = fixture
         .config
-        .cloud
-        .agent_trusted_ca_file
+        .connections
+        .trusted_ca_file
         .as_deref()
         .unwrap();
     let pem = talos_service::read_trusted_ca(Some(trust))
@@ -366,7 +366,7 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
             let resp = relay_http
                 .post(format!(
                     "{}/v1/app/request",
-                    fixture.config.cloud.agent_base_url
+                    fixture.config.connections.base_url
                 ))
                 .bearer_auth("user-1")
                 .header("x-talos-computer", &node_id)
@@ -394,9 +394,9 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
     let yaml = std::fs::read_to_string(fixture.config.source_path()).unwrap();
     assert!(yaml.contains(&node_id));
     let saved = YamlConfigStore::new(fixture.config.source_path())
-        .load_agent_node()
+        .load_connections()
         .unwrap()
-        .runner
+        .registration
         .unwrap();
     let secret = std::fs::read_to_string(&saved.credential_file).unwrap();
     assert!(!yaml.contains(&secret));
@@ -423,7 +423,7 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
     let after_stop = relay_http
         .post(format!(
             "{}/v1/app/request",
-            fixture.config.cloud.agent_base_url
+            fixture.config.connections.base_url
         ))
         .bearer_auth("user-1")
         .header("x-talos-computer", &node_id)
@@ -739,7 +739,7 @@ async fn desktop_pending_first_enrollment_requires_explicit_owned_uuid() {
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
-    assert!(store.load_agent_node().unwrap().runner.is_none());
+    assert!(store.load_connections().unwrap().registration.is_none());
     let identity = host
         .enroll_computer(Some(created.node.node_id.clone()), None)
         .await

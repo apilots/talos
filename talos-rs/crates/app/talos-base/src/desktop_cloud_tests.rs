@@ -6,9 +6,9 @@ async fn serve_cloud(router: Router) -> (DesktopCloud, tokio::task::JoinHandle<(
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let cloud = DesktopCloud::new(&CloudConfig {
-        agent_base_url: endpoint,
-        ..CloudConfig::default()
+    let cloud = DesktopCloud::new(&ConnectionsConfig {
+        base_url: endpoint,
+        ..ConnectionsConfig::default()
     })
     .unwrap();
     (cloud, server)

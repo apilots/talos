@@ -32,6 +32,12 @@ impl CloudAuthService {
         }
     }
 
+    /// Select a shorter proof lifetime for hosted authentication.
+    pub fn with_introspection_ttl(mut self, seconds: u64) -> Self {
+        self.contexts = Arc::new(crate::context::AuthContexts::with_ttl(seconds));
+        self
+    }
+
     fn with_token(&self, token: &str) -> TalosCloudClient {
         self.client.clone().with_access_token(token.to_owned())
     }
@@ -113,13 +119,20 @@ enum PendingLookup {
 pub struct CloudLoginService {
     client: TalosCloudClient,
     cloud_api_base_url: String,
-    session_cache: CloudSessionCacheManager,
+    session_cache: Option<CloudSessionCacheManager>,
     pending: Mutex<HashMap<String, Arc<PendingCloudLogin>>>,
 }
 
 impl CloudLoginService {
     pub fn new(api_base_url: impl Into<String>, session_cache: CloudSessionCacheManager) -> Self {
-        let api_base_url = api_base_url.into();
+        Self::build(api_base_url.into(), Some(session_cache))
+    }
+
+    pub fn without_local_cache(api_base_url: String) -> Self {
+        Self::build(api_base_url, None)
+    }
+
+    fn build(api_base_url: String, session_cache: Option<CloudSessionCacheManager>) -> Self {
         Self {
             client: TalosCloudClient::new(api_base_url.clone()),
             cloud_api_base_url: api_base_url,
@@ -272,6 +285,8 @@ impl CloudLoginService {
                     CloudSessionCache::now_ms(),
                 );
                 self.session_cache
+                    .as_ref()
+                    .ok_or_else(|| TalosError::internal("Local session persistence is disabled."))?
                     .store_verified_session(&entry)
                     .map_err(|err| {
                         TalosError::internal_with_source(

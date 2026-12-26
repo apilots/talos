@@ -101,7 +101,7 @@ async fn exercise_preview_and_oauth_for_product(
         Arc::new(Phase2Auth),
         talos_connections::ConnectionsConfig {
             preview_base_url: preview_base_url.map(str::to_owned),
-            callback_origin: Some(host_runtime.config.cloud.agent_base_url.clone()),
+            callback_origin: Some(host_runtime.config.connections.base_url.clone()),
             ..Default::default()
         },
     );

@@ -108,7 +108,7 @@ impl ApplicationHost {
         if store.removed_registration_owner()?.is_some() {
             return Ok(talos_types::LOCAL_COMPUTER_ID.into());
         }
-        let Some(runner) = store.load_agent_node()?.runner else {
+        let Some(runner) = store.load_connections()?.registration else {
             return Ok(talos_types::LOCAL_COMPUTER_ID.into());
         };
         Ok(runner.node_id)
@@ -135,7 +135,7 @@ impl ApplicationHost {
         {
             return Ok(owner == actor.user_id);
         }
-        let Some(runner) = store.load_agent_node()?.runner else {
+        let Some(runner) = store.load_connections()?.registration else {
             return Ok(true);
         };
         if let Some(lease_owner) =

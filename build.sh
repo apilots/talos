@@ -218,6 +218,7 @@ build_server() {
   copy_rust_binary_as "talos-connections" "${PRODUCT_DIR}/server/talos-connections"
   copy_linux_sandbox_runtime "${PRODUCT_DIR}/server"
   copy_conf_resource "${PRODUCT_DIR}/server"
+  cp "${CONF_DIR}/talos-connections.yaml" "${PRODUCT_DIR}/server/conf/"
   copy_license_resources "${PRODUCT_DIR}/server"
 }
 
@@ -244,6 +245,7 @@ build_server_webui() {
   copy_rust_binary_as "talos-connections" "${staging_dir}/bin/talos-connections"
   copy_linux_sandbox_runtime "${staging_dir}/bin"
   copy_conf_resource "${staging_dir}"
+  cp "${CONF_DIR}/talos-connections.yaml" "${staging_dir}/conf/"
   copy_license_resources "${staging_dir}"
   cp -R "${REPO_ROOT}/talos-app/web/dist/." "${staging_dir}/webui/"
   tar -czf "${archive_path}" -C "${staging_dir}" .
@@ -337,7 +339,8 @@ build_connections() {
   rm -rf "${package_dir}"
   mkdir -p "${package_dir}/bin" "${package_dir}/webui"
   copy_rust_binary_as "talos-connections" "${package_dir}/bin/talos-connections"
-  copy_conf_template "${package_dir}"
+  mkdir -p "${package_dir}/conf"
+  cp "${CONF_DIR}/talos-connections.yaml" "${package_dir}/conf/"
   copy_license_resources "${package_dir}"
   cp -R "${web_dist_dir}/." "${package_dir}/webui/"
   tar -czf "${archive_path}" -C "${package_dir}" bin conf webui LICENSE NOTICE THIRD_PARTY_NOTICES

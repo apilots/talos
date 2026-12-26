@@ -53,7 +53,7 @@ async fn run(
     }
     let mode = cli::parse_terminal_mode();
     // Both product-only commands and interactive sessions prepare the same home.
-    let _home = match talos_base::LocalProduct::Tui.enter()? {
+    let _home = match talos_base::LocalProduct::Tui.enter().await? {
         talos_base::ClientAccess::Granted(lease) => lease,
         talos_base::ClientAccess::Busy(version) => {
             return Err(format!(

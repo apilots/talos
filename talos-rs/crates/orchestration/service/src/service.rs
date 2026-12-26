@@ -235,7 +235,7 @@ impl TalosService {
             session_automation,
             product_automation: Default::default(),
             execution_host,
-            oauth_relay_origin: base_config.cloud.agent_base_url.clone(),
+            oauth_relay_origin: base_config.connections.base_url.clone(),
             runtime_policy: talos_types::RuntimePolicy::SharedServer,
             oauth_routes: Arc::default(),
             oauth_capacity: Arc::new(tokio::sync::Semaphore::new(32)),

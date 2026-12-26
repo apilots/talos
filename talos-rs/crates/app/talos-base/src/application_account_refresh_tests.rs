@@ -76,15 +76,13 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
     )
     .await
     .unwrap();
-    let foreign_runner = talos_config::AgentNodeRunnerConfig {
-        transport: None,
+    let foreign_runner = talos_config::ConnectionsRegistration {
         node_id: "foreign-node".into(),
-        connections_endpoint: runtime.config.cloud.agent_base_url.clone(),
+        issuer: runtime.config.connections.base_url.clone(),
         credential_file: home.path().join("foreign.cred"),
-        trusted_ca_file: None,
     };
     let mut persisted_config = runtime.config.clone();
-    persisted_config.agent_node.runner = Some(foreign_runner);
+    persisted_config.connections.registration = Some(foreign_runner);
     crate::tests::persist_fixture_config(&persisted_config);
     runtime
         .host
@@ -525,7 +523,7 @@ fn snapshot_config(home: &Path) -> Config {
     config.apply_derived_paths();
     config.gateway.auth = true;
     config.cloud.api_base_url = "http://127.0.0.1:9".into();
-    config.cloud.agent_base_url = "https://127.0.0.1:9".into();
+    config.connections.base_url = "https://127.0.0.1:9".into();
     config.agent.kernel.tools.enable_mcp_tools = false;
     config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
         name: config.llm.model.clone(),

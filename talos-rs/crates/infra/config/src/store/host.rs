@@ -1,5 +1,5 @@
 use super::{parse_yaml_root, YamlConfigStore};
-use crate::{AgentNodeConfig, AgentNodeRunnerConfig};
+use crate::{ConnectionsConfig, ConnectionsRegistration};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_fs::{FilePermissions, FileSystem, WriteOptions};
 
@@ -19,8 +19,8 @@ impl YamlConfigStore {
     pub fn mark_registration_removed(&self, node_id: &str, owner: &str) -> TalosResult<()> {
         let _lock = talos_fs::std_fs().with_file_lock(&self.lock_path())?;
         if self
-            .load_agent_node()?
-            .runner
+            .load_connections()?
+            .registration
             .as_ref()
             .is_none_or(|runner| runner.node_id != node_id)
         {
@@ -45,9 +45,9 @@ impl YamlConfigStore {
             ));
         }
         let mut root = parse_yaml_root(&self.read_config_text()?)?;
-        let mut nodes: AgentNodeConfig = decode_section(&root, "agent_node")?;
-        let previous = nodes.runner.take();
-        set_section(&mut root, "agent_node", &nodes)?;
+        let mut connections: ConnectionsConfig = decode_section(&root, "connections")?;
+        let previous = connections.registration.take();
+        set_section(&mut root, "connections", &connections)?;
         self.write_host_root(&root)?;
         if let Some(previous) = previous {
             talos_fs::std_fs().remove_file(&previous.credential_file)?;
@@ -61,9 +61,9 @@ impl YamlConfigStore {
         Ok(self.load_host_state()?.enrollment_pending)
     }
 
-    pub fn load_agent_node(&self) -> TalosResult<AgentNodeConfig> {
+    pub fn load_connections(&self) -> TalosResult<ConnectionsConfig> {
         let root = parse_yaml_root(&self.read_config_text()?)?;
-        decode_section(&root, "agent_node")
+        decode_section(&root, "connections")
     }
 
     /// Persist the uncertain-outcome barrier before a non-idempotent CreateNode call.
@@ -71,8 +71,13 @@ impl YamlConfigStore {
     pub fn begin_node_enrollment(&self, expected_node_id: Option<&str>) -> TalosResult<()> {
         let _lock = talos_fs::std_fs().with_file_lock(&self.lock_path())?;
         let root = parse_yaml_root(&self.read_config_text()?)?;
-        let nodes: AgentNodeConfig = decode_section(&root, "agent_node")?;
-        if nodes.runner.as_ref().map(|runner| runner.node_id.as_str()) != expected_node_id {
+        let connections: ConnectionsConfig = decode_section(&root, "connections")?;
+        if connections
+            .registration
+            .as_ref()
+            .map(|runner| runner.node_id.as_str())
+            != expected_node_id
+        {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "Computer identity changed during enrollment",
@@ -90,8 +95,8 @@ impl YamlConfigStore {
     pub fn cancel_node_creation(&self) -> TalosResult<()> {
         let _lock = talos_fs::std_fs().with_file_lock(&self.lock_path())?;
         let root = parse_yaml_root(&self.read_config_text()?)?;
-        let nodes: AgentNodeConfig = decode_section(&root, "agent_node")?;
-        if nodes.runner.is_some() {
+        let connections: ConnectionsConfig = decode_section(&root, "connections")?;
+        if connections.registration.is_some() {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "Computer identity already exists",
@@ -105,7 +110,7 @@ impl YamlConfigStore {
     /// A crash leaves the UUID or the barrier available for explicit credential recovery.
     pub fn save_node_identity(
         &self,
-        runner: &AgentNodeRunnerConfig,
+        runner: &ConnectionsRegistration,
         token: &str,
     ) -> TalosResult<()> {
         self.write_node_identity(runner, token, false)
@@ -114,7 +119,7 @@ impl YamlConfigStore {
     /// One-time setup cannot rotate an existing credential or recover a Desktop enrollment.
     pub fn save_new_personal_identity(
         &self,
-        runner: &AgentNodeRunnerConfig,
+        runner: &ConnectionsRegistration,
         token: &str,
     ) -> TalosResult<()> {
         self.write_node_identity(runner, token, true)
@@ -122,7 +127,7 @@ impl YamlConfigStore {
 
     fn write_node_identity(
         &self,
-        runner: &AgentNodeRunnerConfig,
+        runner: &ConnectionsRegistration,
         token: &str,
         fresh_only: bool,
     ) -> TalosResult<()> {
@@ -157,19 +162,21 @@ impl YamlConfigStore {
         }
         let _lock = talos_fs::std_fs().with_file_lock(&self.lock_path())?;
         let mut root = parse_yaml_root(&self.read_config_text()?)?;
-        let mut nodes: AgentNodeConfig = decode_section(&root, "agent_node")?;
-        if nodes.runner.as_ref().is_some_and(|saved| {
-            saved.node_id != runner.node_id
-                || saved.connections_endpoint != runner.connections_endpoint
-        }) {
+        let mut connections: ConnectionsConfig = decode_section(&root, "connections")?;
+        if connections
+            .registration
+            .as_ref()
+            .is_some_and(|saved| saved.node_id != runner.node_id || saved.issuer != runner.issuer)
+        {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "Saved Computer identity belongs to another computer or control plane",
             ));
         }
-        let has_runner = nodes.runner.is_some();
-        nodes.runner = Some(runner.clone());
-        set_section(&mut root, "agent_node", &nodes)?;
+        runner.verify_issuer(&connections.base_url)?;
+        let has_runner = connections.registration.is_some();
+        connections.registration = Some(runner.clone());
+        set_section(&mut root, "connections", &connections)?;
         if fresh_only {
             let state = self.load_host_state()?;
             if state.enrollment_pending || state.removed_owner.is_some() || has_runner {
@@ -215,8 +222,8 @@ impl YamlConfigStore {
         let _lock = talos_fs::std_fs().with_file_lock(&self.lock_path())?;
         self.load_host_state()?;
         let Some(runner) = self
-            .load_agent_node()?
-            .runner
+            .load_connections()?
+            .registration
             .filter(|runner| runner.node_id == node_id)
         else {
             return Ok(());

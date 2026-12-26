@@ -24,7 +24,7 @@ async fn offline_desktop_reads_its_own_session_without_falling_back_for_remote_p
         .with_user_type(UserType::Max)
         .with_access_token("offline");
     let mut host = fixture.host("Offline Desktop");
-    host.config.cloud.agent_base_url = "file:///unavailable-connections".into();
+    host.config.connections.base_url = "file:///unavailable-connections".into();
 
     let request =
         ClientRequest::decode("session/get", Some(json!({"sessionId":record.id}))).unwrap();
@@ -114,7 +114,7 @@ async fn desktop_agent_management_forwards_remote_computer_scope_and_rejects_mis
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let fixture = DesktopFixture::new().await;
     let mut host = fixture.host("Desktop");
-    host.config.cloud.agent_base_url = endpoint;
+    host.config.connections.base_url = endpoint;
     let actor = Actor::regular("owner").with_access_token("owner");
     let agent_ref = json!({"nodeId":"personal-computer", "agentId":"reviewer"});
     for (method, params) in [

@@ -148,7 +148,7 @@ create_release_bundle() {
     cat >"${staging_dir}/bin/${binary}" <<EOF
 #!/bin/sh
 set -eu
-test -f "\${TALOS_RESOURCE_DIR:?}/conf/talos.yaml"
+test -f "\${TALOS_RESOURCE_DIR:?}/conf/talos-connections.yaml"
 case "\${TALOS_RESOURCE_DIR}" in
   */current) exit 9 ;;
 esac
@@ -169,7 +169,12 @@ EOF
     printf 'SELECT 1;\n' >"${staging_dir}/conf/migrations/sqlite/001_init.sql"
   fi
   chmod 755 "${staging_dir}/bin/${binary}"
-  printf 'gateway:\n  auth: false\n' >"${staging_dir}/conf/talos.yaml"
+  if [[ "${product}" != Connections ]]; then
+    printf 'gateway:\n  auth: false\n' >"${staging_dir}/conf/talos.yaml"
+  fi
+  if [[ "${product}" != TUI ]]; then
+    cp "${TEST_DIR}/../../../conf/talos-connections.yaml" "${staging_dir}/conf/"
+  fi
 
   local members=(bin conf)
   if [[ "${product}" == Server ]]; then
@@ -587,6 +592,9 @@ test_independent_components_install() {
 
   run_installer "${root}" "${releases}" Linux amd64 1.0.0 --server
   assert_file "${root}/install/server/current/webui/index.html"
+  for component in server connections; do
+    cmp "${TEST_DIR}/../../../conf/talos-connections.yaml" "${root}/install/${component}/current/conf/talos-connections.yaml"
+  done
   assert_executable "${root}/install/server/current/bin/talos-connections"
 
   run_installer "${root}" "${releases}" Linux amd64 1.0.0 --tui

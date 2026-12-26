@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 use talos_auth::{AuthService, RequestIdentity, UserRole};
-use talos_config::{AgentNodeRunnerConfig, AgentNodeTransport, Config, TalosPaths};
+use talos_config::{Config, ConnectionsRegistration, TalosPaths};
 use talos_connections::{run_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_sdk::GatewayClient;
@@ -58,7 +58,7 @@ fn config(home: &Path) -> Config {
     let mut config = config.with_runtime_paths(paths);
     config.apply_derived_paths();
     config.gateway.auth = true;
-    config.agent_node.runner = None;
+    config.connections.registration = None;
     persist(&config);
     config
 }
@@ -143,13 +143,11 @@ async fn run(finish: Finish) {
         talos_fs::WriteOptions::default().with_permissions(talos_fs::FilePermissions::unix(0o600)),
     )
     .unwrap();
-    exec_config.cloud.agent_base_url = endpoint.clone();
-    exec_config.agent_node.runner = Some(AgentNodeRunnerConfig {
-        transport: Some(AgentNodeTransport::Outbound),
+    exec_config.connections.base_url = endpoint.clone();
+    exec_config.connections.registration = Some(ConnectionsRegistration {
         node_id: node_id.clone(),
-        connections_endpoint: endpoint.clone(),
+        issuer: endpoint.clone(),
         credential_file: credential,
-        trusted_ca_file: None,
     });
     persist(&exec_config);
 

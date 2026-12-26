@@ -182,9 +182,9 @@ impl EmbeddedServerClient {
             return Ok(None);
         };
         let config = self.runtime.config.reload()?;
-        let ca = talos_gateway::read_trusted_ca(config.cloud.agent_trusted_ca_file.as_deref())?;
+        let ca = talos_gateway::read_trusted_ca(config.connections.trusted_ca_file.as_deref())?;
         talos_sdk::AppServerClient::connect_computer_http(
-            &config.cloud.agent_base_url,
+            &config.connections.base_url,
             token,
             talos_types::LOCAL_COMPUTER_ID.into(),
             ca.as_deref(),
@@ -198,8 +198,8 @@ impl EmbeddedServerClient {
         let config = self.runtime.config.reload()?;
         let local = computer_id == talos_types::LOCAL_COMPUTER_ID
             || config
-                .agent_node
-                .runner
+                .connections
+                .registration
                 .as_ref()
                 .is_some_and(|runner| runner.node_id == computer_id);
         if local {
@@ -216,9 +216,9 @@ impl EmbeddedServerClient {
                 "Sign in before selecting a remote Computer.",
             )
         })?;
-        let ca = talos_gateway::read_trusted_ca(config.cloud.agent_trusted_ca_file.as_deref())?;
+        let ca = talos_gateway::read_trusted_ca(config.connections.trusted_ca_file.as_deref())?;
         let client = talos_sdk::AppServerClient::connect_computer_http(
-            &config.cloud.agent_base_url,
+            &config.connections.base_url,
             token,
             computer_id.into(),
             ca.as_deref(),

@@ -78,6 +78,7 @@ for product in tui connections; do
 done
 [[ ! -e "${TEST_ROOT}/products/connections/bin/talos" ]]
 [[ ! -e "${TEST_ROOT}/products/connections/bin/talos-linux-sandbox-launcher" ]]
+[[ -s "${TEST_ROOT}/products/connections/conf/talos-connections.yaml" ]]
 [[ ! -e "${TEST_ROOT}/products/connections/conf/migrations" ]]
 [[ ! -e "${TEST_ROOT}/products/tui/bin/talos-connections" ]]
 
@@ -108,11 +109,12 @@ connections_bundle_dir="${TEST_ROOT}/connections-bundle"
 mkdir -p "${connections_bundle_dir}/bin" "${connections_bundle_dir}/conf" "${connections_bundle_dir}/webui"
 cat >"${connections_bundle_dir}/bin/talos-connections" <<'EOF'
 #!/bin/sh
-test -f "${TALOS_RESOURCE_DIR:?}/conf/talos.yaml" || exit 1
+test -f "${TALOS_RESOURCE_DIR:?}/conf/talos-connections.yaml" || exit 1
 printf 'talos-connections 1.2.3\n'
 EOF
 chmod 755 "${connections_bundle_dir}/bin/talos-connections"
-cp "${bundle_dir}/conf/talos.yaml" "${connections_bundle_dir}/conf/talos.yaml"
+cp "${REPO_ROOT}/conf/talos-connections.yaml" "${connections_bundle_dir}/conf/"
+cp "${REPO_ROOT}/conf/talos-connections.yaml" "${bundle_dir}/conf/"
 cp "${bundle_dir}/webui/index.html" "${connections_bundle_dir}/webui/index.html"
 for target in linux-amd64 linux-arm64 macos-arm64; do
   tar -czf "${assets_dir}/Talos-Connections-1.2.3-${target}.tar.gz" -C "${connections_bundle_dir}" bin conf webui

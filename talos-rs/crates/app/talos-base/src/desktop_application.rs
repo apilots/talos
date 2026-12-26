@@ -65,7 +65,7 @@ impl DesktopApplication {
 
     async fn cloud(&self) -> TalosResult<&DesktopCloud> {
         self.cloud
-            .get_or_try_init(|| async { DesktopCloud::new(&self.config.cloud) })
+            .get_or_try_init(|| async { DesktopCloud::new(&self.config.connections) })
             .await
     }
 
@@ -131,9 +131,9 @@ impl DesktopApplication {
         Ok(DesktopComputerIdentityResponse {
             system_info: self.execution.system_info().clone(),
             node_id: Some(self.host.local_computer_id().await?),
-            connections_endpoint: Some(self.config.cloud.agent_base_url.clone()),
+            connections_endpoint: Some(self.config.connections.base_url.clone()),
             connections_trusted_ca_pem: crate::desktop_enrollment::connections_trusted_ca_pem(
-                &self.config.cloud,
+                &self.config.connections,
             )?,
         })
     }
@@ -380,10 +380,10 @@ impl AppServerApplication for DesktopApplication {
                 "Sign in to view a remote Computer.",
             ))
         })?;
-        let ca = talos_gateway::read_trusted_ca(self.config.cloud.agent_trusted_ca_file.as_deref())
+        let ca = talos_gateway::read_trusted_ca(self.config.connections.trusted_ca_file.as_deref())
             .map_err(project_error)?;
         let mut client = talos_sdk::AppServerClient::connect_computer_http(
-            &self.config.cloud.agent_base_url,
+            &self.config.connections.base_url,
             token,
             target,
             ca.as_deref(),

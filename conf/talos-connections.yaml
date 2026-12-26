@@ -1,0 +1,24 @@
+gateway:
+  host: 0.0.0.0
+  port: 8080
+  auth: true
+timezone: UTC
+logging:
+  level: info
+  format: text
+  stdout: true
+  upstream_request_id: true
+  target_levels: {}
+  rotation:
+    max_bytes: 20971520
+    max_files: 5
+cloud:
+  api_base_url: https://api.talos.love
+  web_base_url: https://cloud.talos.love
+  auth:
+    introspection_cache_ttl_seconds: 300
+connections:
+  base_url: https://connections.talos.love
+  preview_base_url: https://preview.talos.love
+  allowed_origins: []
+  trust_forwarded_proto: false

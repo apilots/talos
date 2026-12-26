@@ -27,7 +27,7 @@ async fn main() {
     };
 
     // Keep the shared-home lease until the app server has drained.
-    let _home = match product.enter() {
+    let _home = match product.enter().await {
         Ok(talos_base::ClientAccess::Granted(lease)) => lease,
         Ok(talos_base::ClientAccess::RequiresHostUpgrade(version)) => {
             eprintln!("Start Desktop or Server {version} to complete the pending upgrade.");

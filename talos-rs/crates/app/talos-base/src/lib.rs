@@ -158,7 +158,7 @@ pub async fn run_app_server(product: LocalProduct) -> TalosResult<()> {
         logging_stdout: Some(false),
         ..TalosServerOptions::default()
     };
-    let _log_guard = startup::prepare_startup(Some(&logging_options))?;
+    let _log_guard = startup::prepare_startup(Some(&logging_options)).await?;
     async {
         let config = load_runtime_config()?;
         let config_source = resolve_config_source_path(&config);
@@ -182,7 +182,7 @@ pub async fn run_app_server(product: LocalProduct) -> TalosResult<()> {
 pub async fn run_embedded_app_server(
     options: Option<&TalosServerOptions>,
 ) -> TalosResult<EmbeddedAppServer> {
-    let log_guard = startup::prepare_startup(options)?;
+    let log_guard = startup::prepare_startup(options).await?;
     let runtime = async {
         let config = load_runtime_config()?;
         let config_source = resolve_config_source_path(&config);
@@ -209,7 +209,7 @@ pub async fn run_embedded_product_server(
     options: Option<&TalosServerOptions>,
     manage_execution: bool,
 ) -> TalosResult<EmbeddedProductServer> {
-    let log_guard = startup::prepare_startup(options)?;
+    let log_guard = startup::prepare_startup(options).await?;
     let config = load_runtime_config()?;
     let runtime =
         application_runtime::build_product_runtime(config, None, manage_execution).await?;
@@ -311,7 +311,7 @@ async fn run_json_rpc_stdio_after_startup(
     // cloud identity. A saved node credential alone must not bypass that check.
     let mut runtime_config = config.clone();
     if desktop_host_name.is_some() {
-        runtime_config.agent_node.runner = None;
+        runtime_config.connections.registration = None;
     }
     let runtime = build_application_runtime_after_startup(
         runtime_config,

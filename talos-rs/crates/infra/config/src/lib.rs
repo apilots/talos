@@ -29,6 +29,7 @@ use talos_error::TalosResult;
 use talos_logging::LoggingConfig;
 use ts_rs::TS;
 
+pub mod connections_service;
 pub mod domains;
 pub mod env;
 pub mod loader;
@@ -47,11 +48,11 @@ pub use domains::agent::{
     AgentProviderDefaults, AgentProviderKind, AgentWorkspaceScope, ExternalAgentLaunchConfig,
     MessageQueueConfig, PlannerMode, SessionMessageSendPolicy,
 };
-pub use domains::agent_node::{AgentNodeConfig, AgentNodeRunnerConfig, AgentNodeTransport};
 pub use domains::automation::{
     AutomationConfig, DreamMemoryMaintenanceConfig, ProfileUsageRetentionConfig,
 };
 pub use domains::cloud::{CloudAuthConfig, CloudConfig};
+pub use domains::connections::{ConnectionsConfig, ConnectionsRegistration};
 pub use domains::custom_provider::{
     custom_provider_key_env, is_managed_request_parameter, CustomProviderConfig,
 };
@@ -136,9 +137,9 @@ pub struct Config {
     #[serde(default)]
     pub agent: AgentConfig,
 
-    /// Distributed Agent node control and runner configuration.
+    /// Connections origin, trust and optional Computer registration.
     #[serde(default)]
-    pub agent_node: AgentNodeConfig,
+    pub connections: ConnectionsConfig,
 
     /// Gateway 配置
     #[serde(default)]
@@ -195,7 +196,7 @@ impl Default for Config {
             memory: MemoryConfig::default(),
             workspaces: WorkspaceConfig::default(),
             agent: AgentConfig::default(),
-            agent_node: AgentNodeConfig::default(),
+            connections: ConnectionsConfig::default(),
             gateway: GatewayConfig::default(),
             cloud: CloudConfig::default(),
             fs: FsConfig::default(),

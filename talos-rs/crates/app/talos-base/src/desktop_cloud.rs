@@ -4,7 +4,7 @@ use std::time::Duration;
 use reqwest::{Client, Method, Url};
 use serde_json::Value;
 use talos_app_protocol::requests::ClientRequest;
-use talos_config::CloudConfig;
+use talos_config::ConnectionsConfig;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_service::Actor;
 use talos_types::{ApiResponse, UserCurrentResponse};
@@ -69,8 +69,8 @@ pub(super) struct DesktopCloud {
 }
 
 impl DesktopCloud {
-    pub fn new(config: &CloudConfig) -> TalosResult<Self> {
-        let origin = Url::parse(&config.agent_base_url).map_err(|_| invalid_origin())?;
+    pub fn new(config: &ConnectionsConfig) -> TalosResult<Self> {
+        let origin = Url::parse(&config.base_url).map_err(|_| invalid_origin())?;
         let host = origin.host_str().ok_or_else(invalid_origin)?;
         let loopback = host == "localhost"
             || host
@@ -90,7 +90,7 @@ impl DesktopCloud {
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(60));
         if let Some(certificate) =
-            talos_service::read_trusted_ca(config.agent_trusted_ca_file.as_deref())?
+            talos_service::read_trusted_ca(config.trusted_ca_file.as_deref())?
         {
             for root in
                 reqwest::Certificate::from_pem_bundle(&certificate).map_err(request_error)?

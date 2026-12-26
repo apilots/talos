@@ -7,16 +7,14 @@ async fn enrolled_native_jobs_share_public_identity_across_local_entries() {
     let config = &fixture.runtime.config;
     talos_config::YamlConfigStore::new(config.source_path())
         .save_node_identity(
-            &talos_config::AgentNodeRunnerConfig {
-                transport: Some(talos_config::AgentNodeTransport::Outbound),
+            &talos_config::ConnectionsRegistration {
                 node_id: computer.clone(),
-                connections_endpoint: config.cloud.agent_base_url.clone(),
+                issuer: config.connections.base_url.clone(),
                 credential_file: config
                     .source_path()
                     .parent()
                     .unwrap()
                     .join("node.credential"),
-                trusted_ca_file: None,
             },
             "owned-fixture-token",
         )

@@ -321,8 +321,8 @@ impl Fixture {
             }))).await.unwrap();
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        config.cloud.agent_base_url = format!("http://{}", listener.local_addr().unwrap());
-        config.cloud.agent_trusted_ca_file = None;
+        config.connections.base_url = format!("http://{}", listener.local_addr().unwrap());
+        config.connections.trusted_ca_file = None;
         crate::tests::persist_fixture_config(&config);
         let (entered, observed) = tokio::sync::mpsc::unbounded_channel();
         let release = Arc::new(tokio::sync::Semaphore::new(0));

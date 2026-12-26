@@ -27,7 +27,7 @@ pub struct TalosServerRuntime {
 const SERVER_SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_secs(900);
 
 pub async fn run_server() -> TalosResult<()> {
-    let _log_guard = startup::prepare_startup(None)?;
+    let _log_guard = startup::prepare_startup(None).await?;
     async {
         let config = load_runtime_config()?;
         let config_source = resolve_config_source_path(&config);

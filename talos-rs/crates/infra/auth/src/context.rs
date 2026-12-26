@@ -24,6 +24,7 @@ type Fingerprint = [u8; 32];
 
 #[derive(Default)]
 pub(crate) struct AuthContexts {
+    ttl: Option<Duration>,
     sessions: Mutex<HashMap<Fingerprint, Arc<Context>>>,
     closed: AtomicBool,
     tasks: tokio_util::task::TaskTracker,
@@ -48,6 +49,7 @@ pub struct AccessTokenLease {
 struct VerifiedContext {
     identity: RequestIdentity,
     verified_at: Instant,
+    validity: Duration,
     expires_at_ms: Option<i64>,
 }
 
@@ -59,7 +61,7 @@ impl VerifiedContext {
         {
             return Err(unauthenticated());
         }
-        if self.verified_at.elapsed() >= VALIDITY {
+        if self.verified_at.elapsed() >= self.validity {
             return Err(TalosError::new(
                 ErrorCode::ServiceUnavailable,
                 "Authentication verification is temporarily unavailable.",
@@ -96,6 +98,13 @@ impl Drop for Context {
 }
 
 impl AuthContexts {
+    pub(crate) fn with_ttl(seconds: u64) -> Self {
+        Self {
+            ttl: Some(Duration::from_secs(seconds.max(1)).min(VALIDITY)),
+            ..Default::default()
+        }
+    }
+
     pub(crate) async fn shutdown(&self) {
         self.closed.store(true, Ordering::SeqCst);
         self.tasks.close();
@@ -148,6 +157,7 @@ impl AuthContexts {
         client: &TalosCloudClient,
         token: &str,
     ) -> TalosResult<RequestIdentity> {
+        let validity = self.ttl.unwrap_or(VALIDITY);
         let key = fingerprint(token);
         let context = {
             let mut sessions = self.sessions.lock().expect("Auth contexts lock");
@@ -184,7 +194,7 @@ impl AuthContexts {
                         .map(|(key, context)| {
                             (*key, *context.last_used.lock().expect("Auth usage lock"))
                         })
-                        .filter(|(_, last_used)| last_used.elapsed() >= VALIDITY)
+                        .filter(|(_, last_used)| last_used.elapsed() >= validity)
                         .min_by_key(|(_, last_used)| *last_used);
                     if let Some(context) = oldest.and_then(|(key, _)| sessions.remove(&key)) {
                         context.stop(unauthenticated());
@@ -222,7 +232,7 @@ impl AuthContexts {
             context: &context,
             committed: false,
         };
-        let verified = verify_remote(client, token).await;
+        let verified = verify_remote(client, token, validity).await;
         // Logout removes this generation before awaiting Cloud. A late result cannot publish.
         let mut sessions = self.sessions.lock().expect("Auth contexts lock");
         let current = sessions
@@ -239,7 +249,8 @@ impl AuthContexts {
                 let client = client.clone();
                 let token = token.to_owned();
                 let state = context.state.clone();
-                let mut refresh = tokio::time::interval_at(Instant::now() + REFRESH, REFRESH);
+                let period = REFRESH.min(validity / 2);
+                let mut refresh = tokio::time::interval_at(Instant::now() + period, period);
                 refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 let lifetime = RefreshLifetime;
                 tracing::info!("Cloud authorization refresh started");
@@ -248,7 +259,7 @@ impl AuthContexts {
                         let _lifetime = lifetime;
                         loop {
                             refresh.tick().await;
-                            match verify_remote(&client, &token).await {
+                            match verify_remote(&client, &token, validity).await {
                                 Ok(verified) => {
                                     let same_account = state.borrow().as_ref().is_ok_and(|old| {
                                         old.identity.user_id == verified.identity.user_id
@@ -269,7 +280,9 @@ impl AuthContexts {
                                         let _ = state.send_replace(Err(error));
                                         return;
                                     }
-                                    refresh.reset_at(Instant::now() + Duration::from_secs(15));
+                                    refresh.reset_at(
+                                        Instant::now() + Duration::from_secs(15).min(period),
+                                    );
                                     // Publish attempt completion without extending the proof.
                                     state.send_modify(|_| {});
                                 }
@@ -318,7 +331,11 @@ impl Drop for RefreshLifetime {
     }
 }
 
-async fn verify_remote(client: &TalosCloudClient, token: &str) -> TalosResult<VerifiedContext> {
+async fn verify_remote(
+    client: &TalosCloudClient,
+    token: &str,
+    validity: Duration,
+) -> TalosResult<VerifiedContext> {
     let response = tokio::time::timeout(
         REQUEST_TIMEOUT,
         client.introspect(IntrospectionRequestDto {
@@ -339,6 +356,7 @@ async fn verify_remote(client: &TalosCloudClient, token: &str) -> TalosResult<Ve
     Ok(VerifiedContext {
         identity,
         verified_at: Instant::now(),
+        validity,
         expires_at_ms,
     })
 }

@@ -64,6 +64,7 @@ COPY talos/talos-rs/crates/action/browser/resources/browser_driver.py /opt/talos
 COPY --chmod=755 --from=product /artifacts/talos /artifacts/talos-server /artifacts/talos-connections /artifacts/talos-linux-sandbox-launcher /opt/talos/bin/
 COPY --from=product /artifacts/webui/ /opt/talos/webui/
 COPY talos/conf/talos-prod.yaml /opt/talos/conf/talos.yaml
+COPY talos/conf/talos-connections.yaml /opt/talos/conf/
 COPY talos/conf/migrations /opt/talos/conf/migrations
 COPY talos/LICENSE talos/NOTICE talos/THIRD_PARTY_NOTICES /usr/share/licenses/talos/
 
