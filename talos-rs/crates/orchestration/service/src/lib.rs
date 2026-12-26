@@ -1,63 +1,49 @@
-pub mod agent;
-pub mod agent_harness;
-pub mod config;
-pub mod coordinator;
-pub mod execution;
-pub mod manager;
-pub mod runtime;
-pub mod workspace;
+//! Talos orchestration service organized into seven core domains and root modules.
 
 mod access;
 mod account;
+pub mod agents;
 pub mod automation;
+pub mod computer;
+pub mod config;
 mod desktop;
-mod history;
-
+pub mod file;
 mod model;
-mod native_jobs;
-mod node;
+pub mod plugins;
 mod profile;
 mod project;
 mod service;
-mod session;
+mod sessions;
 mod timeline;
-pub mod turn;
+pub mod turns;
+pub mod workspace;
 
-#[cfg(test)]
-mod test_support;
-
-pub use access::Actor;
-pub use account::AccountService;
-#[cfg(test)]
-pub(crate) use agent::message_queue::SessionMessageQueueService;
-pub use agent_harness::create_agent_harness;
 #[cfg(any(test, feature = "test-support"))]
-pub use agent_harness::test_support as turn_test_support;
+pub mod test_support;
+
+pub use access::{local_session_resources, Actor};
+pub use account::AccountService;
 pub use agent_protocol::managed_files::{FileByteStream, FileContent};
-pub use coordinator::{
-    AgentCoordinator, AgentSelectionParams, Coordinator, HarnessFactory, LocalExecutionBackend,
-    LocalExecutionEngine,
-};
-pub use desktop::DesktopIngress;
-pub use history::SessionHistoryService;
-pub use native_jobs::{
+pub use agent_protocol::{DesktopTransport, McpOAuthCallbackOutcome};
+pub use automation::{
     NativeJobFuture, NativeJobHost, NativeJobPauseUpdate, NativeJobRuntime, ResolvedNativeJobs,
 };
-pub use node::{
-    ComputerManagement, CreateNodeRequest, GetNodeRequest, NodeAccess, RotateCredentialRequest,
+pub use computer::{
+    read_trusted_ca, ComputerManagement, CreateNodeRequest, GetNodeRequest, ManagementHost,
+    NodeAccess, RotateCredentialRequest,
 };
+pub use desktop::DesktopIngress;
+pub use file::FileGateway;
+pub use plugins::McpPersonalCallback;
 pub use profile::ProfileUsageRetention;
-pub use service::{FileGateway, McpPersonalCallback, ServiceResult, TalosService};
+pub use service::{ServiceResult, TalosService};
+pub use sessions::{DreamMemoryMaintenance, DreamMemoryMaintenanceReport};
 pub use timeline::{
     TimelineCursorStatus, TimelineEventService, TimelineEventStream, TimelineSubscribeCommand,
     TimelineSubscription, TimelineSubscriptionCloseReason, TimelineSubscriptionClosed,
     TimelineSubscriptionMessage, TimelineSubscriptionService,
 };
-
-pub use service::ManagementHost;
+pub use turns::{ExecutionCapabilities, LocalResourceBinder};
 
 #[cfg(test)]
-mod test_runtime;
-
-mod tls_trust;
-pub use tls_trust::read_trusted_ca;
+pub(crate) use turns::SessionMessageQueueService;

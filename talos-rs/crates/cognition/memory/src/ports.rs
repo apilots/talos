@@ -10,7 +10,55 @@ use talos_types::{
     MemorySearchResponse,
 };
 
-use crate::{DreamMemoryDate, DreamMemoryEntry, MemoryAgentId};
+use crate::{DreamMemoryDate, DreamMemoryEntry};
+
+/// Producer identity for Dream Memory and User Workspace Memory documents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MemoryProducer {
+    User(String),
+    Provider(talos_types::AgentProviderKind),
+}
+
+impl MemoryProducer {
+    pub(crate) fn to_okf_actor(&self) -> Result<talos_knowledge_format::OkfActor, String> {
+        match self {
+            Self::User(user_id) => {
+                validate_user_actor_id(user_id)?;
+                Ok(talos_knowledge_format::OkfActor::parse(format!(
+                    "user:{user_id}"
+                )))
+            }
+            Self::Provider(provider_kind) => Ok(talos_knowledge_format::OkfActor::parse(format!(
+                "provider/{}",
+                provider_kind.as_str()
+            ))),
+        }
+    }
+
+    pub(crate) fn parse_okf_actor(actor: &talos_knowledge_format::OkfActor) -> Option<Self> {
+        let raw = actor.as_str();
+        if let Some(user_id) = raw.strip_prefix("user:") {
+            validate_user_actor_id(user_id).ok()?;
+            return Some(Self::User(user_id.to_string()));
+        }
+        if let Some(provider_kind) = raw.strip_prefix("provider/") {
+            let kind = talos_types::AgentProviderKind::parse(provider_kind).ok()?;
+            return Some(Self::Provider(kind));
+        }
+        None
+    }
+}
+
+fn validate_user_actor_id(user_id: &str) -> Result<(), String> {
+    if user_id.trim() != user_id
+        || user_id.is_empty()
+        || user_id.chars().count() > 256
+        || user_id.chars().any(char::is_control)
+    {
+        return Err("memory user id is invalid".to_string());
+    }
+    Ok(())
+}
 
 /// Trusted logical workspace, user, and effective root supplied by the runtime or service.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,7 +173,7 @@ impl DreamMemoryDaySnapshot {
 pub struct DreamMemoryWriteRequest {
     date: DreamMemoryDate,
     base_revision: DreamMemoryDayRevision,
-    producer_agent_id: MemoryAgentId,
+    producer: MemoryProducer,
     batch: MemoryWriteBatch,
 }
 
@@ -133,13 +181,13 @@ impl DreamMemoryWriteRequest {
     #[must_use]
     pub fn from_snapshot(
         snapshot: &DreamMemoryDaySnapshot,
-        producer_agent_id: MemoryAgentId,
+        producer: MemoryProducer,
         batch: MemoryWriteBatch,
     ) -> Self {
         Self {
             date: snapshot.date,
             base_revision: snapshot.revision.clone(),
-            producer_agent_id,
+            producer,
             batch,
         }
     }
@@ -155,8 +203,8 @@ impl DreamMemoryWriteRequest {
     }
 
     #[must_use]
-    pub fn producer_agent_id(&self) -> &MemoryAgentId {
-        &self.producer_agent_id
+    pub fn producer(&self) -> &MemoryProducer {
+        &self.producer
     }
 
     #[must_use]

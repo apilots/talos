@@ -26,6 +26,7 @@ import type { FileDownloadResponse, FileUploadData } from "./types";
 
 export type AppServerEventHandler = (
   event: AppProtocol.TimelineEvent,
+  subscriptionId: string,
 ) => void;
 
 export type AppServerSubscriptionTerminatedHandler = (
@@ -33,15 +34,15 @@ export type AppServerSubscriptionTerminatedHandler = (
 ) => void;
 
 export type AppServerAutomationChangedHandler = (
-  notification: AppProtocol.AutomationChangedNotification,
+  notification: AppProtocol.SubscribedAutomationChanged,
 ) => void;
 
 export type AppServerMessageQueueChangedHandler = (
-  notification: AppProtocol.MessageQueueChangedNotification,
+  notification: AppProtocol.SubscribedMessageQueueChanged,
 ) => void;
 
 export type AppServerActiveTurnChangedHandler = (
-  notification: AppProtocol.SessionActiveTurnChangedNotification,
+  notification: AppProtocol.SubscribedActiveTurnChanged,
 ) => void;
 
 export type AppServerErrorHandler = (error: Error) => void;

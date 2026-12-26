@@ -46,6 +46,7 @@ def exercise_worktree(page, token, home, model):
         ('worktree', {'action': 'bind', 'checkout': str(worktree)}),
     ]
     invoke(page, token, 'turn/start', {
+        'providerKind': 'kernel',
         'nodeId': node, 'sessionId': session, 'projectId': project['project_id'],
         'currentDirectory': None, 'clientRequestId': str(uuid4()),
         'modelSelection': {'modelRef': model, 'reasoningEffort': None},

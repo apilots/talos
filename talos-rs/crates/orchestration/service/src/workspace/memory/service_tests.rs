@@ -5,7 +5,7 @@ use chrono::NaiveDate;
 use talos_auth::Actor;
 use talos_memory::{
     DreamMemoryDate, DreamMemoryDocument, DreamMemoryDocumentContext, DreamMemoryEntry,
-    DreamMemoryFormationStore, DreamMemoryProvenance, MemoryAgentId, MemoryId, MemoryScope,
+    DreamMemoryFormationStore, DreamMemoryProvenance, MemoryId, MemoryProducer, MemoryScope,
     MemoryTimezone, MemoryUserId,
 };
 use talos_types::{
@@ -14,17 +14,8 @@ use talos_types::{
 };
 
 fn dream_memory(date: &str, entries: &[(&str, &str, &str)]) -> String {
-    dream_memory_for_workspace("default", date, entries)
-}
-
-fn dream_memory_for_workspace(
-    workspace_id: &str,
-    date: &str,
-    entries: &[(&str, &str, &str)],
-) -> String {
     let timezone = talos_config::parse_timezone("UTC").expect("timezone");
     let context = DreamMemoryDocumentContext::new(
-        MemoryAgentId::parse(workspace_id).expect("agent id"),
         MemoryUserId::parse("user-1").expect("user id"),
         DreamMemoryDate::parse(date).expect("date"),
         MemoryTimezone::new(timezone),
@@ -35,8 +26,12 @@ fn dream_memory_for_workspace(
         .expect("time")
         .and_utc()
         .timestamp();
-    let mut document =
-        DreamMemoryDocument::new(context, occurred_at).expect("Dream Memory document");
+    let mut document = DreamMemoryDocument::new(
+        context,
+        MemoryProducer::User("user-1".to_string()),
+        occurred_at,
+    )
+    .expect("Dream Memory document");
     for (memory_id, title, body) in entries {
         document
             .create_entry(
@@ -222,8 +217,7 @@ async fn retained_tool_and_dream_readers_follow_configuration_reload() {
         };
         config.memory.memory_dirname = "journal".into();
     }
-    let content = dream_memory_for_workspace(
-        "reloaded",
+    let content = dream_memory(
         "2026-07-17",
         &[(
             "mem_0123456789abcdef0123456789abcdef",

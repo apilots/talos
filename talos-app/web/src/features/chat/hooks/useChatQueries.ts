@@ -27,9 +27,10 @@ export function useModelsQuery(nodeId?: string, agentId?: string, providerKind?:
   const selected = useSelectedComputerId();
   const scope = useProductScope();
   const target = nodeId ?? selected;
+  const scopedProviderKind = agentId ? undefined : providerKind;
   return useQuery({
-    queryKey: [...chatKeys.models(JSON.stringify([scope, target])), { agentId, providerKind }],
-    queryFn: () => listModels(target, agentId, providerKind),
+    queryKey: [...chatKeys.models(JSON.stringify([scope, target])), { agentId, providerKind: scopedProviderKind }],
+    queryFn: () => listModels(target, agentId, scopedProviderKind),
     enabled: Boolean(target),
     staleTime: 60_000,
   });
@@ -81,7 +82,7 @@ export function useProjectsView(nodeId?: string, available?: boolean, view: "sel
   };
 }
 
-export function useSessionQuery(sessionId: string, enabled = true, { includeAgentIdentity }: { includeAgentIdentity?: boolean } = {}) {
+export function useSessionQuery(sessionId: string, enabled = true) {
   const connectionKey = useConnectionKey();
   const computerId = sessionRouteComputer(sessionId);
   const opened = useRef<string | undefined>(undefined);
@@ -90,12 +91,10 @@ export function useSessionQuery(sessionId: string, enabled = true, { includeAgen
     const visit = JSON.stringify([connectionKey, computerId, sessionId]);
     const passive = !enabled || opened.current === visit;
     opened.current = visit;
-    return getSession(sessionId, computerId, { includeAgentIdentity, passive });
+    return getSession(sessionId, computerId, { passive });
   }
   const query = useQuery({
-    queryKey: includeAgentIdentity
-      ? chatKeys.conversation(connectionKey, sessionId)
-      : chatKeys.session(connectionKey, sessionId, computerId),
+    queryKey: chatKeys.session(connectionKey, sessionId, computerId),
     queryFn: readDetail,
     refetchOnWindowFocus: false,
     // A bound Agent has no stored Session until the first Turn.

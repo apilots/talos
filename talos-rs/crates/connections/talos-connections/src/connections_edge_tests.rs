@@ -813,28 +813,24 @@ async fn logout_revokes_pending_oauth_callbacks_and_desktop_tickets_for_actor_on
 
     let router = DesktopTicketRouter::new();
     let expires_at = chrono::Utc::now().timestamp() + 30;
-    let alice_grant = DesktopViewGrant {
-        ticket: "ticket-alice".into(),
-        stream_id: "ds-alice".into(),
-        viewer_id: "viewer-alice".into(),
-        generation: "gen-1".into(),
-        input_mode: BrowserInputMode::Control,
-        controller_id: Some("viewer-alice".into()),
-        input_epoch: Some(1),
-        expires_at,
-    };
-    let bob_grant = DesktopViewGrant {
-        ticket: "ticket-bob".into(),
-        stream_id: "ds-bob".into(),
-        viewer_id: "viewer-bob".into(),
-        generation: "gen-1".into(),
-        input_mode: BrowserInputMode::Control,
-        controller_id: Some("viewer-bob".into()),
-        input_epoch: Some(1),
-        expires_at,
-    };
-    router.remember(&alice_id, "alice", &alice_grant).unwrap();
-    router.remember(&bob_id, "bob", &bob_grant).unwrap();
+    router
+        .remember_digest(
+            &alice_id,
+            "alice",
+            &talos_app_protocol::relay::sha256_hex(b"ticket-alice"),
+            "ds-alice",
+            expires_at,
+        )
+        .unwrap();
+    router
+        .remember_digest(
+            &bob_id,
+            "bob",
+            &talos_app_protocol::relay::sha256_hex(b"ticket-bob"),
+            "ds-bob",
+            expires_at,
+        )
+        .unwrap();
     router.revoke_owner("alice");
 
     let alice_actor = talos_auth::Actor::regular("alice");

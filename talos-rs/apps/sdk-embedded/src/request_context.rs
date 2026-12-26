@@ -1,9 +1,9 @@
 use std::env;
 
 use super::EmbeddedRuntime;
+use talos_auth::Actor;
 use talos_auth::RequestIdentity;
 use talos_error::{TalosError, TalosResult};
-use talos_service::Actor;
 use talos_types::{
     talos::{SessionSource, TalosConnectionMode, TalosSessionEnvironment},
     AuthSessionReadRequest, StartTurnRequest,

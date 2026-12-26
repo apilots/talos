@@ -11,8 +11,8 @@ class AuxiliaryModelTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.server = fixture.start_model_fixture()
-        title_source = (fixture.ROOT / 'talos-rs/crates/orchestration/service/src/agent/session_title.rs').read_text()
-        memory_source = (fixture.ROOT / 'talos-rs/crates/orchestration/service/src/agent/memory_reflection.rs').read_text()
+        title_source = (fixture.ROOT / 'talos-rs/crates/orchestration/service/src/sessions/title.rs').read_text()
+        memory_source = (fixture.ROOT / 'talos-rs/crates/orchestration/service/src/turns/reflection.rs').read_text()
         # Use the actual runtime prompts so fixture contract drift fails this transport test.
         cls.title_prompt = re.search(r'const TITLE_PROMPT: &str = "(.*?)";', title_source).group(1)
         cls.memory_prompt = re.search(r'const REFLECTION_PROMPT: &str = r#"(.*?)"#;', memory_source, re.S).group(1)

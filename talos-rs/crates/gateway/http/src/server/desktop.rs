@@ -89,7 +89,7 @@ pub(super) async fn stream(
                 if text.len()>8192 {return Err(denied());}
                 let ticket:Ticket=serde_json::from_str(&text).map_err(|_|denied())?;
                 let identity=stream_identity(&state,ticket.access_token.as_deref())?;
-                let mut media=state.app.consume_desktop_ticket(&shared_actor(&identity),ticket.ticket,query.stream_id.as_deref()).await?;
+                let mut media=state.gateway.consume_desktop_ticket(&shared_actor(&identity),ticket.ticket,query.stream_id.as_deref()).await?;
                 loop {
                     tokio::select! {
                         _=media.stopped.cancelled()=>break,

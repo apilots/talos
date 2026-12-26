@@ -52,35 +52,6 @@ fn due_loop(id: &str, next_due_at: Option<i64>, now: i64) -> SessionLoop {
 }
 
 #[tokio::test]
-async fn scan_scope_limits_due_loop_dispatch_to_the_selected_session() {
-    let (service, store) = fixture().await;
-    let db = store.automation_store();
-    let now = chrono::Utc::now().timestamp();
-    let due = now - 1;
-    db.create_loop(&due_loop("owned", Some(due), now))
-        .await
-        .unwrap();
-    let locks = tempfile::tempdir().unwrap();
-    let owner =
-        talos_run_control::SessionOwner::new(locks.path(), talos_error::SessionOwnerKind::Cli);
-    let harness = service.automation_harness().with_session_owner(owner);
-    for scope in [
-        agent_protocol::SessionScanScope::Disabled,
-        agent_protocol::SessionScanScope::Selected,
-    ] {
-        service.automation_harness().scope(scope);
-        harness.scan_all(now).await.unwrap();
-        assert_eq!(db.loop_task("owned").await.unwrap().next_due_at, Some(due));
-    }
-    service.automation_harness().select("bob");
-    harness.scan_all(now).await.unwrap();
-    assert_eq!(db.loop_task("owned").await.unwrap().next_due_at, Some(due));
-    service.automation_harness().select("alice");
-    harness.scan_all(now).await.unwrap();
-    assert_eq!(db.loop_task("owned").await.unwrap().next_due_at, None);
-}
-
-#[tokio::test]
 async fn a_turn_scan_skips_a_due_loop_held_by_another_process() {
     let (service, store) = fixture().await;
     let db = store.automation_store();

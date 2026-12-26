@@ -2,9 +2,10 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 use talos_types::{
-    AgentTreeSnapshot, AgentTurnRef, FollowUpSubagentRequest, InterruptSubagentRequest,
-    ListSubagentsRequest, SendMessageResult, SendSubagentMessageRequest, SpawnSubagentRequest,
-    SubagentOutcome, SubagentRef, SubagentSnapshot, SubagentSpawnResult, WaitSubagentRequest,
+    AgentProviderKind, AgentTreeSnapshot, AgentTurnRef, FollowUpSubagentRequest,
+    InterruptSubagentRequest, ListSubagentsRequest, SendMessageResult, SendSubagentMessageRequest,
+    SpawnSubagentRequest, SubagentOutcome, SubagentRef, SubagentSnapshot, SubagentSpawnResult,
+    WaitSubagentRequest,
 };
 
 use super::*;
@@ -34,7 +35,8 @@ impl AgentControl for RecordingControl {
                 session_id: "child-1".to_string(),
                 parent: request.caller.turn_ref(),
             },
-            agent_id: "default".to_string(),
+            provider_kind: request.caller.provider_kind,
+            bound_agent_id: request.caller.bound_agent_id.clone(),
             turn: AgentTurnRef {
                 session_id: "child-1".to_string(),
                 turn_id: "child-turn".to_string(),
@@ -45,11 +47,14 @@ impl AgentControl for RecordingControl {
     }
 
     fn wait(&self, request: WaitSubagentRequest) -> AgentControlFuture<'_, SubagentSnapshot> {
+        let provider_kind = request.caller.provider_kind;
+        let bound_agent_id = request.caller.bound_agent_id.clone();
         self.calls.lock().unwrap().push(Call::Wait(request));
         Box::pin(async move {
             Ok(SubagentSnapshot {
                 subagent: child_ref(),
-                agent_id: "reviewer".to_string(),
+                provider_kind,
+                bound_agent_id,
                 latest_update: None,
                 outcome: SubagentOutcome::Running {
                     turn_id: "child-turn".to_string(),
@@ -65,7 +70,8 @@ impl AgentControl for RecordingControl {
         let error = self.send_error.lock().unwrap().take();
         let result = SendMessageResult {
             subagent: child_ref(),
-            agent_id: "default".to_string(),
+            provider_kind: request.caller.provider_kind,
+            bound_agent_id: request.caller.bound_agent_id.clone(),
             turn: AgentTurnRef {
                 session_id: "child-1".to_string(),
                 turn_id: "child-turn".to_string(),
@@ -87,11 +93,14 @@ impl AgentControl for RecordingControl {
         request: InterruptSubagentRequest,
     ) -> AgentControlFuture<'_, SubagentSnapshot> {
         let subagent = child_ref();
+        let provider_kind = request.caller.provider_kind;
+        let bound_agent_id = request.caller.bound_agent_id.clone();
         self.calls.lock().unwrap().push(Call::Interrupt(request));
         Box::pin(async move {
             Ok(SubagentSnapshot {
                 subagent,
-                agent_id: "reviewer".to_string(),
+                provider_kind,
+                bound_agent_id,
                 latest_update: None,
                 outcome: SubagentOutcome::Cancelling {
                     turn_id: "child-turn".to_string(),
@@ -105,11 +114,14 @@ impl AgentControl for RecordingControl {
         request: FollowUpSubagentRequest,
     ) -> AgentControlFuture<'_, SubagentSnapshot> {
         let subagent = child_ref();
+        let provider_kind = request.caller.provider_kind;
+        let bound_agent_id = request.caller.bound_agent_id.clone();
         self.calls.lock().unwrap().push(Call::FollowUp(request));
         Box::pin(async move {
             Ok(SubagentSnapshot {
                 subagent,
-                agent_id: "reviewer".to_string(),
+                provider_kind,
+                bound_agent_id,
                 latest_update: None,
                 outcome: SubagentOutcome::Completed {
                     turn_id: "follow-up-turn".to_string(),
@@ -154,7 +166,8 @@ async fn execute(
         input,
         ToolContext::new("parent-1", "user-1")
             .with_turn_id("parent-turn")
-            .with_agent_id("default")
+            .with_provider_kind(AgentProviderKind::Kernel)
+            .with_bound_agent_id("default")
             .with_agent_control(control),
     )
     .await
@@ -242,7 +255,8 @@ async fn all_tools_delegate_with_trusted_parent_identity() {
         Call::Spawn(request)
             if request.caller.session_id == "parent-1"
                 && request.caller.turn_id == "parent-turn"
-                && request.caller.agent_id == "default"
+                && request.caller.provider_kind == talos_types::AgentProviderKind::Kernel
+                && request.caller.bound_agent_id.as_deref() == Some("default")
     ));
     assert!(matches!(
         &calls[1],
@@ -284,7 +298,8 @@ async fn turn_bound_tools_require_a_trusted_turn() {
         .execute_payload(
             json!({ "taskName": "research", "prompt": "Review" }),
             ToolContext::new("parent-1", "user-1")
-                .with_agent_id("default")
+                .with_provider_kind(AgentProviderKind::Kernel)
+                .with_bound_agent_id("default")
                 .with_agent_control(control.clone()),
         )
         .await
@@ -452,7 +467,8 @@ async fn send_message_propagates_the_control_error() {
 fn collaboration_payload_rejects_the_complete_oversized_result() {
     let result = CollaborationToolResult::WaitAgent(SubagentSnapshot {
         subagent: child_ref(),
-        agent_id: "reviewer".to_string(),
+        provider_kind: AgentProviderKind::Kernel,
+        bound_agent_id: Some("reviewer".to_string()),
         latest_update: None,
         outcome: SubagentOutcome::Completed {
             turn_id: "child-turn".to_string(),

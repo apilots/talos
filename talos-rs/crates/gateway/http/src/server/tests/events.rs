@@ -189,6 +189,7 @@ async fn test_subscribe_timeline_events_filters_replay_by_turn() {
 async fn test_direct_self_hosted_http_and_sse_remain_usable() {
     let state = two_turns("direct self-hosted sse").await;
     let server = HttpServer::new(
+        state.gateway.clone(),
         state.app.clone(),
         state.event_service.clone(),
         state.auth_service.clone(),
@@ -229,4 +230,54 @@ async fn test_direct_self_hosted_http_and_sse_remain_usable() {
         .await
         .unwrap();
     assert!(String::from_utf8_lossy(&body).contains("direct self-hosted sse"));
+}
+
+#[tokio::test]
+async fn local_count_and_timeline_share_visibility_and_replay_across_adapters() {
+    use talos_app_server::{AppServerApplication, TalosApplicationAdapter};
+    use talos_error::ErrorCode;
+
+    let state = two_turns("second turn").await;
+    let owner = test_actor().0;
+    let other = talos_service::Actor::regular("other");
+    let gateway = &state.gateway;
+    let adapter = TalosApplicationAdapter::new(gateway.clone(), 32);
+    assert_eq!(gateway.local_session_count(&owner).await.unwrap(), 1);
+    assert_eq!(gateway.local_session_count(&other).await.unwrap(), 0);
+    let ids = timeline_ids(&state).await;
+    let request = talos_types::SubscribeTimelineRequest {
+        session_id: "mock-session".into(),
+        turn_id: Some("turn-2".into()),
+        since_event_id: Some(ids[2].clone()),
+        replay_limit: Some(1),
+        close_when_idle: Some(false),
+        close_on_terminal: Some(false),
+    };
+    let denied = gateway
+        .open_timeline_subscription(&other, request.clone())
+        .await;
+    assert!(matches!(denied, Err(error) if error.is_code(ErrorCode::ResourceNotFound)));
+    let denied = adapter
+        .subscribe_timeline_events(&other, request.clone())
+        .await;
+    assert!(matches!(denied, Err(error) if error.code == ErrorCode::ResourceNotFound));
+    let native = gateway
+        .open_timeline_subscription(&owner, request.clone())
+        .await
+        .unwrap();
+    let rpc = adapter
+        .subscribe_timeline_events(&owner, request)
+        .await
+        .unwrap();
+    assert_ne!(native.subscription_id, rpc.subscription_id);
+    assert_eq!(native.replay.events.len(), 1);
+    assert_eq!(
+        format!("ev_{:020}", native.replay.events[0].event_seq),
+        ids[3]
+    );
+    assert_eq!(native.replay, rpc.replay);
+    assert_eq!(
+        native.response().high_water_mark_event_id,
+        rpc.response().high_water_mark_event_id
+    );
 }

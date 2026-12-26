@@ -19,7 +19,6 @@ import { availableComposerCommands } from "./composer-input/composer-suggestions
 import { useComposerSuggestions } from "./composer-input/useComposerSuggestions";
 import { useComposerSuggestionActions } from "./composer-input/useComposerSuggestionActions";
 import { useComposerInputHistory } from "./composer-input/useComposerInputHistory";
-import { EMPTY_ATTACHMENT_KINDS } from "./ChatComposer.defaults";
 import type * as Composer from "./ChatComposer.types";
 import { useChatComposerAttachmentDraft } from "./useChatComposerAttachmentDraft";
 import { WaitingMessages } from "./WaitingMessages";
@@ -43,7 +42,7 @@ export function ChatComposer({
   showProjectSelector = true,
   gitReadError, gitSettings, worktreeRecovery,
   compact = false,
-  supportedAttachmentKinds = EMPTY_ATTACHMENT_KINDS,
+  supportedAttachmentKinds,
   messageQueue, automation,
 }: Composer.ChatComposerProps) {
   const { t } = useTranslation(["chat", "common", "settings"]);
@@ -145,11 +144,7 @@ export function ChatComposer({
 
         <ComposerAttachmentTray
           disabled={Boolean(attachmentsDisabled)}
-          error={
-            attachmentDraft.hasInvalidAttachments
-              ? t("chat:invalidAttachments")
-              : attachmentDraft.error
-          }
+          error={attachmentDraft.error}
           items={attachmentDraft.items}
           onRemove={attachmentDraft.remove} onRetry={attachmentDraft.retryRestore}
         />
@@ -183,7 +178,7 @@ export function ChatComposer({
               inputHistoryNavigation.handleKeyDown(event);
             }}
             onKeyUp={(event) => setCursorIndex(event.currentTarget.selectionStart)}
-            onPaste={attachmentDraft.handlePaste}
+            onPaste={attachmentsDisabled ? undefined : attachmentDraft.handlePaste}
             placeholder={placeholder ?? t("chat:askTalos")}
             ref={editorRef}
             rows={1}

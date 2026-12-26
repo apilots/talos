@@ -1,12 +1,24 @@
 //! Presentation-only projection for server-owned Subagent tool results.
 
 use talos_sdk::{
-    AgentTreeNode, CollaborationToolResult, SubagentOutcome, SubagentSnapshot, TalosContentItem,
+    AgentProviderKind, AgentTreeNode, CollaborationToolResult, SubagentOutcome, SubagentSnapshot,
+    TalosContentItem,
 };
 
 use super::tool_projection::{
     completed_title, preview_lines_from_output, tool_title, ToolRenderData,
 };
+
+fn push_subagent_identity(
+    lines: &mut Vec<String>,
+    provider_kind: AgentProviderKind,
+    bound_agent_id: Option<&str>,
+) {
+    lines.push(format!("provider: {}", provider_kind.as_str()));
+    if let Some(agent_id) = bound_agent_id {
+        lines.push(format!("agent id: {agent_id}"));
+    }
+}
 
 pub(super) fn project_subagent(
     name: &str,
@@ -23,14 +35,22 @@ pub(super) fn project_subagent(
     let summary = match result {
         CollaborationToolResult::SpawnAgent(spawned) => {
             lines.push(format!("agent: {}", spawned.subagent.path.as_str()));
-            lines.push(format!("agent id: {}", spawned.agent_id));
+            push_subagent_identity(
+                &mut lines,
+                spawned.provider_kind,
+                spawned.bound_agent_id.as_deref(),
+            );
             lines.push(format!("session: {}", spawned.subagent.session_id));
             lines.push(format!("turn: {}", spawned.turn.turn_id));
             format!("spawned {}", spawned.subagent.path.as_str())
         }
         CollaborationToolResult::SendMessage(delivery) => {
             lines.push(format!("agent: {}", delivery.subagent.path.as_str()));
-            lines.push(format!("agent id: {}", delivery.agent_id));
+            push_subagent_identity(
+                &mut lines,
+                delivery.provider_kind,
+                delivery.bound_agent_id.as_deref(),
+            );
             lines.push(format!("session: {}", delivery.subagent.session_id));
             lines.push(format!("turn: {}", delivery.turn.turn_id));
             format!("message accepted by {}", delivery.subagent.path.as_str())
@@ -63,7 +83,11 @@ pub(super) fn project_subagent(
 }
 
 fn push_subagent_snapshot(lines: &mut Vec<String>, snapshot: &SubagentSnapshot) {
-    lines.push(format!("agent: {}", snapshot.agent_id));
+    push_subagent_identity(
+        lines,
+        snapshot.provider_kind,
+        snapshot.bound_agent_id.as_deref(),
+    );
     lines.push(format!("session: {}", snapshot.subagent.session_id));
     match &snapshot.outcome {
         SubagentOutcome::Completed {
@@ -136,8 +160,8 @@ mod tests {
     use std::str::FromStr;
 
     use talos_sdk::{
-        AgentPath, AgentTurnRef, CollaborationToolResult, SendMessageResult, SubagentOutcome,
-        SubagentRef, SubagentSnapshot, TalosContentItem,
+        AgentPath, AgentProviderKind, AgentTurnRef, CollaborationToolResult, SendMessageResult,
+        SubagentOutcome, SubagentRef, SubagentSnapshot, TalosContentItem,
     };
 
     use super::{project_subagent, subagent_status_label};
@@ -158,7 +182,8 @@ mod tests {
                             turn_id: "root-turn".to_string(),
                         },
                     },
-                    agent_id: "reviewer".to_string(),
+                    provider_kind: AgentProviderKind::Kernel,
+                    bound_agent_id: Some("reviewer".to_string()),
                     latest_update: None,
                     outcome: SubagentOutcome::Completed {
                         turn_id: "child-turn".to_string(),
@@ -175,7 +200,8 @@ mod tests {
         assert_eq!(
             projection.output_lines,
             vec![
-                "agent: reviewer".to_string(),
+                "provider: kernel".to_string(),
+                "agent id: reviewer".to_string(),
                 "session: child-session".to_string(),
                 "turn: child-turn".to_string(),
                 "review complete".to_string(),
@@ -184,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    fn projects_send_message_acknowledgement() {
+    fn projects_send_message_acknowledgement_without_bound_agent_id() {
         let subagent = SubagentRef {
             path: AgentPath::from_str("/root/review").expect("parse agent path"),
             session_id: "child-session".to_string(),
@@ -200,7 +226,8 @@ mod tests {
             &[TalosContentItem::SubagentResult {
                 result: CollaborationToolResult::SendMessage(SendMessageResult {
                     subagent,
-                    agent_id: "reviewer".to_string(),
+                    provider_kind: AgentProviderKind::Kernel,
+                    bound_agent_id: None,
                     turn: AgentTurnRef {
                         session_id: "child-session".to_string(),
                         turn_id: "child-turn".to_string(),
@@ -217,9 +244,13 @@ mod tests {
             projection.preview_lines,
             vec![
                 "agent: /root/review".to_string(),
-                "agent id: reviewer".to_string()
+                "provider: kernel".to_string()
             ]
         );
+        assert!(!projection
+            .output_lines
+            .iter()
+            .any(|line| line.starts_with("agent id:")));
     }
 
     #[test]

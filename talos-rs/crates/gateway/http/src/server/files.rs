@@ -7,7 +7,7 @@ use axum::extract::{Multipart, Path, RawQuery, State};
 use bytes::Bytes;
 use serde::Deserialize;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_service::FileByteStream;
+use talos_gateway::FileByteStream;
 use talos_types::{
     FileListRequest, FileListResponse, FileReadRequest, FileScope, FileUploadRequest,
     FileUploadResponse,
@@ -65,7 +65,7 @@ pub(super) async fn upload_file_handler(
     }
     let request = read_metadata(metadata_field).await?;
 
-    let max_upload_bytes = state.app.files.limits().max_upload_bytes;
+    let max_upload_bytes = state.gateway.max_upload_bytes();
     let (tx, rx) = mpsc::channel::<io::Result<Bytes>>(1);
     let body: FileByteStream = Box::pin(ReceiverStream::new(rx));
     let upload = state.gateway.upload_file(&actor, request, body);

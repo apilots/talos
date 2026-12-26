@@ -108,10 +108,10 @@ it.each([false, true])("opens and refreshes an explicit deep link before metadat
 it.each([false, true])("opens a remote session once without reopening it on reconnect (Desktop=%s)", async desktop => {
   const { scope, http } = account(desktop);
   window.history.replaceState(null, "", sessionPath("remote-session", "computer-a"));
-  productQueries.setQueryData(sessionDetailKey(scope, "remote-session", "computer-a", true), {
+  productQueries.setQueryData(sessionDetailKey(scope, "remote-session", "computer-a"), {
     session: { id: "remote-session", nodeId: "computer-a" },
   });
-  const { result } = renderHook(() => useSessionQuery("remote-session", true, { includeAgentIdentity: true }), {
+  const { result } = renderHook(() => useSessionQuery("remote-session", true), {
     wrapper: ({ children }) => <QueryClientProvider client={productQueries}>{children}</QueryClientProvider>,
   });
   await waitFor(() => expect(result.current.isFetchedAfterMount).toBe(true));
@@ -122,7 +122,7 @@ it.each([false, true])("opens a remote session once without reopening it on reco
   expect(requestUrl(http.mock.calls[0][0])).toContain("/v1/sessions/remote-session");
   expect(new Headers(http.mock.calls[0][1]?.headers).get("x-talos-computer")).toBe("computer-a");
   expect(requestUrl(http.mock.calls[0][0])).not.toContain("passive");
-  await act(async () => { await productQueries.invalidateQueries({ queryKey: sessionDetailKey(scope, "remote-session", "computer-a", true) }); });
+  await act(async () => { await productQueries.invalidateQueries({ queryKey: sessionDetailKey(scope, "remote-session", "computer-a") }); });
   expect(http).toHaveBeenCalledTimes(2);
   expect(requestUrl(http.mock.calls[1][0])).toContain("passive=true");
   await act(async () => { await result.current.refetch(); });

@@ -28,7 +28,7 @@ function renderProviderComposer() {
 
 it("selects an external Agent Provider at creation and loads that route's model catalog", async () => {
   let catalogReady = false;
-  composer.catalog.mockImplementation((_nodeId, agentId) => agentId === "session-provider-codex" ? (
+  composer.catalog.mockImplementation((_nodeId, _agentId, providerKind) => providerKind === "codex" ? (
     catalogReady ? {
       defaultModelSelection: { modelRef: { provider: "codex", id: "codex-model" }, reasoningEffort: null, agentOptions: {} },
       models: [],
@@ -48,7 +48,7 @@ it("selects an external Agent Provider at creation and loads that route's model 
     if (scroll) Object.defineProperty(Element.prototype, "scrollIntoView", scroll);
     else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   }
-  await waitFor(() => expect(composer.catalog).toHaveBeenCalledWith("local", "session-provider-codex"));
+  await waitFor(() => expect(composer.catalog).toHaveBeenCalledWith("local", undefined, "codex"));
   const editor = screen.getByRole("textbox");
   const send = screen.getByRole("button", { name: "Send" });
   expect(send).toBeDisabled();
@@ -62,8 +62,9 @@ it("selects an external Agent Provider at creation and loads that route's model 
   expect(send).toBeEnabled();
   fireEvent.click(send);
   await waitFor(() => expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({
-    nodeId: "local", agentId: "session-provider-codex", modelSelection: null,
+    nodeId: "local", providerKind: "codex", modelSelection: null,
   })));
+  expect(startTurn.mock.calls[0]?.[0]).not.toHaveProperty("agentId");
 });
 
 it("drops the external route when switching the new draft back to Talos", async () => {
@@ -75,18 +76,18 @@ it("drops the external route when switching the new draft back to Talos", async 
   try {
     fireEvent.keyDown(picker, { key: "ArrowDown" });
     fireEvent.click(await screen.findByRole("option", { name: "Codex" }));
-    await waitFor(() => expect(composer.catalog).toHaveBeenLastCalledWith("local", "session-provider-codex"));
+    await waitFor(() => expect(composer.catalog).toHaveBeenLastCalledWith("local", undefined, "codex"));
     fireEvent.keyDown(picker, { key: "ArrowDown" });
     fireEvent.click(await screen.findByRole("option", { name: "Talos" }));
   } finally {
     if (scroll) Object.defineProperty(Element.prototype, "scrollIntoView", scroll);
     else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   }
-  expect(composer.catalog).toHaveBeenLastCalledWith("local", undefined);
+  expect(composer.catalog).toHaveBeenLastCalledWith("local", undefined, "kernel");
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(startTurn).toHaveBeenCalledOnce());
-  expect(startTurn.mock.calls[0]?.[0]).toMatchObject({ modelSelection: null });
-  expect((startTurn.mock.calls[0]?.[0] as StartTurnRequest | undefined)?.agentId).toBeUndefined();
+  expect(startTurn.mock.calls[0]?.[0]).toMatchObject({ providerKind: "kernel", modelSelection: null });
+  expect(startTurn.mock.calls[0]?.[0]).not.toHaveProperty("agentId");
   expect((startTurn.mock.calls[0]?.[0] as StartTurnRequest | undefined)?.userPermissionMode).toBeNull();
 });
 
@@ -106,5 +107,6 @@ it("reports provider discovery failure without blocking the default Talos draft"
   expect(screen.getByRole("textbox")).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(startTurn).toHaveBeenCalledOnce());
-  expect((startTurn.mock.calls[0]?.[0] as StartTurnRequest | undefined)?.agentId).toBeUndefined();
+  expect(startTurn.mock.calls[0]?.[0]).toMatchObject({ providerKind: "kernel" });
+  expect(startTurn.mock.calls[0]?.[0]).not.toHaveProperty("agentId");
 });

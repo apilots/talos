@@ -220,7 +220,7 @@ async fn queue_selection_updates_reorders_and_deletes_server_messages() {
 async fn native_session_keeps_messages_queued_without_dynamic_input_support() {
     let (mut app, client) = connected_app().await;
     let mut session = client.get_session("sess-test").await.unwrap();
-    session.agent_id = Some("reviewer".into());
+    session.bound_agent_id = Some("reviewer".into());
     session.model_selection.agent_options = Some(Default::default());
     app.load_session_history(session);
     app.in_flight = true;

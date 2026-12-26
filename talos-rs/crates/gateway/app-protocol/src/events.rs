@@ -53,22 +53,31 @@ pub struct ConfigWarningEvent {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-pub struct SubscriptionTerminatedEvent {
-    pub reason: SubscriptionTerminatedReason,
-    pub message: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub error: Option<talos_error::ApiError>,
+pub use talos_types::{SubscriptionTerminatedEvent, SubscriptionTerminatedReason};
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+pub struct SubscribedActiveTurnChanged {
+    pub subscription_id: EventSubscriptionId,
+    #[serde(flatten)]
+    pub change: talos_agent_api::SessionActiveTurnChangedNotification,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum SubscriptionTerminatedReason {
-    Completed,
-    Interrupted,
-    ServerShutdown,
-    SessionDeleted,
-    Lagged,
-    SlowConsumer,
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+pub struct SubscribedMessageQueueChanged {
+    pub subscription_id: EventSubscriptionId,
+    #[serde(flatten)]
+    pub change: talos_types::MessageQueueChangedNotification,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+pub struct SubscribedAutomationChanged {
+    pub subscription_id: EventSubscriptionId,
+    #[serde(flatten)]
+    pub change: talos_types::AutomationChangedNotification,
 }

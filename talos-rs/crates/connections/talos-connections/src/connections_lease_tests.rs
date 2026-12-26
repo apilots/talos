@@ -367,8 +367,11 @@ async fn all_revocation_transitions_cancel_active_http_sse_media_streams_under_1
             .await
             .unwrap();
 
-        // Execute the lifecycle transition and measure latency from committed revocation to server cancellation.
-        let commit_start = match transition {
+        // Start timing BEFORE invoking the management revocation request so the measured duration
+        // is an upper bound from request start to server-side relay & media cancellation
+        // (under the 30s production fallback validation interval, not accelerated polling).
+        let request_start = Instant::now();
+        match transition {
             "disable" => {
                 let (st, _) = h_temp
                     .call(
@@ -383,7 +386,6 @@ async fn all_revocation_transitions_cancel_active_http_sse_media_streams_under_1
                     )
                     .await;
                 assert_eq!(st, StatusCode::OK);
-                Instant::now()
             }
             "rotate" => {
                 let (st, _) = h_temp
@@ -399,7 +401,6 @@ async fn all_revocation_transitions_cancel_active_http_sse_media_streams_under_1
                     )
                     .await;
                 assert_eq!(st, StatusCode::OK);
-                Instant::now()
             }
             "unregister" => {
                 let (st, _) = h_temp
@@ -411,13 +412,11 @@ async fn all_revocation_transitions_cancel_active_http_sse_media_streams_under_1
                     )
                     .await;
                 assert_eq!(st, StatusCode::OK);
-                Instant::now()
             }
             "reregister" => {
                 let _new_lease = h_temp
                     .register_computer(&node_id, &comp.credential.token, None)
                     .await;
-                Instant::now()
             }
             "delete" => {
                 let (st, _) = h_temp
@@ -430,10 +429,9 @@ async fn all_revocation_transitions_cancel_active_http_sse_media_streams_under_1
                     )
                     .await;
                 assert_eq!(st, StatusCode::OK);
-                Instant::now()
             }
             _ => unreachable!(),
-        };
+        }
 
         tokio::time::timeout(Duration::from_millis(100), async {
             loop {
@@ -445,9 +443,11 @@ async fn all_revocation_transitions_cancel_active_http_sse_media_streams_under_1
         })
         .await
         .unwrap_or_else(|_| panic!("{transition} must cancel relay & media within 100ms"));
-        let elapsed_ms = commit_start.elapsed().as_secs_f64() * 1000.0;
-        println!("MEASURED revocation_to_cancellation_ms[{transition}]={elapsed_ms:.3}");
-        assert!(elapsed_ms < 100.0);
+        let upper_bound_ms = request_start.elapsed().as_secs_f64() * 1000.0;
+        println!(
+            "MEASURED revocation_request_to_cancellation_upper_bound_ms[{transition}]={upper_bound_ms:.3} (validation_interval=30s_production)"
+        );
+        assert!(upper_bound_ms < 100.0);
 
         // Verify active HTTP, SSE, and Media streams fail/release immediately and old lease is rejected.
         assert!(

@@ -211,6 +211,76 @@ fn structured_messages_and_responses_continuations_retain_signatures_and_identit
     assert_eq!(body["input"][3]["call_id"], "call-1");
 }
 
+#[test]
+fn inline_text_files_keep_their_names_and_bytes_alongside_images() {
+    use crate::AttachmentKind::{File, Image};
+    let attachments = vec![
+        Attachment::new(Image, "pixel.png", "image/png", (&[1u8, 2, 3][..]).into()),
+        Attachment::new(File, "main.rs", "text/plain", "let π = 3;\r\n".into()),
+        Attachment::new(File, "note.md", "text/markdown", "# hi".into()),
+        Attachment::new(File, "data.json", "application/json", "{}".into()),
+    ];
+    let request = ChatRequest::builder()
+        .model("same-model")
+        .messages(vec![ChatMessage::user_with_attachments(
+            "inspect",
+            attachments,
+        )
+        .unwrap()])
+        .build();
+    let body = |protocol| {
+        provider(protocol, ReasoningReplay::ProtocolDefault).body(request.clone(), false)
+    };
+    let (_, chat) = body(LlmProtocol::Chat).unwrap();
+    let (_, responses) = body(LlmProtocol::Responses).unwrap();
+    let chat = chat["messages"][0]["content"].as_array().unwrap();
+    let responses = responses["input"][0]["content"].as_array().unwrap();
+    assert_eq!(chat.len(), 5);
+    assert_eq!(responses.len(), 5);
+    assert_eq!(chat[0]["text"], "inspect");
+    assert_eq!(responses[0]["text"], "inspect");
+    assert_eq!(chat[1]["image_url"]["url"], "data:image/png;base64,AQID");
+    assert_eq!(responses[1]["image_url"], "data:image/png;base64,AQID");
+    for (index, filename, data) in [
+        (2, "main.rs", "data:text/plain;base64,bGV0IM+AID0gMzsNCg=="),
+        (3, "note.md", "data:text/markdown;base64,IyBoaQ=="),
+        (4, "data.json", "data:application/json;base64,e30="),
+    ] {
+        assert_eq!(
+            chat[index],
+            json!({"type":"file","file":{"filename":filename,"file_data":data}})
+        );
+        assert_eq!(
+            responses[index],
+            json!({"type":"input_file","filename":filename,"file_data":data})
+        );
+    }
+    assert_eq!(
+        body(LlmProtocol::Messages).unwrap_err().error_code(),
+        ErrorCode::UnsupportedMediaType
+    );
+}
+
+#[test]
+fn inline_text_files_reject_binary_content_and_unknown_media_types() {
+    let chat = provider(LlmProtocol::Chat, ReasoningReplay::ProtocolDefault);
+    for (mime, bytes) in [
+        ("text/plain", &b"hello\xff"[..]),
+        ("text/markdown", b"# hello\0"),
+        ("application/json", b"{}\x01"),
+        ("application/octet-stream", b"text"),
+        ("text/unknown", b"text"),
+    ] {
+        let file = Attachment::new(crate::AttachmentKind::File, "note.txt", mime, bytes.into());
+        assert_eq!(
+            chat.validate_attachments("same-model", &[file])
+                .unwrap_err()
+                .error_code(),
+            ErrorCode::UnsupportedMediaType
+        );
+    }
+}
+
 async fn capture(replies: Vec<(&'static str, String)>) -> (String, MockHttpServer) {
     let replies = replies
         .into_iter()

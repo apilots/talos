@@ -106,7 +106,7 @@ pub(super) async fn route_computer_request(
     match router.route(actor.clone(), target, request).await {
         Ok(ProductRoute::Local(mut request)) => {
             if let Some(scope) = request.extensions_mut().get_mut::<SelectedComputer>() {
-                let local = match state.app.local_computer(&actor).await {
+                let local = match state.gateway.local_computer(&actor).await {
                     Ok(local) => local,
                     Err(error) => return ApiError::from_talos_error(error).into_response(),
                 };

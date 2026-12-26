@@ -48,16 +48,6 @@ impl UserId {
     }
 }
 
-/// Channel ID.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
-pub struct ChannelId(pub String);
-
-impl ChannelId {
-    pub fn new(id: &str) -> Self {
-        Self(id.to_string())
-    }
-}
-
 /// Message ID.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct MessageId(pub String);

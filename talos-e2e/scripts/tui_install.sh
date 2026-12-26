@@ -116,9 +116,8 @@ run_installed_tui_acceptance() {
   [[ -L "${connections_command}" ]]
   [[ "$("${connections_command}" --version)" == "talos-connections ${TUI_INSTALL_E2E_VERSION}" ]]
   [[ -f "${install_root}/connections/current/webui/index.html" ]]
-  if [[ "${platform}" == linux ]]; then
-    "${install_root}/connections/current/bin/talos-linux-sandbox-launcher" --probe-seccomp
-  fi
+  [[ ! -e "${install_root}/connections/current/bin/talos-linux-sandbox-launcher" ]]
+  [[ ! -e "${install_root}/connections/current/conf/migrations" ]]
   echo "CASE connections_install PASS platform=${platform} arch=${architecture} webui=true"
 
   local talos_command="${bin_dir}/talos"

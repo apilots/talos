@@ -85,6 +85,7 @@ def workspace(cluster):
     other_query = urlencode({'nodeId': other_node_id})
     require(all(item['id'] != session for item in data(http(f'{cluster.url}/v1/sessions?{other_query}', token=token, computer_id=other_node_id))['sessions']), 'Session appeared on another Computer')
     rejected = http(f'{cluster.url}/v1/turns/start', {
+        'providerKind': 'kernel',
         'sessionId': session,
         'nodeId': other_node_id,
         'modelSelection': cluster.model_selection(),
@@ -93,6 +94,7 @@ def workspace(cluster):
     }, token=token, computer_id=node_id)
     require(rejected.get('error', {}).get('code') in ('invalidRequest', 'permissionDenied'), f'Existing Session silently changed Computer: {rejected!r}')
     rejected = http(f'{cluster.url}/v1/turns/start', {
+        'providerKind': 'kernel',
         'sessionId': f'sess_{uuid.uuid4().hex}',
         'nodeId': other_node_id,
         'projectId': project['project_id'],

@@ -1,12 +1,8 @@
 use super::*;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::{body::Body, extract::Extension, http::Request, routing::get, routing::post};
-use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use talos_app_protocol::relay::{
-    RelayCapability, RelayHandshakePolicy, RelayRouteRegistration, RelayToHost, RELAY_MIN_VERSION,
-    RELAY_VERSION,
-};
+use talos_app_protocol::relay::{RelayRouteRegistration, RelayToHost, RELAY_VERSION};
 use talos_auth::Actor;
 use talos_connections::{run_migrations, ConnectionsDirectory, ConnectionsStore};
 use talos_error::ErrorCode;
@@ -48,21 +44,19 @@ impl RelayAuthority for RecordingDirectoryAuthority {
     async fn register_response_route(
         &self,
         actor: &Actor,
-        computer_id: &str,
+        auth: &ConnectionAuth,
         registration: &RelayRouteRegistration,
     ) -> TalosResult<()> {
         self.registrations.lock().await.push((
             actor.user_id.clone(),
-            computer_id.to_owned(),
+            auth.node_id.clone(),
             registration.clone(),
         ));
         Ok(())
     }
 }
 
-async fn start_handshake_fixture(
-    server_policy: RelayHandshakePolicy,
-) -> (
+async fn start_handshake_fixture() -> (
     Actor,
     String,
     talos_relay_server::RelayServer,
@@ -107,8 +101,7 @@ async fn start_handshake_fixture(
         directory,
         registrations: Mutex::new(Vec::new()),
     });
-    let relay = talos_relay_server::RelayServer::with_presence(authority.clone(), presence)
-        .with_handshake_policy(server_policy);
+    let relay = talos_relay_server::RelayServer::with_presence(authority.clone(), presence);
     let shutdown = CancellationToken::new();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
@@ -142,152 +135,111 @@ async fn start_handshake_fixture(
 }
 
 #[tokio::test]
-async fn handshake_matrix_v1_and_v2_upgrade_orders_negotiate_only_agreed_capabilities() {
-    for (label, host_policy, server_policy, expect_route_reg, expect_preview_origin) in [
-        (
-            "v1-host-v2-relay",
-            RelayHandshakePolicy::v1(),
-            RelayHandshakePolicy::default(),
-            false,
-            false,
-        ),
-        (
-            "v2-host-v1-relay",
-            RelayHandshakePolicy::default(),
-            RelayHandshakePolicy::v1(),
-            false,
-            false,
-        ),
-        (
-            "v2-host-v2-relay",
-            RelayHandshakePolicy::default(),
-            RelayHandshakePolicy::default(),
-            true,
-            true,
-        ),
-    ] {
-        let (owner, node_id, relay, authority, endpoint, leases, lease_tx, shutdown, server) =
-            start_handshake_fixture(server_policy).await;
-        let seen_preview_origin = Arc::new(Mutex::new(None::<String>));
-        let seen_preview_clone = seen_preview_origin.clone();
-        let host_router = Router::new().route(
-            "/v1/test-op",
-            post(
-                move |preview_origin: Option<
-                    Extension<talos_app_protocol::relay::RelayPreviewOrigin>,
-                >| {
-                    let seen_preview_clone = seen_preview_clone.clone();
-                    async move {
-                        *seen_preview_clone.lock().await = preview_origin.map(|ext| ext.0 .0);
-                        let reg = RelayRouteRegistration::DesktopMedia {
-                            ticket_digest: "b".repeat(64),
-                            media_stream_id: format!("stream-{label}"),
-                            expires_at: chrono::Utc::now().timestamp() + 30,
-                        };
-                        let mut response = axum::response::IntoResponse::into_response("ok");
-                        response.extensions_mut().insert(reg);
-                        response
-                    }
-                },
-            ),
-        );
-
-        let stop = CancellationToken::new();
-        let host = spawn_with_policy(
-            endpoint,
-            RelayTlsTrust::default(),
-            leases,
-            host_router,
-            None,
-            host_policy,
-            None,
-            stop.clone(),
-        );
-
-        let response = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let mut req = Request::builder()
-                    .method("POST")
-                    .uri("/v1/test-op")
-                    .body(Body::empty())
-                    .unwrap();
-                req.extensions_mut()
-                    .insert(talos_app_protocol::relay::RelayPreviewOrigin(
-                        "https://preview.example.test/".into(),
-                    ));
-                match relay.forward(&owner, &node_id, req).await {
-                    Ok(resp) => break resp,
-                    Err(err) if err.is_code(ErrorCode::ServiceUnavailable) => {
-                        tokio::time::sleep(Duration::from_millis(10)).await
-                    }
-                    Err(err) => panic!("{label} unexpected relay error: {err:?}"),
+async fn single_version_handshake_exchanges_requests_and_always_preserves_route_registration() {
+    let (owner, node_id, relay, authority, endpoint, leases, lease_tx, shutdown, server) =
+        start_handshake_fixture().await;
+    let seen_preview_origin = Arc::new(Mutex::new(None::<String>));
+    let seen_preview_clone = seen_preview_origin.clone();
+    let host_router = Router::new().route(
+        "/v1/test-op",
+        post(
+            move |preview_origin: Option<
+                Extension<talos_app_protocol::relay::RelayPreviewOrigin>,
+            >| {
+                let seen_preview_clone = seen_preview_clone.clone();
+                async move {
+                    *seen_preview_clone.lock().await = preview_origin.map(|ext| ext.0 .0);
+                    let reg = RelayRouteRegistration::DesktopMedia {
+                        ticket_digest: "b".repeat(64),
+                        media_stream_id: "stream-v1".into(),
+                        expires_at: chrono::Utc::now().timestamp() + 30,
+                    };
+                    let mut response = axum::response::IntoResponse::into_response("ok");
+                    response.extensions_mut().insert(reg);
+                    response
                 }
+            },
+        ),
+    );
+
+    let stop = CancellationToken::new();
+    let host = spawn_with_failures(
+        endpoint,
+        RelayTlsTrust::default(),
+        leases,
+        host_router,
+        None,
+        None,
+        stop.clone(),
+    );
+
+    let response = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let mut req = Request::builder()
+                .method("POST")
+                .uri("/v1/test-op")
+                .body(Body::empty())
+                .unwrap();
+            req.extensions_mut()
+                .insert(talos_app_protocol::relay::RelayPreviewOrigin(
+                    "https://preview.example.test/".into(),
+                ));
+            match relay.forward(&owner, &node_id, req).await {
+                Ok(resp) => break resp,
+                Err(err) if err.is_code(ErrorCode::ServiceUnavailable) => {
+                    tokio::time::sleep(Duration::from_millis(10)).await
+                }
+                Err(err) => panic!("unexpected relay error: {err:?}"),
             }
-        })
-        .await
-        .unwrap();
-        assert_eq!(response.status(), axum::http::StatusCode::OK, "{label}");
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
 
-        let recorded = authority.registrations.lock().await;
-        assert_eq!(
-            !recorded.is_empty(),
-            expect_route_reg,
-            "{label}: route_registration expectation"
-        );
-        assert_eq!(
-            seen_preview_origin.lock().await.is_some(),
-            expect_preview_origin,
-            "{label}: preview_origin expectation"
-        );
+    assert!(!authority.registrations.lock().await.is_empty());
+    assert_eq!(
+        seen_preview_origin.lock().await.as_deref(),
+        Some("https://preview.example.test/")
+    );
 
-        drop(recorded);
-        stop.cancel();
-        let _ = host.await;
-        let _ = lease_tx.send(None);
-        shutdown.cancel();
-        let _ = server.await;
-    }
+    stop.cancel();
+    let _ = host.await;
+    let _ = lease_tx.send(None);
+    shutdown.cancel();
+    let _ = server.await;
 }
 
 #[tokio::test]
-async fn handshake_version_and_capability_mismatch_are_non_retryable_and_never_expose_tokens() {
+async fn malformed_or_unsupported_handshake_is_fatal_without_retry_loop_or_token_leak() {
     let secret_token = "super-secret-lease-token-never-expose";
 
-    // Case 1: Server sends RelayToHost::Error for unsupported version (no reconnect loop).
-    for (case, server_response) in [
+    for (case, reply_json) in [
         (
-            "unsupported-version",
-            RelayToHost::Error {
+            "error-unsupported-version",
+            serde_json::to_string(&RelayToHost::Error {
                 error: talos_error::TalosError::new(
                     ErrorCode::InvalidRequest,
-                    format!(
-                        "Unsupported relay protocol version: relay supports 9..=10, host supports {RELAY_MIN_VERSION}..={RELAY_VERSION}."
-                    ),
+                    format!("Unsupported product relay version (expected {RELAY_VERSION})."),
                 )
                 .to_api_error(),
-            },
+            })
+            .unwrap(),
         ),
         (
-            "missing-required-capability",
-            RelayToHost::Error {
-                error: talos_error::TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "Relay host is missing required capabilities: [ResponseRouteRegistration].",
-                )
-                .to_api_error(),
-            },
+            "ready-wrong-version",
+            serde_json::to_string(&RelayToHost::Ready {
+                version: RELAY_VERSION + 1,
+            })
+            .unwrap(),
         ),
         (
-            "v1-ready-rejected-by-host-requiring-capability",
-            RelayToHost::Ready {
-                version: 1,
-                agreed_capabilities: BTreeSet::new(),
-            },
+            "malformed-ready-json",
+            r#"{"type":"ready","data":{"version":1,"extraField":"unexpected"}}"#.to_string(),
         ),
     ] {
         let attempts = Arc::new(AtomicUsize::new(0));
         let attempts_srv = attempts.clone();
-        let reply_json = serde_json::to_string(&server_response).unwrap();
         let app = Router::new().route(
             "/talos/product/connect",
             get(move |ws: WebSocketUpgrade| {
@@ -316,12 +268,6 @@ async fn handshake_version_and_capability_mismatch_are_non_retryable_and_never_e
                 .unwrap();
         });
 
-        let mut host_policy = RelayHandshakePolicy::default();
-        if case == "v1-ready-rejected-by-host-requiring-capability" {
-            host_policy
-                .required_capabilities
-                .insert(RelayCapability::ResponseRouteRegistration);
-        }
         let (_lease_tx, leases) = watch::channel(Some(ConnectionLeaseUpdate {
             auth: ConnectionAuth {
                 node_id: "node-mismatch".into(),
@@ -332,28 +278,29 @@ async fn handshake_version_and_capability_mismatch_are_non_retryable_and_never_e
         }));
         let (failure_tx, failure_rx) = watch::channel(None);
         let stop = CancellationToken::new();
-        let handle = spawn_with_policy(
+        let handle = spawn_with_failures(
             endpoint,
             RelayTlsTrust::default(),
             leases,
             Router::new(),
             None,
-            host_policy,
             Some(failure_tx),
             stop.clone(),
         );
 
-        // Task must exit on its own without entering a reconnect loop!
-        tokio::time::timeout(Duration::from_secs(2), handle)
+        tokio::time::timeout(Duration::from_secs(10), handle)
             .await
-            .expect("fatal handshake mismatch must exit without reconnecting")
+            .expect("fatal handshake failure must exit without reconnecting")
             .unwrap();
         assert_eq!(
             attempts.load(Ordering::SeqCst),
             1,
             "{case}: must attempt handshake once without reconnect loop"
         );
-        let reported = failure_rx.borrow().clone().expect("diagnostic failure recorded");
+        let reported = failure_rx
+            .borrow()
+            .clone()
+            .expect("diagnostic failure recorded");
         assert_eq!(reported.code, ErrorCode::InvalidRequest);
         assert!(!reported.message.contains(secret_token));
 

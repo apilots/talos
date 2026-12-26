@@ -94,8 +94,10 @@ test-archive *args:
 sandbox-base *args:
     docker buildx build --platform "${TALOS_SANDBOX_PLATFORMS:-linux/amd64}" --target runtime -f crates/action/linux-sandbox/tests/docker/ubuntu-24.04.Dockerfile "$@" ..
 
-# Reject unused Cargo dependencies across the workspace.
+# Check production source boundaries and Cargo dependency graphs.
 deps-check:
+    python3 -B ../scripts/test_service_boundaries.py
+    python3 -B ../scripts/check_service_boundaries.py
     cargo machete
     python3 ../scripts/check_product_dependencies.py
 

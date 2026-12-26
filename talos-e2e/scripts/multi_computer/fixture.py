@@ -527,7 +527,7 @@ class Cluster:
         node_id=None,
         project_id=None,
         via=None,
-        agent_id=None,
+        provider_kind="kernel",
     ):
         if node_id is None and session is None:
             node_id = next(node["node_id"] for node in self.nodes.values() if node["owner"] == user)
@@ -542,8 +542,8 @@ class Cluster:
                 + [{"type": "file", "fileId": file_id} for file_id in file_ids]
             },
         }
-        if agent_id is not None:
-            payload["agentId"] = agent_id
+        if provider_kind is not None:
+            payload["providerKind"] = provider_kind
         if target_id is not None:
             payload["nodeId"] = target_id
         if project_id is not None:
@@ -557,7 +557,7 @@ class Cluster:
         )
         return session, response
 
-    def turn(self, user, prompt, session=None, timeout=90, node_id=None, project_id=None, via=None, agent_id=None):
+    def turn(self, user, prompt, session=None, timeout=90, node_id=None, project_id=None, via=None, provider_kind="kernel"):
         target_id = self.resolve_node_id(node_id) if node_id is not None else None
         session, response = self.start_turn(
             user,
@@ -566,7 +566,7 @@ class Cluster:
             node_id=target_id,
             project_id=project_id,
             via=via,
-            agent_id=agent_id,
+            provider_kind=provider_kind,
         )
         ack = data(response)
         events = self.events(user, session, ack["turnId"], timeout, node_id=target_id, via=via)

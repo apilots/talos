@@ -16,7 +16,7 @@ use talos_app_protocol::relay::RelayRequestIdentity;
 use talos_auth::{Actor, AuthService, RequestIdentity, UserRole, UserType};
 use talos_connections::{run_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_gateway_http::SelectedComputer;
+use talos_gateway_http::{relay::RelayMediaHandler, SelectedComputer};
 use talos_storage::SqliteStorage;
 use talos_types::{
     ApiResponse, BrowserInputMode, ConnectionAuth, ConnectionRegisterRequest, CreateNodeRequest,
@@ -28,7 +28,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     connections_client::ConnectionsClient,
     connections_session::{ConnectionLeaseUpdate, RelayTlsTrust},
-    relay_host::{spawn_with_media, RelayMediaHandler},
+    relay_host::spawn_with_media,
 };
 
 const EXPECTED_STREAM_ID: &str = "ds-e2e-1";
@@ -615,156 +615,15 @@ async fn server_product_outbound_relay_serves_models_and_sessions_end_to_end() {
 
 #[tokio::test]
 async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
-    use agent_protocol::{AgentFuture, EnvironmentContext, NodeEnvironment};
-    use std::sync::atomic::{AtomicBool, Ordering};
     use talos_auth::OpenModeUserService;
-    use talos_browser::{
-        BrowserAction, BrowserBackend, BrowserDispatch, BrowserFuture, BrowserRuntime,
-    };
     use talos_config::{AgentNodeRunnerConfig, AgentNodeTransport, Config, TalosPaths};
-    use talos_router::{Router as AgentRouter, RouterImpl};
-    use talos_service::coordinator::Coordinator;
-    use talos_service::{NodeAccess, TalosService, TimelineEventService};
+    use talos_service::{ExecutionCapabilities, NodeAccess, TalosService, TimelineEventService};
     use talos_store::{
         node::SqliteNodeStore,
         project::{ProjectStore, SqliteProjectStore},
         session::{SessionStore, SqliteSessionStore},
     };
-    use talos_types::{
-        BrowserHostKind, BrowserReadiness, BrowserTargetKind, McpCallToolResponse, RuntimePolicy,
-    };
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    struct DesktopTcpBackend {
-        desktop_addr: std::net::SocketAddr,
-    }
-
-    impl BrowserBackend for DesktopTcpBackend {
-        fn desktop_available(&self) -> bool {
-            true
-        }
-
-        fn desktop(&self) -> BrowserFuture<'_, tokio::net::TcpStream> {
-            let addr = self.desktop_addr;
-            Box::pin(async move {
-                tokio::net::TcpStream::connect(addr).await.map_err(|error| {
-                    TalosError::internal_with_source("Connect test desktop TCP peer.", error)
-                })
-            })
-        }
-
-        fn readiness(&self, _: BrowserTargetKind) -> BrowserReadiness {
-            BrowserReadiness::Ready
-        }
-
-        fn execute(
-            &self,
-            _: BrowserAction,
-            _: BrowserDispatch,
-        ) -> BrowserFuture<'_, McpCallToolResponse> {
-            Box::pin(async {
-                Err(TalosError::new(
-                    ErrorCode::ServiceUnavailable,
-                    "Not used in desktop relay test.",
-                ))
-            })
-        }
-
-        fn connect(&self, _: String) -> BrowserFuture<'_, ()> {
-            Box::pin(async { Ok(()) })
-        }
-
-        fn disconnect(&self, _: String) -> BrowserFuture<'_, ()> {
-            Box::pin(async { Ok(()) })
-        }
-
-        fn open_local(&self, _: String) -> BrowserFuture<'_, ()> {
-            Box::pin(async { Ok(()) })
-        }
-
-        fn release_inputs(&self) -> BrowserFuture<'_, ()> {
-            Box::pin(async { Ok(()) })
-        }
-
-        fn shutdown(&self) -> BrowserFuture<'_, ()> {
-            Box::pin(async { Ok(()) })
-        }
-    }
-
-    struct DesktopNodeEnv(Arc<BrowserRuntime>);
-
-    macro_rules! desktop_env_rpc {
-        (browser, ($params:ty), $result:ty, ($reserve:expr)) => {
-            fn browser(
-                &self,
-                context: EnvironmentContext,
-                params: $params,
-            ) -> AgentFuture<'_, TalosResult<$result>> {
-                Box::pin(async move { self.0.operate(context.user_id, params.operation).await })
-            }
-        };
-        (desktop_open, ($params:ty), $result:ty, ($reserve:expr)) => {
-            fn desktop_open(
-                &self,
-                context: EnvironmentContext,
-                params: $params,
-            ) -> AgentFuture<'_, TalosResult<$result>> {
-                Box::pin(async move { self.0.open_desktop(context.user_id, params).await })
-            }
-        };
-        ($method:ident, ($($params:ty)?), $result:ty, ($reserve:expr)) => {
-            fn $method(
-                &self,
-                _: EnvironmentContext,
-                $(_: $params,)?
-            ) -> AgentFuture<'_, TalosResult<$result>> {
-                Box::pin(async {
-                    Err(TalosError::new(
-                        ErrorCode::ServiceUnavailable,
-                        "Unused in desktop relay test.",
-                    ))
-                })
-            }
-        };
-    }
-    macro_rules! expand_desktop_env_method {
-        ($(($method:ident, ($($params:ty)?), $result:ty, ($reserve:expr)))*) => {
-            $(desktop_env_rpc!($method, ($($params)?), $result, ($reserve));)*
-        };
-    }
-
-    impl NodeEnvironment for DesktopNodeEnv {
-        agent_protocol::for_each_environment_method!(expand_desktop_env_method);
-    }
-
-    let desktop_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let desktop_addr = desktop_listener.local_addr().unwrap();
-    let saw_rfb = Arc::new(AtomicBool::new(false));
-    let saw_rfb_srv = saw_rfb.clone();
-    let desktop_server_stop = CancellationToken::new();
-    let desktop_stop = desktop_server_stop.clone();
-    let desktop_server_task = tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                _ = desktop_stop.cancelled() => break,
-                accepted = desktop_listener.accept() => {
-                    let Ok((mut stream, _)) = accepted else { break; };
-                    let saw = saw_rfb_srv.clone();
-                    tokio::spawn(async move {
-                        let mut buf = [0u8; 64];
-                        if let Ok(n) = stream.read(&mut buf).await {
-                            if &buf[..n] == b"RFB 003.008\n\x01\x01" {
-                                saw.store(true, Ordering::Release);
-                                let _ = stream.write_all(b"desktop:RFB-OK").await;
-                            }
-                        }
-                        let mut drain = [0u8; 64];
-                        while matches!(stream.read(&mut drain).await, Ok(n) if n > 0) {}
-                    });
-                }
-            }
-        }
-    });
+    use talos_types::RuntimePolicy;
 
     let conn_storage = SqliteStorage::new_with_max_connections(":memory:", 1)
         .await
@@ -841,62 +700,31 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
     let projects_impl = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
     let session_store: Arc<dyn SessionStore> = sessions_impl.clone();
     let project_store: Arc<dyn ProjectStore> = projects_impl;
-    let agent_router: Arc<dyn AgentRouter> = Arc::new(RouterImpl::new());
 
     let media_stop = CancellationToken::new();
     let media = crate::desktop_relay::DesktopRelay::new(media_stop.clone());
-    let browser = BrowserRuntime::new(
-        home.path().to_path_buf(),
-        BrowserHostKind::Docker,
-        Arc::new(|| Ok(true)),
+    let desktop = crate::desktop_relay_fixture::desktop_fixture(
+        home.path(),
+        &media,
+        media_stop.clone(),
+        b"RFB 003.008\n\x01\x01",
     )
-    .unwrap();
-    browser
-        .set_backend(Arc::new(DesktopTcpBackend { desktop_addr }))
-        .unwrap();
-    let media_connector = media.clone();
-    browser
-        .set_desktop_connector(Arc::new(move |request| {
-            let local = media_connector.clone();
-            Box::pin(async move { local.attach_local_session(request).await })
-        }))
-        .unwrap();
-    let generation = browser.snapshot().unwrap().control.generation;
-
-    let env: Arc<dyn NodeEnvironment> = Arc::new(DesktopNodeEnv(browser.clone()));
-    let dummy_factory: talos_service::coordinator::HarnessFactory = Arc::new(|_| {
-        Err(TalosError::new(
-            ErrorCode::ServiceUnavailable,
-            "Harness unused in desktop relay test.",
-        ))
-    });
-    let coordinator = Arc::new(
-        Coordinator::with_local_execution(
-            agent_router,
-            session_store.clone(),
-            nodes_impl.clone(),
-            talos_service::coordinator::LocalExecution::with_factory(
-                dummy_factory,
-                Some(env),
-                Vec::new(),
-            ),
-        )
-        .unwrap(),
-    );
-
+    .await;
+    let generation = desktop.generation;
     let auth_service: Arc<dyn AuthService> = Arc::new(TestAuthService);
     let event_service = Arc::new(TimelineEventService::new());
     let service = Arc::new(
-        TalosService::new(
-            coordinator,
+        TalosService::with_execution_capabilities(
             NodeAccess::local(nodes_impl.clone(), Default::default()),
             session_store,
             project_store,
-            event_service.clone(),
+            event_service,
             config.clone(),
             auth_service.clone(),
             Arc::new(OpenModeUserService),
+            ExecutionCapabilities::with_environment(desktop.env),
         )
+        .unwrap()
         .with_runtime_policy(RuntimePolicy::SharedServer),
     );
     service
@@ -917,9 +745,9 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
         },
         Some(sample_system_info()),
     );
+    let gateway = Arc::new(talos_gateway::Gateway::new(service.clone()));
     let product_router = talos_gateway_http::HttpServer::new(
-        service.clone(),
-        event_service,
+        gateway.clone(),
         auth_service.clone(),
         config.clone(),
         "127.0.0.1",
@@ -932,6 +760,7 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
         computer_directory: Default::default(),
         registration_retirement: Default::default(),
         product_router,
+        gateway,
         product_relay: Default::default(),
         config,
         runtime_policy: RuntimePolicy::SharedServer,
@@ -949,6 +778,8 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
         tokens: Default::default(),
         lifecycle: Default::default(),
         agent_inventory: Default::default(),
+        reconciliation_stop: Default::default(),
+        reconciliation_task: Default::default(),
         background: Default::default(),
     });
     host.refresh_product_relay().await.unwrap();
@@ -1056,7 +887,6 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
         }
     };
     assert_eq!(media_reply, b"desktop:RFB-OK");
-    assert!(saw_rfb.load(Ordering::Acquire));
 
     drop(alice_ws);
     if let Some(registration) = host.connections_session.lock().await.take() {
@@ -1064,8 +894,7 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
     }
     host.shutdown().await.unwrap();
     media_stop.cancel();
-    desktop_server_stop.cancel();
-    let _ = desktop_server_task.await;
+    desktop.peer.await.unwrap();
     shutdown.cancel();
     server_task.await.unwrap();
 }

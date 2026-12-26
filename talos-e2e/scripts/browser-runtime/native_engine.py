@@ -13,7 +13,8 @@ import tempfile
 import time
 from urllib.request import urlopen
 
-
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from e2e_net import MACOS_BROWSER_FLAGS
 from lifecycle import own_process
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -54,17 +55,14 @@ def owned_chrome(report, profile_root, env):
     # The prepared-Chrome adapter deliberately accepts only the local 9222 endpoint.
     # Never borrow an endpoint owned by the user or another test.
     require_free_loopback_port(9222)
-    # Keep Chrome's normal OS home for platform services; only this disposable
-    # user-data-dir supplies its browser profile. Electron keeps its fixture home.
-    chrome_env = dict(env, HOME=str(Path.home()))
     profile = Path(profile_root) / 'chrome'
     with (report / 'prepared-chrome.log').open('w') as log:
         process = subprocess.Popen([
-            chrome, '--user-data-dir=' + str(profile),
+            chrome, *MACOS_BROWSER_FLAGS, '--user-data-dir=' + str(profile),
             '--remote-debugging-port=9222', '--remote-debugging-address=127.0.0.1',
             '--enable-automation', '--no-first-run', '--no-default-browser-check',
             '--new-window', 'about:blank',
-        ], env=chrome_env, stdout=log, stderr=log, start_new_session=True)
+        ], env=env, stdout=log, stderr=log, start_new_session=True)
         own_process(process)
         try:
             deadline = time.monotonic() + 30
@@ -136,7 +134,7 @@ def main():
                    TALOS_SCENARIO_REPORT_DIR=str(report))
         with owned_window_manager(report, env), owned_chrome(report, temporary, env):
             native = subprocess.Popen(
-                [str(electron), str(Path(os.environ['TALOS_E2E_NATIVE_ROOT']) / 'dist')],
+                [str(electron), *MACOS_BROWSER_FLAGS, str(Path(os.environ['TALOS_E2E_NATIVE_ROOT']) / 'dist')],
                 env=env, start_new_session=True,
             )
             own_process(native)

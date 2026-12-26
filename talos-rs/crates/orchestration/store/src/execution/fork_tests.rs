@@ -1,6 +1,53 @@
 use super::*;
 
 #[tokio::test]
+async fn dropping_a_prepared_fork_releases_both_gates_without_publishing_a_child() {
+    use std::future::{poll_fn, Future};
+    use std::task::Poll;
+    let directory = tempfile::tempdir().unwrap();
+    let store = SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
+        .await
+        .unwrap();
+    let source = session();
+    let target = AgentSessionContext {
+        session_id: "child".into(),
+        ..source.clone()
+    };
+    admit(&store).await;
+    finish_turn(&store, &source, "turn", 2).await;
+
+    let crate::SessionFork::Prepared(candidate) = store
+        .prepare_session_fork(&source, &target, "turn")
+        .await
+        .unwrap()
+    else {
+        panic!("expected a fresh fork")
+    };
+    for id in [&source.session_id, &target.session_id] {
+        assert!(store.session_gate(id).unwrap().try_write().is_err());
+    }
+    let mut competing = std::pin::pin!(store.prepare_session_fork(&source, &target, "turn"));
+    poll_fn(|cx| {
+        assert!(competing.as_mut().poll(cx).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+    drop(candidate);
+    let crate::SessionFork::Prepared(retry) = competing.await.unwrap() else {
+        panic!("a dropped fork must not be replayed")
+    };
+    assert!(store
+        .session_scope(&target.session_id)
+        .await
+        .unwrap()
+        .is_none());
+    let cutoff = retry.commit().await.unwrap();
+    assert!(
+        matches!(store.prepare_session_fork(&source,&target,"turn").await.unwrap(), crate::SessionFork::Replayed(offset) if offset == cutoff)
+    );
+}
+
+#[tokio::test]
 async fn fork_reads_its_own_committed_prefix_after_the_parent_is_retired() {
     let directory = tempfile::tempdir().unwrap();
     let store = SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
@@ -29,15 +76,18 @@ async fn fork_reads_its_own_committed_prefix_after_the_parent_is_retired() {
         .unwrap();
     finish_turn(&store, &source, "next-turn", 2).await;
 
-    store
-        .fork_session_history(&source, &target, "turn", async { Ok(()) })
+    let crate::SessionFork::Prepared(prepared) = store
+        .prepare_session_fork(&source, &target, "turn")
         .await
-        .unwrap();
+        .unwrap()
+    else {
+        panic!("expected a fresh fork")
+    };
+    let copied = prepared.commit().await.unwrap();
     store.retire(&source).await.unwrap();
-    store
-        .fork_session_history(&source, &target, "turn", async { Ok(()) })
-        .await
-        .unwrap();
+    assert!(
+        matches!(store.prepare_session_fork(&source, &target, "turn").await.unwrap(), crate::SessionFork::Replayed(offset) if offset == copied)
+    );
     let result = read_page(&store, &target, None, 10).await;
     assert_eq!(
         result
@@ -135,10 +185,15 @@ async fn fork_at_failed_turn() -> (
         session_id: "child".into(),
         ..session()
     };
-    let cutoff = store
-        .fork_session_history(&session(), &child, "failed", async { Ok(()) })
+    let source = session();
+    let crate::SessionFork::Prepared(prepared) = store
+        .prepare_session_fork(&source, &child, "failed")
         .await
-        .unwrap();
+        .unwrap()
+    else {
+        panic!("expected a fresh fork")
+    };
+    let cutoff = prepared.commit().await.unwrap();
     (directory, store, child, cutoff)
 }
 
@@ -154,7 +209,8 @@ async fn child_record(store: &SqliteExecutionStore) -> crate::session::SessionRe
         .is_none()
     {
         let mut record = crate::test_support::test_session_record("child");
-        record.agent_id = "agent".into();
+        record.provider_kind = session().provider_kind;
+        record.bound_agent_id = session().bound_agent_id;
         record.user_id = "alice".into();
         record.workspace_id = "workspace".into();
         sessions.insert_session_record(&record).await.unwrap();

@@ -180,7 +180,6 @@ pub struct TalosSessionEnvironment {
 pub enum SessionSourceType {
     Http,
     Desktop,
-    Im,
     Cli,
     Ws,
     #[default]
@@ -192,7 +191,6 @@ impl SessionSourceType {
         match self {
             Self::Http => "http",
             Self::Desktop => "desktop",
-            Self::Im => "im",
             Self::Cli => "cli",
             Self::Ws => "ws",
             Self::System => "system",
@@ -203,7 +201,6 @@ impl SessionSourceType {
         match value {
             "http" => Self::Http,
             "desktop" => Self::Desktop,
-            "im" => Self::Im,
             "cli" => Self::Cli,
             "ws" => Self::Ws,
             _ => Self::System,
@@ -224,7 +221,6 @@ pub enum SessionSourceProvider {
     Http,
     Sdk,
     Cli,
-    Telegram,
     WebSocket,
     #[default]
     System,
@@ -236,7 +232,6 @@ impl SessionSourceProvider {
             Self::Http => "http",
             Self::Sdk => "sdk",
             Self::Cli => "cli",
-            Self::Telegram => "telegram",
             Self::WebSocket => "websocket",
             Self::System => "system",
         }
@@ -247,7 +242,6 @@ impl SessionSourceProvider {
             "http" => Self::Http,
             "sdk" => Self::Sdk,
             "cli" => Self::Cli,
-            "telegram" => Self::Telegram,
             "websocket" => Self::WebSocket,
             _ => Self::System,
         }
@@ -262,15 +256,13 @@ impl fmt::Display for SessionSourceProvider {
 
 /// Trusted origin metadata used when a Service creates a Session.
 ///
-/// Gateways construct this value from their transport or channel. It must not
+/// Gateways construct this value from their transport. It must not
 /// carry authenticated identity, request identity, paths, Agent selection, or
 /// execution policy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionSource {
     pub source_type: SessionSourceType,
     pub source_provider: SessionSourceProvider,
-    pub channel_id: Option<String>,
-    pub thread_id: Option<String>,
     pub environment: Option<TalosSessionEnvironment>,
 }
 
@@ -279,20 +271,8 @@ impl SessionSource {
         Self {
             source_type,
             source_provider,
-            channel_id: None,
-            thread_id: None,
             environment: None,
         }
-    }
-
-    pub fn with_channel_id(mut self, channel_id: impl Into<String>) -> Self {
-        self.channel_id = Some(channel_id.into());
-        self
-    }
-
-    pub fn with_thread_id(mut self, thread_id: impl Into<String>) -> Self {
-        self.thread_id = Some(thread_id.into());
-        self
     }
 
     pub fn with_environment(mut self, environment: TalosSessionEnvironment) -> Self {
@@ -318,10 +298,6 @@ impl SessionSource {
 
     pub fn ws() -> Self {
         Self::new(SessionSourceType::Ws, SessionSourceProvider::WebSocket)
-    }
-
-    pub fn im(source_provider: SessionSourceProvider) -> Self {
-        Self::new(SessionSourceType::Im, source_provider)
     }
 
     pub fn system() -> Self {

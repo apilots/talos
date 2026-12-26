@@ -331,3 +331,13 @@ pub struct AgentTurnFailed {
 #[cfg(test)]
 #[path = "event_tests.rs"]
 mod tests;
+
+/// One ordered subscription combines durable events and live invalidations.
+#[derive(Debug, Clone)]
+pub enum TimelineSubscriptionMessage {
+    ActiveTurnChanged(Box<SessionActiveTurnChangedNotification>),
+    Event(Box<TimelineEvent>),
+    MessageQueueChanged(talos_types::MessageQueueChangedNotification),
+    AutomationChanged(talos_types::AutomationChangedNotification),
+    Closed(Box<talos_types::SubscriptionTerminatedEvent>),
+}

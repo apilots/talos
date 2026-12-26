@@ -14,8 +14,10 @@ async fn product_notices_share_replay_without_advancing_agent_state() {
     let (store, service) = timeline_fixture().await;
     let identity = AgentTurnRef::new("session-1", "turn-1");
     let commit = admit_empty_user_turn(&store, &identity, "message-1").await;
-    let notice = service
-        .publish_notice(TimelineSystemNotice {
+    let notice = crate::test_support::publish_test_notice(
+        &store,
+        &service,
+        TimelineSystemNotice {
             identity: identity.clone(),
             occurred_at: 11,
             notice: AgentSystemNotice {
@@ -24,9 +26,10 @@ async fn product_notices_share_replay_without_advancing_agent_state() {
                     talos_error::TalosError::internal("Usage update failed.").to_api_error(),
                 ),
             },
-        })
-        .await
-        .unwrap();
+        },
+        None,
+    )
+    .await;
     assert_eq!(
         service.display_active_turn("session-1").await.unwrap(),
         commit.active_turn
@@ -143,4 +146,29 @@ async fn only_committed_records_are_published_to_live_subscribers() {
     let received = live.recv().await.expect("committed event should publish");
 
     assert_eq!(received, published[0]);
+}
+
+#[tokio::test]
+async fn stopped_journal_rejects_new_reads_and_cancels_pending_queries() {
+    let (sessions, events) = timeline_fixture().await;
+    let journal = sessions.test_journal().await;
+    let writer =
+        talos_store::test_fixtures::hold_session_writer(&journal.execution, "session-1").await;
+    let pending = events.history_generation("session-1");
+    tokio::pin!(pending);
+    assert!(futures_util::poll!(&mut pending).is_pending());
+    events.stopped.cancel();
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(1), pending)
+            .await
+            .expect("a host stop must interrupt the blocked journal read")
+            .unwrap_err()
+            .is_code(talos_error::ErrorCode::ServiceUnavailable)
+    );
+    drop(writer);
+    assert!(events
+        .latest_event_id("session-1")
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ServiceUnavailable));
 }

@@ -124,7 +124,7 @@ impl SqliteExecutionStore {
             String,
             String,
         );
-        let rows:Vec<Row>=sqlx::query_as("SELECT c.session_id,c.agent_path,c.agent_id,c.parent_json,c.model_json,c.created_at,c.last_activity,
+        let rows:Vec<Row>=sqlx::query_as("SELECT c.session_id,c.agent_path,c.provider_kind,c.parent_json,c.model_json,c.created_at,c.last_activity,
             s.active_turn_id IS NOT NULL,c.user_id,c.workspace_id FROM child_sessions c LEFT JOIN sessions s ON c.session_id=s.session_key
             WHERE c.root_id=? AND (? IS NULL OR c.agent_path=?) ORDER BY c.last_activity DESC,c.session_id ASC LIMIT ?")
             .bind(root).bind(path.map(AgentPath::as_str)).bind(path.map(AgentPath::as_str)).bind(limit.map_or(-1,|n|n as i64))
@@ -134,7 +134,7 @@ impl SqliteExecutionStore {
                 |(
                     session_id,
                     path,
-                    agent_id,
+                    provider_kind,
                     parent,
                     model,
                     created_at,
@@ -154,7 +154,8 @@ impl SqliteExecutionStore {
                                 path: path.parse()?,
                                 parent: decode(&parent)?,
                             },
-                            agent_id,
+                            provider_kind: talos_types::AgentProviderKind::parse(&provider_kind)?,
+                            bound_agent_id: scope.bound_agent_id.clone(),
                             model_selection: model.as_deref().map(decode).transpose()?,
                             created_at: created_at as u64,
                             last_activity: last_activity as u64,
@@ -191,18 +192,25 @@ impl SqliteExecutionStore {
         }
         children.sort_by_key(|child| child.subagent.path.depth());
         let claimed = sqlx::query(
-            "INSERT INTO child_tree_owners(root_id,account,agent_id,user_id,workspace_id) VALUES(?,?,?,?,?)
+            "INSERT INTO child_tree_owners(root_id,account,provider_kind,user_id,workspace_id) VALUES(?,?,?,?,?)
              ON CONFLICT(root_id) DO NOTHING",
         )
         .bind(&root.session_id)
         .bind(account)
-        .bind(&root.agent_id)
+        .bind(root.provider_kind.as_str())
         .bind(&root.workspace.user_id)
         .bind(&root.workspace.workspace_id)
         .execute(&mut **tx)
         .await
         .map_err(database_error)?;
-        check_scope(tx, root, &root.session_id, &root.agent_id).await?;
+        check_scope(
+            tx,
+            root,
+            &root.session_id,
+            root.provider_kind,
+            root.bound_agent_id.as_deref(),
+        )
+        .await?;
         if claimed.rows_affected() == 0 {
             verify_tree_owner(tx, root, account).await?;
             // A retried directory snapshot must never recreate a removed child.
@@ -220,7 +228,14 @@ impl SqliteExecutionStore {
             return Err(TalosError::authorization_denied());
         }
         for child in children {
-            check_scope(tx, root, &child.subagent.session_id, &child.agent_id).await?;
+            check_scope(
+                tx,
+                root,
+                &child.subagent.session_id,
+                child.provider_kind,
+                child.bound_agent_id.as_deref(),
+            )
+            .await?;
             let saved:Option<String>=sqlx::query_scalar("SELECT json_extract(request_json,'$.params.context.tree_identity') FROM turn_admissions
                 WHERE session_id=? AND json_type(request_json,'$.params.context.tree_identity')='object' ORDER BY first_offset DESC LIMIT 1")
                 .bind(&child.subagent.session_id).fetch_optional(&mut **tx).await.map_err(database_error)?;
@@ -317,6 +332,8 @@ impl SqliteExecutionStore {
             decode(&root.ok_or_else(TalosError::authorization_denied)?)?;
         if root.workspace.user_id != session.workspace.user_id
             || root.workspace.workspace_id != session.workspace.workspace_id
+            || root.provider_kind != session.provider_kind
+            || root.bound_agent_id != session.bound_agent_id
         {
             return Err(TalosError::authorization_denied());
         }
@@ -327,7 +344,8 @@ impl SqliteExecutionStore {
                 path: path.clone(),
                 parent: parent.clone(),
             },
-            agent_id: session.agent_id.clone(),
+            provider_kind: session.provider_kind,
+            bound_agent_id: session.bound_agent_id.clone(),
             model_selection: Some(context.model_selection.clone()),
             created_at: at.max(0) as u64,
             last_activity: at.max(0) as u64,
@@ -350,11 +368,11 @@ async fn verify_tree_owner(
 ) -> TalosResult<()> {
     let valid: bool = sqlx::query_scalar(
         "SELECT NOT EXISTS(SELECT 1 FROM child_tree_owners WHERE root_id=?
-         AND (account IS NOT ? OR agent_id<>? OR user_id<>? OR workspace_id<>?))",
+         AND (account IS NOT ? OR provider_kind<>? OR user_id<>? OR workspace_id<>?))",
     )
     .bind(&root.session_id)
     .bind(account)
-    .bind(&root.agent_id)
+    .bind(root.provider_kind.as_str())
     .bind(&root.workspace.user_id)
     .bind(&root.workspace.workspace_id)
     .fetch_one(&mut **tx)
@@ -370,7 +388,8 @@ async fn check_scope(
     tx: &mut Transaction<'_, Sqlite>,
     root: &AgentSessionContext,
     id: &str,
-    agent: &str,
+    provider_kind: talos_types::AgentProviderKind,
+    bound_agent_id: Option<&str>,
 ) -> TalosResult<()> {
     let existing: Option<(String, bool)> = sqlx::query_as(
         "SELECT binding_json,retired FROM sessions WHERE session_key=? AND binding_json IS NOT NULL",
@@ -383,7 +402,8 @@ async fn check_scope(
         let saved: AgentSessionContext = decode(&binding)?;
         if retired
             || saved.session_id != id
-            || saved.agent_id != agent
+            || saved.provider_kind != provider_kind
+            || saved.bound_agent_id.as_deref() != bound_agent_id
             || saved.workspace.user_id != root.workspace.user_id
             || saved.workspace.workspace_id != root.workspace.workspace_id
         {
@@ -407,7 +427,8 @@ async fn register(
         || sub.session_id == sub.parent.session_id
         || sub.parent.turn_id.trim().is_empty()
         || sub.session_id.trim().is_empty()
-        || child.agent_id.trim().is_empty()
+        || child.provider_kind != scope.provider_kind
+        || child.bound_agent_id != scope.bound_agent_id
     {
         return Err(conflict());
     }
@@ -424,18 +445,19 @@ async fn register(
         }
     }
     let result = sqlx::query(
-        "INSERT INTO child_sessions(session_id,root_id,agent_path,agent_id,user_id,workspace_id,
+        "INSERT INTO child_sessions(session_id,root_id,agent_path,provider_kind,user_id,workspace_id,
             parent_json,model_json,created_at,last_activity)
          VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET
            last_activity=CASE WHEN ? THEN MAX(last_activity, excluded.last_activity) ELSE last_activity END,
            model_json=CASE WHEN ? THEN excluded.model_json ELSE model_json END
-         WHERE root_id=excluded.root_id AND agent_path=excluded.agent_path AND agent_id=excluded.agent_id
-           AND user_id=excluded.user_id AND workspace_id=excluded.workspace_id AND parent_json=excluded.parent_json",
+         WHERE root_id=excluded.root_id AND agent_path=excluded.agent_path AND provider_kind=excluded.provider_kind
+           AND user_id=excluded.user_id AND workspace_id=excluded.workspace_id
+           AND parent_json=excluded.parent_json",
     )
     .bind(&sub.session_id)
     .bind(root)
     .bind(sub.path.as_str())
-    .bind(&child.agent_id)
+    .bind(child.provider_kind.as_str())
     .bind(&scope.workspace.user_id)
     .bind(&scope.workspace.workspace_id)
     .bind(encode(&sub.parent)?)

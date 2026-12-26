@@ -90,6 +90,17 @@ impl TuiApp {
                 self.observe_block_delta(&delta.block_id, delta.delta);
             }
             AgentEventPayload::MessageBlockCompleted(completed) => {
+                if let (
+                    false,
+                    talos_sdk::AgentMessageBlockStatus::Completed,
+                    AgentMessageBlockContent::ToolResult(result),
+                ) = (
+                    self.native_session,
+                    &completed.block.status,
+                    &completed.block.content,
+                ) {
+                    self.foreground_automation.observe_result(identity, result);
+                }
                 self.observe_completed_block(&completed.block.content);
             }
             AgentEventPayload::MessageSnapshot(message) => {

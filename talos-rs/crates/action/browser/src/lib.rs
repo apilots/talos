@@ -16,7 +16,7 @@ pub use managed::ManagedBrowser;
 mod stdio;
 
 pub use action::{BrowserAction, BrowserActionExt, BrowserTabAction};
-pub use runtime::desktop::{DesktopConnector, ManagedDesktopFence};
+pub use runtime::desktop::DesktopConnector;
 pub use runtime::{
     BrowserBackend, BrowserDispatch, BrowserFuture, BrowserInvocationIdentity,
     BrowserInvocationLease, BrowserRuntime, PluginEnabledReader, PreparedBrowserEnvironment,

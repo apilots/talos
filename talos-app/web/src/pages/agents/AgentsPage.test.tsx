@@ -118,16 +118,16 @@ it("keeps the Agent composer mounted and inert while the first message materiali
   expect(screen.getByRole("button", { name: "Send agent message" })).toBe(send);
   expect(send.closest("[inert]")).toBeTruthy();
 
-  mocks.session = { data: { id: "fixed-session", ...ref }, error: null, isPending: false };
+  mocks.session = { data: { id: "fixed-session", ...ref, boundAgentId: ref.agentId }, error: null, isPending: false };
   page.update();
   expect(screen.getByText("Bound agent conversation")).toBeTruthy();
 });
 
-it("requests Agent identity before accepting a bound conversation", () => {
+it("verifies bound Agent identity before accepting a bound conversation", () => {
   mocks.summary = { data: { ...agent, conversationSessionId: "fixed-session" }, error: null, isFetching: false };
-  mocks.session = { data: { id: "fixed-session", nodeId: "computer", agentId: "reviewer" }, error: null };
+  mocks.session = { data: { id: "fixed-session", nodeId: "computer", boundAgentId: "reviewer", providerKind: "kernel" }, error: null };
   renderPage();
-  expect(mocks.useSessionQuery).toHaveBeenCalledWith("fixed-session", true, { includeAgentIdentity: true });
+  expect(mocks.useSessionQuery).toHaveBeenCalledWith("fixed-session", true);
   expect(screen.getByText("Bound agent conversation")).toBeTruthy();
 });
 

@@ -301,13 +301,16 @@ fn automation_public_methods_decode_closed_shared_contracts() {
 #[test]
 fn automation_notification_is_a_session_invalidation_without_runtime_identity() {
     let change =
-        crate::ServerNotification::AutomationChanged(talos_types::AutomationChangedNotification {
-            session_id: "s1".into(),
+        crate::ServerNotification::AutomationChanged(crate::events::SubscribedAutomationChanged {
+            subscription_id: "sub-1".into(),
+            change: talos_types::AutomationChangedNotification {
+                session_id: "s1".into(),
+            },
         });
     assert_eq!(
         serde_json::to_value(change).unwrap(),
         json!({
-            "method":"automation/changed", "params":{"sessionId":"s1"}
+            "method":"automation/changed", "params":{"subscriptionId":"sub-1", "sessionId":"s1"}
         })
     );
     let request = talos_types::AutomationRequest {
@@ -335,7 +338,6 @@ fn product_scope_never_rebinds_session_identity() {
     let mut request = ClientRequestParams::SessionGet(SessionGetRequest {
         passive: false,
         session_id: "saved-session".into(),
-        include_agent_identity: false,
     });
     let before = request.clone();
     request.bind_computer_target("computer-a").unwrap();

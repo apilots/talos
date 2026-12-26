@@ -50,10 +50,10 @@ pub enum GitPlacement {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct StartTurnRequest {
-    /// Explicit Agent on the selected Computer when creating a Session; immutable thereafter.
+    /// Explicit execution Provider when creating an ordinary Session; omitted for dedicated Agent first Turn or continuation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
-    pub agent_id: Option<String>,
+    pub provider_kind: Option<crate::AgentProviderKind>,
     /// Omitted or null preserves the existing target selection.
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]

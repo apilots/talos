@@ -83,7 +83,8 @@ async fn dispatch_suspends_with_exact_input_and_resumes_only_typed_approval() {
             Some(Arc::new(AgentKernelConfig::default())),
         )
         .with_turn_id("turn")
-        .with_agent_id("agent")
+        .with_provider_kind(talos_types::AgentProviderKind::Kernel)
+        .with_bound_agent_id("agent")
         .with_sandbox_user_permission_mode(UserPermissionMode::AskForApproval);
     let outcome = registry
         .execute_invocation_with_context(invocation.clone(), context.clone())

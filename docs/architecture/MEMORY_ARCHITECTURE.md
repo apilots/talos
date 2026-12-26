@@ -51,8 +51,10 @@ is an explicit destructive lifecycle operation, not an index-rebuild procedure.
 
 `MEMORY.md` records stable preferences, constraints, decisions and durable active
 context. It is not a transcript or a place for routine tool output. Dream Memory
-records dated experiences with structured provenance; generated entries retain
-their source Session/range, while user-authored entries have explicit provenance.
+records dated experiences with structured provenance (`generated.by` via
+`MemoryProducer`): user edits record `user:<user_id>`, while Provider-generated
+Dream memory records `provider/<provider_kind>` (e.g., `provider/kernel`)
+alongside the source Session/range.
 
 ## Writes and partial failure
 
@@ -115,7 +117,8 @@ tokens for review. Explicit compaction does not authorize rewriting product fact
 
 ## Source ownership
 
-- [Memory updates](../../talos-rs/crates/orchestration/service/src/workspace/user_workspace_memory/service.rs)
-- [Reflection policy](../../talos-rs/crates/orchestration/service/src/agent/memory_reflection.rs)
+- [Workspace memory snapshots and mutations](../../talos-rs/crates/orchestration/service/src/workspace/memory/user_workspace.rs)
+- [Memory service](../../talos-rs/crates/orchestration/service/src/workspace/memory/service.rs)
+- [Reflection policy](../../talos-rs/crates/orchestration/service/src/turns/reflection.rs)
 - [Dream consistency](../../talos-rs/crates/orchestration/store/src/memory/consistency.rs)
 - [Memory prompt injection](../../talos-rs/crates/common/prompt/src/memory.rs)

@@ -168,9 +168,9 @@ async function ipcResponse<T>(
   }
 }
 
-export function broadcastTimelineEvent(event: AppProtocol.TimelineEvent): void {
+export function broadcastTimelineEvent(event: AppProtocol.TimelineEvent, subscriptionId: string): void {
   for (const {view} of desktopWindows) {
-    view.webContents.send(TALOS_IPC.event, event);
+    view.webContents.send(TALOS_IPC.event, { event, subscriptionId } satisfies AppProtocol.TimelineEventNotification);
   }
 }
 
@@ -186,13 +186,13 @@ export function broadcastRuntimeState(state: TalosRuntimeState): void {
   }
 }
 
-export function broadcastActiveTurnChanged(notification: AppProtocol.SessionActiveTurnChangedNotification): void {
+export function broadcastActiveTurnChanged(notification: AppProtocol.SubscribedActiveTurnChanged): void {
   for (const {view} of desktopWindows) view.webContents.send(TALOS_IPC.activeTurnChanged, notification);
 }
-export function broadcastMessageQueueChanged(notification: AppProtocol.MessageQueueChangedNotification): void {
+export function broadcastMessageQueueChanged(notification: AppProtocol.SubscribedMessageQueueChanged): void {
   for (const {view} of desktopWindows) view.webContents.send(TALOS_IPC.messageQueueChanged, notification);
 }
 
-export function broadcastAutomationChanged(notification: AppProtocol.AutomationChangedNotification): void {
+export function broadcastAutomationChanged(notification: AppProtocol.SubscribedAutomationChanged): void {
   for (const {view} of desktopWindows) view.webContents.send(TALOS_IPC.automationChanged, notification);
 }

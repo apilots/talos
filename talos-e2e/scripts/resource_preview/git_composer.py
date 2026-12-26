@@ -37,6 +37,7 @@ def exercise_git_composer(page, token, home, model, node):
     session = f'sess_{uuid4().hex}'
     ModelReply.text = f'Open `NOTES.md` or [Outside Git project](<{outside}>)'
     invoke(page, token, 'turn/start', {
+        'providerKind': 'kernel',
         'nodeId': node, 'sessionId': session, 'projectId': project['project_id'],
         'currentDirectory': None, 'clientRequestId': str(uuid4()), 'userPermissionMode': 'fullAccess',
         'modelSelection': {'modelRef': model, 'reasoningEffort': None},

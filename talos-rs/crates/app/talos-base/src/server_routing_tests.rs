@@ -87,8 +87,7 @@ async fn build_server_runtime(config: Config) -> crate::TalosApplicationRuntime 
 
 fn test_http_router(runtime: &crate::TalosApplicationRuntime) -> Router {
     let mut server = talos_gateway_http::HttpServer::new(
-        runtime.service.clone(),
-        runtime.event_service.clone(),
+        runtime.gateway.clone(),
         Arc::new(StaticTokenAuth),
         runtime.config.clone(),
         "127.0.0.1",

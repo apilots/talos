@@ -122,8 +122,8 @@ async fn retained_metadata_and_identity_do_not_wait_for_registration_retirement(
             .list_sessions(
                 &actor,
                 talos_types::SessionListRequest {
-                    include_agent_identity: false,
-                    agent_id: None,
+                    provider_kind: None,
+                    bound_agent_id: None,
                     node_id: Some(talos_types::LOCAL_COMPUTER_ID.into()),
                     limit: None,
                     offset: None,
@@ -238,8 +238,7 @@ async fn signed_in_desktop_routes_local_and_remote_agent_management_through_comp
         lease_expires_at: registration.lease_expires_at,
     }));
     let remote_http = talos_gateway_http::HttpServer::new(
-        remote_runtime.service.clone(),
-        remote_runtime.event_service.clone(),
+        remote_runtime.gateway.clone(),
         Arc::new(TestAuth),
         remote_config,
         "127.0.0.1",
@@ -418,7 +417,7 @@ async fn registration_removal_and_reregistration_preserve_sessions_projects_and_
             &actor,
             talos_types::talos::SessionSource::http(),
             talos_types::StartTurnRequest {
-                agent_id: None,
+                provider_kind: Some(talos_types::AgentProviderKind::Kernel),
                 git_placement: None,
                 node_id: Some(old_uuid.clone()),
                 session_id: session_id.into(),
@@ -438,27 +437,16 @@ async fn registration_removal_and_reregistration_preserve_sessions_projects_and_
         .unwrap()
         .started_turn
         .expect("turn 1 should return started_turn");
-    let journal = fixture
-        .runtime
-        .execution
-        .as_ref()
-        .unwrap()
-        .execution_store();
-    let session_context = journal.session_scope(session_id).await.unwrap().unwrap();
     let wait_for_turn = async |turn_id: &str| {
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
             loop {
-                if fixture
-                    .runtime
-                    .coordinator
-                    .read_session_execution_state(session_context.clone())
-                    .await
-                    .unwrap()
-                    .is_some_and(|state| {
-                        state.handoff_ready
-                            && state.active_turn.is_none()
-                            && state.history_cursor.completed_turn_id.as_deref() == Some(turn_id)
-                    })
+                if talos_service::test_support::is_turn_handoff_ready(
+                    &fixture.runtime.service,
+                    session_id,
+                    turn_id,
+                )
+                .await
+                .unwrap()
                 {
                     break;
                 }
@@ -543,7 +531,7 @@ async fn registration_removal_and_reregistration_preserve_sessions_projects_and_
             &actor,
             talos_types::talos::SessionSource::http(),
             talos_types::StartTurnRequest {
-                agent_id: None,
+                provider_kind: Some(talos_types::AgentProviderKind::Kernel),
                 git_placement: None,
                 node_id: Some(new_uuid.clone()),
                 session_id: session_id.into(),

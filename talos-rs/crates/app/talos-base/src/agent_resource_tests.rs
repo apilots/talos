@@ -1,5 +1,8 @@
 //! Local resource scope uses the product owner's persisted Session binding.
-use super::*;
+use opendal::{services::Memory, Operator};
+use std::{collections::BTreeMap, sync::Arc};
+use talos_error::ErrorCode;
+use talos_store::{file::SqliteFileStore, session::SessionStore};
 
 use talos_store::session::{SessionRecord, SqliteSessionStore};
 use talos_types::talos::{SessionSourceProvider, SessionSourceType};
@@ -8,36 +11,56 @@ use talos_types::{SessionConf, SessionUsage};
 #[tokio::test]
 async fn local_resource_scope_is_bound_to_the_persisted_session() {
     let storage = talos_store::in_memory_storage().await.unwrap();
-    let sessions = SqliteSessionStore::new(storage).await.unwrap();
+    let sessions = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
+    let home = tempfile::tempdir().unwrap();
+    let files = Arc::new(
+        talos_service::file::FileService::new(
+            Arc::new(SqliteFileStore::new(&storage)),
+            BTreeMap::from([(
+                "local".to_string(),
+                Operator::new(Memory::default()).unwrap().finish(),
+            )]),
+            talos_config::Config::default().storage.files,
+            home.path().into(),
+        )
+        .unwrap(),
+    );
+    let bind = talos_service::local_session_resources(sessions.clone(), files);
     let record = session_record();
     sessions.insert_session_record(&record).await.unwrap();
     let context = agent_protocol::AgentSessionContext {
         definition: None,
-        agent_id: record.agent_id.clone(),
+        provider_kind: record.provider_kind,
+        bound_agent_id: record.bound_agent_id.clone(),
         session_id: record.id.clone(),
         workspace: talos_config::Config::default()
             .resolve_workspace("default", "user-1")
             .unwrap(),
     };
-    authorize_local_session(&sessions, &context).await.unwrap();
-    let mut forged = context.clone();
-    forged.workspace.user_id = "different-user".into();
-    assert!(authorize_local_session(&sessions, &forged)
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::PermissionDenied));
+    let resources = bind(context.clone()).await.unwrap();
+    assert_eq!(resources.session_owner.as_deref(), Some("user-1"));
+    let mut wrong_user = context.clone();
+    wrong_user.workspace.user_id = "different-user".into();
+    let mut wrong_workspace = context.clone();
+    wrong_workspace.workspace.workspace_id = "other-workspace".into();
+    let mut wrong_provider = context.clone();
+    wrong_provider.provider_kind = talos_types::AgentProviderKind::Codex;
+    let mut wrong_agent = context.clone();
+    wrong_agent.bound_agent_id = Some("forged".into());
+    for forged in [wrong_user, wrong_workspace, wrong_provider, wrong_agent] {
+        assert!(matches!(bind(forged).await, Err(e) if e.is_code(ErrorCode::PermissionDenied)));
+    }
     let mut unrelated = context;
     unrelated.session_id = "unrelated-session".into();
-    assert!(authorize_local_session(&sessions, &unrelated)
-        .await
-        .is_err());
+    assert!(matches!(bind(unrelated).await, Err(e) if e.is_code(ErrorCode::SessionNotFound)));
 }
 
 pub(crate) fn session_record() -> SessionRecord {
     SessionRecord {
         session_kind: talos_types::SessionKind::Standard,
         id: "session-1".into(),
-        agent_id: "talos".into(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         tree_root_session_id: None,
         workspace_id: "default".into(),
         title: "Session".into(),

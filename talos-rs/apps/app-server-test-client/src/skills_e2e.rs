@@ -1,10 +1,10 @@
 use crate::plugin_lifecycle;
 use anyhow::{anyhow, Context, Result};
 use talos_sdk::{
-    AgentUserContent, AgentUserInput, AppServerClient, GatewayClient, ModelSelection,
-    PluginDocumentMediaType, PluginDocumentRole, PluginKind, SkillScope, SkillSelector,
-    SkillSummary, SkillsListRequest, SkillsReadRequest, SkillsResolveRequest, SkillsSuggestRequest,
-    StartTurnRequest,
+    AgentProviderKind, AgentUserContent, AgentUserInput, AppServerClient, GatewayClient,
+    ModelSelection, PluginDocumentMediaType, PluginDocumentRole, PluginKind, SkillScope,
+    SkillSelector, SkillSummary, SkillsListRequest, SkillsReadRequest, SkillsResolveRequest,
+    SkillsSuggestRequest, StartTurnRequest,
 };
 
 pub(super) async fn skills_e2e(client: &mut AppServerClient) -> Result<()> {
@@ -214,7 +214,7 @@ async fn run_selected_skill_turn(
     let session_id = super::new_session_id(client).await?;
     client
         .start_turn(StartTurnRequest {
-            agent_id: None,
+            provider_kind: Some(AgentProviderKind::Kernel),
             git_placement: None,
             node_id: None,
             session_id: session_id.clone(),

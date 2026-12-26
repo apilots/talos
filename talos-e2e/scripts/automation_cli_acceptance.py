@@ -56,8 +56,8 @@ class Acceptance:
     def value(self, label, arguments):
         return json.loads(self.run(label, arguments))
 
-    def gate(self, marker, child, stage="work-1"):
-        deadline = time.monotonic() + self.args.timeout
+    def gate(self, marker, child, stage="work-1", *, due_after=0):
+        deadline = time.monotonic() + due_after + self.args.timeout
         while not (self.args.fixture_dir / (marker + "." + stage)).exists():
             assert child.poll() is None, "CLI exited before reaching the model work gate"
             assert time.monotonic() < deadline, "CLI did not reach the model work gate"
@@ -174,6 +174,14 @@ class Acceptance:
         self.evidence.append({"case": "loop first settlement keeps CLI alive",
                               "session": session, "createdObject": reference,
                               "state": task, "alive": True})
+        # The observer alone cannot make a second occurrence happen. Allow the
+        # real one-minute interval, then require the same owner to reach work.
+        (self.args.fixture_dir / (marker + ".iteration")).write_text("2")
+        self.gate(marker, child, "work-2", due_after=60)
+        self.evidence.append({"case": "foreground Loop reached second work",
+                              "session": session, "createdObject": reference,
+                              "pid": child.pid, "alive": True})
+        self.release(marker, "work-2")
         # Separate actual CLI, same saved home. No in-process notification is
         # required: the foreground owner's existing read-only observer exits.
         self.run("loop-stop", ["loop", "--session", session, "stop", reference["loopId"]])
@@ -234,7 +242,7 @@ def main():
         acceptance.loop()
         acceptance.model_stop()
         result = "passed"
-        print("CASE automation_cli_foreground PASS goal=start,complete,pause,resume loop=first,exact-stop,model-stop")
+        print("CASE automation_cli_foreground PASS goal=start,complete,pause,resume loop=first,second,exact-stop,model-stop")
     finally:
         acceptance.close()
         (args.report_dir / "result.json").write_text(json.dumps(

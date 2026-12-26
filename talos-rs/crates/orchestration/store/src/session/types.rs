@@ -5,7 +5,7 @@ pub use talos_types::SessionTreeIdentity;
 use serde::{Deserialize, Serialize};
 use talos_types::{
     talos::{SessionSourceProvider, SessionSourceType, TalosSessionEnvironment},
-    SessionConf, SessionKind, SessionUsage,
+    AgentProviderKind, SessionConf, SessionKind, SessionUsage,
 };
 
 /// The complete Session data available to routing and authorization without runtime I/O.
@@ -13,7 +13,8 @@ use talos_types::{
 pub struct SessionBinding {
     pub id: String,
     pub session_kind: SessionKind,
-    pub agent_id: String,
+    pub provider_kind: AgentProviderKind,
+    pub bound_agent_id: Option<String>,
     pub tree_root_session_id: Option<String>,
     pub workspace_id: String,
     pub user_id: String,
@@ -27,7 +28,9 @@ pub struct SessionBinding {
 pub struct SessionRecord {
     pub id: String,
     pub session_kind: SessionKind,
-    pub agent_id: String,
+    pub provider_kind: AgentProviderKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_agent_id: Option<String>,
     pub tree_root_session_id: Option<String>,
     pub workspace_id: String,
     pub title: String,
@@ -52,6 +55,24 @@ pub struct SessionRecord {
     pub pinned: bool,
 }
 
+impl SessionRecord {
+    pub fn binding(&self) -> SessionBinding {
+        SessionBinding {
+            id: self.id.clone(),
+            session_kind: self.session_kind,
+            provider_kind: self.provider_kind,
+            bound_agent_id: self.bound_agent_id.clone(),
+            tree_root_session_id: self.tree_root_session_id.clone(),
+            workspace_id: self.workspace_id.clone(),
+            user_id: self.user_id.clone(),
+            source_type: self.source_type.clone(),
+            source_provider: self.source_provider.clone(),
+            created_at: self.created_at,
+            project_id: self.project_id.clone(),
+        }
+    }
+}
+
 /// Selects the persisted Session tree relation for one Store query.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum SessionTreeScope {
@@ -65,7 +86,8 @@ pub enum SessionTreeScope {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SessionQuery {
-    pub agent_id: Option<String>,
+    pub provider_kind: Option<AgentProviderKind>,
+    pub bound_agent_id: Option<String>,
     pub exclude_read_only: bool,
     pub tree_scope: SessionTreeScope,
     pub user_id: Option<String>,

@@ -133,9 +133,25 @@ impl TuiApp {
             .session_id
             .clone()
             .ok_or_else(|| TalosError::new(ErrorCode::InvalidRequest, "Choose a Session first."))?;
+        let resume = match &action {
+            AutomationAction::Goal {
+                action: GoalAction::Resume { goal_id },
+            } => Some(AutomationObjectRef::Goal {
+                goal_id: goal_id.clone(),
+            }),
+            _ => None,
+        };
         let result = client
-            .execute_automation(AutomationRequest { session_id, action })
+            .execute_automation(AutomationRequest {
+                session_id: session_id.clone(),
+                action,
+            })
             .await?;
+        if result.effect == AutomationEffect::Applied && result.snapshot.session_id == session_id {
+            if let Some(target) = resume.or(result.created_object) {
+                self.foreground_automation.register(session_id, target);
+            }
+        }
         self.automation_snapshot = Some(result.snapshot);
         self.automation_error = None;
         self.refresh_automation().await;

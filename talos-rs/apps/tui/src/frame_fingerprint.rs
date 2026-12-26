@@ -53,8 +53,8 @@ pub(crate) fn tui_frame_fingerprint_at(app: &TuiApp, now: i64) -> u64 {
     app.show_skill_autocomplete.hash(&mut hasher);
     app.skill_autocomplete_selected.hash(&mut hasher);
     hash_debug(&app.skill_suggestions, &mut hasher);
-    app.close_in_progress.hash(&mut hasher);
-    app.close_slow_notice_reported.hash(&mut hasher);
+    app.shutdown_in_progress.hash(&mut hasher);
+    app.shutdown_slow_notice_reported.hash(&mut hasher);
     app.client_shutdown_completed.hash(&mut hasher);
     app.force_exit_without_shutdown.hash(&mut hasher);
     app.should_exit.hash(&mut hasher);

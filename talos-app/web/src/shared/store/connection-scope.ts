@@ -11,6 +11,6 @@ function normalizeEndpoint(endpoint: string) {
 /** Actor and Connections identity, excluding rotating credentials. */
 export function connectionScope(connection: ConnectionState) {
   const endpoint = getDesktopBridge() ? "desktop-host"
-    : normalizeEndpoint(connection.controlPlaneEndpoint || defaultProductEndpoint());
+    : normalizeEndpoint(connection.connectionsEndpoint || defaultProductEndpoint());
   return JSON.stringify([endpoint, connection.userId]);
 }

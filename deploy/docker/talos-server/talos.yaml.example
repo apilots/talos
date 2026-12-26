@@ -160,38 +160,6 @@ agent:
   name: talos
   timeline_replay_batch_size: 1024
 
-channels:
-  discord:
-    allow_from: []
-    dm_policy: open
-    dm_scope: per_channel_peer_topic
-    enabled: false
-    token: null
-  feishu:
-    allow_from: []
-    dm_policy: open
-    dm_scope: per_channel_peer_topic
-    enabled: false
-    token: null
-  telegram:
-    accounts: []
-    allow_from: []
-    dm_policy: open
-    dm_scope: per_channel_peer_topic
-    enabled: false
-    group_allow_from: []
-    group_policy: mention
-    mode: polling
-    token: null
-    webhook_secret: null
-    webhook_url: null
-  whatsapp:
-    allow_from: []
-    dm_policy: open
-    dm_scope: per_channel_peer_topic
-    enabled: false
-    token: null
-
 # Configure provider keys in $TALOS_HOME/.env. Only the selected provider needs a key.
 llm:
   anthropic:

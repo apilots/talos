@@ -2,6 +2,22 @@ use super::*;
 use std::{path::Path, time::Duration};
 use talos_config::{Config, TalosPaths};
 
+#[tokio::test(start_paused = true)]
+async fn slow_failure_reporting_consumes_the_account_retry_backoff() {
+    use tokio::time::{advance, Instant};
+
+    for reporting_seconds in [0, 3, 8] {
+        let failed_at = Instant::now();
+        // Diagnostics run before the supervisor starts polling the retry.
+        advance(Duration::from_secs(reporting_seconds)).await;
+        wait_for_account_retry(failed_at).await;
+        assert_eq!(
+            failed_at.elapsed(),
+            Duration::from_secs(reporting_seconds.max(5))
+        );
+    }
+}
+
 #[cfg(feature = "server")]
 #[tokio::test]
 async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
@@ -406,7 +422,7 @@ async fn status_snapshots_bypass_busy_lifecycles_and_maintenance_is_owned_and_co
         &runtime,
         "shutdown fixture".into(),
         std::sync::Arc::new(talos_app_server::TalosApplicationAdapter::new(
-            runtime.service.clone(),
+            runtime.gateway.clone(),
             128,
         )),
         talos_app_server::DesktopHostBridge::new(),

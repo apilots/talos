@@ -13,6 +13,7 @@ async function command(request) {
     const web = Boolean(webUrl);
     const desktop = path.resolve(import.meta.dirname, "..");
     const args = [`--remote-debugging-port=${port}`, `--ignore-certificate-errors-spki-list=${spki}`];
+    if (process.platform === "darwin") args.push("--use-mock-keychain", "--password-store=basic");
     if (web && headless) args.push("--headless=new");
     if (!web && mainPort) args.push(`--inspect=${mainPort}`);
     if (web) args.push(`--user-data-dir=${home}`, "--no-first-run", "--no-default-browser-check", "--window-size=1280,820", webUrl);
@@ -20,7 +21,7 @@ async function command(request) {
       args.push(`--user-data-dir=${path.join(home, "electron-profile")}`);
       if (!executable) args.unshift(desktop);
     }
-    const env = { ...process.env, TALOS_HOME: home, TALOS_CONFIG: config, TALOS_RESOURCE_DIR: resourceDir };
+    const env = { ...process.env, HOME: home, TALOS_HOME: home, TALOS_CONFIG: config, TALOS_RESOURCE_DIR: resourceDir };
     if (!web && !executable) env.TALOS_APP_SERVER_BIN = path.join(resourceDir, "talos-rs/target/debug/app-server");
     else { delete env.TALOS_APP_SERVER_BIN; if (!web) delete env.TALOS_RESOURCE_DIR; }
     const child = spawn(executable || (web ? process.env.TALOS_E2E_CHROME_BIN : path.join(desktop, "node_modules/.bin/electron")), args, { env, cwd: desktop, stdio: ["ignore", "pipe", "pipe"] });

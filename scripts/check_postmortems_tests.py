@@ -1,8 +1,10 @@
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -314,8 +316,11 @@ class PostmortemTests(unittest.TestCase):
         self.assertEqual(errors, [])
 
     def test_git_rename_matches_old_protected_path_and_baseline_reads_history(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ):
             repo = Path(tmp)
+            # A pre-push hook can point Git at the invoking worktree even with cwd set.
+            for name in _git(repo, "rev-parse", "--local-env-vars").splitlines():
+                os.environ.pop(name, None)
             _init_git_repo(repo)
             pm_dir = repo / "docs" / "postmortem"
             pm_dir.mkdir(parents=True)

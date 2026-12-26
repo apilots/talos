@@ -179,7 +179,8 @@ describe("authenticated Desktop restart recovery", () => {
       await started;
       await controller.invoke("auth/login/status", { login_id: "bob-login" });
       release();
-      await pending;
+      await expect(pending).rejects.toThrow("Desktop subscription was cancelled.");
+      expect(initial.requests).toHaveBeenCalledWith("event/unsubscribe", { subscriptionId: "sub-1" }, credentials("current-token"));
       initial.bridge.emitEvent(event("alice-private", "late-alice-event"));
       initial.bridge.emitExit();
       await vi.advanceTimersByTimeAsync(10);

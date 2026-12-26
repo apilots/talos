@@ -1,5 +1,5 @@
 //! Scripted Provider for Turn tests. The real Harness owns admission and settlement.
-use super::*;
+use agent_protocol::{AgentInputParams, AgentRunParams, AgentSessionContext};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -7,23 +7,25 @@ use talos_agent::{
     AgentOperationControl, AgentProvider, AgentSession, SessionTurnParams, SessionTurnResult,
 };
 use talos_agent_api::{
-    AgentMessageBlockContent, AgentMessageRole, AgentStopReason, AgentToolResult,
+    AgentMessageBlockContent, AgentMessageBlockStatus, AgentMessageRole, AgentMessageStatus,
+    AgentStopReason, AgentToolResult,
 };
-use talos_error::TalosError;
+use talos_error::{TalosError, TalosResult};
 use talos_types::talos::StopReason;
 use tokio::sync::Notify;
 
 #[derive(Default)]
 pub(crate) struct RecordingAgentExecution {
+    pub(crate) native_sessions: bool,
     pub(crate) extra_rich_input: Vec<agent_protocol::AgentUserContentKind>,
     // The execution runtime owns this provider. A strong link back would leak the fixture.
-    pub(crate) runtime: Mutex<std::sync::Weak<crate::test_runtime::TestRuntimeHandle>>,
+    pub(crate) runtime: Mutex<std::sync::Weak<crate::test_support::runtime::TestRuntimeHandle>>,
     pub(crate) execution_store: Mutex<Option<Arc<talos_store::SqliteExecutionStore>>>,
     pub(crate) stream_requests: Mutex<Vec<AgentRunParams>>,
     pub(crate) stream_request_received: Notify,
     pub(crate) input_delivery_error: Mutex<Option<talos_error::TalosError>>,
     pub(crate) provider_error: Mutex<Option<talos_error::TalosError>>,
-    pub(crate) admission_fault: Arc<Mutex<crate::test_runtime::AdmissionFault>>,
+    pub(crate) admission_fault: Arc<Mutex<crate::test_support::runtime::AdmissionFault>>,
     pub(crate) hold_input_delivery: Mutex<bool>,
     pub(crate) input_delivery_started: Notify,
     pub(crate) input_delivery_release: Notify,
@@ -36,6 +38,20 @@ pub(crate) struct RecordingAgentExecution {
     pub(crate) provider_reached: Notify,
     pub(crate) provider_release: Notify,
     pub(crate) finish_turn: Notify,
+    pub(crate) hold_compaction: AtomicBool,
+    pub(crate) compaction_reached: Notify,
+    pub(crate) compaction_release: Notify,
+    pub(crate) opened_sessions: Mutex<Vec<String>>,
+    pub(crate) closed_sessions: Mutex<Vec<String>>,
+    pub(crate) close_error: Mutex<Option<TalosError>>,
+    pub(crate) hold_clear: AtomicBool,
+    pub(crate) unconfirmed_clear: AtomicBool,
+    pub(crate) clear_reached: Notify,
+    pub(crate) clear_release: Notify,
+    pub(crate) pending_waiting_input: Mutex<Option<talos_agent_api::AgentPendingInput>>,
+    pub(crate) hold_cancel_waiting: AtomicBool,
+    pub(crate) cancel_waiting_reached: Notify,
+    pub(crate) cancel_waiting_release: Notify,
 }
 
 async fn wait_for_records<T>(
@@ -63,74 +79,20 @@ pub(crate) async fn wait_for_stream_requests(execution: &RecordingAgentExecution
     .await;
 }
 
-pub(crate) struct RecordingAgentCoordinator;
-
-#[async_trait]
-impl AgentCoordinator for RecordingAgentCoordinator {
-    async fn resolve_agent(&self, _params: AgentSelectionParams) -> TalosResult<String> {
-        Ok("default".to_string())
-    }
-    async fn ensure_new_session_eligible(
-        &self,
-        _agent_id: &str,
-        _user_id: &str,
-        target_node_id: Option<&str>,
-    ) -> TalosResult<()> {
-        if let Some(node_id) = target_node_id {
-            if node_id.trim().is_empty() {
-                return Err(TalosError::new(
-                    talos_error::ErrorCode::InvalidRequest,
-                    "Node ID cannot be empty",
-                ));
-            }
-            if node_id != talos_types::LOCAL_COMPUTER_ID {
-                return Err(TalosError::new(
-                    talos_error::ErrorCode::ResourceNotFound,
-                    "Computer node was not found",
-                ));
-            }
-        }
-        Ok(())
-    }
-    async fn start(&self, _params: AgentRunParams) -> TalosResult<AgentRunExecution> {
-        unreachable!("Harness owns execution")
-    }
-    async fn submit_input(&self, _params: AgentInputParams) -> TalosResult<AgentAdmission> {
-        unreachable!("Harness owns input")
-    }
-    async fn interrupt(&self, _params: AgentInterruptParams) -> TalosResult<AgentInterruptOutcome> {
-        unreachable!("Harness owns cancellation")
-    }
-    async fn compact_session(&self, _params: AgentContext) -> TalosResult<AgentRunExecution> {
-        unreachable!("Harness owns compaction")
-    }
-    async fn clear_session(
-        &self,
-        _params: AgentSessionContext,
-        _expected: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        unreachable!("Harness owns clearing")
-    }
-    async fn close_session(
-        &self,
-        _params: AgentSessionContext,
-        _expected: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        unreachable!("Harness owns closing")
-    }
-}
-
 #[derive(Clone)]
 pub(crate) struct RecordingProvider {
+    session_id: Option<String>,
     execution: Arc<RecordingAgentExecution>,
     capabilities: agent_protocol::AgentCapabilities,
 }
 impl RecordingProvider {
     pub(crate) fn new(execution: Arc<RecordingAgentExecution>) -> Self {
+        let native_sessions = execution.native_sessions;
         let mut rich_input = vec![agent_protocol::AgentUserContentKind::File];
         rich_input.extend_from_slice(&execution.extra_rich_input);
         Self {
             execution,
+            session_id: None,
             capabilities: agent_protocol::AgentCapabilities {
                 rich_input,
                 dynamic_input: true,
@@ -141,8 +103,9 @@ impl RecordingProvider {
                     agent_protocol::AgentUserActionKind::DynamicToolResult,
                     agent_protocol::AgentUserActionKind::SandboxApproval,
                 ],
-                context_compaction: false,
-                native_sessions: false,
+                context_compaction: true,
+                native_sessions,
+                dream_memory: false,
             },
         }
     }
@@ -152,8 +115,20 @@ impl AgentProvider for RecordingProvider {
     fn capabilities(&self) -> &agent_protocol::AgentCapabilities {
         &self.capabilities
     }
-    async fn session(&self, _: AgentSessionContext, _: AgentOperationControl) -> TalosResult<Self> {
-        Ok(self.clone())
+    async fn session(
+        &self,
+        context: AgentSessionContext,
+        _: AgentOperationControl,
+    ) -> TalosResult<Self> {
+        self.execution
+            .opened_sessions
+            .lock()
+            .unwrap()
+            .push(context.session_id.clone());
+        Ok(Self {
+            session_id: Some(context.session_id),
+            ..self.clone()
+        })
     }
     async fn shutdown(&self, _: AgentOperationControl) -> TalosResult<()> {
         Ok(())
@@ -268,7 +243,8 @@ impl AgentSession for RecordingProvider {
                         let params = AgentInputParams {
                             session_input: None,
                             command: None,
-                            agent_id: turn.context.session.agent_id.clone(),
+                            provider_kind: turn.context.session.provider_kind,
+                            bound_agent_id: turn.context.session.bound_agent_id.clone(),
                             identity: turn.context.identity(),
                             input: delivery.input().clone(),
                         };
@@ -283,6 +259,14 @@ impl AgentSession for RecordingProvider {
                 }
             }
         }
+        if let Some(pending) = self.execution.pending_waiting_input.lock().unwrap().take() {
+            return Ok(SessionTurnResult::WaitingForInput {
+                pending: Box::new(pending),
+                continuation: talos_agent_api::AgentContinuationRef {
+                    opaque_id: "waiting-token".into(),
+                },
+            });
+        }
         Ok(SessionTurnResult::Completed {
             stop_reason: AgentStopReason::EndTurn,
         })
@@ -291,12 +275,55 @@ impl AgentSession for RecordingProvider {
         &self,
         _: talos_agent::SessionCompactionParams,
     ) -> TalosResult<talos_agent::SessionCompactionResult> {
-        unreachable!("Recording Provider does not compact")
+        if self.execution.hold_compaction.load(Ordering::SeqCst) {
+            self.execution.compaction_reached.notify_one();
+            self.execution.compaction_release.notified().await;
+        }
+        Ok(talos_agent::SessionCompactionResult {
+            usage: Default::default(),
+        })
     }
-    async fn clear(&self, _: AgentOperationControl) -> TalosResult<()> {
+    async fn clear(&self, control: AgentOperationControl) -> TalosResult<()> {
+        if self.execution.hold_clear.load(Ordering::SeqCst) {
+            self.execution.clear_reached.notify_one();
+            self.execution.clear_release.notified().await;
+        }
+        if self.execution.unconfirmed_clear.load(Ordering::SeqCst) {
+            control
+                .tasks()
+                .spawn(|_| async { talos_run_control::RunTaskCompletion::CleanupUnconfirmed(()) })
+                .expect("spawn unconfirmed clear task")
+                .await
+                .expect("finish unconfirmed clear task");
+        }
         Ok(())
     }
     async fn close(&self, _: AgentOperationControl) -> TalosResult<()> {
+        if let Some(error) = self.execution.close_error.lock().unwrap().take() {
+            return Err(error);
+        }
+        self.execution
+            .closed_sessions
+            .lock()
+            .unwrap()
+            .push(self.session_id.clone().expect("close acquired handle"));
+        Ok(())
+    }
+    fn has_live_continuation(
+        &self,
+        _: &talos_agent_api::AgentContinuationRef,
+    ) -> TalosResult<bool> {
+        Ok(self.execution.hold_cancel_waiting.load(Ordering::SeqCst))
+    }
+    async fn cancel_waiting(
+        &self,
+        _: talos_agent_api::AgentContinuationRef,
+        _: AgentOperationControl,
+    ) -> TalosResult<()> {
+        if self.execution.hold_cancel_waiting.load(Ordering::SeqCst) {
+            self.execution.cancel_waiting_reached.notify_one();
+            self.execution.cancel_waiting_release.notified().await;
+        }
         Ok(())
     }
 }

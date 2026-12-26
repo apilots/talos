@@ -12,28 +12,13 @@ fn registration_and_data_round_trip_without_losing_credentials_or_binary_content
     .unwrap();
     let decoded: HostToRelay = serde_json::from_slice(&encoded).unwrap();
     decoded.validate().unwrap();
-    let HostToRelay::Hello {
-        version,
-        min_version,
-        auth,
-        supported_capabilities,
-        required_capabilities,
-        ..
-    } = decoded
-    else {
+    let HostToRelay::Hello { version, auth, .. } = decoded else {
         panic!("expected Hello")
     };
     assert_eq!(
-        (version, min_version, auth.node_id, auth.token),
-        (
-            RELAY_VERSION,
-            Some(RELAY_MIN_VERSION),
-            "computer-a".into(),
-            "test-lease".into()
-        )
+        (version, auth.node_id, auth.token),
+        (RELAY_VERSION, "computer-a".into(), "test-lease".into())
     );
-    assert!(supported_capabilities.contains(&RelayCapability::ResponseRouteRegistration));
-    assert!(required_capabilities.is_empty());
     let bytes = vec![0, 255, 4, 17];
     let encoded = serde_json::to_vec(&RelayToHost::Data {
         stream_id: 1,
@@ -156,101 +141,58 @@ fn media_open_and_ready_round_trip_and_validate_bounds() {
 }
 
 #[test]
-fn legacy_v1_hello_and_ready_wire_envelopes_round_trip_and_negotiate() {
-    let legacy_hello = r#"{"type":"hello","data":{"version":1,"host_id":"legacy-host","auth":{"nodeId":"node-1","token":"secret-token"}}}"#;
-    let decoded: HostToRelay = serde_json::from_str(legacy_hello).unwrap();
-    decoded.validate().unwrap();
-    let HostToRelay::Hello {
-        version,
-        min_version,
-        supported_capabilities,
-        required_capabilities,
-        ..
-    } = decoded
-    else {
-        panic!("expected Hello");
-    };
-    assert_eq!(version, 1);
-    assert_eq!(min_version, None);
-    assert!(supported_capabilities.is_empty());
-    assert!(required_capabilities.is_empty());
+fn hello_and_ready_enforce_single_relay_version_and_reject_unknown_fields() {
+    assert_eq!(RELAY_VERSION, 1);
 
-    let negotiated = negotiate_relay_handshake(
-        &RelayHandshakePolicy::default(),
-        version,
-        min_version,
-        &supported_capabilities,
-        &required_capabilities,
-    )
+    let hello_json = serde_json::to_string(&HostToRelay::hello(
+        "host-1",
+        ConnectionAuth {
+            node_id: "node-1".into(),
+            token: "secret-token".into(),
+        },
+    ))
     .unwrap();
-    assert_eq!(negotiated.version, 1);
-    assert!(negotiated.agreed_capabilities.is_empty());
+    let decoded_hello: HostToRelay = serde_json::from_str(&hello_json).unwrap();
+    decoded_hello.validate().unwrap();
 
     let ready_json = serde_json::to_string(&RelayToHost::Ready {
-        version: negotiated.version,
-        agreed_capabilities: negotiated.agreed_capabilities,
+        version: RELAY_VERSION,
     })
     .unwrap();
     assert_eq!(ready_json, r#"{"type":"ready","data":{"version":1}}"#);
-
     let decoded_ready: RelayToHost = serde_json::from_str(&ready_json).unwrap();
     decoded_ready.validate().unwrap();
-    let RelayToHost::Ready {
-        version,
-        agreed_capabilities,
-    } = decoded_ready
-    else {
-        panic!("expected Ready");
-    };
-    let host_negotiated = validate_host_ready(
-        &RelayHandshakePolicy::default(),
-        version,
-        &agreed_capabilities,
-    )
-    .unwrap();
-    assert_eq!(host_negotiated.version, 1);
-    assert!(host_negotiated.agreed_capabilities.is_empty());
-}
 
-#[test]
-fn handshake_negotiation_rejects_disjoint_versions_and_missing_required_capabilities() {
-    let server_v3 = RelayHandshakePolicy {
-        min_version: 3,
-        max_version: 4,
-        ..Default::default()
-    };
-    let host_v2 = RelayHandshakePolicy::default();
-    let err = negotiate_relay_handshake(
-        &server_v3,
-        host_v2.max_version,
-        Some(host_v2.min_version),
-        &host_v2.supported_capabilities,
-        &host_v2.required_capabilities,
-    )
-    .unwrap_err();
-    assert!(err.is_code(ErrorCode::InvalidRequest));
-    assert!(err
-        .to_api_error()
-        .message
-        .contains("Unsupported relay protocol version"));
+    for bad_version in [0_u16, 2_u16, 9_u16] {
+        let bad_hello = HostToRelay::Hello {
+            version: bad_version,
+            host_id: "host-1".into(),
+            auth: ConnectionAuth {
+                node_id: "node-1".into(),
+                token: "secret-token".into(),
+            },
+        };
+        let err = bad_hello.validate().unwrap_err();
+        assert!(err.is_code(ErrorCode::InvalidRequest));
+        assert!(err
+            .to_api_error()
+            .message
+            .contains("Unsupported product relay version"));
 
-    let mut host_requires = RelayHandshakePolicy::default();
-    host_requires
-        .required_capabilities
-        .insert(RelayCapability::ResponseRouteRegistration);
-    let err = negotiate_relay_handshake(
-        &RelayHandshakePolicy::v1(),
-        host_requires.max_version,
-        Some(host_requires.min_version),
-        &host_requires.supported_capabilities,
-        &host_requires.required_capabilities,
-    )
-    .unwrap_err();
-    assert!(err.is_code(ErrorCode::InvalidRequest));
-    assert!(err
-        .to_api_error()
-        .message
-        .contains("missing required host capabilities"));
+        let bad_ready = RelayToHost::Ready {
+            version: bad_version,
+        };
+        assert!(bad_ready
+            .validate()
+            .unwrap_err()
+            .is_code(ErrorCode::InvalidRequest));
+    }
+
+    // Legacy negotiation fields are rejected strictly at deserialization.
+    let legacy_negotiation = r#"{"type":"hello","data":{"version":2,"minVersion":1,"host_id":"legacy-host","auth":{"nodeId":"node-1","token":"secret-token"}}}"#;
+    assert!(serde_json::from_str::<HostToRelay>(legacy_negotiation).is_err());
+    let legacy_ready = r#"{"type":"ready","data":{"version":2,"agreedCapabilities":["responseRouteRegistration"]}}"#;
+    assert!(serde_json::from_str::<RelayToHost>(legacy_ready).is_err());
 }
 
 #[test]

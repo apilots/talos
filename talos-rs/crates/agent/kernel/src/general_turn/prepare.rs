@@ -166,7 +166,7 @@ async fn rebuild_prompt_assembly(
 #[allow(clippy::too_many_arguments)]
 async fn compact_session_history_if_needed(
     prompt_assembly: &talos_prompt::PromptAssembly,
-    agent_id: &str,
+    provider_kind: talos_types::AgentProviderKind,
     agent_name: &str,
     agent_description: &str,
     input: &str,
@@ -201,7 +201,7 @@ async fn compact_session_history_if_needed(
     let compaction_usage = match compact_session_memory(
         MemoryFormationParams {
             session_id,
-            producer_agent_id: agent_id,
+            producer: talos_memory::MemoryProducer::Provider(provider_kind),
             dream_memory_store: dream_memory_store.as_ref(),
             memory_scope,
             session_artifact_store: session_artifact_store.as_ref(),
@@ -369,7 +369,7 @@ pub async fn prepare_general_turn(
         .transpose()?;
     let session_id = ctx.session_id.clone();
     let invocation_id = ctx.invocation_id.clone();
-    let agent_id = ctx.agent_id.clone();
+    let provider_kind = ctx.provider_kind;
     let selected_model = ctx.selected_model_id().to_string();
     let (attachments, attachment_tokens) =
         super::attachments::prepare_model_attachments(ctx, llm_provider.as_ref())?;
@@ -440,7 +440,7 @@ pub async fn prepare_general_turn(
     }
     let compaction_result = compact_session_history_if_needed(
         &prompt_assembly,
-        &agent_id,
+        provider_kind,
         agent_name,
         agent_description,
         input,
@@ -500,7 +500,8 @@ pub async fn prepare_general_turn(
         }
         tracing::debug!(
             session_id = %session_id,
-            agent_id = %agent_id,
+            provider_kind = %provider_kind,
+            bound_agent_id = ?ctx.bound_agent_id,
             outcome = ?compaction.outcome,
             pre_tokens = compaction.pre_compaction_total_tokens,
             post_tokens = compaction.post_compaction_total_tokens,
@@ -668,7 +669,8 @@ pub async fn prepare_general_turn(
     );
     tracing::debug!(
         session_id = %session_id,
-        agent_id = %agent_id,
+        provider_kind = %provider_kind,
+        bound_agent_id = ?ctx.bound_agent_id,
         prompt_mode = ?prompt_diagnostics.mode,
         included_sections = ?prompt_diagnostics.included_sections,
         dropped_sections = ?prompt_diagnostics.dropped_sections,
@@ -691,7 +693,8 @@ pub async fn prepare_general_turn(
     if !warnings.is_empty() {
         warn!(
             session_id = %session_id,
-            agent_id = %agent_id,
+            provider_kind = %provider_kind,
+            bound_agent_id = ?ctx.bound_agent_id,
             warnings = ?warnings,
             "prompt warnings emitted"
         );
@@ -714,7 +717,8 @@ pub async fn prepare_general_turn(
         session_id: session_id.clone(),
         user_id: ctx.user_id.clone(),
         invocation_id,
-        agent_id,
+        provider_kind,
+        bound_agent_id: ctx.bound_agent_id.clone(),
         workspace_id: ctx.workspace_id.clone(),
         project_root: ctx.project_root.clone(),
         selected_model,

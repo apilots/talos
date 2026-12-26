@@ -10,10 +10,44 @@ use talos_types::{
     UserCurrentResponse,
 };
 
-use crate::gateway_service::ServiceGateway;
+use crate::Gateway;
 
-impl ServiceGateway {
-    pub(crate) async fn logout(
+impl Gateway {
+    pub fn record_verified_access_token_use(&self, token: &str, now_ms: i64) -> TalosResult<()> {
+        self.service
+            .account
+            .record_verified_access_token_use(token, now_ms)
+    }
+
+    pub fn clear_rejected_access_token(&self, token: &str, now_ms: i64) -> TalosResult<()> {
+        self.service
+            .account
+            .clear_rejected_access_token(token, now_ms)
+    }
+
+    pub fn set_cloud_session_touch_interval_ms(&self, interval_ms: i64) -> TalosResult<()> {
+        self.service
+            .account
+            .set_cloud_session_touch_interval_ms(interval_ms)
+    }
+
+    pub async fn suspend_account_host(&self, actor: &Actor) -> TalosResult<()> {
+        self.service.suspend_account_host(actor).await
+    }
+
+    pub fn resume_account_host(&self, actor: &Actor) {
+        self.service.resume_account_host(actor);
+    }
+
+    pub fn set_cloud_session_cache(&self, cache: talos_auth::CloudSessionCache) -> TalosResult<()> {
+        self.service.account.set_cloud_session_cache(cache)
+    }
+
+    pub fn set_cloud_api_base_url(&self, api_base_url: impl Into<String>) -> TalosResult<()> {
+        self.service.account.set_cloud_api_base_url(api_base_url)
+    }
+
+    pub async fn logout(
         &self,
         actor: &Actor,
         request: AuthLogoutRequest,
@@ -27,7 +61,7 @@ impl ServiceGateway {
         Ok(AuthLogoutResponse { success: true })
     }
 
-    pub(crate) async fn start_cloud_login(
+    pub async fn start_cloud_login(
         &self,
         _actor: &Actor,
         request: CloudLoginStartRequest,
@@ -39,7 +73,7 @@ impl ServiceGateway {
             .await
     }
 
-    pub(crate) async fn cloud_login_status(
+    pub async fn cloud_login_status(
         &self,
         _actor: &Actor,
         request: CloudLoginStatusRequest,
@@ -59,7 +93,7 @@ impl ServiceGateway {
         Ok(response)
     }
 
-    pub(crate) async fn cancel_cloud_login(
+    pub async fn cancel_cloud_login(
         &self,
         _actor: &Actor,
         request: CloudLoginCancelRequest,
@@ -68,7 +102,7 @@ impl ServiceGateway {
         Ok(CloudLoginCancelResponse { success: true })
     }
 
-    pub(crate) async fn read_auth_session(
+    pub async fn read_auth_session(
         &self,
         actor: &Actor,
         request: AuthSessionReadRequest,
@@ -76,7 +110,7 @@ impl ServiceGateway {
         self.service.account.read_auth_session(actor, request)
     }
 
-    pub(crate) async fn clear_auth_session(
+    pub async fn clear_auth_session(
         &self,
         _actor: &Actor,
         request: AuthSessionClearRequest,
@@ -95,7 +129,7 @@ impl ServiceGateway {
         Ok(AuthSessionClearResponse { success: true })
     }
 
-    pub(crate) async fn current_user(
+    pub async fn current_user(
         &self,
         actor: &Actor,
         request: UserCurrentRequest,

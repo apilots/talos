@@ -1,7 +1,7 @@
 //! Settlement receipts live on the exact journal event, including waits.
 use super::*;
 use crate::execution::turn::RecordRange;
-use talos_types::AutomationMode;
+use talos_types::{AutomationMode, AutomationObjectRef};
 
 pub(in crate::execution) fn missing_registration(
     command: agent_protocol::AgentExecutionCommand,
@@ -34,8 +34,46 @@ pub(in crate::execution) fn missing_registration(
 
 impl SqliteExecutionAutomationStore {
     pub async fn pending_settlements(&self, id: Option<&str>) -> TalosResult<Vec<AgentEvent>> {
-        let rows:Vec<(String,i64,i64,i64)>=sqlx::query_as("SELECT session_id,generation,body_offset,body_bytes FROM execution_events WHERE automation_pending=1 AND (? IS NULL OR session_id=?) ORDER BY event_offset LIMIT 128")
-            .bind(id).bind(id).fetch_all(&self.history.pool).await.map_err(database_error)?;
+        self.pending_settlements_for(id, None).await
+    }
+
+    pub async fn pending_settlements_for(
+        &self,
+        id: Option<&str>,
+        target: Option<&AutomationObjectRef>,
+    ) -> TalosResult<Vec<AgentEvent>> {
+        let (path, object_id) = match target {
+            Some(AutomationObjectRef::Goal { goal_id }) => {
+                (Some("$.goalId"), Some(goal_id.as_str()))
+            }
+            Some(AutomationObjectRef::Loop { loop_id }) => {
+                (Some("$.loopId"), Some(loop_id.as_str()))
+            }
+            None => (None, None),
+        };
+        // Apply the same first-admission provenance as turn_automation_origin before
+        // limiting the page. A foreground command never drains unrelated receipts.
+        let rows: Vec<(String, i64, i64, i64)> = sqlx::query_as(
+            "SELECT e.session_id, e.generation, e.body_offset, e.body_bytes
+             FROM execution_events e
+             WHERE e.automation_pending=1 AND (? IS NULL OR e.session_id=?)
+               AND (? IS NULL OR (
+                   SELECT json_extract(COALESCE(a.activated_goal_json,
+                              json_extract(a.request_json, '$.params.automation_origin')), ?)
+                   FROM turn_admissions a
+                   WHERE a.session_id=e.session_id AND a.generation=e.generation AND a.turn_id=e.turn_id
+                   ORDER BY a.first_offset LIMIT 1
+               )=?)
+             ORDER BY e.event_offset LIMIT 128",
+        )
+        .bind(id)
+        .bind(id)
+        .bind(path)
+        .bind(path)
+        .bind(object_id)
+        .fetch_all(&self.history.pool)
+        .await
+        .map_err(database_error)?;
         let mut events = Vec::with_capacity(rows.len());
         for (session, generation, offset, bytes) in rows {
             let _reader = self.history.session_gate(&session)?.read_owned().await;

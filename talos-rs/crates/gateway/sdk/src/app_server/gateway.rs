@@ -71,6 +71,7 @@ macro_rules! impl_app_server_gateway_client {
                 let (message_queue_tx, message_queue_rx) = mpsc::channel(256);
                 let (automation_tx, automation_rx) = mpsc::channel(256);
                 let route = SubscriptionStream {
+                    release: None,
                     close: Some(close),
                     session_id,
                     sender: tx,
@@ -86,7 +87,7 @@ macro_rules! impl_app_server_gateway_client {
                 })?;
                 Ok(TimelineStreamSubscription {
                     response,
-                    stream: TimelineEventStream::with_close_error(rx, close_rx),
+                    stream: TimelineEventStream::with_termination(rx, close_rx),
                     message_queue_changes: MessageQueueChangeStream::new(message_queue_rx),
                     automation_changes: AutomationChangeStream::new(automation_rx),
                 })
@@ -97,22 +98,7 @@ macro_rules! impl_app_server_gateway_client {
                 request: EventUnsubscribeRequest,
             ) -> TalosResult<EventUnsubscribeResponse> {
                 if let Some(http) = &self.computer_http {
-                    let task = http
-                        .tasks
-                        .lock()
-                        .expect("Product subscription tasks lock")
-                        .remove(&request.subscription_id);
-                    let unsubscribed = if let Some(task) = task {
-                        task.abort();
-                        let _ = task.await;
-                        true
-                    } else {
-                        false
-                    };
-                    return Ok(EventUnsubscribeResponse {
-                        subscription_id: request.subscription_id,
-                        unsubscribed,
-                    });
+                    return Ok(http.tasks.unsubscribe(request).await);
                 }
                 self.subscription_senders
                     .lock()

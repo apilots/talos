@@ -1,7 +1,9 @@
+mod resources;
 mod service;
 mod types;
 
-pub(crate) use service::CreateSessionRequest;
+pub use resources::local_session_resources;
+
 pub(crate) use service::ResourceAccessService;
 pub use types::Actor;
 
