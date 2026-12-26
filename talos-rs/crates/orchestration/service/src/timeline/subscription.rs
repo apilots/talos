@@ -63,9 +63,14 @@ impl TimelineSubscriptionService {
         automation_changes: Option<broadcast::Receiver<AutomationChangedNotification>>,
     ) -> TalosResult<TimelineSubscription> {
         let shared = match &self.inner.execution_store {
-            Some(store) if self.shared_home && automation_changes.is_some() => {
-                Some(SharedAutomationChanges::new(store.clone(), &params.session_id).await?)
-            }
+            Some(store) if self.shared_home && automation_changes.is_some() => Some(
+                SharedAutomationChanges::new(
+                    store.clone(),
+                    &params.session_id,
+                    self.inner.stopped.clone(),
+                )
+                .await?,
+            ),
             _ => None,
         };
         let live_events = self.subscribe_live_events();
@@ -178,6 +183,7 @@ impl TimelineSubscriptionService {
 
 /// A shared home has one local broadcast per process and one durable token per Session.
 struct SharedAutomationChanges {
+    stopped: tokio_util::sync::CancellationToken,
     store: Arc<talos_store::SqliteExecutionStore>,
     session_id: String,
     token: Option<Vec<u8>>,
@@ -188,9 +194,15 @@ impl SharedAutomationChanges {
     async fn new(
         store: Arc<talos_store::SqliteExecutionStore>,
         session_id: &str,
+        stopped: tokio_util::sync::CancellationToken,
     ) -> TalosResult<Self> {
         Ok(Self {
-            token: store.automation_change_token(session_id).await?,
+            token: crate::service::while_running(
+                &stopped,
+                store.automation_change_token(session_id),
+            )
+            .await?,
+            stopped,
             store,
             session_id: session_id.into(),
             notified: false,
@@ -198,7 +210,11 @@ impl SharedAutomationChanges {
     }
 
     async fn observe(&mut self, local: bool) -> TalosResult<bool> {
-        let token = self.store.automation_change_token(&self.session_id).await?;
+        let token = crate::service::while_running(
+            &self.stopped,
+            self.store.automation_change_token(&self.session_id),
+        )
+        .await?;
         // A local event may have been buffered before the initial token read.
         if token == self.token && (!local || self.notified) {
             return Ok(false);
@@ -280,6 +296,10 @@ fn spawn_subscription_stream(
         loop {
             tokio::select! {
             _ = tx.closed() => return,
+            _ = subscriptions.inner.stopped.cancelled() => {
+                send_subscription_closed(&tx, TimelineSubscriptionCloseReason::ServerShutdown,"execution host stopped",None).await;
+                return;
+            }
             _ = peer_commits.tick(), if subscriptions.shared_home => {
                 const PAGE: usize = 128;
                 let records = match subscriptions.inner.committed_events_after(session_id, last_sent_seq, PAGE).await {
@@ -557,6 +577,16 @@ async fn forward_automation(
         match observer.observe(local).await {
             Ok(false) => return ControlFlow::Continue(()),
             Ok(true) => {}
+            Err(_) if observer.stopped.is_cancelled() => {
+                send_subscription_closed(
+                    tx,
+                    TimelineSubscriptionCloseReason::ServerShutdown,
+                    "execution host stopped",
+                    None,
+                )
+                .await;
+                return ControlFlow::Break(());
+            }
             Err(error) => {
                 talos_logging::report_error(&error);
                 send_subscription_closed(

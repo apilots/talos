@@ -364,6 +364,14 @@ pub async fn acknowledge(
     Ok(())
 }
 
+/// Hold the same exclusive gate as a journal writer until the test drops the guard.
+pub async fn hold_session_writer(
+    store: &SqliteExecutionStore,
+    id: &str,
+) -> tokio::sync::OwnedRwLockWriteGuard<()> {
+    store.session_gate(id).unwrap().write_owned().await
+}
+
 /// Access the fixture journal for deterministic persistence-failure injection.
 pub fn pool(store: &super::SqliteExecutionStore) -> &sqlx::SqlitePool {
     &store.pool

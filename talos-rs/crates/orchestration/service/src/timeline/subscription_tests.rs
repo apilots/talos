@@ -684,7 +684,8 @@ async fn shared_automation_changes_deduplicate_broadcasts_and_distinguish_recrea
     )
     .await
     .unwrap();
-    let mut observer = super::SharedAutomationChanges::new(store, "s")
+    let stopped = tokio_util::sync::CancellationToken::new();
+    let mut observer = super::SharedAutomationChanges::new(store.clone(), "s", stopped.clone())
         .await
         .unwrap();
     let seed = "INSERT INTO automation_sessions(session_id,owner,context_json,coordinator_id)
@@ -708,4 +709,34 @@ async fn shared_automation_changes_deduplicate_broadcasts_and_distinguish_recrea
         .unwrap();
     assert!(observer.observe(false).await.unwrap());
     assert!(!observer.observe(false).await.unwrap());
+    stopped.cancel();
+    assert!(observer
+        .observe(true)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ServiceUnavailable));
+    assert!(
+        matches!(super::SharedAutomationChanges::new(store,"s",stopped).await,Err(error) if error.is_code(talos_error::ErrorCode::ServiceUnavailable))
+    );
+}
+
+#[tokio::test]
+async fn idle_subscription_closes_when_the_execution_host_stops() {
+    let (_store, events, subscriptions) = fixture().await;
+    let mut stream = subscriptions
+        .subscribe(TimelineSubscribeCommand {
+            session_id: "session-1".into(),
+            turn_id: None,
+            after_event_id: None,
+            replay_limit: 1,
+            close_when_idle: false,
+            close_on_terminal: false,
+        })
+        .await
+        .unwrap();
+    events.stopped.cancel();
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(2),stream.events.recv()).await.unwrap(),
+        Some(TimelineSubscriptionMessage::Closed(closed)) if closed.reason==TimelineSubscriptionCloseReason::ServerShutdown
+    ));
 }

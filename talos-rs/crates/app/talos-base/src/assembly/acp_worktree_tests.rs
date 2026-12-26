@@ -619,6 +619,22 @@ async fn r01_runtime_and_management_enforce_worktree_and_directory_immutability_
     assert!(!history.data.is_empty());
     let live_profile = svc.read_profile(&actor()).await.unwrap();
     host.shutdown().await.unwrap();
+    // Keep the service and database alive: stopping the host alone must fence its readers.
+    assert!(svc
+        .get_active_turn(&actor(), "placed-codex")
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::ServiceUnavailable));
+    assert!(svc
+        .read_profile(&actor())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::ServiceUnavailable));
+    assert!(svc
+        .get_session_history(&actor(), history_request.clone())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::ServiceUnavailable));
     rt.shutdown().await.unwrap();
     drop((reg, svc, host, rt));
     let spawns_before_offline = e.spawns();

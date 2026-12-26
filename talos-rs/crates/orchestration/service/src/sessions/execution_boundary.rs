@@ -47,12 +47,15 @@ impl SessionService {
             return Ok(None);
         }
         // Reading committed facts must never acquire a lease or repair an orphan.
-        crate::turns::durable_state_with(
-            &self.session_gate,
-            None,
-            self.execution_store.as_ref(),
-            self.management_targets.is_some(),
-            &session,
+        crate::service::while_running(
+            &self.stopped,
+            crate::turns::durable_state_with(
+                &self.session_gate,
+                None,
+                self.execution_store.as_ref(),
+                self.management_targets.is_some(),
+                &session,
+            ),
         )
         .await
         .map(Some)

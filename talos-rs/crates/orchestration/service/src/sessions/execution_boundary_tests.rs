@@ -176,3 +176,25 @@ async fn history_generation_comes_from_the_execution_store() {
         7
     );
 }
+
+#[tokio::test]
+async fn execution_state_reads_stop_with_the_host() {
+    let (store, projects) = sqlite_stores().await;
+    let (service, _home) = crate::test_support::session_service(
+        store,
+        projects,
+        config_with_model("anthropic", "test-model"),
+    )
+    .await;
+    let scope = talos_store::test_fixtures::session();
+    service
+        .read_session_execution_state(scope.clone())
+        .await
+        .unwrap();
+    service.stopped.cancel();
+    assert!(service
+        .read_session_execution_state(scope)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ServiceUnavailable));
+}

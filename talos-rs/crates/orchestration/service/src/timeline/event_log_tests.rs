@@ -150,15 +150,22 @@ async fn only_committed_records_are_published_to_live_subscribers() {
 
 #[tokio::test]
 async fn stopped_journal_rejects_new_reads_and_cancels_pending_queries() {
-    let (_, events) = timeline_fixture().await;
-    let pending = crate::service::while_running::<()>(&events.stopped, std::future::pending());
+    let (sessions, events) = timeline_fixture().await;
+    let journal = sessions.test_journal().await;
+    let writer =
+        talos_store::test_fixtures::hold_session_writer(&journal.execution, "session-1").await;
+    let pending = events.history_generation("session-1");
     tokio::pin!(pending);
     assert!(futures_util::poll!(&mut pending).is_pending());
     events.stopped.cancel();
-    assert!(pending
-        .await
-        .unwrap_err()
-        .is_code(talos_error::ErrorCode::ServiceUnavailable));
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(1), pending)
+            .await
+            .expect("a host stop must interrupt the blocked journal read")
+            .unwrap_err()
+            .is_code(talos_error::ErrorCode::ServiceUnavailable)
+    );
+    drop(writer);
     assert!(events
         .latest_event_id("session-1")
         .await

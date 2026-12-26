@@ -37,6 +37,7 @@ pub(crate) struct SessionService {
     pub(super) management_targets:
         Option<Arc<std::collections::HashSet<talos_agent::ProviderInstanceKey>>>,
     pub(super) session_gate: crate::turns::SessionGate,
+    pub(super) stopped: tokio_util::sync::CancellationToken,
     pub(crate) ownership: Arc<RwLock<execution_boundary::SessionExecutionOwnership>>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) test_faults: Option<Arc<crate::test_support::runtime::TestExecutionFaults>>,
@@ -69,6 +70,7 @@ impl SessionService {
             execution_store: capabilities.execution_store().cloned(),
             management_targets: capabilities.management_targets().cloned(),
             session_gate: capabilities.session_gate(),
+            stopped: capabilities.stop_token(),
             ownership: Arc::new(RwLock::new(execution_boundary::SessionExecutionOwnership {
                 owner: capabilities.session_owner().cloned(),
                 peer_id: capabilities.peer_id().map(str::to_owned),
