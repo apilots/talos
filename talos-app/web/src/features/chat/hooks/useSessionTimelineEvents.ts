@@ -3,7 +3,7 @@ import { AppProtocol, TalosApiError, TalosStreamTerminatedError, type SessionAct
 
 import { getActiveTurn, subscribeTimelineEvents } from "../api";
 import { applyStreamEventBatch, restoreActiveTurn } from "../stream-events";
-import { applyTimelineRecoverySnapshot, observeHistoryGeneration, timelineConnected, timelineDisconnected } from "../timeline-recovery";
+import { applyTimelineRecoverySnapshot, observeHistoryGeneration, timelineDisconnected, timelineRecovered } from "../timeline-recovery";
 import type { useSessionMessageQueue } from "./useSessionMessageQueue";
 import { useConnectionKey } from "./useChatQueries";
 import { sessionRouteComputer } from "@/shared/api/session-route";
@@ -114,12 +114,19 @@ export function useSessionTimelineEvents(
       return history;
     };
     const subscribe = async () => {
-      for (let attempt = 0; !disposed; attempt += 1) {
+      let failures = stream?.reconnectAttempt ?? 0;
+      while (!disposed) {
         const subscriptionController = new AbortController();
         controller = subscriptionController;
         const previous = useAppStore.getState().streams[sessionId];
-        if (attempt > 0 && previous?.isStreaming && previous.connectionState !== "cancelling") {
-          useAppStore.getState().setStreamMeta(sessionId, { connectionState: "reconnecting", reconnectAttempt: attempt });
+        const markHealthy = () => {
+          if (!isCurrentSubscription(subscriptionController.signal)) return;
+          failures = 0;
+          window.clearTimeout(reconnectTimer);
+          timelineRecovered(sessionId);
+        };
+        if (failures > 0 && previous?.isStreaming && previous.connectionState !== "cancelling") {
+          useAppStore.getState().setStreamMeta(sessionId, { connectionState: "reconnecting" });
         }
         let reconciliationError: unknown;
         try {
@@ -139,7 +146,8 @@ export function useSessionTimelineEvents(
           const completedBeforeSubscription = historyOptionsRef.current.history?.data.at(-1)?.completedEventSeq ?? 0;
           const attemptBatcher = createTimelineEventBatcher((events) => {
             if (!isCurrentSubscription(subscriptionController.signal)) return events.length;
-            const knownGeneration = useAppStore.getState().streams[sessionId]?.serverHistoryGeneration;
+            const before = useAppStore.getState().streams[sessionId];
+            const knownGeneration = before?.serverHistoryGeneration;
             const loadedGeneration = historyOptionsRef.current.history?.historyGeneration;
             const floor = knownGeneration !== undefined && loadedGeneration !== knownGeneration
               ? 0 : historyOptionsRef.current.stableEventSeq;
@@ -153,6 +161,7 @@ export function useSessionTimelineEvents(
             const last = applied.at(-1);
             if (last) {
               const current = useAppStore.getState().streams[sessionId];
+              if (failures && (current?.lastEventSeq ?? 0) > (before?.lastEventSeq ?? 0)) markHealthy();
               subscriptionCursor = (current?.lastEventSeq ?? 0) >= last.eventSeq
                 ? current?.lastEventId ?? last.eventId : last.eventId;
             }
@@ -174,7 +183,9 @@ export function useSessionTimelineEvents(
             {
               onOpen: () => {
                 if (!isCurrentSubscription(subscriptionController.signal)) return;
-                timelineConnected(sessionId);
+                useAppStore.getState().setStreamMeta(sessionId, { observationConnected: true });
+                // An open acknowledgement alone can precede an immediate disconnect.
+                if (failures) reconnectTimer = window.setTimeout(markHealthy, RECONNECT_DELAY_MS);
                 queueRef.current?.onOpen((error) => {
                   if (!isCurrentSubscription(subscriptionController.signal)) return;
                   reconciliationError = error;
@@ -227,6 +238,7 @@ export function useSessionTimelineEvents(
           );
           throw new Error("Session event subscription closed.");
         } catch (caught: unknown) {
+          window.clearTimeout(reconnectTimer);
           batcher?.cancel();
           const error = reconciliationError ?? caught;
           if (disposed || (error instanceof Error && error.name === "AbortError")) return;
@@ -250,7 +262,8 @@ export function useSessionTimelineEvents(
               subscriptionCursor = recovery.cursor;
               if (!isCurrentSubscription(subscriptionController.signal)) return;
               await onTerminalTurnRef.current?.();
-              if (!recovery.progressed) await delayReconnect();
+              if (recovery.progressed) failures = 0;
+              else await delayReconnect();
               continue;
             } catch (recoveryError: unknown) {
               subscriptionError = recoveryError;
@@ -261,7 +274,7 @@ export function useSessionTimelineEvents(
             useAppStore.getState().setStreamError(sessionId, userVisibleError(subscriptionError, "Session is held by another owner."));
             return;
           }
-          timelineDisconnected(sessionId, attempt + 1, userVisibleError(subscriptionError, "Session event subscription failed."));
+          timelineDisconnected(sessionId, ++failures, userVisibleError(subscriptionError, "Session event subscription failed."));
           await delayReconnect();
         }
       }

@@ -163,7 +163,10 @@ describe("useSessionTimelineEvents", () => {
   it("keeps an active Turn stoppable across slow consumers and recovers without another event", async () => {
     vi.useFakeTimers();
     const interrupted = new TalosStreamTerminatedError({ reason: "slow_consumer", message: "Slow consumer" });
-    for (let i = 0; i < 4; ++i) apiMocks.subscribeTimelineEvents.mockRejectedValueOnce(interrupted);
+    for (let i = 0; i < 4; ++i) apiMocks.subscribeTimelineEvents.mockImplementationOnce((_id, _event, _signal, _cursor, options) => {
+      options!.onOpen!();
+      return Promise.reject(interrupted);
+    });
     apiMocks.subscribeTimelineEvents.mockImplementationOnce((_id, _event, _signal, _cursor, options) => {
       options!.onOpen!();
       return new Promise(() => undefined);
@@ -175,6 +178,8 @@ describe("useSessionTimelineEvents", () => {
     expect(stream()).toMatchObject({ isStreaming: true, reconnectAttempt: 3, showReconnectControls: false });
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(stream()).toMatchObject({ isStreaming: true, activeMessageId: "message-1", activeTurnId: "turn-1", showReconnectControls: true });
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(stream()).toMatchObject({ observationConnected: true, showReconnectControls: true });
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(stream()).toMatchObject({ isStreaming: true, observationConnected: true, connectionState: "streaming", showReconnectControls: false });
     expect(stream()?.error).toBeUndefined();

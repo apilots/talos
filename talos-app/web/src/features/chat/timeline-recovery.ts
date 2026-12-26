@@ -114,15 +114,11 @@ export function timelineDisconnected(sessionId: string, failures: number, error:
   });
 }
 
-export function timelineConnected(sessionId: string) {
+export function timelineRecovered(sessionId: string) {
   const state = useAppStore.getState();
   const current = state.streams[sessionId];
-  if (!current?.isStreaming || !current.reconnectAttempt) {
-    state.setStreamMeta(sessionId, { observationConnected: true });
-    return;
-  }
+  if (!current?.isStreaming || !current.reconnectAttempt) return;
   state.setStreamMeta(sessionId, {
-    observationConnected: true,
     error: undefined,
     reconnectAttempt: undefined,
     showReconnectControls: false,

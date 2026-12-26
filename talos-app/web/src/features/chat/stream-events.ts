@@ -293,8 +293,8 @@ export function applyStreamEvent(
     lastSequence: event.sequence,
     isStreaming: true,
     connectionState: sameTurn && stream?.connectionState === "cancelling" ? "cancelling" : "streaming",
-    reconnectAttempt: undefined,
-    showReconnectControls: false,
+    ...(stream?.reconnectAttempt ? { error: undefined } : {}),
+    reconnectAttempt: undefined, showReconnectControls: false,
   });
 
   let completed: SessionHistoryTurn | undefined;

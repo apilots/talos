@@ -105,6 +105,35 @@ describe("running Turn query to incremental subscription", () => {
     expect(useAppStore.getState().streams["sess-1"]?.lastEventSeq).toBe(11);
   });
 
+  it.each(["event", "stable connection"])("counts only consecutive failures after a healthy %s", async (progress) => {
+    vi.useFakeTimers();
+    restoreActiveTurn("sess-1", runningTurn());
+    const stream = () => useAppStore.getState().streams["sess-1"];
+    let reject!: (error: Error) => void;
+    for (let i = 0; i < 4; ++i) apiMocks.subscribeTimelineEvents.mockRejectedValueOnce(new Error("offline"));
+    apiMocks.subscribeTimelineEvents.mockImplementationOnce((_id, _event, _signal, _cursor, options) => {
+      options!.onOpen!();
+      return new Promise((_done, fail) => { reject = fail; });
+    });
+    renderHook(() => useSessionTimelineEvents("sess-1", undefined, true, undefined, undefined, historyOptions));
+    await act(() => vi.advanceTimersByTimeAsync(8_000));
+    const onEvent = apiMocks.subscribeTimelineEvents.mock.calls[4][1];
+    act(() => onEvent(textDelta("answer", "duplicate", 9)));
+    expect(stream()?.showReconnectControls).toBe(true);
+    if (progress === "event") {
+      act(() => onEvent(textDelta("answer", "tail", 10)));
+      await act(() => vi.advanceTimersByTimeAsync(16));
+    } else {
+      await act(() => vi.advanceTimersByTimeAsync(2_000));
+    }
+    expect(stream()?.error).toBeUndefined();
+    expect(stream()?.showReconnectControls).toBe(false);
+    await act(async () => { reject(new Error("new failure")); await Promise.resolve(); });
+    expect(stream()).toMatchObject({ isStreaming: true, reconnectAttempt: 1, showReconnectControls: false });
+    await act(() => vi.advanceTimersByTimeAsync(1_999));
+    expect(stream()?.reconnectAttempt).toBe(1);
+  });
+
   it("keeps the committed live cursor when the cached Turn query still reports idle", () => {
     restoreActiveTurn("sess-1", runningTurn());
     renderHook(() => useSessionTimelineEvents("sess-1", undefined, true, undefined, undefined,
