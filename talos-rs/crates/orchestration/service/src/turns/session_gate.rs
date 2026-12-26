@@ -680,9 +680,7 @@ impl SessionGate {
             }
         }
         if let Some(current) = state.live_binding(&context.session_id) {
-            if Binding::from(&current.context.session) != Binding::from(context)
-                || current.owner != binding_context.owner
-            {
+            if Binding::from(&current.context.session) != Binding::from(context) {
                 return Err(conflict());
             }
             if current.context == binding_context.context && current.peer == binding_context.peer {

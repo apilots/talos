@@ -43,19 +43,6 @@ impl SqliteExecutionAutomationStore {
         &self,
         owner: &str,
         context: &AgentContext,
-        remote: bool,
-        peer: &str,
-    ) -> TalosResult<()> {
-        let mut tx = self.history.pool.begin().await.map_err(database_error)?;
-        Self::register_in(&mut tx, owner, context, remote, peer).await?;
-        tx.commit().await.map_err(database_error)
-    }
-
-    pub(super) async fn register_in(
-        tx: &mut Transaction<'_, Sqlite>,
-        owner: &str,
-        context: &AgentContext,
-        remote: bool,
         peer: &str,
     ) -> TalosResult<()> {
         if owner.trim().is_empty()
@@ -69,35 +56,32 @@ impl SqliteExecutionAutomationStore {
         saved.history_cursor = None;
         saved.model = None;
         let id = &context.session.session_id;
-        let result=sqlx::query("INSERT INTO automation_sessions(session_id,owner,context_json,remote,coordinator_id)
-            SELECT ?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM sessions WHERE session_key=? AND binding_json IS NOT NULL AND retired=1)
+        let result=sqlx::query("INSERT INTO automation_sessions(session_id,owner,context_json,coordinator_id)
+            SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM sessions WHERE session_key=? AND binding_json IS NOT NULL AND retired=1)
               AND NOT EXISTS(SELECT 1 FROM child_sessions WHERE session_id=?)
             ON CONFLICT(session_id) DO UPDATE SET context_json=excluded.context_json,coordinator_id=excluded.coordinator_id
-            WHERE owner=excluded.owner AND remote=excluded.remote
+            WHERE owner=excluded.owner
             AND json_extract(context_json,'$.session.provider_kind')=json_extract(excluded.context_json,'$.session.provider_kind')
             AND COALESCE(json_extract(context_json,'$.session.bound_agent_id'),'')=COALESCE(json_extract(excluded.context_json,'$.session.bound_agent_id'),'')
             AND json_extract(context_json,'$.session.workspace.workspace_id')=json_extract(excluded.context_json,'$.session.workspace.workspace_id')
             AND json_extract(context_json,'$.session.workspace.user_id')=json_extract(excluded.context_json,'$.session.workspace.user_id')")
-            .bind(id).bind(owner).bind(encode(&saved)?).bind(remote).bind(peer).bind(id).bind(id)
-            .execute(&mut **tx).await.map_err(database_error)?;
+            .bind(id).bind(owner).bind(encode(&saved)?).bind(peer).bind(id).bind(id)
+            .execute(&self.history.pool).await.map_err(database_error)?;
         if result.rows_affected() != 1 {
             return Err(TalosError::authorization_denied());
         }
         Ok(())
     }
 
-    pub async fn binding(
-        &self,
-        id: &str,
-    ) -> TalosResult<Option<(String, AgentContext, bool, String)>> {
-        let row: Option<(String, String, bool, String)> = sqlx::query_as(
-            "SELECT owner,context_json,remote,coordinator_id FROM automation_sessions WHERE session_id=?",
+    pub async fn binding(&self, id: &str) -> TalosResult<Option<(String, AgentContext, String)>> {
+        let row: Option<(String, String, String)> = sqlx::query_as(
+            "SELECT owner,context_json,coordinator_id FROM automation_sessions WHERE session_id=?",
         )
         .bind(id)
         .fetch_optional(&self.history.pool)
         .await
         .map_err(database_error)?;
-        row.map(|(owner, body, remote, peer)| Ok((owner, decode(&body)?, remote, peer)))
+        row.map(|(owner, body, peer)| Ok((owner, decode(&body)?, peer)))
             .transpose()
     }
 
@@ -187,17 +171,16 @@ impl SqliteExecutionAutomationStore {
     pub async fn list(
         &self,
         user_id: &str,
-        remote: bool,
         request: &talos_types::AutomationListRequest,
     ) -> TalosResult<talos_types::AutomationListResponse> {
         use talos_types::{AutomationListEntry, AutomationListResponse, AutomationListScope};
         let ended = request.scope == AutomationListScope::Ended;
         let limit = request.limit.unwrap_or(50).clamp(1, 200) as usize;
         let mut rows:Vec<(String,String,String)>=sqlx::query_as("SELECT d.id,d.kind,d.body FROM automation_definitions d JOIN automation_sessions s USING(session_id)
-            WHERE s.owner=? AND s.remote=? AND (? IS NULL OR d.session_id=?) AND d.cleared=0 AND d.id>?
+            WHERE s.owner=? AND (? IS NULL OR d.session_id=?) AND d.cleared=0 AND d.id>?
             AND ((? AND d.status IN ('complete','stopped')) OR (NOT ? AND d.status IN ('active','paused')))
             ORDER BY d.id LIMIT ?")
-            .bind(user_id).bind(remote).bind(&request.session_id).bind(&request.session_id).bind(request.cursor.as_deref().unwrap_or(""))
+            .bind(user_id).bind(&request.session_id).bind(&request.session_id).bind(request.cursor.as_deref().unwrap_or(""))
             .bind(ended).bind(ended).bind(limit as i64+1).fetch_all(&self.history.pool).await.map_err(database_error)?;
         let next_cursor = (rows.len() > limit).then(|| rows[limit - 1].0.clone());
         rows.truncate(limit);

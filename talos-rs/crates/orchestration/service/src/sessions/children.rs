@@ -92,7 +92,7 @@ impl SessionService {
         scope: &AgentSessionContext,
         request: talos_types::SessionSubagentsRequest,
     ) -> TalosResult<agent_protocol::ChildPage> {
-        self.session_gate.check_owner(scope, None)?;
+        self.session_gate.check_session_identity(scope)?;
         let store = self.execution_store.as_ref().ok_or_else(|| {
             TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,

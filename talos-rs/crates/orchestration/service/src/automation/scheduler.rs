@@ -79,13 +79,10 @@ impl SessionAutomationService {
         &self,
         id: &str,
     ) -> TalosResult<Arc<BoundSession>> {
-        let Some((owner, context, remote, peer)) = self.store.binding(id).await? else {
+        let Some((owner, context, peer)) = self.store.binding(id).await? else {
             return Err(TalosError::authorization_denied());
         };
-        if remote
-            || owner.is_empty()
-            || !matches!(context.tree_identity, SessionTreeIdentity::Primary)
-        {
+        if owner.is_empty() || !matches!(context.tree_identity, SessionTreeIdentity::Primary) {
             return Err(TalosError::authorization_denied());
         }
         if self.execution.is_retired(id).await? {

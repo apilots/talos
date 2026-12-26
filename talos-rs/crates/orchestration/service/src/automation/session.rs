@@ -421,22 +421,15 @@ impl SessionAutomationService {
         if !matches!(context.tree_identity, SessionTreeIdentity::Primary) {
             return Ok(());
         }
-        let Some((owner, previous, remote, saved_peer)) = self.store.binding(id).await? else {
+        let Some((owner, previous, saved_peer)) = self.store.binding(id).await? else {
             if idle_refresh && self.execution.session_scope(id).await?.is_some() {
                 let owner = &context.session.workspace.user_id;
-                self.store
-                    .register_session(owner, context, false, peer)
-                    .await?;
+                self.store.register_session(owner, context, peer).await?;
             }
             return Ok(());
         };
-        if remote {
-            return Err(TalosError::authorization_denied());
-        }
         if &previous != context || saved_peer != peer {
-            self.store
-                .register_session(&owner, context, remote, peer)
-                .await?;
+            self.store.register_session(&owner, context, peer).await?;
         }
         Ok(())
     }
@@ -468,7 +461,7 @@ impl SessionAutomationService {
     }
 
     pub(crate) async fn settle_if_bound(&self, session_id: &str) -> TalosResult<()> {
-        if let Some((_, context, _, _)) = self.store.binding(session_id).await? {
+        if let Some((_, context, _)) = self.store.binding(session_id).await? {
             self.settle_pending(&context).await?;
         }
         Ok(())

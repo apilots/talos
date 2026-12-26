@@ -303,12 +303,7 @@ impl HostFixture {
     async fn register_goal(&self, gid: &str, sid: &str, ctx: &AgentContext, now: i64) {
         let auto = self.service.automation().unwrap();
         auto.store
-            .register_session(
-                "user-1",
-                ctx,
-                false,
-                &self.service.turns().core.peer_id().unwrap(),
-            )
+            .register_session("user-1", ctx, &self.service.turns().core.peer_id().unwrap())
             .await
             .unwrap();
         auto.store
@@ -526,7 +521,6 @@ async fn ordinary_and_dedicated_sessions_survive_restart_duplicate_scans_and_bus
         .register_session(
             "user-1",
             &dedicated_ctx,
-            false,
             &first.service.turns().core.peer_id().unwrap(),
         )
         .await

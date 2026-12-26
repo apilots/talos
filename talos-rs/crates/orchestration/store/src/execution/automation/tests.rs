@@ -34,7 +34,7 @@ async fn fixture() -> Fixture {
         .unwrap();
     let automation = SqliteExecutionAutomationStore::new(Arc::new(history));
     automation
-        .register_session("owner", &context(), false, PEER)
+        .register_session("owner", &context(), PEER)
         .await
         .unwrap();
     Fixture { dir, automation }
@@ -123,10 +123,7 @@ async fn active_sessions_orders_goals_and_deduplicates_loops() {
     store.create_goal(&goal("goal"), None).await.unwrap();
     let mut other = context();
     other.session.session_id = "another".into();
-    store
-        .register_session("owner", &other, false, PEER)
-        .await
-        .unwrap();
+    store.register_session("owner", &other, PEER).await.unwrap();
     let mut first = task();
     first.session_id = other.session.session_id;
     let second = SessionLoop {
@@ -286,7 +283,7 @@ async fn original_session_deletion_cleans_definitions_without_foreign_key_assump
     assert!(f.automation.loop_task("l").await.is_err());
     assert!(f
         .automation
-        .register_session("owner", &context(), false, PEER)
+        .register_session("owner", &context(), PEER)
         .await
         .is_err());
 }
@@ -298,7 +295,7 @@ async fn automation_reopens_before_first_turn_and_fences_stale_revisions() {
     f.automation.create_goal(&initial, None).await.unwrap();
     assert!(f
         .automation
-        .register_session("other", &context(), false, PEER)
+        .register_session("other", &context(), PEER)
         .await
         .is_err());
     let path = f.dir.path().join("journal.sqlite");
@@ -361,11 +358,6 @@ async fn pending_settlement_and_receipt_survive_restart_without_replaying_ordina
     use agent_protocol::AgentExecutionSettlement;
     use talos_agent_api::{AgentStopReason, AgentTurnCompleted};
     let f = fixture().await;
-    assert!(f
-        .automation
-        .register_session("owner", &context(), true, PEER)
-        .await
-        .is_err());
     admit(&f, None).await.unwrap();
     let turn = AgentTurnRef::new("session", "turn");
     f.automation

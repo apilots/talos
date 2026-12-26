@@ -507,7 +507,7 @@ async fn automation_settlement_warning_preserves_usage_cleanup_and_queued_work()
     let harness = slot.get().unwrap();
     harness
         .store()
-        .register_session(&session.user_id, &context, false, harness.coordinator_id())
+        .register_session(&session.user_id, &context, harness.coordinator_id())
         .await
         .unwrap();
     harness

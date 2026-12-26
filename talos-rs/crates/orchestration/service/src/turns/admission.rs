@@ -139,13 +139,10 @@ impl TurnService {
                 return Err(invalid_request());
             }
             if let Some(binding) = binding {
-                if binding.owner.is_some() {
-                    return Err(TalosError::authorization_denied());
-                }
                 self.core.session_gate.ensure_current(binding)?;
                 self.core
                     .session_gate
-                    .check_owner(&params.context.session, None)?;
+                    .check_session_identity(&params.context.session)?;
             } else {
                 params.context.session = self
                     .core

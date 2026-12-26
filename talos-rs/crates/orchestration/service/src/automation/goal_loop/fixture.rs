@@ -96,7 +96,6 @@ pub(super) async fn fixture_with_skills(
             .register_session(
                 &record.user_id,
                 &context,
-                false,
                 service.automation_harness().coordinator_id(),
             )
             .await

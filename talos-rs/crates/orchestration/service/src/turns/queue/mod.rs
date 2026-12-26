@@ -442,9 +442,7 @@ impl TurnService {
                 // A manual Turn may have refreshed an override while the queue
                 // was held. A newer edit or a replacement peer still wins.
                 if let Some(latest) = completed.filter(|current| {
-                    current.peer == binding.peer
-                        && current.owner == binding.owner
-                        && engine.core.current_queue_binding(current)
+                    current.peer == binding.peer && engine.core.current_queue_binding(current)
                 }) {
                     *binding = latest;
                 }

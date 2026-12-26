@@ -21,16 +21,14 @@ impl SessionAutomationService {
         if owner.is_empty() || !matches!(context.tree_identity, SessionTreeIdentity::Primary) {
             return Err(TalosError::authorization_denied());
         }
-        let remote = false;
         if self.execution.is_retired(id).await? {
             return Err(TalosError::new(
                 ErrorCode::SessionNotFound,
                 "Session retired.",
             ));
         }
-        if let Some((saved, previous, registered, _)) = self.store.binding(id).await? {
+        if let Some((saved, previous, _)) = self.store.binding(id).await? {
             if saved != owner
-                || registered != remote
                 || previous.session.provider_kind != context.session.provider_kind
                 || previous.session.bound_agent_id != context.session.bound_agent_id
                 || previous.session.workspace.user_id != context.session.workspace.user_id
@@ -62,7 +60,7 @@ impl SessionAutomationService {
                 if request.session_id.as_ref().is_some_and(|key| key != id) {
                     return Err(TalosError::authorization_denied());
                 }
-                list = Some(self.store.list(&owner, remote, &request).await?);
+                list = Some(self.store.list(&owner, &request).await?);
             }
             Action::Execute(
                 action @ (AutomationAction::Goal {
@@ -100,7 +98,7 @@ impl SessionAutomationService {
             Action::Execute(action) => {
                 let (binding, bind) = self.turns.bind_automation_command(context, &peer).await?;
                 self.store
-                    .register_session(&owner, binding.context(), remote, &binding.peer)
+                    .register_session(&owner, binding.context(), &binding.peer)
                     .await?;
                 result = Some(self.execute_user(&binding, &bind, action).await?);
                 self.turns.automation_changed(id);

@@ -324,27 +324,13 @@ impl SessionGate {
 
     /// Called with the trusted configuration from Start or a Session operation.
     /// A Session can own queued work before its first journal event.
-    pub(crate) fn check_owner(
-        &self,
-        session: &AgentSessionContext,
-        owner: Option<&str>,
-    ) -> TalosResult<()> {
-        // An idle or restarted runtime may have no live binding. Claimed local
-        // Sessions retain their original filesystem namespace.
-        let user = session.workspace.user_id.as_str();
-        if owner.is_some_and(|account| {
-            account != user && !matches!(user, "anonymous" | talos_types::LOCAL_COMPUTER_ID)
-        }) {
-            return Err(TalosError::authorization_denied());
-        }
+    pub(crate) fn check_session_identity(&self, session: &AgentSessionContext) -> TalosResult<()> {
         let state = self.lock_state();
         if let Some(marker) = self.load(&state, &session.session_id)? {
             binding(&marker, session)?;
         }
         if let Some(binding) = state.live_binding(&session.session_id) {
-            if binding.owner.as_deref() != owner
-                || Binding::from(&binding.context.session) != Binding::from(session)
-            {
+            if Binding::from(&binding.context.session) != Binding::from(session) {
                 return Err(TalosError::authorization_denied());
             }
         }

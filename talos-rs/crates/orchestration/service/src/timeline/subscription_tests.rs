@@ -687,8 +687,8 @@ async fn shared_automation_changes_deduplicate_broadcasts_and_distinguish_recrea
     let mut observer = super::SharedAutomationChanges::new(store, "s")
         .await
         .unwrap();
-    let seed = "INSERT INTO automation_sessions(session_id,owner,context_json,remote,coordinator_id)
-                 VALUES ('s','user','{}',0,'peer');
+    let seed = "INSERT INTO automation_sessions(session_id,owner,context_json,coordinator_id)
+                 VALUES ('s','user','{}','peer');
              INSERT INTO automation_definitions(id,session_id,kind,body)
                  VALUES ('g','s','goal',json_object('id','g','sessionId','s','status','active','createdAt',123));";
     sqlx::raw_sql(seed).execute(&pool).await.unwrap();

@@ -641,7 +641,7 @@ async fn policy_changes_do_not_write_server_settings() {
         .await
         .unwrap();
     let automation = talos_store::SqliteExecutionAutomationStore::new(fixture.journal);
-    let (_, committed, _, _) = automation.binding(id).await.unwrap().unwrap();
+    let (_, committed, _) = automation.binding(id).await.unwrap().unwrap();
     assert_eq!(committed.permission_mode, Some(mode));
     let projected = fixture
         .product

@@ -275,7 +275,7 @@ impl ExecutionCore {
         children: &[agent_protocol::ChildSession],
     ) -> TalosResult<Arc<talos_store::SqliteExecutionStore>> {
         self.ensure_active()?;
-        self.session_gate.check_owner(root, None)?;
+        self.session_gate.check_session_identity(root)?;
         for child in children {
             let session = AgentSessionContext {
                 session_id: child.subagent.session_id.clone(),
@@ -284,7 +284,7 @@ impl ExecutionCore {
                 definition: None,
                 workspace: root.workspace.clone(),
             };
-            self.session_gate.check_owner(&session, None)?;
+            self.session_gate.check_session_identity(&session)?;
         }
         self.execution_store.clone().ok_or_else(|| {
             TalosError::new(
@@ -324,8 +324,7 @@ impl ExecutionCore {
     ) -> TalosResult<()> {
         self.ensure_active()?;
         let trusted = &binding.context.session;
-        if binding.owner.is_some()
-            || session.provider_kind != trusted.provider_kind
+        if session.provider_kind != trusted.provider_kind
             || session.bound_agent_id != trusted.bound_agent_id
             || session.workspace.workspace_id != trusted.workspace.workspace_id
             || session.workspace.user_id != trusted.workspace.user_id
@@ -404,7 +403,6 @@ impl ExecutionCore {
         self.session_gate.bind_session(BoundSession {
             context,
             peer: peer.to_owned(),
-            owner: None,
         })
     }
 
@@ -428,7 +426,7 @@ impl ExecutionCore {
         } else if self.management_targets.is_some() || self.execution_store.is_none() {
             self.check_management_target(&key)?;
         }
-        self.session_gate.check_owner(&session, None)?;
+        self.session_gate.check_session_identity(&session)?;
         session.workspace = self.resolve_session_workspace(&session)?;
         Ok(session)
     }

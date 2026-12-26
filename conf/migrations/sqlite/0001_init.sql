@@ -285,10 +285,8 @@ CREATE TABLE automation_sessions (
     session_id TEXT PRIMARY KEY,
     owner TEXT NOT NULL,
     context_json TEXT NOT NULL,
-    remote INTEGER NOT NULL,
     coordinator_id TEXT NOT NULL,
-    change_token BLOB,
-    imported INTEGER NOT NULL DEFAULT 0
+    change_token BLOB
 );
 
 CREATE INDEX automation_owner

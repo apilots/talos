@@ -7,7 +7,6 @@ use agent_protocol::AgentContext;
 pub(crate) struct BoundSession {
     pub(crate) context: AgentContext,
     pub(crate) peer: String,
-    pub(crate) owner: Option<String>,
 }
 
 impl BoundSession {

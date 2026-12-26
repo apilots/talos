@@ -341,13 +341,12 @@ async fn exercise_local() {
         .unwrap()
         .origin;
     assert!(matches!(origin, AutomationTurnOrigin::Goal { goal_id, .. } if goal_id == goal.id));
-    let (_, _, registered, peer) = automation
+    let (_, _, peer) = automation
         .store
         .binding("autonomous")
         .await
         .unwrap()
         .unwrap();
-    assert!(!registered);
     assert_eq!(
         fixture
             .service

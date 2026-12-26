@@ -542,7 +542,7 @@ async fn tui_role_does_not_implicitly_trigger_goal_on_turn_completion_or_queue_a
         permission_mode: record.conf.user_permission_mode,
     };
     automation_store
-        .register_session(&record.user_id, &agent_context, false, &runtime.host_id)
+        .register_session(&record.user_id, &agent_context, &runtime.host_id)
         .await
         .unwrap();
     automation_store

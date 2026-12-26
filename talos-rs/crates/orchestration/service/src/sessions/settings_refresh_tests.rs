@@ -167,7 +167,7 @@ async fn settings_refresh_runs_after_supported_settings_change() {
         .await
         .unwrap();
     automation_store
-        .register_session(&actor.user_id, &initial_context, false, "peer-old")
+        .register_session(&actor.user_id, &initial_context, "peer-old")
         .await
         .unwrap();
 
@@ -189,7 +189,7 @@ async fn settings_refresh_runs_after_supported_settings_change() {
         .await
         .unwrap();
     assert_eq!(updated.model_selection.model_ref.id, "model-b");
-    let (_, refreshed_context, _, _) = automation_store
+    let (_, refreshed_context, _) = automation_store
         .binding(&session.id)
         .await
         .unwrap()
@@ -236,7 +236,7 @@ async fn start_turn_patch_refreshes_binding_on_success_and_preserves_it_on_place
         .await
         .unwrap();
     automation_store
-        .register_session(&actor.user_id, &initial_s1, false, "peer-old")
+        .register_session(&actor.user_id, &initial_s1, "peer-old")
         .await
         .unwrap();
 
@@ -267,7 +267,7 @@ async fn start_turn_patch_refreshes_binding_on_success_and_preserves_it_on_place
         )
         .await
         .unwrap();
-    let (_, refreshed_s1, _, _) = automation_store
+    let (_, refreshed_s1, _) = automation_store
         .binding(&s1.id)
         .await
         .unwrap()
@@ -288,7 +288,7 @@ async fn start_turn_patch_refreshes_binding_on_success_and_preserves_it_on_place
         .await
         .unwrap();
     automation_store2
-        .register_session(&actor.user_id, &initial_s2, false, "peer-old")
+        .register_session(&actor.user_id, &initial_s2, "peer-old")
         .await
         .unwrap();
 
@@ -329,7 +329,7 @@ async fn start_turn_patch_refreshes_binding_on_success_and_preserves_it_on_place
         .unwrap()
         .unwrap();
     assert_eq!(persisted_s2.conf, s2.conf);
-    let (_, unchanged, _, _) = automation_store2
+    let (_, unchanged, _) = automation_store2
         .binding(&s2.id)
         .await
         .unwrap()
@@ -352,7 +352,7 @@ async fn noop_and_pin_only_patches_skip_settings_refresh() {
         .await
         .unwrap();
     automation_store
-        .register_session(&actor.user_id, &initial_context, false, "peer-old")
+        .register_session(&actor.user_id, &initial_context, "peer-old")
         .await
         .unwrap();
 
@@ -372,7 +372,7 @@ async fn noop_and_pin_only_patches_skip_settings_refresh() {
         .await
         .unwrap();
     assert!(pinned.pinned);
-    let (_, _, _, peer) = automation_store
+    let (_, _, peer) = automation_store
         .binding(&session.id)
         .await
         .unwrap()
@@ -402,7 +402,7 @@ async fn noop_and_pin_only_patches_skip_settings_refresh() {
         )
         .await
         .unwrap();
-    let (_, refreshed_context, _, refreshed_peer) = automation_store
+    let (_, refreshed_context, refreshed_peer) = automation_store
         .binding(&session.id)
         .await
         .unwrap()
@@ -728,7 +728,7 @@ async fn disconnected_settings_refresh_allows_scan_to_finish_and_keeps_admission
         .await
         .unwrap();
     store
-        .register_session(&actor.user_id, &initial, false, "peer-old")
+        .register_session(&actor.user_id, &initial, "peer-old")
         .await
         .unwrap();
     let computer = service
@@ -781,6 +781,6 @@ async fn disconnected_settings_refresh_allows_scan_to_finish_and_keeps_admission
     assert!(computer.try_write().is_ok());
     assert!(mutations.try_write().is_ok());
     assert!(!service.turns().session_gate().is_reserved(id));
-    let (_, refreshed, _, _) = store.binding(id).await.unwrap().unwrap();
+    let (_, refreshed, _) = store.binding(id).await.unwrap().unwrap();
     assert_eq!(refreshed.model_selection.model_ref.id, "model-b");
 }

@@ -14,7 +14,7 @@ impl ExecutionCore {
     ) -> TalosResult<Option<AgentSessionTitleResult>> {
         params.session = self.validate_local_session(params.session, false)?;
         self.ensure_active()?;
-        self.session_gate.check_owner(&params.session, None)?;
+        self.session_gate.check_session_identity(&params.session)?;
         let request = async {
             #[cfg(any(test, feature = "test-support"))]
             if let Some(faults) = &self.test_faults {

@@ -162,7 +162,7 @@ async fn seed_orphan_active_turn_and_due_goal(fixture: &Fixture, session_id: &st
     drop(reservation);
     let automation = talos_store::SqliteExecutionAutomationStore::new(fixture.journal.clone());
     automation
-        .register_session(&fixture.actor.user_id, &context, false, &peer)
+        .register_session(&fixture.actor.user_id, &context, &peer)
         .await
         .unwrap();
     let now = chrono::Utc::now().timestamp();
