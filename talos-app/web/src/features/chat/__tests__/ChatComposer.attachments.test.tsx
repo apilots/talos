@@ -8,10 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileInfo, FileUploadOptions } from "@talos/sdk-browser";
 
 import "@/shared/i18n/setup";
+import { ComposerAttachments } from "../components/ComposerAttachments";
 import {
   getComposerInput,
   renderComposer,
   renderControlledComposer,
+  renderWithQueryClient,
 } from "./ChatComposer.test-utils";
 
 const fileApiMocks = vi.hoisted(() => ({
@@ -45,6 +47,34 @@ describe("ChatComposer attachments", () => {
     fileApiMocks.upload.mockReset();
     fileApiMocks.list.mockReset();
     vi.restoreAllMocks();
+  });
+
+  it("explains missing capabilities and opens the picker synchronously once images are supported", () => {
+    const menu = (supportedKinds?: ("image" | "file")[]) => (
+      <ComposerAttachments availableFiles={[]} disabled={false} hasMoreAvailable={false}
+        isLoading={false} isLoadingMore={false} supportedKinds={supportedKinds} onAutomationMode={vi.fn()}
+        onLoadAvailable={vi.fn()} onLoadMoreAvailable={vi.fn()} onSelect={vi.fn()} onUpload={vi.fn()} />
+    );
+    const view = renderWithQueryClient(menu());
+    const input = view.container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const open = vi.spyOn(input, "click");
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    const upload = screen.getByRole("button", { name: "Upload a file" });
+    expect(upload).toBeDisabled();
+    expect(upload).toHaveAccessibleDescription(/Attachment support is not yet known/);
+    fireEvent.click(upload);
+    expect(open).not.toHaveBeenCalled();
+
+    view.rerender(menu(["image"]));
+    expect(upload).toBeEnabled();
+    expect(upload).toHaveAccessibleDescription("Only images can be attached.");
+    expect(input).toHaveAttribute("accept", "image/*");
+    fireEvent.click(upload);
+    expect(open).toHaveBeenCalledOnce();
+
+    view.rerender(menu(["image", "file"]));
+    expect(upload).not.toHaveAccessibleDescription();
+    expect(input).not.toHaveAttribute("accept");
   });
 
   it("uploads a pasted image and sends an attachment-only input", async () => {

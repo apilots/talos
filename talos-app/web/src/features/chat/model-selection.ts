@@ -45,8 +45,10 @@ export interface ComposerModelOption {
 
 export function supportedAttachmentKinds(
   input: ModelInfo["input"] | undefined,
-): SupportedAttachmentKind[] {
-  return (input ?? []).filter(
+): SupportedAttachmentKind[] | undefined {
+  // A missing catalog cannot tell us whether the model rejects attachments.
+  if (!input?.length) return undefined;
+  return input.filter(
     (kind): kind is SupportedAttachmentKind => kind === "image" || kind === "file",
   );
 }

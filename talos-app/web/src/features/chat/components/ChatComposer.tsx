@@ -43,7 +43,7 @@ export function ChatComposer({
   showProjectSelector = true,
   gitReadError, gitSettings, worktreeRecovery,
   compact = false,
-  supportedAttachmentKinds = EMPTY_ATTACHMENT_KINDS,
+  supportedAttachmentKinds,
   messageQueue, automation,
 }: Composer.ChatComposerProps) {
   const { t } = useTranslation(["chat", "common", "settings"]);
@@ -62,7 +62,7 @@ export function ChatComposer({
   const modelTriggerRef = useRef<HTMLButtonElement>(null);
   const attachmentDraft = useChatComposerAttachmentDraft({
     nodeId, activeProjectId, initialFileIds, onChange: onInputChange,
-    supportedKinds: supportedAttachmentKinds,
+    supportedKinds: supportedAttachmentKinds ?? EMPTY_ATTACHMENT_KINDS,
   });
   const commandIds = useMemo(
     () => [...availableComposerCommands({
