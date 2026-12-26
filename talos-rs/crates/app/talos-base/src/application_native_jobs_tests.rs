@@ -44,7 +44,7 @@ async fn insert_session(storage: Arc<SqliteStorage>, owner: &str) {
             session_kind: talos_types::SessionKind::Standard,
             id: format!("session-{owner}"),
             provider_kind: talos_types::AgentProviderKind::Kernel,
-            bound_agent_id: Some("talos".into()),
+            bound_agent_id: None,
             tree_root_session_id: None,
             workspace_id: "default".into(),
             title: "Native maintenance scope".into(),
