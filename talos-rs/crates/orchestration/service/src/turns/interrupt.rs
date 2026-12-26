@@ -6,7 +6,7 @@ use talos_error::{TalosError, TalosResult};
 impl TurnService {
     pub(crate) async fn interrupt_canonical_turn(
         &self,
-        session: &talos_store::session::SessionRecord,
+        session: &talos_store::session::SessionBinding,
         turn_id: &str,
     ) -> TalosResult<AgentInterruptOutcome> {
         let _ownership = self.pin_session(&session.id)?;

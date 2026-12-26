@@ -74,7 +74,10 @@ impl TurnService {
         let sessions = &self.sessions;
         sessions.ensure_execution_supported(&session.id).await?;
         let prepared = Self::prepare_submission(Some((&idempotency_key, hash)));
-        if let Some(response) = self.replay_start_turn(&session, &prepared).await? {
+        if let Some(response) = self
+            .replay_start_turn(&session.binding(), &prepared)
+            .await?
+        {
             return Ok(response);
         }
         self.submit_turn_with_hook(

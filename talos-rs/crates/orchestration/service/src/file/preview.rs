@@ -117,7 +117,10 @@ impl TalosService {
                     .access
                     .local_environment(actor, LOCAL_COMPUTER_ID)
                     .await?;
-                let saved = self.sessions.build_agent_session_context(&session).await?;
+                let saved = self
+                    .sessions
+                    .build_agent_session_context(&session.binding())
+                    .await?;
                 // Validate the saved Workspace even when a checkout overrides its root.
                 let mut context = EnvironmentContext {
                     user_id: saved.workspace.user_id,

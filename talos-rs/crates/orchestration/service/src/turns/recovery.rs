@@ -496,7 +496,7 @@ impl TurnService {
     /// with no delivery backlog for the reconciliation sweep to discover.
     pub(crate) async fn recover_aborted_admission(
         &self,
-        record: &talos_store::session::SessionRecord,
+        record: &talos_store::session::SessionBinding,
     ) -> TalosResult<()> {
         let Some(owner) = self.core.session_owner() else {
             return Ok(());

@@ -25,7 +25,7 @@ async fn queue_history(
     let session = service.sessions.load_record("s1").await.unwrap().unwrap();
     let scope = service
         .sessions
-        .build_agent_session_context(&session)
+        .build_agent_session_context(&session.binding())
         .await
         .unwrap();
     let events = crate::TimelineSubscriptionService::new(timeline).for_session(scope);

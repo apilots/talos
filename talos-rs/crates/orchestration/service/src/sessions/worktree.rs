@@ -29,7 +29,7 @@ impl SessionService {
             ));
         }
         let directory = self.resolve_unbound_directory(record).await?;
-        let namespace = self.workspace_user_id(record).await?;
+        let namespace = self.workspace_user_id(&record.binding()).await?;
         self.local_environment(talos_types::LOCAL_COMPUTER_ID, &record.user_id)
             .await?
             .worktree(

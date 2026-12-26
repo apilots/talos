@@ -114,7 +114,10 @@ async fn session_uses_local_catalog_and_saved_workspace_after_default_changes() 
         .insert_session_in_workspace(&fork, "anonymous")
         .await
         .unwrap();
-    let scope = service.build_agent_session_context(&fork).await.unwrap();
+    let scope = service
+        .build_agent_session_context(&fork.binding())
+        .await
+        .unwrap();
     assert_eq!(scope.workspace.user_id, "anonymous");
     assert!(scope.workspace.root.as_os_str().is_empty());
     config
@@ -124,7 +127,10 @@ async fn session_uses_local_catalog_and_saved_workspace_after_default_changes() 
         .definitions
         .retain(|definition| definition.workspace_id != "pc");
     assert_eq!(
-        service.build_agent_session_context(&record).await.unwrap(),
+        service
+            .build_agent_session_context(&record.binding())
+            .await
+            .unwrap(),
         context.session
     );
     assert!(workspace()

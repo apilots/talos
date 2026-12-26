@@ -91,7 +91,7 @@ impl SessionService {
         record: &SessionRecord,
     ) -> TalosResult<SessionRecord> {
         self.ensure_execution_supported(&record.id).await?;
-        let session = self.build_agent_session_context(record).await?;
+        let session = self.build_agent_session_context(&record.binding()).await?;
         if let Some(state) = self.read_session_execution_state(session).await? {
             let manager = self
                 .ownership

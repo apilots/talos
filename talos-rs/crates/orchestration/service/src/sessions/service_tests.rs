@@ -146,7 +146,10 @@ async fn agent_context_is_built_once_from_session_authorities() {
         expected
     );
     assert_eq!(
-        service.build_agent_session_context(&session).await.unwrap(),
+        service
+            .build_agent_session_context(&session.binding())
+            .await
+            .unwrap(),
         AgentSessionContext {
             definition: None,
             provider_kind: session.provider_kind,
@@ -715,7 +718,7 @@ async fn ordinary_delete_rejects_a_subagent_session() {
     let child_id = child.id.clone();
 
     assert!(service
-        .delete_session(child.clone())
+        .delete_session(child.binding())
         .await
         .is_err_and(|error| error.is_code(talos_error::ErrorCode::InvalidRequest)));
     assert!(service.delete_subagent_session(child).await.unwrap());

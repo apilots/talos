@@ -3,13 +3,13 @@ use super::SessionService;
 use agent_protocol::AgentSessionContext;
 use std::collections::HashSet;
 use talos_error::{TalosError, TalosResult};
-use talos_store::session::{SessionRecord, SessionTreeIdentity};
+use talos_store::session::{SessionBinding, SessionRecord, SessionTreeIdentity};
 use talos_types::DEFAULT_SESSION_TITLE;
 
 impl SessionService {
-    pub(crate) async fn tree_root(&self, row: &SessionRecord) -> TalosResult<SessionRecord> {
+    async fn tree_root(&self, row: &SessionBinding) -> TalosResult<SessionRecord> {
         match &row.tree_root_session_id {
-            None => Ok(row.clone()),
+            None => self.resolve_settings(row.clone()).await,
             Some(root_id) => {
                 let root = self
                     .load_record(root_id)
@@ -35,7 +35,7 @@ impl SessionService {
         if row.tree_root_session_id.is_none() {
             return Ok(SessionTreeIdentity::Primary);
         }
-        let root = self.tree_root(row).await?;
+        let root = self.tree_root(&row.binding()).await?;
         let scope = self.child_scope(&root).await?;
         let mut cursor = None;
         loop {
@@ -73,7 +73,7 @@ impl SessionService {
     }
 
     async fn child_scope(&self, root: &SessionRecord) -> TalosResult<AgentSessionContext> {
-        self.build_agent_session_context(root).await
+        self.build_agent_session_context(&root.binding()).await
     }
 
     pub(crate) async fn session_subagents(
@@ -154,19 +154,7 @@ impl SessionService {
                 )
             })
             .collect::<Vec<_>>();
-        for (child, _) in &children {
-            if let Some(existing) = self.load_binding(&child.id).await? {
-                if existing.provider_kind != child.provider_kind
-                    || existing.bound_agent_id != child.bound_agent_id
-                    || existing.tree_root_session_id != child.tree_root_session_id
-                    || existing.user_id != child.user_id
-                    || existing.workspace_id != child.workspace_id
-                    || existing.project_id != child.project_id
-                {
-                    return Err(TalosError::authorization_denied());
-                }
-            }
-        }
+        // The Store validates existing child identities in the projection transaction.
         let bindings = children
             .iter()
             .map(|(child, _)| child.clone())
@@ -179,7 +167,7 @@ impl SessionService {
 
     pub(crate) async fn refresh_child_directory(
         &self,
-        row: &SessionRecord,
+        row: &SessionBinding,
         mut pending: Option<HashSet<&str>>,
     ) -> TalosResult<Vec<(SessionRecord, usize)>> {
         let mut found = Vec::new();

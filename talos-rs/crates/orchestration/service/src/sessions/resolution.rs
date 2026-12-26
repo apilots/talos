@@ -4,7 +4,7 @@ use agent_protocol::{AgentSessionContext, EnvironmentContext, NodeEnvironment};
 use std::path::PathBuf;
 use std::sync::Arc;
 use talos_error::{TalosError, TalosResult};
-use talos_store::session::SessionRecord;
+use talos_store::session::SessionBinding;
 
 impl SessionService {
     pub(crate) fn environment_context(
@@ -58,7 +58,7 @@ impl SessionService {
         })
     }
     /// A claimed Session keeps its original filesystem namespace independently of its owner.
-    pub(crate) async fn workspace_user_id(&self, record: &SessionRecord) -> TalosResult<String> {
+    pub(crate) async fn workspace_user_id(&self, record: &SessionBinding) -> TalosResult<String> {
         Ok(self
             .session_store
             .get_workspace_user_id(&record.id)
@@ -69,7 +69,7 @@ impl SessionService {
     /// Forward saved ownership IDs only. History may outlive the Agent and its Workspace.
     pub(crate) async fn build_agent_session_context(
         &self,
-        record: &SessionRecord,
+        record: &SessionBinding,
     ) -> TalosResult<AgentSessionContext> {
         if record
             .bound_agent_id

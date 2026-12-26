@@ -1,14 +1,14 @@
 //! Finish committed product effects before removing their execution source or identity.
 use super::TurnService;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::session::SessionRecord;
+use talos_store::session::SessionBinding;
 
 impl TurnService {
     /// The caller holds the product's admission guard and verifies execution idleness.
     /// Preparation applies existing receipts without dispatching follow-up work.
     pub(crate) async fn prepare_session_destruction(
         &self,
-        session: &SessionRecord,
+        session: &SessionBinding,
     ) -> TalosResult<talos_types::SessionHistoryCursor> {
         self.sessions
             .ensure_execution_supported(&session.id)

@@ -7,7 +7,7 @@ use crate::{Actor, ServiceResult, TalosService};
 use agent_protocol::{AgentRunIntent, AgentRunParams};
 use talos_agent_api::AgentTurnRef;
 use talos_error::{TalosError, TalosResult};
-use talos_store::session::SessionRecord;
+use talos_store::session::{SessionBinding, SessionRecord};
 use talos_types::{
     OptionalCurrentDirectoryPatch, SessionConfigOverridePolicy, SessionPatch, StartTurnRequest,
     StartTurnResponse, TurnCommandStatus,
@@ -49,16 +49,8 @@ impl TalosService {
         let session_id = request.session_id.clone();
         let existing_session = match self.access.load_session_binding(actor, &session_id).await {
             Ok(session) => {
-                Self::validate_turn_binding(&session, &request)?;
-                if let Some(agent_id) = session.bound_agent_id.as_deref() {
-                    self.ensure_active_agent_conversation(
-                        actor,
-                        agent_id,
-                        &session.id,
-                        session.provider_kind,
-                    )
+                self.validate_turn_binding(actor, &session, &request)
                     .await?;
-                }
                 Some(session)
             }
             Err(error) if error.is_code(talos_error::ErrorCode::ResourceNotFound) => None,
@@ -85,68 +77,60 @@ impl TalosService {
             idempotency_key.as_deref(),
         )?;
         let _ownership = self.turns.pin_session(&session_id)?;
-        let (session, creating_session) = match existing_session {
-            Some(session) => (session, false),
-            None => {
-                let created = self
-                    .create_session_record(
-                        actor,
-                        CreateSessionRequest {
-                            provider_kind: request.provider_kind,
-                            node_id: request.node_id.clone(),
-                            session_id: session_id.clone(),
-                            source,
-                            model_selection: request.model_selection.clone(),
-                            user_permission_mode: request.user_permission_mode,
-                            project_id: request.project_id.clone(),
-                            current_directory: request.current_directory.clone(),
-                        },
-                    )
-                    .await;
-                match created {
-                    Err(error)
-                        if prepared.command.is_some()
-                            && error.is_code(talos_error::ErrorCode::AlreadyExists) =>
-                    {
-                        let session = self.access.load_session_binding(actor, &session_id).await?;
-                        Self::validate_turn_binding(&session, &request)?;
-                        if let Some(agent_id) = session.bound_agent_id.as_deref() {
-                            self.ensure_active_agent_conversation(
-                                actor,
-                                agent_id,
-                                &session.id,
-                                session.provider_kind,
-                            )
-                            .await?;
-                        }
-                        (session, false)
-                    }
-                    result => (result?, true),
+        let created = if existing_session.is_none() {
+            let created = self
+                .create_session_record(
+                    actor,
+                    CreateSessionRequest {
+                        provider_kind: request.provider_kind,
+                        node_id: request.node_id.clone(),
+                        session_id: session_id.clone(),
+                        source,
+                        model_selection: request.model_selection.clone(),
+                        user_permission_mode: request.user_permission_mode,
+                        project_id: request.project_id.clone(),
+                        current_directory: request.current_directory.clone(),
+                    },
+                )
+                .await;
+            match created {
+                Err(error)
+                    if prepared.command.is_some()
+                        && error.is_code(talos_error::ErrorCode::AlreadyExists) =>
+                {
+                    None
                 }
+                result => Some(result?),
             }
-        };
-        let apply_patch = if creating_session {
-            false
         } else {
+            None
+        };
+        let creating_session = created.is_some();
+        let session = if let Some(created) = created {
+            created
+        } else {
+            let session = match existing_session {
+                Some(existing) => existing,
+                None => {
+                    let session = self.access.load_session_binding(actor, &session_id).await?;
+                    self.validate_turn_binding(actor, &session, &request)
+                        .await?;
+                    session
+                }
+            };
             self.connect_selected_computer(actor, talos_types::LOCAL_COMPUTER_ID)
                 .await?;
             if let Some(reply) = self.turns.replay_start_turn(&session, &prepared).await? {
                 return Ok(reply);
             }
-            true
+            self.sessions.resolve_settings(session).await?
         };
+        let apply_patch = !creating_session;
         let start_patch = apply_patch.then(|| StartTurnPatch {
             model_selection: request.model_selection.clone(),
             user_permission_mode: request.user_permission_mode,
             current_directory: request.current_directory.clone(),
         });
-        // The routing record omits settings. Compare against a hydrated snapshot so
-        // a rejected placement cannot cause a spurious automation binding refresh.
-        let session = if apply_patch {
-            self.sessions.resolve_settings(session).await?
-        } else {
-            session
-        };
         let prev_conf = session.conf.clone();
         let prev_dir = session.current_directory.clone();
         let (normalized_input, before_commit) = self
@@ -200,8 +184,10 @@ impl TalosService {
         }
     }
 
-    fn validate_turn_binding(
-        session: &SessionRecord,
+    async fn validate_turn_binding(
+        &self,
+        actor: &Actor,
+        session: &SessionBinding,
         request: &StartTurnRequest,
     ) -> ServiceResult<()> {
         if request
@@ -240,6 +226,15 @@ impl TalosService {
                 talos_error::ErrorCode::InvalidRequest,
                 format!("session '{}' project binding is immutable", session.id),
             ));
+        }
+        if let Some(agent_id) = session.bound_agent_id.as_deref() {
+            self.ensure_active_agent_conversation(
+                actor,
+                agent_id,
+                &session.id,
+                session.provider_kind,
+            )
+            .await?;
         }
         Ok(())
     }
@@ -408,7 +403,7 @@ impl TurnService {
 
     pub(super) async fn command_replay(
         &self,
-        session: &SessionRecord,
+        session: &SessionBinding,
         command: &agent_protocol::AgentCommandIdentity,
     ) -> TalosResult<Option<talos_store::CommandReplay>> {
         let sessions = &self.sessions;
@@ -425,7 +420,7 @@ impl TurnService {
 
     pub(crate) async fn replay_start_turn(
         &self,
-        session: &SessionRecord,
+        session: &SessionBinding,
         prepared: &PreparedTurnSubmission,
     ) -> TalosResult<Option<StartTurnResponse>> {
         let Some(command) = &prepared.command else {
@@ -436,7 +431,7 @@ impl TurnService {
 
     async fn replay_submission(
         &self,
-        session: &SessionRecord,
+        session: &SessionBinding,
         command: &agent_protocol::AgentCommandIdentity,
     ) -> TalosResult<Option<StartTurnResponse>> {
         let Some(reply) = self.command_replay(session, command).await? else {
@@ -520,7 +515,7 @@ impl TurnService {
     ) -> TalosResult<StartTurnResponse> {
         let ownership = self.pin_session(&session.id)?;
         let session_id = session.id.clone();
-        self.recover_aborted_admission(&session).await?;
+        self.recover_aborted_admission(&session.binding()).await?;
         self.reconcile_session_on_acquisition(&session_id).await?;
         let PreparedTurnSubmission {
             request_id,
@@ -637,7 +632,7 @@ impl TurnService {
         if let (Err(error), Some(command)) = (&execution_result, replay) {
             if admission_conflict(error) {
                 self.core.session_gate.wait_for_admission(&session_id).await;
-                if let Some(reply) = self.replay_submission(&session, &command).await? {
+                if let Some(reply) = self.replay_submission(&session.binding(), &command).await? {
                     return Ok(reply);
                 }
             }

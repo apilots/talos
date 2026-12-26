@@ -82,7 +82,7 @@ async fn session_binding_roundtrip_excludes_executable_settings() {
         .unwrap()
         .unwrap();
 
-    assert_eq!(loaded, record.into_binding());
+    assert_eq!(loaded, record.binding());
 }
 
 #[tokio::test]
@@ -119,7 +119,7 @@ async fn subagent_binding_roundtrips() {
     store.insert_session_record(&child).await.unwrap();
     assert_eq!(
         store.get_session_record("child-1").await.unwrap().unwrap(),
-        child.clone().into_binding()
+        child.binding()
     );
     let tree = SessionQuery {
         tree_scope: SessionTreeScope::SubagentTree {
@@ -129,7 +129,7 @@ async fn subagent_binding_roundtrips() {
     };
     assert_eq!(
         store.list_session_records(&tree).await.unwrap(),
-        vec![child.into_binding()]
+        vec![child.binding()]
     );
 }
 

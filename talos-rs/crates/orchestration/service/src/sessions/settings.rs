@@ -2,7 +2,7 @@
 use super::SessionService;
 use agent_protocol::SessionSettings;
 use talos_error::{TalosError, TalosResult};
-use talos_store::session::SessionRecord;
+use talos_store::session::{SessionBinding, SessionRecord};
 use talos_types::DEFAULT_SESSION_TITLE;
 
 pub(super) fn settings(record: &SessionRecord) -> TalosResult<SessionSettings> {
@@ -23,73 +23,36 @@ pub(super) fn settings(record: &SessionRecord) -> TalosResult<SessionSettings> {
 }
 
 impl SessionService {
-    pub(super) fn routing_record(binding: talos_store::session::SessionBinding) -> SessionRecord {
-        SessionRecord {
-            id: binding.id,
-            session_kind: binding.session_kind,
-            provider_kind: binding.provider_kind,
-            bound_agent_id: binding.bound_agent_id,
-            tree_root_session_id: binding.tree_root_session_id,
-            workspace_id: binding.workspace_id,
-            user_id: binding.user_id,
-            source_type: binding.source_type,
-            source_provider: binding.source_provider,
-            created_at: binding.created_at,
-            project_id: binding.project_id,
-            title: String::new(),
-            environment: None,
-            last_activity: binding.created_at,
-            message_count: 0,
-            latest_turn_seq: 0,
-            usage: Default::default(),
-            conf: Default::default(),
-            current_directory: None,
-            pinned: false,
-        }
-    }
-
-    pub(crate) async fn load_binding(&self, id: &str) -> TalosResult<Option<SessionRecord>> {
-        self.session_store
-            .get_session_record(id)
-            .await
-            .map(|row| row.map(Self::routing_record))
+    pub(crate) async fn load_binding(&self, id: &str) -> TalosResult<Option<SessionBinding>> {
+        self.session_store.get_session_record(id).await
     }
 
     pub(crate) async fn resolve_settings(
         &self,
-        record: SessionRecord,
+        binding: SessionBinding,
     ) -> TalosResult<SessionRecord> {
-        self.session_store
-            .load_hydrated_session(&record.id)
-            .await?
-            .ok_or_else(|| {
-                TalosError::new(
-                    talos_error::ErrorCode::SessionNotFound,
-                    "Session binding is unavailable.",
-                )
-            })
+        let record = self.load_record(&binding.id).await?.ok_or_else(|| {
+            TalosError::new(
+                talos_error::ErrorCode::SessionNotFound,
+                "Session binding is unavailable.",
+            )
+        })?;
+        if record.user_id != binding.user_id
+            || record.workspace_id != binding.workspace_id
+            || record.project_id != binding.project_id
+            || record.tree_root_session_id != binding.tree_root_session_id
+            || record.provider_kind != binding.provider_kind
+            || record.bound_agent_id != binding.bound_agent_id
+        {
+            return Err(TalosError::authorization_denied());
+        }
+        Ok(record)
     }
 
     pub(crate) async fn resolve_read_only_settings(
         &self,
-        record: SessionRecord,
+        mut hydrated: SessionRecord,
     ) -> TalosResult<SessionRecord> {
-        let mut hydrated = match self.session_store.load_hydrated_session(&record.id).await {
-            Ok(Some(hydrated)) => hydrated,
-            Ok(None) => record,
-            Err(error)
-                if matches!(
-                    error.error_code(),
-                    talos_error::ErrorCode::ServiceUnavailable
-                        | talos_error::ErrorCode::SessionNotFound
-                        | talos_error::ErrorCode::ResourceNotFound
-                        | talos_error::ErrorCode::PermissionDenied
-                ) =>
-            {
-                record
-            }
-            Err(error) => return Err(error),
-        };
         if hydrated.title.is_empty() {
             hydrated.title = DEFAULT_SESSION_TITLE.to_string();
         }

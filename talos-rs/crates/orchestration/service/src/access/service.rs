@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use talos_error::{TalosError, TalosResult};
 use talos_store::project::{ProjectRecord, ProjectStore};
-use talos_store::session::{SessionQuery, SessionRecord};
+use talos_store::session::{SessionBinding, SessionQuery, SessionRecord};
 use talos_types::SessionListRequest;
 
 use super::types::Actor;
@@ -149,19 +149,20 @@ impl ResourceAccessService {
         actor: &Actor,
         session_id: &str,
     ) -> TalosResult<SessionRecord> {
-        let record = self.load_session_binding(actor, session_id).await?;
+        let binding = self.load_session_binding(actor, session_id).await?;
+        let record = self.sessions.resolve_settings(binding).await?;
         if !self.sessions.supports_execution(session_id).await? {
             return self.sessions.resolve_read_only_settings(record).await;
         }
-        self.sessions.resolve_settings(record).await
+        Ok(record)
     }
 
     pub(crate) async fn load_session_binding(
         &self,
         actor: &Actor,
         session_id: &str,
-    ) -> TalosResult<SessionRecord> {
-        let record = self.visible_record(actor, session_id).await?;
+    ) -> TalosResult<SessionBinding> {
+        let record = self.visible_binding(actor, session_id).await?;
         if record.tree_root_session_id.is_some() {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
@@ -177,10 +178,10 @@ impl ResourceAccessService {
         &self,
         actor: &Actor,
         session_id: &str,
-    ) -> TalosResult<SessionRecord> {
-        let record = self.visible_record(actor, session_id).await?;
+    ) -> TalosResult<SessionBinding> {
+        let record = self.visible_binding(actor, session_id).await?;
         if let Some(tree_root_session_id) = &record.tree_root_session_id {
-            let root = self.visible_record(actor, tree_root_session_id).await?;
+            let root = self.visible_binding(actor, tree_root_session_id).await?;
             if root.tree_root_session_id.is_some()
                 || root.user_id != record.user_id
                 || root.workspace_id != record.workspace_id
@@ -192,7 +193,11 @@ impl ResourceAccessService {
         Ok(record)
     }
 
-    async fn visible_record(&self, actor: &Actor, session_id: &str) -> TalosResult<SessionRecord> {
+    async fn visible_binding(
+        &self,
+        actor: &Actor,
+        session_id: &str,
+    ) -> TalosResult<SessionBinding> {
         let record = self
             .sessions
             .load_binding(session_id)
@@ -287,7 +292,11 @@ impl ResourceAccessService {
             .await
     }
 
-    fn ensure_session_visibility(&self, actor: &Actor, session: &SessionRecord) -> TalosResult<()> {
+    fn ensure_session_visibility(
+        &self,
+        actor: &Actor,
+        session: &SessionBinding,
+    ) -> TalosResult<()> {
         if session.user_id == actor.user_id
             && actor.matches_selected_computer(talos_types::LOCAL_COMPUTER_ID)
         {

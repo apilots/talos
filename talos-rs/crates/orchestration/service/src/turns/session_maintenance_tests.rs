@@ -20,7 +20,7 @@ async fn unconfirmed_maintenance_cleanup_marks_session_gate_and_persists_across_
     let scope = h
         .service
         .sessions()
-        .build_agent_session_context(&session)
+        .build_agent_session_context(&session.binding())
         .await
         .unwrap();
     assert!(h
@@ -150,7 +150,7 @@ async fn start_and_patch_recover_pre_admission_crashes_under_the_same_home_lease
     let scope = h
         .service
         .sessions()
-        .build_agent_session_context(&record)
+        .build_agent_session_context(&record.binding())
         .await
         .unwrap();
     let previous_owner = SessionOwner::new(h.locks_dir.path(), SessionOwnerKind::Tui);

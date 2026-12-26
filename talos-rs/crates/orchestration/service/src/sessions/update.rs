@@ -1,5 +1,5 @@
 use crate::{Actor, ServiceResult, TalosService};
-use talos_store::session::SessionRecord;
+use talos_store::session::SessionBinding;
 use talos_types::{SessionInfo, SessionPatch};
 
 impl TalosService {
@@ -9,13 +9,14 @@ impl TalosService {
         session_id: &str,
         patch: SessionPatch,
     ) -> ServiceResult<SessionInfo> {
-        let session = self.access.load_session(actor, session_id).await?;
         if patch.is_pin_only() {
+            let session = self.access.load_session(actor, session_id).await?;
             let patched = self.sessions.patch_existing_session(session, patch).await?;
             return self
                 .session_for_client(actor, self.sessions.session_info(&patched.record).await?)
                 .await;
         }
+        let session = self.access.load_session_binding(actor, session_id).await?;
         let ownership = self.turns.pin_session(session_id)?;
         self.turns.recover_aborted_admission(&session).await?;
         let ingress = self
@@ -64,7 +65,7 @@ impl TalosService {
 
     pub(crate) async fn ensure_session_execution_ready(
         &self,
-        session: &SessionRecord,
+        session: &SessionBinding,
     ) -> ServiceResult<()> {
         self.sessions.ensure_execution_supported(&session.id).await
     }

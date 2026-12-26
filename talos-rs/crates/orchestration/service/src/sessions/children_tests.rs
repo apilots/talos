@@ -259,7 +259,7 @@ async fn execution_directory_preserves_children_without_a_turn() {
     let parent = AgentTurnRef::new(&root.id, "turn-parent");
     let scope = services
         .sessions
-        .build_agent_session_context(&root)
+        .build_agent_session_context(&root.binding())
         .await
         .unwrap();
     let child = SubagentRef {
@@ -387,6 +387,10 @@ async fn replayed_spawn_projects_child_history_before_the_first_page_request() {
     let row = services.record(&child.session_id).await;
     assert_eq!(row.provider_kind, scope.provider_kind);
     assert_eq!(row.bound_agent_id, scope.bound_agent_id);
+    assert_eq!(
+        row.conf.user_permission_mode,
+        Some(UserPermissionMode::FullAccess)
+    );
     tokio::time::timeout(
         std::time::Duration::from_secs(3),
         turns.drain_execution_delivery(),

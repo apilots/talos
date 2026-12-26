@@ -3,7 +3,7 @@ use std::sync::Arc;
 use agent_protocol::{AgentInputParams, KeyedLocks};
 use talos_agent_api::AgentTurnRef;
 use talos_error::TalosResult;
-use talos_store::session::SessionRecord;
+use talos_store::session::{SessionBinding, SessionRecord};
 use talos_types::SessionInfo;
 
 use super::queue::TurnQueue;
@@ -73,14 +73,17 @@ impl TurnService {
         child: &SessionRecord,
         cutoff: i64,
     ) -> TalosResult<()> {
-        let context = self.sessions.build_agent_session_context(child).await?;
+        let context = self
+            .sessions
+            .build_agent_session_context(&child.binding())
+            .await?;
         self.deliver_through(&context, Some(cutoff)).await
     }
 
     /// Only a mutating owner may finish an orphan before verifying idleness.
     pub(crate) async fn ensure_session_idle(
         &self,
-        record: &SessionRecord,
+        record: &SessionBinding,
     ) -> TalosResult<(
         agent_protocol::AgentSessionContext,
         talos_types::SessionHistoryCursor,
@@ -96,7 +99,7 @@ impl TurnService {
         Ok((session, cursor))
     }
 
-    pub(crate) async fn close_session(&self, session: SessionRecord) -> TalosResult<()> {
+    pub(crate) async fn close_session(&self, session: SessionBinding) -> TalosResult<()> {
         let service = self.clone();
         // A disconnected client must not release ownership while Provider cleanup is running.
         super::await_admission(self.delivery.track_admission()?, async move {
@@ -123,7 +126,7 @@ impl TurnService {
 
     pub(crate) async fn clear_session_with_hook(
         &self,
-        session: SessionRecord,
+        session: SessionBinding,
         expected: talos_types::SessionHistoryCursor,
         before_clear: Option<super::MaintenanceBeforeCommit>,
     ) -> TalosResult<SessionInfo> {
@@ -141,7 +144,7 @@ impl TurnService {
 
     pub(crate) async fn retire_session(
         &self,
-        session: &SessionRecord,
+        session: &SessionBinding,
         expected: talos_types::SessionHistoryCursor,
     ) -> TalosResult<()> {
         let context = self.sessions.build_agent_session_context(session).await?;
@@ -157,7 +160,10 @@ impl TurnService {
         child_id: &str,
         at_turn_id: String,
     ) -> TalosResult<(SessionRecord, i64)> {
-        let context = self.sessions.build_agent_session_context(binding).await?;
+        let context = self
+            .sessions
+            .build_agent_session_context(&binding.binding())
+            .await?;
         let source = agent_protocol::AgentSessionContext {
             session_id: source_session_id.to_owned(),
             ..context.clone()
@@ -184,7 +190,7 @@ impl TurnService {
             .sessions
             .build_prepared_agent_context(session, AgentTurnRef::new(&session.id, ""), None)
             .await?;
-        let owner = self.sessions.workspace_user_id(session).await?;
+        let owner = self.sessions.workspace_user_id(&session.binding()).await?;
         self.session_send_command(context, owner, request).await
     }
 
@@ -194,7 +200,10 @@ impl TurnService {
         params: AgentInputParams,
     ) -> TalosResult<()> {
         self.core.ensure_active()?;
-        let scope = self.sessions.build_agent_session_context(session).await?;
+        let scope = self
+            .sessions
+            .build_agent_session_context(&session.binding())
+            .await?;
         let identity = params.identity.clone();
         self.admit_input(params, self.core.peer_id().as_deref())
             .await??

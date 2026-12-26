@@ -56,7 +56,7 @@ impl TalosService {
                         "Worktree management requires a standard Session.",
                     ));
                 }
-                self.turns.ensure_session_idle(&session).await?;
+                self.turns.ensure_session_idle(&session.binding()).await?;
                 let result = self.sessions.worktree_result(&session, command).await?;
                 Ok(GitWorktreeResponse {
                     checkout: result.binding.map(|binding| binding.checkout_root),

@@ -153,6 +153,40 @@ async fn open_mode_actor_only_sees_anonymous_sessions() {
 }
 
 #[tokio::test]
+async fn resolving_a_binding_loads_saved_settings_and_rejects_a_replaced_owner() {
+    let mut saved = record_for("owner", "resume");
+    saved.conf.model_selection.as_mut().unwrap().model_ref.id = "custom".into();
+    saved.conf.user_permission_mode = Some(talos_types::UserPermissionMode::AskForApproval);
+    saved.environment = Some(talos_types::talos::TalosSessionEnvironment {
+        directory: "/workspace".into(),
+        connection_mode: talos_types::talos::TalosConnectionMode::Remote,
+    });
+    saved.current_directory = Some("/workspace/project".into());
+    let (access, storage) = access_service([saved.clone()]).await;
+    let actor = Actor::regular("owner");
+    let binding = access
+        .load_session_binding(&actor, &saved.id)
+        .await
+        .unwrap();
+    let actual = access
+        .sessions
+        .resolve_settings(binding.clone())
+        .await
+        .unwrap();
+    assert_eq!(actual.conf, saved.conf);
+    assert_eq!(actual.environment, saved.environment);
+    assert_eq!(actual.current_directory, saved.current_directory);
+    storage
+        .execute(
+            "UPDATE sessions SET user_id = 'other' WHERE session_key = ?",
+            &[&saved.id],
+        )
+        .await
+        .unwrap();
+    assert!(access.sessions.resolve_settings(binding).await.is_err());
+}
+
+#[tokio::test]
 async fn read_only_history_is_local_only_even_for_the_same_authenticated_owner() {
     let (access, storage) = access_service([record_for("owner", "old")]).await;
     storage

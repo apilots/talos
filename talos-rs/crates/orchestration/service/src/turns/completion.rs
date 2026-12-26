@@ -4,7 +4,7 @@ use super::TurnService;
 use agent_protocol::AgentRunSettlement;
 use talos_agent_api::AgentTurnRef;
 use talos_error::{TalosError, TalosResult};
-use talos_store::session::SessionRecord;
+use talos_store::session::SessionBinding;
 use tokio::sync::oneshot;
 
 impl TurnService {
@@ -154,7 +154,7 @@ impl TurnService {
     /// *after* that read so this request sees the new fact, without dispatching effects.
     pub(crate) async fn refresh_execution_state(
         &self,
-        record: &SessionRecord,
+        record: &SessionBinding,
     ) -> TalosResult<(
         agent_protocol::AgentSessionContext,
         Option<agent_protocol::SessionExecutionState>,

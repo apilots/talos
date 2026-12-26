@@ -41,7 +41,7 @@ impl TalosService {
                     }
                     let mut tree = self
                         .sessions
-                        .list_subagent_tree_records(session_id.into(), None)
+                        .list_subagent_tree_bindings(session_id.into(), None)
                         .await?;
                     // Execution tree pages supply depth. Previously bound children may already
                     // have been retired, so keep them in the cleanup with depth zero.

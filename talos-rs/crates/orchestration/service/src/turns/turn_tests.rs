@@ -83,7 +83,10 @@ async fn submit_test_start(
         session.bound_agent_id.as_deref(),
         idempotency_key,
     )?;
-    if let Some(response) = service.replay_start_turn(&session, &prepared).await? {
+    if let Some(response) = service
+        .replay_start_turn(&session.binding(), &prepared)
+        .await?
+    {
         return Ok(response);
     }
     service.submit_start_turn(session, request, prepared).await
@@ -167,7 +170,7 @@ async fn test_service_with_storage(
         &capabilities,
     ));
     let scope = sessions
-        .build_agent_session_context(&test_session())
+        .build_agent_session_context(&test_session().binding())
         .await
         .unwrap();
     let events = TimelineEventService::new(store.clone())

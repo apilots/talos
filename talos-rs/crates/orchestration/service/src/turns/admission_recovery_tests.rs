@@ -700,7 +700,7 @@ async fn reopened_store_requires_matching_cleanup_and_replays_committed_clear_on
         let record = service.sessions().load_record(id).await.unwrap().unwrap();
         let scope = service
             .sessions()
-            .build_agent_session_context(&record)
+            .build_agent_session_context(&record.binding())
             .await
             .unwrap();
         let gate = service.turns().session_gate();

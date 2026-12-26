@@ -55,6 +55,24 @@ pub struct SessionRecord {
     pub pinned: bool,
 }
 
+impl SessionRecord {
+    pub fn binding(&self) -> SessionBinding {
+        SessionBinding {
+            id: self.id.clone(),
+            session_kind: self.session_kind,
+            provider_kind: self.provider_kind,
+            bound_agent_id: self.bound_agent_id.clone(),
+            tree_root_session_id: self.tree_root_session_id.clone(),
+            workspace_id: self.workspace_id.clone(),
+            user_id: self.user_id.clone(),
+            source_type: self.source_type.clone(),
+            source_provider: self.source_provider.clone(),
+            created_at: self.created_at,
+            project_id: self.project_id.clone(),
+        }
+    }
+}
+
 /// Selects the persisted Session tree relation for one Store query.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum SessionTreeScope {

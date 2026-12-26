@@ -39,7 +39,7 @@ async fn waiting_interrupt_discards_usage_without_dispatching_the_queue() {
         .unwrap();
     queue.add(&session.id, test_user_input("next")).unwrap();
     let outcome = service
-        .interrupt_canonical_turn(&session, "turn-original")
+        .interrupt_canonical_turn(&session.binding(), "turn-original")
         .await
         .unwrap();
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM turn_usage WHERE session_id = 's1'")

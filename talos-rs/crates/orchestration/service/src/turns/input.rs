@@ -57,7 +57,7 @@ impl TurnService {
                 request_id: request_id.clone(),
                 request_hash: turn_input_hash(&request)?,
             };
-            if let Some(reply) = self.command_replay(&session, &command).await? {
+            if let Some(reply) = self.command_replay(&session.binding(), &command).await? {
                 return Ok(SubmitTurnInputResponse {
                     request_id: reply.request_id,
                     identity: request.identity,
@@ -107,7 +107,7 @@ impl TurnService {
             if super::admission_conflict(error) || error.is_code(ErrorCode::ResourceNotFound) {
                 drop(_admission_guard);
                 self.core.session_gate.wait_for_admission(&session.id).await;
-                if let Some(reply) = self.command_replay(&session, &command).await? {
+                if let Some(reply) = self.command_replay(&session.binding(), &command).await? {
                     return Ok(SubmitTurnInputResponse {
                         request_id: reply.request_id,
                         identity,

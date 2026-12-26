@@ -6,7 +6,8 @@ use talos_agent_api::AgentTurnRef;
 use talos_error::{TalosError, TalosResult};
 use talos_store::project::ProjectStore;
 use talos_store::session::{
-    SessionQuery, SessionRecord, SessionStore, SessionTreeIdentity, SessionTreeScope,
+    SessionBinding, SessionQuery, SessionRecord, SessionStore, SessionTreeIdentity,
+    SessionTreeScope,
 };
 use talos_types::{
     OptionalCurrentDirectoryPatch, SessionConfigOverridePolicy, SessionInfo, SessionPatch,
@@ -315,7 +316,7 @@ impl SessionService {
             },
         };
         let model_selection = Self::persisted_model_selection(record)?.clone();
-        let session_context = self.build_agent_session_context(record).await?;
+        let session_context = self.build_agent_session_context(&record.binding()).await?;
         let history_cursor = self
             .read_session_execution_state(session_context.clone())
             .await?
@@ -339,11 +340,11 @@ impl SessionService {
         self.session_store.load_hydrated_session(session_id).await
     }
 
-    pub(crate) async fn list_subagent_tree_records(
+    pub(crate) async fn list_subagent_tree_bindings(
         &self,
         tree_root_session_id: String,
         limit: Option<usize>,
-    ) -> TalosResult<Vec<SessionRecord>> {
+    ) -> TalosResult<Vec<SessionBinding>> {
         self.session_store
             .list_session_records(&SessionQuery {
                 tree_scope: SessionTreeScope::SubagentTree {
@@ -353,7 +354,6 @@ impl SessionService {
                 ..SessionQuery::default()
             })
             .await
-            .map(|rows| rows.into_iter().map(Self::routing_record).collect())
     }
 
     pub(crate) async fn patch_existing_session(
@@ -406,7 +406,7 @@ impl SessionService {
             .await
     }
 
-    pub(crate) async fn delete_session(&self, record: SessionRecord) -> TalosResult<bool> {
+    pub(crate) async fn delete_session(&self, record: SessionBinding) -> TalosResult<bool> {
         let session_id = &record.id;
         if record.tree_root_session_id.is_some() {
             return Err(TalosError::new(
@@ -633,7 +633,7 @@ impl SessionService {
             record.conf = SessionConfigOverridePolicy::merge_conf(&record.conf, conf);
         }
         if self.execution_store.is_some() {
-            let context = self.build_agent_session_context(&record).await?;
+            let context = self.build_agent_session_context(&record.binding()).await?;
             if let Some(state) = self.read_session_execution_state(context).await? {
                 state.into_idle_cursor()?;
             }
@@ -688,10 +688,10 @@ impl SessionService {
         let scope = if let Some(store) = &self.execution_store {
             match store.session_scope(&record.id).await? {
                 Some(scope) => scope,
-                None => self.build_agent_session_context(record).await?,
+                None => self.build_agent_session_context(&record.binding()).await?,
             }
         } else {
-            self.build_agent_session_context(record).await?
+            self.build_agent_session_context(&record.binding()).await?
         };
         let target = match &record.current_directory {
             Some(path) => Some(path.clone()),

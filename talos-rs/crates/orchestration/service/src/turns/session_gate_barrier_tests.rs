@@ -319,7 +319,7 @@ async fn cancel_waiting_and_continuation_serialize_via_session_gate() {
     let scope = h
         .service
         .sessions()
-        .build_agent_session_context(&session)
+        .build_agent_session_context(&session.binding())
         .await
         .unwrap();
     assert!(h

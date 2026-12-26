@@ -2,7 +2,7 @@
 
 use agent_protocol::{AgentSessionTitleOutcome, AgentSessionTitleParams, AgentSessionTitleResult};
 use talos_error::{ErrorCode, TalosResult};
-use talos_store::session::SessionRecord;
+use talos_store::session::SessionBinding;
 
 use super::driver::execution_unavailable;
 use super::{session_instance_key, ExecutionCore, TurnService};
@@ -82,7 +82,7 @@ impl ExecutionCore {
 impl TurnService {
     pub(super) async fn consume_execution_title(
         &self,
-        session: &SessionRecord,
+        session: &SessionBinding,
         fact: &crate::timeline::delivery::PendingEffect,
     ) -> TalosResult<()> {
         if !fact.completed {

@@ -136,7 +136,7 @@ async fn unconfirmed_cursor_without_execution_facts_cannot_manufacture_a_termina
     create_test_session_record(&service, store.clone()).await;
     let session = service
         .sessions
-        .build_agent_session_context(&test_session())
+        .build_agent_session_context(&test_session().binding())
         .await
         .unwrap();
     let failure = execution_journal(&execution)

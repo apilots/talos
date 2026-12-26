@@ -66,7 +66,7 @@ impl TalosService {
         actor: &Actor,
         session_id: &str,
     ) -> ServiceResult<(
-        talos_store::session::SessionRecord,
+        talos_store::session::SessionBinding,
         crate::timeline::TimelineSubscriptionService,
     )> {
         let session = self.access.load_history_session(actor, session_id).await?;

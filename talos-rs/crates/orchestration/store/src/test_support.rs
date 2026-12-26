@@ -237,25 +237,6 @@ impl Journal {
     }
 }
 
-#[cfg(test)]
-impl crate::session::SessionRecord {
-    pub(crate) fn into_binding(self) -> crate::session::SessionBinding {
-        crate::session::SessionBinding {
-            id: self.id,
-            session_kind: self.session_kind,
-            provider_kind: self.provider_kind,
-            bound_agent_id: self.bound_agent_id,
-            tree_root_session_id: self.tree_root_session_id,
-            workspace_id: self.workspace_id,
-            user_id: self.user_id,
-            source_type: self.source_type,
-            source_provider: self.source_provider,
-            created_at: self.created_at,
-            project_id: self.project_id,
-        }
-    }
-}
-
 impl SqliteSessionStore {
     pub async fn test_journal(&self) -> &Journal {
         self.journal.get_or_init(Journal::new).await
