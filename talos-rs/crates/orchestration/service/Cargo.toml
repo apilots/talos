@@ -75,6 +75,7 @@ talos-tools-sandbox = { workspace = true }
 [dev-dependencies]
 talos-agent-kernel.workspace = true
 talos-agent-provider-acp.workspace = true
+talos-llm-mock.workspace = true
 flate2 = "1"
 rcgen = "0.14"
 rustls = { workspace = true }

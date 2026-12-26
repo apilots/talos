@@ -62,6 +62,7 @@ talos-upgrade = { workspace = true }
 
 [dev-dependencies]
 talos-connections.workspace = true
+talos-llm-mock.workspace = true
 talos-relay-server.workspace = true
 sqlx.workspace = true
 opendal = { workspace = true, features = ["services-memory"] }

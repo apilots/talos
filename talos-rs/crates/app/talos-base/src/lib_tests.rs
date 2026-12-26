@@ -49,6 +49,46 @@ pub(crate) fn persist_fixture_config(config: &Config) {
     .unwrap();
 }
 
+pub(crate) async fn spawn_local_chat_llm_fixture(
+    title_text: &'static str,
+    stream_text: &'static str,
+) -> (talos_config::LlmConfig, talos_llm_mock::MockHttpServer) {
+    let upstream = talos_llm_mock::MockHttpServer::start_with_handler(move |path, request| {
+        if path != "/v1/chat/completions" {
+            return talos_llm_mock::MockResponse::status(
+                "404 Not Found",
+                "application/json",
+                r#"{"error":{"message":"unexpected mock route"}}"#,
+            );
+        }
+        let text = if request["stream"] == true {
+            stream_text
+        } else {
+            title_text
+        };
+        talos_llm_mock::ScriptResponse {
+            text: Some(text.into()),
+            ..Default::default()
+        }
+        .to_mock_response(path, request)
+    })
+    .await;
+    let llm: talos_config::LlmConfig = serde_json::from_value(serde_json::json!({
+        "provider": "local-test",
+        "model": "review",
+        "custom_providers": {
+            "local-test": {
+                "name": "Local test",
+                "protocol": "chat",
+                "base_url": upstream.url_with_path("v1"),
+                "models": [{"id": "review"}]
+            }
+        }
+    }))
+    .unwrap();
+    (llm, upstream)
+}
+
 #[test]
 fn desktop_uses_turn_scoped_ownership() {
     assert_eq!(

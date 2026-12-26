@@ -1,58 +1,19 @@
 use std::time::Duration;
 use talos_config::Config;
+use talos_llm_mock::{MockHttpServer, MockResponse};
 use talos_llm_provider::{ChatRequest, ModelBlockDelta, ModelBlockStreamEvent, ReasoningEffort};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
+    net::TcpListener,
 };
-
-async fn read_request(socket: &mut TcpStream) -> (String, serde_json::Value) {
-    let mut bytes = Vec::new();
-    let body_start = loop {
-        let mut chunk = [0_u8; 4096];
-        let read = socket.read(&mut chunk).await.unwrap();
-        assert_ne!(read, 0);
-        bytes.extend_from_slice(&chunk[..read]);
-        if let Some(index) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
-            break index + 4;
-        }
-    };
-    let headers = String::from_utf8(bytes[..body_start].to_vec()).unwrap();
-    let length: usize = headers
-        .lines()
-        .find_map(|line| {
-            line.to_ascii_lowercase()
-                .strip_prefix("content-length:")
-                .map(|value| value.trim().parse().unwrap())
-        })
-        .unwrap();
-    while bytes.len() < body_start + length {
-        let mut chunk = [0_u8; 4096];
-        let read = socket.read(&mut chunk).await.unwrap();
-        assert_ne!(read, 0);
-        bytes.extend_from_slice(&chunk[..read]);
-    }
-    let body: serde_json::Value =
-        serde_json::from_slice(&bytes[body_start..body_start + length]).unwrap();
-    (headers, body)
-}
 
 #[tokio::test]
 async fn custom_protocol_sends_session_thinking_controls_without_auth() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move {
-        let mut requests = Vec::new();
-        for _ in 0..6 {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let (headers, body) = read_request(&mut socket).await;
-            requests.push((headers, body));
-            let body = r#"{"model":"model","choices":[{"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}"#;
-            let response = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
-            socket.write_all(response.as_bytes()).await.unwrap();
-        }
-        requests
-    });
+    let reply = MockResponse::json(
+        r#"{"model":"model","choices":[{"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}"#,
+    );
+    let server = MockHttpServer::start(vec![reply; 6]).await;
+    let url = server.url_with_path("v1");
     let mut config = Config::default();
     config.llm = serde_json::from_value(serde_json::json!({
         "provider":"llm-gateway", "model":"model", "custom_providers":{
@@ -103,7 +64,7 @@ async fn custom_protocol_sends_session_thinking_controls_without_auth() {
         assert_eq!(bound.request_parameters, repeated.request_parameters);
         provider.chat(repeated).await.unwrap();
     }
-    let requests = server.await.unwrap();
+    let requests = server.finish().await;
     for ((headers, body), (thinking, effort)) in requests.into_iter().zip([
         (false, None),
         (true, Some("medium")),
@@ -146,37 +107,6 @@ fn native_config(provider: &str, protocol: &str, url: &str) -> Config {
     config
 }
 
-async fn serve_response(
-    status: &str,
-    content_type: &'static str,
-    header_delay: Duration,
-    chunks: Vec<(Duration, &'static str)>,
-) -> (String, tokio::task::JoinHandle<(String, serde_json::Value)>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    let status = status.to_owned();
-    let task = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.unwrap();
-        let request = read_request(&mut socket).await;
-        assert!(request.0.starts_with("POST "));
-        tokio::time::sleep(header_delay).await;
-        let headers = format!(
-            "HTTP/1.1 {status}\r\ncontent-type: {content_type}\r\nconnection: close\r\n\r\n"
-        );
-        if socket.write_all(headers.as_bytes()).await.is_err() {
-            return request;
-        }
-        for (delay, chunk) in chunks {
-            tokio::time::sleep(delay).await;
-            if socket.write_all(chunk.as_bytes()).await.is_err() {
-                return request;
-            }
-        }
-        request
-    });
-    (url, task)
-}
-
 #[tokio::test]
 async fn native_connections_allow_progress_beyond_nonstream_deadline() {
     for &(provider, protocol) in NATIVE_CONNECTIONS {
@@ -193,16 +123,12 @@ async fn native_connections_allow_progress_beyond_nonstream_deadline() {
             ),
             _ => "data: {\"choices\":[{\"delta\":{\"content\":\"OK\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
         };
-        let (url, task) = serve_response(
-            "200 OK",
-            "text/event-stream",
-            Duration::ZERO,
-            vec![
-                (Duration::from_millis(600), ": heartbeat\n\n"),
-                (Duration::from_millis(600), terminal),
-            ],
-        )
+        let server = MockHttpServer::start(vec![MockResponse::sse("").with_chunks(vec![
+            (Duration::from_millis(600), ": heartbeat\n\n".into()),
+            (Duration::from_millis(600), terminal.into()),
+        ])])
         .await;
+        let url = server.url_with_path("v1");
         let config = native_config(provider, protocol, &url);
         let provider = crate::runtime::create_llm_provider(&config).unwrap();
         let mut events = provider
@@ -223,7 +149,8 @@ async fn native_connections_allow_progress_beyond_nonstream_deadline() {
         }
         assert!(done);
         assert_eq!(text, "OK");
-        task.await.unwrap();
+        let requests = server.finish().await;
+        assert!(requests[0].0.starts_with("POST "));
     }
 }
 
@@ -256,13 +183,21 @@ async fn native_connections_report_request_body_and_idle_timeouts() {
             ("response_body_failure", Duration::ZERO, false),
             ("stream_failure", Duration::ZERO, true),
         ] {
-            let (url, task) = serve_response(
-                "200 OK",
-                "text/event-stream",
-                header_delay,
-                vec![(Duration::from_secs(2), "{}")],
+            let server = MockHttpServer::start_on_with_async_handler(
+                ([127, 0, 0, 1], 0).into(),
+                move |_, _, _| async move {
+                    if !header_delay.is_zero() {
+                        tokio::time::sleep(header_delay).await;
+                    }
+                    Some(
+                        MockResponse::sse("")
+                            .with_chunks(vec![(Duration::from_secs(2), "{}".into())]),
+                    )
+                },
             )
-            .await;
+            .await
+            .unwrap();
+            let url = server.url_with_path("v1");
             let config = native_config(provider_name, protocol, &url);
             let provider = crate::runtime::create_llm_provider(&config).unwrap();
             let request = ChatRequest::new_user("loopback-only-prompt", "model");
@@ -283,7 +218,12 @@ async fn native_connections_report_request_body_and_idle_timeouts() {
             .await
             .unwrap();
             assert_eq!(error.error_code(), talos_error::ErrorCode::Timeout);
-            task.abort();
+            server
+                .wait_for_request(1, Duration::from_secs(1))
+                .await
+                .unwrap();
+            assert!(server.wait_for_request(2, Duration::ZERO).await.is_err());
+            drop(server);
             expected.push((provider_name, protocol, event, stream));
         }
     }
@@ -320,9 +260,13 @@ async fn native_connections_report_request_body_and_idle_timeouts() {
 async fn native_connections_log_rejections_without_replacing_typed_errors() {
     let (log, _guard) = capture_model_http_log();
     for &(provider, protocol) in NATIVE_CONNECTIONS {
-        let (url, task) = serve_response("400 Bad Request", "application/json", Duration::ZERO, vec![
-            (Duration::ZERO, r#"{"error":{"code":"context_length_exceeded","message":"private upstream detail"}}"#),
-        ]).await;
+        let server = MockHttpServer::start(vec![MockResponse::status(
+            "400 Bad Request",
+            "application/json",
+            r#"{"error":{"code":"context_length_exceeded","message":"private upstream detail"}}"#,
+        )])
+        .await;
+        let url = server.url_with_path("v1");
         let config = native_config(provider, protocol, &url);
         let provider = crate::runtime::create_llm_provider(&config).unwrap();
         let error = provider
@@ -333,7 +277,8 @@ async fn native_connections_log_rejections_without_replacing_typed_errors() {
             error.error_code(),
             talos_error::ErrorCode::ContextWindowExceeded
         );
-        task.await.unwrap();
+        let requests = server.finish().await;
+        assert!(requests[0].0.starts_with("POST "));
     }
     let raw = std::fs::read_to_string(log.path()).unwrap();
     assert!(!raw.contains("private upstream detail"));
@@ -358,13 +303,11 @@ async fn alternate_protocols_route_stream_diagnostics_with_wire_identity() {
         ("custom-fixture", "messages", "/v1/messages"),
     ];
     for (provider_name, protocol, path) in cases {
-        let (url, task) = serve_response(
-            "200 OK",
-            "text/event-stream",
-            Duration::ZERO,
-            vec![(Duration::from_secs(2), "{}")],
-        )
+        let server = MockHttpServer::start(vec![
+            MockResponse::sse("").with_chunks(vec![(Duration::from_secs(2), "{}".into())])
+        ])
         .await;
+        let url = server.url_with_path("v1");
         let config = if provider_name == "openrouter" {
             native_config(provider_name, protocol, &url)
         } else {
@@ -390,7 +333,7 @@ async fn alternate_protocols_route_stream_diagnostics_with_wire_identity() {
             .diagnostic_message()
             .contains(&format!("provider={provider_name} model=model")));
         // The request was sent through the selected wire protocol, not just labelled as such.
-        let (headers, body) = task.await.unwrap();
+        let (headers, body) = server.requests().into_iter().next().unwrap();
         assert!(headers.starts_with(&format!("POST {path} ")));
         assert_eq!(body["model"], "model");
     }
@@ -409,23 +352,17 @@ async fn alternate_protocols_route_stream_diagnostics_with_wire_identity() {
 async fn openai_keeps_retry_attempt_identity_when_the_accepted_stream_stalls() {
     for log_request_id in [true, false] {
         let (log, _guard) = capture_model_http_log();
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/v1", listener.local_addr().unwrap());
         const PARTIAL: &str = "data: {";
-        let server = tokio::spawn(async move {
-            let retry_request = {
-                let (mut socket, _) = listener.accept().await.unwrap();
-                let request = read_request(&mut socket).await.1;
-                socket.write_all(b"HTTP/1.1 503 Service Unavailable\r\ncontent-length: 2\r\nx-request-id: retry-503\r\nretry-after: 0\r\nconnection: close\r\n\r\n{}").await.unwrap();
-                request
-            };
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let accepted_request = read_request(&mut socket).await.1;
-            assert_eq!(retry_request, accepted_request);
-            assert_eq!(accepted_request["model"], "wire-model");
-            socket.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nrequest-id: accepted-200\r\nconnection: close\r\n\r\n{PARTIAL}").as_bytes()).await.unwrap();
-            let _ = socket.read(&mut [0]).await;
-        });
+        let server = MockHttpServer::start(vec![
+            MockResponse::status("503 Service Unavailable", "application/json", "{}")
+                .with_header("x-request-id", "retry-503")
+                .with_header("retry-after", "0"),
+            MockResponse::sse(PARTIAL)
+                .with_header("request-id", "accepted-200")
+                .wait_for_disconnect(),
+        ])
+        .await;
+        let url = server.url_with_path("v1");
         let mut config = native_config("openai", "responses", &url);
         config.logging.upstream_request_id = log_request_id;
         let provider = crate::runtime::create_llm_provider(&config).unwrap();
@@ -438,10 +375,12 @@ async fn openai_keeps_retry_attempt_identity_when_the_accepted_stream_stalls() {
             talos_error::ErrorCode::Timeout
         );
         assert!(stream.next().await.is_none());
-        tokio::time::timeout(Duration::from_secs(2), server)
+        let requests = tokio::time::timeout(Duration::from_secs(2), server.finish())
             .await
-            .unwrap()
             .unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].1, requests[1].1);
+        assert_eq!(requests[1].1["model"], "wire-model");
         let raw = std::fs::read_to_string(log.path()).unwrap();
         let events = model_http_events(&raw);
         assert_eq!(events.len(), 2, "{raw}");
@@ -519,20 +458,14 @@ async fn native_maximum_selections_survive_configuration_and_request_binding() {
             "max",
         ),
     ] {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/v1", listener.local_addr().unwrap());
-        let server = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let request = read_request(&mut socket).await;
-            let body = if protocol == "messages" {
-                serde_json::json!({"id":"msg","type":"message","role":"assistant","model":model_id,"content":[{"type":"text","text":"OK"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}})
-            } else {
-                serde_json::json!({"model":model_id,"choices":[{"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}})
-            }.to_string();
-            let response = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
-            socket.write_all(response.as_bytes()).await.unwrap();
-            request
-        });
+        let response_body = if protocol == "messages" {
+            serde_json::json!({"id":"msg","type":"message","role":"assistant","model":model_id,"content":[{"type":"text","text":"OK"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}})
+        } else {
+            serde_json::json!({"model":model_id,"choices":[{"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}})
+        };
+        let server =
+            MockHttpServer::start(vec![MockResponse::json(response_body.to_string())]).await;
+        let url = server.url_with_path("v1");
         let mut config = native_config(provider_id, protocol, &url);
         config.llm.model = model_id.to_owned();
         let selected = match provider_id {
@@ -567,7 +500,7 @@ async fn native_maximum_selections_survive_configuration_and_request_binding() {
         let repeated = provider.bind_request(bound).unwrap();
         assert_eq!(repeated.reasoning_effort, Some(effort));
         provider.chat(repeated).await.unwrap();
-        let (headers, body) = server.await.unwrap();
+        let (headers, body) = server.finish().await.into_iter().next().unwrap();
         if protocol == "messages" {
             assert!(headers.starts_with("POST /v1/messages"));
             assert_eq!(body["thinking"], serde_json::json!({"type":"adaptive"}));
@@ -610,13 +543,8 @@ async fn native_provider_defaults_preserve_identity_and_protocol() {
         ("openai", "/v1/responses", responses),
         ("deepseek", "/v1/chat/completions", chat),
     ] {
-        let (url, server) = serve_response(
-            "200 OK",
-            "application/json",
-            Duration::ZERO,
-            vec![(Duration::ZERO, body)],
-        )
-        .await;
+        let server = MockHttpServer::start(vec![MockResponse::json(body)]).await;
+        let url = server.url_with_path("v1");
         let mut config = Config::default();
         config.llm = serde_json::from_value(serde_json::json!({
             "provider":name, "model":"model",
@@ -631,7 +559,7 @@ async fn native_provider_defaults_preserve_identity_and_protocol() {
             .await
             .unwrap();
         assert_eq!(response.content, "ok");
-        let (headers, _) = server.await.unwrap();
+        let (headers, _) = server.finish().await.into_iter().next().unwrap();
         assert!(headers.starts_with(&format!("POST {path} ")));
     }
 }
