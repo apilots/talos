@@ -47,6 +47,10 @@ RULES = {
     "domain": (
         (r'\bturns\s*::\s*(?:\{[^};]*?\b)?(?:invocation|queue)\b', "private Turns module"),
     ),
+    "timeline_storage": (
+        (r'\b(?:NodeEnvironment|EnvironmentContext)\b',
+         "Timeline reads execution data directly from Store"),
+    ),
     "timeline": (
         (r'\b(?:crate|super(?:\s*::\s*super)*)\s*::\s*(?:\{[^};]*?\b)?automation\b',
          "Timeline consumes Store projections and change events, not Automation internals"),
@@ -123,7 +127,7 @@ def production_source(source):
 
 def violations(source, layer):
     code = production_source(source)
-    if layer in ("domain", "timeline"):
+    if layer in ("domain", "timeline", "timeline_access"):
         # Compiler visibility handles other aliases. Queue response fields and
         # similarly named methods on unrelated objects must remain legal.
         access = r"\bturns\b(?:\s*\(\s*\))?"
@@ -141,7 +145,12 @@ def violations(source, layer):
             body = re.split(r"\b(?:fn\s+\w+|let\s+(?:mut\s+)?" + name + r")\b", remaining, maxsplit=1)[0]
             for match in re.finditer(r"(?<![.\w])" + name + field, body):
                 yield code.count("\n", 0, binding.end()+match.start()) + 1, "private Turns binding"
-    rules = RULES[layer] + (RULES["domain"] if layer == "timeline" else ())
+    if layer in ("timeline", "timeline_access"):
+        rules = RULES["domain"] + RULES["timeline_storage"]
+        if layer == "timeline":
+            rules += RULES["timeline"]
+    else:
+        rules = RULES[layer]
     for pattern, message in rules:
         for match in re.finditer(pattern, code):
             yield code.count("\n", 0, match.start()) + 1, message
@@ -171,8 +180,8 @@ def main():
             if directory == SERVICE:
                 layer = "turns" if relative.parts[0] == "turns" else "domain"
                 # TalosService authorizes and wires the subscription in access.rs.
-                if relative.parts[0] == "timeline" and relative.parts != ("timeline", "access.rs"):
-                    layer = "timeline"
+                if relative.parts[0] == "timeline":
+                    layer = "timeline_access" if relative.parts == ("timeline", "access.rs") else "timeline"
             for line, message in violations(path.read_text(encoding="utf8"), layer):
                 errors.append(f"{path.relative_to(WORKSPACE)}:{line}: {message}")
     if errors:

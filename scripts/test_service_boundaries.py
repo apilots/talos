@@ -36,6 +36,23 @@ class Boundaries(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertTrue(list(violations(source, layer)))
 
+    def test_timeline_reads_store_without_an_environment(self):
+        for layer in ("timeline", "timeline_access"):
+            for source in (
+                "use agent_protocol::{NodeEnvironment as Environment, AgentFuture};",
+                "let context = agent_protocol /* local */ :: EnvironmentContext { user_id };",
+                "fn read(env: &dyn NodeEnvironment) {}",
+            ):
+                with self.subTest(layer=layer, source=source):
+                    self.assertTrue(list(violations(source, layer)))
+            self.assertFalse(list(violations("""
+                use talos_store::SqliteExecutionStore;
+                #[cfg(test)] use agent_protocol::EnvironmentContext;
+                // NodeEnvironment is unnecessary.
+                let label = "EnvironmentContext";
+            """, layer)))
+        self.assertFalse(list(violations("use crate::automation::SessionAutomation;", "timeline_access")))
+
     def test_timeline_projections_and_wiring(self):
         source = """
         use talos_store::automation::Projection;
