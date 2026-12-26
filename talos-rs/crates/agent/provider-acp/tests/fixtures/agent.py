@@ -133,6 +133,9 @@ for line in sys.stdin:
         cmds = [] if "--no-compact" in sys.argv else [{"type": "command", "name": "compact", "description": "Compact context"}]
         respond(request, {"configOptions": options(), "availableCommands": cmds})
     elif method == "session/new":
+        if "--fail-new" in sys.argv:
+            send({"id": request["id"], "error": {"code": -32603, "message": "SECRET_MARKER", "data": {"d": "SECRET_MARKER"}}})
+            continue
         assert os.path.isdir(params["cwd"]) and os.path.isabs(params["cwd"]), request
         state["next"] += 1
         session_id = "native-" + str(state["next"])
@@ -250,6 +253,15 @@ for line in sys.stdin:
         if value == "bad-mime":
             failed_imports.add(session_id)
             tool_image(session_id, "JVBERi0xLjQK")
+            continue
+        if value == "fail-after-tools":
+            update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "z-first", "name": "read",
+                                "kind": "read", "title": "SECRET_MARKER", "rawInput": {"k": "SECRET_MARKER"}, "status": "in_progress"})
+            update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "a-second", "name": "bash",
+                                "kind": "execute", "title": "SECRET_MARKER", "rawInput": {"k": "SECRET_MARKER"}, "status": "failed"})
+            update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "z-first", "status": "completed"})
+            update(session_id, {"sessionUpdate": "state_update", "state": "idle", "stopReason": "error", "background": [],
+                                "error": {"code": -32603, "message": "SECRET_MARKER", "data": {"d": "SECRET_MARKER"}}})
             continue
         if value == "hold-replay":
             session["holdReplay"] = True
