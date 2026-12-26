@@ -1,24 +1,14 @@
 //! Hard process restart distinguishes durable definitions from the existing memory queue.
-use crate::automation_e2e_support::*;
+use crate::{automation_e2e_support::*, connect_stdio};
 use anyhow::{ensure, Result};
 use serde_json::json;
 use std::time::{SystemTime, UNIX_EPOCH};
 use talos_sdk::{
-    AppServerClient, AppServerClientConfig, GatewayClient, LoopAction, LoopSchedule, LoopStatus,
-    MessageQueueAddRequest, MessageQueueListRequest, QueuedMessageSource, SkillScope,
-    SkillsListRequest,
+    GatewayClient, LoopAction, LoopSchedule, LoopStatus, MessageQueueAddRequest,
+    MessageQueueListRequest, QueuedMessageSource, SkillScope, SkillsListRequest,
 };
 
-async fn connect(binary: &str) -> Result<AppServerClient> {
-    Ok(AppServerClient::connect(AppServerClientConfig {
-        app_server_bin: binary.into(),
-        client_name: "automation-restart-acceptance".into(),
-        client_version: env!("CARGO_PKG_VERSION").into(),
-        actor_credentials: None,
-        use_cloud_session_cache: false,
-    })
-    .await?)
-}
+const CLIENT_NAME: &str = "automation-restart-acceptance";
 
 pub(super) async fn run() -> Result<()> {
     let root = directory()?;
@@ -38,7 +28,7 @@ pub(super) async fn run() -> Result<()> {
         std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700))?;
     }
     let binary = wrapper.to_string_lossy();
-    let mut first = connect(&binary).await?;
+    let mut first = connect_stdio(&binary, CLIENT_NAME, false).await?;
     let session = uuid::Uuid::new_v4().to_string();
     let registration = marker("stop");
     let skills = first
@@ -111,7 +101,7 @@ pub(super) async fn run() -> Result<()> {
     );
     drop(first);
     let restarted_at = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())?;
-    let mut second = connect(&binary).await?;
+    let mut second = connect_stdio(&binary, CLIENT_NAME, false).await?;
     let after = wait_snapshot(&mut second, &session, |state| {
         state.loops.iter().any(|current| {
             current.id == task.id
