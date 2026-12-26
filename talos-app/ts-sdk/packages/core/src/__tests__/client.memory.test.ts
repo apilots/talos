@@ -3,6 +3,23 @@ import { describe, expect, it, vi } from "vitest";
 
 
 describe("TalosClient memory API", () => {
+  it("lists entries with optional filters, a cursor and cancellation", async () => {
+    const page = { data: [], nextCursor: null };
+    const request = vi.fn().mockResolvedValue(page);
+    const client = createHttpClient(request);
+    const { signal } = new AbortController();
+
+    await expect(client.memory.listEntries()).resolves.toEqual(page);
+    expect(request).toHaveBeenCalledWith("http://localhost:8080/v1/memory/entries");
+    await client.memory.listEntries({
+      kinds: ["fact", "task"], importance: "high", cursor: "1:mem", limit: 5, sinceAt: 1, untilAt: 2,
+    }, { signal });
+    expect(request).toHaveBeenCalledWith(
+      "http://localhost:8080/v1/memory/entries?kinds=fact%2Ctask&importance=high&cursor=1%3Amem&limit=5&sinceAt=1&untilAt=2",
+      { signal },
+    );
+  });
+
   it("serializes memory search filters on the request URL", async () => {
     const request = vi.fn().mockResolvedValue({ data: [] });
     const client = createHttpClient(request);

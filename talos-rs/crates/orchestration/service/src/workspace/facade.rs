@@ -36,6 +36,17 @@ impl TalosService {
             .write_memory_file(crate::access::environment_context(actor), params)
             .await
     }
+    pub async fn list_memory_entries(
+        &self,
+        actor: &Actor,
+        mut params: MemoryEntryListRequest,
+    ) -> TalosResult<MemoryEntryListResponse> {
+        let node_id = params.node_id.take();
+        self.local_environment(actor, node_id.as_deref())
+            .await?
+            .list_memory_entries(crate::access::environment_context(actor), params)
+            .await
+    }
     pub async fn search_memory(
         &self,
         actor: &Actor,

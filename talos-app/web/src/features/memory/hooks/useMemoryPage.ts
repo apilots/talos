@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { useActiveEntries } from "./useActiveEntries";
 import { getTalosClient } from "@/shared/api/client";
 import { useEnvironmentKey } from "@/features/computers";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
@@ -52,14 +53,14 @@ export function formatMemoryDate(updatedAt?: number | null) {
   }).format(updatedAt);
 }
 
-export function useMemoryPage() {
+export function useMemoryPage(daily = true) {
   const connectionKey = useEnvironmentKey();
   const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [selectedDate, setSelectedDate] = useState<string>(getTodayDateString());
   const [selectedMemoryId, setSelectedMemoryId] = useState<string | null>(null);
-  const [editorContent, setEditorContent] = useState("");
+  const [draft, setDraft] = useState<{ content: string; version: string }>();
 
   const normalizedQuery = query.trim();
   const normalizedDebouncedQuery = debouncedQuery.trim();
@@ -69,6 +70,7 @@ export function useMemoryPage() {
       const response = await getTalosClient().memory.list({ limit: 90 });
       return response.data;
     },
+    enabled: daily,
     refetchOnWindowFocus: false,
   });
 
@@ -89,7 +91,7 @@ export function useMemoryPage() {
         }),
       ]);
     },
-    enabled: normalizedDebouncedQuery.length > 0,
+    enabled: daily && normalizedDebouncedQuery.length > 0,
     refetchOnWindowFocus: false,
     retry: false,
   });
@@ -107,7 +109,7 @@ export function useMemoryPage() {
         throw error;
       }
     },
-    enabled: Boolean(selectedDate),
+    enabled: daily && !normalizedQuery && Boolean(selectedDate),
     refetchOnWindowFocus: false,
   });
 
@@ -118,6 +120,7 @@ export function useMemoryPage() {
       return response.memory;
     },
     enabled: Boolean(selectedMemoryId),
+    gcTime: 0,
     refetchOnWindowFocus: false,
     retry: false,
   });
@@ -147,53 +150,65 @@ export function useMemoryPage() {
     setSelectedMemoryId(null);
   }, [normalizedQuery]);
 
-  useEffect(() => {
-    setEditorContent(detailQuery.data?.content ?? "");
-  }, [detailQuery.data?.date, detailQuery.data?.version_token, detailQuery.data?.content]);
+  const selectedDetail = detailQuery.data ?? buildMissingDetail(selectedDate);
+  const editorContent = draft?.content ?? selectedDetail.content;
+  function setEditorContent(content: string) {
+    setDraft(content === selectedDetail.content ? undefined : {
+      content, version: draft?.version ?? selectedDetail.version_token,
+    });
+  }
 
   const saveMutation = useMutation({
     mutationFn: async () => {
       if (detailQuery.error) {
         throw detailQuery.error;
       }
-      const detail = detailQuery.data ?? buildMissingDetail(selectedDate);
+      const version = draft?.version ?? selectedDetail.version_token;
       const response = await getTalosClient().memory.put({
         date: selectedDate,
         content: editorContent,
-        ...(detail.version_token ? { expected_version: detail.version_token } : {}),
+        ...(version ? { expected_version: version } : {}),
       });
       return response.file;
     },
     onSuccess: async (detail) => {
+      setDraft(undefined);
       queryClient.setQueryData(["talos", connectionKey, "memory-file", detail.date], detail);
       await queryClient.invalidateQueries({ queryKey: ["talos", connectionKey, "memory-files"] });
       await queryClient.invalidateQueries({ queryKey: ["talos", connectionKey, "memory-search"] });
+      queryClient.removeQueries({ queryKey: ["talos", connectionKey, "memory-entries"], type: "inactive" });
+      await queryClient.invalidateQueries({ queryKey: ["talos", connectionKey, "memory-entries"] });
+      await queryClient.invalidateQueries({ queryKey: ["talos", connectionKey, "memory-entry"] });
     },
   });
 
   const files = listQuery.data ?? [];
-  const selectedDetail = detailQuery.data ?? buildMissingDetail(selectedDate);
   const isDirty = editorContent !== selectedDetail.content;
   const isSearchPending = normalizedQuery.length > 0 && normalizedDebouncedQuery !== normalizedQuery;
 
+  const searchResults = useActiveEntries(searchQuery.data ?? []);
   const searchResultDates = useMemo(
     () =>
       Array.from(
         new Map(
-          (searchQuery.data ?? []).map((result) => [result.source.date, result.source.date]),
+          searchResults.map((result) => [result.source.date, result.source.date]),
         ).values(),
       ),
-    [searchQuery.data],
+    [searchResults],
   );
 
   function selectDate(date: string) {
+    if (date !== selectedDate) {
+      setDraft(undefined);
+      saveMutation.reset();
+    }
     setSelectedDate(date);
     setSelectedMemoryId(null);
     setQuery("");
     setDebouncedQuery("");
   }
 
-  function selectMemory(memoryId: string) {
+  function selectMemory(memoryId: string | null) {
     setSelectedMemoryId(memoryId);
   }
 
@@ -223,9 +238,11 @@ export function useMemoryPage() {
 
   return {
     query,
+    entryQuery: normalizedQuery ? normalizedDebouncedQuery : "",
+    selectedMemoryId,
     setQuery,
     files,
-    searchResults: searchQuery.data ?? [],
+    searchResults,
     searchResultDates,
     selectedMemory: memoryEntryQuery.data ?? null,
     selectedDate,

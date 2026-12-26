@@ -62,8 +62,8 @@ use self::files::{
 use self::fs::{create_directory_handler, read_directory_handler};
 pub use self::lifecycle::{ServerLifecycle, ServerLifecycleState};
 use self::memory_files::{
-    get_memory_file_handler, get_memory_handler, list_memory_files_handler,
-    put_memory_file_handler, search_memory_files_handler,
+    get_memory_file_handler, get_memory_handler, list_memory_entries_handler,
+    list_memory_files_handler, put_memory_file_handler, search_memory_files_handler,
 };
 use self::message_queue::{
     add_queued_message_handler, delete_queued_message_handler, list_message_queue_handler,
@@ -281,6 +281,7 @@ impl HttpServer {
                 "/v1/memory/files/:date",
                 get(get_memory_file_handler).put(put_memory_file_handler),
             )
+            .route("/v1/memory/entries", get(list_memory_entries_handler))
             .route("/v1/memory/search", get(search_memory_files_handler))
             .route("/v1/memory/entries/:memory_id", get(get_memory_handler))
             .route("/v1/workspace/info", get(workspace_info_handler))

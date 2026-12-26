@@ -57,7 +57,7 @@ export type TalosWebClient = {
   fs: Methods<BrowserTalosClient["fs"], "gitCheckout" | "gitWorktree"> & {
     directory: Methods<BrowserTalosClient["fs"]["directory"], "read" | "create">;
   };
-  memory: Methods<BrowserTalosClient["memory"], "list" | "get" | "put" | "search" | "getEntry">;
+  memory: Methods<BrowserTalosClient["memory"], "list" | "get" | "put" | "search" | "listEntries" | "getEntry">;
   workspaceDocs: Methods<BrowserTalosClient["workspaceDocs"], "info" | "get" | "put">;
   skills: Methods<BrowserTalosClient["skills"], "list" | "suggest" | "read">;
   desktop: Methods<BrowserTalosClient["desktop"], "open" | "connect">;

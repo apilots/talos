@@ -1,9 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { bridgeWithResponses } from "./desktop-client.test-support";
+import { bindComputerTarget } from "./computer-target";
+import { bridgeWithInvoke, bridgeWithResponses } from "./desktop-client.test-support";
 
 import { createDesktopTalosClient } from "./desktop-client";
 
 describe("desktop client memory transport", () => {
+  it("sends entry filters and cursor to the selected Computer", async () => {
+    const page = { data: [], nextCursor: null };
+    const bridge = bridgeWithInvoke(<T>(method: string, params?: unknown) => {
+      expect(method).toBe("memory/entry/list");
+      expect(params).toEqual({ nodeId: "node-1", cursor: "next", importance: "high" });
+      return Promise.resolve(page as T);
+    });
+    const client = bindComputerTarget(createDesktopTalosClient(bridge), "node-1");
+    await expect(client.memory.listEntries({ cursor: "next", importance: "high" })).resolves.toEqual(page);
+  });
+
   it("keeps memory search and get response envelopes aligned with the HTTP client", async () => {
     const bridge = bridgeWithResponses({
       "memory/search": {

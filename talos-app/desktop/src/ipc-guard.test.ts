@@ -65,9 +65,9 @@ describe("desktop IPC guard", () => {
         name: "project",
       }),
     ).not.toThrow();
-    expect(() =>
-      assertDesktopRendererInvoke("memory/get", { memoryId: "memory-1" }),
-    ).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("memory/entry/list", { limit: 1 })).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("memory/entry/list", null)).toThrow();
+    expect(() => assertDesktopRendererInvoke("memory/get", { memoryId: "memory-1" })).not.toThrow();
     expect(() =>
       assertDesktopRendererInvoke("turn/input", {
         identity: { sessionId: "session-1", turnId: "turn-1" },

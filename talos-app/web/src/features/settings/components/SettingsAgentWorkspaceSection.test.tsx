@@ -56,34 +56,7 @@ vi.mock("@/features/workspace-docs", async importOriginal => ({
 }));
 
 vi.mock("@/features/memory", () => ({
-  formatMemoryDate: () => "May 06, 2026",
-  useMemoryPage: () => ({
-    query: "",
-    setQuery: vi.fn(),
-    files: [{ date: "2026-05-06" }],
-    searchResults: [],
-    searchResultDates: [],
-    selectedDate: "2026-05-06",
-    selectedDetail: {
-      date: "2026-05-06",
-      section_count: 1,
-      content: "Memory content",
-      version_token: "v1",
-      updated_at: Date.now(),
-    },
-    editorContent: "Memory content",
-    setEditorContent: vi.fn(),
-    selectDate: vi.fn(),
-    saveCurrent: vi.fn(),
-    isDirty: false,
-    isLoadingList: false,
-    isLoadingDetail: false,
-    isSearching: false,
-    isSearchPending: false,
-    isSaving: false,
-    searchError: null,
-    saveError: null,
-  }),
+  MemoryViews: () => <div>Memory views</div>,
 }));
 
 describe("SettingsPersonalizationSection", () => {

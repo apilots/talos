@@ -135,6 +135,23 @@ impl MemoryStore {
         Ok(sources)
     }
 
+    /// List active records under the same consistency boundary as search.
+    pub async fn list_entries_scope(
+        &self,
+        scope: &MemoryScope,
+        memory_dirname: &str,
+        timezone: Tz,
+        query: &talos_types::MemoryEntryListRequest,
+    ) -> TalosResult<(Vec<MemorySearchRecord>, Option<String>)> {
+        let lock_path = memory_scope_lock_path(&scope.workspace_root);
+        talos_fs::with_file_lock(&lock_path, || async {
+            self.recover_scope_index_unlocked(scope, memory_dirname, timezone)
+                .await?;
+            self.list_entries(scope, query).await
+        })
+        .await
+    }
+
     /// Search one scope while serializing against file commits and stale-index recovery.
     pub async fn search_scope(
         &self,
