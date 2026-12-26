@@ -273,6 +273,7 @@ PY
 
 start_model_fixture() {
   local fixture="$1" case_dir="$2" fixture_log="$3" failure_message="$4" attempt
+  prepare_binary TALOS_E2E_MOCKLLM_BIN mockllm talos-llm-mock
   python3 "${fixture}" serve "${case_dir}" >"${fixture_log}" 2>&1 &
   fixture_pid=$!
   for ((attempt=0; attempt<100; attempt++)); do

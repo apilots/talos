@@ -1,9 +1,7 @@
 """HTTP regression contracts for the deterministic auxiliary model."""
 import json
 import re
-import threading
 import unittest
-from http.server import ThreadingHTTPServer
 
 import fixture
 from e2e_net import http_json_response
@@ -12,9 +10,7 @@ from e2e_net import http_json_response
 class AuxiliaryModelTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.server = ThreadingHTTPServer(('127.0.0.1', 0), fixture.Fixture)
-        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
-        cls.thread.start()
+        cls.server = fixture.start_model_fixture()
         title_source = (fixture.ROOT / 'talos-rs/crates/orchestration/service/src/agent/session_title.rs').read_text()
         memory_source = (fixture.ROOT / 'talos-rs/crates/orchestration/service/src/agent/memory_reflection.rs').read_text()
         # Use the actual runtime prompts so fixture contract drift fails this transport test.
@@ -23,9 +19,7 @@ class AuxiliaryModelTest(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        cls.server.shutdown()
-        cls.server.server_close()
-        cls.thread.join(timeout=5)
+        cls.server.close()
 
     def request(self, prompt, payload, **overrides):
         body = {
@@ -37,7 +31,7 @@ class AuxiliaryModelTest(unittest.TestCase):
             **overrides,
         }
         return http_json_response(
-            f'http://127.0.0.1:{self.server.server_port}/v1/chat/completions', body, timeout=5)
+            f'{self.server.url}/v1/chat/completions', body, timeout=5)
 
     def test_title_returns_task_name_without_tools(self):
         payload = {'user_message': 'BROWSER_COMPUTER_ACCEPTANCE', 'assistant_response': 'Done'}

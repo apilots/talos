@@ -6,6 +6,7 @@ source "${SCRIPT_DIR}/../../scripts/common.sh"
 build_server_binary
 build_connections_binary
 prepare_binary TALOS_E2E_APP_SERVER_BIN app-server app-server
+prepare_binary TALOS_E2E_MOCKLLM_BIN mockllm talos-llm-mock
 recovery_home="$(make_e2e_temp_dir desktop-recovery)"
 cleanup_recovery() {
   local log_file

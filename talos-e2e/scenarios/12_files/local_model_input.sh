@@ -50,6 +50,7 @@ llm.update(provider="openai", model=model_id)
 llm["openai"].update(
     base_url=os.environ["MOCK_BASE_URL"],
     protocol="responses",
+    api_key="files-e2e-key",
     models=[{
         "id": model_id,
         "context_window": 400_000,
@@ -57,53 +58,44 @@ llm["openai"].update(
         "input": ["text", "image", "file"],
     }],
 )
+config["agent"]["inner_model"] = {"provider": "openai", "id": model_id}
 target.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
 PY
 
-MOCK_LLM_PORT="${MOCK_LLM_PORT}" MOCK_REQUEST_LOG="${MOCK_REQUEST_LOG}" \
+prepare_binary TALOS_E2E_MOCKLLM_BIN mockllm talos-llm-mock
+
+MOCK_LLM_PORT="${MOCK_LLM_PORT}" MOCK_REQUEST_LOG="${MOCK_REQUEST_LOG}" REPO_ROOT="${REPO_ROOT}" \
 python3 -u - >"${MOCK_SERVER_LOG}" 2>&1 <<'PY' &
 import json
 import os
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import signal
+import sys
+import threading
+
+sys.path.insert(0, str(Path(os.environ["REPO_ROOT"]) / "talos-rs/crates/common/llm/mock/python"))
+from mockllm import MockLlmServer
 
 port = int(os.environ["MOCK_LLM_PORT"])
 request_log = os.environ["MOCK_REQUEST_LOG"]
 
-class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
-        self.send_header("Content-Length", "2")
-        self.end_headers()
-        self.wfile.write(b"ok")
+def handle(req):
+    if req["path"] != "/v1/responses":
+        return {"status": 404, "json": {"error": "Expected Responses"}}
+    with open(request_log, "a", encoding="utf-8") as handle_file:
+        handle_file.write(json.dumps(req["body"], separators=(",", ":")) + "\n")
+    return {"text": "FILES_E2E_OK"}
 
-    def do_POST(self):
-        if self.path != "/v1/responses":
-            self.send_error(404, "Expected Responses")
-            return
-        length = int(self.headers.get("Content-Length", "0"))
-        payload = json.loads(self.rfile.read(length))
-        with open(request_log, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(payload, separators=(",", ":")) + "\n")
-        body = (
-            'data: {"type":"response.output_text.delta","output_index":0,"delta":"FILES_E2E_OK"}\n\n'
-            'data: {"type":"response.completed","response":{"status":"completed","output":[],'
-            '"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}}\n\n'
-        ).encode("utf-8")
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, _format, *_args):
-        return
-
-ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+stop = threading.Event()
+for sig in (signal.SIGTERM, signal.SIGINT):
+    signal.signal(sig, lambda *_args: stop.set())
+with MockLlmServer(handle, port=port):
+    stop.wait()
 PY
 MOCK_LLM_PID="$!"
 
 for _ in $(seq 1 40); do
-  if curl -fsS "http://127.0.0.1:${MOCK_LLM_PORT}/health" >/dev/null 2>&1; then
+  if curl -fsS "http://127.0.0.1:${MOCK_LLM_PORT}/__mock/observed" >/dev/null 2>&1; then
     break
   fi
   if ! kill -0 "${MOCK_LLM_PID}" 2>/dev/null; then
@@ -112,11 +104,13 @@ for _ in $(seq 1 40); do
   fi
   sleep 0.25
 done
-curl -fsS "http://127.0.0.1:${MOCK_LLM_PORT}/health" >/dev/null
+curl -fsS "http://127.0.0.1:${MOCK_LLM_PORT}/__mock/observed" >/dev/null
 echo "CASE mock_llm_start PASS"
 
 export TALOS_HOME="${TMP_DIR}/home"
 export TALOS_TEST_CONFIG_TEMPLATE="${CONFIG_TEMPLATE}"
+export TALOS_TEST_INNER_MODEL_PROVIDER="openai"
+export TALOS_TEST_INNER_MODEL_ID="files-e2e-model"
 export TALOS_LLM_OPENAI_API_KEY="files-e2e-key"
 start_server
 

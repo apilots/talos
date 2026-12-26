@@ -1,7 +1,6 @@
 """Two stdio app-servers, one home. The model cannot finish A until B settles."""
 import asyncio
 from contextlib import asynccontextmanager
-from http.server import ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -13,39 +12,37 @@ from uuid import uuid4
 
 import yaml
 
-from automation_model_fixture import MODEL, PROVIDER, prepare
-from e2e_net import JsonFixtureHandler
-from model_protocol_fixture import chat_chunks, encode_chat_sse
+from automation_model_fixture import PROVIDER, prepare
+from model_protocol_fixture import chat_chunks
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "talos-rs/crates/common/llm/mock/python"))
+from mockllm import MockLlmServer
+
 FIRST, REJECTED, PARALLEL, REUSE = (f"ownership-probe-{n}" for n in range(4))
 TIMEOUT = 30
 
 
-class Model(JsonFixtureHandler):
-    def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        if body.get('stream'):
-            user = next(m for m in reversed(body['messages']) if m['role'] == 'user')
-            prompt = next(p for p in (FIRST, REJECTED, PARALLEL, REUSE) if p in json.dumps(user))
-            self.server.calls.append(prompt)
-            if prompt == FIRST:
-                self.server.entered.set()
-                if not self.server.release.wait(4 * TIMEOUT):
-                    self.send_error(504)
-                    return
-            chunks = chat_chunks(prompt, 'off', True)
-            payload = encode_chat_sse(chunks)
-            mime = 'text/event-stream'
-        else:
-            payload = json.dumps({'model': MODEL, 'choices': [{'message': {'role': 'assistant',
-                'content': '{"operation":"noop"}'}, 'finish_reason': 'stop'}]}).encode()
-            mime = 'application/json'
-        try:
-            self.send_bytes(200, payload, mime)
-        except (BrokenPipeError, ConnectionResetError):
-            # The crash-recovery case kills the client during the model call.
-            pass
+class SharedModelState:
+    def __init__(self):
+        self.calls = []
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self._lock = threading.Lock()
+
+    def handle(self, req):
+        body = req['body']
+        if not body.get('stream'):
+            return {'text': '{"operation":"noop"}'}
+        user = next(m for m in reversed(body['messages']) if m['role'] == 'user')
+        prompt = next(p for p in (FIRST, REJECTED, PARALLEL, REUSE) if p in json.dumps(user))
+        with self._lock:
+            self.calls.append(prompt)
+        if prompt == FIRST:
+            self.entered.set()
+            if not self.release.wait(4 * TIMEOUT):
+                return {'status': 504, 'json': {'error': 'gate timeout'}}
+        return {'sse': chat_chunks(prompt, 'off', True)}
 
 class Refused(Exception):
     pass
@@ -171,13 +168,13 @@ async def check_peer_loop_stop(one, two, second_process, session):
     print('PASS observing process receives idle Loop stop without a new Timeline event', flush=True)
 
 
-async def exercise(binary, env, fixture):
+async def exercise(binary, env_first, env_second, fixture):
     a, b = str(uuid4()), str(uuid4())
-    async with client(binary, env, 'first-client') as (one, first_process):
+    async with client(binary, env_first, 'first-client') as (one, first_process):
         first = await start(one, a, FIRST)
         assert await asyncio.to_thread(fixture.entered.wait, TIMEOUT), 'A did not reach the loopback model'
         print('A reached the model; starting second app-server', flush=True)
-        async with client(binary, env, 'second-client') as (two, second_process):
+        async with client(binary, env_second, 'second-client') as (two, second_process):
             for rpc in (one, two):
                 view = await rpc('timeline/recover', {'sessionId': a})
                 assert view['activeTurn']['identity'] == {'sessionId': a, 'turnId': first}
@@ -199,7 +196,7 @@ async def exercise(binary, env, fixture):
             [queued] = own_queue['messages']
             await one('messageQueue/delete', {'sessionId': a, 'messageId': queued['id']})
             # A viewer can close gracefully while a foreign Turn is still in the model.
-            async with client(binary, env, 'closing-viewer') as (viewer, _):
+            async with client(binary, env_second, 'closing-viewer') as (viewer, _):
                 view = await viewer('timeline/recover', {'sessionId': a})
                 assert view['activeTurn']['identity']['turnId'] == first
             parallel = await start(two, b, PARALLEL)
@@ -239,25 +236,28 @@ async def exercise(binary, env, fixture):
 
 def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
+    fixture = SharedModelState()
     with tempfile.TemporaryDirectory(prefix='talos-ownership-') as directory, \
-            ThreadingHTTPServer(('127.0.0.1', 0), Model) as fixture:
+            MockLlmServer(fixture.handle) as first_model, \
+            MockLlmServer(fixture.handle) as second_model:
         home = Path(directory)
-        path = home / 'talos.yaml'
-        prepare(ROOT / 'conf/talos-dev.yaml', path, fixture.server_port)
-        config = yaml.safe_load(path.read_text())
+        first_path = home / 'talos.yaml'
+        prepare(ROOT / 'conf/talos-dev.yaml', first_path, first_model.port)
+        config = yaml.safe_load(first_path.read_text())
         config['agent']['kernel']['plugins']['sources'] = []
         config['llm']['custom_providers'][PROVIDER]['http_timeouts']['response_secs'] = 5 * TIMEOUT
-        path.write_text(yaml.safe_dump(config))
-        env = {'HOME': directory, 'TALOS_HOME': directory, 'PATH': os.defpath,
-               'TALOS_RESOURCE_DIR': str(ROOT), 'TALOS_CONFIG': str(path)}
-        fixture.calls = []
-        fixture.entered, fixture.release = threading.Event(), threading.Event()
-        threading.Thread(target=fixture.serve_forever, daemon=True).start()
+        first_path.write_text(yaml.safe_dump(config))
+        second_path = home / 'talos-second.yaml'
+        config['llm']['custom_providers'][PROVIDER]['base_url'] = f'http://127.0.0.1:{second_model.port}/v1'
+        second_path.write_text(yaml.safe_dump(config))
+        base_env = {'HOME': directory, 'TALOS_HOME': directory, 'PATH': os.defpath,
+                    'TALOS_RESOURCE_DIR': str(ROOT)}
+        env_first = {**base_env, 'TALOS_CONFIG': str(first_path)}
+        env_second = {**base_env, 'TALOS_CONFIG': str(second_path)}
         try:
-            asyncio.run(exercise(binary, env, fixture))
+            asyncio.run(exercise(binary, env_first, env_second, fixture))
         finally:
             fixture.release.set()
-            fixture.shutdown()
 
 
 if __name__ == '__main__':

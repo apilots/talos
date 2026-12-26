@@ -175,6 +175,14 @@ def check_product_features(packages: list[str]) -> None:
         '--features', 'server,relay-client', env=environment)
 
 
+def current_binary(binary: str) -> tuple[str, str]:
+    _, name, variable = BINARIES[binary]
+    path = ROOT / 'output/ci-binaries' / name
+    if not path.is_file() or not os.access(path, os.X_OK):
+        raise ValueError(f'Missing executable from current-run artifact: {name}')
+    return variable, str(path)
+
+
 def execute(task: dict, directory: Path) -> None:
     if task['kind'] == 'quality':
         if task['rust']:
@@ -224,11 +232,8 @@ def execute(task: dict, directory: Path) -> None:
             run('docker', 'pull', image)
             env['SANDBOX_DOCKER_IMAGE'] = image
         for binary in task['binaries']:
-            _, name, variable = BINARIES[binary]
-            path = ROOT / 'output/ci-binaries' / name
-            if not path.is_file() or not os.access(path, os.X_OK):
-                raise ValueError(f'Missing executable from current-run artifact: {name}')
-            env[variable] = str(path)
+            variable, path = current_binary(binary)
+            env[variable] = path
         if task['docker']:
             destination = ROOT / '.release-product/bin'
             destination.mkdir(parents=True, exist_ok=True)
@@ -256,16 +261,22 @@ def execute(task: dict, directory: Path) -> None:
         env = dict(os.environ)
         env['PYTHONPATH'] = os.pathsep.join(filter(None, (
             str(ROOT / 'talos-e2e/scripts'), env.get('PYTHONPATH'))))
-        for directory in ('talos-e2e/tests', 'talos-e2e/scripts/browser-runtime'):
+        run(sys.executable, '-m', 'unittest', 'discover', '-s', 'talos-e2e/tests',
+            '-p', '*_test.py', '-v', env=env)
+        variable, path = current_binary('mockllm')
+        model_env = {**env, variable: path}
+        for directory, pattern in (
+            ('talos-e2e/scripts/browser-runtime', '*_test.py'),
+            ('talos-rs/crates/common/llm/mock/python', 'test_*.py'),
+            ('talos-bench/runtime', 'test_*.py'),
+        ):
             run(sys.executable, '-m', 'unittest', 'discover', '-s', directory,
-                '-p', '*_test.py', '-v', env=env)
-        run(sys.executable, '-m', 'unittest', 'discover', '-s', 'talos-bench/runtime',
-            '-p', 'test_*.py', '-v', env=env)
+                '-p', pattern, '-v', env=model_env)
         smoke = (sys.executable, 'talos-bench/runtime/arena_smoke.py',
                  '--product', 'output/arena-ci-product',
                  '--dockerfile', 'talos-e2e/docker/tui-install-ubuntu-24.04.Dockerfile')
-        run(*smoke, env=env)
-        run(*smoke, '--provider', 'baseten', env=env)
+        run(*smoke, env=model_env)
+        run(*smoke, '--provider', 'baseten', env=model_env)
     elif task['kind'] == 'mcp':
         run('just', 'test', '--locked', '-p', 'talos-mcp')
     else:

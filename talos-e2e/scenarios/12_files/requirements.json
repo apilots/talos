@@ -11,5 +11,13 @@
     "binaries": [
       "server"
     ]
+  },
+  "cases": {
+    "local_model_input.sh": {
+      "binaries": [
+        "server",
+        "mockllm"
+      ]
+    }
   }
 }

@@ -15,7 +15,7 @@
   "cases": {
     "session_ownership.sh": {
       "commands": ["cargo", "python3"],
-      "binaries": ["app_server"]
+      "binaries": ["app_server", "mockllm"]
     },
     "protocol_e2e.sh": {
       "checks": [
@@ -62,7 +62,8 @@
       "binaries": [
         "server",
         "connections",
-        "app_server"
+        "app_server",
+        "mockllm"
       ]
     },
     "computer_deletion.sh": {

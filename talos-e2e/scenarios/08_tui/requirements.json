@@ -16,7 +16,11 @@
   },
   "cases": {
     "controlled_chat.sh": {
-      "checks": []
+      "checks": [],
+      "binaries": [
+        "cli",
+        "mockllm"
+      ]
     }
   }
 }

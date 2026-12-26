@@ -7,17 +7,26 @@ import tomllib
 import unittest
 
 from pr_change_scope import ROOT, SCOPES, VERSION_PATTERNS, is_document, should_run, version_change_only, version_files
-from ci_impact import impact, rust_graph, frontend_graph, client_group_targets, SERVER_TARGETS, CONTAINER_CASES, SERVER_CONTAINER_CASES, TUI_TARGET, AUTOMATION_TARGET, AUTOMATION_WEB_TARGET, AUTOMATION_TUI_TARGET
+from ci_impact import impact, rust_graph, frontend_graph, client_group_targets, SERVER_TARGETS, CONTAINER_CASES, SERVER_CONTAINER_CASES, PREVIEW_CASES, EXEC_TARGET, IMAGE_EVIDENCE_TARGET, TUI_TARGET, AUTOMATION_TARGET, AUTOMATION_WEB_TARGET, AUTOMATION_TUI_TARGET
 from ci_plan import plan, task_roots
 
 
 class ChangeScopeTests(unittest.TestCase):
+    def test_mockllm_helper_and_rust_changes_select_harness_and_consumers(self):
+        for path in ('talos-rs/crates/common/llm/mock/python/mockllm.py',
+                     'talos-rs/crates/common/llm/mock/src/lib.rs'):
+            selected = impact([path])
+            self.assertTrue(selected.harness, path)
+            self.assertTrue({EXEC_TARGET, IMAGE_EVIDENCE_TARGET} <= selected.targets['tui'], path)
+            for category, cases in PREVIEW_CASES.items():
+                self.assertTrue(cases <= selected.targets[category], (path, category))
+
     def test_arena_runtime_selects_harness_and_candidate_product(self):
         for path in ('arena_agent.py', 'arena_smoke.py', 'test_arena_agent.py', 'fixture.py',
                      'payload.py', 'run_talos.py', 'atif.py', 'delegation_watch.py'):
             selected = plan(['talos-bench/runtime/' + path])
             self.assertTrue(selected['harness'], path)
-            self.assertEqual(selected['build']['binaries'], ['cli', 'sandbox'], path)
+            self.assertEqual(selected['build']['binaries'], ['cli', 'mockllm', 'sandbox'], path)
             self.assertEqual(selected['test_build']['tests'], {}, path)
         roots = task_roots({'kind': 'harness', 'rust': [], 'frontend': [], 'binaries': []})
         self.assertIn('talos-bench/runtime', roots)
@@ -103,7 +112,7 @@ class ChangeScopeTests(unittest.TestCase):
         task = tasks[0]
         self.assertEqual(task['cases'], ['23_browser_container/02_docker_server.sh'])
         self.assertEqual(task['images'], ['server'])
-        self.assertEqual(set(task['binaries']), {'server', 'cli', 'connections', 'sandbox'})
+        self.assertEqual(set(task['binaries']), {'server', 'cli', 'connections', 'sandbox', 'mockllm'})
         self.assertTrue(task['docker'] and task['node'])
         self.assertIn('talos-app/web', task_roots(task))
         self.assertEqual(result['categories']['desktop']['scenarios']['include'], [])
@@ -323,7 +332,7 @@ class ChangeScopeTests(unittest.TestCase):
         targets = {t['targets'] for c in selected['categories'].values() for t in c['scenarios']['include']}
         self.assertTrue(set(SERVER_TARGETS.values()) <= targets)
         self.assertIn(TUI_TARGET, targets)
-        self.assertEqual(set(selected['build']['binaries']), {'server','cli','app_server','test_client','connections','sandbox'})
+        self.assertEqual(set(selected['build']['binaries']), {'server','cli','app_server','test_client','connections','mockllm','sandbox'})
         self.assertTrue(selected['installer'] and selected['mcp'])
 
     def test_only_owned_version_values_are_normalized(self):
