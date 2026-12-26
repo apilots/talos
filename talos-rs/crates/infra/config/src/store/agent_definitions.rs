@@ -127,7 +127,6 @@ fn edit_definition(
     if replacement.provider.is_none() {
         entry.remove("provider");
     }
-    entry.remove("revision");
 }
 
 fn definitions(root: &Value) -> TalosResult<Vec<AgentDefinitionConfig>> {

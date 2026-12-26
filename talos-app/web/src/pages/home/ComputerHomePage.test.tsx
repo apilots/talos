@@ -17,7 +17,7 @@ const desktop = vi.hoisted(() => ({ active: false }));
 vi.mock("@/shared/api/desktop-client", () => ({ isDesktopRuntime: () => desktop.active, getDesktopBridge: () => desktop.active ? {} : undefined }));
 vi.mock("@talos/sdk-app-server/desktop", async (importOriginal) => ({
   ...await importOriginal<typeof import("@talos/sdk-app-server/desktop")>(),
-  createElectronAppServerClient: () => ({ desktop: { computerIdentity:  () => Promise.resolve(({ nodeId: "desktop-local", controlPlaneEndpoint: null, systemInfo: null })) } }),
+  createElectronAppServerClient: () => ({ desktop: { computerIdentity:  () => Promise.resolve(({ nodeId: "desktop-local", connectionsEndpoint: null, systemInfo: null })) } }),
 }));
 const list = vi.fn();
 const localComputer = vi.fn();

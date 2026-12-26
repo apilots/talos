@@ -32,4 +32,6 @@ pub struct AgentCapabilities {
     pub context_compaction: bool,
     /// The Provider owns native Session state and its model selectors.
     pub native_sessions: bool,
+    /// The Provider supports Dream Memory formation.
+    pub dream_memory: bool,
 }

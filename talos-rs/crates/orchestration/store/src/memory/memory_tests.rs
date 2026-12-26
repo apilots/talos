@@ -10,7 +10,7 @@ use super::{
 use talos_memory::{
     DreamMemoryDate, DreamMemoryDayRevision, DreamMemoryDaySnapshot, DreamMemoryDocument,
     DreamMemoryDocumentContext, DreamMemoryEntry, DreamMemoryProvenance, DreamMemorySourceRange,
-    DreamMemoryWriteRequest, MemoryAgentId, MemoryCandidate, MemoryId, MemoryScope,
+    DreamMemoryWriteRequest, MemoryCandidate, MemoryId, MemoryProducer, MemoryScope,
     MemorySessionId, MemoryTimezone, MemoryUserId, MemoryWriteBatch,
 };
 
@@ -125,12 +125,16 @@ fn dream_write_request(
     root: &std::path::Path,
     batch: &MemoryWriteBatch,
 ) -> DreamMemoryWriteRequest {
-    dream_write_request_for_agent(root, "agent-1", batch)
+    dream_write_request_for_producer(
+        root,
+        MemoryProducer::Provider(talos_types::AgentProviderKind::Kernel),
+        batch,
+    )
 }
 
-fn dream_write_request_for_agent(
+fn dream_write_request_for_producer(
     root: &std::path::Path,
-    producer_agent_id: &str,
+    producer: MemoryProducer,
     batch: &MemoryWriteBatch,
 ) -> DreamMemoryWriteRequest {
     let date = Utc
@@ -147,7 +151,7 @@ fn dream_write_request_for_agent(
             DreamMemoryDayRevision::from_content(content.as_deref()),
             Vec::new(),
         ),
-        MemoryAgentId::parse(producer_agent_id).expect("producer agent id"),
+        producer,
         batch.clone(),
     )
 }
@@ -174,16 +178,7 @@ struct TestMemoryEntry<'a> {
 }
 
 fn canonical_memory(date: &str, entries: &[TestMemoryEntry<'_>]) -> String {
-    canonical_memory_for_workspace("default", date, entries)
-}
-
-fn canonical_memory_for_workspace(
-    workspace_id: &str,
-    date: &str,
-    entries: &[TestMemoryEntry<'_>],
-) -> String {
     let context = DreamMemoryDocumentContext::new(
-        MemoryAgentId::parse(workspace_id).expect("workspace id"),
         MemoryUserId::parse("user-1").expect("user id"),
         DreamMemoryDate::parse(date).expect("memory date"),
         MemoryTimezone::new(UTC),
@@ -192,8 +187,12 @@ fn canonical_memory_for_workspace(
         .first()
         .expect("canonical memory fixture requires one entry")
         .occurred_at;
-    let mut document =
-        DreamMemoryDocument::new(context, generated_at).expect("Dream Memory document");
+    let mut document = DreamMemoryDocument::new(
+        context,
+        MemoryProducer::User("user-1".to_string()),
+        generated_at,
+    )
+    .expect("Dream Memory document");
     for entry in entries {
         let provenance = match entry.provenance {
             TestMemoryProvenance::UserAuthored => DreamMemoryProvenance::UserAuthored,
@@ -455,8 +454,7 @@ async fn rebuild_replaces_changed_sources_and_isolates_workspace_user_root_scope
     write_memory_file(
         workspace.path(),
         "2026-07-17",
-        &canonical_memory_for_workspace(
-            "other-workspace",
+        &canonical_memory(
             "2026-07-17",
             &[test_entry(TEST_ID, "First note", "alpha memory")],
         ),
@@ -566,7 +564,7 @@ async fn write_batch_is_idempotent_and_immediately_searchable() {
     let daily = fs::read_to_string(memory_dir.join("2026-07-17.md")).expect("read written memory");
     assert_eq!(daily.matches("talos:dream-memory:entry").count(), 1);
     assert!(daily.contains("generated:"));
-    assert!(daily.contains("by: talos-agent/agent-1"));
+    assert!(daily.contains("by: provider/kernel"));
     let index = fs::read_to_string(memory_dir.join("index.md")).expect("read bundle index");
     assert_eq!(
         talos_memory::DreamMemoryBundle::parse_index_dates(&index).expect("parse bundle index"),

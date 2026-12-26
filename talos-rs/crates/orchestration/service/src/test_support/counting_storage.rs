@@ -43,12 +43,16 @@ impl JournalProbe {
     pub(crate) fn read_events(&self, n: usize) {
         self.event_rows.fetch_add(n, Ordering::Relaxed);
     }
-    pub(crate) async fn after_query(&self, request: &agent_protocol::SessionTimelineRequest) {
+    pub(crate) async fn after_query(&self, filter: Option<&talos_store::timeline::PositionFilter>) {
         self.reads.fetch_add(1, Ordering::Relaxed);
-        if request.notices_only && !request.turn_ids.is_empty() {
+        if matches!(filter, Some(talos_store::timeline::PositionFilter::Notices(ids)) if !ids.is_empty())
+        {
             self.notice_reads.fetch_add(1, Ordering::Relaxed);
         }
-        if request.terminals_only || request.active {
+        if matches!(
+            filter,
+            None | Some(talos_store::timeline::PositionFilter::Terminals)
+        ) {
             let pause = self.terminal_read_pause.lock().unwrap().clone();
             if let Some(pause) = pause {
                 if pause

@@ -44,6 +44,14 @@ pub fn max_embedded_version() -> i64 {
         .unwrap_or(0)
 }
 
+/// Inspect existing schema tables, migration checksums, and target columns read-only.
+/// Rejects legacy Agent-ID-only `sessions` schemas before any write or WAL creation.
+pub async fn inspect_embedded_schema_read_only(
+    conn: &mut sqlx::SqliteConnection,
+) -> TalosResult<()> {
+    guard_against_legacy_database(conn, &EMBEDDED_MIGRATOR, true).await
+}
+
 const INCOMPATIBLE_LEGACY_DB_MESSAGE: &str =
     "Incompatible legacy Talos database detected. Back up your data and start with a fresh TALOS_HOME.";
 
@@ -78,9 +86,40 @@ pub async fn inspect_agent_node_system_info(conn: &mut sqlx::SqliteConnection) -
     Ok(())
 }
 
+async fn table_columns(conn: &mut sqlx::SqliteConnection, table: &str) -> TalosResult<Vec<String>> {
+    sqlx::query_scalar(&format!("SELECT name FROM pragma_table_info('{table}')"))
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(apply_migration_error)
+}
+
+async fn has_incompatible_target_columns(
+    conn: &mut sqlx::SqliteConnection,
+    existing_tables: &[String],
+    require_provider_column: bool,
+) -> TalosResult<bool> {
+    for table in ["sessions", "child_sessions", "child_tree_owners"] {
+        if !existing_tables.iter().any(|name| name == table) {
+            continue;
+        }
+        let cols = table_columns(conn, table).await?;
+        if cols
+            .iter()
+            .any(|col| matches!(col.as_str(), "agent_id" | "target_kind" | "target_id"))
+        {
+            return Ok(true);
+        }
+        if require_provider_column && !cols.iter().any(|col| col == "provider_kind") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 async fn guard_against_legacy_database(
     conn: &mut sqlx::SqliteConnection,
     migrator: &sqlx::migrate::Migrator,
+    require_target_columns: bool,
 ) -> TalosResult<()> {
     let existing_tables: Vec<String> = sqlx::query_scalar(
         "SELECT name FROM sqlite_master
@@ -96,6 +135,10 @@ async fn guard_against_legacy_database(
         return Err(incompatible_legacy_db_error());
     }
 
+    if has_incompatible_target_columns(conn, &existing_tables, require_target_columns).await? {
+        return Err(incompatible_legacy_db_error());
+    }
+
     let has_ledger: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')",
     )
@@ -103,16 +146,21 @@ async fn guard_against_legacy_database(
     .await
     .map_err(apply_migration_error)?;
     if has_ledger {
-        let versions: Vec<i64> = sqlx::query_scalar("SELECT version FROM _sqlx_migrations")
-            .fetch_all(&mut *conn)
-            .await
-            .map_err(apply_migration_error)?;
-        if versions.into_iter().any(|version| {
-            !migrator
+        let rows: Vec<(i64, Vec<u8>)> =
+            sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations")
+                .fetch_all(&mut *conn)
+                .await
+                .map_err(apply_migration_error)?;
+        for (version, checksum) in rows {
+            let Some(expected) = migrator
                 .iter()
-                .any(|migration| migration.version == version)
-        }) {
-            return Err(incompatible_legacy_db_error());
+                .find(|migration| migration.version == version)
+            else {
+                return Err(incompatible_legacy_db_error());
+            };
+            if expected.checksum.as_ref() != checksum.as_slice() {
+                return Err(incompatible_legacy_db_error());
+            }
         }
     }
 
@@ -167,10 +215,11 @@ impl MigratorSource {
 }
 
 async fn run_migrator(pool: SqlitePool, migrator: MigratorSource) -> TalosResult<()> {
+    let require_target_columns = matches!(migrator, MigratorSource::Static(_));
     {
         let mut conn = pool.acquire().await.map_err(apply_migration_error)?;
         // Run read-only legacy DB guard BEFORE SQLx acquires a write transaction or modifies DDL.
-        guard_against_legacy_database(&mut conn, migrator.as_ref()).await?;
+        guard_against_legacy_database(&mut conn, migrator.as_ref(), require_target_columns).await?;
     }
 
     migrator

@@ -44,6 +44,7 @@ const mkProject = (nodeId: string, projectId: string, updatedAt: number) => ({
 
 const mkSession = (nodeId: string, id: string, lastActivity: number) => ({
   hasActiveTurn: false,
+  providerKind: "kernel" as const,
   nodeId,
   id,
   sessionKind: "standard" as const,
@@ -120,7 +121,7 @@ describe("TalosClient omitted-nodeId aggregation on relay connection planes", ()
       "comp-a:p2",
     ]);
 
-    const sessions = await client.sessions.list({ projectId: null, limit: 2, offset: 1, includeAgentIdentity: true });
+    const sessions = await client.sessions.list({ projectId: null, limit: 2, offset: 1, providerKind: "kernel" });
     expect(sessions.sessions.map((item) => `${item.nodeId}:${item.id}`)).toEqual([
       "comp-a:s1",
       "comp-b:s4",

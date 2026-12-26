@@ -49,7 +49,9 @@ impl TuiApp {
                 self.current_project_id.clone(),
             )
         };
+        let selected = crate::automation::foreground::selected_mode(&skills);
         let request = TerminalTurnRequest {
+            provider_kind: (!self.resumed_session).then_some(talos_sdk::AgentProviderKind::Kernel),
             session_id: session_id.clone(),
             message: user_message,
             skills,
@@ -62,6 +64,8 @@ impl TuiApp {
         .build();
 
         self.abort_pending_stream_task();
+        self.foreground_automation.selected = selected;
+        self.foreground_automation.accepted = None;
         self.in_flight = true;
         self.received_output_delta = false;
         self.active_message = Some(active_summary);
@@ -138,6 +142,8 @@ impl TuiApp {
         is_error: bool,
         keep_active_payload: bool,
     ) {
+        self.foreground_automation.accepted = None;
+        self.foreground_automation.selected = None;
         self.in_flight = false;
         self.turn_metrics_live = false;
         self.pending_stream_connect = None;

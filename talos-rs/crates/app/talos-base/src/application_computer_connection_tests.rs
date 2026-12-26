@@ -8,7 +8,6 @@ use axum::{
     Json,
 };
 use std::sync::Arc;
-use talos_service::coordinator::AgentCoordinator;
 use talos_store::node::NodeStore;
 
 fn actor() -> talos_service::Actor {
@@ -494,8 +493,8 @@ async fn connection_admission_uses_server_authority_and_rejects_foreign_computer
     assert!(fixture.entered.try_recv().is_err());
     assert!(fixture
         .runtime
-        .coordinator
-        .local_environment("deleted", "account")
+        .service
+        .local_execution_environment(&actor(), "deleted")
         .await
         .is_err());
     fixture.finish().await;
@@ -517,8 +516,8 @@ async fn slow_directory_check_does_not_block_another_computer_or_logout() {
     .unwrap();
     assert!(fixture
         .runtime
-        .coordinator
-        .local_environment("fast", "account")
+        .service
+        .local_execution_environment(&actor(), "fast")
         .await
         .is_err());
     let actor = actor();
@@ -537,8 +536,8 @@ async fn slow_directory_check_does_not_block_another_computer_or_logout() {
         .is_code(talos_error::ErrorCode::Unauthenticated));
     assert!(fixture
         .runtime
-        .coordinator
-        .local_environment("status-slow", "account")
+        .service
+        .local_execution_environment(&actor, "status-slow")
         .await
         .is_err());
     fixture.finish().await;
@@ -563,8 +562,8 @@ async fn shutdown_rejects_a_late_directory_check_without_local_publication() {
         .is_code(talos_error::ErrorCode::Unauthenticated));
     assert!(fixture
         .runtime
-        .coordinator
-        .local_environment("status-slow", "account")
+        .service
+        .local_execution_environment(&actor(), "status-slow")
         .await
         .is_err());
     fixture.finish().await;

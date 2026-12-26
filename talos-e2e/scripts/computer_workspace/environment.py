@@ -25,7 +25,7 @@ class EnvironmentCluster(WorkspaceCluster):
         return env
 
 
-def memory_document(workspace_id, memory_id, marker):
+def memory_document(user_id, memory_id, marker):
     # Canonical existing OKF/Dream Memory fields; all mutation goes through the API.
     return f'''---
 type: DreamMemory
@@ -33,7 +33,7 @@ title: Dream Memory 2026-10-11
 description: Durable memories formed for 2026-10-11.
 tags: [talos, dream-memory]
 status: stable
-generated: {{ by: talos-agent/{workspace_id}, at: 2026-10-11T12:00:00Z }}
+generated: {{ by: "user:{user_id}", at: 2026-10-11T12:00:00Z }}
 ---
 
 # Dream Memory 2026-10-11
@@ -84,7 +84,7 @@ def environment(cluster):
         require(marker in (root / 'IDENTITY.md').read_text(), 'Document was not saved on selected Computer')
         documents.append((query, root, marker, read))
 
-        content = memory_document(info['workspaceId'], memory_id, 'MEMORY_' + node['home'].name)
+        content = memory_document(cluster.users['alice']['user']['user_id'], memory_id, 'MEMORY_' + node['home'].name)
         body = {**target, 'date': '2026-10-11', 'content': content, 'expected_version': None}
         file = data(http(f'{cluster.url}/v1/memory/files/2026-10-11', body, token, method='PUT', computer_id=node_id))['file']
         require(data(http(f'{cluster.url}/v1/memory/files/2026-10-11?{query}', token=token, computer_id=node_id))['file'] == file, 'Memory file read used another node')

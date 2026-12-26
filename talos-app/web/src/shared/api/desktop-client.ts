@@ -74,16 +74,13 @@ export function createDesktopTalosClient(
       activity: client.sessions.activity,
       subagents: client.sessions.subagents,
       history: client.sessions.history,
-      list: (query) => {
-        const { includeAgentIdentity, ...rest } = query ?? {};
-        return client.sessions.list({
+      list: (query) =>
+        client.sessions.list({
           projectId: null,
           limit: null,
           offset: null,
-          ...rest,
-          ...(includeAgentIdentity ? { includeAgentIdentity: true } : {}),
-        });
-      },
+          ...query,
+        }),
       patch: client.sessions.patch,
       cancel: (request) =>
         client.interruptTurn(request),
@@ -196,45 +193,60 @@ function streamTimelineEvents(
       cleanupFns.push(() => signal.removeEventListener("abort", abortHandler));
     }
 
-    cleanupFns.push(client.onEvent((event) => {
+    // Complete each callback before a following terminal notification can
+    // resolve the same subscription and mask a delivery error.
+    const early: Array<{ id: string; callback: () => void }> = [];
+    const deliver = (id: string, callback: () => void) => {
+      if (settled || !id) return;
+      if (subscriptionId === null) {
+        early.push({ id, callback });
+        return;
+      }
+      if (subscriptionId !== id) return;
+      try { callback(); }
+      catch (error) { fail(error); }
+    };
+    cleanupFns.push(client.onEvent((event, id) => {
       if (event.event.data.identity.sessionId !== sessionId) return;
-      void Promise.resolve().then(() => { onEvent(event); }).catch(fail);
+      if (options?.turnId && event.event.data.identity.turnId !== options.turnId) return;
+      deliver(id, () => onEvent(event));
     }));
     if (onActiveTurnChanged) {
-      cleanupFns.push(client.onActiveTurnChanged((notice) => { if (notice.sessionId === sessionId) onActiveTurnChanged(notice); }));
+      cleanupFns.push(client.onActiveTurnChanged((notice) => { if (notice.sessionId === sessionId) deliver(notice.subscriptionId, () => onActiveTurnChanged(notice)); }));
     }
     if (onAutomationChanged) {
-      cleanupFns.push(client.onAutomationChanged((notice) => { if (notice.sessionId === sessionId) onAutomationChanged(notice); }));
+      cleanupFns.push(client.onAutomationChanged((notice) => { if (notice.sessionId === sessionId) deliver(notice.subscriptionId, () => onAutomationChanged(notice)); }));
     }
     if (onMessageQueueChanged) {
       cleanupFns.push(client.onMessageQueueChanged((notice) => {
-        if (notice.sessionId === sessionId) onMessageQueueChanged(notice);
+        if (notice.sessionId === sessionId) deliver(notice.subscriptionId, () => onMessageQueueChanged(notice));
       }));
     }
 
     cleanupFns.push(client.onSubscriptionTerminated((notification) => {
-      const matches = subscriptionId
-        ? notification.subscriptionId === subscriptionId
-        : notification.sessionId === sessionId;
-      if (!matches) return;
-      if (notification.reason === "completed") finish();
-      else fail(new TalosStreamTerminatedError(notification));
+      if (notification.sessionId !== sessionId) return;
+      deliver(notification.subscriptionId, () => {
+        if (notification.reason === "completed") finish();
+        else fail(new TalosStreamTerminatedError(notification));
+      });
     }));
 
     void client.subscribeEvents({
       sessionId,
-      turnId: null,
+      turnId: options?.turnId ?? null,
       sinceEventId,
       replayLimit: null,
       closeWhenIdle: !persistent,
-      closeOnTerminal: !persistent,
+      closeOnTerminal: options?.closeOnTerminal ?? !persistent,
     }).then((response) => {
       if (settled) {
         void client.unsubscribeEvents(response.subscriptionId).catch(() => undefined);
         return undefined;
       }
       subscriptionId = response.subscriptionId;
-      return onOpen?.();
+      for (const item of early.splice(0)) deliver(item.id, item.callback);
+      if (!settled) return onOpen?.();
+      return undefined;
     }).catch(fail);
   });
 }

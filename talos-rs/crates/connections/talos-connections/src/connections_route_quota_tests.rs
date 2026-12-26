@@ -324,6 +324,7 @@ async fn route_registration_failure_returns_error_before_2xx_and_restart_invalid
             max_per_owner: 1,
             max_per_computer: 1,
         },
+        ..Default::default()
     };
     let storage = SqliteStorage::new(db_path.to_str().unwrap()).await.unwrap();
     run_migrations(storage.pool()).await.unwrap();
@@ -723,4 +724,400 @@ async fn relay_streams_product_body_untouched_before_completion_with_backpressur
     .await
     .unwrap();
     assert!(saw_cancel);
+}
+
+#[derive(Clone, Copy)]
+enum RaceTransition {
+    Unregister,
+    Rotate,
+    Replacement,
+    Disable,
+    Delete,
+}
+
+#[derive(Clone, Copy)]
+enum RouteKind {
+    Desktop,
+    OAuth,
+}
+
+async fn apply_race_transition(
+    h: &TestHarness,
+    node_id: &str,
+    cred_token: &str,
+    lease_token: &str,
+    transition: RaceTransition,
+) {
+    match transition {
+        RaceTransition::Unregister => {
+            let (st, _) = h
+                .conn_post::<()>(PATH_CONNECTION_UNREGISTER, node_id, lease_token, None)
+                .await;
+            assert_eq!(st, StatusCode::OK);
+        }
+        RaceTransition::Rotate => {
+            let (st, _) = h
+                .call(
+                    Method::POST,
+                    &format!("/v1/computers/{node_id}/credential"),
+                    Some("alice-token"),
+                    None,
+                    Some(&RotateCredentialRequest {
+                        node_id: node_id.to_owned(),
+                        expires_at: chrono::Utc::now().timestamp() + 7200,
+                    }),
+                )
+                .await;
+            assert_eq!(st, StatusCode::OK);
+        }
+        RaceTransition::Replacement => {
+            let _ = h.register_computer(node_id, cred_token, None).await;
+        }
+        RaceTransition::Disable => {
+            let (st, _) = h
+                .call(
+                    Method::PUT,
+                    &format!("/v1/computers/{node_id}/status"),
+                    Some("alice-token"),
+                    None,
+                    Some(&SetComputerStatusRequest {
+                        node_id: node_id.to_owned(),
+                        status: NodeStatus::Disabled,
+                    }),
+                )
+                .await;
+            assert_eq!(st, StatusCode::OK);
+        }
+        RaceTransition::Delete => {
+            let (st, _) = h
+                .call::<()>(
+                    Method::DELETE,
+                    &format!("/v1/computers/{node_id}"),
+                    Some("alice-token"),
+                    None,
+                    None,
+                )
+                .await;
+            assert_eq!(st, StatusCode::OK);
+        }
+    }
+}
+
+async fn start_race_server() -> (
+    ConnectionsServer,
+    Arc<TestHarness>,
+    CancellationToken,
+    tokio::task::JoinHandle<()>,
+) {
+    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
+        .await
+        .unwrap();
+    run_migrations(storage.pool()).await.unwrap();
+    let server = ConnectionsServer::new(
+        ConnectionsStore::new(storage.pool().clone()),
+        Arc::new(TestAuthService),
+        ConnectionsConfig {
+            callback_origin: Some("https://cloud.example.test".into()),
+            ..Default::default()
+        },
+    );
+    let shutdown = CancellationToken::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = server.router(shutdown.clone());
+    let stop = shutdown.clone();
+    let server_task = tokio::spawn(async move {
+        axum::serve(listener, router)
+            .with_graceful_shutdown(stop.cancelled_owned())
+            .await
+            .unwrap();
+    });
+    let h = TestHarness {
+        addr,
+        base_url: format!("http://{addr}"),
+        client: reqwest::Client::new(),
+        shutdown: shutdown.clone(),
+        store: server.directory().store().clone(),
+    };
+    (server, Arc::new(h), shutdown, server_task)
+}
+
+fn spawn_route_caller(
+    h: &TestHarness,
+    node_id: &str,
+    kind: RouteKind,
+) -> tokio::task::JoinHandle<StatusCode> {
+    let client = h.client.clone();
+    let base = h.base_url.clone();
+    let node_id = node_id.to_owned();
+    tokio::spawn(async move {
+        match kind {
+            RouteKind::Desktop => client
+                .post(format!("{base}/v1/desktop/open"))
+                .bearer_auth("alice-token")
+                .header("x-talos-computer", &node_id)
+                .json(&DesktopOpenRequest {
+                    node_id: node_id.clone(),
+                    target_id: "managed".into(),
+                    viewer_id: "viewer-1".into(),
+                    generation: "gen-1".into(),
+                    input_mode: BrowserInputMode::Control,
+                    controller_id: None,
+                    input_epoch: None,
+                })
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            RouteKind::OAuth => client
+                .post(format!("{base}/v1/mcp/servers/auth/start"))
+                .bearer_auth("alice-token")
+                .header("x-talos-computer", &node_id)
+                .json(&McpAuthenticationStartRequest {
+                    node_id: None,
+                    server: McpDefinitionRef::Plugin {
+                        install_id: PluginInstallId("test-plugin".into()),
+                    },
+                    config: McpOAuthConfig {
+                        scopes: vec!["read".into()],
+                        ..Default::default()
+                    },
+                    client_secret: None,
+                })
+                .send()
+                .await
+                .unwrap()
+                .status(),
+        }
+    })
+}
+
+#[tokio::test]
+async fn route_registration_serializes_with_all_five_lifecycle_transitions_for_desktop_and_oauth() {
+    let (server, h, shutdown, server_task) = start_race_server().await;
+    let transitions = [
+        ("unregister", RaceTransition::Unregister),
+        ("rotate", RaceTransition::Rotate),
+        ("replacement", RaceTransition::Replacement),
+        ("disable", RaceTransition::Disable),
+        ("delete", RaceTransition::Delete),
+    ];
+
+    for (t_name, transition) in transitions {
+        for (k_name, kind) in [("desktop", RouteKind::Desktop), ("oauth", RouteKind::OAuth)] {
+            // Case A: Revocation wins while registration is paused right before lifecycle lock.
+            let comp = h
+                .create_computer("alice-token", &format!("RaceA-{t_name}-{k_name}"))
+                .await;
+            let node_id = comp.node.node_id.clone();
+            let lease = h
+                .register_computer(&node_id, &comp.credential.token, None)
+                .await;
+            let host = h
+                .connect_host(
+                    "race_a",
+                    ConnectionAuth {
+                        node_id: node_id.clone(),
+                        token: lease.lease_token.clone(),
+                    },
+                )
+                .await;
+
+            let entered = Arc::new(tokio::sync::Notify::new());
+            let release = Arc::new(tokio::sync::Notify::new());
+            let entered_hook = entered.clone();
+            let release_hook = release.clone();
+            server
+                .set_route_test_hooks(Some(crate::http::RouteTestHooks {
+                    before_lock: Some(Arc::new(move || {
+                        let entered_hook = entered_hook.clone();
+                        let release_hook = release_hook.clone();
+                        Box::pin(async move {
+                            entered_hook.notify_one();
+                            release_hook.notified().await;
+                        })
+                    })),
+                    after_insert: None,
+                }))
+                .await;
+
+            let caller = spawn_route_caller(&h, &node_id, kind);
+            tokio::time::timeout(Duration::from_secs(3), entered.notified())
+                .await
+                .unwrap_or_else(|_| panic!("{t_name}/{k_name}: before_lock hook did not fire"));
+
+            apply_race_transition(
+                &h,
+                &node_id,
+                &comp.credential.token,
+                &lease.lease_token,
+                transition,
+            )
+            .await;
+            release.notify_one();
+
+            let status = tokio::time::timeout(Duration::from_secs(3), caller)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(
+                !status.is_success(),
+                "revocation-wins {t_name}/{k_name} must never return 2xx (got {status})"
+            );
+            assert!(server.desktop_tickets().is_empty());
+            assert!(server.oauth_callbacks().is_empty());
+            assert!(server
+                .desktop_tickets()
+                .consume(&Actor::regular("alice"), "dt-secret-1", Some("ds-1"))
+                .is_err());
+            assert!(server.oauth_callbacks().consume("oauth-state-1").is_err());
+            host.disconnect.cancel();
+            let _ = host.task.await;
+
+            // Case B: Registration wins under lifecycle lock, then queued revocation immediately invalidates route.
+            let comp_b = h
+                .create_computer("alice-token", &format!("RaceB-{t_name}-{k_name}"))
+                .await;
+            let node_b = comp_b.node.node_id.clone();
+            let lease_b = h
+                .register_computer(&node_b, &comp_b.credential.token, None)
+                .await;
+            let host_b = h
+                .connect_host(
+                    "race_b",
+                    ConnectionAuth {
+                        node_id: node_b.clone(),
+                        token: lease_b.lease_token.clone(),
+                    },
+                )
+                .await;
+
+            let inserted = Arc::new(tokio::sync::Notify::new());
+            let release_b = Arc::new(tokio::sync::Notify::new());
+            let inserted_hook = inserted.clone();
+            let release_b_hook = release_b.clone();
+            server
+                .set_route_test_hooks(Some(crate::http::RouteTestHooks {
+                    before_lock: None,
+                    after_insert: Some(Arc::new(move || {
+                        let inserted_hook = inserted_hook.clone();
+                        let release_b_hook = release_b_hook.clone();
+                        Box::pin(async move {
+                            inserted_hook.notify_one();
+                            release_b_hook.notified().await;
+                        })
+                    })),
+                }))
+                .await;
+
+            let caller_b = spawn_route_caller(&h, &node_b, kind);
+            tokio::time::timeout(Duration::from_secs(3), inserted.notified())
+                .await
+                .unwrap_or_else(|_| panic!("{t_name}/{k_name}: after_insert hook did not fire"));
+
+            // Transition waits on the per-Computer lifecycle lock while registration holds it.
+            let revoker = tokio::spawn({
+                let h = Arc::clone(&h);
+                let node_b = node_b.clone();
+                let cred_b = comp_b.credential.token.clone();
+                let lease_tok = lease_b.lease_token.clone();
+                async move {
+                    apply_race_transition(&h, &node_b, &cred_b, &lease_tok, transition).await;
+                }
+            });
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            release_b.notify_one();
+
+            let (status_b, _) = tokio::join!(caller_b, revoker);
+            assert_eq!(status_b.unwrap(), StatusCode::OK);
+            assert!(
+                server.desktop_tickets().is_empty() && server.oauth_callbacks().is_empty(),
+                "registration-wins {t_name}/{k_name}: revocation must invalidate newly installed route"
+            );
+            assert!(server
+                .desktop_tickets()
+                .consume(&Actor::regular("alice"), "dt-secret-1", Some("ds-1"))
+                .is_err());
+            assert!(server.oauth_callbacks().consume("oauth-state-1").is_err());
+            host_b.disconnect.cancel();
+            let _ = host_b.task.await;
+        }
+    }
+
+    // Stale response from an old connection/lease cannot install a route once a replacement connection is active.
+    server.set_route_test_hooks(None).await;
+    let comp = h.create_computer("alice-token", "StaleReplaceBox").await;
+    let node_id = comp.node.node_id.clone();
+    let lease1 = h
+        .register_computer(&node_id, &comp.credential.token, None)
+        .await;
+    let host1 = h
+        .connect_host(
+            "stale_1",
+            ConnectionAuth {
+                node_id: node_id.clone(),
+                token: lease1.lease_token,
+            },
+        )
+        .await;
+
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let entered_hook = entered.clone();
+    let release_hook = release.clone();
+    server
+        .set_route_test_hooks(Some(crate::http::RouteTestHooks {
+            before_lock: Some(Arc::new(move || {
+                let entered_hook = entered_hook.clone();
+                let release_hook = release_hook.clone();
+                Box::pin(async move {
+                    entered_hook.notify_one();
+                    release_hook.notified().await;
+                })
+            })),
+            after_insert: None,
+        }))
+        .await;
+
+    let stale_caller = spawn_route_caller(&h, &node_id, RouteKind::Desktop);
+    tokio::time::timeout(Duration::from_secs(3), entered.notified())
+        .await
+        .unwrap();
+
+    // Replacement connection registers and connects while old response is paused before lock.
+    let lease2 = h
+        .register_computer(&node_id, &comp.credential.token, None)
+        .await;
+    let host2 = h
+        .connect_host(
+            "fresh_2",
+            ConnectionAuth {
+                node_id: node_id.clone(),
+                token: lease2.lease_token,
+            },
+        )
+        .await;
+    release.notify_one();
+
+    let stale_status = stale_caller.await.unwrap();
+    assert!(!stale_status.is_success());
+    assert!(server.desktop_tickets().is_empty());
+
+    // Replacement connection itself still works normally.
+    server.set_route_test_hooks(None).await;
+    let fresh_status = spawn_route_caller(&h, &node_id, RouteKind::Desktop)
+        .await
+        .unwrap();
+    assert_eq!(fresh_status, StatusCode::OK);
+    assert!(server
+        .desktop_tickets()
+        .consume(&Actor::regular("alice"), "dt-secret-1", Some("ds-1"))
+        .is_ok());
+
+    host1.disconnect.cancel();
+    host2.disconnect.cancel();
+    let _ = host1.task.await;
+    let _ = host2.task.await;
+    shutdown.cancel();
+    let _ = server_task.await;
 }

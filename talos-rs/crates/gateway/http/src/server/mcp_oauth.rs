@@ -1,6 +1,5 @@
 //! Fixed browser callback; the service resolves recorded actor/node policy by OAuth state.
 use super::{errors::ApiError, state::HttpApiState};
-use agent_protocol::McpOAuthCallbackOutcome;
 use axum::{
     extract::{RawQuery, State},
     http::{header, HeaderValue},
@@ -8,6 +7,7 @@ use axum::{
 };
 use std::sync::Arc;
 use talos_error::ErrorCode;
+use talos_gateway::McpOAuthCallbackOutcome;
 
 pub(super) async fn callback_handler(
     State(state): State<Arc<HttpApiState>>,
@@ -46,7 +46,7 @@ pub(super) async fn callback_handler(
             _ => return Err(invalid()),
         };
         state
-            .app
+            .gateway
             .complete_mcp_oauth_callback(state_value, issuer, outcome)
             .await
             .map_err(ApiError::from_talos_error)

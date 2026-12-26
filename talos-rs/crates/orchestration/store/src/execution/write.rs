@@ -429,12 +429,12 @@ impl SqliteExecutionStore {
             };
             let saved = sqlx::query(
                 "UPDATE sessions SET title='',initial_statistics=?
-                 WHERE session_key=? AND COALESCE(workspace_user_id,user_id)=? AND agent_id=?",
+                 WHERE session_key=? AND COALESCE(workspace_user_id,user_id)=? AND provider_kind=?",
             )
             .bind(super::catalog::encode_initial_statistics(&statistics)?)
             .bind(&session.session_id)
             .bind(&session.workspace.user_id)
-            .bind(&session.agent_id)
+            .bind(session.provider_kind.as_str())
             .execute(&mut *tx)
             .await
             .map_err(database_error)?;
@@ -498,6 +498,7 @@ impl SqliteExecutionStore {
                 .await
                 .map_err(database_error)?;
         }
+        super::native_bindings::delete_bindings_on_reset(&mut tx, session, retire).await?;
         if !retire {
             // Definitions outlive history, but references granting authority
             // to a particular invocation end with its generation.
@@ -790,18 +791,18 @@ async fn bind_execution_session(
     session: &AgentSessionContext,
 ) -> TalosResult<(u64, Option<String>)> {
     sqlx::query(
-        "INSERT INTO sessions(session_key, user_id, agent_id, workspace_id, binding_json)
+        "INSERT INTO sessions(session_key, user_id, provider_kind, workspace_id, binding_json)
          VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(session_key) DO UPDATE SET
              binding_json = excluded.binding_json,
              workspace_id = CASE WHEN sessions.settings IS NULL THEN excluded.workspace_id ELSE sessions.workspace_id END
          WHERE sessions.binding_json IS NULL
            AND COALESCE(sessions.workspace_user_id, sessions.user_id) = excluded.user_id
-           AND sessions.agent_id = excluded.agent_id",
+           AND sessions.provider_kind = excluded.provider_kind",
     )
     .bind(&session.session_id)
     .bind(&session.workspace.user_id)
-    .bind(&session.agent_id)
+    .bind(session.provider_kind.as_str())
     .bind(&session.workspace.workspace_id)
     .bind(encode(session)?)
     .execute(&mut **tx)

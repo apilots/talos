@@ -752,6 +752,9 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<crate::events::TimelineEventNotification>());
     output.push_str(&export::<crate::events::SubscriptionTerminatedEvent>());
     output.push_str(&export::<crate::events::SubscriptionTerminatedReason>());
+    output.push_str(&export::<crate::events::SubscribedActiveTurnChanged>());
+    output.push_str(&export::<crate::events::SubscribedMessageQueueChanged>());
+    output.push_str(&export::<crate::events::SubscribedAutomationChanged>());
     output.push_str(&export::<crate::notifications::ServerNotification>());
     output.push_str(&export::<crate::notifications::InitializedNotification>());
     output.push_str(&export::<crate::server_requests::ServerRequest>());

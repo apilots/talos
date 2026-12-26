@@ -48,7 +48,7 @@ export function ChatSessionContent({ sessionId, agentRef, executionAvailable = t
     setView(next);
   };
   const navigate = useNavigate();
-  const sessionQuery = useSessionQuery(sessionId, true, { includeAgentIdentity: true });
+  const sessionQuery = useSessionQuery(sessionId, true);
   const session = sessionQuery.data;
   const scope = useProductScope();
   const selectComputer = useAppStore((state) => state.selectComputer);
@@ -63,9 +63,11 @@ export function ChatSessionContent({ sessionId, agentRef, executionAvailable = t
     if (agentRef) return;
     if (session?.nodeId) selectComputer(scope, session.nodeId);
   }, [session?.nodeId, sessionId, scope, selectComputer, agentRef]);
+  const boundAgentId = agentRef?.agentId ?? session?.boundAgentId ?? undefined;
   const catalog = useModelsQuery(
     agentRef?.nodeId ?? session?.nodeId ?? "",
-    agentRef?.agentId ?? session?.agentId ?? undefined,
+    boundAgentId,
+    boundAgentId ? undefined : session?.providerKind,
   );
   const { data: modelCatalog, refetch: refreshModels, isError: catalogError } = catalog;
   const computerOffline = computer?.status !== "disabled" &&

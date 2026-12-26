@@ -87,7 +87,13 @@ it("labels the shared Add menu honestly for text-only models and keeps Goal/Loop
   expect(screen.getByText("Add")).toBeVisible();
   expect(screen.getByRole("button", { name: "Goal" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Loop" })).toBeEnabled();
-  expect(screen.getByRole("button", { name: "Upload a file" })).toBeDisabled();
+  const reason = "This model or agent does not support file or image attachments.";
+  expect(screen.getByText(reason)).toBeVisible();
+  for (const name of ["Upload a file", "Choose an existing file"]) {
+    const action = screen.getByRole("button", { name });
+    expect(action).toBeDisabled();
+    expect(action).toHaveAccessibleDescription(reason);
+  }
   expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
 });
 

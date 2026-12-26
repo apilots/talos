@@ -11,9 +11,11 @@ impl super::TimelineEventService {
         let page = self
             .timeline(
                 &first.session_id,
-                agent_protocol::SessionTimelineRequest {
-                    turn_id: Some(first.turn_id.clone()),
-                    sequence: Some(sequence),
+                talos_store::timeline::PositionQuery {
+                    filter: talos_store::timeline::PositionFilter::TurnEvent {
+                        turn_id: first.turn_id.clone(),
+                        sequence,
+                    },
                     limit: Some(1),
                     ..Default::default()
                 },
@@ -30,10 +32,7 @@ impl super::TimelineEventService {
 
     pub(crate) async fn scan_history(
         &self,
-        (coordinator, scope): (
-            &dyn crate::coordinator::AgentCoordinator,
-            &agent_protocol::AgentSessionContext,
-        ),
+        scope: &agent_protocol::AgentSessionContext,
         first: &AgentTurnRef,
         sequence: u64,
         mut visit: impl FnMut(agent_protocol::AgentCommittedEvent) -> TalosResult<bool> + Send,
@@ -43,7 +42,7 @@ impl super::TimelineEventService {
         }
         let mut after_cursor = self.cursor_before_event(first, sequence).await?;
         loop {
-            let page = coordinator
+            let page = self
                 .read_session_events(agent_protocol::AgentSessionEventsParams {
                     session: scope.clone(),
                     after_cursor: after_cursor.clone(),

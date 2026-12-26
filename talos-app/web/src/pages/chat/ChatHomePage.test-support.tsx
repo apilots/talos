@@ -10,7 +10,7 @@ import { setTalosClientFactory, resetTalosClientFactory, type TalosWebClient } f
 export { renderWithQueryClient as render } from "@/shared/test/query-wrapper";
 
 let testProjects = createDefaultProjects();
-const composer = vi.hoisted(() => ({ real: false, nextSession: 0, catalog: vi.fn<(nodeId?: string, agentId?: string) => import("@talos/sdk-browser").ModelListResponse | Error | null | undefined>() }));
+const composer = vi.hoisted(() => ({ real: false, nextSession: 0, catalog: vi.fn<(nodeId?: string, agentId?: string, providerKind?: import("@talos/sdk-browser").AgentProviderKind) => import("@talos/sdk-browser").ModelListResponse | Error | null | undefined>() }));
 const startTurn = vi.hoisted(() => vi.fn());
 const createProjectMutateAsync = vi.fn();
 export const setActiveProjectIdMock = vi.fn((projectId: string) => {
@@ -42,8 +42,8 @@ vi.mock("@/features/chat", async (importOriginal) => {
     mutateAsync: createProjectMutateAsync,
   }),
   generateSessionId: () => `session-${++composer.nextSession}`,
-  useModelsQuery: (nodeId?: string, agentId?: string) => {
-    const catalog = composer.catalog(nodeId, agentId);
+  useModelsQuery: (nodeId?: string, agentId?: string, providerKind?: import("@talos/sdk-browser").AgentProviderKind) => {
+    const catalog = composer.catalog(nodeId, agentId, providerKind);
     if (catalog instanceof Error) return { error: catalog, isError: true };
     return { data: catalog === null ? undefined : catalog ?? {
       defaultPermissionMode: "approveForMe",

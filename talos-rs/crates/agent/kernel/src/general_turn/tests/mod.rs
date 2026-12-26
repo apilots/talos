@@ -51,7 +51,9 @@ impl TestMemoryStore {
     ) -> MemoryFormationParams<'a> {
         MemoryFormationParams {
             session_id: "s1",
-            producer_agent_id: "agent-1",
+            producer: talos_memory::MemoryProducer::Provider(
+                talos_types::AgentProviderKind::Kernel,
+            ),
             dream_memory_store: self,
             memory_scope: scope,
             session_artifact_store: self,
@@ -639,7 +641,8 @@ fn prepared_general_turn(
         session_id: session_id.to_string(),
         user_id: "u1".to_string(),
         invocation_id: invocation_id.to_string(),
-        agent_id: "a1".to_string(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         workspace_id: "default".to_string(),
         project_root: None,
         selected_model: "mock-model".to_string(),
@@ -948,7 +951,8 @@ fn build_ctx_with_stream_for_session(
         session_id: session_id.clone(),
         user_id: "u1".to_string(),
         invocation_id: "i1".to_string(),
-        agent_id: "a1".to_string(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         workspace_id: "w1".to_string(),
         project_root: None,
         input: UserInput {

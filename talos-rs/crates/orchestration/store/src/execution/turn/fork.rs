@@ -9,22 +9,50 @@ use super::RecordRange;
 
 type ForkCheckpoint = (String, i64, String, Option<i64>, Option<i64>);
 
+/// A replay requires no further work. Dropping a prepared fork releases both
+/// Session gates without publishing the child.
+pub enum SessionFork<'a> {
+    Replayed(i64),
+    Prepared(Box<PreparedSessionFork<'a>>),
+}
+
+pub struct PreparedSessionFork<'a> {
+    store: &'a SqliteExecutionStore,
+    source: &'a AgentSessionContext,
+    target: &'a AgentSessionContext,
+    turn: &'a str,
+    generation: u64,
+    cutoff: i64,
+    source_records: Vec<(i64, i64, i64)>,
+    events: Vec<RecordRange>,
+    anchors: Vec<RecordRange>,
+    checkpoints: Vec<ForkCheckpoint>,
+    target_binding: String,
+    gates: (super::events::WriteLease, super::events::WriteLease),
+}
+
 impl SqliteExecutionStore {
-    /// Copy the committed prefix into a fresh, independently owned Session.
-    pub async fn fork_session_history(
-        &self,
-        source: &AgentSessionContext,
-        target: &AgentSessionContext,
-        turn: &str,
-        prepare_target: impl std::future::Future<Output = TalosResult<()>> + Send,
-    ) -> TalosResult<i64> {
+    /// Pin the committed prefix and close the snapshot before returning to the caller.
+    pub async fn prepare_session_fork<'a>(
+        &'a self,
+        source: &'a AgentSessionContext,
+        target: &'a AgentSessionContext,
+        turn: &'a str,
+    ) -> TalosResult<SessionFork<'a>> {
         if source.session_id == target.session_id
             || source.workspace != target.workspace
-            || source.agent_id != target.agent_id
+            || source.provider_kind != target.provider_kind
+            || source.bound_agent_id != target.bound_agent_id
         {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
-                "Fork requires a fresh Session in the same Agent and Workspace.",
+                "Fork requires a fresh Session with the same Provider and Workspace.",
+            ));
+        }
+        if source.bound_agent_id.is_some() || target.bound_agent_id.is_some() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Fork is available for ordinary Provider Sessions only.",
             ));
         }
         let mut sessions = [&source.session_id, &target.session_id];
@@ -49,7 +77,7 @@ impl SqliteExecutionStore {
                     "SELECT MAX(event_offset) FROM execution_events WHERE session_id=? AND generation=0 AND turn_id=?
                      AND json_extract(settlement_json,'$.type')='finished'",
                 ).bind(&target.session_id).bind(turn).fetch_one(&self.pool).await.map_err(database_error)?;
-                return Ok(cutoff.unwrap_or_default());
+                return Ok(SessionFork::Replayed(cutoff.unwrap_or_default()));
             }
             return Err(conflict());
         }
@@ -123,6 +151,7 @@ impl SqliteExecutionStore {
             Some(cutoff),
         )
         .await?;
+        ensure_forkable_source(&mut snapshot, &source.session_id).await?;
         snapshot.commit().await.map_err(database_error)?;
         if let (Some(scope), Some(last_range)) = (source_scope.as_mut(), events.last().copied()) {
             let cutoff_event = self
@@ -131,14 +160,46 @@ impl SqliteExecutionStore {
             scope.last_activity = cutoff_event.occurred_at;
         }
 
-        // Both Session gates are held, but no SQLite transaction spans Provider I/O.
-        // A rejected native boundary must not publish a canonical child.
-        prepare_target.await?;
+        let target_binding =
+            super::super::session_list::attach_stored_session_scope(target, source_scope.as_ref())?;
+        Ok(SessionFork::Prepared(Box::new(PreparedSessionFork {
+            store: self,
+            source,
+            target,
+            turn,
+            generation,
+            cutoff,
+            source_records,
+            events,
+            anchors,
+            checkpoints,
+            target_binding,
+            gates: (first, second),
+        })))
+    }
+}
 
+impl PreparedSessionFork<'_> {
+    /// Copy the pinned prefix once the caller has accepted the fork.
+    pub async fn commit(self) -> TalosResult<i64> {
+        let Self {
+            store,
+            source,
+            target,
+            turn,
+            generation,
+            cutoff,
+            source_records,
+            events,
+            anchors,
+            checkpoints,
+            target_binding,
+            gates,
+        } = self;
         let parent = source.session_id.clone();
         let child = target.session_id.clone();
-        let leases = (first.clone(), second.clone());
-        let (ranges, anchors) = self
+        let leases = gates.clone();
+        let (ranges, anchors) = store
             .spawn_log_task(move |log| {
                 let _leases = leases;
                 log.copy_prefix(&parent, generation, &events, &anchors, &child)
@@ -148,9 +209,10 @@ impl SqliteExecutionStore {
                 TalosError::internal_with_source("Copy execution Turn history.", error)
             })??;
 
-        let mut tx = self.pool.begin().await.map_err(database_error)?;
+        let mut tx = store.pool.begin().await.map_err(database_error)?;
+        ensure_forkable_source(&mut tx, &source.session_id).await?;
         sqlx::query(
-            "INSERT INTO sessions(session_key,user_id,agent_id,workspace_id,binding_json,forked_from_session_id,forked_at_turn_id,log_end)
+            "INSERT INTO sessions(session_key,user_id,provider_kind,workspace_id,binding_json,forked_from_session_id,forked_at_turn_id,log_end)
              VALUES (?,?,?,?,?,?,?,?)
              ON CONFLICT(session_key) DO UPDATE SET
                  binding_json=excluded.binding_json,
@@ -160,16 +222,13 @@ impl SqliteExecutionStore {
                  log_end=excluded.log_end
              WHERE sessions.binding_json IS NULL
                AND COALESCE(sessions.workspace_user_id,sessions.user_id)=excluded.user_id
-               AND sessions.agent_id=excluded.agent_id",
+               AND sessions.provider_kind=excluded.provider_kind",
         )
         .bind(&target.session_id)
         .bind(&target.workspace.user_id)
-        .bind(&target.agent_id)
+        .bind(target.provider_kind.as_str())
         .bind(&target.workspace.workspace_id)
-        .bind(super::super::session_list::attach_stored_session_scope(
-            target,
-            source_scope.as_ref(),
-        )?)
+        .bind(target_binding)
         .bind(&source.session_id)
         .bind(turn)
         .bind(anchors.last().or_else(|| ranges.last()).copied().ok_or_else(conflict)?.end())
@@ -277,7 +336,47 @@ impl SqliteExecutionStore {
                 .bind(anchor.map(|range| range.offset)).bind(anchor.map(|range| range.bytes))
                 .execute(&mut *tx).await.map_err(database_error)?;
         }
-        self.commit_index(tx, (first, second)).await?;
+        store.commit_index(tx, gates).await?;
         Ok(copied_through)
     }
+}
+
+async fn ensure_forkable_source(
+    conn: &mut sqlx::SqliteConnection,
+    session_id: &str,
+) -> TalosResult<()> {
+    let is_child: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM child_sessions WHERE session_id = ?)")
+            .bind(session_id)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(database_error)?;
+    if is_child {
+        return Err(TalosError::new(
+            ErrorCode::InvalidRequest,
+            "Subagent child Sessions cannot be forked.",
+        ));
+    }
+    let has_agents_table: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='agents')",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    if has_agents_table {
+        let bound_to_agent: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM agents WHERE pending=0 AND conversation_session_id=?)",
+        )
+        .bind(session_id)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(database_error)?;
+        if bound_to_agent {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Fork is available for ordinary Provider Sessions only.",
+            ));
+        }
+    }
+    Ok(())
 }

@@ -7967,14 +7967,14 @@
     },
     "DesktopComputerIdentityResponse": {
       "properties": {
-        "controlPlaneEndpoint": {
+        "connectionsEndpoint": {
           "type": [
             "string",
             "null"
           ]
         },
-        "controlPlaneTrustedCaPem": {
-          "description": "Public PEM roots for this control plane, when custom trust is configured.",
+        "connectionsTrustedCaPem": {
+          "description": "Public PEM roots for this Connections service, when custom trust is configured.",
           "type": [
             "string",
             "null"
@@ -12970,9 +12970,10 @@
       "type": "string"
     },
     "ModelListRequest": {
+      "additionalProperties": false,
       "properties": {
         "agentId": {
-          "description": "Query a bound Agent by ID or discover a Provider by kind before creation. Supply at most one.",
+          "description": "Bound Agent to inspect; mutually exclusive with `provider_kind`.",
           "type": [
             "string",
             "null"
@@ -12994,7 +12995,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Provider to inspect; mutually exclusive with `agent_id`. Omitted defaults to the Kernel Provider."
         },
         "refresh": {
           "description": "Force a fresh Provider probe and rewrite the persisted observation snapshot.",
@@ -16102,8 +16104,14 @@
         "accepted": {
           "type": "boolean"
         },
-        "agentId": {
-          "type": "string"
+        "boundAgentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "providerKind": {
+          "$ref": "#/definitions/AgentProviderKind"
         },
         "subagent": {
           "$ref": "#/definitions/SubagentRef"
@@ -16114,7 +16122,7 @@
       },
       "required": [
         "accepted",
-        "agentId",
+        "providerKind",
         "subagent",
         "turn"
       ],
@@ -16172,7 +16180,7 @@
               "type": "string"
             },
             "params": {
-              "$ref": "#/definitions/SessionActiveTurnChangedNotification"
+              "$ref": "#/definitions/SubscribedActiveTurnChanged"
             }
           },
           "required": [
@@ -16442,7 +16450,7 @@
               "type": "string"
             },
             "params": {
-              "$ref": "#/definitions/MessageQueueChangedNotification"
+              "$ref": "#/definitions/SubscribedMessageQueueChanged"
             }
           },
           "required": [
@@ -16460,7 +16468,7 @@
               "type": "string"
             },
             "params": {
-              "$ref": "#/definitions/AutomationChangedNotification"
+              "$ref": "#/definitions/SubscribedAutomationChanged"
             }
           },
           "required": [
@@ -16578,23 +16586,6 @@
           "type": "object"
         }
       ]
-    },
-    "SessionActiveTurnChangedNotification": {
-      "additionalProperties": false,
-      "description": "Live invalidation of the existing active Turn projection, without an Agent event or execution claim. Subscribers recover through the original API.",
-      "properties": {
-        "sessionId": {
-          "type": "string"
-        },
-        "state": {
-          "$ref": "#/definitions/SessionActiveTurnStatus"
-        }
-      },
-      "required": [
-        "sessionId",
-        "state"
-      ],
-      "type": "object"
     },
     "SessionActiveTurnRequest": {
       "additionalProperties": false,
@@ -17032,9 +17023,6 @@
     "SessionGetRequest": {
       "additionalProperties": false,
       "properties": {
-        "includeAgentIdentity": {
-          "type": "boolean"
-        },
         "passive": {
           "description": "Background refreshes may only read an already running execution runtime.",
           "type": "boolean"
@@ -17320,7 +17308,7 @@
     "SessionInfo": {
       "additionalProperties": false,
       "properties": {
-        "agentId": {
+        "boundAgentId": {
           "type": [
             "string",
             "null"
@@ -17388,6 +17376,9 @@
             "null"
           ]
         },
+        "providerKind": {
+          "$ref": "#/definitions/AgentProviderKind"
+        },
         "sessionKind": {
           "$ref": "#/definitions/SessionKind"
         },
@@ -17429,6 +17420,7 @@
         "messageCount",
         "modelSelection",
         "nodeId",
+        "providerKind",
         "sessionKind",
         "sourceProvider",
         "sourceType",
@@ -17447,7 +17439,7 @@
     "SessionListEntry": {
       "description": "A live Session list row. Activity is derived from existing Turn facts; immutable SessionInfo and synchronized metadata remain unchanged.",
       "properties": {
-        "agentId": {
+        "boundAgentId": {
           "type": [
             "string",
             "null"
@@ -17519,6 +17511,9 @@
             "null"
           ]
         },
+        "providerKind": {
+          "$ref": "#/definitions/AgentProviderKind"
+        },
         "sessionKind": {
           "$ref": "#/definitions/SessionKind"
         },
@@ -17561,6 +17556,7 @@
         "messageCount",
         "modelSelection",
         "nodeId",
+        "providerKind",
         "sessionKind",
         "sourceProvider",
         "sourceType",
@@ -17572,14 +17568,11 @@
     "SessionListRequest": {
       "additionalProperties": false,
       "properties": {
-        "agentId": {
+        "boundAgentId": {
           "type": [
             "string",
             "null"
           ]
-        },
-        "includeAgentIdentity": {
-          "type": "boolean"
         },
         "limit": {
           "default": null,
@@ -17612,6 +17605,16 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "providerKind": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentProviderKind"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -17890,7 +17893,6 @@
         "http",
         "sdk",
         "cli",
-        "telegram",
         "web_socket",
         "system"
       ],
@@ -17901,7 +17903,6 @@
       "enum": [
         "http",
         "desktop",
-        "im",
         "cli",
         "ws",
         "system"
@@ -18888,13 +18889,6 @@
       "additionalProperties": false,
       "description": "Request payload used by clients to start a turn in a session.",
       "properties": {
-        "agentId": {
-          "description": "Explicit Agent on the selected Computer when creating a Session; immutable thereafter.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "clientRequestId": {
           "default": null,
           "type": [
@@ -18950,6 +18944,17 @@
             "string",
             "null"
           ]
+        },
+        "providerKind": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentProviderKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Explicit execution Provider when creating an ordinary Session; omitted for dedicated Agent first Turn or continuation."
         },
         "sessionId": {
           "type": "string"
@@ -19156,8 +19161,11 @@
     "SubagentSnapshot": {
       "description": "Durable child identity paired with its projected execution state.",
       "properties": {
-        "agentId": {
-          "type": "string"
+        "boundAgentId": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "latestUpdate": {
           "anyOf": [
@@ -19172,13 +19180,16 @@
         "outcome": {
           "$ref": "#/definitions/SubagentOutcome"
         },
+        "providerKind": {
+          "$ref": "#/definitions/AgentProviderKind"
+        },
         "subagent": {
           "$ref": "#/definitions/SubagentRef"
         }
       },
       "required": [
-        "agentId",
         "outcome",
+        "providerKind",
         "subagent"
       ],
       "type": "object"
@@ -19186,8 +19197,14 @@
     "SubagentSpawnResult": {
       "description": "Exact durable child identity and the initial Turn accepted for execution.",
       "properties": {
-        "agentId": {
-          "type": "string"
+        "boundAgentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "providerKind": {
+          "$ref": "#/definitions/AgentProviderKind"
         },
         "subagent": {
           "$ref": "#/definitions/SubagentRef"
@@ -19197,7 +19214,7 @@
         }
       },
       "required": [
-        "agentId",
+        "providerKind",
         "subagent",
         "turn"
       ],
@@ -19408,6 +19425,63 @@
         }
       },
       "required": [
+        "sessionId",
+        "subscriptionId"
+      ],
+      "type": "object"
+    },
+    "SubscribedActiveTurnChanged": {
+      "description": "Live invalidation of the existing active Turn projection, without an Agent event or execution claim. Subscribers recover through the original API.",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/definitions/SessionActiveTurnStatus"
+        },
+        "subscriptionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "state",
+        "subscriptionId"
+      ],
+      "type": "object"
+    },
+    "SubscribedAutomationChanged": {
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "subscriptionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "subscriptionId"
+      ],
+      "type": "object"
+    },
+    "SubscribedMessageQueueChanged": {
+      "description": "Live invalidation signal emitted after a visible queue mutation.",
+      "properties": {
+        "revision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "subscriptionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "revision",
         "sessionId",
         "subscriptionId"
       ],

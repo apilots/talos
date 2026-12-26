@@ -11,12 +11,13 @@ pub mod session;
 
 mod sqlite_helpers;
 
-pub use execution::SqliteExecutionAutomationStore;
+pub use execution::{timeline, CommandReplay, ProfileRetention, SqliteExecutionAutomationStore};
 pub use execution::{
-    ExecutionHistoryMessages, ExecutionTitleText, PrimarySessionEntry, PrimarySessionPage,
-    PrimarySessionState, RecordRange, SessionHistoryState, SessionListQuery, SessionPageCursor,
-    SessionScope, SqliteExecutionStore, TurnLog, WorktreeOperationRecord, WorktreeRemoval,
-    EXECUTION_ACTIVATION, EXECUTION_SCHEMA,
+    CancelledDispatchBoundary, ExecutionHistoryMessages, ExecutionTitleText, NativeBindingKey,
+    PreparedSessionFork, PrimarySessionEntry, PrimarySessionPage, PrimarySessionState, RecordRange,
+    SessionFork, SessionHistoryState, SessionListQuery, SessionPageCursor, SessionScope,
+    SqliteExecutionStore, TurnLog, WorktreeOperationRecord, WorktreeRemoval, EXECUTION_ACTIVATION,
+    EXECUTION_SCHEMA,
 };
 pub use sqlite_helpers::{in_memory_storage, in_memory_storage_with_max_connections};
 

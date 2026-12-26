@@ -25,7 +25,7 @@ const computers = { list: vi.fn(), read: vi.fn(), local: vi.fn() };
 beforeEach(() => {
   vi.resetAllMocks();
   desktop.active = false;
-  desktop.identity.mockResolvedValue({ nodeId: "desktop-node", controlPlaneEndpoint: null });
+  desktop.identity.mockResolvedValue({ nodeId: "desktop-node", connectionsEndpoint: null });
   useAppStore.setState({
     selectedComputers: {},
     connection: {
@@ -74,7 +74,7 @@ it.each([
   ["desktop-node", "local", false],
 ] as const)("offline directory: Desktop identity %s grants configuration of %s = %s", async (identityNodeId, selectedId, allowed) => {
   desktop.active = true;
-  desktop.identity.mockResolvedValue({ nodeId: identityNodeId, controlPlaneEndpoint: null });
+  desktop.identity.mockResolvedValue({ nodeId: identityNodeId, connectionsEndpoint: null });
   computers.read.mockRejectedValue(new TypeError("Directory unavailable"));
   const scope = connectionScope(useAppStore.getState().connection);
   useAppStore.getState().selectComputer(scope, selectedId);
@@ -92,7 +92,7 @@ it.each([
   ["remote-node", false],
 ] as const)("keeps configuration of %s pending after an immediate directory miss until Desktop identity resolves", async (selectedId, allowed) => {
   desktop.active = true;
-  let resolveIdentity!: (identity: { nodeId: string; controlPlaneEndpoint: null }) => void;
+  let resolveIdentity!: (identity: { nodeId: string; connectionsEndpoint: null }) => void;
   desktop.identity.mockImplementation(() => new Promise((resolve) => { resolveIdentity = resolve; }));
   computers.read.mockRejectedValue(new TalosApiError({ code: "resourceNotFound", message: "Not found", localization: null }));
   const scope = connectionScope(useAppStore.getState().connection);
@@ -104,7 +104,7 @@ it.each([
   await waitFor(() => expect(query.getQueryState(["talos", scope, "computer", selectedId])?.status).toBe("error"));
   expect(query.getQueryState(["talos", scope, "local-computer"])?.status).toBe("pending");
   expect(result.current).toBeUndefined();
-  await act(() => { resolveIdentity({ nodeId: "desktop-node", controlPlaneEndpoint: null });  return Promise.resolve(); });
+  await act(() => { resolveIdentity({ nodeId: "desktop-node", connectionsEndpoint: null });  return Promise.resolve(); });
   await waitFor(() => expect(result.current).toBe(allowed));
 });
 

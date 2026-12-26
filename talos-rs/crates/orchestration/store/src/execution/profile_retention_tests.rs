@@ -42,17 +42,13 @@ async fn retention_stops_after_configured_batch_limit() {
     let now = DateTime::<Utc>::from_timestamp(2 * 24 * 60 * 60, 0).unwrap();
     assert_eq!(
         execution
-            .retain_profile(
-                "user-1",
-                agent_protocol::ProfileRetentionRequest {
-                    completed_before_ms: now.timestamp_millis() - 24 * 60 * 60 * 1_000,
-                    batch_size: 1,
-                    max_batches: 2,
-                }
-            )
+            .retain_profile(crate::ProfileRetention {
+                completed_before_ms: now.timestamp_millis() - 24 * 60 * 60 * 1_000,
+                batch_size: 1,
+                max_batches: 2,
+            })
             .await
-            .unwrap()
-            .deleted,
+            .unwrap(),
         2
     );
 

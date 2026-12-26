@@ -14,16 +14,16 @@ describe("DesktopAppServerController runtime health", () => {
     const controller = new DesktopAppServerController({ bridgeFactory: () => bridge, onActiveTurnChanged, onMessageQueueChanged, onAutomationChanged, onRuntimeState });
     await controller.connect();
     await controller.invoke("event/subscribe", { sessionId: "shared", turnId: null, sinceEventId: null, replayLimit: null, closeWhenIdle: false, closeOnTerminal: false });
-    const active = { sessionId: "shared", state: { activeTurn: null, latestEventId: null } };
+    const active = { subscriptionId: "sub-1", sessionId: "shared", state: { activeTurn: null, latestEventId: null } };
     bridge.emitNotification({ jsonrpc: "2.0", method: "session/activeTurnChanged", params: active });
-    bridge.emitNotification({ jsonrpc: "2.0", method: "messageQueue/changed", params: { sessionId: "shared", revision: 2 } });
+    bridge.emitNotification({ jsonrpc: "2.0", method: "messageQueue/changed", params: { subscriptionId: "sub-1", sessionId: "shared", revision: 2 } });
     bridge.emitNotification({ jsonrpc: "2.0", method: "desktop/computer/failed", params: { code: AppProtocol.ErrorCode.ServiceUnavailable, message: "Computer unavailable", localization: null } });
     bridge.emitNotification({ jsonrpc: "2.0", method: "desktop/computer/ready", params: null });
-    bridge.emitNotification({ jsonrpc: "2.0", method: "automation/changed", params: { sessionId: "shared" } });
-    bridge.emitNotification({ jsonrpc: "2.0", method: "automation/changed", params: { sessionId: "other-session" } });
-    expect(onAutomationChanged.mock.calls).toEqual([[{ sessionId: "shared" }]]);
+    bridge.emitNotification({ jsonrpc: "2.0", method: "automation/changed", params: { subscriptionId: "sub-1", sessionId: "shared" } });
+    bridge.emitNotification({ jsonrpc: "2.0", method: "automation/changed", params: { subscriptionId: "sub-1", sessionId: "other-session" } });
+    expect(onAutomationChanged.mock.calls).toEqual([[{ subscriptionId: "sub-1", sessionId: "shared" }]]);
     expect(onActiveTurnChanged).toHaveBeenCalledWith(active);
-    expect(onMessageQueueChanged).toHaveBeenCalledWith({ sessionId: "shared", revision: 2 });
+    expect(onMessageQueueChanged).toHaveBeenCalledWith({ subscriptionId: "sub-1", sessionId: "shared", revision: 2 });
     expect(onRuntimeState.mock.calls).toEqual([
       [{ kind: "starting", message: null }],
       [{ kind: "ready", message: null }],

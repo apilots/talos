@@ -83,7 +83,9 @@ struct ObservedDelayTool {
     max_concurrent: Arc<AtomicUsize>,
 }
 
-struct AgentIdentityTool(Arc<Mutex<Option<String>>>);
+type ObservedIdentity = Option<(talos_types::AgentProviderKind, Option<String>)>;
+
+struct AgentIdentityTool(Arc<Mutex<ObservedIdentity>>);
 struct PermissionModeTool(Arc<Mutex<Option<talos_types::UserPermissionMode>>>);
 struct PendingTool;
 pub(super) struct CountingTool {
@@ -200,10 +202,11 @@ impl Tool for AgentIdentityTool {
         Some(json!({ "type": "object", "additionalProperties": false }))
     }
     async fn execute_payload(&self, _: Value, ctx: ToolContext) -> TalosResult<ToolOutputPayload> {
+        let caller = ctx.trusted_caller(talos_error::ErrorCode::ToolExecutionFailed, "missing")?;
         self.0
             .lock()
             .unwrap()
-            .replace(ctx.agent_id().unwrap_or_default().to_string());
+            .replace((caller.provider_kind, caller.bound_agent_id));
         Ok(ToolOutputPayload::success_text("ok"))
     }
 }
@@ -257,19 +260,26 @@ impl Tool for ObservedDelayTool {
 }
 
 #[tokio::test]
-async fn tool_execution_context_propagates_the_trusted_agent_id() {
+async fn tool_execution_context_propagates_the_trusted_identity() {
     let registry = Arc::new(ToolRegistry::new());
     let observed = Arc::new(Mutex::new(None));
     registry.register(Arc::new(AgentIdentityTool(observed.clone())));
     let ctx = ToolExecutionContext {
-        agent_id: "reviewer".to_string(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: Some("reviewer".to_string()),
         ..test_execution_context()
     };
     SequentialToolExecutor
         .execute(&ctx, registry, &[tool_call("call-1", "Read", json!({}))])
         .await
         .unwrap();
-    assert_eq!(observed.lock().unwrap().as_deref(), Some("reviewer"));
+    assert_eq!(
+        observed.lock().unwrap().as_ref(),
+        Some(&(
+            talos_types::AgentProviderKind::Kernel,
+            Some("reviewer".to_string()),
+        ))
+    );
 }
 
 #[tokio::test]
@@ -281,7 +291,7 @@ async fn tool_execution_context_propagates_resolved_permission_mode() {
     kernel_config.tools.sandbox_policy.user_permission_mode =
         talos_config::ToolUserPermissionModeConfig::AskForApproval;
     let ctx = ToolExecutionContext {
-        agent_id: "reviewer".to_string(),
+        bound_agent_id: Some("reviewer".to_string()),
         kernel_config: Arc::new(kernel_config),
         ..test_execution_context()
     };
@@ -368,7 +378,8 @@ pub(super) fn test_execution_context() -> ToolExecutionContext {
         browser_uploads: Vec::new(),
         session_id: "s1".to_string(),
         turn_id: "turn-1".to_string(),
-        agent_id: "agent-1".to_string(),
+        provider_kind: talos_types::AgentProviderKind::Kernel,
+        bound_agent_id: None,
         workspace_id: "default".to_string(),
         user_id: "u1".to_string(),
         project_root: None,

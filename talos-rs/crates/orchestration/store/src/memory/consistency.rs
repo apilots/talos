@@ -82,17 +82,10 @@ impl MemoryStore {
     ) -> TalosResult<Vec<ParsedMemorySource>> {
         let current = current_content
             .map(|content| {
-                source_from_markdown(
-                    &edit.scope.workspace_id,
-                    &edit.scope.user_id,
-                    source_path,
-                    content,
-                    edit.timezone,
-                )
+                source_from_markdown(&edit.scope.user_id, source_path, content, edit.timezone)
             })
             .transpose()?;
         let updated = source_from_markdown(
-            &edit.scope.workspace_id,
             &edit.scope.user_id,
             source_path,
             edit.updated,

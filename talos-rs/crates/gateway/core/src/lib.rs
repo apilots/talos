@@ -1,38 +1,30 @@
-#![recursion_limit = "512"]
-
 mod automation;
 mod computers;
 mod file;
+mod forwarding;
 mod fs;
-#[macro_use]
-mod gateway_defaults;
-pub mod gateway;
-pub mod gateway_service;
 mod profile;
 mod project;
-
 mod session;
 mod turn;
 mod user_auth;
-
-pub use gateway::Gateway;
 
 use std::sync::Arc;
 use talos_error::TalosResult;
 use talos_service::TalosService;
 
-pub struct ServiceGateway {
+pub use talos_service::{
+    read_trusted_ca, FileByteStream, McpOAuthCallbackOutcome, TimelineSubscription,
+    TimelineSubscriptionCloseReason, TimelineSubscriptionClosed, TimelineSubscriptionMessage,
+};
+
+pub struct Gateway {
     pub(crate) service: Arc<TalosService>,
 }
 
-impl ServiceGateway {
+impl Gateway {
     pub fn new(service: Arc<TalosService>) -> Self {
         Self { service }
-    }
-
-    pub(crate) async fn start(&self) -> TalosResult<()> {
-        tracing::info!("Starting gateway...");
-        Ok(())
     }
 }
 

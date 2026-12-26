@@ -19,9 +19,9 @@ export function serverFetch(runtime: DesktopAppServerController): typeof fetch {
   function connection() {
     return configured ??= runtime.invoke<AppProtocol.DesktopComputerIdentityResponse>("desktop/computerIdentity", null)
       .then(identity => {
-        if (!identity.controlPlaneEndpoint) throw new Error("The Desktop Server is unavailable.");
-        const origin = trustedServerUrl(identity.controlPlaneEndpoint);
-        const ca = identity.controlPlaneTrustedCaPem;
+        if (!identity.connectionsEndpoint) throw new Error("The Desktop Server is unavailable.");
+        const origin = trustedServerUrl(identity.connectionsEndpoint);
+        const ca = identity.connectionsTrustedCaPem;
         // Deployments may trust their self-signed server certificate directly.
         const dispatcher = ca ? new Agent({ connect: { ca: [...getCACertificates("default"), ca], allowPartialTrustChain: true } }) : undefined;
         return { origin, dispatcher };

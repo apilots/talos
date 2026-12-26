@@ -5,7 +5,7 @@ type UserRole = "user" | "admin";
 
 export interface ConnectionState {
   desktopRuntimeState?: import("@talos/sdk-app-server/desktop").TalosRuntimeState;
-  controlPlaneEndpoint?: string;
+  connectionsEndpoint?: string;
   authError?: import("@talos/sdk-core").AppProtocol.ApiError;
   authToken: string;
   authStatus: AuthStatus;

@@ -54,7 +54,7 @@ function select(nodeId: string) {
 beforeEach(() => {
   vi.resetAllMocks();
   desktop.active = false;
-  desktop.identity.mockResolvedValue({ nodeId: rows[0].nodeId, controlPlaneEndpoint: null });
+  desktop.identity.mockResolvedValue({ nodeId: rows[0].nodeId, connectionsEndpoint: null });
   useAppStore.setState({
     selectedComputers: {},
     connection: {

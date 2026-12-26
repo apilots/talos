@@ -299,6 +299,7 @@ impl ConnectionsDirectory {
         let deadline = deadline_from_unix_secs(lease_expires_at);
         self.install_live_lease(&saved.node_id, lease_token_hash, deadline)
             .await;
+        self.notify_revoked(&saved.node_id);
         Ok(lease_response(
             saved.node_id,
             saved.owner_user_id,

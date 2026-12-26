@@ -12,8 +12,8 @@ use std::{
     time::Duration,
 };
 use talos_app_protocol::relay::{
-    RelayCapability, RelayHeader, RelayLane, RelayPreviewOrigin, RelayRequestHead, RelayToHost,
-    RELAY_CHUNK_BYTES, RELAY_MAX_STREAMS,
+    RelayHeader, RelayLane, RelayPreviewOrigin, RelayRequestHead, RelayRouteRegistration,
+    RelayToHost, RELAY_CHUNK_BYTES, RELAY_MAX_STREAMS,
 };
 use talos_auth::Actor;
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -141,10 +141,12 @@ impl RelayServer {
         let mut identity = actor.clone();
         identity.access_token = None;
         identity.auth_disabled = false;
-        let supports_route_registration = connection
-            .negotiated
-            .agreed_capabilities
-            .contains(&RelayCapability::ResponseRouteRegistration);
+        let request_path = parts.uri.path().to_owned();
+        let callback_origin = parts
+            .extensions
+            .get::<talos_app_protocol::relay::RelayCallbackOrigin>()
+            .map(|origin| origin.0.clone());
+        let has_callback_origin = callback_origin.is_some();
         let head = RelayRequestHead {
             stream_id: id,
             identity: talos_app_protocol::relay::RelayRequestIdentity(identity),
@@ -156,18 +158,11 @@ impl RelayServer {
                 .into(),
             headers: export_headers(&parts.headers)?,
             lane,
-            callback_origin: parts
+            callback_origin,
+            preview_origin: parts
                 .extensions
-                .get::<talos_app_protocol::relay::RelayCallbackOrigin>()
+                .get::<RelayPreviewOrigin>()
                 .map(|origin| origin.0.clone()),
-            preview_origin: supports_route_registration
-                .then(|| {
-                    parts
-                        .extensions
-                        .get::<RelayPreviewOrigin>()
-                        .map(|origin| origin.0.clone())
-                })
-                .flatten(),
         };
         head.validate()?;
         let (pending, reply, receiver) = Stream::new();
@@ -215,41 +210,27 @@ impl RelayServer {
             result=tokio::time::timeout(Duration::from_secs(300),reply)=>result.map_err(|_|state::unavailable())?.map_err(|_|state::unavailable())??,
         };
         if (200..300).contains(&head.status) {
+            if let Err(error) = validate_required_route_registration(
+                &request_path,
+                has_callback_origin,
+                head.route_registration.as_ref(),
+            ) {
+                pending.fail(error.clone()).await;
+                let _ = connection
+                    .outgoing
+                    .control(RelayToHost::Cancel { stream_id: id });
+                return Err(error);
+            }
             if let Some(registration) = head.route_registration.as_ref() {
-                if !supports_route_registration {
-                    let error = TalosError::new(
-                        ErrorCode::InvalidRequest,
-                        "Relay host sent route registration without negotiated capability.",
-                    );
-                    pending.fail(error.clone()).await;
-                    return Err(error);
-                }
-                let current_principal = self
-                    .inner
-                    .authority
-                    .authenticate_lease(&connection.auth)
-                    .await;
-                let lease_valid = match current_principal {
-                    Ok(p)
-                        if p.node_id == computer_id
-                            && p.owner_user_id == actor.user_id
-                            && !p.cancellation.is_cancelled()
-                            && *p.deadline.borrow() > tokio::time::Instant::now()
-                            && !connection.cancel.is_cancelled() =>
-                    {
-                        Ok(())
-                    }
-                    Ok(_) => Err(state::unavailable()),
-                    Err(error) => Err(error),
-                };
-                if let Err(error) = lease_valid {
+                if connection.cancel.is_cancelled() || connection.auth.node_id != computer_id {
+                    let error = state::unavailable();
                     pending.fail(error.clone()).await;
                     return Err(error);
                 }
                 if let Err(error) = self
                     .inner
                     .authority
-                    .register_response_route(actor, computer_id, registration)
+                    .register_response_route(actor, &connection.auth, registration)
                     .await
                 {
                     pending.fail(error.clone()).await;
@@ -302,6 +283,30 @@ struct ResponseState {
     pending: Arc<Stream>,
     stream_id: u64,
     _guard: StreamGuard,
+}
+
+fn validate_required_route_registration(
+    request_path: &str,
+    has_callback_origin: bool,
+    registration: Option<&RelayRouteRegistration>,
+) -> TalosResult<()> {
+    match request_path {
+        "/v1/desktop/open" => match registration {
+            Some(RelayRouteRegistration::DesktopMedia { .. }) => Ok(()),
+            _ => Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Relayed desktop open response requires desktop media route registration.",
+            )),
+        },
+        "/v1/mcp/servers/auth/start" if has_callback_origin => match registration {
+            Some(RelayRouteRegistration::McpOAuthCallback { .. }) => Ok(()),
+            _ => Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Relayed public MCP OAuth start response requires callback route registration.",
+            )),
+        },
+        _ => Ok(()),
+    }
 }
 async fn send_body(
     connection: Arc<Connection>,

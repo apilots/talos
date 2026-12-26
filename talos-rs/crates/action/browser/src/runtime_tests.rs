@@ -15,6 +15,7 @@ pub(super) struct Backend {
     first: tokio::sync::Notify,
     pub(super) next: tokio::sync::Notify,
     pub(super) desktop: AtomicBool,
+    pub(super) desktop_peer: std::sync::Mutex<Option<tokio::net::TcpStream>>,
     hold_cleanup: AtomicBool,
     cleanup_started: tokio::sync::Notify,
     cleanup_continue: tokio::sync::Notify,
@@ -38,6 +39,7 @@ impl Backend {
             first: Default::default(),
             next: Default::default(),
             desktop: AtomicBool::new(false),
+            desktop_peer: Default::default(),
             hold_cleanup: AtomicBool::new(false),
             cleanup_started: Default::default(),
             cleanup_continue: Default::default(),
@@ -51,11 +53,12 @@ impl BrowserBackend for Backend {
     fn desktop(&self) -> BrowserFuture<'_, tokio::net::TcpStream> {
         Box::pin(async {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            Ok(
-                tokio::net::TcpStream::connect(listener.local_addr().unwrap())
-                    .await
-                    .unwrap(),
-            )
+            let stream = tokio::net::TcpStream::connect(listener.local_addr().unwrap())
+                .await
+                .unwrap();
+            let (peer, _) = listener.accept().await.unwrap();
+            *self.desktop_peer.lock().unwrap() = Some(peer);
+            Ok(stream)
         })
     }
     fn readiness(&self, _: BrowserTargetKind) -> BrowserReadiness {

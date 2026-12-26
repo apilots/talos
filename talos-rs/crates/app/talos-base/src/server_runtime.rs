@@ -1,7 +1,5 @@
 //! Assemble the existing cloud product, control plane and optional Relay.
 use super::*;
-use crate::channel_server::ChannelServer;
-use talos_channel::TelegramChannel;
 use talos_gateway_http::{HttpServer, ServerLifecycle, ServerLifecycleState};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
@@ -12,13 +10,12 @@ pub struct TalosServerRuntime {
     service: Arc<TalosService>,
     pub(super) host: Arc<application_host::ApplicationHost>,
     http_server: HttpServer,
-    channel_server: Option<ChannelServer>,
     gateway_url: String,
     shutdown_token: CancellationToken,
     lifecycle: Arc<ServerLifecycle>,
     automation: Automation,
     _native_job_host: Arc<dyn talos_service::NativeJobHost>,
-    execution_host: Option<Arc<talos_service::runtime::ExecutionHost>>,
+    execution_host: Option<Arc<assembly::ExecutionHost>>,
     resource_stop: tokio_util::sync::CancellationToken,
     _resource_stop_guard: Arc<tokio_util::sync::DropGuard>,
     connections_session:
@@ -109,7 +106,6 @@ impl TalosServerRuntime {
             service,
             host,
             http_server,
-            channel_server,
             gateway_url: _,
             shutdown_token,
             lifecycle,
@@ -140,9 +136,6 @@ impl TalosServerRuntime {
         let mut tasks = JoinSet::new();
         let shutdown_token_for_http = shutdown_token.clone();
         tasks.spawn(async move { http_server.run_with_shutdown(shutdown_token_for_http).await });
-        if let Some(channel_server) = channel_server {
-            tasks.spawn(async move { channel_server.run().await });
-        }
         if let Some(transport) = execution_host.clone() {
             tasks.spawn(async move {
                 transport.stopped().await;
@@ -165,40 +158,18 @@ impl TalosServerRuntime {
         signal_task.abort();
         quiesce_task.abort();
 
-        let background_result = match &host.execution {
-            Some(execution) => execution.shutdown_background_tasks().await,
-            None => Ok(()),
-        };
         let shutdown_result = application_automation::shutdown_server(
-            host.execution.as_ref(),
+            &host,
+            execution_host.as_deref(),
             &automation,
             &service,
+            Some(&connections_session),
+            Some(&resource_stop),
             &lifecycle,
         )
         .await;
-        let registration = match connections_session.lock().await.take() {
-            Some(registration) => registration.shutdown().await,
-            None => Ok(()),
-        };
-        let result = application_automation::combine(result, registration);
-        let result = application_automation::combine(result, background_result);
-        let result = match &host.execution {
-            Some(execution) => {
-                application_automation::combine(result, execution.browser().shutdown().await)
-            }
-            None => result,
-        };
-        let result = application_automation::combine(result, host.shutdown().await);
-        let result = application_automation::combine(result, shutdown_result);
-        let result = match &execution_host {
-            Some(host) => application_automation::combine(result, host.shutdown().await),
-            None => result,
-        };
         auth_service.shutdown().await;
-        {
-            resource_stop.cancel();
-            result
-        }
+        application_automation::combine(result, shutdown_result)
     }
 }
 
@@ -218,8 +189,7 @@ pub(super) async fn start_server_after_startup(
     .await?;
 
     let mut http_server = HttpServer::new(
-        runtime.service.clone(),
-        runtime.event_service.clone(),
+        runtime.gateway.clone(),
         runtime.auth_service.clone(),
         config.clone(),
         config.gateway.host.clone(),
@@ -249,19 +219,6 @@ pub(super) async fn start_server_after_startup(
         shutdown_token.clone(),
     );
 
-    let enable_channels = options
-        .as_ref()
-        .and_then(|value| value.enable_channels)
-        .unwrap_or(true);
-    let channel_server = if enable_channels {
-        let mut channel_server =
-            ChannelServer::new(Arc::new(config.clone()), runtime.service.clone());
-        channel_server.register(Box::new(TelegramChannel::new()));
-        Some(channel_server)
-    } else {
-        None
-    };
-
     Ok(TalosServerRuntime {
         auth_service: runtime.auth_service,
         service: runtime.service,
@@ -276,7 +233,6 @@ pub(super) async fn start_server_after_startup(
         _resource_stop_guard: runtime._resource_stop_guard,
         connections_session: runtime.connections_session,
         http_server,
-        channel_server,
     })
 }
 

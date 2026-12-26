@@ -2,7 +2,8 @@ use std::path::PathBuf;
 
 use talos_config::EffectiveWorkspace;
 use talos_types::{
-    talos::TalosSessionEnvironment, AgentTurnRef, ModelInfo, ModelSelection, UserPermissionMode,
+    talos::TalosSessionEnvironment, AgentProviderKind, AgentTurnRef, ModelInfo, ModelSelection,
+    UserPermissionMode,
 };
 
 /// Immutable Session binding used to acquire one in-process Agent Session.
@@ -12,11 +13,13 @@ use talos_types::{
 /// session identifier.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AgentSessionContext {
-    pub agent_id: String,
+    pub provider_kind: AgentProviderKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_agent_id: Option<String>,
     pub session_id: String,
     pub workspace: EffectiveWorkspace,
     /// Execution-bound definition, persisted with the first admitted Session.
-    /// Missing values preserve existing default Kernel Session semantics.
+    /// Absent for ordinary Provider Sessions.
     pub definition: Option<talos_types::AgentDefinitionInfo>,
 }
 
@@ -24,13 +27,15 @@ impl AgentSessionContext {
     /// Carry the authorized identity between product and execution runtime. Only execution
     /// ingress can resolve a local path. Journal reads need no active definition.
     pub fn from_saved_ids(
-        agent_id: String,
+        provider_kind: AgentProviderKind,
+        bound_agent_id: Option<String>,
         session_id: String,
         workspace_id: String,
         user_id: String,
     ) -> Self {
         Self {
-            agent_id,
+            provider_kind,
+            bound_agent_id,
             session_id,
             workspace: EffectiveWorkspace {
                 workspace_id,

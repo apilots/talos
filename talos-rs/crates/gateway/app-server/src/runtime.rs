@@ -6,8 +6,8 @@ use desktop_host::{complete_host_error, complete_host_response};
 
 mod notifications;
 use notifications::{
-    emit_failure_watch_update, map_subscription_close_reason, send_active_turn_changed, send_event,
-    send_message_queue_changed, send_subscription_terminated, wait_failure_change,
+    emit_failure_watch_update, send_active_turn_changed, send_event, send_message_queue_changed,
+    send_subscription_terminated, wait_failure_change,
 };
 
 use std::sync::Arc;
@@ -23,9 +23,10 @@ use talos_app_protocol::requests::{
     InitializeResponse, ServerInfo,
 };
 use talos_app_protocol::version::ProtocolVersion;
+use talos_auth::Actor;
 use talos_error::{ApiError, ErrorCode, TalosError, TalosResult};
+use talos_gateway::{TimelineSubscription, TimelineSubscriptionMessage};
 use talos_logging::report_error;
-use talos_service::{Actor, TimelineSubscription, TimelineSubscriptionMessage};
 use talos_types::ApiResponse;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, OwnedSemaphorePermit};
@@ -132,7 +133,6 @@ where
 {
     let max_incoming_frame_bytes = max_incoming_frame_bytes.max(1);
     let (outgoing_tx, outgoing_rx) = mpsc::channel(config.outgoing_capacity.max(1));
-    let mut writer_task = tokio::spawn(write_loop(writer, outgoing_rx));
     let browser_requests = config
         .desktop_host
         .as_ref()
@@ -144,6 +144,7 @@ where
                 error.to_api_error().message,
             )
         })?;
+    let mut writer_task = tokio::spawn(write_loop(writer, outgoing_rx));
     // Read Host replies independently of request execution and output forwarding.
     let subscriptions = Arc::new(subscriptions::Subscriptions::new(
         config.subscription_capacity,
@@ -280,9 +281,7 @@ where
 
         const DRAIN_BACKGROUND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
-        if let Err(err) = app.drain_background_tasks(DRAIN_BACKGROUND_TIMEOUT).await {
-            report_error(&err.context("drain background tasks during shutdown"));
-        }
+        let drain = app.drain_background_tasks(DRAIN_BACKGROUND_TIMEOUT).await;
 
         // Keep subscriptions alive while background drains run so final turn events can still be
         // forwarded. After the drain boundary, abort them explicitly; idle subscriptions wait on
@@ -301,7 +300,13 @@ where
                 )),
             }
         }
-        Ok(())
+        drain.map_err(|error| {
+            report_error(&error.context("drain background tasks during shutdown"));
+            AppServerErrorBody::new(
+                AppServerErrorCode::InternalError,
+                "Failed to drain app-server background tasks.",
+            )
+        })
     };
     let (_, _, result) = tokio::join!(read_loop, host_loop, serve_loop);
     result
@@ -594,7 +599,7 @@ async fn forward_subscription(
     while let Some(message) = source.events.recv().await {
         match message {
             TimelineSubscriptionMessage::ActiveTurnChanged(change) => {
-                if send_active_turn_changed(*change, &outgoing_tx)
+                if send_active_turn_changed(&subscription_id, *change, &outgoing_tx)
                     .await
                     .is_err()
                 {
@@ -610,7 +615,7 @@ async fn forward_subscription(
                 }
             }
             TimelineSubscriptionMessage::MessageQueueChanged(change) => {
-                if send_message_queue_changed(change, &outgoing_tx)
+                if send_message_queue_changed(&subscription_id, change, &outgoing_tx)
                     .await
                     .is_err()
                 {
@@ -618,7 +623,7 @@ async fn forward_subscription(
                 }
             }
             TimelineSubscriptionMessage::AutomationChanged(change) => {
-                if notifications::send_automation_changed(change, &outgoing_tx)
+                if notifications::send_automation_changed(&subscription_id, change, &outgoing_tx)
                     .await
                     .is_err()
                 {
@@ -629,7 +634,7 @@ async fn forward_subscription(
                 let _ = send_subscription_terminated(
                     &subscription_id,
                     &session_id,
-                    map_subscription_close_reason(closed.reason),
+                    closed.reason,
                     &closed.message,
                     closed.error,
                     &outgoing_tx,

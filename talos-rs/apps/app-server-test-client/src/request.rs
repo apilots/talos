@@ -1,4 +1,6 @@
-use talos_sdk::{AgentUserContent, AgentUserInput, ModelRef, ModelSelection, StartTurnRequest};
+use talos_sdk::{
+    AgentProviderKind, AgentUserContent, AgentUserInput, ModelRef, ModelSelection, StartTurnRequest,
+};
 
 pub(super) fn start_turn_request(
     session_id: &str,
@@ -6,7 +8,7 @@ pub(super) fn start_turn_request(
     client_request_id: Option<String>,
 ) -> StartTurnRequest {
     StartTurnRequest {
-        agent_id: None,
+        provider_kind: Some(AgentProviderKind::Kernel),
         git_placement: None,
         node_id: None,
         session_id: session_id.to_string(),

@@ -12,10 +12,7 @@ use tokio_stream::StreamExt;
 
 use talos_agent_api::{RecoverTimelineResponse, TimelineEvent};
 use talos_app_protocol::events::timeline_event_method;
-use talos_app_protocol::events::{SubscriptionTerminatedEvent, SubscriptionTerminatedReason};
-use talos_service::{
-    TimelineSubscriptionCloseReason, TimelineSubscriptionClosed, TimelineSubscriptionMessage,
-};
+use talos_gateway::{TimelineSubscriptionClosed, TimelineSubscriptionMessage};
 use talos_types::{RecoverTimelineRequest, SubscribeTimelineRequest};
 
 use super::access::SelectedActor;
@@ -28,6 +25,7 @@ pub(super) struct TimelineEventsQuery {
     limit: Option<usize>,
     turn_id: Option<String>,
     close_when_idle: Option<bool>,
+    close_on_terminal: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -44,7 +42,7 @@ pub(super) async fn subscribe_timeline_events_handler(
     Query(query): Query<TimelineEventsQuery>,
 ) -> Result<Response, ApiError> {
     let after_event_id = parse_cursor(query.after_event_id, &headers);
-    let close_on_terminal = query.turn_id.is_some();
+    let close_on_terminal = query.close_on_terminal.unwrap_or(query.turn_id.is_some());
     let close_when_idle = query.close_when_idle.unwrap_or(true);
     let limit = query
         .limit
@@ -52,7 +50,7 @@ pub(super) async fn subscribe_timeline_events_handler(
         .max(1);
 
     let subscription = state
-        .app
+        .gateway
         .open_timeline_subscription(
             &actor,
             SubscribeTimelineRequest {
@@ -138,25 +136,8 @@ pub(super) async fn recover_timeline_handler(
 fn timeline_subscription_closed_sse_event(
     closed: TimelineSubscriptionClosed,
 ) -> Result<Event, serde_json::Error> {
-    let data = serde_json::to_string(&SubscriptionTerminatedEvent {
-        reason: map_subscription_close_reason(closed.reason),
-        message: closed.message,
-        error: closed.error,
-    })?;
+    let data = serde_json::to_string(&closed)?;
     Ok(Event::default().event("subscription/terminated").data(data))
-}
-
-fn map_subscription_close_reason(
-    reason: TimelineSubscriptionCloseReason,
-) -> SubscriptionTerminatedReason {
-    match reason {
-        TimelineSubscriptionCloseReason::Completed => SubscriptionTerminatedReason::Completed,
-        TimelineSubscriptionCloseReason::Interrupted => SubscriptionTerminatedReason::Interrupted,
-        TimelineSubscriptionCloseReason::ServerShutdown => {
-            SubscriptionTerminatedReason::ServerShutdown
-        }
-        TimelineSubscriptionCloseReason::Lagged => SubscriptionTerminatedReason::Lagged,
-    }
 }
 
 fn parse_cursor(query_after_event_id: Option<String>, headers: &HeaderMap) -> Option<String> {

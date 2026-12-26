@@ -65,7 +65,7 @@ progress and cancellation.
 Web uses `TalosClient` over HTTP/SSE to its selected management service. For
 its local Computer, Desktop uses `AppServerClient` through typed preload IPC and
 JSON-RPC stdio. Its bundled
-app-server retains Service, Store, and Coordinator. Verified
+app-server retains `Gateway`, `TalosService`, and Store. Verified
 login enrolls or restores this same Computer's personal UUID through the central
 Server. Registration does not replace the management runtime or its data.
 After persisting the Computer credential, Desktop publishes the Server-confirmed

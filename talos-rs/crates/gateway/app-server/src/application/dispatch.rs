@@ -3,7 +3,7 @@ use super::*;
 
 talos_app_protocol::gateway_method_policy! {
     app_server_dispatch_policy, standard;
-    no_arg: TrajectoryCapabilities;
+    no_arg: TrajectoryCapabilities, ComputerLocal;
     reject:
         Initialize, DesktopStreamOpen, DesktopStreamSend, DesktopStreamClose,
         DesktopComputerIdentity, DesktopComputerEnroll, TurnStart, EventSubscribe, EventUnsubscribe;
@@ -13,20 +13,9 @@ macro_rules! dispatch_arm {
     (@policy reject $self:ident, $actor:ident, $variant:ident, $fn:ident, $params:ident) => {
         Err(ApiError::new(ErrorCode::InvalidRequest))
     };
-    (@policy standard $self:ident, $actor:ident, ComputerLocal, $fn:ident, $params:ident) => {
-        to_value(
-            $self
-                .app
-                .local_computer($actor)
-                .await
-                .map_err(talos_error_to_api_error)?,
-        )
-    };
     (@policy no_arg $self:ident, $actor:ident, $variant:ident, $fn:ident, $params:ident) => {
         to_value(
-            $self
-                .gateway
-                .$fn($actor)
+            Box::pin(async move { $self.gateway.$fn($actor).await })
                 .await
                 .map_err(talos_error_to_api_error)?,
         )
@@ -35,9 +24,7 @@ macro_rules! dispatch_arm {
         let mut request = $params;
         request.replay_limit = Some(request.replay_limit.unwrap_or($self.replay_limit).max(1));
         to_value(
-            $self
-                .gateway
-                .$fn($actor, request)
+            Box::pin(async move { $self.gateway.$fn($actor, request).await })
                 .await
                 .map_err(talos_error_to_api_error)?,
         )
@@ -47,35 +34,33 @@ macro_rules! dispatch_arm {
             request,
             data_base64,
         } = $params;
-        let data =
-            decode_file_upload_data(&data_base64, $self.app.files.limits().max_upload_bytes)?;
+        let data = decode_file_upload_data(&data_base64, $self.gateway.max_upload_bytes())?;
         let body = Box::pin(futures_util::stream::iter([Ok(data)]));
         to_value(
-            $self
-                .gateway
-                .upload_file($actor, request, body)
+            Box::pin(async move { $self.gateway.upload_file($actor, request, body).await })
                 .await
                 .map_err(talos_error_to_api_error)?,
         )
     }};
     (@policy standard $self:ident, $actor:ident, AuthLoginStart, $fn:ident, $params:ident) => {
         to_value(
-            $self
-                .gateway
-                .start_cloud_login(
-                    $actor,
-                    $params,
-                    talos_auth::CloudLoginPersistence::LocalCache,
-                )
-                .await
-                .map_err(talos_error_to_api_error)?,
+            Box::pin(async move {
+                $self
+                    .gateway
+                    .start_cloud_login(
+                        $actor,
+                        $params,
+                        talos_auth::CloudLoginPersistence::LocalCache,
+                    )
+                    .await
+            })
+            .await
+            .map_err(talos_error_to_api_error)?,
         )
     };
     (@policy standard $self:ident, $actor:ident, $variant:ident, $fn:ident, $params:ident) => {
         to_value(
-            $self
-                .gateway
-                .$fn($actor, $params)
+            Box::pin(async move { $self.gateway.$fn($actor, $params).await })
                 .await
                 .map_err(talos_error_to_api_error)?,
         )

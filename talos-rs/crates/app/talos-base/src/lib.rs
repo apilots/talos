@@ -1,6 +1,4 @@
 #[cfg(feature = "server")]
-pub mod channel_server;
-#[cfg(feature = "server")]
 mod server_routing;
 #[cfg(feature = "server")]
 mod server_runtime;
@@ -21,8 +19,7 @@ use talos_config::Config;
 use talos_error::{TalosError, TalosResult};
 use talos_gateway::Gateway;
 use talos_logging::LogGuard;
-use talos_service::coordinator::Coordinator;
-use talos_service::{TalosService, TimelineEventService};
+use talos_service::TalosService;
 
 pub use talos_upgrade::{ClientAccess, LocalProduct};
 use tracing::info;
@@ -30,7 +27,8 @@ use tracing::info;
 #[cfg(feature = "server")]
 const TALOS_WEBUI_DIR_ENV: &str = "TALOS_WEBUI_DIR";
 
-mod agent_resource_authorization;
+#[cfg(test)]
+mod agent_resource_tests;
 mod application_account_refresh;
 mod application_automation;
 mod application_computer_directory;
@@ -41,7 +39,10 @@ mod application_host;
 mod application_native_jobs;
 mod application_runtime;
 mod application_storage;
+pub mod assembly;
+mod browser_host;
 mod computer_management;
+mod configured_provider;
 pub mod connections_client;
 #[cfg(all(test, feature = "relay-client"))]
 mod connections_e2e_tests;
@@ -51,8 +52,12 @@ mod desktop_cloud;
 mod desktop_enrollment;
 mod desktop_media;
 mod desktop_relay;
-mod dream_memory_maintenance;
+#[cfg(all(test, feature = "relay-client"))]
+mod desktop_relay_fixture;
+#[cfg(test)]
+mod dream_memory_maintenance_tests;
 mod host_identity;
+mod llm_provider;
 mod management_host;
 mod native_job_controls;
 #[cfg(feature = "relay-client")]
@@ -62,20 +67,16 @@ mod startup;
 #[cfg(test)]
 pub(crate) use application_runtime::build_application_runtime_with_migration_dir;
 
-pub use agent_protocol::SessionScanScope;
-
-/// Local owner diagnostics and background Session scan scope.
+/// Local owner diagnostics and runtime role policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionOwnershipPolicy {
     pub kind: talos_error::SessionOwnerKind,
-    pub scan_scope: agent_protocol::SessionScanScope,
 }
 
 impl Default for SessionOwnershipPolicy {
     fn default() -> Self {
         Self {
             kind: talos_error::SessionOwnerKind::Server,
-            scan_scope: agent_protocol::SessionScanScope::All,
         }
     }
 }
@@ -95,7 +96,6 @@ pub struct TalosServerOptions {
     pub port: Option<u16>,
     pub logging_stdout: Option<bool>,
     pub auth_disabled: Option<bool>,
-    pub enable_channels: Option<bool>,
     pub webui_dir: Option<PathBuf>,
     pub session_ownership: Option<SessionOwnershipPolicy>,
 }
@@ -113,9 +113,8 @@ pub struct EmbeddedAppServer {
 pub struct TalosProductRuntime {
     pub config: Config,
     pub service: Arc<TalosService>,
-    pub event_service: Arc<TimelineEventService>,
     pub auth_service: Arc<dyn AuthService>,
-    pub gateway: Arc<dyn Gateway>,
+    pub gateway: Arc<Gateway>,
 }
 pub struct EmbeddedProductServer {
     pub log_guard: LogGuard,
@@ -126,8 +125,8 @@ pub struct EmbeddedProductServer {
 pub struct TalosApplicationRuntime {
     pub(crate) host: Arc<application_host::ApplicationHost>,
     pub(crate) host_id: String,
-    pub(crate) execution: Option<talos_service::runtime::ExecutionRuntime>,
-    pub(crate) execution_host: Option<Arc<talos_service::runtime::ExecutionHost>>,
+    pub(crate) execution: Option<assembly::ExecutionRuntime>,
+    pub(crate) execution_host: Option<Arc<assembly::ExecutionHost>>,
     pub(crate) resource_stop: tokio_util::sync::CancellationToken,
     _resource_stop_guard: Arc<tokio_util::sync::DropGuard>,
     pub(crate) connections_session:
@@ -135,11 +134,13 @@ pub struct TalosApplicationRuntime {
     pub(crate) registration_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
     pub config: Config,
     pub service: Arc<TalosService>,
-    pub event_service: Arc<TimelineEventService>,
     pub auth_service: Arc<dyn AuthService>,
-    pub gateway: Arc<dyn Gateway>,
-    pub coordinator: Arc<Coordinator>,
+    pub gateway: Arc<Gateway>,
     #[cfg(test)]
+    #[cfg_attr(
+        not(any(feature = "server", feature = "relay-client")),
+        expect(dead_code)
+    )]
     pub(crate) session_store: Arc<dyn talos_store::session::SessionStore>,
     automation: Automation,
     _native_job_host: Arc<dyn talos_service::NativeJobHost>,
@@ -248,24 +249,37 @@ pub fn exit_with_error(context: &str, error: TalosError) -> ! {
 }
 
 /// Stops local execution and drains product delivery before subscriptions close.
-/// The runtime alone owns final Coordinator and Provider teardown.
+/// The runtime alone owns final execution and Provider teardown.
 struct ProductDeliveryDrain {
-    execution: talos_service::runtime::ExecutionRuntime,
-    service: Arc<TalosService>,
+    host: Arc<application_host::ApplicationHost>,
+    execution_host: Arc<assembly::ExecutionHost>,
     automation: Automation,
+}
+
+impl ProductDeliveryDrain {
+    fn new(runtime: &TalosApplicationRuntime) -> TalosResult<Self> {
+        Ok(Self {
+            host: runtime.host.clone(),
+            execution_host: runtime
+                .execution_host
+                .clone()
+                .ok_or_else(|| TalosError::internal("Stdio requires an execution host."))?,
+            automation: runtime.automation.clone(),
+        })
+    }
 }
 
 #[async_trait::async_trait]
 impl BackgroundTaskDrain for ProductDeliveryDrain {
     async fn drain(&self, timeout: Duration) -> TalosResult<()> {
-        let result = self.automation.shutdown().await;
-        self.service.begin_execution_drain();
-        let result =
-            application_automation::combine(result, self.execution.stop_execution(timeout).await);
-        application_automation::combine(
-            result,
-            application_automation::drain_execution_delivery(&self.service, timeout).await,
+        application_automation::drain_runtime(
+            &self.host,
+            Some(&self.execution_host),
+            &self.automation,
+            &self.host.service,
+            timeout,
         )
+        .await
     }
 }
 
@@ -309,6 +323,24 @@ async fn run_json_rpc_stdio_after_startup(
         product,
     )
     .await?;
+    let result = serve_stdio(
+        &runtime,
+        &config,
+        desktop_host_name,
+        max_incoming_frame_bytes,
+    )
+    .await;
+    let result = application_automation::combine(result, runtime.shutdown().await);
+    runtime.auth_service.shutdown().await;
+    result
+}
+
+async fn serve_stdio(
+    runtime: &TalosApplicationRuntime,
+    config: &Config,
+    desktop_host_name: Option<String>,
+    max_incoming_frame_bytes: usize,
+) -> TalosResult<()> {
     let desktop_host_bridge = if desktop_host_name.is_some() {
         let bridge = talos_app_server::DesktopHostBridge::new();
         runtime
@@ -322,26 +354,18 @@ async fn run_json_rpc_stdio_after_startup(
         None
     };
     let replay_limit = config.agent.timeline_replay_batch_size.max(1);
-    let service = runtime.service.clone();
     let app = Arc::new(
-        talos_app_server::TalosApplicationAdapter::new(service.clone(), replay_limit)
-            .with_drain_provider(Box::new(ProductDeliveryDrain {
-                execution: runtime
-                    .execution
-                    .clone()
-                    .expect("Computer composition owns its embedded execution runtime"),
-                service: service.clone(),
-                automation: runtime.automation.clone(),
-            }))
+        talos_app_server::TalosApplicationAdapter::new(runtime.gateway.clone(), replay_limit)
+            .with_drain_provider(Box::new(ProductDeliveryDrain::new(runtime)?))
             .with_cloud_api_base_url(config.cloud.api_base_url.clone()),
     );
     let validator = Arc::new(talos_app_server::AuthServiceCredentialValidator::new(
         runtime.auth_service.clone(),
-        service.account.clone(),
+        runtime.gateway.clone(),
     ));
     let app: Arc<dyn talos_app_server::AppServerApplication> = match desktop_host_name {
         Some(device_name) => Arc::new(desktop_application::DesktopApplication::new(
-            &runtime,
+            runtime,
             device_name,
             app,
             desktop_host_bridge
@@ -349,13 +373,13 @@ async fn run_json_rpc_stdio_after_startup(
                 .expect("Desktop host bridge is composed together"),
         )),
         None => Arc::new(desktop_application::DesktopApplication::new(
-            &runtime,
+            runtime,
             config.agent.name.clone(),
             app,
             talos_app_server::DesktopHostBridge::new(),
         )),
     };
-    let result = talos_app_server::run_stdio_with_max_frame_bytes(
+    talos_app_server::run_stdio_with_max_frame_bytes(
         app,
         validator,
         talos_app_server::AppServerConfig {
@@ -373,15 +397,7 @@ async fn run_json_rpc_stdio_after_startup(
             "App-server failed to serve the connection; technical details were withheld.",
             error,
         )
-    });
-    runtime.host.shutdown_refreshes().await;
-    let result = application_automation::combine(result, runtime.shutdown().await);
-    let result = application_automation::combine(result, runtime.shutdown_host().await);
-    runtime.auth_service.shutdown().await;
-    {
-        runtime.resource_stop.cancel();
-        result
-    }
+    })
 }
 
 /// Product capability discovery reports assembly, independently of account settings.
@@ -421,7 +437,6 @@ fn desktop_session_options() -> TalosServerOptions {
     TalosServerOptions {
         session_ownership: Some(SessionOwnershipPolicy {
             kind: talos_error::SessionOwnerKind::Desktop,
-            scan_scope: agent_protocol::SessionScanScope::All,
         }),
         ..TalosServerOptions::default()
     }
@@ -452,4 +467,4 @@ mod tests;
 #[cfg(test)]
 mod agent_inventory_isolation_tests;
 
-pub use talos_service::runtime::run_browser_mcp;
+pub use talos_browser::run_stdio as run_browser_mcp;

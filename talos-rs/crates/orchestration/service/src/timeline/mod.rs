@@ -1,19 +1,24 @@
-mod active_turn_snapshot;
+mod access;
 mod cursor;
 pub(crate) mod delivery;
-mod event_log;
+mod events;
 pub(crate) mod mapping;
 mod positions;
-mod recovery;
+mod replay;
+mod snapshot;
 mod subscription;
+mod trajectory;
 mod turn_events;
 mod types;
 
 pub use cursor::TimelineEventId;
-pub use event_log::TimelineEventService;
+pub use events::TimelineEventService;
 pub use subscription::TimelineSubscriptionService;
 pub use talos_agent_api::TimelineCursorStatus;
 pub use types::{
     TimelineEventStream, TimelineSubscribeCommand, TimelineSubscription,
     TimelineSubscriptionCloseReason, TimelineSubscriptionClosed, TimelineSubscriptionMessage,
 };
+
+#[cfg(test)]
+mod trajectory_tests;

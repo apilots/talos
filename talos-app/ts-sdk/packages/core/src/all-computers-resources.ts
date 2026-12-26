@@ -99,9 +99,9 @@ export async function listAllComputersProjects(
 
 /** Options for {@link listAllComputersSessions}. */
 export interface ListAllComputersSessionsOptions {
+  providerKind?: AppProtocol.AgentProviderKind | null;
+  boundAgentId?: string | null;
   projectId?: string | null;
-  agentId?: string | null;
-  includeAgentIdentity?: boolean;
   limit?: number | null;
   offset?: number | null;
   cursor?: string;
@@ -149,9 +149,9 @@ export async function listAllComputersSessions(
         for (;;) {
           const response = await deps.listComputerSessions(computer.nodeId, {
             nodeId: computer.nodeId,
+            providerKind: options.providerKind ?? null,
+            boundAgentId: options.boundAgentId ?? null,
             projectId: options.projectId ?? null,
-            agentId: options.agentId ?? null,
-            ...(options.includeAgentIdentity ? { includeAgentIdentity: true } : {}),
             limit: pageOptions.limit,
             offset: batchOffset,
           }, options.signal);
@@ -180,9 +180,9 @@ export async function listAllComputersSessions(
     if (!pending) {
       pending = deps.listComputerSessions(computer.nodeId, {
         nodeId: computer.nodeId,
+        providerKind: options.providerKind ?? null,
+        boundAgentId: options.boundAgentId ?? null,
         projectId: options.projectId ?? null,
-        agentId: options.agentId ?? null,
-        ...(options.includeAgentIdentity ? { includeAgentIdentity: true } : {}),
         limit: null,
         offset: null,
       }, options.signal).then((response) => response.sessions);

@@ -2,13 +2,15 @@
 
 import { createQueryWrapper } from "@/shared/test/query-wrapper";
 import { QueryClient } from "@tanstack/react-query";
-import { act, renderHook, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileInfo } from "@talos/sdk-browser";
 
 import { useAppStore } from "@/shared/store/app-store";
 import { fileMetadataKey } from "../api";
 import { classifyFile, formatFileMeta, getFileExtension, useFilesPage } from "./useFilesPage";
+
+afterEach(cleanup);
 
 const selection = vi.hoisted(() => ({ nodeId: "local", cloud: { list: vi.fn(), read: vi.fn() } }));
 

@@ -11,7 +11,7 @@ use talos_agent_api::{
 };
 use talos_app_protocol::requests::ClientRequestParams;
 use talos_app_server::{AppServerApplication, TalosApplicationAdapter};
-use talos_service::manager::files::FileService;
+use talos_service::file::FileService;
 use talos_store::file::SqliteFileStore;
 use talos_store::session::{SessionRecord, SessionStore, SqliteSessionStore};
 use talos_types::talos::{SessionSourceProvider, SessionSourceType, TalosToolProgressKind};
@@ -39,8 +39,7 @@ pub(crate) async fn get_response(router: Router, path: &str) -> axum::response::
         .uri(path)
         .body(Body::empty())
         .expect("request should build");
-    router
-        .oneshot(request)
+    Box::pin(router.oneshot(request))
         .await
         .expect("request should succeed")
 }
@@ -58,8 +57,7 @@ pub(crate) async fn post_json(
     if let Some(key) = idempotency_key {
         request = request.header("idempotency-key", key);
     }
-    router
-        .oneshot(request.body(body.into()).expect("request should build"))
+    Box::pin(router.oneshot(request.body(body.into()).expect("request should build")))
         .await
         .unwrap_or_else(|error| panic!("POST {path} failed: {error}"))
 }
@@ -79,8 +77,8 @@ pub(super) async fn rpc_body(
     params: ClientRequestParams,
 ) -> Value {
     let method = params.method();
-    TalosApplicationAdapter::new(state.app.clone(), 32)
-        .dispatch(actor, rpc_request(params))
+    let adapter = TalosApplicationAdapter::new(state.gateway.clone(), 32);
+    Box::pin(adapter.dispatch(actor, rpc_request(params)))
         .await
         .unwrap_or_else(|error| panic!("{method:?} failed through App Server: {error:?}"))
         .body
@@ -92,17 +90,21 @@ pub(super) async fn shared_get<T: serde::de::DeserializeOwned>(
     path: &str,
     params: ClientRequestParams,
 ) -> T {
-    let response = get_response(test_router(state.clone()), path).await;
-    assert_eq!(response.status(), StatusCode::OK, "GET {path}");
-    let http: Value = response_success_json(response).await;
-    let rpc = rpc_body(
-        state,
-        &talos_service::Actor::regular("static-token"),
-        params,
-    )
-    .await;
-    assert_eq!(http, rpc, "HTTP and App Server disagree for {path}");
-    serde_json::from_value(http).unwrap()
+    let state = state.clone();
+    Box::pin(async move {
+        let response = get_response(test_router(state.clone()), path).await;
+        assert_eq!(response.status(), StatusCode::OK, "GET {path}");
+        let http: Value = response_success_json(response).await;
+        let rpc = rpc_body(
+            &state,
+            &talos_service::Actor::regular("static-token"),
+            params,
+        )
+        .await;
+        assert_eq!(http, rpc, "HTTP and App Server disagree for {path}");
+        serde_json::from_value(http).unwrap()
+    })
+    .await
 }
 
 fn rpc_request(
@@ -188,7 +190,8 @@ pub(crate) async fn test_session_store() -> (Arc<SqliteSessionStore>, talos_serv
         .insert_session_record(&SessionRecord {
             session_kind: talos_types::SessionKind::Standard,
             id: "mock-session".to_string(),
-            agent_id: "default".to_string(),
+            provider_kind: talos_types::AgentProviderKind::Kernel,
+            bound_agent_id: None,
             tree_root_session_id: None,
             workspace_id: "default".to_string(),
             title: "Untitled Session".to_string(),

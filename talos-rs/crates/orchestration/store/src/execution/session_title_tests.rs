@@ -148,7 +148,8 @@ async fn register_session(
             .await
             .unwrap();
     let mut record = crate::test_support::test_session_record(session_id);
-    record.agent_id = session().agent_id;
+    record.provider_kind = session().provider_kind;
+    record.bound_agent_id = session().bound_agent_id;
     record.user_id = session().workspace.user_id;
     record.workspace_id = session().workspace.workspace_id;
     if let Some(title) = title {

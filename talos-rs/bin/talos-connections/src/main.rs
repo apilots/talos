@@ -18,11 +18,19 @@ use tracing::{info, warn};
 
 const TALOS_WEBUI_DIR_ENV: &str = "TALOS_WEBUI_DIR";
 const TALOS_CONNECTIONS_ALLOWED_ORIGINS_ENV: &str = "TALOS_CONNECTIONS_ALLOWED_ORIGINS";
+const TALOS_CONNECTIONS_PUBLIC_ORIGIN_ENV: &str = "TALOS_CONNECTIONS_PUBLIC_ORIGIN";
+const TALOS_CONNECTIONS_TRUST_FORWARDED_PROTO_ENV: &str = "TALOS_CONNECTIONS_TRUST_FORWARDED_PROTO";
+
+struct CliOptions {
+    allowed_origins: Vec<String>,
+    public_origin: Option<String>,
+    trust_forwarded_proto: bool,
+}
 
 #[tokio::main]
 async fn main() {
-    let cli_allowed_origins = match parse_cli_args() {
-        Ok(Some(origins)) => origins,
+    let cli = match parse_cli_args() {
+        Ok(Some(opts)) => opts,
         Ok(None) => return,
         Err(message) => {
             eprintln!("{message}");
@@ -31,15 +39,17 @@ async fn main() {
         }
     };
 
-    if let Err(error) = run(cli_allowed_origins).await {
+    if let Err(error) = run(cli).await {
         talos_logging::report_error(&error);
         eprintln!("talos-connections error: {}", error.to_api_error().message);
         std::process::exit(1);
     }
 }
 
-fn parse_cli_args() -> Result<Option<Vec<String>>, String> {
+fn parse_cli_args() -> Result<Option<CliOptions>, String> {
     let mut allowed_origins = Vec::new();
+    let mut public_origin = None;
+    let mut trust_forwarded_proto = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -64,10 +74,44 @@ fn parse_cli_args() -> Result<Option<Vec<String>>, String> {
                 }
                 allowed_origins.push(value.to_string());
             }
+            "--public-origin" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "missing value for --public-origin".to_string())?;
+                public_origin = Some(value);
+            }
+            _ if arg.starts_with("--public-origin=") => {
+                let value = arg.trim_start_matches("--public-origin=");
+                if value.is_empty() {
+                    return Err("missing value for --public-origin".to_string());
+                }
+                public_origin = Some(value.to_string());
+            }
+            "--trust-forwarded-proto" => {
+                trust_forwarded_proto = true;
+            }
             _ => return Err(format!("unknown talos-connections argument: {arg}")),
         }
     }
-    Ok(Some(allowed_origins))
+    Ok(Some(CliOptions {
+        allowed_origins,
+        public_origin,
+        trust_forwarded_proto,
+    }))
+}
+
+fn resolve_public_origin(cli_origin: Option<String>) -> Option<String> {
+    cli_origin
+        .or_else(|| std::env::var(TALOS_CONNECTIONS_PUBLIC_ORIGIN_ENV).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn resolve_trust_forwarded_proto(cli_flag: bool) -> bool {
+    cli_flag
+        || std::env::var(TALOS_CONNECTIONS_TRUST_FORWARDED_PROTO_ENV)
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
 }
 
 fn resolve_allowed_origins(cli_origins: Vec<String>) -> Vec<String> {
@@ -89,7 +133,7 @@ fn resolve_allowed_origins(cli_origins: Vec<String>) -> Vec<String> {
     origins
 }
 
-async fn run(cli_allowed_origins: Vec<String>) -> TalosResult<()> {
+async fn run(cli: CliOptions) -> TalosResult<()> {
     if std::env::var_os("TALOS_CONFIG").is_none() {
         talos_config::refresh_default_config_template()?;
         talos_config::upgrade_default_config()?;
@@ -125,13 +169,18 @@ async fn run(cli_allowed_origins: Vec<String>) -> TalosResult<()> {
     let cloud_auth_url =
         (!config.cloud.web_base_url.trim().is_empty()).then(|| config.cloud.web_base_url.clone());
     let webui_dir = resolve_webui_dir();
-    let allowed_origins = resolve_allowed_origins(cli_allowed_origins);
+    let allowed_origins = resolve_allowed_origins(cli.allowed_origins);
+    let public_origin = resolve_public_origin(cli.public_origin);
+    let trust_forwarded_proto = resolve_trust_forwarded_proto(cli.trust_forwarded_proto);
     let server = ConnectionsServer::new(
         store,
         auth,
         ConnectionsConfig {
             preview_base_url: config.storage.files.preview_base_url.clone(),
             callback_origin,
+            public_origin,
+            trust_forwarded_proto,
+            listener_tls: false,
             cloud_auth_url,
             allowed_origins,
             ..Default::default()
@@ -243,7 +292,7 @@ fn canonical_or_original(path: PathBuf) -> PathBuf {
 
 fn print_help() {
     println!(
-        "Talos Connections {}\n\nUsage:\n  talos-connections [--allowed-origin <ORIGIN>]\n  talos-connections --version\n  talos-connections --help\n\nEnv:\n  TALOS_CONNECTIONS_ALLOWED_ORIGINS  Comma-separated cross-origin browser origins",
+        "Talos Connections {}\n\nUsage:\n  talos-connections [--allowed-origin <ORIGIN>] [--public-origin <ORIGIN>] [--trust-forwarded-proto]\n  talos-connections --version\n  talos-connections --help\n\nEnv:\n  TALOS_CONNECTIONS_ALLOWED_ORIGINS        Comma-separated cross-origin browser origins\n  TALOS_CONNECTIONS_PUBLIC_ORIGIN          Public browser origin (scheme + host + port)\n  TALOS_CONNECTIONS_TRUST_FORWARDED_PROTO  Trust X-Forwarded-Proto from reverse proxy (true/1)",
         env!("CARGO_PKG_VERSION")
     );
 }

@@ -208,6 +208,12 @@ impl ApplicationHost {
     }
 }
 
+const ACCOUNT_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
+
+async fn wait_for_account_retry(failed_at: tokio::time::Instant) {
+    tokio::time::sleep_until(failed_at + ACCOUNT_RETRY_DELAY).await;
+}
+
 async fn maintain_account(
     host: std::sync::Weak<ApplicationHost>,
     mut updates: tokio::sync::watch::Receiver<Actor>,
@@ -233,9 +239,12 @@ async fn maintain_account(
             }
             .await
         };
+        // Synchronous error reporting can resolve a backtrace. Its time counts
+        // toward the backoff from the failed attempt, even on a busy host.
+        let failed_at = tokio::time::Instant::now();
         let failed = result.is_err();
         let retryable = result.as_ref().is_err_and(refresh_retryable);
-        let retry_after_seconds = retryable.then_some(5_u64);
+        let retry_after_seconds = retryable.then_some(ACCOUNT_RETRY_DELAY.as_secs());
         match result {
             Err(error) => {
                 let span = tracing::warn_span!("account_host_initialization_failed", account_id = %actor.user_id, ?phase, ?wake_reason, elapsed_ms = started.elapsed().as_millis() as u64, retry_after_seconds);
@@ -249,7 +258,7 @@ async fn maintain_account(
         drop(owner);
         if failed {
             wake_reason = tokio::select! {
-                _ = tokio::time::sleep(std::time::Duration::from_secs(5)), if retryable => RefreshWake::TemporaryFailureRetry,
+                _ = wait_for_account_retry(failed_at), if retryable => RefreshWake::TemporaryFailureRetry,
                 changed = updates.changed() => {
                     if changed.is_err() { break }
                     RefreshWake::AccountOrComputerChanged

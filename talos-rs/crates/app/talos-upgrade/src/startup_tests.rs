@@ -203,6 +203,18 @@ async fn legacy_talos_db_is_rejected_with_conflict_and_bit_for_bit_unchanged() {
              INSERT INTO managed_workers VALUES ('legacy');",
         ),
         (
+            "legacy_sessions_agent_id",
+            "PRAGMA user_version = 1;
+             CREATE TABLE sessions (session_key TEXT PRIMARY KEY, agent_id TEXT NOT NULL);
+             INSERT INTO sessions VALUES ('legacy-s', 'default');",
+        ),
+        (
+            "legacy_sessions_target_kind",
+            "PRAGMA user_version = 1;
+             CREATE TABLE sessions (session_key TEXT PRIMARY KEY, target_kind TEXT NOT NULL, target_id TEXT NOT NULL);
+             INSERT INTO sessions VALUES ('legacy-s', 'provider', 'kernel');",
+        ),
+        (
             "old_sqlx_migrations",
             "CREATE TABLE _sqlx_migrations (
                  version BIGINT PRIMARY KEY,
@@ -309,6 +321,18 @@ async fn pre_wal_read_only_guard_rejects_delete_mode_legacy_db_without_sidecar_f
         (
             "bad_user_version",
             "PRAGMA user_version = 2;",
+        ),
+        (
+            "legacy_sessions_agent_id",
+            "PRAGMA user_version = 1;
+             CREATE TABLE sessions (session_key TEXT PRIMARY KEY, agent_id TEXT NOT NULL);
+             INSERT INTO sessions VALUES ('legacy-s', 'default');",
+        ),
+        (
+            "legacy_sessions_target_kind",
+            "PRAGMA user_version = 1;
+             CREATE TABLE sessions (session_key TEXT PRIMARY KEY, target_kind TEXT NOT NULL, target_id TEXT NOT NULL);
+             INSERT INTO sessions VALUES ('legacy-s', 'provider', 'kernel');",
         ),
     ];
 

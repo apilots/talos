@@ -11,12 +11,15 @@ use agent_protocol::{SessionSettings, SessionStatistics};
 use talos_error::{TalosError, TalosResult};
 use talos_storage::Row;
 use talos_types::{
-    ContextUsage, SessionConf, SessionKind, SessionUsage, TokenUsage, DEFAULT_SESSION_TITLE,
+    AgentProviderKind, ContextUsage, SessionConf, SessionKind, SessionUsage, TokenUsage,
+    DEFAULT_SESSION_TITLE,
 };
 
-pub(super) const SESSION_COLUMNS: &str = "session_key, agent_id, tree_root_session_id, user_id, source_type, source_provider, created_at, workspace_id, project_id";
+pub(super) const SESSION_COLUMNS: &str = "sessions.session_key, sessions.provider_kind, agents.agent_id AS bound_agent_id, sessions.tree_root_session_id, sessions.user_id, sessions.source_type, sessions.source_provider, sessions.created_at, sessions.workspace_id, sessions.project_id";
 
-pub(super) const HYDRATED_SESSION_SELECT: &str = "sessions.session_key, sessions.agent_id, sessions.tree_root_session_id, sessions.user_id, sessions.source_type, sessions.source_provider, sessions.created_at, sessions.workspace_id, sessions.project_id,
+pub(super) const SESSION_AGENT_JOIN: &str = "LEFT JOIN agents ON agents.pending = 0 AND agents.conversation_session_id = COALESCE(sessions.tree_root_session_id, sessions.session_key)";
+
+pub(super) const HYDRATED_SESSION_SELECT: &str = "sessions.session_key, sessions.provider_kind, agents.agent_id AS bound_agent_id, sessions.tree_root_session_id, sessions.user_id, sessions.source_type, sessions.source_provider, sessions.created_at, sessions.workspace_id, sessions.project_id,
     COALESCE(sessions.workspace_user_id, sessions.user_id) AS namespace,
     COALESCE(
         NULLIF(sessions.title, ''),
@@ -129,10 +132,12 @@ impl SqliteSessionStore {
         if tree_root_session_id.as_deref() == Some(id.as_str()) {
             return Err(TalosError::internal("Session cannot be its own tree root."));
         }
-        let agent_id = row.opt_trimmed("agent_id").ok_or_else(|| {
-            TalosError::internal("Session is missing its agent binding.")
-                .context(format!("session '{id}' is missing its agent binding"))
+        let provider_raw = row.opt_trimmed("provider_kind").ok_or_else(|| {
+            TalosError::internal("Session is missing its provider kind.")
+                .context(format!("session '{id}' is missing its provider kind"))
         })?;
+        let provider_kind = AgentProviderKind::parse(&provider_raw)?;
+        let bound_agent_id = row.opt_trimmed("bound_agent_id");
         let workspace_id = row.opt_trimmed("workspace_id").ok_or_else(|| {
             TalosError::internal("Session is missing its workspace binding.")
                 .context(format!("session '{id}' is missing its workspace binding"))
@@ -141,7 +146,8 @@ impl SqliteSessionStore {
         Ok(SessionBinding {
             id,
             session_kind: SessionKind::Standard,
-            agent_id,
+            provider_kind,
+            bound_agent_id,
             tree_root_session_id,
             workspace_id,
             user_id: row.get_string("user_id").unwrap_or_default(),
@@ -217,7 +223,8 @@ impl SqliteSessionStore {
         let record = SessionRecord {
             id: binding.id,
             session_kind: binding.session_kind,
-            agent_id: binding.agent_id,
+            provider_kind: binding.provider_kind,
+            bound_agent_id: binding.bound_agent_id,
             tree_root_session_id: binding.tree_root_session_id,
             workspace_id: binding.workspace_id,
             title,
@@ -243,7 +250,7 @@ impl SqliteSessionStore {
 
     pub(super) async fn fetch_session_row(&self, session_key: &str) -> TalosResult<Option<Row>> {
         let sql = format!(
-            "SELECT {SESSION_COLUMNS} FROM sessions WHERE session_key = ? AND settings IS NOT NULL"
+            "SELECT {SESSION_COLUMNS} FROM sessions {SESSION_AGENT_JOIN} WHERE sessions.session_key = ? AND sessions.settings IS NOT NULL"
         );
         self.storage.query_opt(&sql, &[session_key]).await
     }
@@ -253,7 +260,7 @@ impl SqliteSessionStore {
         session_key: &str,
     ) -> TalosResult<Option<Row>> {
         let sql = format!(
-            "SELECT {HYDRATED_SESSION_SELECT} FROM sessions WHERE session_key = ? AND settings IS NOT NULL AND retired = 0"
+            "SELECT {HYDRATED_SESSION_SELECT} FROM sessions {SESSION_AGENT_JOIN} WHERE sessions.session_key = ? AND sessions.settings IS NOT NULL AND sessions.retired = 0"
         );
         self.storage.query_opt(&sql, &[session_key]).await
     }

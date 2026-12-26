@@ -2,11 +2,11 @@ use std::sync::Arc;
 
 use axum::extract::State;
 use axum::response::Json;
+use talos_auth::Actor;
 use talos_auth::{
     CloudLoginCancelRequest, CloudLoginPersistence, CloudLoginStartRequest,
     CloudLoginStartResponse, CloudLoginStatusRequest, CloudLoginStatusResponse,
 };
-use talos_service::Actor;
 use talos_types::CloudLoginCancelResponse;
 
 use super::errors::{api_success, ApiError, JsonResponse};

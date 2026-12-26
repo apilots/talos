@@ -3,13 +3,13 @@ use talos_agent_api::{ActiveTurnState, AgentTurnRef, TimelineActiveTurn};
 use talos_error::{TalosError, TalosResult};
 use talos_types::{AutomationInputOrigin, TimelineEventId};
 
-use super::{database_error, decode, encode};
+use super::{database_error, decode};
 
 pub(super) async fn active(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     id: &str,
     generation: i64,
-) -> TalosResult<Option<String>> {
+) -> TalosResult<Option<TimelineActiveTurn>> {
     let row: Option<(String, i64, i64, bool, bool, Option<String>)> = sqlx::query_as(
         "SELECT s.active_turn_id,t.event_seq,t.persisted_at,
                 COALESCE(json_extract(e.settlement_json,'$.type')='waitingForInput',0),
@@ -52,7 +52,7 @@ pub(super) async fn active(
         }
         _ => (None, None),
     };
-    encode(&TimelineActiveTurn {
+    Ok(Some(TimelineActiveTurn {
         automation_input,
         identity: AgentTurnRef::new(id, &turn),
         initial_message_id,
@@ -64,6 +64,5 @@ pub(super) async fn active(
         cancellation_requested,
         last_event_id: TimelineEventId::from_seq(event_seq).to_string(),
         updated_at: persisted_at,
-    })
-    .map(Some)
+    }))
 }

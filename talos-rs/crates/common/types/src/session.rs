@@ -66,10 +66,11 @@ pub enum SessionActivityAction {
     },
 }
 
-/// Execution request bound to the Agent in the authorized Session record.
+/// Execution request bound to the Provider and optional owning Agent of the authorized Session record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionActivityRequest {
-    pub agent_id: String,
+    pub provider_kind: crate::AgentProviderKind,
+    pub bound_agent_id: Option<String>,
     pub session_id: String,
     pub action: SessionActivityAction,
 }
@@ -221,13 +222,12 @@ impl SessionConfigOverridePolicy {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct SessionListRequest {
-    // Opt in to Agent identities; omitted by ordinary clients for legacy response compatibility.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[ts(as = "Option<bool>", optional)]
-    pub include_agent_identity: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
-    pub agent_id: Option<String>,
+    pub provider_kind: Option<crate::AgentProviderKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub bound_agent_id: Option<String>,
     /// Omitted or null preserves the existing target selection.
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
@@ -280,11 +280,10 @@ impl SessionKind {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct SessionInfo {
-    // Ordinary ACP Sessions expose their immutable execution route in all projections.
-    // Other Sessions expose the persisted Agent identity only on opted-in reads.
+    pub provider_kind: crate::AgentProviderKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
-    pub agent_id: Option<String>,
+    pub bound_agent_id: Option<String>,
     #[serde(rename = "nodeId")]
     #[ts(rename = "nodeId")]
     pub node_id: String,
@@ -329,10 +328,6 @@ pub struct SessionGetRequest {
     #[ts(as = "Option<bool>", optional)]
     pub passive: bool,
     pub session_id: String,
-    // Opt in to the persisted Agent identity in this response.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[ts(as = "Option<bool>", optional)]
-    pub include_agent_identity: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema, TS)]

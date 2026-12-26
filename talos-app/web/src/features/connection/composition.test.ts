@@ -9,7 +9,7 @@ const desktopWindow = window as Window & { talos?: DesktopRendererBridge };
 const success = (data: unknown) => ({ status: "success", data });
 function installHost() {
   const invoke = vi.fn((method: string) => {
-    if (method === "desktop/computerIdentity") return Promise.resolve(success({ nodeId: "computer-a", controlPlaneEndpoint: "https://agent.example" }));
+    if (method === "desktop/computerIdentity") return Promise.resolve(success({ nodeId: "computer-a", connectionsEndpoint: "https://agent.example" }));
     if (method === "model/list") return Promise.resolve(success({ models: [], defaultModelSelection: null }));
     if (method === "user/current") return Promise.resolve(success({ user: { user_id: "alice", username: "Alice", role: "user", type: "Free" } }));
     return Promise.reject(new Error("Unexpected host business request"));
@@ -34,7 +34,7 @@ describe("Desktop product composition", () => {
     const invoke = installHost();
     const fetcher = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Public G offline"));
     const health = await getGatewayHealth();
-    useAppStore.getState().setConnection({ controlPlaneEndpoint: health.desktopComputer!.controlPlaneEndpoint!, authToken: "actor", authStatus: "authenticated", userId: "alice" });
+    useAppStore.getState().setConnection({ connectionsEndpoint: health.desktopComputer!.connectionsEndpoint!, authToken: "actor", authStatus: "authenticated", userId: "alice" });
     await expect(getCurrentUserWithToken("actor")).resolves.toMatchObject({ user_id: "alice" });
     await getTalosClient().models.list({ nodeId: "computer-a" });
     expect(invoke).toHaveBeenCalledWith("user/current", {}, { actorCredentials: { credential: { type: "existing_session_token", token: "actor" } } });

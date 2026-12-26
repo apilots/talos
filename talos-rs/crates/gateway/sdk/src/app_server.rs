@@ -6,7 +6,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::Value;
 use talos_agent_api::TimelineEvent;
-use talos_app_protocol::events::TimelineEventNotification;
+use talos_app_protocol::events::{
+    SubscriptionTerminatedEvent, SubscriptionTerminatedReason, TimelineEventNotification,
+};
 use talos_app_protocol::jsonrpc::{JsonRpcMessage, JsonRpcNotification};
 #[cfg(test)]
 use talos_app_protocol::requests::ActorCredential;
@@ -88,7 +90,7 @@ pub struct AppServerClient {
     computer_id: Option<String>,
     ownership: AppServerOwnership,
     child: Option<Child>,
-    stdin: Option<ChildStdin>,
+    stdin: Option<Arc<Mutex<ChildStdin>>>,
     next_id: i32,
     pending_responses: PendingResponses,
     subscription_senders: Arc<Mutex<HashMap<String, SubscriptionStream>>>,
@@ -104,22 +106,7 @@ struct ComputerHttpTransport {
     origin: reqwest::Url,
     computer_id: String,
     access_token: String,
-    tasks: Arc<std::sync::Mutex<HashMap<String, tokio::task::JoinHandle<()>>>>,
-}
-
-impl Drop for ComputerHttpTransport {
-    fn drop(&mut self) {
-        if Arc::strong_count(&self.tasks) == 1 {
-            for task in self
-                .tasks
-                .lock()
-                .expect("Product subscription tasks lock")
-                .values()
-            {
-                task.abort();
-            }
-        }
-    }
+    tasks: crate::TimelineReaders,
 }
 
 type PendingResponses = Arc<std::sync::Mutex<HashMap<i32, PendingResponse>>>;
@@ -127,10 +114,12 @@ type PendingResponses = Arc<std::sync::Mutex<HashMap<i32, PendingResponse>>>;
 struct PendingResponse {
     sender: oneshot::Sender<TalosResult<Value>>,
     stream: Option<SubscriptionStream>,
+    cleanup: Option<events::SubscriptionCleanup>,
 }
 
 struct SubscriptionStream {
-    close: Option<oneshot::Sender<talos_error::ApiError>>,
+    release: Option<oneshot::Sender<()>>,
+    close: Option<oneshot::Sender<SubscriptionTerminatedEvent>>,
     session_id: String,
     sender: mpsc::Sender<TimelineEvent>,
     automation_sender: mpsc::Sender<talos_types::AutomationChangedNotification>,
@@ -190,7 +179,7 @@ impl AppServerClient {
             computer_id: None,
             ownership: AppServerOwnership::OwnedChild,
             child: Some(child),
-            stdin: Some(stdin),
+            stdin: Some(Arc::new(Mutex::new(stdin))),
             next_id: 1,
             pending_responses,
             subscription_senders,
@@ -265,21 +254,13 @@ impl AppServerClient {
 
     pub(crate) async fn shutdown(&mut self) -> TalosResult<()> {
         if let Some(http) = self.computer_http.take() {
-            for task in http
-                .tasks
-                .lock()
-                .expect("Product subscription tasks lock")
-                .drain()
-                .map(|(_, task)| task)
-            {
-                task.abort();
-            }
+            http.tasks.shutdown().await;
         }
         let stdin = self.stdin.take();
         let child = self.child.take();
 
-        if let Some(mut stdin) = stdin {
-            stdin.shutdown().await.map_err(|error| {
+        if let Some(stdin) = stdin {
+            stdin.lock().await.shutdown().await.map_err(|error| {
                 TalosError::internal_with_source(
                     "App-server communication failed; technical details were withheld.",
                     error,

@@ -160,6 +160,31 @@ describe("useSessionTimelineEvents", () => {
     expect(apiMocks.subscribeTimelineEvents.mock.calls[1]?.[3]).toBe("event-7");
   });
 
+  it("keeps an active Turn stoppable across slow consumers and recovers without another event", async () => {
+    vi.useFakeTimers();
+    const interrupted = new TalosStreamTerminatedError({ reason: "slow_consumer", message: "Slow consumer" });
+    for (let i = 0; i < 4; ++i) apiMocks.subscribeTimelineEvents.mockImplementationOnce((_id, _event, _signal, _cursor, options) => {
+      options!.onOpen!();
+      return Promise.reject(interrupted);
+    });
+    apiMocks.subscribeTimelineEvents.mockImplementationOnce((_id, _event, _signal, _cursor, options) => {
+      options!.onOpen!();
+      return new Promise(() => undefined);
+    });
+    const stream = () => useAppStore.getState().streams["sess-1"];
+    useAppStore.getState().setStreamMeta("sess-1", { isStreaming: true, activeMessageId: "message-1", activeTurnId: "turn-1" });
+    renderHook(() => useSessionTimelineEvents("sess-1", undefined, true, undefined, undefined, historyOptions));
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
+    expect(stream()).toMatchObject({ isStreaming: true, reconnectAttempt: 3, showReconnectControls: false });
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(stream()).toMatchObject({ isStreaming: true, activeMessageId: "message-1", activeTurnId: "turn-1", showReconnectControls: true });
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(stream()).toMatchObject({ observationConnected: true, showReconnectControls: true });
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(stream()).toMatchObject({ isStreaming: true, observationConnected: true, connectionState: "streaming", showReconnectControls: false });
+    expect(stream()?.error).toBeUndefined();
+  });
+
   it("recovers the server cursor before resubscribing after retention", async () => {
     apiMocks.subscribeTimelineEvents
       .mockRejectedValueOnce(

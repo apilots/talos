@@ -40,3 +40,37 @@ fn test_context_carries_resolved_sandbox_environment() {
 
     assert_eq!(context.sandbox_environment(), Some(&environment));
 }
+
+#[test]
+fn trusted_caller_requires_explicit_provider_kind() {
+    let missing_provider = ToolContext::new("session-1", "user-1")
+        .with_turn_id("turn-1")
+        .with_bound_agent_id("agent-1");
+    let err = missing_provider
+        .trusted_caller(talos_error::ErrorCode::ToolExecutionFailed, "missing")
+        .unwrap_err();
+    assert!(err.is_code(talos_error::ErrorCode::ToolExecutionFailed));
+
+    let ordinary = ToolContext::new("session-1", "user-1")
+        .with_turn_id("turn-1")
+        .with_provider_kind(talos_types::AgentProviderKind::Codex)
+        .trusted_caller(talos_error::ErrorCode::ToolExecutionFailed, "missing")
+        .unwrap();
+    assert_eq!(
+        ordinary.provider_kind,
+        talos_types::AgentProviderKind::Codex
+    );
+    assert_eq!(ordinary.bound_agent_id, None);
+
+    let dedicated = ToolContext::new("session-1", "user-1")
+        .with_turn_id("turn-1")
+        .with_provider_kind(talos_types::AgentProviderKind::Kernel)
+        .with_bound_agent_id("agent-1")
+        .trusted_caller(talos_error::ErrorCode::ToolExecutionFailed, "missing")
+        .unwrap();
+    assert_eq!(
+        dedicated.provider_kind,
+        talos_types::AgentProviderKind::Kernel
+    );
+    assert_eq!(dedicated.bound_agent_id.as_deref(), Some("agent-1"));
+}

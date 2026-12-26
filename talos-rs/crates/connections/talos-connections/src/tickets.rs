@@ -3,10 +3,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
-use talos_app_protocol::relay::{parse_sha256_hex, sha256_hex};
+use talos_app_protocol::relay::parse_sha256_hex;
 use talos_auth::Actor;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_types::DesktopViewGrant;
 pub use talos_types::PreviewSubdomainRoute;
 
 const DEFAULT_MAX_PENDING_ROUTES: usize = 256;
@@ -86,28 +85,6 @@ impl DesktopTicketRouter {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
-    }
-
-    pub fn remember(
-        &self,
-        computer_id: impl Into<String>,
-        owner_user_id: impl Into<String>,
-        grant: &DesktopViewGrant,
-    ) -> TalosResult<()> {
-        if grant.ticket.trim().is_empty() {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Desktop view grant is incomplete.",
-            ));
-        }
-        let digest = sha256_hex(grant.ticket.as_bytes());
-        self.remember_digest(
-            computer_id,
-            owner_user_id,
-            &digest,
-            &grant.stream_id,
-            grant.expires_at,
-        )
     }
 
     pub fn remember_digest(
@@ -296,35 +273,6 @@ impl OAuthCallbackRouter {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
-    }
-
-    pub fn remember_from_url(
-        &self,
-        computer_id: impl Into<String>,
-        owner_user_id: impl Into<String>,
-        authorization_url: &str,
-    ) -> TalosResult<()> {
-        let invalid = || {
-            TalosError::new(
-                ErrorCode::InvalidRequest,
-                "OAuth authorization URL is invalid.",
-            )
-        };
-        let parsed = url::Url::parse(authorization_url).map_err(|_| invalid())?;
-        let states: Vec<String> = parsed
-            .query_pairs()
-            .filter(|(name, _)| name == "state")
-            .map(|(_, value)| value.into_owned())
-            .collect();
-        let [state] = states.as_slice() else {
-            return Err(invalid());
-        };
-        if state.is_empty() {
-            return Err(invalid());
-        }
-        let digest = sha256_hex(state.as_bytes());
-        let expires_at = chrono::Utc::now().timestamp() + OAUTH_CALLBACK_TTL.as_secs() as i64;
-        self.remember_digest(computer_id, owner_user_id, &digest, expires_at)
     }
 
     pub fn remember_digest(

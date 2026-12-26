@@ -74,7 +74,8 @@ describe("model selection", () => {
     expect(
       supportedAttachmentKinds(["text", "image", "audio", "file"]),
     ).toEqual(["image", "file"]);
-    expect(supportedAttachmentKinds(undefined)).toEqual([]);
+    expect(supportedAttachmentKinds(["text"])).toEqual([]);
+    expect(supportedAttachmentKinds(undefined)).toBeUndefined();
   });
 
   it("uses catalog reasoning defaults without inspecting request KV or model names", () => {

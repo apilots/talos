@@ -44,7 +44,8 @@ fn context(control: Arc<dyn AutomationControl>) -> ToolContext {
 fn runtime_context() -> ToolContext {
     let mut context = ToolContext::new("session", "workspace-user")
         .with_turn_id("turn")
-        .with_agent_id("agent");
+        .with_provider_kind(talos_types::AgentProviderKind::Kernel)
+        .with_bound_agent_id("agent");
     context.bind_current_call_id("runtime-call");
     context
 }
@@ -72,7 +73,8 @@ async fn forwards_only_runtime_caller_and_preserves_pending_settlement() {
             caller: AgentCaller {
                 session_id: "session".into(),
                 turn_id: "turn".into(),
-                agent_id: "agent".into(),
+                provider_kind: talos_types::AgentProviderKind::Kernel,
+                bound_agent_id: Some("agent".into()),
             },
             call_id: "runtime-call".into(),
             action,
@@ -93,7 +95,8 @@ async fn invocation_port_overrides_registry_default() {
     let mut context = registry
         .build_context("session", "user", None)
         .with_turn_id("turn")
-        .with_agent_id("agent")
+        .with_provider_kind(talos_types::AgentProviderKind::Kernel)
+        .with_bound_agent_id("agent")
         .with_automation_control(invocation.clone());
     context.bind_current_call_id("invocation-call");
     AutomationTool
@@ -123,7 +126,8 @@ async fn registry_dispatch_reaches_the_same_typed_control_port() {
     let context = registry
         .build_context("session", "user", None)
         .with_turn_id("turn")
-        .with_agent_id("agent");
+        .with_provider_kind(talos_types::AgentProviderKind::Kernel)
+        .with_bound_agent_id("agent");
     let crate::ToolDispatchOutcome::Executed { payload } = registry
         .execute_invocation_with_context(invocation, context)
         .await

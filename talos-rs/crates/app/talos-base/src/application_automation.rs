@@ -7,15 +7,14 @@ use talos_config::Config;
 use talos_error::TalosResult;
 #[cfg(feature = "server")]
 use talos_gateway_http::{ServerLifecycle, ServerLifecycleState};
-use talos_service::ProfileUsageRetention;
+use talos_service::{DreamMemoryMaintenance, ProfileUsageRetention};
 use talos_store::node::NodeStore;
 #[cfg(feature = "server")]
 use tokio::signal;
 use tracing::error;
 #[cfg(feature = "server")]
-use tracing::{info, warn};
+use tracing::info;
 
-use super::dream_memory_maintenance::DreamMemoryMaintenance;
 use super::TalosApplicationRuntime;
 
 const BACKGROUND_TASK_DRAIN_TIMEOUT: Duration = Duration::from_secs(60);
@@ -47,61 +46,99 @@ pub(super) async fn shutdown_signal() {
 
 impl TalosApplicationRuntime {
     pub async fn shutdown(&self) -> TalosResult<()> {
-        let automation_result = self.automation.shutdown().await;
-        self.service.begin_execution_drain();
-        let execution_result = match &self.execution {
-            Some(execution) => {
-                execution
-                    .stop_execution(BACKGROUND_TASK_DRAIN_TIMEOUT)
-                    .await
-            }
+        shutdown_runtime_sequence(
+            &self.host,
+            self.execution_host.as_deref(),
+            &self.automation,
+            &self.service,
+            Some(&self.connections_session),
+            Some(&self.resource_stop),
+        )
+        .await
+    }
+}
+
+pub(super) async fn shutdown_runtime_sequence(
+    host: &super::application_host::ApplicationHost,
+    execution_host: Option<&crate::assembly::ExecutionHost>,
+    automation: &Automation,
+    service: &talos_service::TalosService,
+    connections_session: Option<
+        &tokio::sync::Mutex<Option<crate::connections_session::ConnectionsSession>>,
+    >,
+    resource_stop: Option<&tokio_util::sync::CancellationToken>,
+) -> TalosResult<()> {
+    let result = drain_runtime(
+        host,
+        execution_host,
+        automation,
+        service,
+        BACKGROUND_TASK_DRAIN_TIMEOUT,
+    )
+    .await;
+    let execution = host.execution.as_ref();
+    let registration_result = match connections_session {
+        Some(session) => match session.lock().await.take() {
+            Some(registration) => registration.shutdown().await,
+            None => Ok(()),
+        },
+        None => Ok(()),
+    };
+    let drain_result = match execution {
+        Some(execution) => {
+            execution
+                .shutdown_resources(BACKGROUND_TASK_DRAIN_TIMEOUT)
+                .await
+        }
+        None => Ok(()),
+    };
+    let result = combine(result, drain_result);
+    let result = combine(result, registration_result);
+    let result = combine(result, host.shutdown().await);
+    let result = match execution_host {
+        Some(host) => combine(result, host.shutdown().await),
+        None => result,
+    };
+    if let Some(stop) = resource_stop {
+        stop.cancel();
+    }
+    result
+}
+
+/// Stdio drains while subscriptions are live. Final teardown must reuse even a failed drain.
+pub(super) async fn drain_runtime(
+    host: &super::application_host::ApplicationHost,
+    execution_host: Option<&crate::assembly::ExecutionHost>,
+    automation: &Automation,
+    service: &talos_service::TalosService,
+    timeout: Duration,
+) -> TalosResult<()> {
+    let drain = || async {
+        let reconciliation_result = host.stop_background_reconciliation().await;
+        let scheduler_result = match execution_host {
+            Some(host) => host.stop_automation().await,
+            None => Ok(()),
+        };
+        let automation_result = combine(
+            combine(automation.shutdown().await, scheduler_result),
+            reconciliation_result,
+        );
+        service.begin_execution_drain();
+        let execution = host.execution.as_ref();
+        let execution_result = match execution {
+            Some(execution) => execution.stop_execution(timeout).await,
             None => Ok(()),
         };
         // Cursor recovery still needs the registered Harness until delivery finishes.
-        let delivery_result =
-            drain_execution_delivery(&self.service, BACKGROUND_TASK_DRAIN_TIMEOUT).await;
-        let registration_result = match self.connections_session.lock().await.take() {
-            Some(registration) => registration.shutdown().await,
-            None => Ok(()),
-        };
-        let background_result = match &self.execution {
-            Some(execution) => execution.shutdown_background_tasks().await,
-            None => Ok(()),
-        };
-        let drain_result = match &self.execution {
-            Some(execution) => {
-                execution
-                    .shutdown_harnesses(BACKGROUND_TASK_DRAIN_TIMEOUT)
-                    .await
-            }
-            None => Ok(()),
-        };
-        let result = match (automation_result, drain_result) {
-            (Ok(()), result) => result,
-            (Err(error), Ok(())) => Err(error),
-            (Err(error), Err(drain_error)) => {
-                error!(error = %drain_error, "background task drain failed after automation shutdown error");
-                Err(error)
-            }
-        };
-        let result = combine(result, execution_result);
-        let result = combine(result, delivery_result);
-        let result = combine(result, background_result);
-        let result = combine(result, registration_result);
-        let result = if let Some(execution) = &self.execution {
-            let result = combine(result, execution.browser().shutdown().await);
-            combine(result, execution.plugin_manager().shutdown_mcp().await)
-        } else {
-            result
-        };
-        let result = match &self.execution_host {
-            Some(host) => combine(result, host.shutdown().await),
-            None => result,
-        };
-        {
-            self.resource_stop.cancel();
-            result
-        }
+        let delivery_result = drain_execution_delivery(service, timeout).await;
+        combine(
+            combine(automation_result, execution_result),
+            delivery_result,
+        )
+    };
+    match execution_host {
+        Some(host) => host.delivery_drain.get_or_init(drain).await.clone(),
+        None => drain().await,
     }
 }
 
@@ -112,10 +149,10 @@ pub(super) async fn start_maintenance(
     config: &Config,
     memory: DreamMemoryMaintenance,
     initial_paused: Vec<talos_types::BuiltinJobId>,
-    loop_scan_enabled: bool,
+    host_maintenance_enabled: bool,
 ) -> TalosResult<Automation> {
     let timezone = talos_config::parse_timezone(&config.timezone)?;
-    if !loop_scan_enabled {
+    if !host_maintenance_enabled {
         return Automation::start(Vec::new()).await;
     }
     let lock_path = maintenance_lock_path(config);
@@ -220,10 +257,16 @@ pub(super) fn combine(
 }
 
 #[cfg(feature = "server")]
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn shutdown_server(
-    execution: Option<&talos_service::runtime::ExecutionRuntime>,
+    host: &super::application_host::ApplicationHost,
+    execution_host: Option<&crate::assembly::ExecutionHost>,
     automation: &Automation,
     service: &talos_service::TalosService,
+    connections_session: Option<
+        &tokio::sync::Mutex<Option<crate::connections_session::ConnectionsSession>>,
+    >,
+    resource_stop: Option<&tokio_util::sync::CancellationToken>,
     lifecycle: &Arc<ServerLifecycle>,
 ) -> TalosResult<()> {
     if lifecycle.current() == ServerLifecycleState::Stopped {
@@ -238,33 +281,15 @@ pub(super) async fn shutdown_server(
         timeout_secs = BACKGROUND_TASK_DRAIN_TIMEOUT.as_secs(),
         "draining background tasks before shutdown"
     );
-    let result = automation.shutdown().await;
-    service.begin_execution_drain();
-    let result = match execution {
-        Some(execution) => combine(
-            result,
-            execution
-                .stop_execution(BACKGROUND_TASK_DRAIN_TIMEOUT)
-                .await,
-        ),
-        None => result,
-    };
-    let result = combine(
-        result,
-        drain_execution_delivery(service, BACKGROUND_TASK_DRAIN_TIMEOUT).await,
-    );
-    if let Some(execution) = execution {
-        if let Err(err) = execution
-            .shutdown_harnesses(BACKGROUND_TASK_DRAIN_TIMEOUT)
-            .await
-        {
-            warn!(error = %err, "background task drain failed on shutdown");
-        }
-    }
-    let result = match execution {
-        Some(execution) => combine(result, execution.plugin_manager().shutdown_mcp().await),
-        None => result,
-    };
+    let result = shutdown_runtime_sequence(
+        host,
+        execution_host,
+        automation,
+        service,
+        connections_session,
+        resource_stop,
+    )
+    .await;
     lifecycle.store(ServerLifecycleState::Stopped);
     result
 }

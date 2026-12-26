@@ -1,5 +1,5 @@
 use talos_agent_api::{TimelineEvent, TimelineReplay};
-use talos_types::{MessageQueueChangedNotification, SubscribeTimelineResponse};
+use talos_types::SubscribeTimelineResponse;
 use tokio::sync::{broadcast, mpsc};
 
 use super::TimelineEventId;
@@ -38,26 +38,8 @@ impl TimelineSubscription {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TimelineSubscriptionClosed {
-    pub reason: TimelineSubscriptionCloseReason,
-    pub message: String,
-    pub error: Option<talos_error::ApiError>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TimelineSubscriptionCloseReason {
-    Completed,
-    Interrupted,
-    ServerShutdown,
-    Lagged,
-}
-
-#[derive(Debug, Clone)]
-pub enum TimelineSubscriptionMessage {
-    ActiveTurnChanged(Box<talos_agent_api::SessionActiveTurnChangedNotification>),
-    Event(Box<TimelineEvent>),
-    MessageQueueChanged(MessageQueueChangedNotification),
-    AutomationChanged(talos_types::AutomationChangedNotification),
-    Closed(Box<TimelineSubscriptionClosed>),
-}
+pub use talos_agent_api::TimelineSubscriptionMessage;
+pub use talos_types::{
+    SubscriptionTerminatedEvent as TimelineSubscriptionClosed,
+    SubscriptionTerminatedReason as TimelineSubscriptionCloseReason,
+};

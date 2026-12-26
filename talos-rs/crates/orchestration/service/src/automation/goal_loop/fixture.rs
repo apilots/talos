@@ -1,6 +1,6 @@
 //! Materialize fixture input on the same journal as real execution admission.
 use super::*;
-use crate::agent::automation::test_support::AutomationHarness;
+use crate::test_support::automation::AutomationHarness;
 
 impl TalosService {
     pub(super) fn automation_harness(&self) -> &AutomationHarness {
@@ -42,7 +42,7 @@ impl AutomationStore {
         batch: TestExecutionEvents,
     ) -> TalosResult<DeliveryCommit> {
         let id = batch.events[0].identity.session_id.clone();
-        let events = crate::test_runtime::seed_execution_events_with_origin(
+        let events = crate::test_support::runtime::seed_execution_events_with_origin(
             &self.service.sessions,
             &self.product,
             &self.journal,
@@ -66,7 +66,6 @@ pub(super) async fn fixture_with_skills(
 ) -> (TalosService, Arc<AutomationStore>) {
     let (service, product, journal) = test_application_with_execution(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )
     .await;
@@ -88,12 +87,6 @@ pub(super) async fn fixture_with_skills(
             .build_agent_context(&record, AgentTurnRef::new(id, "fixture"))
             .await
             .unwrap();
-        service
-            .access
-            .coordinator()
-            .session_harness(&context.session)
-            .await
-            .unwrap();
         if let Some(skills) = resolver.take() {
             service.automation_harness().install(skills);
         }
@@ -103,7 +96,6 @@ pub(super) async fn fixture_with_skills(
             .register_session(
                 &record.user_id,
                 &context,
-                false,
                 service.automation_harness().coordinator_id(),
             )
             .await

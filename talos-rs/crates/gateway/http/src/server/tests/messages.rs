@@ -236,8 +236,9 @@ async fn submit_turn_input_handler_resumes_a_waiting_user_action() {
     )
     .await;
 
-    assert_eq!(response.status(), StatusCode::OK);
+    let status = response.status();
     let payload: Value = response_json(response).await;
+    assert_eq!(status, StatusCode::OK, "{payload}");
     assert_eq!(payload["status"], "success");
     assert_eq!(payload["data"]["requestId"], "request-action");
     assert_eq!(payload["data"]["identity"]["turnId"], "turn-dynamic");

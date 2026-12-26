@@ -257,7 +257,9 @@ impl AgentTurnRef {
 pub struct AgentCaller {
     pub session_id: String,
     pub turn_id: String,
-    pub agent_id: String,
+    pub provider_kind: crate::AgentProviderKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_agent_id: Option<String>,
 }
 
 impl AgentCaller {
@@ -284,7 +286,10 @@ pub struct SubagentRef {
 #[serde(rename_all = "camelCase")]
 pub struct SubagentSpawnResult {
     pub subagent: SubagentRef,
-    pub agent_id: String,
+    pub provider_kind: crate::AgentProviderKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub bound_agent_id: Option<String>,
     pub turn: AgentTurnRef,
 }
 
@@ -406,7 +411,10 @@ pub struct SubagentUpdate {
 #[serde(rename_all = "camelCase")]
 pub struct SubagentSnapshot {
     pub subagent: SubagentRef,
-    pub agent_id: String,
+    pub provider_kind: crate::AgentProviderKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub bound_agent_id: Option<String>,
     pub latest_update: Option<SubagentUpdate>,
     pub outcome: SubagentOutcome,
 }
@@ -466,7 +474,10 @@ pub struct SendSubagentMessageRequest {
 #[serde(rename_all = "camelCase")]
 pub struct SendMessageResult {
     pub subagent: SubagentRef,
-    pub agent_id: String,
+    pub provider_kind: crate::AgentProviderKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub bound_agent_id: Option<String>,
     pub turn: AgentTurnRef,
     pub accepted: bool,
 }

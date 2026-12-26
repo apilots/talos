@@ -1,7 +1,6 @@
 //! Read-only native messages and exact native forks. Neither path emits Talos events.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
 
 use agent_client_protocol::schema::MaybeUndefined;
 use agent_client_protocol::v2::schema::{self, ContentBlock, SessionUpdate};
@@ -10,11 +9,11 @@ use talos_agent::AgentResult;
 use talos_error::{ErrorCode, TalosError};
 use talos_types::NativeHistoryMessage;
 
-use crate::binding::Binding;
+use crate::binding::{AcpBindingKey, AcpBindingStore, Binding};
 use crate::connection::Handle;
 
-fn bound(path: &Path) -> AgentResult<Binding> {
-    Binding::load(path)?.ok_or_else(|| {
+async fn bound(store: &dyn AcpBindingStore, key: &AcpBindingKey) -> AgentResult<Binding> {
+    Binding::load(store, key).await?.ok_or_else(|| {
         TalosError::new(
             ErrorCode::ResourceNotFound,
             "No ACP binding for this Session",
@@ -157,9 +156,10 @@ impl HistoryCollector {
 
 pub(crate) async fn history(
     handle: &Handle,
-    path: &Path,
+    store: &dyn AcpBindingStore,
+    key: &AcpBindingKey,
 ) -> AgentResult<Vec<NativeHistoryMessage>> {
-    let binding = bound(path)?;
+    let binding = bound(store, key).await?;
     let mut collector = HistoryCollector::default();
     handle
         .replay(&binding.session_id, &binding.cwd, |update| {
@@ -382,13 +382,14 @@ async fn fork_cursor(
 
 pub(crate) async fn fork(
     handle: &Handle,
-    source: &Path,
-    target: &Path,
+    store: &dyn AcpBindingStore,
+    source: &AcpBindingKey,
+    target: &AcpBindingKey,
     at_turn_id: &str,
 ) -> AgentResult<()> {
-    let binding = bound(source)?;
+    let binding = bound(store, source).await?;
     let origin = (binding.session_id.clone(), at_turn_id.to_owned());
-    if let Some(existing) = Binding::load(target)? {
+    if let Some(existing) = Binding::load(store, target).await? {
         if existing.forked_from.as_ref() == Some(&origin) {
             return Ok(());
         }
@@ -419,7 +420,7 @@ pub(crate) async fn fork(
     let mut child = Binding::new(binding.cwd, id);
     child.restore_mode = binding.restore_mode;
     child.forked_from = Some(origin);
-    child.create(target)
+    child.create(store, target).await
 }
 
 #[cfg(test)]

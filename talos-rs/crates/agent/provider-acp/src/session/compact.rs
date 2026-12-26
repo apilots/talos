@@ -309,7 +309,7 @@ impl AcpSession {
 
         let mut state = self.live.try_lock().map_err(|_| busy())?;
         LiveSession::discard_disconnected(&mut state);
-        let binding = Binding::load(&self.binding_file)?;
+        let binding = Binding::load(self.provider.bindings.as_ref(), &self.binding_key).await?;
         if let Some(live) = state.as_mut() {
             if let Some(current) = binding
                 .as_ref()

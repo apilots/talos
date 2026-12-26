@@ -1,13 +1,10 @@
 use talos_types::MemoryKind;
 
 use super::*;
-use crate::MemoryAgentId;
+use crate::MemoryProducer;
 
 fn producer() -> UserWorkspaceMemoryProducer {
-    UserWorkspaceMemoryProducer::new(
-        MemoryAgentId::parse("agent-1").expect("agent id"),
-        1_784_251_800,
-    )
+    UserWorkspaceMemoryProducer::new(MemoryProducer::User("user-1".to_string()), 1_784_251_800)
 }
 
 fn entry() -> UserWorkspaceMemoryEntry {
@@ -32,6 +29,7 @@ fn template_is_canonical_okf_memory_document() {
     assert!(markdown.contains("type: UserWorkspaceMemory"));
     assert!(markdown.contains("status: stable"));
     assert!(markdown.contains("generated:"));
+    assert!(markdown.contains("by: user:user-1"));
     assert!(markdown.contains("<!-- talos:user-workspace-memory:start -->"));
     assert!(markdown.contains("## Interaction Guidance"));
     assert!(markdown.contains("## Key Knowledge"));
@@ -139,4 +137,17 @@ fn document_rejects_directly_constructed_invalid_entry() {
             talos_knowledge_format::KnowledgeFormatErrorKind::InvalidEntry
         );
     }
+}
+
+#[test]
+fn parse_rejects_legacy_or_unknown_generated_actors() {
+    let markdown = UserWorkspaceMemoryDocument::template(producer())
+        .expect("template")
+        .render()
+        .expect("render");
+    assert!(UserWorkspaceMemoryDocument::parse(&markdown).is_ok());
+    let legacy = markdown.replace("by: user:user-1", "by: talos-agent/default");
+    assert!(UserWorkspaceMemoryDocument::parse(&legacy).is_err());
+    let unknown_provider = markdown.replace("by: user:user-1", "by: provider/unknown");
+    assert!(UserWorkspaceMemoryDocument::parse(&unknown_provider).is_err());
 }

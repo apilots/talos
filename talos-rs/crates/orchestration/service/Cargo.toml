@@ -6,14 +6,7 @@ authors.workspace = true
 license.workspace = true
 
 [features]
-# Optional third-party execution for local computer runtimes.
-acp = ["acp-codex", "acp-antigravity", "acp-pi", "acp-claude"]
-acp-provisioning = ["dep:talos-agent-provider-acp"]
-acp-codex = ["acp-provisioning", "dep:talos-agent-provider-codex"]
-acp-antigravity = ["dep:talos-agent-provider-acp", "dep:talos-agent-provider-antigravity"]
-acp-pi = ["acp-provisioning", "dep:talos-agent-provider-pi"]
-acp-claude = ["acp-provisioning", "dep:talos-agent-provider-claude"]
-test-support = []
+test-support = ["dep:tempfile"]
 
 [dependencies]
 talos-agent.workspace = true
@@ -29,7 +22,7 @@ base64 = { workspace = true }
 bytes = { workspace = true }
 chrono = { workspace = true }
 futures-util = { workspace = true }
-tempfile = "3"
+tempfile = { version = "3", optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -40,7 +33,6 @@ talos-config = { workspace = true }
 talos-error = { workspace = true }
 talos-mcp = { workspace = true }
 talos-plugin = { workspace = true }
-talos-router = { path = "../router" }
 talos-store = { workspace = true }
 talos-types = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "signal"] }
@@ -52,40 +44,20 @@ talos-files.workspace = true
 http = "1"
 talos-knowledge-format.workspace = true
 talos-browser.workspace = true
-talos-system-info = { workspace = true }
-talos-agent-provider-kernel = { workspace = true }
-talos-agent-provider-acp = { workspace = true, optional = true }
-talos-agent-provider-codex = { workspace = true, optional = true }
-talos-agent-provider-antigravity = { workspace = true, optional = true }
-talos-agent-provider-pi = { workspace = true, optional = true }
-talos-agent-provider-claude = { workspace = true, optional = true }
-talos-upgrade = { workspace = true }
 talos-guard-task = { workspace = true }
-talos-llm-anthropic = { workspace = true }
-talos-llm-bailian = { workspace = true }
-talos-llm-deepseek = { workspace = true }
-talos-llm-ollama = { workspace = true }
-talos-llm-openai = { workspace = true }
-talos-llm-openrouter = { workspace = true }
 talos-llm-provider = { workspace = true }
 talos-skills = { workspace = true }
 talos-tools = { workspace = true }
-talos-tools-sandbox = { workspace = true }
 
 [dev-dependencies]
-talos-agent-kernel.workspace = true
-talos-agent-provider-acp.workspace = true
-talos-llm-mock.workspace = true
 flate2 = "1"
-rcgen = "0.14"
-rustls = { workspace = true }
-tokio-rustls = "0.26"
 talos-store = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { workspace = true }
 opendal = { workspace = true, features = ["services-fs", "services-memory"] }
 sqlx = { workspace = true }
 talos-storage = { workspace = true }
+tempfile = "3"
 
 [lints]
 workspace = true

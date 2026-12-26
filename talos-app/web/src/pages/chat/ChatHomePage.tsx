@@ -134,7 +134,6 @@ function LocalChatHomeForm({ gitDraft, onGitDraftChange, ...form }: HomeFormProp
         ...options, project: activeProject, gitPlacement: git.requestPlacement(),
       }),
       ...(projectOverride !== undefined ? { projectId: projectOverride } : {}),
-      ...(form.agentRef ? { agentId: form.agentRef.agentId } : {}),
     }),
   }} />;
 }
@@ -175,8 +174,8 @@ export function ChatHomeForm({
   const setDraft = (text: string) => { edits.current += 1; saveDraft(draftKey, text); };
   const [draftSelection, setDraftSelection] = useState(restored?.modelSelection ?? undefined);
   const [permissionMode, setPermissionMode] = useState<UserPermissionMode | null>(restored?.userPermissionMode ?? null);
-  const { providerAgentId, providerError, providerReady, providerPicker, catalog } = useSessionProviderDraft(
-    nodeId, agentRef?.agentId, restored?.agentId, Boolean(local && !agentRef && nodeId), canSend,
+  const { providerKind, providerError, providerReady, providerPicker, catalog } = useSessionProviderDraft(
+    nodeId, agentRef?.agentId, restored?.providerKind, Boolean(local && !agentRef && nodeId), canSend,
     () => { editSubmission(); setDraftSelection(undefined); setPermissionMode(null); },
   );
   const { data: modelCatalog, isError: catalogError } = catalog;
@@ -218,8 +217,7 @@ export function ChatHomeForm({
         userPermissionMode: permissionMode ?? undefined,
       });
     }
-    if (agentRef) request.agentId = agentRef.agentId;
-    else if (!pending && providerAgentId) request.agentId = providerAgentId;
+    if (!agentRef && !pending && providerKind) request.providerKind = providerKind;
     const submission = pending ?? { sessionId, body: JSON.stringify(request), requestId: generateSessionId() };
     if (edits.current === revision) useAppStore.getState().saveComposerRequest(admission.draftKey, submission);
     request.clientRequestId = submission.requestId;

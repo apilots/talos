@@ -15,8 +15,6 @@ pub(super) struct SessionHistoryQuery {
 pub(super) struct SessionGetQuery {
     #[serde(default)]
     passive: bool,
-    #[serde(default)]
-    include_agent_identity: bool,
 }
 
 #[derive(Deserialize)]
@@ -28,7 +26,7 @@ pub(super) struct SubagentsQuery {
 
 gateway_http_handlers! {
     product_query pub(super) list_sessions_handler => list_sessions;
-    path_query_fields pub(super) get_session_handler => get_session [SessionGetQuery, session_id, passive, include_agent_identity];
+    path_query_fields pub(super) get_session_handler => get_session [SessionGetQuery, session_id, passive];
     path_json pub(super) patch_session_handler => patch_session [session_id];
     path pub(super) close_session_handler => close_session [session_id];
     path pub(super) delete_session_handler => delete_session [session_id];

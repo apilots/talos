@@ -78,7 +78,7 @@ describe("ChatSessionPage", () => {
 
   it("patches reasoning on the bound Agent without switching its Provider", () => {
     const modelSelection = { modelRef: { provider: "fixture", id: "a" }, reasoningEffort: "light" as const, agentOptions: {} };
-    mocks.session = { ...mocks.session as object, agentId: "reviewer", modelSelection };
+    mocks.session = { ...mocks.session as object, boundAgentId: "reviewer", providerKind: "kernel", modelSelection };
     mocks.catalog.mockReturnValue({
       models: [{ provider: "fixture", id: "a", name: "Alpha",
         request_parameters: {}, context_window: 8192, reasoning: true, reasoning_effort: "light",
@@ -89,7 +89,7 @@ describe("ChatSessionPage", () => {
       }], agentInput: ["text", "file"], defaultModelSelection: modelSelection,
     });
     renderSessionPage();
-    expect(mocks.catalog).toHaveBeenCalledWith("local", "reviewer");
+    expect(mocks.catalog).toHaveBeenCalledWith("local", "reviewer", undefined);
     expect(mocks.composerProps).toMatchObject({ supportedAttachmentKinds: ["file"] });
     act(() => (mocks.composerProps as { onReasoningLevelChange: (level: string) => void }).onReasoningLevelChange("high"));
     expect(mocks.mutateModel).toHaveBeenCalledWith({ ...modelSelection, reasoningEffort: "high" }, expect.anything());
@@ -97,7 +97,7 @@ describe("ChatSessionPage", () => {
 
   it("reopens an ordinary ACP session with its bound catalog and no Provider selector", () => {
     const modelSelection = { modelRef: { provider: "codex", id: "one" }, reasoningEffort: null, agentOptions: {} };
-    mocks.session = { ...mocks.session as object, agentId: "session-provider-codex", modelSelection };
+    mocks.session = { ...mocks.session as object, providerKind: "codex", boundAgentId: null, modelSelection };
     const models = ["one", "two"].map(id => ({
       id, name: id, provider: "codex",
       request_parameters: {}, context_window: 8192, reasoning: false, reasoning_effort: "medium" as const,
@@ -106,7 +106,7 @@ describe("ChatSessionPage", () => {
     }));
     mocks.catalog.mockReturnValue({ models, defaultModelSelection: modelSelection });
     renderSessionPage();
-    expect(mocks.catalog).toHaveBeenCalledWith("local", "session-provider-codex");
+    expect(mocks.catalog).toHaveBeenCalledWith("local", undefined, "codex");
     expect(mocks.composerProps).toMatchObject({ selectedModel: "codex:one" });
     const composer = mocks.composerProps as { agentProviderPicker?: unknown; onModelChange: (key: string) => void };
     expect(composer.agentProviderPicker).toBeUndefined();

@@ -315,8 +315,6 @@ fn managed_profile_upgrade_preserves_saved_runtime_preferences() {
             (&["llm", "ollama", "api_key"][..], "fixture-provider-key"),
             (&["llm", "deepseek", "http_timeouts"][..], "{connect_secs: 12, response_secs: 180, stream_idle_secs: 150, stream_total_secs: 1200}"),
             (&["llm", "openai", "http_timeouts"][..], "{connect_secs: 11, response_secs: 130, stream_idle_secs: 100, stream_total_secs: 950}"),
-            (&["channels", "discord", "token"][..], "fixture-channel-token"),
-            (&["channels", "discord", "allow_from"][..], "[fixture-user]"),
         ] {
             set_path_for_test(&mut saved, path, yaml_parse(value));
         }
@@ -334,10 +332,25 @@ fn managed_profile_upgrade_preserves_saved_runtime_preferences() {
             &["agent", "command_idempotency_ttl_hours"],
             yaml_parse("72"),
         );
+        // Retired operator secrets must remain recoverable only from the original backup.
+        set_path_for_test(
+            &mut saved,
+            &["channels"],
+            yaml_parse("{legacy: {token: fixture-retired-token, allow_from: [fixture-user]}}"),
+        );
         expected.validate_runtime().unwrap();
         write_existing(&paths, &saved);
 
         let report = upgrade_default_config_from_template(&paths, &template_path).unwrap();
+        assert!(report.removed_paths.iter().any(|path| path == "channels"));
+        let diagnostics = format!("{report:?}");
+        for secret in [
+            "fixture-retired-token",
+            "fixture-user",
+            "fixture-provider-key",
+        ] {
+            assert!(!diagnostics.contains(secret));
+        }
         assert!(report.changed, "{profile}");
         assert_eq!(report.defaulted_paths, ["llm.openai.protocol"], "{profile}");
         assert!(

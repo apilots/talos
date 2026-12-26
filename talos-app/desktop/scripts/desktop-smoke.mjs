@@ -41,6 +41,9 @@ const appCommand = appExecutable ?? "electron";
 const appArgs = appExecutable
   ? [`--remote-debugging-port=${debugPort}`]
   : [desktopDir, `--remote-debugging-port=${debugPort}`];
+if (process.platform === "darwin") {
+  appArgs.push("--use-mock-keychain", "--password-store=basic", `--user-data-dir=${path.join(smokeHome, "electron-profile")}`);
+}
 const childEnv = {
   ...process.env,
   HOME: smokeHome,

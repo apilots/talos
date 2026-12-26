@@ -65,7 +65,7 @@ function createController(): DesktopAppServerController {
     onActiveTurnChanged: broadcastActiveTurnChanged,
     onMessageQueueChanged: broadcastMessageQueueChanged,
     onAutomationChanged: broadcastAutomationChanged,
-    onEvent: (event) => broadcastTimelineEvent(event),
+    onEvent: broadcastTimelineEvent,
     onSubscriptionTerminated: (notification) => broadcastSubscriptionTerminated(notification),
     onRuntimeState: (state) => { if(["starting","restarting"].includes(state.kind)) { desktopMediaHost.reset(); void desktopBrowserHost.reset().catch(error=>console.error("Desktop browser reset failed",error)); } broadcastRuntimeState(state); },
     onServerRequest: (request) => handleDesktopServerRequest(request),

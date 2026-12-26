@@ -30,7 +30,7 @@ describeIntegration("StdioAppServerClient integration", () => {
     } catch (error) {
       throw new Error(`${errorMessage(error)}\n${stderr.join("")}`);
     }
-    const models = await client.listModels();
+    const models = await client.listModels({ providerKind: "kernel" });
     expect(models.models.length).toBeGreaterThan(0);
 
     const sessionId = crypto.randomUUID();
@@ -40,6 +40,7 @@ describeIntegration("StdioAppServerClient integration", () => {
     try {
       const admitted = await client.startTurn({
         sessionId,
+        providerKind: "kernel",
         input: { content: [{ type: "text", text: "Answer exactly: ts-sdk-app-server-ok" }] },
         modelSelection: null,
         userPermissionMode: null,
@@ -64,6 +65,7 @@ describeIntegration("StdioAppServerClient integration", () => {
       unsubscribe();
     }
 
+    await expect(client.closeSessionById(sessionId)).resolves.toEqual({ success: true });
     expect(events.some((event) => event.event.type === "agent" && event.event.data.payload.type === "turnStarted")).toBe(true);
     expect(events.some((event) => event.event.type === "agent" && event.event.data.payload.type === "messageBlockDelta")).toBe(true);
   }, 120_000);

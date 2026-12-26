@@ -8,7 +8,7 @@ use sqlx::{
 };
 use talos_config::TalosPaths;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::migration::{is_known_embedded_version, max_embedded_version, FORBIDDEN_TABLES};
+use talos_store::migration::{inspect_embedded_schema_read_only, max_embedded_version};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DatabaseInspection {
@@ -106,44 +106,25 @@ async fn inspect_connection(conn: &mut SqliteConnection) -> TalosResult<Database
         .fetch_one(&mut *conn)
         .await
         .map_err(database_error)?;
-    let existing_tables: Vec<String> = sqlx::query_scalar(
-        "SELECT name FROM sqlite_master
-         WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations'",
-    )
-    .fetch_all(&mut *conn)
-    .await
-    .map_err(database_error)?;
-    let has_sessions = existing_tables.iter().any(|name| name == "sessions");
-    let has_forbidden_table = existing_tables
-        .iter()
-        .any(|name| FORBIDDEN_TABLES.contains(&name.as_str()));
-    let has_migrations_table: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')",
+    let has_sessions: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions')",
     )
     .fetch_one(&mut *conn)
     .await
     .map_err(database_error)?;
-    let has_legacy_migration = if has_migrations_table {
-        let versions: Vec<i64> = sqlx::query_scalar("SELECT version FROM _sqlx_migrations")
-            .fetch_all(&mut *conn)
-            .await
-            .map_err(database_error)?;
-        versions
-            .into_iter()
-            .any(|version| !is_known_embedded_version(version))
-    } else {
-        false
-    };
     let max_version = max_embedded_version();
-    let has_legacy_schema =
-        has_forbidden_table || has_legacy_migration || !(0..=max_version).contains(&user_version);
-    if !has_legacy_schema {
-        talos_store::migration::inspect_agent_node_system_info(&mut *conn).await?;
+    if !(0..=max_version).contains(&user_version) {
+        return Ok(DatabaseInspection {
+            user_version,
+            has_sessions,
+            has_legacy_schema: true,
+        });
     }
+    inspect_embedded_schema_read_only(&mut *conn).await?;
     Ok(DatabaseInspection {
         user_version,
         has_sessions,
-        has_legacy_schema,
+        has_legacy_schema: false,
     })
 }
 

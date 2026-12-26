@@ -38,7 +38,7 @@ async fn local_computer_handler(
     actor: axum::extract::Extension<RequestIdentity>,
 ) -> Result<JsonResponse<talos_types::LocalComputerResponse>, ApiError> {
     state
-        .app
+        .gateway
         .local_computer(&shared_actor(&actor.0))
         .await
         .map(api_success)
