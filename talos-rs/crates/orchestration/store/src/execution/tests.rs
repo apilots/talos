@@ -31,67 +31,8 @@ pub(super) async fn admitted_store() -> (tempfile::TempDir, SqliteExecutionStore
     (directory, store)
 }
 
-#[tokio::test]
-async fn history_identity_must_be_complete_even_before_admission() {
-    let (_dir, store) = admitted_store().await;
-    let mut absent = session();
-    absent.session_id = "absent".into();
-    assert_eq!(store.history_generation(&absent).await.unwrap(), None);
-    for blank in ["", "  "] {
-        let mut no_session = absent.clone();
-        no_session.session_id = blank.into();
-        let mut no_user = absent.clone();
-        no_user.workspace.user_id = blank.into();
-        let mut no_workspace = absent.clone();
-        no_workspace.workspace.workspace_id = blank.into();
-        let mut no_agent = session();
-        no_agent.bound_agent_id = Some(blank.into());
-        for scope in [no_session, no_user, no_workspace, no_agent] {
-            assert!(store
-                .history_generation(&scope)
-                .await
-                .unwrap_err()
-                .is_code(ErrorCode::InvalidRequest));
-            assert!(store
-                .read_history_events(AgentSessionEventsParams {
-                    session: scope,
-                    after_cursor: None,
-                    limit: 1
-                })
-                .await
-                .unwrap_err()
-                .is_code(ErrorCode::InvalidRequest));
-        }
-    }
-}
-
-#[tokio::test]
-async fn authorized_history_resolves_identity_after_the_reader_acquires_the_session_gate() {
-    let (_dir, store) = admitted_store().await;
-    let mut ids = session();
-    ids.workspace.root = Default::default();
-    let gate = store.session_gate("session").unwrap().write_owned().await;
-    let query = AgentSessionEventsParams {
-        session: ids.clone(),
-        after_cursor: None,
-        limit: 1,
-    };
-    let read = store.read_history_events(query.clone());
-    tokio::pin!(read);
-    tokio::select! { biased; _=&mut read=>panic!("history read bypassed the writer"), _=std::future::ready(())=>{} }
-    drop(gate);
-    assert_eq!(read.await.unwrap().events.len(), 1);
-    assert!(store
-        .read_events(query)
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::PermissionDenied));
-    let mut tx = store.pool.begin().await.unwrap();
-    assert!(SqliteExecutionStore::reserve_writer_binding(&mut tx, &ids)
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::PermissionDenied));
-}
+#[path = "history_identity_tests.rs"]
+mod history_identity_tests;
 
 async fn seal_and_read_capture(
     store: &SqliteExecutionStore,
