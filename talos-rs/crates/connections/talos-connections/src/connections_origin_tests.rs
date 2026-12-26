@@ -730,6 +730,40 @@ async fn assert_desktop_ws_origin(
 }
 
 #[tokio::test]
+async fn trusted_proxy_preserves_explicit_host_ports_for_same_origin() {
+    let h = TestHarness::start(ConnectionsConfig {
+        trust_forwarded_proto: true,
+        ..Default::default()
+    })
+    .await;
+
+    for (host, origin, proto) in [
+        ("example.test:80", "https://example.test:80", "https"),
+        ("example.test:443", "https://example.test", "https"),
+        ("example.test:443", "http://example.test:443", "http"),
+        ("example.test:80", "http://example.test", "http"),
+        ("[::1]:80", "https://[::1]:80", "https"),
+        ("[::1]:443", "https://[::1]", "https"),
+    ] {
+        assert_desktop_ws_origin(h.addr, Some(host), Some(origin), Some(proto), true).await;
+    }
+
+    let public = TestHarness::start(ConnectionsConfig {
+        public_origin: Some("https://example.test:80".into()),
+        ..Default::default()
+    })
+    .await;
+    assert_desktop_ws_origin(
+        public.addr,
+        Some("example.test:80"),
+        Some("https://example.test:80"),
+        None,
+        true,
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn scheme_port_and_tls_proxy_origin_checks_reject_scheme_and_port_mismatches() {
     // 1. Explicit public_origin with non-default port (:8443):
     //    - exact (https, connections.example.test, 8443) -> same-origin

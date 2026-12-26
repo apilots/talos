@@ -243,7 +243,11 @@ fn single_header_str<'a>(headers: &'a HeaderMap, name: &header::HeaderName) -> O
 
 fn parse_host_header(headers: &HeaderMap) -> Option<(String, Option<u16>)> {
     let host_raw = single_header_str(headers, &header::HOST)?;
-    if host_raw.is_empty() || host_raw.contains('@') || host_raw.contains('/') {
+    if host_raw.is_empty()
+        || host_raw
+            .chars()
+            .any(|ch| ch.is_whitespace() || matches!(ch, '@' | '/' | '\\' | '?' | '#' | ','))
+    {
         return None;
     }
     let parsed = url::Url::parse(&format!("http://{host_raw}")).ok()?;
@@ -256,7 +260,13 @@ fn parse_host_header(headers: &HeaderMap) -> Option<(String, Option<u16>)> {
         return None;
     }
     let host = parsed.host_str()?.to_ascii_lowercase();
-    Some((host, parsed.port()))
+    // URL parsing removes the default HTTP port, which may be significant
+    // when a trusted proxy supplies an HTTPS scheme.
+    if host_raw.ends_with(':') {
+        return None;
+    }
+    let authority: axum::http::uri::Authority = host_raw.parse().ok()?;
+    Some((host, authority.port_u16()))
 }
 
 fn default_port_for_scheme(scheme: &str) -> Option<u16> {
