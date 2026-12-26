@@ -2,7 +2,7 @@
 
 [Design](design.md) · [PR #347](https://github.com/apilots/talos/pull/347) · [Previous F01–F04, R01–R13 and B01–B09 evidence](https://github.com/apilots/talos/blob/9937c10120838b767e4fa4d182379f36ef81ec54/spec/refactor-056-server-worker-boundary/cleanup-plan8.md)
 
-**Local integration in progress. Merge on hold.** This pass starts at
+**Local changes integrated. Merge on hold.** This pass starts at
 `9937c1012`, which includes main through `f5d0eb126` (#352). The earlier record
 covers multiple builds. Its completed items establish regression expectations.
 This checklist supersedes the earlier work order. The owner has paused CI
@@ -225,4 +225,88 @@ Keep the same client contract across the direct, relayed and embedded paths.
 
 ## Current local results
 
-Pending integration. No previous green run closes a new item.
+Local integration includes main through `ddbf56afc` (#353), incorporated at
+`a53014d58`. It changes the isolated test infrastructure. The published
+baseline for this worklist remains `9937c1012`.
+
+| Scope | Local disposition |
+| --- | --- |
+| D01–D03 | `3ddf642ec` sends authorized journal queries directly from Service to Store. Typed position filters, delivery reads, acknowledgement mutations and notices replace the generic request. `e5f393d4d` restores saved history identity after Agent removal and rejects missing journal capabilities. `16cc91dc5` restores in-flight cancellation on host shutdown. A journal-only reader needs no running Provider. |
+| D04–D05 | `64073f9f1` removes obsolete flags and the empty gate owner. `677fb606c` uses SessionBinding for identity and reloads SessionRecord to resolve persisted settings. It checks the authorized identity again before use. |
+| D06–D07 | `a07853441`, `c3f05de95`, `3ddf642ec` and `a9ca22cf4` consolidate duplicate assertions and shared setup. Retain distinct Host retirement, Service recovery, authorization, invalid-input, ordering and delivery coverage. |
+| D08 | `de92bc66d` guards Timeline storage access. `5aae3e275` drops a terminal error wrapper and `db75451ce` replaces internal Automation request envelopes with local operations. Keep public error contracts and separate plugin preparation and durable installation identities. |
+| D09 | `3621475f5` makes unknown attachment support visible while preserving plain text. Unconfirmed native and Dream cleanup stays fenced. R09 remains open wherever proof from the resource owner is unavailable. |
+
+### Independent incremental review
+
+Each AGY Neon High pass used a detached snapshot and inspected the indicated
+diff plus directly relevant callers. The controller checked findings against the
+integrated code. The ranges below exclude unrelated upstream work.
+
+| Exclusive base → inclusive tip | Scope and follow-up |
+| --- | --- |
+| `528216930 → 9937c1012` | Six PR commits and merge resolution, excluding #352. The early paste issue led to `3621475f5`. |
+| `9937c1012 → 64073f9f1` | Relay fixture, planning, duplicate tests and schema cleanup. No actionable finding. |
+| `64073f9f1 → 3ddf642ec` | Journal access. Follow up on shutdown, replay scope, history identity and the missing-reader test path. |
+| `3ddf642ec → db75451ce` | Attachment feedback, boundary checks, test fixtures and protocol cleanup. Follow up on stale feedback, send assertions and inferred environment calls. |
+| `a53014d58 → 677fb606c` | Retirement retry and read-only fallback coverage. Two integration failures reproduced the retry regression. `ec69a3cfe` resolves the tree from its binding, loading settings only for populated projections. |
+| `677fb606c → 16cc91dc5` | Check shutdown through the real Host, cancel subscription and state reads, and avoid a split history authorization snapshot. `382af9511` checks saved identity in the same transaction as event and payload reads. Writes retain exact identity checks. |
+| `16cc91dc5 → c68ba74e6` | `b3f8f47c6` fixes feedback lifetime and the first set of inferred calls. `c68ba74e6` rejects wrong workspaces and incomplete history IDs. A follow-up found a blank Agent ID matching SQL NULL in replay and two uncovered Service accessors. |
+| `c68ba74e6 → ec69a3cfe` | No production defect found in history authorization or deletion retry. The gate test needed to detect lookup before locking. |
+| `ec69a3cfe → b8ff634c5` | `b1f13ef53` guards inferred environment access. `1bb0fa014` binds live reads to Host shutdown. `b8ff634c5` checks exact Agent identity, including pending admission. Review found a cancellation that could surface as Lagged. |
+| `b8ff634c5 → 6cdbb3807` | `dd368a44f` tests both read queues against a changed binding. `6cdbb3807` gives shutdown priority while preserving fairness among live event sources. No reproducible regression found in the final two commits. |
+
+### Verification by revision
+
+- The initial 18-package Nextest run at `16cc91dc5` passed 1,685 of 1,687
+  selected tests. Both failures returned SessionNotFound during cleanup after
+  retirement. The two reproductions cover a failed clear followed by a failed
+  delete and a timed-out retirement. Both passed after `ec69a3cfe`.
+- Store passed 138 tests after the replay fixes. The cancellation change
+  passed 61 Service cases and the ACP Host lifecycle case, including a blocked
+  journal read, shutdown, management-only reads and an offline reopen.
+- Frontend tree `b3f8f47c6` passed `pnpm ci:frontend-app`, including
+  `pnpm --dir talos-app check:repo`, type checks, lint, builds and 1,646 tests.
+  The optional stdio test passed separately with the isolated model.
+  The first run timed out on a long-turn history case. The rerun kept the
+  original test timeout. No subsequent commit changed Web or Desktop.
+- The initial isolated Rust binaries at `16cc91dc5` passed session lifecycle,
+  HTTP/SSE messages, running Turn, local model input, multi-transport Automation
+  and Web Automation. The Web case checked PNG, PDF, JPEG and UTF-8 attachments
+  at the model boundary and after reopening history.
+  CLI, app-server, embedded, three opt-in WSS cases and restart passed.
+  TUI passed after moving its temporary workspace outside the enclosing Git
+  checkout. This avoided discovering the parent repository.
+- The product snapshot at `b8ff634c5` passed fresh E2E runs for Session
+  lifecycle, HTTP/SSE, running Turn and Web Automation. These covered one
+  acceptance on request retry, all four mixed attachments after reopen, and
+  a long conversation with 3,000 steps and 6,003 messages. The model endpoint
+  was controlled locally. The test did not use a production Cloud account.
+- The Python suites passed 223 checks across repository, workflow and E2E
+  tooling. The inferred environment guard also passed new negative examples
+  and a scan of production Service sources. The regenerated app-server schema
+  and TypeScript contracts matched the tracked artifacts.
+- At `b8ff634c5` the 18-package Nextest run passed all 1,691 selected
+  tests across 22 binaries, including both retirement regressions. The three
+  opt-in tests were excluded from this count. Workspace formatting,
+  dependency checks, `just clippy --locked --all-targets` and six builds passed.
+- At `6cdbb3807` (tree `c3c74a071dd66fb9285cceafe792465afc6eee0c`), the
+  two changed packages passed `just test -p talos-service -p talos-store`,
+  677 selected and none skipped. This run overlaps the earlier run.
+  Formatting, scoped Clippy, the Service boundary scan and its five tests
+  passed. Both new queue-order tests failed on the old ordering. The new
+  subscription test reproduced Lagged before the fix. The corrected code
+  preserves real Lagged and reports ServerShutdown on host cancellation.
+- The Gateway manifests have no production dependency on the business Store,
+  Agent harness or concrete Agent providers. Embedded delegates to Gateway.
+  The inferred-call guard uses source patterns and cannot prove every Rust type relationship.
+
+### Outstanding release evidence
+
+The final two commits changed Store tests and Service subscription handling.
+The earlier E2E and 18-package results belong to the indicated revisions.
+This pass does not certify every release surface on one build. Full Desktop
+interaction, live Cloud, the privileged Linux scenario and final CI were
+not repeated here. Unknown native or Dream cleanup still requires resource
+owner evidence. CI monitoring remains paused. No publication, deployment or
+merge into main was performed.
