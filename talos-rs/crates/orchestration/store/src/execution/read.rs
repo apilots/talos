@@ -20,6 +20,15 @@ type StoredExecutionEvent = (
 );
 
 impl SqliteExecutionStore {
+    /// Resolve authorized IDs against the persisted binding, even after Agent removal.
+    pub async fn read_history_events(
+        &self,
+        mut params: AgentSessionEventsParams,
+    ) -> TalosResult<AgentSessionEventsResult> {
+        params.session = self.history_scope(params.session).await?;
+        self.read_events(params).await
+    }
+
     pub async fn history_scope(
         &self,
         requested: agent_protocol::AgentSessionContext,

@@ -1,5 +1,5 @@
 //! Read committed journal positions for an authorized Session.
-use super::{events::expired_cursor_error, TimelineEventService};
+use super::TimelineEventService;
 use agent_protocol::AgentSessionContext;
 use std::sync::Arc;
 use talos_error::TalosResult;
@@ -18,7 +18,10 @@ impl TimelineEventService {
         if let Some(store) = &self.test_session_store {
             return Ok(store.test_journal().await.execution.clone());
         }
-        Err(expired_cursor_error())
+        Err(talos_error::TalosError::new(
+            talos_error::ErrorCode::ServiceUnavailable,
+            "Execution history is unavailable.",
+        ))
     }
 
     pub(super) async fn timeline_scope(

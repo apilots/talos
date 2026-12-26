@@ -129,14 +129,12 @@ pub(crate) async fn read_events_from(
     #[cfg(any(test, feature = "test-support"))] test_faults: Option<
         &std::sync::Arc<crate::test_support::runtime::TestExecutionFaults>,
     >,
-    mut params: AgentSessionEventsParams,
+    params: AgentSessionEventsParams,
 ) -> TalosResult<AgentSessionEventsResult> {
-    let result = if let Some(store) = execution_store {
-        params.session = store.history_scope(params.session).await?;
-        store.read_events(params).await?
-    } else {
-        return Err(execution_unavailable());
-    };
+    let result = execution_store
+        .ok_or_else(execution_unavailable)?
+        .read_history_events(params)
+        .await?;
     #[cfg(any(test, feature = "test-support"))]
     if let Some(faults) = test_faults {
         faults.maybe_pause_delivery(&result).await;

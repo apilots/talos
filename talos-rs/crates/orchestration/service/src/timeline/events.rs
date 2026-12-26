@@ -56,7 +56,7 @@ impl TimelineEventService {
             session_store: Some(session_store),
             execution_store,
             #[cfg(test)]
-            test_session_store: self.test_session_store.clone(),
+            test_session_store: None,
             #[cfg(test)]
             probe: self.probe.clone(),
             live_tx: self.live_tx.clone(),
@@ -125,11 +125,10 @@ impl TimelineEventService {
 
     pub(crate) async fn read_session_events(
         &self,
-        mut params: agent_protocol::AgentSessionEventsParams,
+        params: agent_protocol::AgentSessionEventsParams,
     ) -> TalosResult<agent_protocol::AgentSessionEventsResult> {
         let store = self.journal().await?;
-        params.session = store.history_scope(params.session).await?;
-        let page = store.read_events(params).await?;
+        let page = store.read_history_events(params).await?;
         #[cfg(test)]
         if self.execution_store.is_none() {
             self.probe.read_events(page.events.len());

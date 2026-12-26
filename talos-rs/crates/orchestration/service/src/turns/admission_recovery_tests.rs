@@ -56,16 +56,28 @@ async fn timeline_recovery_does_not_settle_this_process_admission() {
 
 #[tokio::test]
 async fn unavailable_execution_cannot_serve_projected_timeline_or_active_turn() {
-    // Make the actual timeline API unavailable as well as the execution state RPC.
+    // An environment-only product has no journal and cannot synthesize an empty history.
     let config = configured_test_config();
+    let storage = talos_store::in_memory_storage().await.unwrap();
+    let store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
+    let projects = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
+    let nodes = crate::NodeAccess::local(
+        Arc::new(talos_store::node::SqliteNodeStore::new(&storage)),
+        Default::default(),
+    );
     let manager =
         crate::computer::Manager::new(Arc::new(std::sync::RwLock::new(config.clone())), None);
-    let (service, store) = test_application_with_environment(
-        TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionStateUnavailable),
+    let service = TalosService::with_execution_capabilities(
+        nodes,
+        store.clone(),
+        projects,
+        Arc::new(TimelineEventService::new(store.clone())),
         config,
-        Some(Arc::new(manager)),
+        Arc::new(TestAuthService),
+        Arc::new(TestAuthService),
+        crate::ExecutionCapabilities::with_environment(Arc::new(manager)),
     )
-    .await;
+    .unwrap();
     let id = "offline-history";
     let binding = crate::test_support::test_session_record(id);
     let actor = Actor::regular(&binding.user_id);
