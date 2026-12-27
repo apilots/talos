@@ -126,6 +126,14 @@ impl crate::TalosService {
             .access
             .load_session_binding(actor, &params.session_id)
             .await?;
+        if session.session_kind == talos_types::SessionKind::Primary
+            && params.action == talos_types::SessionActivityAction::NativeHistory
+        {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::PermissionDenied,
+                "Native history is unavailable for Primary Sessions.",
+            ));
+        }
         self.ensure_session_execution_ready(&session).await?;
         let workspace_user_id = self.sessions.workspace_user_id(&session).await?;
         let run = || async {

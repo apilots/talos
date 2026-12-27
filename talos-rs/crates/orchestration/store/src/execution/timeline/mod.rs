@@ -24,6 +24,8 @@ pub enum PositionFilter {
         sequence: u64,
     },
     Notices(Vec<String>),
+    /// Visible execution events (e.g. direct user messages) for specific Turns.
+    TurnVisibleEvents(Vec<String>),
     UnadmittedNotices {
         high_water: i64,
     },
@@ -244,12 +246,17 @@ impl SqliteExecutionStore {
             .and_then(|n| n.checked_add(1))
             .filter(|seq| Some(*seq) == request.through);
         if let Some(seq) = exact.filter(|_| positions.is_empty() && request.limit == Some(1)) {
-            let foreign: bool = sqlx::query_scalar(
-                    "SELECT EXISTS(SELECT 1 FROM timeline t JOIN sessions s ON s.session_key=t.session_id
-                     WHERE t.event_seq=? AND t.session_id<>? AND t.generation=s.generation
-                       AND s.binding_json IS NOT NULL AND s.retired=0
-                       AND json_extract(s.binding_json,'$.workspace.user_id')=?)",
-                )
+            let foreign_sql = format!(
+                "SELECT EXISTS(SELECT 1 FROM timeline t
+                 JOIN sessions s ON s.session_key=t.session_id AND s.generation=t.generation
+                 LEFT JOIN execution_events e ON e.event_offset=t.execution_event_offset
+                 WHERE t.event_seq=? AND t.session_id<>?
+                   AND s.binding_json IS NOT NULL AND s.retired=0
+                   AND json_extract(s.binding_json,'$.workspace.user_id')=?
+                   AND {})",
+                read::PRIMARY_VISIBLE_TIMELINE_SQL
+            );
+            let foreign: bool = sqlx::query_scalar(&foreign_sql)
                 .bind(seq)
                 .bind(id)
                 .bind(user)

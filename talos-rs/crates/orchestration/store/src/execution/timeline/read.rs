@@ -5,6 +5,44 @@ use super::{
 };
 use sqlx::{QueryBuilder, Sqlite, Transaction};
 
+/// Shared public visibility allowlist for `timeline t` joined with `sessions s` and
+/// `LEFT JOIN execution_events e ON e.event_offset = t.execution_event_offset`.
+/// Completed direct-user execution events are verified against their durable admission record;
+/// internal agent inputs (`agent_origin`), automation (`automation_origin`), session sends
+/// (`session_input`), and events without admission metadata are excluded.
+pub(crate) const PRIMARY_VISIBLE_TIMELINE_SQL: &str = "(
+    s.kind <> 'primary'
+    OR t.notice_json IS NOT NULL
+    OR (
+        t.execution_event_offset IS NOT NULL
+        AND (
+            (s.primary_legacy_offset > 0 AND e.event_offset <= s.primary_legacy_offset)
+            OR (
+                EXISTS(SELECT 1 FROM primary_user_inputs u WHERE u.event_offset=e.event_offset)
+            )
+        )
+    )
+)";
+
+/// Shared terminal-event predicate for `timeline t` joined with `sessions s` and
+/// `LEFT JOIN execution_events e ON e.event_offset = t.execution_event_offset`.
+/// On Primary sessions, only pre-upgrade legacy execution terminals and post-upgrade
+/// typed `primaryOutcome` notices are public terminals.
+pub(crate) const PRIMARY_TERMINAL_TIMELINE_SQL: &str = "(
+    CASE WHEN s.kind = 'primary' THEN
+        (
+            (t.notice_json IS NOT NULL
+             AND json_extract(t.notice_json, '$.notice.content.type') = 'primaryOutcome')
+            OR (t.execution_event_offset IS NOT NULL
+                AND s.primary_legacy_offset > 0
+                AND e.event_offset <= s.primary_legacy_offset
+                AND json_extract(e.settlement_json, '$.type') = 'finished')
+        )
+    ELSE
+        COALESCE(json_extract(e.settlement_json, '$.type') = 'finished', 0)
+    END
+)";
+
 type PositionRow = (
     i64,
     i64,
@@ -22,12 +60,17 @@ pub(super) async fn positions(
     request: &PositionQuery,
 ) -> TalosResult<Vec<TimelinePosition>> {
     let turn_ids = match &request.filter {
-        PositionFilter::Notices(ids) => ids.as_slice(),
+        PositionFilter::Notices(ids) | PositionFilter::TurnVisibleEvents(ids) => ids.as_slice(),
         _ => &[],
     };
     let notices_only = matches!(
         request.filter,
         PositionFilter::Notices(_) | PositionFilter::UnadmittedNotices { .. }
+    );
+    let execution_events_only = matches!(request.filter, PositionFilter::TurnVisibleEvents(_));
+    let internal_raw_read = matches!(
+        request.filter,
+        PositionFilter::ExecutionRange { .. } | PositionFilter::TurnEvent { .. }
     );
     if turn_ids.len() > 1_000 {
         return Err(talos_error::TalosError::new(
@@ -35,15 +78,27 @@ pub(super) async fn positions(
             "A notice batch cannot exceed 1,000 Turns.",
         ));
     }
+    if execution_events_only && turn_ids.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut query = QueryBuilder::<Sqlite>::new(
         "SELECT t.event_seq AS event_seq, t.persisted_at,
-         t.execution_event_offset, t.notice_json, t.turn_id, e.sequence,
-         COALESCE(json_extract(e.settlement_json,'$.type')='finished',0) AS terminal
-         FROM timeline t LEFT JOIN execution_events e ON e.event_offset=t.execution_event_offset
+         t.execution_event_offset, t.notice_json, t.turn_id, e.sequence, ",
+    );
+    query.push(PRIMARY_TERMINAL_TIMELINE_SQL);
+    query.push(
+        " AS terminal
+         FROM timeline t
+         JOIN sessions s ON s.session_key = t.session_id AND s.generation = t.generation
+         LEFT JOIN execution_events e ON e.event_offset = t.execution_event_offset
          WHERE t.session_id=",
     );
     query.push_bind(id);
     query.push(" AND t.generation=").push_bind(generation);
+    if !internal_raw_read {
+        query.push(" AND ");
+        query.push(PRIMARY_VISIBLE_TIMELINE_SQL);
+    }
     if let Some(after) = request.after {
         query.push(" AND t.event_seq>").push_bind(after);
     }
@@ -51,7 +106,8 @@ pub(super) async fn positions(
         query.push(" AND t.event_seq<=").push_bind(through);
     }
     if matches!(request.filter, PositionFilter::Terminals) {
-        query.push(" AND json_extract(e.settlement_json,'$.type')='finished'");
+        query.push(" AND ");
+        query.push(PRIMARY_TERMINAL_TIMELINE_SQL);
     }
     if let PositionFilter::TurnEvent { turn_id, .. } = &request.filter {
         query.push(" AND t.turn_id=").push_bind(turn_id);
@@ -69,6 +125,9 @@ pub(super) async fn positions(
     }
     if notices_only {
         query.push(" AND t.notice_json IS NOT NULL");
+    }
+    if execution_events_only {
+        query.push(" AND t.execution_event_offset IS NOT NULL");
     }
     if let PositionFilter::UnadmittedNotices { high_water } = request.filter {
         query.push(" AND NOT EXISTS (SELECT 1 FROM timeline a WHERE a.session_id=t.session_id AND a.generation=t.generation AND a.turn_id=t.turn_id AND a.execution_event_offset IS NOT NULL AND a.event_seq<=").push_bind(high_water).push(")");

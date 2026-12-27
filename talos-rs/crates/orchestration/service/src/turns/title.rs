@@ -12,6 +12,9 @@ impl TurnService {
         &self,
         mut params: AgentSessionTitleParams,
     ) -> TalosResult<Option<AgentSessionTitleResult>> {
+        if params.session.session_kind == talos_types::SessionKind::Primary {
+            return Ok(None);
+        }
         params.session = self.core.validate_local_session(params.session, false)?;
         self.core.ensure_active()?;
         self.core
@@ -88,7 +91,7 @@ impl TurnService {
         session: &SessionBinding,
         fact: &crate::timeline::delivery::PendingEffect,
     ) -> TalosResult<()> {
-        if !fact.completed {
+        if !fact.completed || session.session_kind == talos_types::SessionKind::Primary {
             return Ok(());
         }
         let context = self.sessions.build_agent_session_context(session).await?;

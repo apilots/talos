@@ -27,16 +27,23 @@ impl super::TimelineEventService {
             let sequence = first
                 .sequence
                 .ok_or_else(super::events::expired_cursor_error)?;
+            let is_primary = scope.session_kind == talos_types::SessionKind::Primary;
             let complete = self
                 .scan_history(scope, &identity, sequence, |fact| {
+                    let Some(expected) = next.as_ref() else {
+                        return Err(super::events::expired_cursor_error());
+                    };
+                    if expected.identity != fact.event.identity
+                        || expected.sequence != Some(fact.event.sequence)
+                    {
+                        if is_primary {
+                            return Ok(false);
+                        }
+                        return Err(super::events::expired_cursor_error());
+                    }
                     let row = next
                         .take()
                         .ok_or_else(super::events::expired_cursor_error)?;
-                    if row.identity != fact.event.identity
-                        || row.sequence != Some(fact.event.sequence)
-                    {
-                        return Err(super::events::expired_cursor_error());
-                    }
                     events.push(map_timeline_record(
                         talos_store::session::AgentEventRecord {
                             event_seq: row.event_seq,

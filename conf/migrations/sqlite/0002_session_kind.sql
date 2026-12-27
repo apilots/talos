@@ -108,4 +108,22 @@ CREATE VIEW agent_session_roots AS
       FROM agent_work_roots r JOIN agent_work w USING (work_id)
       JOIN agents a ON a.agent_id = r.agent_id AND a.pending = 0;
 
+-- Both the public Timeline and the catalog count only user-authored admissions.
+CREATE VIEW primary_user_inputs AS
+    SELECT e.event_offset, e.session_id, e.generation, e.turn_id
+      FROM execution_events e
+     WHERE e.event_kind = 'messageCompleted'
+AND e.message_role = 'user'
+AND EXISTS(
+    SELECT 1 FROM turn_admissions a
+    WHERE a.session_id = e.session_id
+      AND a.generation = e.generation
+      AND a.turn_id = e.turn_id
+      AND e.event_offset BETWEEN a.first_offset AND a.last_offset
+      AND json_extract(a.request_json, '$.type') IN ('run', 'input')
+      AND json_extract(a.request_json, '$.params.agent_origin') IS NULL
+      AND json_extract(a.request_json, '$.params.automation_origin') IS NULL
+      AND json_extract(a.request_json, '$.params.session_input') IS NULL
+);
+
 PRAGMA user_version = 2;

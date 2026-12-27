@@ -66,6 +66,64 @@ impl SessionHistoryTurn {
             completed_at: event.occurred_at,
         })
     }
+
+    /// Build one public Primary history Turn from safe direct-user messages and a typed outcome notice.
+    pub fn from_primary_outcome(
+        notice: crate::TimelineSystemNotice,
+        event_seq: i64,
+        mut messages: Vec<crate::AgentMessage>,
+    ) -> TalosResult<Self> {
+        let Some(outcome) = notice.primary_outcome_notice() else {
+            return Err(TalosError::internal(
+                "history terminal notice is not a Primary outcome",
+            ));
+        };
+        if let Some(reply) =
+            outcome.assistant_message(&notice.identity, event_seq, notice.occurred_at)
+        {
+            messages.push(reply);
+        }
+        let metrics = crate::AgentRunMetrics::default();
+        let result = match outcome.kind {
+            crate::PrimaryTurnOutcomeKind::Failed => {
+                let error = outcome.error.clone().unwrap_or_else(|| {
+                    TalosError::new(
+                        talos_error::ErrorCode::InternalError,
+                        outcome.public_text().unwrap_or("Primary Turn failed."),
+                    )
+                    .to_api_error()
+                });
+                AgentRunResult::Failed(AgentRunFailure {
+                    messages,
+                    metrics,
+                    failure: crate::AgentTurnFailed {
+                        error,
+                        retryable: false,
+                    },
+                })
+            }
+            crate::PrimaryTurnOutcomeKind::Reply
+            | crate::PrimaryTurnOutcomeKind::Handoff
+            | crate::PrimaryTurnOutcomeKind::Activity
+            | crate::PrimaryTurnOutcomeKind::Stopped => AgentRunResult::Completed(AgentRunOutput {
+                messages,
+                metrics,
+                completion: crate::AgentTurnCompleted {
+                    stop_reason: crate::AgentStopReason::EndTurn,
+                },
+            }),
+        };
+        Ok(Self {
+            session_inputs: None,
+            automation_input: None,
+            identity: notice.identity,
+            result,
+            preceding_notices: Vec::new(),
+            notices: Vec::new(),
+            completed_event_seq: event_seq,
+            completed_at: notice.occurred_at,
+        })
+    }
 }
 
 /// Bounded canonical Session history shared by every transport and SDK.

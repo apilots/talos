@@ -72,6 +72,12 @@ impl TalosService {
             .access
             .load_session_binding(actor, &identity.session_id)
             .await?;
+        if session.session_kind == talos_types::SessionKind::Primary {
+            return Err(TalosError::new(
+                ErrorCode::PermissionDenied,
+                "Raw execution trajectory is unavailable for Primary Sessions.",
+            ));
+        }
         if identity.turn_id.trim().is_empty() {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
@@ -202,6 +208,12 @@ impl TalosService {
             .access
             .load_session_binding(actor, &request.identity.session_id)
             .await?;
+        if session.session_kind == talos_types::SessionKind::Primary {
+            return Err(TalosError::new(
+                ErrorCode::PermissionDenied,
+                "Raw execution trajectory is unavailable for Primary Sessions.",
+            ));
+        }
         self.sessions
             .ensure_execution_supported(&session.id)
             .await?;

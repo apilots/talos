@@ -524,10 +524,7 @@ async fn send_record(
     if !matches_turn_filter(&record, command.turn_id.as_deref()) {
         return ControlFlow::Continue(());
     }
-    let terminal = record
-        .event
-        .agent_event()
-        .is_some_and(|agent| agent.payload.is_terminal());
+    let terminal = record.event.is_terminal();
     let cleanup_notice = cleanup_error(&record.event).is_some();
     if tx
         .send(TimelineSubscriptionMessage::Event(Box::new(record)))

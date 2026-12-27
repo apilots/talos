@@ -188,6 +188,81 @@ pub enum SystemNoticeContent {
     Error(talos_error::ApiError),
     PromptWarning(PromptWarningNotice),
     GitPlacement(GitPlacementNotice),
+    PrimaryOutcome(PrimaryTurnOutcomeNotice),
+}
+
+/// Public terminal outcome classification for a finished Primary Turn.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum PrimaryTurnOutcomeKind {
+    /// Public assistant reply rendered once as an assistant message.
+    Reply,
+    /// Work or peer handoff accepted; the outer request remains open.
+    Handoff,
+    /// Internal peer-only exchange settled without an assistant chat bubble.
+    Activity,
+    /// Turn stopped or cancelled.
+    Stopped,
+    /// Turn failed with a safe public error.
+    Failed,
+}
+
+/// Validated public terminal outcome published for one finished Primary Turn.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PrimaryTurnOutcomeNotice {
+    pub kind: PrimaryTurnOutcomeKind,
+    /// Safe public text. Rendered as an assistant reply only when `kind == Reply`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub text: Option<String>,
+    /// Safe public error when `kind == Failed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<talos_error::ApiError>,
+}
+
+impl PrimaryTurnOutcomeNotice {
+    pub fn public_text(&self) -> Option<&str> {
+        self.text.as_deref().filter(|text| !text.is_empty())
+    }
+
+    pub fn has_assistant_reply(&self) -> bool {
+        self.kind == PrimaryTurnOutcomeKind::Reply && self.public_text().is_some()
+    }
+
+    /// Build the single public assistant message for a `Reply` outcome.
+    pub fn assistant_message(
+        &self,
+        identity: &talos_types::AgentTurnRef,
+        event_seq: i64,
+        occurred_at: i64,
+    ) -> Option<AgentMessage> {
+        if self.kind != PrimaryTurnOutcomeKind::Reply {
+            return None;
+        }
+        let text = self.public_text()?;
+        let message_id = format!("primary-outcome:{}:{event_seq}", identity.turn_id);
+        let block_id = format!("{message_id}:text");
+        Some(AgentMessage {
+            message_id,
+            turn_id: identity.turn_id.clone(),
+            role: AgentMessageRole::Agent,
+            status: AgentMessageStatus::Completed,
+            blocks: vec![AgentMessageBlock {
+                block_id,
+                status: AgentMessageBlockStatus::Completed,
+                content: AgentMessageBlockContent::AssistantText(AgentAssistantText {
+                    phase: AgentAssistantTextPhase::FinalAnswer,
+                    text: text.to_owned(),
+                }),
+                started_at: occurred_at,
+                completed_at: Some(occurred_at),
+            }],
+            created_at: occurred_at,
+            completed_at: Some(occurred_at),
+        })
+    }
 }
 
 pub use talos_types::{GitPlacementAction, GitPlacementNotice, GitPlacementStatus};
@@ -259,6 +334,16 @@ impl AgentSystemNotice {
                 GitPlacementStatus::Succeeded { .. } => "Git checkout is ready.",
                 GitPlacementStatus::Failed { error } => &error.message,
             },
+            SystemNoticeContent::PrimaryOutcome(outcome) => outcome
+                .public_text()
+                .or_else(|| outcome.error.as_ref().map(|error| error.message.as_str()))
+                .unwrap_or(match outcome.kind {
+                    PrimaryTurnOutcomeKind::Reply => "",
+                    PrimaryTurnOutcomeKind::Handoff => "Work handed off.",
+                    PrimaryTurnOutcomeKind::Activity => "Agent activity updated.",
+                    PrimaryTurnOutcomeKind::Stopped => "Turn stopped.",
+                    PrimaryTurnOutcomeKind::Failed => "Turn failed.",
+                }),
         }
     }
 }

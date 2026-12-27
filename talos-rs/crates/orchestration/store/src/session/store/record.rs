@@ -40,13 +40,19 @@ pub(super) const HYDRATED_SESSION_SELECT: &str = "sessions.session_key, sessions
         SELECT 1 FROM execution_events e
         WHERE e.session_id = sessions.session_key
           AND e.generation = sessions.generation
+          AND (sessions.kind <> 'primary' OR e.event_offset <= sessions.primary_legacy_offset)
           AND e.event_kind = 'turnCompleted'
           AND json_extract(e.settlement_json, '$.type') = 'finished'
-    ) AS has_history,
+    ) OR (sessions.kind='primary' AND EXISTS (
+        SELECT 1 FROM timeline t WHERE t.session_id=sessions.session_key
+            AND t.generation=sessions.generation
+            AND json_extract(t.notice_json,'$.notice.content.type')='primaryOutcome'
+    )) AS has_history,
     (SELECT COUNT(*) * 2 FROM execution_events e
      WHERE e.session_id = sessions.session_key
        AND e.generation = sessions.generation
-       AND e.event_kind = 'turnCompleted'
+       AND (sessions.kind <> 'primary' OR e.event_offset <= sessions.primary_legacy_offset)
+          AND e.event_kind = 'turnCompleted'
        AND json_extract(e.settlement_json, '$.type') = 'finished'
        AND EXISTS(
            SELECT 1 FROM execution_events u
@@ -56,7 +62,21 @@ pub(super) const HYDRATED_SESSION_SELECT: &str = "sessions.session_key, sessions
              AND u.event_kind = 'messageCompleted'
              AND u.message_role = 'user'
              AND u.event_offset < e.event_offset
-       )) AS live_message_count,
+       ))
+    + CASE WHEN sessions.kind='primary' THEN (
+        SELECT COUNT(*) FROM primary_user_inputs u
+         WHERE u.session_id=sessions.session_key AND u.generation=sessions.generation
+           AND u.event_offset > sessions.primary_legacy_offset
+           AND EXISTS (SELECT 1 FROM timeline t WHERE t.session_id=u.session_id
+                AND t.generation=u.generation AND t.turn_id=u.turn_id
+                AND json_extract(t.notice_json,'$.notice.content.type')='primaryOutcome')
+    ) + (
+        SELECT COUNT(*) FROM timeline t
+         WHERE t.session_id=sessions.session_key AND t.generation=sessions.generation
+           AND json_extract(t.notice_json,'$.notice.content.type')='primaryOutcome'
+           AND json_extract(t.notice_json,'$.notice.content.data.kind')='reply'
+           AND COALESCE(json_extract(t.notice_json,'$.notice.content.data.text'),'')<>''
+    ) ELSE 0 END AS live_message_count,
     (SELECT json_extract(e.settlement_json, '$.metrics.context')
      FROM execution_events e
      WHERE e.session_id = sessions.session_key
