@@ -59,14 +59,14 @@ async fn fresh_database_applies_init_migration_and_is_idempotent() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(user_version, 1);
+    assert_eq!(user_version, 2);
 
     let ledger: Vec<(i64, bool)> =
         sqlx::query_as("SELECT version, success FROM _sqlx_migrations ORDER BY version")
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(ledger, vec![(1, true)]);
+    assert_eq!(ledger, vec![(1, true), (2, true)]);
 
     pool.close().await;
     let hash_after_first = sha256_file(&db_path);
@@ -78,7 +78,7 @@ async fn fresh_database_applies_init_migration_and_is_idempotent() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(ledger_after_second, vec![(1, true)]);
+    assert_eq!(ledger_after_second, vec![(1, true), (2, true)]);
     pool.close().await;
 
     assert_eq!(sha256_file(&db_path), hash_after_first);

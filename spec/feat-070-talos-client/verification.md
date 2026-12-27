@@ -4,25 +4,17 @@
 
 ## Order
 
-1. Record baseline [terminal command](../../talos-rs/apps/cli/src/types.rs)
-   behavior. Extract the parser and API handlers into `talos-cli` with
-   injected writers and a test SDK. Keep [binary tests](../../talos-rs/apps/tui/src/cli/cli_tests.rs)
-   for flags and output. Replace tests of the old ownership predicates with
-   the [three dispatch cases](design.md#dispatch).
-2. Add [SDK configuration](gateway.md) and test both destinations using
-   injected callers. Verify attachment to Desktop, Server, TUI and Exec.
-   Expose `session/count` and enforce host automation capabilities.
-   Verify [credential selection](authentication.md) for both user paths
-   and the shared system path. Switch management commands together.
-   Update scripts and release notes to use a running host or `--gateway`.
-   Never silently fall back to embedded execution.
-3. Deliver FEAT-069 public operations, both Session target forms and
-   authorized persistence. Require parity across HTTP, app-server and
-   embedded SDKs before exposing the new commands in the shared Skill.
-4. Ship the [TUI bundle](../../build.sh#L320) with the opt-in Skill
-   installer. Verify explicit targeting and system-token delivery
-   independently on every supported harness. Disabling publication
-   leaves existing Files, saved revisions and management commands usable.
+Stages 1–3 cover CLI extraction, local Gateway attachment and migration
+of management commands. Keep the baseline and checks below.
+
+4. Follow the [Stage 4 plan](stage-4.md) for the shared FEAT-069 API,
+   Session targeting, immediate archive, authorized reads and private
+   Server credential. Verify SDK parity before exposing a Skill.
+5. Ship the [TUI bundle](../../build.sh#L320) with the built-in `artifacts`
+   Skill, shared host environment and activation-scoped Session example.
+6. Verify real providers and sandbox policy at the [live gate](#live-provider-gate).
+   Disabling publication preserves existing Files, saved revisions and
+   management commands.
 
 ## Management command migration
 
@@ -85,8 +77,8 @@ feasibility only.
 | 2. Filtered environment and sandbox | Try custom homes, stripped variables and denied access. Never switch profiles or expand permissions for the account cache or SQLite. |
 | 3. Product-only runtime lacks execution resources | Trace nested native-ID publish to the host's existing binding, Service and FileService. Assert zero new embedded runtimes, leases, migrations and provider factories. |
 | 4. Terminal login could block | Run with closed stdin and with a TTY. Missing, revoked or expired credentials produce exit 1 without device login, browser, polling, or another profile. Keep TUI and Exec authentication tests. |
-| 5. Late acceptance during settlement | Use barriers around ready and seal in the real Store. Ready first guarantees inclusion. Seal first rejects late readiness and cleans private bytes. Repeat across cancellation, crash and a lost response. |
-| 6. Shared Skill delivery | Install into a disposable HOME, verify one native or injected copy on each supported adapter, preserve user edits on upgrade, and test disabled, missing, unknown and shadowed versions. |
+| 5. Publication timing | The revised contract removes the Turn race. Verify an immediate authorized read before Turn completion, continued access after cancellation and exact replay across restart. |
+| 6. Shared Skill delivery | Use a disposable Home. Verify one native or injected body per activation on each adapter, no activation from editing code or using another Skill, and untouched user files on upgrade. Cover disabled, missing, unknown and shadowed resources. |
 
 ## Acceptance matrix
 
@@ -101,11 +93,11 @@ feasibility only.
 | Destination isolation | With two live Gateways and identical Session IDs, verify a failing explicit destination never uses the local one. No local token goes to an explicit override. Reject forged, stale, remote or stripped host values and a reused port. Disable proxies for the injected URL. No upload or retry crosses destinations. An explicit publish address requires an explicit Session target. |
 | Public contract | Publish through each live host and compare typed SDK responses, bytes and outcomes. Exercise list and download as separate CLI processes. No extra user confirmation for an allowed call. |
 | Targets | Explicit Talos and native ACP IDs reach the same intended Session. Reject missing targets even with stale environment values. Check empty or conflicting flags, wrong provider, ambiguous native IDs, wrong Computer and inaccessible Session. |
-| Binding lifecycle | Check create, resume, fork, native replacement, concurrent Sessions under one provider, clear, cancellation and deletion. Reject missing eligible Turns. A fresh request binds the current running Turn. A retry keeps its original binding. Never guess the latest Session. |
+| Binding lifecycle | Publish to a writable Session before its first Turn, while running or waiting and after completion. Verify Session ownership, generation and exact native resolution on resume, fork and replacement. A saved revision survives cancellation. |
 | Permissions | Equivalent outcomes for Kernel, each ACP adapter and a normal SDK caller. Denied exports stay denied. No implicit Project file upload, arbitrary server path, forged owner, tool attribution or permission override. |
-| Retry | Retry the same request during upload and after an acknowledgement is lost across settlement. Return one receipt. Changed body or target conflicts. Never attach to the next Turn. |
+| Retry | Concurrent copies and a lost response return the same authorized IDs for identical requests. Compare the target, metadata and body. Verify a single saved revision across a change of Turn. |
 | User identity | Cover personal login, Web-only Server login, operator mismatch, account switch, revocation and origin-bound credentials. Verify non-replayable uploads and redaction. |
-| System identity | Two trusted harnesses use the same Server token for different active Sessions. Verify ownership follows the saved Session. Reject missing, stale and foreign Server tokens, unauthorized actions and new writes to inactive targets. Replay a settled native-ID request with no live binding. Reject a changed payload. Never return a receipt across caller scopes. Never bootstrap system calls through Cloud or fall back to the operator. |
+| System identity | Two owners on one Server share one publication authority. Verify the saved owner and separate actor for idle and busy Sessions, exact authorized replay after native replacement, current permissions, credential rotation and isolation across Servers. Keep Cloud bootstrap and operator credentials outside the system path. |
 | Isolation | Use separate Servers for distinct trust domains. Verify inspection, provisioning, unrelated tools, child diagnostics, explicit destinations and logs receive no system secret. Restart invalidates previous credentials. |
 
 ## Live provider gate
@@ -115,7 +107,7 @@ CLI in each real tool shell. Check the injected URL on every host and the
 additional system token only on Server. Verify caller kind and saved owner through
 the host without logging secrets or dumping environments. Test two
 Sessions sharing an adapter in one checkout, successive Turns, a child,
-resume and fork. Check that each enabled prompt has its own Talos target.
+resume and fork. Check that each activated delivery prompt has its own Talos target.
 Check title, history and cache isolation. Disabled Skills and unbound
 children get no example. Never publish to a parent on a child's behalf.
 

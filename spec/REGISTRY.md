@@ -9,6 +9,7 @@ Run `python3 scripts/check_spec_registry.py --next feat` to display the next fea
 | ID | Directory | Status |
 | --- | --- | --- |
 | feat-070 | [Talos Client and the Gateway API](feat-070-talos-client/design.md) | draft |
+| feat-069 | [Session Artifacts and explicit delivery](feat-069-session-artifacts/design.md) | draft |
 | docs-001 | [ACP capability matrix](docs-001-acp-capability-matrix/design.md) | active |
 | feat-067 | [Agent Work and authorized Session communication](feat-067-agent-work/design.md) | draft |
 | feat-066 | [ACP capability completion for Codex, Claude and Agy](feat-066-acp-capability-completion/design.md) | implemented |

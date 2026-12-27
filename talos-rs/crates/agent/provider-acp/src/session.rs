@@ -571,7 +571,8 @@ impl AgentSession for AcpSession {
                 cancel_guard.armed = false;
             }
             Ok(SessionTurnResult::Completed { .. }) => {
-                if turn.context.project_id.is_none()
+                if !self.provider.session_artifacts
+                    && turn.context.project_id.is_none()
                     && live.binding.cwd == self.context.workspace.root
                 {
                     foreground

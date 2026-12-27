@@ -367,3 +367,50 @@ async fn preview_routes_deliver_browser_ranges_without_account_credentials_on_th
         StatusCode::NOT_FOUND
     );
 }
+
+#[tokio::test]
+async fn private_server_publication_is_immediately_readable_by_the_session_owner() {
+    let state = state_with_events(vec![events::turn_started("turn-publish")]).await;
+    let server = HttpServer::new(
+        state.gateway.clone(),
+        state.app.clone(),
+        state.event_service.clone(),
+        state.auth_service.clone(),
+        test_config(),
+        "127.0.0.1",
+        0,
+    );
+    let mut image = b"\x89PNG\r\n\x1a\n".to_vec();
+    image.resize(2 * 1024 * 1024 + 1, 0);
+    let submit = async || {
+        let token = crate::SystemToken::generate().unwrap();
+        let app = server.local_server_router("test-host", token.clone());
+        let mut req = multipart_request(
+            serde_json::json!({
+                "target": {"kind": "talos", "sessionId": "mock-session"},
+                "filename": "chart.png",
+                "clientRequestId": "job-1"
+            }),
+            &image,
+            false,
+        );
+        *req.uri_mut() = "/v1/artifacts".parse().unwrap();
+        req.headers_mut().insert(
+            "authorization",
+            format!("Bearer {}", token.expose_secret()).parse().unwrap(),
+        );
+        let response = app.oneshot(req).await.unwrap();
+        response_success_json::<talos_types::ArtifactPublishResponse>(response).await
+    };
+    let saved = submit().await;
+    // A new private listener credential still represents the same issuing Server.
+    assert_eq!(submit().await, saved);
+    let user = file_router(state);
+    let response = get_response(user.clone(), "/v1/artifacts?sessionId=mock-session").await;
+    let page: talos_types::ArtifactListResponse = response_success_json(response).await;
+    assert_eq!(page.data.len(), 1);
+    assert_eq!(page.data[0].artifact_id, saved.artifact_id);
+    let response = get_response(user, &format!("/v1/files/{}/content", saved.file_id)).await;
+    let file: talos_types::FileContentResponse = response_success_json(response).await;
+    assert_eq!(file.file.size_bytes, image.len() as u64);
+}

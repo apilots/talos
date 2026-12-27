@@ -121,8 +121,13 @@ macro_rules! impl_app_server_gateway_client {
                 request: talos_types::FileReadRequest,
             ) -> TalosResult<crate::FileDownloadResponse> {
                 use base64::Engine;
-                let response: talos_types::FileContentResponse =
-                    self.request_typed("file/content", request).await?;
+                let response: talos_types::FileContentResponse = match &self.computer_http {
+                    Some(http) => http.read_file_content(&request).await?,
+                    None => self.request_typed("file/content", &request).await?,
+                };
+                if response.file.file_id != request.file_id {
+                    return Err(TalosError::internal("Unexpected File content response."));
+                }
                 let data = base64::engine::general_purpose::STANDARD
                     .decode(response.data_base64)
                     .map_err(|error| {
@@ -135,6 +140,31 @@ macro_rules! impl_app_server_gateway_client {
                     file: response.file,
                     data: data.into(),
                 })
+            }
+
+            async fn publish_artifact(
+                &mut self,
+                request: talos_types::ArtifactPublishRequest,
+                data: bytes::Bytes,
+            ) -> TalosResult<talos_types::ArtifactPublishResponse> {
+                if let Some(http) = &self.computer_http {
+                    return http.publish_artifact(request, data).await;
+                }
+                self.request_typed(
+                    "artifact/publish",
+                    files::artifact_publish_params(request, data),
+                )
+                .await
+            }
+
+            async fn list_artifacts(
+                &mut self,
+                request: talos_types::ArtifactListRequest,
+            ) -> TalosResult<talos_types::ArtifactListResponse> {
+                if let Some(http) = &self.computer_http {
+                    return http.list_artifacts(request).await;
+                }
+                self.request_typed("artifact/list", request).await
             }
 
             async fn shutdown(&mut self) -> TalosResult<()> {

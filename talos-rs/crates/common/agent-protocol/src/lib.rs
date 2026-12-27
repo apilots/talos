@@ -2,6 +2,7 @@
 //!
 //! The existing product messages and events remain in `talos-agent-api`.
 
+pub mod acp_binding;
 mod wire;
 pub use wire::*;
 

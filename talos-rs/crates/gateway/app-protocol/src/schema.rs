@@ -142,6 +142,8 @@ pub struct AppProtocolSchemaRoot {
     pub auth_session_read_response: talos_types::AuthSessionReadResponse,
     pub auth_session_clear_response: talos_types::AuthSessionClearResponse,
     pub user_current_response: talos_types::UserCurrentResponse,
+    pub artifact_publish_response: talos_types::ArtifactPublishResponse,
+    pub artifact_list_response: talos_types::ArtifactListResponse,
     pub file_upload_response: talos_types::FileUploadResponse,
     pub mcp_authentication_start_response: talos_types::McpAuthenticationStartResponse,
     pub mcp_authentication_response: talos_types::McpAuthenticationResponse,
@@ -246,6 +248,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<crate::requests::ClientCapabilities>());
     output.push_str(&export::<crate::requests::ActorCredentials>());
     output.push_str(&export::<crate::requests::ActorCredential>());
+    output.push_str(&export::<crate::requests::ArtifactPublishParams>());
     output.push_str(&export::<crate::requests::FileUploadParams>());
     output.push_str(&export::<talos_types::ProfileReadRequest>());
     output.push_str(&export::<talos_types::ProfileReadResponse>());
@@ -485,6 +488,19 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::ModelReadiness>());
     output.push_str(&export::<talos_types::ProviderKeyStatus>());
     output.push_str(&export::<talos_types::ProviderProtocolCapabilities>());
+    output.push_str(&export::<talos_types::ArtifactTarget>());
+    output.push_str(&export::<talos_types::ArtifactPublishRequest>());
+    output.push_str(&export::<talos_types::ArtifactPublishResponse>());
+    output.push_str(&export::<talos_types::ArtifactPublishStatus>());
+    output.push_str(&export::<talos_types::ArtifactListRequest>());
+    output.push_str(&export::<talos_types::ArtifactListResponse>());
+    output.push_str(&export::<talos_types::ArtifactProjectState>());
+    output.push_str(&export::<talos_types::ArtifactStatus>());
+    output.push_str(&export::<talos_types::ArtifactEntry>());
+    output.push_str(&export::<talos_types::ArtifactOccurrence>());
+    output.push_str(&export::<talos_types::ArtifactOrigin>());
+    output.push_str(&export::<talos_types::ArtifactMedia>());
+    output.push_str(&export::<talos_types::ArtifactProducer>());
     output.push_str(&export::<talos_types::FileScope>());
     output.push_str(&export::<talos_types::FileInfo>());
     output.push_str(&export::<talos_types::FileUploadRequest>());

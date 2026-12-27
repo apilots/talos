@@ -78,6 +78,40 @@ impl SqliteFileStore {
         }
     }
 
+    pub(crate) async fn insert_file(
+        transaction: &mut talos_storage::SqliteWriteTransaction,
+        record: &FileRecord,
+    ) -> TalosResult<()> {
+        let metadata_json = encode_json(&record.metadata, "file metadata")?;
+        let size_bytes = record.size_bytes.map(size_to_i64).transpose()?;
+        if let Some(id) = &record.project_id {
+            ensure_project_exists_for_owner(transaction, &record.owner_user_id, id).await?;
+        }
+        sqlx::query(
+            "INSERT INTO files (
+                    file_id, owner_user_id, project_id, storage_id, object_key,
+                    original_filename, mime_type, size_bytes, status, metadata_json,
+                    created_at, updated_at
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&record.file_id)
+        .bind(&record.owner_user_id)
+        .bind(&record.project_id)
+        .bind(&record.storage_id)
+        .bind(&record.object_key)
+        .bind(&record.original_filename)
+        .bind(&record.mime_type)
+        .bind(size_bytes)
+        .bind(record.status.as_str())
+        .bind(&metadata_json)
+        .bind(record.created_at)
+        .bind(record.updated_at)
+        .execute(&mut **transaction)
+        .await
+        .map_err(storage_error("insert file"))?;
+        Self::insert_tags(transaction, &record.file_id, &record.tags).await
+    }
+
     async fn load_records<'a>(
         &self,
         query: sqlx::query::Query<'a, Sqlite, sqlx::sqlite::SqliteArguments<'a>>,
@@ -181,37 +215,8 @@ async fn ensure_project_exists_for_owner(
 #[async_trait]
 impl FileStore for SqliteFileStore {
     async fn create_file(&self, record: FileRecord) -> TalosResult<()> {
-        let metadata_json = encode_json(&record.metadata, "file metadata")?;
-        let size_bytes = record.size_bytes.map(size_to_i64).transpose()?;
         self.storage
-            .with_write_tx(async |transaction| {
-                if let Some(id) = &record.project_id {
-                    ensure_project_exists_for_owner(transaction, &record.owner_user_id, id).await?;
-                }
-                sqlx::query(
-                    "INSERT INTO files (
-                    file_id, owner_user_id, project_id, storage_id, object_key,
-                    original_filename, mime_type, size_bytes, status, metadata_json,
-                    created_at, updated_at
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                )
-                .bind(&record.file_id)
-                .bind(&record.owner_user_id)
-                .bind(&record.project_id)
-                .bind(&record.storage_id)
-                .bind(&record.object_key)
-                .bind(&record.original_filename)
-                .bind(&record.mime_type)
-                .bind(size_bytes)
-                .bind(record.status.as_str())
-                .bind(&metadata_json)
-                .bind(record.created_at)
-                .bind(record.updated_at)
-                .execute(&mut **transaction)
-                .await
-                .map_err(storage_error("insert file"))?;
-                Self::insert_tags(transaction, &record.file_id, &record.tags).await
-            })
+            .with_write_tx(async |tx| Self::insert_file(tx, &record).await)
             .await
     }
 

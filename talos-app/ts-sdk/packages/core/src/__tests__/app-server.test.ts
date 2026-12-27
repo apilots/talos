@@ -47,6 +47,53 @@ describe("AppServerClient", () => {
     ]);
   });
 
+  it("maps the artifacts API to canonical App Server methods", async () => {
+    const transport = new RecordingTransport();
+    const client = new AppServerClient(transport);
+    const request: AppProtocol.ArtifactPublishRequest = {
+      target: { kind: "talos", sessionId: "s7" },
+      clientRequestId: "req_72",
+      filename: "report.pdf",
+      title: "Q4 Report",
+      deliveryGroup: "batch-1",
+    };
+    const progress: Array<{ loadedBytes: number; totalBytes: number | null }> = [];
+
+    await client.artifacts.publish(request, new Uint8Array([97, 98]), {
+      onProgress: (event) => progress.push(event),
+    });
+    await client.artifacts.list();
+    await client.artifacts.list({
+      sessionId: "s7",
+      projectId: "proj-1",
+      withoutProject: false,
+      cursor: "cursor-1",
+      limit: 10,
+    });
+
+    expect(progress).toEqual([
+      { loadedBytes: 0, totalBytes: 2 },
+      { loadedBytes: 2, totalBytes: 2 },
+    ]);
+    expect(transport.requests).toEqual([
+      {
+        method: "artifact/publish",
+        params: { request, dataBase64: "YWI=" },
+      },
+      { method: "artifact/list", params: { withoutProject: false } },
+      {
+        method: "artifact/list",
+        params: {
+          sessionId: "s7",
+          projectId: "proj-1",
+          withoutProject: false,
+          cursor: "cursor-1",
+          limit: 10,
+        },
+      },
+    ]);
+  });
+
   it("maps the files API to canonical App Server methods", async () => {
     const transport = new RecordingTransport();
     const client = new AppServerClient(transport);

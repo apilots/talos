@@ -267,6 +267,7 @@ fn make_provider_with(
     ];
     args.extend(extra_args.iter().map(|s| (*s).to_owned()));
     let params = AcpProviderParams {
+        session_artifacts: false,
         provider_id: "fixture".into(),
         command: "python3".into(),
         args,

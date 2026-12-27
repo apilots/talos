@@ -16,15 +16,24 @@ use talos_app_server::{AppServerApplication, TalosApplicationAdapter};
 use talos_auth::RequestIdentity;
 
 impl super::HttpServer {
-    /// Only the typed application endpoint is reachable on the profile listener.
+    /// Only the local CLI allowlist is reachable on the profile listener.
     /// Install the login check in-process so headers cannot switch auth modes.
     pub fn local_router(&self) -> axum::Router {
-        axum::Router::new()
-            .route(
-                "/v1/app/request",
-                axum::routing::post_service(self.router()),
-            )
-            .layer(axum::Extension(super::auth::LocalAttachment))
+        self.build_router(true)
+    }
+
+    /// Profile-local router for a Talos Server host, permitting its ephemeral
+    /// system bearer token exclusively on `POST /v1/artifacts`.
+    pub fn local_server_router(
+        &self,
+        host_id: impl Into<String>,
+        system_token: super::auth::SystemToken,
+    ) -> axum::Router {
+        self.local_router()
+            .layer(axum::Extension(super::auth::LocalSystemAuth::new(
+                host_id,
+                system_token,
+            )))
     }
 }
 

@@ -213,7 +213,12 @@ export class TalosClient {
   capabilities = {
     read: async (): Promise<AppProtocol.ServerCapabilities> => {
       const root = this.routeRoot ?? this;
-      const caps = await root.getJson<AppProtocol.ServerCapabilities>("/v1/capabilities");
+      const raw = await root.getJson<Partial<AppProtocol.ServerCapabilities>>("/v1/capabilities");
+      const caps: AppProtocol.ServerCapabilities = {
+        ...raw,
+        relay: raw.relay === true,
+        sessionArtifacts: raw.sessionArtifacts === true,
+      };
       root.cachedCapabilities = caps;
       return caps;
     },
@@ -465,28 +470,13 @@ export class TalosClient {
       request: AppProtocol.FileUploadRequest,
       data: FileUploadData,
       options: FileUploadOptions = {},
-    ): Promise<AppProtocol.FileUploadResponse> => {
-      const form = new FormData();
-      form.append(
-        "metadata",
-        new Blob([JSON.stringify(request)], { type: "application/json" }),
-      );
-      let file: Blob;
-      if (data instanceof Blob) {
-        file = data;
-      } else {
-        const bytes = new Uint8Array(data.byteLength);
-        bytes.set(data);
-        file = new Blob([bytes.buffer]);
-      }
-      form.append("file", file, request.filename);
-      return this.http.request<AppProtocol.FileUploadResponse>(this.url("/v1/files"), {
+    ): Promise<AppProtocol.FileUploadResponse> =>
+      this.http.request<AppProtocol.FileUploadResponse>(this.url("/v1/files"), {
         method: "POST",
-        body: form,
+        body: createMultipartUploadForm(request, data),
         signal: options.signal,
         onUploadProgress: options.onProgress,
-      });
-    },
+      }),
     list: (request: AppProtocol.FileListRequest = {}): Promise<AppProtocol.FileListResponse> => {
       const query = new URLSearchParams();
       if (request.sessionId !== undefined) query.set("sessionId", request.sessionId);
@@ -506,6 +496,37 @@ export class TalosClient {
     },
     content: (request: AppProtocol.FileReadRequest): Promise<FileDownloadResponse> =>
       this.getJson<AppProtocol.FileContentResponse>(`/v1/files/${encodeURIComponent(request.fileId)}/content`).then(decodeFileContent),
+  };
+
+  artifacts = {
+    publish: (
+      request: AppProtocol.ArtifactPublishRequest,
+      data: FileUploadData,
+      options: FileUploadOptions = {},
+    ): Promise<AppProtocol.ArtifactPublishResponse> =>
+      this.http.request<AppProtocol.ArtifactPublishResponse>(this.url("/v1/artifacts"), {
+        method: "POST",
+        body: createMultipartUploadForm(request, data),
+        signal: options.signal,
+        onUploadProgress: options.onProgress,
+      }),
+    list: (
+      request: Partial<AppProtocol.ArtifactListRequest> = {},
+      options?: RequestControlOptions,
+    ): Promise<AppProtocol.ArtifactListResponse> => {
+      const query = new URLSearchParams();
+      if (request.sessionId != null) query.set("sessionId", request.sessionId);
+      if (request.projectId != null) query.set("projectId", request.projectId);
+      if (request.withoutProject != null) query.set("withoutProject", String(request.withoutProject));
+      if (request.cursor != null) query.set("cursor", request.cursor);
+      if (request.limit != null) query.set("limit", String(request.limit));
+      const serialized = query.toString();
+      return this.httpRequest(
+        "GET",
+        this.url(`/v1/artifacts${serialized ? `?${serialized}` : ""}`),
+        options?.signal,
+      );
+    },
   };
 
   fs = {
@@ -707,6 +728,27 @@ export class TalosClient {
       signal?.removeEventListener("abort", abortFromCaller);
     }
   }
+}
+
+function createMultipartUploadForm(
+  request: { filename: string },
+  data: FileUploadData,
+): FormData {
+  const form = new FormData();
+  form.append(
+    "metadata",
+    new Blob([JSON.stringify(request)], { type: "application/json" }),
+  );
+  let file: Blob;
+  if (data instanceof Blob) {
+    file = data;
+  } else {
+    const bytes = new Uint8Array(data.byteLength);
+    bytes.set(data);
+    file = new Blob([bytes.buffer]);
+  }
+  form.append("file", file, request.filename);
+  return form;
 }
 
 function createIdempotencyKey() {

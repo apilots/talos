@@ -21,11 +21,7 @@ impl SqliteExecutionStore {
         .await
         .map_err(database_error)?;
         if empty {
-            let mut tx = pool.begin().await.map_err(database_error)?;
-            sqlx::Executor::execute(&mut *tx, EXECUTION_SCHEMA)
-                .await
-                .map_err(database_error)?;
-            tx.commit().await.map_err(database_error)?;
+            crate::migration::run_embedded_migrations(&pool).await?;
         }
         check_schema(&pool).await?;
         Ok(Self::from_pool(path, pool, OpenMode::ExclusiveInitializer))
@@ -58,8 +54,8 @@ impl SqliteExecutionStore {
 
 async fn check_schema(pool: &SqlitePool) -> TalosResult<()> {
     let valid: bool = sqlx::query_scalar(
-        "SELECT user_version=1 AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='sessions') FROM pragma_user_version",
-    ).fetch_one(pool).await.map_err(database_error)?;
+        "SELECT user_version=? AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='sessions') FROM pragma_user_version",
+    ).bind(crate::migration::max_embedded_version()).fetch_one(pool).await.map_err(database_error)?;
     if !valid {
         return Err(TalosError::new(
             ErrorCode::InvalidRequest,

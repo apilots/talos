@@ -58,7 +58,13 @@ export async function getDesktopServerInfo(
     throw new Error("Desktop runtime connect bridge is not available.");
   }
   const response = unwrapTalosApiResponse<AppProtocol.InitializeResponse>(await bridge.connect());
-  return response.server_info;
+  return {
+    ...response.server_info,
+    capabilities: {
+      ...response.server_info.capabilities,
+      sessionArtifacts: response.server_info.capabilities.sessionArtifacts === true,
+    },
+  };
 }
 
 class DesktopRendererTransport implements AppServerTransport {

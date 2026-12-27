@@ -5,6 +5,8 @@
 pub use talos_error::{TalosError, TalosResult};
 
 pub mod agent_input;
+mod artifact;
+pub use artifact::*;
 pub mod auth_api;
 mod automation;
 mod automation_action;
