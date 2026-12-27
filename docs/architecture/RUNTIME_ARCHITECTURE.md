@@ -148,12 +148,11 @@ cancellation behavior, and continuation behavior.
 Client               Product Service              Execution / Harness / Provider
   |                         |                                  |
   |-- Turn request -------->| validate product policy           |
-  |                         |-- domain command --------------->|
-  |                         |<-- paused execution -------------|
-  |                         |-- commit original admission ---->|
-  |                         |                  Execution journal commits first
-  |                         |                  then releases Provider execution
-  |                         |<-- admitted facts / receipt ------|
+  |                         |-- authorized Turn -------------->|
+  |                         |                  Harness reserves the Session
+  |                         |                  and commits admission to Store
+  |                         |                  before releasing the Provider
+  |                         |<-- admitted run and cleanup -----|
   |<-- accepted ACK --------|                                  |
   |                         |                  bounded local history / context
   |                         |                  model -> tools -> bounded result
@@ -220,8 +219,9 @@ Turn checkpoint for title and memory effects. A disconnect can use a ready
 receipt from that exact invocation to confirm cleanup after Harness removal.
 Report the original failure at its handling boundary; never reconstruct
 diagnostics from a persisted `ApiError`.
-Service consumes the execution permit once. It keeps the last admitted sequence
-so recovery cannot take an earlier waiting receipt from the same Turn.
+Harness consumes the admission permit once and passes the admitted sequence,
+event stream, settlement and cleanup guard to Service. Service uses that sequence
+to exclude earlier waiting receipts from the same Turn during recovery.
 An interrupt without a live writer waits for confirmed cleanup and a durable
 terminal fact. Live completion, interruption and restart apply product effects
 through the same receipt keyed by Session, history generation and execution offset.

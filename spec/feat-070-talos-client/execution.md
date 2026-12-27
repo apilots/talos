@@ -33,7 +33,7 @@ Agent uses the Talos Skill
   contains provider, Workspace, owner, optional Agent and Talos Session.
   [Binding.session_id](../../talos-rs/crates/agent/provider-acp/src/binding.rs#L151)
   holds the native ID. These two IDs are not interchangeable.
-- **Process.** [Provider selection](../../talos-rs/crates/agent/harness/src/lib.rs#L44)
+- **Process.** [Provider selection](../../talos-rs/crates/agent/core/src/lib.rs#L44)
   permits shared instances. [Connection reuse](../../talos-rs/crates/agent/provider-acp/src/lib.rs#L102)
   and [native routing](../../talos-rs/crates/agent/provider-acp/src/connection/routing.rs#L201)
   allow multiple Sessions on one adapter process. The current

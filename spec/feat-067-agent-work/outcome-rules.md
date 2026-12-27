@@ -105,7 +105,7 @@ flowchart TD
 
 ### Two different kinds of waiting
 
-Render the [`PendingUserAction`](../../talos-rs/crates/common/types/src/user_action.rs) from `AgentPendingInput::UserAction`. Show the controls defined by its parameters. The card sends [`SubmitTurnInput::UserActionResponse`](../../talos-rs/crates/common/agent-api/src/turn_api.rs) for the original Session, Turn and action. [TurnService](../../talos-rs/crates/orchestration/service/src/turn/user_action_resume.rs) validates the response and the Worker resumes that Turn via `RespondUserAction`. For [`Message` waits](../../talos-rs/crates/agent/harness/src/harness/recording.rs), show a blocker with the original Session link and no approval controls. Other work can continue. Use forms for non-secret parameters and trusted sign-in for credentials, codes and passkeys.
+Render the [`PendingUserAction`](../../talos-rs/crates/common/types/src/user_action.rs) from `AgentPendingInput::UserAction`. Show the controls defined by its parameters. The card sends [`SubmitTurnInput::UserActionResponse`](../../talos-rs/crates/common/agent-api/src/turn_api.rs) for the original Session, Turn and action. [TurnService](../../talos-rs/crates/orchestration/service/src/turn/user_action_resume.rs) validates the response and the Worker resumes that Turn via `RespondUserAction`. For [`Message` waits](../../talos-rs/crates/agent/harness/src/invocation/recording.rs), show a blocker with the original Session link and no approval controls. Other work can continue. Use forms for non-secret parameters and trusted sign-in for credentials, codes and passkeys.
 
 ```mermaid
 sequenceDiagram

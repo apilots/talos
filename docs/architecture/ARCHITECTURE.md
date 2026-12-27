@@ -98,8 +98,8 @@ HTTP / app-server / Embedded / Relay HTTP adapter
 Gateway validation and projection
      |
      v
-TalosService creates or resumes an ordinary Provider Session or an
-Agent-dedicated primary Session (bound via agents.conversation_session_id)
+TalosService authorizes an ordinary Session or an Agent's primary Session
+and resolves its saved Provider binding
      |
      v
 talos-harness (SessionGate -> durable admission -> Provider invocation)
@@ -109,10 +109,13 @@ AgentHarness obtains an AgentSession from the selected AgentProvider
 (Kernel -> LlmProviderRouter, or ACP Codex / Claude / Pi / Antigravity)
      |
      v
-AgentSession executes Turns and commits standardized events and results
+AgentSession executes the Turn. Harness records execution events through Store
      |
      v
-Read-only timeline/ (+ post-commit broadcast) and SDK project the result
+Service delivers committed events to the Timeline and settles product effects
+     |
+     v
+SDK clients read the Timeline and receive post-commit updates
 ```
 
 The detailed execution flow adds a durable admission barrier before Provider
