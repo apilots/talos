@@ -76,15 +76,22 @@ impl TurnService {
             }
             turns.delivery.remove_stream(&active);
             drop(cleanup_state);
-            if let Err(result) = completion_tx.send(result) {
-                match result {
-                    Err(error)
-                    | Ok(AgentRunSettlement::Finished {
-                        result: Err(error), ..
-                    }) => talos_logging::report_error(&error),
-                    Ok(_) => {}
+            let needs_delivery = match &result {
+                Ok(AgentRunSettlement::Finished {
+                    result: Err(error), ..
+                }) => {
+                    talos_logging::report_error(error);
+                    false
                 }
-            }
+                Ok(_) => false,
+                Err(error) => {
+                    turns.report_warning(&identity, error.clone()).await;
+                    true
+                }
+            };
+            // Signal completion before acquiring any new lease or running post-run settlement.
+            let _ = completion_tx.send(result);
+            turns.settle_after_run(&identity, needs_delivery).await;
         });
         completion_rx
     }

@@ -51,10 +51,17 @@ pub struct DeliveryState {
     pub delivered_offset: i64,
     pub pending: Vec<PendingEffect>,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingEffectKind {
+    WaitingForInput,
+    Terminal,
+}
 pub struct PendingEffect {
     pub cursor: AgentSessionEventCursor,
     pub identity: talos_agent_api::AgentTurnRef,
+    pub sequence: u64,
     pub occurred_at: i64,
+    pub kind: PendingEffectKind,
     pub completed: bool,
     pub registration_warning: Option<talos_types::AutomationMode>,
 }

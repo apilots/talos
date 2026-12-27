@@ -35,6 +35,13 @@ impl Execution {
             return Ok(None);
         }
         if let Some(store) = &self.core.execution_store {
+            if crate::settlement::is_primary_context(binding.context())
+                && store
+                    .has_unsettled_terminal(&binding.context().session)
+                    .await?
+            {
+                return Ok(None);
+            }
             if store
                 .cancelled_dispatch_boundary(session_id)
                 .await?

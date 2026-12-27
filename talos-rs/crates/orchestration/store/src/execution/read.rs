@@ -483,6 +483,35 @@ impl SqliteExecutionStore {
         Ok(Some((event, decode(&settlement)?)))
     }
 
+    /// Check the journal directly for any unsettled finished terminal in this generation,
+    /// even before the internal delivery cursor catches up.
+    pub async fn has_unsettled_terminal(&self, session: &AgentSessionContext) -> TalosResult<bool> {
+        let _reader = self.session_gate(&session.session_id)?.read_owned().await;
+        let mut tx = self.pool.begin().await.map_err(database_error)?;
+        let Some((generation, _)) =
+            Self::binding_snapshot(&mut tx, session, BindingCheck::History).await?
+        else {
+            return Ok(false);
+        };
+        Self::unsettled_terminal_in(&mut tx, &session.session_id, generation).await
+    }
+
+    pub(super) async fn unsettled_terminal_in(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        id: &str,
+        generation: u64,
+    ) -> TalosResult<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM execution_events WHERE session_id=? AND generation=?
+             AND settled=0 AND json_extract(settlement_json,'$.type')='finished')",
+        )
+        .bind(id)
+        .bind(generation as i64)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(database_error)
+    }
+
     pub async fn turn_events(&self, identity: &AgentTurnRef) -> TalosResult<Vec<AgentEvent>> {
         let _reader = self.session_gate(&identity.session_id)?.read_owned().await;
         let generation = self.current_generation(&identity.session_id).await?;

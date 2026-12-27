@@ -311,6 +311,18 @@ impl Execution {
             .durable_state(&context.session)
             .await?
             .history_cursor;
+        if matches!(admission, RunAdmission::NewTurn)
+            && crate::settlement::is_primary_context(context)
+        {
+            if let Some(store) = &self.core.execution_store {
+                if store.has_unsettled_terminal(&context.session).await? {
+                    return Err(TalosError::new(
+                        ErrorCode::ActiveTurnRunning,
+                        "Primary Session has an unsettled terminal Turn.",
+                    ));
+                }
+            }
+        }
         let reservation = self.core.session_gate.reserve(
             &context.session,
             &identity,

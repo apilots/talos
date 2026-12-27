@@ -83,6 +83,15 @@ impl SqliteExecutionStore {
         }
         let request = encode(command)?;
         if let AgentExecutionCommand::Run { params } = command {
+            if session.session_kind == talos_types::SessionKind::Primary
+                && params.intent != agent_protocol::AgentRunIntent::RespondUserAction
+                && Self::unsettled_terminal_in(&mut tx, &session.session_id, generation).await?
+            {
+                return Err(TalosError::new(
+                    ErrorCode::ActiveTurnRunning,
+                    "Primary Session has an unsettled terminal Turn.",
+                ));
+            }
             if let Some(origin) = &params.automation_origin {
                 super::automation::admit(&mut tx, &identity, origin).await?;
             }

@@ -65,8 +65,9 @@ pub(super) async fn read(
         ..Default::default()
     };
     if matches!(query, DeliveryRead::Pending) {
-        let rows: Vec<(String, i64, i64, bool, Option<String>)> = sqlx::query_as(
-            "SELECT e.turn_id,e.event_offset,t.persisted_at,e.event_kind='turnCompleted',
+        let rows: Vec<(String, i64, i64, i64, bool, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT e.turn_id,e.sequence,e.event_offset,t.persisted_at,e.event_kind='turnCompleted',
+             json_extract(e.settlement_json,'$.type'),
              json_extract(e.settlement_json,'$.missing_registration')
              FROM execution_events e JOIN timeline t ON t.execution_event_offset=e.event_offset
              WHERE e.session_id=? AND e.generation=? AND e.event_offset<=?
@@ -81,7 +82,29 @@ pub(super) async fn read(
         reply.pending = rows
             .into_iter()
             .map(
-                |(turn_id, offset, occurred_at, completed, missing_registration)| {
+                |(
+                    turn_id,
+                    sequence,
+                    offset,
+                    occurred_at,
+                    completed,
+                    settlement_type,
+                    missing_registration,
+                )| {
+                    let sequence = u64::try_from(sequence).map_err(|_| {
+                        TalosError::internal(
+                            "Execution store returned an invalid settlement sequence.",
+                        )
+                    })?;
+                    let kind = match settlement_type.as_deref() {
+                        Some("waitingForInput") => PendingEffectKind::WaitingForInput,
+                        Some("finished") => PendingEffectKind::Terminal,
+                        _ => {
+                            return Err(TalosError::internal(
+                                "Execution store returned an invalid settlement type.",
+                            ))
+                        }
+                    };
                     let registration_warning = match missing_registration.as_deref() {
                         None => None,
                         Some("goal") => Some(talos_types::AutomationMode::Goal),
@@ -99,7 +122,9 @@ pub(super) async fn read(
                             offset,
                         },
                         identity: talos_agent_api::AgentTurnRef::new(id, turn_id),
+                        sequence,
                         occurred_at,
+                        kind,
                         completed,
                         registration_warning,
                     })

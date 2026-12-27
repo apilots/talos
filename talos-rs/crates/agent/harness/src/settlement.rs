@@ -37,6 +37,14 @@ struct Cleanup {
     durable_continuation: bool,
 }
 
+pub(crate) fn is_primary_context(context: &agent_protocol::AgentContext) -> bool {
+    context.session.session_kind == talos_types::SessionKind::Primary
+        && matches!(
+            context.tree_identity,
+            talos_types::SessionTreeIdentity::Primary
+        )
+}
+
 impl TurnCleanupState {
     pub(crate) fn new(
         execution: Execution,
@@ -66,11 +74,13 @@ impl TurnCleanupState {
         else {
             return;
         };
+        let mut is_primary = None;
         if let Ok(binding) = execution
             .core
             .session_gate
             .active_binding(&identity.session_id)
         {
+            is_primary = Some(is_primary_context(&binding.context));
             if let Err(error) = execution
                 .finish_settlement(
                     durable_continuation,
@@ -84,6 +94,7 @@ impl TurnCleanupState {
             }
         } else if let Some(store) = &execution.core.execution_store {
             if let Ok(Some(scope)) = store.session_scope(&identity.session_id).await {
+                is_primary = Some(scope.session_kind == talos_types::SessionKind::Primary);
                 if let Err(error) = execution
                     .finish_settlement(durable_continuation, &scope, identity, settlement)
                     .await
@@ -95,9 +106,14 @@ impl TurnCleanupState {
         let completed_binding = owned
             .as_mut()
             .and_then(|(_, _, reservation)| reservation.execution.take());
+        let defer_queue_advance = completed_binding
+            .as_deref()
+            .map(|binding| is_primary_context(&binding.context))
+            .or(is_primary)
+            .unwrap_or(false);
         drop(owned);
         drop(ingress);
-        if matches!(settlement, AgentRunSettlement::Finished { .. }) {
+        if matches!(settlement, AgentRunSettlement::Finished { .. }) && !defer_queue_advance {
             execution.advance_queue(identity.session_id.clone(), completed_binding);
         }
         execution.queue.notify(&identity.session_id);

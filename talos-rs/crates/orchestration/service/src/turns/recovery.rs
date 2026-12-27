@@ -25,15 +25,15 @@ impl TurnService {
         store.session_needs_reconciliation(session_id).await
     }
 
-    async fn reconcile_session_owned(&self, session_id: &str) -> TalosResult<bool> {
+    async fn reconcile_session_owned(&self, session_id: &str) -> TalosResult<(bool, bool)> {
         if self.core.is_management_only()
             || self.delivery.has_stream(session_id)
             || !self.session_needs_reconciliation(session_id).await?
         {
-            return Ok(false);
+            return Ok((false, false));
         }
         let Some(record) = self.sessions.load_binding(session_id).await? else {
-            return Ok(false);
+            return Ok((false, false));
         };
         if self
             .sessions
@@ -41,17 +41,19 @@ impl TurnService {
             .await
             .is_err()
         {
-            return Ok(false);
+            return Ok((false, false));
         }
         self.refresh_execution_state(&record).await?;
-        self.settle_pending_if_idle(session_id).await?;
-        Ok(true)
+        let settled_primary = self.settle_pending_if_idle_locked(session_id).await?;
+        Ok((true, settled_primary))
     }
 
     /// Reconcile pending delivery or settlements when caller holds `SessionOwner` and `SessionGate`.
     pub(crate) async fn reconcile_session_if_needed(&self, session_id: &str) -> TalosResult<bool> {
         let _reconcile_guard = self.reconcile_locks.for_key(session_id).write_owned().await;
-        self.reconcile_session_owned(session_id).await
+        self.reconcile_session_owned(session_id)
+            .await
+            .map(|(reconciled, _)| reconciled)
     }
 
     /// Reconcile on mutating ownership acquisition when no local Turn holds `SessionGate`.
@@ -59,11 +61,21 @@ impl TurnService {
         &self,
         session_id: &str,
     ) -> TalosResult<bool> {
-        let _reconcile_guard = self.reconcile_locks.for_key(session_id).write_owned().await;
-        if self.delivery.has_stream(session_id) || self.core.session_gate.is_reserved(session_id) {
-            return Ok(false);
+        let (reconciled, settled_primary) = {
+            let _reconcile_guard = self.reconcile_locks.for_key(session_id).write_owned().await;
+            if self.delivery.has_stream(session_id)
+                || self.core.session_gate.is_reserved(session_id)
+            {
+                return Ok(false);
+            }
+            self.reconcile_session_owned(session_id).await?
+        };
+        if settled_primary {
+            if let Err(error) = self.advance_primary_user_queue(session_id).await {
+                talos_logging::report_error(&error);
+            }
         }
-        self.reconcile_session_owned(session_id).await
+        Ok(reconciled)
     }
 
     /// Non-blocking owner reconciliation for one session (`try_pin` skips foreign-held sessions).
@@ -71,22 +83,32 @@ impl TurnService {
         &self,
         session_id: &str,
     ) -> TalosResult<bool> {
-        let _lease = if let Some(owner) = self.core.session_owner() {
-            let Some(lease) = owner.try_pin(session_id)? else {
-                return Ok(false);
+        let (reconciled, settled_primary) = {
+            let _lease = if let Some(owner) = self.core.session_owner() {
+                let Some(lease) = owner.try_pin(session_id)? else {
+                    return Ok(false);
+                };
+                if !lease.can_reconcile() {
+                    return Ok(false);
+                }
+                Some(lease)
+            } else {
+                None
             };
-            if !lease.can_reconcile() {
+            let _reconcile_guard = self.reconcile_locks.for_key(session_id).write_owned().await;
+            if self.delivery.has_stream(session_id)
+                || self.core.session_gate.is_reserved(session_id)
+            {
                 return Ok(false);
             }
-            Some(lease)
-        } else {
-            None
+            self.reconcile_session_owned(session_id).await?
         };
-        let _reconcile_guard = self.reconcile_locks.for_key(session_id).write_owned().await;
-        if self.delivery.has_stream(session_id) || self.core.session_gate.is_reserved(session_id) {
-            return Ok(false);
+        if settled_primary {
+            if let Err(error) = self.advance_primary_user_queue(session_id).await {
+                talos_logging::report_error(&error);
+            }
         }
-        self.reconcile_session_owned(session_id).await
+        Ok(reconciled)
     }
 
     /// Bounded sweep across sessions with undelivered events, unsettled effects, or orphaned turns.
