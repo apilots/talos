@@ -1,0 +1,164 @@
+//! Personal Agent decisions. Authority is supplied by Service and rechecked on commit.
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+use talos_error::{ErrorCode, TalosError, TalosResult};
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Decision {
+    Reply {
+        text: String,
+    },
+    Message {
+        requests: Vec<Message>,
+    },
+    Assign {
+        tasks: Vec<Brief>,
+    },
+    Continue {
+        tasks: Vec<Revision>,
+    },
+    Cancel {
+        #[serde(rename = "requestId")]
+        request_id: String,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Message {
+    pub agent_id: String,
+    pub text: String,
+    #[serde(default)]
+    pub purpose: Purpose,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Purpose {
+    #[default]
+    Request,
+    Clarification,
+    Answer,
+    Update,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Brief {
+    pub objective: String,
+    pub project_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Revision {
+    pub work_id: String,
+    pub revision: u64,
+    pub objective: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DecisionContext<'a> {
+    pub agent_id: &'a str,
+    pub requester: Option<&'a str>,
+    pub peers: &'a [String],
+    pub ancestors: &'a [String],
+    pub recent_work: &'a [WorkSummary],
+    pub confirmed_stop: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkSummary {
+    pub work_id: String,
+    pub revision: u64,
+    pub objective: String,
+    pub project_id: Option<String>,
+    pub outcome: Option<String>,
+}
+
+fn invalid() -> TalosError {
+    TalosError::new(
+        ErrorCode::InvalidRequest,
+        "The Agent returned an invalid decision.",
+    )
+}
+
+impl DecisionContext<'_> {
+    /// Context is private and supplied only to the current Provider invocation.
+    pub fn prompt(&self) -> TalosResult<String> {
+        let context = serde_json::to_string(self).map_err(|_| invalid())?;
+        Ok(format!(
+            "{}\nVerified context: {context}\nInput:\n",
+            include_str!("primary.txt")
+        ))
+    }
+
+    pub fn decide(&self, output: &str) -> TalosResult<Decision> {
+        let mut value: serde_json::Value = serde_json::from_str(output).map_err(|_| invalid())?;
+        if value
+            .as_object_mut()
+            .and_then(|obj| obj.remove("v"))
+            .and_then(|v| v.as_u64())
+            != Some(1)
+        {
+            return Err(invalid());
+        }
+        let action = serde_json::from_value(value).map_err(|_| invalid())?;
+        let mut seen = HashSet::new();
+        let valid = match &action {
+            Decision::Reply { text } => !text.trim().is_empty(),
+            Decision::Assign { tasks } => {
+                !tasks.is_empty()
+                    && tasks.iter().all(|task| {
+                        !task.objective.trim().is_empty()
+                            && task
+                                .project_id
+                                .as_ref()
+                                .is_none_or(|id| !id.trim().is_empty())
+                    })
+            }
+            Decision::Message { requests } => {
+                !requests.is_empty()
+                    && requests.iter().all(|request| {
+                        let peer = &request.agent_id;
+                        !request.text.trim().is_empty()
+                            && self.peers.contains(peer)
+                            && self.agent_id != peer
+                            && seen.insert(peer)
+                            && match request.purpose {
+                                Purpose::Request => {
+                                    self.ancestors.len() < 8 && !self.ancestors.contains(peer)
+                                }
+                                Purpose::Clarification | Purpose::Update => {
+                                    self.requester == Some(peer.as_str())
+                                }
+                                Purpose::Answer => true,
+                            }
+                    })
+            }
+            Decision::Continue { tasks } => {
+                !tasks.is_empty()
+                    && tasks.iter().all(|task| {
+                        !task.objective.trim().is_empty()
+                            && seen.insert(&task.work_id)
+                            && self.recent_work.iter().any(|work| {
+                                work.work_id == task.work_id && work.revision == task.revision
+                            })
+                    })
+            }
+            Decision::Cancel { request_id } => self.confirmed_stop == Some(request_id.as_str()),
+        };
+        if !valid {
+            return Err(invalid());
+        }
+        Ok(action)
+    }
+}
+
+#[cfg(test)]
+#[path = "decision_tests.rs"]
+mod tests;

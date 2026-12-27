@@ -5479,6 +5479,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "talos-agents"
+version = "0.1.25-SNAPSHOT"
+dependencies = [
+ "serde",
+ "serde_json",
+ "talos-error",
+]
+
+[[package]]
 name = "talos-app-protocol"
 version = "0.1.25-SNAPSHOT"
 dependencies = [
