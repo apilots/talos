@@ -13,7 +13,7 @@ import yaml
 from app_server_client import TIMEOUT, Refused, client
 from automation_model_fixture import MockLlmServer, PROVIDER, prepare
 from e2e_net import require
-from mock_common import _role_texts
+from mock_common import _match_tool_result, _role_texts, _tail_tool_results
 
 ROOT = Path(__file__).resolve().parents[2]
 IMAGE = base64.b64encode((ROOT / "talos-e2e/fixtures/file-attachment.png").read_bytes()).decode()
@@ -205,17 +205,30 @@ async def run(case, binary, env, steps):
 
 def main(case):
     steps = []
+    pending_tools = {}
 
     def handle(req):
         body = req["body"]
         if not body.get("stream"):
             return {"text": '{"operation":"noop"}'}
+        _, results = _tail_tool_results(body)
+        for result in results:
+            call_id = result.get("tool_call_id")
+            if call_id in pending_tools:
+                complete = pending_tools.pop(call_id)
+                return {"text": complete(_match_tool_result(case, results, call_id))}
         text = _role_texts(body, "user")[-1]
         index = next((i for i, (key, _) in enumerate(steps) if key in text), None)
         require(index is not None, f"Unexpected input while waiting for {[key for key, _ in steps]}")
         marker, answer = steps.pop(index)
         if callable(answer):
             answer = answer(text)
+        if isinstance(answer, dict) and "tool" in answer:
+            tool = answer["tool"]
+            require(tool["name"] in {t.get("function", {}).get("name") for t in body.get("tools", [])},
+                    "Requested tool was not offered")
+            pending_tools[tool["id"]] = answer["complete"]
+            return {"tool": tool}
         if marker in {"delegate-image", "inspect-image", "private-image-task", "return-image", "send-back", "image-returned"}:
             if isinstance(answer, dict):
                 item = (answer.get("requests") or answer.get("tasks") or [answer])[0]
@@ -228,11 +241,14 @@ def main(case):
         prepare(ROOT / "conf/talos-dev.yaml", config, model.port)
         doc = yaml.safe_load(config.read_text())
         doc["agent"]["kernel"]["plugins"]["sources"] = []
+        if case == "approval":
+            doc["agent"]["kernel"]["tools"]["sandbox_policy"]["user_permission_mode"] = "ask_for_approval"
         doc["llm"]["custom_providers"][PROVIDER]["models"][0]["input"] = ["text", "image"]
         config.write_text(yaml.safe_dump(doc))
         env = dict(HOME=home, TALOS_HOME=home, TALOS_CONFIG=str(config), PATH=os.defpath, TALOS_RESOURCE_DIR=str(ROOT))
         asyncio.run(run(case, os.environ["TALOS_E2E_APP_SERVER_BIN"], env, steps))
         require(not steps, f"Missing decisions: {len(steps)}")
+        require(not pending_tools, "Tool calls did not settle")
     print(f"PASS Agent Team {case}")
 
 

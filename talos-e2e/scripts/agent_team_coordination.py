@@ -7,10 +7,10 @@ from e2e_net import require
 
 async def coordination(rpc, steps):
     lead = await create(rpc, "lead")
-    maker = await create(rpc, "maker")
-    reviewer = await create(rpc, "reviewer")
+    await create(rpc, "maker")
+    await create(rpc, "reviewer")
     other = await rpc("agentTeam/create", {"nodeId": "local", "name": "Other"})
-    outside = await create(rpc, "outside", other["teamId"])
+    await create(rpc, "outside", other["teamId"])
     session = lead["conversationSessionId"]
 
     async def send(text, kind="reply"):
@@ -24,11 +24,25 @@ async def coordination(rpc, steps):
     def reply(text):
         return {"action": "reply", "text": text}
 
+    def delegate_review(text):
+        scope = context(text)
+        require(scope["agentId"] == "maker" and scope["requester"] == "lead"
+                and scope["ancestors"] == ["lead"], "Incorrect delegation context")
+        require({p["agentId"] for p in scope["peers"]} == {"lead", "reviewer"},
+                "Wrong Team scope")
+        return message("reviewer", "review-brief")
+
+    def clarify(text):
+        scope = context(text)
+        require(scope["agentId"] == "maker" and scope["questionFrom"] == "reviewer"
+                and not scope["recentWork"], "Incorrect clarification context")
+        return reply("color-blue")
+
     steps.extend([
         ("chain-start", message("maker", "middle-brief")),
-        ("middle-brief", message("reviewer", "review-brief")),
+        ("middle-brief", delegate_review),
         ("review-brief", message("maker", "clarify-color", "clarification")),
-        ("clarify-color", reply("color-blue")),
+        ("clarify-color", clarify),
         ("color-blue", reply("review-result")),
         ("review-result", reply("middle-result")),
         ("middle-result", reply("chain-final")),
@@ -73,7 +87,8 @@ async def coordination(rpc, steps):
 
     steps.append(("stale-review", lambda text: review(text, 1)))
     _, failed = await send("stale-review", "failed")
-    require(failed["kind"] == "failed", "Stale review was accepted")
+    require(failed["error"]["code"] == "invalidRequest", "Stale review was accepted")
+
     def inspect_review(text):
         require(state["id"] in text and '"revision":2' in text.replace(" ", ""),
                 "Reviewer did not receive the selected Work revision")
@@ -92,7 +107,7 @@ async def coordination(rpc, steps):
 
     steps.append(("cross-team", message("outside", "forbidden-request")))
     turn, failed = await send("cross-team", "failed")
-    require(failed["kind"] == "failed", "Cross-Team request was accepted")
+    require(failed["error"]["code"] == "invalidRequest", "Cross-Team request was accepted")
     exchange = await rpc("session/activity", {"sessionId": session,
         "action": {"type": "exchange", "requestId": turn}})
     require(not exchange["items"], "Cross-Team content was delivered")
@@ -102,5 +117,5 @@ async def coordination(rpc, steps):
     private_id = uploaded["file"]["fileId"]
     steps.append(("unshared-file", {"action": "reply", "text": "forbidden-file", "fileIds": [private_id]}))
     turn, failed = await send("unshared-file", "failed")
-    require(failed["kind"] == "failed" and private_id not in json.dumps(failed), "Unshared file was exposed")
+    require(failed["error"]["code"] == "invalidRequest" and private_id not in json.dumps(failed), "Unshared file was exposed")
     require(not await work(rpc, "outside"), "Cross-Team Work was created")
