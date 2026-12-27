@@ -28,8 +28,8 @@ export function ComputerRail() {
   return <aside aria-label={t("title")} className="relative z-30 flex h-screen flex-col items-center w-14 shrink-0 gap-[7px] border-r border-border/70 bg-surface px-2 py-[15px]">
     <Link to="/" title="Talos" className="mb-1.5 flex size-10 items-center justify-center rounded-xl text-ink hover:bg-hover"><Home size={21} /></Link>
     <NavLink to="/agents" aria-label="Agents" title="Agents · Beta" className="relative flex size-10 items-center justify-center rounded-xl text-muted hover:bg-hover aria-[current=page]:bg-selected">
-      <AgentAvatar avatar={{ type: "preset", shape: "frame", color: "ink" }} className="!size-7" />
-      <span className="absolute -right-1 -top-1 rounded bg-selected px-1 text-[9px] font-semibold leading-3 text-ink ring-1 ring-surface">Beta</span>
+      <AgentAvatar avatar={{ type: "preset", shape: "frame", color: "ink" }} className="mt-2 !size-7" />
+      <span className="absolute inset-x-0 top-px text-center text-[8px] font-medium leading-[10px] text-muted">Beta</span>
     </NavLink>
     <div aria-hidden="true" className="my-[5px] h-px w-6 shrink-0 bg-border" />
     {computers.quickNodes.map((node) => <ComputerItem key={node.nodeId} node={node} compact selected={node.nodeId === computers.selectedId} local={node.nodeId === computers.localNode?.nodeId} localRuntime={computers.runtime} onSelect={() => select(node.nodeId)} />)}
