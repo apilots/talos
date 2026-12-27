@@ -72,16 +72,10 @@ fn post(scope: &RoleScope, id: &str, body: &str) -> BoardRequest {
     })
 }
 
-async fn member(store: &SqliteExecutionStore) -> RoleScope {
-    let context = start_for_provider(store, "private", None, 1, AgentProviderKind::Pi).await;
-    RoleScope {
-        session_id: context.session_id,
-        role: Role::Member {
-            member_id: "review".into(),
-            assignment_id: "assignment".into(),
-        },
-        ..coordinator()
-    }
+async fn pair(store: &SqliteExecutionStore) -> (RoleScope, RoleScope) {
+    let source = coordinator();
+    store.create_swarm_task(&source, "review").await.unwrap();
+    confirmed_member(store, source, "review", AgentProviderKind::Pi).await
 }
 
 async fn denied(store: &SqliteExecutionStore, scope: &RoleScope) {
@@ -105,13 +99,8 @@ async fn denied(store: &SqliteExecutionStore, scope: &RoleScope) {
 #[tokio::test]
 async fn receipt_survives_concurrency_reopen_and_new_turn_but_not_revocation() {
     let (dir, store) = admitted_store().await;
-    let owner = coordinator();
-    let reviewer = member(&store).await;
-    store.create_swarm_task(&owner, "review").await.unwrap();
-    denied(&store, &reviewer).await;
-    for _ in 0..2 {
-        store.bind_swarm_member(&owner, &reviewer).await.unwrap();
-    }
+    let (owner, reviewer) = pair(&store).await;
+    denied(&store, &coordinator()).await;
     assert_eq!(
         store.verify_swarm_turn(&reviewer).await.unwrap(),
         AgentProviderKind::Pi
@@ -156,21 +145,17 @@ async fn receipt_survives_concurrency_reopen_and_new_turn_but_not_revocation() {
         .is_code(ErrorCode::IdempotencyConflict));
     store.revoke_swarm_member(&owner, &next).await.unwrap();
     denied(&store, &next).await;
-    assert!(store.bind_swarm_member(&owner, &next).await.is_err());
+    denied(&store, &next).await;
 }
 
 #[tokio::test]
 async fn authority_requires_the_exact_execution_task_and_live_source_generation() {
     let (_dir, store) = admitted_store().await;
-    let owner = coordinator();
-    let reviewer = member(&store).await;
-    store.create_swarm_task(&owner, "review").await.unwrap();
+    let (owner, reviewer) = pair(&store).await;
     let duplicate = RoleScope {
         role: reviewer.role.clone(),
         ..owner.clone()
     };
-    assert!(store.bind_swarm_member(&owner, &duplicate).await.is_err());
-    store.bind_swarm_member(&owner, &reviewer).await.unwrap();
     store
         .swarm_board(&reviewer, post(&reviewer, "id", "ok"))
         .await
@@ -215,18 +200,24 @@ async fn authority_requires_the_exact_execution_task_and_live_source_generation(
 #[tokio::test]
 async fn revision_invalidates_members_and_keeps_ordered_exclusive_pages() {
     let (_dir, store) = admitted_store().await;
-    let owner = coordinator();
-    let reviewer = member(&store).await;
-    store.create_swarm_task(&owner, "review").await.unwrap();
-    store.bind_swarm_member(&owner, &reviewer).await.unwrap();
+    let (owner, reviewer) = pair(&store).await;
     for id in ["a", "b", "c"] {
         store
             .swarm_board(&owner, post(&owner, id, "ok"))
             .await
             .unwrap();
     }
-    let revision = store.advance_swarm_plan(&owner).await.unwrap();
-    assert_eq!(revision.plan_revision, 2);
+    assert!(store
+        .propose_swarm_plan(&owner, "edit", swarm_plan())
+        .await
+        .is_err());
+    finish(&store, &reviewer).await;
+    let revision = store
+        .propose_swarm_plan(&owner, "edit", swarm_plan())
+        .await
+        .unwrap()
+        .revision;
+    assert_eq!(revision.plan_revision, 3);
     denied(&store, &owner).await;
     denied(&store, &reviewer).await;
     denied(
@@ -281,10 +272,7 @@ async fn revision_invalidates_members_and_keeps_ordered_exclusive_pages() {
 #[tokio::test]
 async fn cancelling_and_waiting_turns_cannot_replay() {
     let (_dir, store) = admitted_store().await;
-    let owner = coordinator();
-    let reviewer = member(&store).await;
-    store.create_swarm_task(&owner, "review").await.unwrap();
-    store.bind_swarm_member(&owner, &reviewer).await.unwrap();
+    let (owner, reviewer) = pair(&store).await;
     for scope in [&owner, &reviewer] {
         store
             .swarm_board(scope, post(scope, "id", "ok"))
@@ -362,13 +350,9 @@ async fn member_must_remain_an_eligible_root() {
         "DELETE FROM turn_admissions WHERE session_id=?",
     ] {
         let (_dir, store) = admitted_store().await;
-        let owner = coordinator();
-        let reviewer = member(&store).await;
-        store.create_swarm_task(&owner, "review").await.unwrap();
-        store.bind_swarm_member(&owner, &reviewer).await.unwrap();
+        let (owner,reviewer)=pair(&store).await;
         sqlx::query(change).bind(&reviewer.session_id).execute(&store.pool).await.unwrap();
         denied(&store, &reviewer).await;
-        assert!(store.bind_swarm_member(&owner, &reviewer).await.is_err());
         store.verify_swarm_turn(&owner).await.unwrap();
     }
 }
@@ -376,10 +360,7 @@ async fn member_must_remain_an_eligible_root() {
 #[tokio::test]
 async fn coordinator_and_member_lose_access_when_the_source_becomes_ineligible() {
     let (_dir, store) = admitted_store().await;
-    let owner = coordinator();
-    let reviewer = member(&store).await;
-    store.create_swarm_task(&owner, "review").await.unwrap();
-    store.bind_swarm_member(&owner, &reviewer).await.unwrap();
+    let (owner, reviewer) = pair(&store).await;
     sqlx::query("INSERT INTO automation_sessions(session_id,owner,context_json,coordinator_id) VALUES('session','alice','{}','computer')")
         .execute(&store.pool).await.unwrap();
     store.verify_swarm_turn(&owner).await.unwrap();
@@ -407,4 +388,311 @@ async fn open_mode_owners_cannot_create_a_task() {
             .unwrap_err()
             .is_code(ErrorCode::PermissionDenied));
     }
+}
+
+use talos_types::swarm::{OwnerAction, PlanDecision, SwarmOwner, TaskStatus};
+
+fn owner() -> SwarmOwner {
+    let source = coordinator();
+    SwarmOwner {
+        account_id: source.account_id,
+        computer_id: source.computer_id,
+        session_id: source.session_id,
+    }
+}
+
+fn decision(revision: &Revision, id: &str, action: OwnerAction) -> PlanDecision {
+    PlanDecision {
+        task_id: coordinator().task_id,
+        expected_revision: revision.clone(),
+        client_request_id: id.to_owned(),
+        action,
+    }
+}
+
+async fn pending(store: &SqliteExecutionStore) -> Revision {
+    let source = coordinator();
+    store.create_swarm_task(&source, "review").await.unwrap();
+    let saved = store
+        .propose_swarm_plan(&source, "propose", swarm_plan())
+        .await
+        .unwrap();
+    assert_eq!(saved.status, TaskStatus::PendingConfirmation);
+    assert!(saved.reservations.is_empty());
+    saved.revision
+}
+
+#[tokio::test]
+async fn edit_and_confirmation_serialize_without_stale_reservations() {
+    let (_dir, store) = admitted_store().await;
+    let revision = pending(&store).await;
+    let owner = owner();
+    let mut plan = swarm_plan();
+    plan.members[0].name = "Renamed".into();
+    let edit = decision(&revision, "edit", OwnerAction::Edit(plan.clone()));
+    let confirm = decision(&revision, "confirm", OwnerAction::Confirm);
+    let (edited, confirmed) = tokio::join!(
+        store.decide_swarm_plan(&owner, &edit),
+        store.decide_swarm_plan(&owner, &confirm)
+    );
+    let updated = edited.unwrap();
+    assert_eq!(updated.status, TaskStatus::PendingConfirmation);
+    assert_eq!(updated.plan, Some(plan));
+    assert_eq!(updated.revision.plan_revision, revision.plan_revision + 1);
+    let current = store.swarm_snapshot(&owner, "task").await.unwrap();
+    assert_eq!(current, updated);
+    assert!(current.reservations.is_empty());
+    if let Ok(previous) = confirmed {
+        for reservation in previous.reservations {
+            assert!(store
+                .provision_swarm_member(
+                    &owner,
+                    "task",
+                    &revision,
+                    &reservation,
+                    AgentProviderKind::Kernel
+                )
+                .await
+                .is_err());
+        }
+    }
+    let stale = decision(&revision, "late", OwnerAction::Confirm);
+    assert!(store
+        .decide_swarm_plan(&owner, &stale)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+    let reject = decision(&current.revision, "reject", OwnerAction::Reject);
+    let cancelled = store.decide_swarm_plan(&owner, &reject).await.unwrap();
+    assert_eq!(cancelled.status, TaskStatus::Cancelled);
+    assert!(store
+        .decide_swarm_plan(
+            &owner,
+            &decision(&current.revision, "retry", OwnerAction::Confirm)
+        )
+        .await
+        .is_err());
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM swarm_private_roots")
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn confirmation_replay_and_private_allocation_survive_restart_and_source_retirement() {
+    let (dir, store) = admitted_store().await;
+    let revision = pending(&store).await;
+    let owner = owner();
+    let confirm = decision(&revision, "confirm", OwnerAction::Confirm);
+    finish(&store, &coordinator()).await;
+    let (a, b) = tokio::join!(
+        store.decide_swarm_plan(&owner, &confirm),
+        store.decide_swarm_plan(&owner, &confirm)
+    );
+    let active = a.unwrap();
+    assert_eq!(b.unwrap(), active);
+    assert_eq!(active.reservations.len(), 3);
+    assert_eq!(active.status, TaskStatus::Active);
+    let wrong = decision(&coordinator().revision, "confirm", OwnerAction::Confirm);
+    assert!(store
+        .decide_swarm_plan(&owner, &wrong)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::IdempotencyConflict));
+    let reservation = &active.reservations[0];
+    let allocate = || {
+        store.provision_swarm_member(
+            &owner,
+            "task",
+            &revision,
+            reservation,
+            AgentProviderKind::Kernel,
+        )
+    };
+    let (first, second) = tokio::join!(allocate(), allocate());
+    let id = first.unwrap();
+    assert_eq!(id, second.unwrap());
+    assert!(store.is_swarm_private_session(&id).await.unwrap());
+    assert!(store
+        .provision_swarm_member(
+            &owner,
+            "task",
+            &revision,
+            reservation,
+            AgentProviderKind::Pi
+        )
+        .await
+        .is_err());
+    drop(store);
+    let store = SqliteExecutionStore::open_current(&dir.path().join("execution.sqlite"))
+        .await
+        .unwrap();
+    assert_eq!(
+        store.decide_swarm_plan(&owner, &confirm).await.unwrap(),
+        active
+    );
+    assert_eq!(
+        store
+            .provision_swarm_member(
+                &owner,
+                "task",
+                &revision,
+                reservation,
+                AgentProviderKind::Kernel
+            )
+            .await
+            .unwrap(),
+        id
+    );
+    for foreign in [
+        SwarmOwner {
+            account_id: "bob".into(),
+            ..owner.clone()
+        },
+        SwarmOwner {
+            session_id: id.clone(),
+            ..owner.clone()
+        },
+        SwarmOwner {
+            computer_id: "other".into(),
+            ..owner.clone()
+        },
+    ] {
+        assert!(store.decide_swarm_plan(&foreign, &confirm).await.is_err());
+        assert!(store
+            .swarm_owner_board(&foreign, "task", Default::default())
+            .await
+            .is_err());
+    }
+    store.retire(&session()).await.unwrap();
+    assert!(store.decide_swarm_plan(&owner, &confirm).await.is_err());
+    assert!(store.is_swarm_private_session(&id).await.unwrap());
+}
+
+#[tokio::test]
+async fn cancelling_denies_members_immediately_and_archives_after_drain() {
+    let (_dir, store) = admitted_store().await;
+    let (source, member) = pair(&store).await;
+    let owner = owner();
+    store
+        .swarm_board(&member, post(&member, "id", "ok"))
+        .await
+        .unwrap();
+    let stop = decision(&source.revision, "stop", OwnerAction::Cancel);
+    let receipt = store.decide_swarm_plan(&owner, &stop).await.unwrap();
+    assert_eq!(receipt.status, TaskStatus::Cancelling);
+    denied(&store, &member).await;
+    denied(&store, &source).await;
+    finish(&store, &member).await;
+    assert_eq!(
+        store.swarm_snapshot(&owner, "task").await.unwrap().status,
+        TaskStatus::Cancelled
+    );
+    assert_eq!(
+        store.decide_swarm_plan(&owner, &stop).await.unwrap(),
+        receipt
+    );
+    let page = store
+        .swarm_owner_board(&owner, "task", Default::default())
+        .await
+        .unwrap();
+    assert_eq!(page.posts[0].body, "ok");
+    assert!(store
+        .is_swarm_private_session(&member.session_id)
+        .await
+        .unwrap());
+    let read_only: bool = sqlx::query_scalar("SELECT read_only FROM sessions WHERE session_key=?")
+        .bind(&member.session_id)
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+    assert!(read_only);
+}
+
+#[tokio::test]
+async fn private_admission_requires_the_reserved_workspace_and_generation() {
+    let (_dir, store) = admitted_store().await;
+    let revision = pending(&store).await;
+    let owner = owner();
+    let confirmed = store
+        .decide_swarm_plan(
+            &owner,
+            &decision(&revision, "confirm", OwnerAction::Confirm),
+        )
+        .await
+        .unwrap();
+    let id = store
+        .provision_swarm_member(
+            &owner,
+            "task",
+            &revision,
+            &confirmed.reservations[0],
+            AgentProviderKind::Kernel,
+        )
+        .await
+        .unwrap();
+    let original: String =
+        sqlx::query_scalar("SELECT request_json FROM turn_admissions WHERE session_id='session'")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+    let mut command: AgentExecutionCommand = serde_json::from_str(&original).unwrap();
+    let AgentExecutionCommand::Run { params } = &mut command else {
+        unreachable!()
+    };
+    params.context.session.session_id = id.clone();
+    params.context.session.workspace.workspace_id = "other".into();
+    let other = params.context.session.clone();
+    let mut started = event(1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
+    started.identity = AgentTurnRef::new(&id, "turn");
+    assert!(store
+        .admit(&other, &command, vec![started], &checkpoint(1))
+        .await
+        .is_err());
+    assert!(store.session_scope(&id).await.unwrap().is_none());
+    let proper = start(&store, &id, None, 1).await;
+    assert_eq!(proper.workspace.workspace_id, "workspace");
+    sqlx::query("UPDATE sessions SET generation=generation+1 WHERE session_key=?")
+        .bind(&id)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let mut tx = store.pool.begin().await.unwrap();
+    assert!(SqliteExecutionStore::check_swarm_admission(&mut tx, &id)
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn source_maintenance_does_not_lock_the_owner_out_of_cancellation() {
+    let (_dir, store) = admitted_store().await;
+    let (source, member) = pair(&store).await;
+    sqlx::query("UPDATE turn_admissions SET request_json=json_set(request_json,'$.type','compaction') WHERE session_id=?")
+        .bind(&source.session_id).execute(&store.pool).await.unwrap();
+    denied(&store, &source).await;
+    denied(&store, &member).await;
+    assert_eq!(
+        store.swarm_snapshot(&owner(), "task").await.unwrap().status,
+        TaskStatus::Active
+    );
+    assert_eq!(
+        store
+            .decide_swarm_plan(
+                &owner(),
+                &decision(&source.revision, "stop", OwnerAction::Cancel)
+            )
+            .await
+            .unwrap()
+            .status,
+        TaskStatus::Cancelling
+    );
+    assert_eq!(
+        store
+            .swarm_pending_interrupts(&owner(), "task", &source.revision)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 }

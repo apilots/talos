@@ -306,6 +306,17 @@ pub(crate) async fn test_application(
     test_application_with_environment(agent_execution, config, None).await
 }
 
+pub(crate) async fn mark_private_member(store: &talos_store::SqliteExecutionStore, id: &str) {
+    sqlx::query(
+        "INSERT INTO swarm_private_roots(session_id,task_id,assignment_id) VALUES (?, 'task', ?)",
+    )
+    .bind(id)
+    .bind(id)
+    .execute(talos_store::test_fixtures::pool(store))
+    .await
+    .unwrap();
+}
+
 pub(crate) async fn test_application_mode(
     mode: TestAgentExecutionMode,
 ) -> (TalosService, Arc<SqliteSessionStore>) {

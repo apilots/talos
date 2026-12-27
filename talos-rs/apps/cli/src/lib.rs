@@ -28,11 +28,25 @@ pub struct ApiCommand {
 pub fn parse(
     args: impl IntoIterator<Item = impl Into<std::ffi::OsString> + Clone>,
 ) -> Result<Mode, clap::Error> {
-    select_mode(Cli::try_parse_from(args)?, talos_sdk::in_swarm_role())
+    let cli = Cli::try_parse_from(args)?;
+    let role = talos_sdk::in_swarm_role();
+    if !role
+        && matches!(cli.command, Some(Commands::Swarm(_)))
+        && std::env::var_os("TALOS_SYSTEM_TOKEN").is_some()
+    {
+        return Err(Cli::command().error(
+            clap::error::ErrorKind::ArgumentConflict,
+            "Swarm cannot use system credentials.",
+        ));
+    }
+    select_mode(cli, role)
 }
 
 fn select_mode(cli: Cli, role: bool) -> Result<Mode, clap::Error> {
-    let board = matches!(cli.command, Some(Commands::Swarm(_)));
+    let board = matches!(
+        cli.command,
+        Some(Commands::Swarm(swarm::SwarmCommand::Board(_)))
+    );
     if role != board || (role && cli.gateway.is_some()) {
         return Err(Cli::command().error(
             clap::error::ErrorKind::ArgumentConflict,
@@ -69,7 +83,7 @@ pub async fn run_api(
     out: &mut impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let result = match api.command {
-        Commands::Swarm(_) => return Err("Board commands require the private role channel.".into()),
+        Commands::Swarm(command) => return swarm::execute_owner(client, command, out).await,
         Commands::Plugin(command) => plugin::execute(client, command).await?,
         Commands::Models(cmd) => return execute_models_command(client, out, cmd).await,
         Commands::Session(cmd) => return execute_session_command(client, out, cmd).await,

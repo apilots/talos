@@ -250,7 +250,8 @@ impl SqliteSessionStore {
 
     pub(super) async fn fetch_session_row(&self, session_key: &str) -> TalosResult<Option<Row>> {
         let sql = format!(
-            "SELECT {SESSION_COLUMNS} FROM sessions {SESSION_AGENT_JOIN} WHERE sessions.session_key = ? AND sessions.settings IS NOT NULL"
+            "SELECT {SESSION_COLUMNS} FROM sessions {SESSION_AGENT_JOIN} WHERE sessions.session_key = ? AND sessions.settings IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key)"
         );
         self.storage.query_opt(&sql, &[session_key]).await
     }
@@ -260,7 +261,8 @@ impl SqliteSessionStore {
         session_key: &str,
     ) -> TalosResult<Option<Row>> {
         let sql = format!(
-            "SELECT {HYDRATED_SESSION_SELECT} FROM sessions {SESSION_AGENT_JOIN} WHERE sessions.session_key = ? AND sessions.settings IS NOT NULL AND sessions.retired = 0"
+            "SELECT {HYDRATED_SESSION_SELECT} FROM sessions {SESSION_AGENT_JOIN} WHERE sessions.session_key = ? AND sessions.settings IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key) AND sessions.retired = 0"
         );
         self.storage.query_opt(&sql, &[session_key]).await
     }

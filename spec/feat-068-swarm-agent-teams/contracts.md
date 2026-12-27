@@ -12,6 +12,22 @@ Require a dedicated ACP adapter process per role execution without pooling. Isol
 
 The initial [Store implementation](../../talos-rs/crates/orchestration/store/src/execution/swarm.rs) checks the active Turn, checkpoint, source generation and assignment inside the transaction. Waiting or cancelling callers lose access, including replay. The immutable post stores the revision, exact payload and receipt sequence. Its unique key combines task, attributed sender, assignment and request ID. Advancing the plan invalidates member bindings. On reopening the database, the host must admit a fresh handle. The role socket accepts only board read and post. The remaining operations below require separate authority.
 
+## Implemented controls
+
+The source Session owner uses the selected Computer and the normal authenticated Gateway connection. Service resolves the account and Session binding before Store checks ownership and the source generation. A task ID cannot confer access. Private Session IDs and execution grants stay out of owner snapshots.
+
+| RPC | Result |
+| --- | --- |
+| `swarm/get` | Objective, revisions, review state, proposed plan, reservations and latest board sequence |
+| `swarm/board/list` | One ordered page with exclusive sequence cursors |
+| `swarm/decide` | A durable receipt for edit, confirm, reject or cancel |
+
+The hidden CLI exposes `talos swarm status --session S --task T`. For a decision, replace `status` with `confirm`, `reject`, `cancel` or `edit` and add `--objective-revision O --plan-revision P --request-id R`. An edit also takes `--input-file plan.json`. Keep remote authentication on token stdin. Inspect status again after a replay to see the latest state.
+
+Task creation and coordinator proposal are host operations. Service validates success criteria, a cost warning, unique member IDs and names, acyclic dependencies, one integrator and at least one verifier. A plan edit advances the plan revision and requires new confirmation. Confirmation reserves one assignment per member without dispatch. Provisioning creates an isolated Session identity with a durable private marker before first admission. The source Workspace binding is checked again on admission. A separate writable checkout still requires authorization.
+
+Decisions compare both revisions and bind the request ID to the submitted content. A matching retry returns the original receipt after checking current ownership. Cancellation revokes assignments transactionally and requests Harness interruption after commit. A retry can reattempt pending interruption. The receipt can still say `cancelling` after the last Turn settles. Read the latest snapshot to observe `cancelled`. Revoked roots and descendants remain private.
+
 ## Proposed operations
 
 The following names describe intent for `talos swarm`. Finalize the generated Gateway API and names together. Authorization applies equally to CLI, SDK and UI calls. All user rows require user credentials and owner access. Read-only viewers require explicit access.

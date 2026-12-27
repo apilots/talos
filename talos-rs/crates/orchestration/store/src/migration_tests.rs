@@ -250,3 +250,34 @@ async fn swarm_upgrade_preserves_existing_sessions_and_allows_join() {
         .unwrap();
     assert_eq!(source, "existing");
 }
+
+#[tokio::test]
+async fn current_version_cannot_hide_a_missing_earlier_migration() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("gap.sqlite");
+    let pool = open_raw_pool(&path, true).await;
+    let branch = dir.path().join("branch");
+    std::fs::create_dir(&branch).unwrap();
+    for version in [1, 3] {
+        std::fs::write(
+            branch.join(format!("{version:04}_branch.sql")),
+            format!("PRAGMA user_version = {version};"),
+        )
+        .unwrap();
+    }
+    run_migrations(&pool, &branch).await.unwrap();
+    std::fs::write(
+        branch.join("0002_intermediate.sql"),
+        "CREATE TABLE skipped (id INTEGER PRIMARY KEY); PRAGMA user_version = 2;",
+    )
+    .unwrap();
+    let error = run_migrations(&pool, &branch).await.unwrap_err();
+    assert!(error.is_code(talos_error::ErrorCode::Conflict));
+    let versions: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(versions, vec![1, 3]);
+    pool.close().await;
+}

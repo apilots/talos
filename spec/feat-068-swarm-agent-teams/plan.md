@@ -14,9 +14,9 @@ Each stage is independently reviewable. Keep unavailable actions hidden and pres
 
 ## Integration order
 
-1. Land Talos Client [#368](https://github.com/apilots/talos/pull/368) with the artifact schema, then the separate FEAT-070 stage 5 change for shared system Skill registration and on-demand delivery. Check the common CLI and Skill contract with both Providers.
-2. Update Swarm [#322](https://github.com/apilots/talos/pull/322) against that main. Reuse the shared entry point and resource catalog. Verify schema installation, upgrade from the artifact release, CLI routing and absence of fallback to artifact credentials before merging. The branch reserves `0003_swarm.sql` after `0002_session_artifacts.sql`. Confirm the actual ledger on main and update schema fixtures at integration. Use disposable development databases until then.
-3. Integrate [Agent Work #295](../feat-067-agent-work/design.md) last, after its own regression and upgrade testing. Recheck Standard Session eligibility against the authoritative Session kind. Cover Primary and Work exclusions, cancellation, team revocation and preservation of existing boards. Core Swarm does not depend on the optional Personal Agent route.
+1. Integrate [Talos Client #368](https://github.com/apilots/talos/pull/368) first. Bring the merged main into [Swarm #322](https://github.com/apilots/talos/pull/322), verify the migration ledger and upgrade from the artifact schema, then publish the core changes. Test CLI routing and denial of artifact credentials on Swarm calls. The branch reserves `0003_swarm.sql` after `0002_session_artifacts.sql`. Use disposable databases during development.
+2. Enable the [Swarm Skill](../../talos-rs/crates/action/skills/builtins/swarm/SKILL.md) and Session entry only after FEAT-070 stage 5 supplies shared resource registration and on-demand delivery. Core persistence and controls can ship independently. Verify both Kernel and ACP delivery through the shared catalog.
+3. Keep [Agent Work #295](../feat-067-agent-work/design.md) independent. Only future Personal Agent delegation needs its admission and authorization. Recheck Primary and Work exclusions when those Session kinds become available.
 
 ## 0 · UI and spec baseline
 
@@ -36,14 +36,14 @@ Run `just test -p talos-tui --test swarm_role` in a disposable environment. Use 
 
 On macOS with Homebrew Pi and pi-acp installed under `/opt/homebrew`, run `just test -p talos-tui --features acp-pi --test swarm_role --run-ignored all`. The [dedicated host](../../talos-rs/crates/app/talos-base/src/swarm_pi.rs) launches a fresh Seatbelt-confined adapter with private directories and one host-selected loopback model port. It checks authority before launch, before sending the prompt and before accepting the result. The Gateway verifies the CLI executable, UID and ancestry under the unreaped adapter on each connection. The [integration test](../../talos-rs/apps/tui/tests/swarm_role/acp.rs) scripts only the model. Installed Pi executes the post and read, then the test reopens SQLite and verifies the receipt.
 
-Production activation remains disabled. Qualify Server and embedded host admission, Skill delivery, adapter versions, detached subprocess cleanup and sandbox isolation per platform before dispatch. This exercise assumes a trusted host supplies independently admitted roots. It does not create private roots, grant checkout access or support remote model credentials.
+Production activation remains disabled. Qualify Server and embedded host admission, Skill delivery, adapter versions, detached subprocess cleanup and sandbox isolation per platform before dispatch. The fixture provisions a private root from a confirmed plan. The host supplies the admitted Turn. Checkout access and remote model credentials are outside this exercise.
 
 ## 2 · Persist and expose the product contract
 
-- The [Service](../../talos-rs/crates/orchestration/service/src/swarm.rs) and [Store](../../talos-rs/crates/orchestration/store/src/execution/swarm.rs) now persist task ownership, member bindings, revisions, posts and retries. Complete user-facing task and roster operations, visibility on restored links, deletion and remaining command receipts.
-- Implement [execution bindings](contracts.md#execution-bindings) with private root creation, archival and checked Workspace placement. Verify exclusion from ordinary counts, paging, direct access, summaries and Dream Memory. Test stale checkout and discard after a changed snapshot.
+- The [Service](../../talos-rs/crates/orchestration/service/src/swarm.rs) and [Store](../../talos-rs/crates/orchestration/store/src/execution/swarm.rs) now persist task ownership, member bindings, revisions, posts and retries. The [owner controls](contracts.md#implemented-controls) cover plan review, board paging and cancellation. Complete task creation from a Session, roster changes, visibility on restored links, deletion and remaining command receipts.
+- Private roots and their descendants are isolated from ordinary Session APIs. Complete [execution bindings](contracts.md#execution-bindings) with archival and checked Workspace placement. Verify exclusion from ordinary counts, paging, direct access, summaries and Dream Memory. Test stale checkout and discard after a changed snapshot.
 - Race confirmation of plan 1 against a committed plan 2. Require zero dispatches from stale confirmation. Test edit, reject, replacement, rename, task deletion and receipt replay after revocation without disclosing content.
-- Add the typed Gateway manifest, SDK methods and schema fixtures. Run `just gen-app-protocol`. Check pagination, conflicting writes, duplicate submissions after lost responses, revoked access, new objective revision and missing usage. Verify direct and relayed calls return the same authorized view.
+- Extend the typed Gateway manifest, SDK methods and schema fixtures as operations become available. Run `just gen-app-protocol`. Check pagination, conflicting writes, duplicate submissions after lost responses, revoked access, new objective revision and missing usage. Verify direct and relayed calls return the same authorized view.
 - Run `just test -p talos-store` and `just test -p talos-service` plus the new rules and affected Gateway package suites. Verify installation and upgrade from supported releases.
 
 ## 3 · One CLI and one workflow Skill

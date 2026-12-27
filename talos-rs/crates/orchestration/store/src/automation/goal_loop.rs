@@ -20,6 +20,7 @@ impl SqliteAutomationStore {
     ) -> TalosResult<Option<String>> {
         let rows = self.storage.query(
             "SELECT session_key FROM sessions WHERE user_id=?
+            AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key)
             AND settings IS NOT NULL AND read_only=0 AND tree_root_session_id IS NULL AND session_key<>? ORDER BY created_at DESC,session_key LIMIT 1",
             &[owner, excluded.unwrap_or_default()],
         ).await?;
@@ -31,7 +32,7 @@ impl SqliteAutomationStore {
             return Ok(());
         }
         let raw = encode_json(&ids, "automation bindings")?;
-        if self.storage.exists("SELECT 1 FROM json_each(?) j WHERE NOT EXISTS(SELECT 1 FROM sessions s WHERE s.session_key=j.value AND s.user_id=? AND s.settings IS NOT NULL AND s.read_only=0 AND s.tree_root_session_id IS NULL)", &[&raw, owner]).await? {
+        if self.storage.exists("SELECT 1 FROM json_each(?) j WHERE NOT EXISTS(SELECT 1 FROM sessions s WHERE s.session_key=j.value AND s.user_id=? AND s.settings IS NOT NULL AND s.read_only=0 AND s.tree_root_session_id IS NULL AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=s.session_key))", &[&raw, owner]).await? {
             return Err(TalosError::authorization_denied());
         }
         Ok(())

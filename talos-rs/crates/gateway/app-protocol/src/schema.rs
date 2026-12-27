@@ -129,6 +129,8 @@ pub struct AppProtocolSchemaRoot {
     pub trajectory_readpayload_response: talos_agent_api::trajectory::TrajectoryReadPayloadResponse,
     pub trajectory_payload: talos_agent_api::trajectory::TrajectoryPayload,
     pub session_activity_response: talos_types::SessionActivityResponse,
+    pub swarm_task_snapshot: talos_types::swarm::TaskSnapshot,
+    pub swarm_board_page: talos_types::swarm::BoardPage,
     pub session_subagents_response: talos_types::SessionSubagentsResponse,
     pub session_history_response: talos_agent_api::SessionHistoryResponse,
     pub session_active_turn_response: talos_agent_api::SessionActiveTurnResponse,
@@ -353,6 +355,21 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<
         talos_agent_api::trajectory::TrajectoryPayloadEncoding,
     >());
+    output.push_str(&export::<talos_types::swarm::SwarmPlan>());
+    output.push_str(&export::<talos_types::swarm::PlanMember>());
+    output.push_str(&export::<talos_types::swarm::MemberRole>());
+    output.push_str(&export::<talos_types::swarm::Revision>());
+    output.push_str(&export::<talos_types::swarm::BoardPageRequest>());
+    output.push_str(&export::<talos_types::swarm::BoardPost>());
+    output.push_str(&export::<talos_types::swarm::BoardPage>());
+    output.push_str(&export::<talos_types::swarm::TaskStatus>());
+    output.push_str(&export::<talos_types::swarm::Reservation>());
+    output.push_str(&export::<talos_types::swarm::TaskSnapshot>());
+    output.push_str(&export::<talos_types::swarm::OwnerAction>());
+    output.push_str(&export::<talos_types::swarm::PlanDecision>());
+    output.push_str(&export::<talos_types::swarm::SwarmGetRequest>());
+    output.push_str(&export::<talos_types::swarm::SwarmBoardListRequest>());
+    output.push_str(&export::<talos_types::swarm::SwarmDecideRequest>());
     output.push_str(&export::<talos_types::SessionSubagentsRequest>());
     output.push_str(&export::<talos_types::SessionSubagentsResponse>());
     output.push_str(&export::<talos_types::SessionSubagent>());

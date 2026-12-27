@@ -103,3 +103,58 @@ fn post_is_typed_and_cannot_select_a_sender_or_target() {
     oversized.resize(MAX_FRAME_BYTES + 1, b' ');
     assert!(read_post(oversized.as_slice()).is_err());
 }
+
+#[test]
+fn owner_decisions_have_exact_targets_and_are_unavailable_to_roles() {
+    for action in ["confirm", "reject", "cancel"] {
+        let args = [
+            "swarm",
+            action,
+            "--session",
+            "source",
+            "--task",
+            "swarm-id",
+            "--request-id",
+            "request",
+            "--objective-revision",
+            "2",
+            "--plan-revision",
+            "4",
+        ];
+        assert!(mode(&args, true).is_err());
+        assert!(mode(&args[..10], false).is_err());
+        let Mode::Gateway(api) = mode(&args, false).unwrap() else {
+            panic!()
+        };
+        assert!(api.swarm_board().is_none());
+        let Commands::Swarm(
+            SwarmCommand::Confirm(input)
+            | SwarmCommand::Reject(input)
+            | SwarmCommand::Cancel(input),
+        ) = api.command
+        else {
+            panic!()
+        };
+        let wire =
+            serde_json::to_value(input.request(talos_types::swarm::OwnerAction::Confirm)).unwrap();
+        assert_eq!(
+            wire,
+            json!({"sessionId":"source","decision":{"taskId":"swarm-id","expectedRevision":{"objectiveRevision":2,"planRevision":4},"clientRequestId":"request","action":"confirm"}})
+        );
+    }
+    let status = ["swarm", "status", "--session", "s", "--task", "t"];
+    assert!(mode(&status, true).is_err());
+    assert!(mode(&status, false).is_ok());
+}
+
+#[test]
+fn plan_input_leaves_stdin_for_authentication() {
+    for path in ["-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0", "."] {
+        assert_eq!(
+            read_plan(std::path::Path::new(path))
+                .unwrap_err()
+                .to_string(),
+            "Provide a regular JSON plan file."
+        );
+    }
+}

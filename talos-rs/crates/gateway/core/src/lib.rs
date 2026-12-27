@@ -6,6 +6,7 @@ mod fs;
 mod profile;
 mod project;
 mod session;
+mod swarm;
 mod swarm_role;
 mod turn;
 mod user_auth;

@@ -80,7 +80,13 @@ async fn revision_change_during_pi_prompt_rejects_even_a_tool_free_answer() {
     let cli = executable();
     let run = talos_base::swarm_pi::run(turn, &cli, port, "mock", "Review".into());
     let model = pi_model::complete_after(listener, async {
-        service.advance_plan(&scope).await.unwrap();
+        service
+            .admit(scope)
+            .await
+            .unwrap()
+            .propose("update", talos_store::test_fixtures::swarm_plan())
+            .await
+            .unwrap();
     });
     let (result, ()) = timeout(Duration::from_secs(45), async { tokio::join!(run, model) })
         .await

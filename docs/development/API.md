@@ -56,6 +56,10 @@ actor can read child history, active turn and timeline under the parent's
 access checks. Child sessions remain outside ordinary session management
 and direct turn submission.
 
+## Swarm owner controls
+
+Route `swarm/get`, `swarm/board/list` and `swarm/decide` through the selected Computer. Require the authenticated owner of the source Session. Pass both displayed revisions and a stable request ID for each decision. A confirmation reserves assignments without starting Turns. Read `swarm/get` for current state after replaying a decision. [Swarm contracts](../../spec/feat-068-swarm-agent-teams/contracts.md#implemented-controls) describe the request lifecycle and the separate private role channel. Never expose role grants or use artifact publication credentials for owner actions.
+
 ## Session list pagination
 
 Session lists order by descending `lastActivity` and ascending Session ID for ties.

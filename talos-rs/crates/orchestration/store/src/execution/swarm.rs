@@ -8,6 +8,9 @@ use talos_types::swarm::{
 };
 use talos_types::AgentProviderKind;
 
+mod control;
+mod lifecycle;
+
 type Tx<'a> = Transaction<'a, Sqlite>;
 
 fn require(condition: bool) -> TalosResult<()> {
@@ -30,6 +33,7 @@ async fn root(
     id: &str,
     generation: i64,
     turn: Option<&str>,
+    maintenance: bool,
 ) -> TalosResult<AgentProviderKind> {
     // Older bindings predate session_kind. A registered automation context alone
     // is normal for interactive Sessions, so inspect definitions and the original Run.
@@ -42,7 +46,7 @@ async fn root(
            AND NOT EXISTS (SELECT 1 FROM child_sessions WHERE session_id = sessions.session_key)
            AND NOT EXISTS (SELECT 1 FROM agents WHERE pending = 0 AND conversation_session_id = sessions.session_key)
            AND COALESCE(json_extract(binding_json, '$.session_kind'), 'standard') = 'standard'
-           AND NOT EXISTS (SELECT 1 FROM automation_definitions
+           AND (? OR (NOT EXISTS (SELECT 1 FROM automation_definitions
                            WHERE session_id = sessions.session_key AND cleared = 0 AND status IN ('active', 'paused'))
            AND (active_turn_id IS NULL OR EXISTS (
                SELECT 1 FROM turn_admissions a
@@ -55,7 +59,7 @@ async fn root(
                  AND json_extract(a.request_json, '$.params.context.turn_id') = a.turn_id
                  AND json_extract(a.request_json, '$.params.context.session.session_id') = a.session_id
                  AND json_extract(a.request_json, '$.params.automation_origin') IS NULL
-                 AND json_extract(a.request_json, '$.params.session_input') IS NULL))
+                 AND json_extract(a.request_json, '$.params.session_input') IS NULL))))
          RETURNING provider_kind, binding_json",
     )
     .bind(id)
@@ -64,6 +68,7 @@ async fn root(
     .bind(turn)
     .bind(account)
     .bind(account)
+    .bind(maintenance)
     .fetch_optional(&mut **tx)
     .await
     .map_err(database_error)?
@@ -93,6 +98,7 @@ impl SqliteExecutionStore {
             &scope.session_id,
             generation,
             Some(&scope.turn_id),
+            false,
         )
         .await?;
         let waiting: bool = sqlx::query_scalar(
@@ -124,7 +130,9 @@ impl SqliteExecutionStore {
         let source: (String, i64) = sqlx::query_as(
             "SELECT t.source_id, t.source_generation FROM swarm_tasks t
              WHERE t.task_id = ? AND t.account_id = ? AND t.computer_id = ?
-               AND t.objective_revision = ? AND t.plan_revision = ?",
+               AND t.objective_revision = ? AND t.plan_revision = ?
+               AND t.status IN ('planning','pendingConfirmation','active')
+               AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=t.source_id)",
         )
         .bind(&scope.task_id)
         .bind(&scope.account_id)
@@ -144,12 +152,14 @@ impl SqliteExecutionStore {
                 assignment_id,
             } => {
                 require(source.0 != scope.session_id)?;
-                root(tx, &scope.account_id, &source.0, source.1, None).await?;
+                root(tx, &scope.account_id, &source.0, source.1, None, false).await?;
                 let bound = sqlx::query_scalar(
-                    "SELECT EXISTS(SELECT 1 FROM swarm_assignments
-                     WHERE task_id = ? AND member_id = ? AND assignment_id = ?
-                       AND session_id = ? AND generation = ? AND revoked = 0
-                       AND objective_revision = ? AND plan_revision = ?)",
+                    "SELECT EXISTS(SELECT 1 FROM swarm_assignments a
+                     JOIN swarm_private_roots r USING (task_id,assignment_id,session_id)
+                     JOIN swarm_tasks t USING (task_id)
+                     WHERE a.task_id = ? AND a.member_id = ? AND a.assignment_id = ?
+                       AND a.session_id = ? AND a.generation = ? AND a.revoked = 0
+                       AND a.objective_revision = ? AND a.plan_revision = ? AND t.status='active')",
                 )
                 .bind(&scope.task_id)
                 .bind(member_id)
@@ -217,7 +227,7 @@ impl SqliteExecutionStore {
             "INSERT INTO swarm_tasks(task_id, account_id, computer_id, source_id, source_generation,
                                      objective, objective_revision, plan_revision)
              SELECT ?, ?, ?, ?, ?, ?, ?, ?
-             WHERE NOT EXISTS(SELECT 1 FROM swarm_assignments WHERE session_id = ?)
+             WHERE NOT EXISTS(SELECT 1 FROM swarm_private_sessions WHERE session_id = ?)
              ON CONFLICT(task_id) DO UPDATE SET objective = excluded.objective
              WHERE account_id = excluded.account_id AND computer_id = excluded.computer_id
                AND source_id = excluded.source_id AND source_generation = excluded.source_generation
@@ -235,38 +245,6 @@ impl SqliteExecutionStore {
         .bind(&coordinator.session_id)
         .execute(&mut *tx).await.map_err(database_error)?;
         require(result.rows_affected() == 1)?;
-        tx.commit().await.map_err(database_error)
-    }
-
-    /// The host must have admitted a distinct private execution for this assignment.
-    pub async fn bind_swarm_member(
-        &self,
-        coordinator: &RoleScope,
-        member: &RoleScope,
-    ) -> TalosResult<()> {
-        let (id, assignment_id) = assignment(coordinator, member)?;
-        let mut tx = self.pool.begin().await.map_err(database_error)?;
-        self.authorize(&mut tx, coordinator).await?;
-        self.active(&mut tx, member).await?;
-        sqlx::query(
-            "INSERT INTO swarm_assignments(task_id, member_id, assignment_id, session_id,
-                                           generation, objective_revision, plan_revision)
-             SELECT ?, ?, ?, ?, ?, ?, ?
-             WHERE NOT EXISTS(SELECT 1 FROM swarm_tasks WHERE source_id = ?)
-             ON CONFLICT DO NOTHING",
-        )
-        .bind(&member.task_id)
-        .bind(id)
-        .bind(assignment_id)
-        .bind(&member.session_id)
-        .bind(number(member.generation)?)
-        .bind(number(member.revision.objective_revision)?)
-        .bind(number(member.revision.plan_revision)?)
-        .bind(&member.session_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(database_error)?;
-        self.authorize(&mut tx, member).await?;
         tx.commit().await.map_err(database_error)
     }
 
@@ -292,28 +270,8 @@ impl SqliteExecutionStore {
         .bind(number(member.revision.plan_revision)?)
         .execute(&mut *tx).await.map_err(database_error)?;
         require(result.rows_affected() == 1)?;
+        Self::drain_revoked(&mut tx, &member.task_id).await?;
         tx.commit().await.map_err(database_error)
-    }
-
-    pub async fn advance_swarm_plan(&self, coordinator: &RoleScope) -> TalosResult<Revision> {
-        require(coordinator.role == Role::Coordinator)?;
-        let mut tx = self.pool.begin().await.map_err(database_error)?;
-        self.authorize(&mut tx, coordinator).await?;
-        let mut next = coordinator.revision.clone();
-        next.plan_revision += 1;
-        sqlx::query("UPDATE swarm_tasks SET plan_revision = ? WHERE task_id = ?")
-            .bind(number(next.plan_revision)?)
-            .bind(&coordinator.task_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(database_error)?;
-        sqlx::query("UPDATE swarm_assignments SET revoked = 1 WHERE task_id = ? AND revoked = 0")
-            .bind(&coordinator.task_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(database_error)?;
-        tx.commit().await.map_err(database_error)?;
-        Ok(next)
     }
 
     pub async fn swarm_board(

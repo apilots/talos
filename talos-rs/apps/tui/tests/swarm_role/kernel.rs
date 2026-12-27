@@ -58,7 +58,7 @@ impl Tool for BoardTool {
 async fn kernel_tool_posts_and_reads_only_in_its_bound_turn() {
     let scope = coordinator_scope();
     let directory = tempfile::tempdir().unwrap();
-    let service = board_service(directory.path(), &scope, None).await;
+    let (service, _) = board_service(directory.path(), &scope).await;
     let context = ToolContext::new(&scope.session_id, &scope.account_id)
         .with_turn_id(&scope.turn_id)
         .with_provider_kind(AgentProviderKind::Kernel);

@@ -6,7 +6,10 @@ CREATE TABLE swarm_tasks (
     source_generation INTEGER NOT NULL,
     objective TEXT NOT NULL,
     objective_revision INTEGER NOT NULL,
-    plan_revision INTEGER NOT NULL
+    plan_revision INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'planning'
+        CHECK (status IN ('planning', 'pendingConfirmation', 'active', 'cancelling', 'cancelled')),
+    plan_json TEXT
 );
 
 CREATE INDEX swarm_source ON swarm_tasks(source_id);
@@ -16,6 +19,7 @@ CREATE TABLE swarm_assignments (
     member_id TEXT NOT NULL,
     assignment_id TEXT NOT NULL,
     session_id TEXT UNIQUE REFERENCES sessions(session_key) ON DELETE SET NULL,
+    provisioned INTEGER NOT NULL DEFAULT 0 CHECK (provisioned IN (0, 1)),
     generation INTEGER NOT NULL,
     objective_revision INTEGER NOT NULL,
     plan_revision INTEGER NOT NULL,
@@ -24,7 +28,7 @@ CREATE TABLE swarm_assignments (
 );
 
 CREATE UNIQUE INDEX swarm_active_member ON swarm_assignments(task_id, member_id)
-    WHERE revoked = 0 AND session_id IS NOT NULL;
+    WHERE revoked = 0;
 
 -- The immutable post is also the receipt. Its revision and exact body identify
 -- the payload, and its sequence is the high-water mark returned at commit.
@@ -39,6 +43,32 @@ CREATE TABLE swarm_board_posts (
     body TEXT NOT NULL,
     PRIMARY KEY (task_id, seq),
     UNIQUE (task_id, sender, assignment_id, client_request_id)
+);
+
+-- The marker survives source deletion and revocation. A retained member
+-- transcript must never become an ordinary Session.
+CREATE TABLE swarm_private_roots (
+    session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_key) ON DELETE CASCADE,
+    task_id TEXT NOT NULL,
+    assignment_id TEXT NOT NULL,
+    UNIQUE(task_id, assignment_id)
+);
+
+CREATE VIEW swarm_private_sessions AS
+    SELECT session_id, task_id, assignment_id FROM swarm_private_roots
+    UNION ALL SELECT s.session_key, r.task_id, r.assignment_id FROM sessions s
+        JOIN swarm_private_roots r ON r.session_id = s.tree_root_session_id
+    UNION ALL SELECT c.session_id, r.task_id, r.assignment_id FROM child_sessions c
+        JOIN swarm_private_roots r ON r.session_id = c.root_id;
+
+CREATE TABLE swarm_commands (
+    task_id TEXT NOT NULL REFERENCES swarm_tasks(task_id) ON DELETE CASCADE,
+    caller TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    request_hash BLOB NOT NULL,
+    receipt TEXT NOT NULL,
+    PRIMARY KEY (task_id, caller, operation, request_id)
 );
 
 PRAGMA user_version = 3;

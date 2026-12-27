@@ -298,14 +298,24 @@ pub async fn start_for_provider(
     at: i64,
     provider_kind: talos_types::AgentProviderKind,
 ) -> AgentSessionContext {
-    use agent_protocol::{AgentContext, AgentRunIntent, AgentRunParams};
-    use talos_agent_api::AgentTurnStarted;
-    use talos_types::{ModelSelection, SessionTreeIdentity};
     let binding = AgentSessionContext {
         session_id: name.into(),
         provider_kind,
         ..session()
     };
+    start_with_binding(store, binding, project, at).await
+}
+
+pub async fn start_with_binding(
+    store: &super::SqliteExecutionStore,
+    binding: AgentSessionContext,
+    project: Option<&str>,
+    at: i64,
+) -> AgentSessionContext {
+    let name = &binding.session_id;
+    use agent_protocol::{AgentContext, AgentRunIntent, AgentRunParams};
+    use talos_agent_api::AgentTurnStarted;
+    use talos_types::{ModelSelection, SessionTreeIdentity};
     let AgentExecutionCommand::Input { mut params } = command() else {
         unreachable!()
     };
@@ -397,4 +407,83 @@ pub fn pool(store: &super::SqliteExecutionStore) -> &sqlx::SqlitePool {
 /// Bind an execution view onto an already-migrated unified SQLite pool.
 pub fn store_from_pool(path: &std::path::Path, pool: sqlx::SqlitePool) -> SqliteExecutionStore {
     SqliteExecutionStore::from_pool(path, pool, super::OpenMode::ExclusiveInitializer)
+}
+
+pub fn swarm_plan() -> talos_types::swarm::SwarmPlan {
+    use talos_types::swarm::{MemberRole, PlanMember, SwarmPlan};
+    SwarmPlan {
+        members: [
+            ("research", MemberRole::Worker),
+            ("integration", MemberRole::Integrator),
+            ("review", MemberRole::Verifier),
+        ]
+        .into_iter()
+        .map(|(id, role)| PlanMember {
+            member_id: id.into(),
+            name: id.into(),
+            responsibility: id.into(),
+            role,
+            depends_on: vec![],
+        })
+        .collect(),
+        success_criteria: vec!["Verify the result".into()],
+        cost_warning: "Each member consumes tokens".into(),
+    }
+}
+
+/// Exercise the real plan, confirmation and allocation before admitting a role.
+pub async fn confirmed_member(
+    store: &super::SqliteExecutionStore,
+    mut source: talos_types::swarm::RoleScope,
+    member_id: &str,
+    provider: talos_types::AgentProviderKind,
+) -> (talos_types::swarm::RoleScope, talos_types::swarm::RoleScope) {
+    use talos_types::swarm::{OwnerAction, PlanDecision, Role, RoleScope, SwarmOwner};
+    let owner = SwarmOwner {
+        account_id: source.account_id.clone(),
+        computer_id: source.computer_id.clone(),
+        session_id: source.session_id.clone(),
+    };
+    let pending = store
+        .propose_swarm_plan(&source, "proposal", swarm_plan())
+        .await
+        .unwrap();
+    source.revision = pending.revision;
+    let confirmed = store
+        .decide_swarm_plan(
+            &owner,
+            &PlanDecision {
+                task_id: source.task_id.clone(),
+                expected_revision: source.revision.clone(),
+                client_request_id: "confirm".into(),
+                action: OwnerAction::Confirm,
+            },
+        )
+        .await
+        .unwrap();
+    let reservation = confirmed
+        .reservations
+        .into_iter()
+        .find(|r| r.member_id == member_id)
+        .unwrap();
+    let session_id = store
+        .provision_swarm_member(
+            &owner,
+            &source.task_id,
+            &source.revision,
+            &reservation,
+            provider,
+        )
+        .await
+        .unwrap();
+    start_for_provider(store, &session_id, None, 1, provider).await;
+    let member = RoleScope {
+        session_id,
+        role: Role::Member {
+            member_id: reservation.member_id,
+            assignment_id: reservation.assignment_id,
+        },
+        ..source.clone()
+    };
+    (source, member)
 }

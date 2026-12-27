@@ -80,40 +80,36 @@ fn coordinator_scope() -> RoleScope {
 async fn board_service(
     directory: &Path,
     coordinator: &RoleScope,
-    member: Option<&RoleScope>,
-) -> SwarmService {
+) -> (
+    SwarmService,
+    std::sync::Arc<talos_store::SqliteExecutionStore>,
+) {
     let store = std::sync::Arc::new(
         talos_store::SqliteExecutionStore::open(&directory.join("execution.sqlite"))
             .await
             .unwrap(),
     );
-    for scope in std::iter::once(coordinator).chain(member) {
-        talos_store::test_fixtures::start(&store, &scope.session_id, None, 1).await;
-    }
-    let service = SwarmService::new(store);
+    talos_store::test_fixtures::start(&store, &coordinator.session_id, None, 1).await;
+    let service = SwarmService::new(store.clone());
     service
         .create(coordinator, "Review findings")
         .await
         .unwrap();
-    if let Some(member) = member {
-        service.bind(coordinator, member).await.unwrap();
-    }
-    service
+    (service, store)
 }
 
 #[tokio::test]
 async fn isolated_cli_posts_once_and_reads_as_a_different_participant() {
     let coordinator = coordinator_scope();
-    let member = RoleScope {
-        session_id: "private".into(),
-        role: Role::Member {
-            member_id: "research".into(),
-            assignment_id: "assignment".into(),
-        },
-        ..coordinator.clone()
-    };
     let directory = tempfile::tempdir().unwrap();
-    let service = board_service(directory.path(), &coordinator, Some(&member)).await;
+    let (service, store) = board_service(directory.path(), &coordinator).await;
+    let (coordinator, member) = talos_store::test_fixtures::confirmed_member(
+        &store,
+        coordinator,
+        "research",
+        talos_types::AgentProviderKind::Kernel,
+    )
+    .await;
     let mut turn = service.admit(member.clone()).await.unwrap();
     let post = BoardPostRequest {
         client_request_id: "retry".into(),

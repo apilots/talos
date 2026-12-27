@@ -48,6 +48,9 @@ fn skips_cached_actor_credentials_for_local_session_methods() {
 
 #[test]
 fn touches_cached_session_only_for_business_methods() {
+    for method in ["swarm/get", "swarm/board/list", "swarm/decide"] {
+        assert!(is_business_method(method));
+    }
     assert!(!is_business_method("initialize"));
     assert!(!is_business_method("auth/session/read"));
     assert!(!is_business_method("auth/session/clear"));
@@ -706,11 +709,20 @@ async fn product_http_preserves_typed_request_and_authenticated_computer_scope()
              Json(params): Json<talos_app_protocol::requests::ClientRequestParams>| async move {
                 assert_eq!(headers["authorization"], "Bearer private-token");
                 assert_eq!(headers["x-talos-computer"], "computer-a");
-                assert!(matches!(
-                    params,
-                    talos_app_protocol::requests::ClientRequestParams::ModelList(_)
-                ));
-                Json(serde_json::json!({"status":"success","data":{"source":"cloud-product"}}))
+                use talos_app_protocol::requests::ClientRequestParams;
+                let data = match params {
+                    ClientRequestParams::ModelList(_) => {
+                        serde_json::json!({"source":"cloud-product"})
+                    }
+                    ClientRequestParams::SwarmBoardList(request) => {
+                        assert_eq!(request.session_id, "source");
+                        assert_eq!(request.task_id, "task");
+                        assert_eq!(request.page.after_seq, Some(6));
+                        serde_json::json!({"posts":[],"latestSeq":6,"hasMore":false})
+                    }
+                    _ => panic!("unexpected product request"),
+                };
+                Json(serde_json::json!({"status":"success","data":data}))
             },
         ),
     );
@@ -727,6 +739,18 @@ async fn product_http_preserves_typed_request_and_authenticated_computer_scope()
         .await
         .unwrap();
     assert_eq!(value["source"], "cloud-product");
+    let page = client
+        .list_swarm_board(crate::SwarmBoardListRequest {
+            session_id: "source".into(),
+            task_id: "task".into(),
+            page: talos_types::swarm::BoardPageRequest {
+                after_seq: Some(6),
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap();
+    assert_eq!(page.latest_seq, 6);
     task.abort();
 }
 

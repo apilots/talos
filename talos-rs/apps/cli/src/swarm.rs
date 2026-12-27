@@ -8,6 +8,116 @@ use talos_types::swarm::{BoardPageRequest, BoardRequest, MAX_FRAME_BYTES};
 pub(crate) enum SwarmCommand {
     #[command(subcommand)]
     Board(BoardCommand),
+    /// Display the current plan and assignment reservations.
+    Status(Target),
+    /// Confirm the exact plan that the user reviewed.
+    Confirm(DecisionArgs),
+    /// Reject an unconfirmed plan.
+    Reject(DecisionArgs),
+    /// Revoke access and request cancellation.
+    Cancel(DecisionArgs),
+    /// Replace the plan with a JSON file and require fresh confirmation.
+    Edit {
+        #[command(flatten)]
+        decision: DecisionArgs,
+        #[arg(long)]
+        input_file: std::path::PathBuf,
+    },
+}
+
+#[derive(clap::Args)]
+pub(crate) struct Target {
+    #[arg(long)]
+    session: String,
+    #[arg(long)]
+    task: String,
+}
+
+#[derive(clap::Args)]
+pub(crate) struct DecisionArgs {
+    #[command(flatten)]
+    target: Target,
+    #[arg(long)]
+    objective_revision: u64,
+    #[arg(long)]
+    plan_revision: u64,
+    #[arg(long)]
+    request_id: String,
+}
+
+impl DecisionArgs {
+    fn request(self, action: talos_types::swarm::OwnerAction) -> talos_sdk::SwarmDecideRequest {
+        use talos_types::swarm::{PlanDecision, Revision};
+        talos_sdk::SwarmDecideRequest {
+            session_id: self.target.session,
+            decision: PlanDecision {
+                task_id: self.target.task,
+                client_request_id: self.request_id,
+                expected_revision: Revision {
+                    objective_revision: self.objective_revision,
+                    plan_revision: self.plan_revision,
+                },
+                action,
+            },
+        }
+    }
+}
+
+fn read_plan(
+    path: &std::path::Path,
+) -> Result<talos_types::swarm::SwarmPlan, Box<dyn std::error::Error>> {
+    // Remote authentication owns stdin, even when redirected from a file.
+    if ["-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"]
+        .iter()
+        .any(|reserved| path == std::path::Path::new(reserved))
+        || !path.symlink_metadata()?.is_file()
+    {
+        return Err("Provide a regular JSON plan file.".into());
+    }
+    let file = std::fs::File::open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err("Provide a regular JSON plan file.".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_FRAME_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_FRAME_BYTES {
+        return Err("Swarm plan exceeds the size limit.".into());
+    }
+    serde_json::from_slice(&bytes).map_err(|_| "Invalid Swarm plan JSON.".into())
+}
+
+pub(super) async fn execute_owner(
+    client: &mut impl talos_sdk::GatewayClient,
+    command: SwarmCommand,
+    out: &mut impl Write,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use talos_types::swarm::OwnerAction;
+    let request = match command {
+        SwarmCommand::Board(_) => {
+            return Err("Board commands require the private role channel.".into())
+        }
+        SwarmCommand::Status(target) => {
+            let result = client
+                .get_swarm(talos_sdk::SwarmGetRequest {
+                    session_id: target.session,
+                    task_id: target.task,
+                })
+                .await?;
+            writeln!(out, "{}", serde_json::to_string(&result)?)?;
+            return Ok(());
+        }
+        SwarmCommand::Confirm(args) => args.request(OwnerAction::Confirm),
+        SwarmCommand::Reject(args) => args.request(OwnerAction::Reject),
+        SwarmCommand::Cancel(args) => args.request(OwnerAction::Cancel),
+        SwarmCommand::Edit {
+            decision,
+            input_file,
+        } => decision.request(OwnerAction::Edit(read_plan(&input_file)?)),
+    };
+    let result = client.decide_swarm(request).await?;
+    writeln!(out, "{}", serde_json::to_string(&result)?)?;
+    Ok(())
 }
 
 #[derive(Subcommand)]

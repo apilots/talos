@@ -5,6 +5,7 @@ type ParamGuard = (params: unknown) => boolean;
 export type DesktopRendererMethod = Exclude<
   AppProtocol.ClientMethod,
   "initialize" | "computer/local" | "computer/create" | "computer/rotateCredential"
+  | "swarm/get" | "swarm/board/list" | "swarm/decide"
 >;
 
 const mcpDefinitionRef = (value: unknown) => isRecord(value) && value.type === "plugin" && typeof value.installId === "string";

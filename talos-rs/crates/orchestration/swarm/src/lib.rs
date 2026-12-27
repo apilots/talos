@@ -1,4 +1,7 @@
-//! Swarm board authority for a single, host-admitted execution.
+//! Swarm plan validation and board authority for a single, host-admitted execution.
+mod plan;
+
+pub use plan::validate_plan;
 use talos_error::{TalosError, TalosResult};
 use talos_types::AgentProviderKind;
 

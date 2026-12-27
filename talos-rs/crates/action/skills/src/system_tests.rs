@@ -128,3 +128,34 @@ fn admitted_continuation_can_inject_each_protected_system_skill() {
         assert_eq!(context.injections[0].contents, skill.contents);
     }
 }
+
+#[test]
+fn swarm_document_uses_the_existing_catalog_and_explicit_selection() {
+    let temp = tempfile::tempdir().unwrap();
+    let roots = roots(&temp);
+    let doc = include_str!("../builtins/swarm/SKILL.md");
+    let path = roots.roots[1].path.join("swarm/SKILL.md");
+    write(&path, doc);
+    let provider = LocalSkillProvider::new(roots);
+    let selected = SkillSelector::selection("swarm", path);
+    for (text, selectors, count) in [
+        ("How does Swarm work?", vec![], 0),
+        ("The last message mentioned /swarm.", vec![], 0),
+        ("Review the patch", vec![selected.clone(), selected], 1),
+        ("Continue ordinary chat", vec![], 0),
+        ("$swarm", vec![], 1),
+    ] {
+        let context = provider
+            .prompt_context(SkillPromptRequest {
+                text: text.into(),
+                selected: selectors,
+                budget: SkillPromptBudget::default(),
+            })
+            .unwrap();
+        assert!(context.available_summary.contains("swarm [system]"));
+        assert_eq!(context.injections.len(), count);
+        if let Some(skill) = context.injections.first() {
+            assert_eq!(skill.contents, doc);
+        }
+    }
+}
