@@ -210,7 +210,7 @@ impl SessionAutomationService {
                     "This Agent is retired or unavailable for new Turns.",
                 ));
             }
-            if let Some(catalog) = self.agent_store() {
+            if let Some(catalog) = self.sessions.agent_store() {
                 let entries = catalog
                     .query_catalog(talos_store::agent::AgentCatalogParams {
                         agent_id: Some(agent_id.to_owned()),

@@ -46,7 +46,6 @@ One short Primary Turn produces one versioned object. Use native schema support 
 | `message` | Peer requests, an update, or a clarification question or answer, with text and permitted references | Call `agents.send` for peer questions, reviews or delegation. Bind clarifications to the open request. A question to the user stays in the current conversation. An update alone requires ongoing work or a pending response |
 | `assign` | One or more local briefs with objective, constraints and permitted project or evidence | Create the deciding Agent's own Work Sessions. No foreign owner argument |
 | `continue` | Local Work references and revised briefs | Check the revision and [steer or resume](outcome-rules.md#work-input) each selected Work |
-| `cancel` | Exact request or task references | Apply only a verified user stop through the [request cancellation path](outcome-rules.md#cancellation) |
 
 ```json
 {"v":1,"action":"message","requests":[{"agentId":"linus","text":"Implement the change and ask Turing to review it."}]}

@@ -5,6 +5,7 @@ import { TalosApiError } from "@talos/sdk-core";
 import type { AppProtocol } from "@talos/sdk-core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { AgentNames } from "@/shared/i18n/systemNoticeMessage";
 import { AgentsPage } from "./AgentsPage";
 
 const mocks = vi.hoisted(() => ({
@@ -20,7 +21,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/features/agents", () => ({
   AgentAvatar: () => null,
-  AgentSidebar: () => null,
+  teamMembers: (entries: AppProtocol.AgentSummary[]) => entries,
+  AgentSidebar: ({ setQuery }: { setQuery: (query: string) => void }) =>
+    <input aria-label="Search agents" onChange={event => setQuery(event.target.value)} />,
   AgentEditorDialog: () => null,
   AgentDetails: () => null,
   AgentTransferDialog: () => null,
@@ -29,15 +32,21 @@ vi.mock("@/features/agents", () => ({
   defaultAgentAvatar: { type: "preset", shape: "orbit", color: "ink" },
   agentPath: () => "/agents/computer/reviewer",
   useAgent: (ref: unknown, enabled: boolean) => { mocks.useAgent(ref, enabled); return enabled ? mocks.detail : { data: undefined, error: null }; },
-  useAgents: (...args: unknown[]) => { mocks.useAgents(...args); return { data: undefined }; },
+  useAgents: (...args: unknown[]) => {
+    mocks.useAgents(...args);
+    return { data: args[1] ? [] : [{ agentRef: { agentId: "peer" }, name: "Linus" }] };
+  },
   useAgentSummary: () => mocks.summary,
   useAgentProgress: () => ({ status: "idle" }),
-  useAgentTeams: () => ({ data: { data: [] } }),
+  useAgentTeams: () => ({ data: { data: [{ nodeId: "computer", teamId: "alpha" }] } }),
 }));
 vi.mock("@/features/computers", () => ({ useProductScope: () => "test", useComputers: () => mocks.computers, useComputer: (nodeId: string) => ({ data: mocks.computers.nodes.find(node => node.nodeId === nodeId) }) }));
 vi.mock("@/features/chat", async () => ({ isSessionNotFound: (await import("@/features/chat/api")).isSessionNotFound, useSessionQuery: (...args: unknown[]) => { mocks.useSessionQuery(...args); return mocks.session; } }));
 vi.mock("@/pages/chat/AgentChatHome", () => ({ AgentChatHome: ({ onStarted }: { onStarted: () => void }) => <button onClick={onStarted}>Send agent message</button> }));
-vi.mock("@/pages/chat/ChatSessionPage", () => ({ ChatSessionContent: () => <div>Bound agent conversation</div> }));
+vi.mock("@/pages/chat/ChatSessionPage", () => ({ ChatSessionContent: () => <>
+  <div>Bound agent conversation</div>
+  <AgentNames.Consumer>{names => <span>{names.get("peer")}</span>}</AgentNames.Consumer>
+</> }));
 vi.mock("@/shared/api/client", () => ({ getTalosClient: vi.fn() }));
 
 const ref = { nodeId: "computer", agentId: "reviewer" };
@@ -45,6 +54,7 @@ const agent: AppProtocol.AgentSummary = {
   activity: null,
   conversationSessionId: null,
   agentRef: ref,
+  teamId: "alpha",
   name: "Reviewer",
   enabled: true,
   providerKind: "kernel",
@@ -64,8 +74,8 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-function renderPage(cache = new QueryClient()) {
-  const page = () => <QueryClientProvider client={cache}><MemoryRouter initialEntries={["/agents/computer/reviewer"]}><Routes><Route path="/agents/:nodeId/:agentId" element={<AgentsPage />} /></Routes></MemoryRouter></QueryClientProvider>;
+function renderPage(cache = new QueryClient(), path = "/agents/computer/reviewer") {
+  const page = () => <QueryClientProvider client={cache}><MemoryRouter initialEntries={[path]}><Routes><Route path="/agents" element={<AgentsPage />} /><Route path="/agents/:nodeId/:agentId" element={<AgentsPage />} /></Routes></MemoryRouter></QueryClientProvider>;
   const result = render(page());
   return { ...result, update: () => result.rerender(page()) };
 }
@@ -146,13 +156,28 @@ it("loads a disabled Agent definition while its Computer is reachable", () => {
   expect(screen.getByRole("button", { name: "Edit agent" })).toHaveProperty("disabled", false);
 });
 
-it("gates All Computers useAgents until computers.list finishes loading", () => {
-  mocks.computers.list = { data: undefined, isPending: true };
-  mocks.computers.nodes = [];
-  const page = renderPage();
-  expect(mocks.useAgents).toHaveBeenCalledWith(undefined, "", false, [], "all");
+it("scopes a deep link to the addressed Agent even with conflicting Team parameters", () => {
+  renderPage(undefined, "/agents/computer/reviewer?computerId=other&teamId=beta");
+  expect(mocks.useAgents).toHaveBeenLastCalledWith("computer", "", true, undefined, "alpha");
+});
 
-  mocks.computers.list = { data: { pages: [] }, isPending: false };
-  page.update();
-  expect(mocks.useAgents).toHaveBeenLastCalledWith(undefined, "", true, [], "all");
+it.each([
+  ["/agents", "Choose a team", false],
+  ["/agents?computerId=computer&teamId=alpha", "Choose an agent", true],
+  ["/agents?computerId=other&teamId=alpha", "Choose a team", false],
+] as const)("does not auto-open a conversation at %s", (path, prompt, selected) => {
+  renderPage(undefined, path);
+  expect(screen.getByText(prompt)).toBeTruthy();
+  expect(mocks.useSessionQuery).not.toHaveBeenCalled();
+  expect(mocks.useAgents).toHaveBeenLastCalledWith(selected ? "computer" : undefined, "", selected, undefined, selected ? "alpha" : undefined);
+});
+
+it("keeps conversation participant names when sidebar search excludes the peer", () => {
+  mocks.summary = { data: { ...agent, conversationSessionId: "fixed-session" } };
+  mocks.session = { data: { id: "fixed-session", nodeId: "computer", boundAgentId: "reviewer" } };
+  renderPage();
+  expect(screen.getByText("Linus")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Search agents"), { target: { value: "Reviewer" } });
+  expect(mocks.useAgents).toHaveBeenCalledWith("computer", "Reviewer", true, undefined, "alpha");
+  expect(screen.getByText("Linus")).toBeTruthy();
 });

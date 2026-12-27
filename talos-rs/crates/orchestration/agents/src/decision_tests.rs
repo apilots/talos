@@ -21,7 +21,6 @@ fn a_peer_can_ask_its_requester_but_cannot_delegate_back_or_invent_authority() {
         ],
         ancestors: &ancestors,
         recent_work: vec![],
-        confirmed_stop: None,
     };
     let attach = context
         .decide(r#"{"v":1,"action":"assign","tasks":[{"objective":"inspect","fileIds":["sent"]}]}"#)
@@ -65,7 +64,6 @@ fn review_requires_a_visible_completed_revision_and_never_grants_approval() {
             project_id: None,
             outcome: Some("Done".into()),
         }],
-        confirmed_stop: None,
     };
     let request = r#"{"v":1,"action":"message","requests":[{"agentId":"turing","text":"Review","review":{"workId":"patch","revision":2}}]}"#;
     assert!(context.decide(request).is_ok());

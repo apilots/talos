@@ -33,7 +33,7 @@ it("stops one visible Primary delegation without cancelling its sibling or expos
       <AgentDetails active computer={{ displayName: "Local", available: true }} agent={{
         agentRef, conversationSessionId: session.id, name: "Reviewer", providerKind: "kernel", enabled: true,
         available: true, definitionRevision: 1, system: false, activity: null, metadata: null,
-      }} progress={{ status: "working", work: new Map([[requestId, { id: "notice", notice }]]), activity: [], hidden: new Set() }} />
+      }} progress={{ status: "working", work: new Map([[requestId, { id: "notice", notice }]]), activity: [], hidden: new Set(), contacts: new Map() }} />
     </AgentNames.Provider>
   </QueryClientProvider>);
   try {

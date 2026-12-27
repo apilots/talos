@@ -109,7 +109,7 @@ pub trait AgentStore: Send + Sync {
         user_id: &str,
         leader_agent_id: &str,
         expected_leader_revision: u64,
-        successor_target: &AgentRef,
+        successor_spec: &talos_types::AgentNewSuccessorSpec,
         successor_definition: &AgentDefinitionObservation,
         successor_change: &AgentPresentation,
     ) -> TalosResult<TeamHandoffOutcome>;
@@ -190,7 +190,7 @@ impl AgentStore for SqliteAgentStore {
     async fn finish_merge_cleanup(&self, source: &str) -> TalosResult<()> {
         self.storage
             .execute(
-                "UPDATE agents SET merge_cleanup=NULL WHERE agent_id=? AND pending=0 AND retired=1",
+                "UPDATE agents SET merge_cleanup=NULL WHERE agent_id=? AND pending=0 AND merge_cleanup IS NOT NULL",
                 &[source],
             )
             .await?;
@@ -350,7 +350,7 @@ impl AgentStore for SqliteAgentStore {
         user_id: &str,
         leader_agent_id: &str,
         expected_leader_revision: u64,
-        successor_target: &AgentRef,
+        successor_spec: &talos_types::AgentNewSuccessorSpec,
         successor_definition: &AgentDefinitionObservation,
         successor_change: &AgentPresentation,
     ) -> TalosResult<TeamHandoffOutcome> {
@@ -358,7 +358,7 @@ impl AgentStore for SqliteAgentStore {
             user_id,
             leader_agent_id,
             expected_leader_revision,
-            successor_target,
+            successor_spec,
             successor_definition,
             successor_change,
         )

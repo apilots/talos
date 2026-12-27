@@ -59,6 +59,13 @@ export function useAgentTeams(nodeId?: string, enabled = true) {
   });
 }
 
+export function teamMembers(data: { pages: AgentsQueryPage[] } | undefined, team?: AppProtocol.AgentTeam) {
+  if (!team || !data) return [];
+  return data.pages.flatMap(page => page.data)
+    .filter(entry => entry.teamId === team.teamId && entry.agentRef.nodeId === team.nodeId)
+    .sort((a, b) => Number(b.role === "leader") - Number(a.role === "leader"));
+}
+
 export function useAgents(
   nodeId?: string,
   query = "",
@@ -76,7 +83,7 @@ export function useAgents(
         .map(({ nodeId: id, displayName, available }) => ({ nodeId: id, displayName, available }))
         .sort((left, right) => left.nodeId.localeCompare(right.nodeId))
     : undefined;
-  const teamFilter = teamId && teamId !== "all" ? teamId : undefined;
+  const teamFilter = teamId || undefined;
   return useInfiniteQuery<AgentsQueryPage>({
     queryKey: nodeId
       ? ["talos", scope, "agents", nodeId, query, teamFilter]

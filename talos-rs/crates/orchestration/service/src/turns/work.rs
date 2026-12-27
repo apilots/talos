@@ -28,7 +28,6 @@ pub(crate) fn decision_context<'a>(
             })
             .collect(),
         ancestors: &scope.ancestors,
-        confirmed_stop: None,
         recent_work: scope
             .recent
             .iter()
@@ -100,7 +99,7 @@ fn primary_effect(decision: Option<Decision>, peer: bool) -> (Notice, Vec<Action
                 },
             })
             .collect(),
-        Some(Decision::Cancel { .. }) | None => {
+        None => {
             let error = TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
                 "The Agent could not complete this request.",

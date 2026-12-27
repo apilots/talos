@@ -55,6 +55,14 @@ pub struct AgentDelegation {
     pub queued: bool,
 }
 
+/// A message intentionally shared between peers. Internal decisions stay private.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+pub struct AgentExchangeMessage {
+    pub sender: String,
+    pub recipient: String,
+    pub text: String,
+}
+
 /// Public Session operations never accept a Computer, owner or Agent selector.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -70,6 +78,10 @@ pub enum SessionActivityAction {
     AccountStatus,
     NativeHistory,
     Delegations,
+    Exchange {
+        #[serde(rename = "requestId")]
+        request_id: String,
+    },
     CancelDelegation {
         id: String,
     },
@@ -98,6 +110,9 @@ pub enum SessionActivityResponse {
     },
     NativeHistory {
         messages: Vec<crate::NativeHistoryMessage>,
+    },
+    Exchange {
+        items: Vec<AgentExchangeMessage>,
     },
     Delegations {
         items: Vec<AgentDelegation>,

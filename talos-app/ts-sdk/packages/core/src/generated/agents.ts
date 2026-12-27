@@ -64,17 +64,19 @@ disabled?: boolean, };
 
 export type AgentDelegation = { id: string, requestId: string, agentId: string, queued: boolean, };
 
+export type AgentExchangeMessage = { sender: string, recipient: string, text: string, };
+
 export type AgentWorkKind = "tool" | "terminal" | "subagent";
 
 export type AgentWorkItem = { kind: AgentWorkKind, id: string, title: string | null, status: TalosToolTaskStatus | null, cancellable: boolean, output: Array<TalosContentItem>, };
 
 export type NativeHistoryMessage = { id: string, role: string, text: string, };
 
-export type SessionActivityAction = { "type": "accountStatus" } | { "type": "nativeHistory" } | { "type": "delegations" } | { "type": "cancelDelegation", id: string, } | { "type": "backgroundWork" } | { "type": "cancelWork", kind: AgentWorkKind, id: string, };
+export type SessionActivityAction = { "type": "accountStatus" } | { "type": "nativeHistory" } | { "type": "delegations" } | { "type": "exchange", requestId: string, } | { "type": "cancelDelegation", id: string, } | { "type": "backgroundWork" } | { "type": "cancelWork", kind: AgentWorkKind, id: string, };
 
 export type SessionActivityParams = { sessionId: string, action: SessionActivityAction, };
 
-export type SessionActivityResponse = { "type": "accountStatus", status: AgentAccountStatus, } | { "type": "nativeHistory", messages: Array<NativeHistoryMessage>, } | { "type": "delegations", items: Array<AgentDelegation>, } | { "type": "backgroundWork", items: Array<AgentWorkItem>, } | { "type": "cancelWork", item: AgentWorkItem, };
+export type SessionActivityResponse = { "type": "accountStatus", status: AgentAccountStatus, } | { "type": "nativeHistory", messages: Array<NativeHistoryMessage>, } | { "type": "exchange", items: Array<AgentExchangeMessage>, } | { "type": "delegations", items: Array<AgentDelegation>, } | { "type": "backgroundWork", items: Array<AgentWorkItem>, } | { "type": "cancelWork", item: AgentWorkItem, };
 
 export type AgentConfigValue = string | boolean;
 

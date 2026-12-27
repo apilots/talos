@@ -140,7 +140,7 @@ impl crate::TalosService {
         })
     }
 
-    async fn interrupt_agent_work(
+    pub(crate) async fn interrupt_agent_work(
         &self,
         actor: &crate::Actor,
         session_id: &str,
@@ -149,21 +149,36 @@ impl crate::TalosService {
         if let Some(automation) = &self.session_automation {
             automation.emit(session_id);
         }
-        let mut result = AgentInterruptOutcome::Cancelled;
+        let mut result = Ok(AgentInterruptOutcome::Cancelled);
         for target in live {
-            let binding = self
+            let binding = match self
                 .access
                 .load_session_binding(actor, &target.session_id)
-                .await?;
-            let outcome = self
+                .await
+            {
+                Ok(binding) => binding,
+                Err(error) => {
+                    result = result.and(Err(error));
+                    continue;
+                }
+            };
+            match self
                 .turns
                 .interrupt_canonical_turn(&binding, &target.turn_id)
-                .await?;
-            if matches!(outcome, AgentInterruptOutcome::CleanupUnconfirmed { .. }) {
-                result = outcome;
+                .await
+            {
+                // A completed branch may already have yielded its Session to another Turn.
+                Err(error) if error.is_code(talos_error::ErrorCode::ResourceNotFound) => {}
+                Err(error) => result = result.and(Err(error)),
+                Ok(outcome @ AgentInterruptOutcome::CleanupUnconfirmed { .. })
+                    if result.is_ok() =>
+                {
+                    result = Ok(outcome);
+                }
+                _ => {}
             }
         }
-        Ok(result)
+        result
     }
 
     pub async fn interrupt_turn(

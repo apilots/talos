@@ -273,13 +273,8 @@ impl AcpSession {
                     .await
             }
             Event::Update(update) => {
-                if self.is_primary()
-                    && matches!(update.as_ref(), schema::SessionUpdate::ToolCallUpdate(_))
-                {
-                    return Err(TalosError::new(
-                        ErrorCode::PermissionDenied,
-                        "Primary ACP Session rejected native tool execution",
-                    ));
+                if self.is_primary() {
+                    validate_primary_update(&update)?;
                 }
                 foreground.boundary.observe(&update);
                 foreground
@@ -379,3 +374,21 @@ impl Foreground {
         }
     }
 }
+
+fn validate_primary_update(update: &schema::SessionUpdate) -> AgentResult<()> {
+    use schema::SessionUpdate::*;
+    match update {
+        ToolCallUpdate(_)
+        | ToolCallContentChunk(_)
+        | TerminalUpdate(_)
+        | TerminalOutputChunk(_) => Err(TalosError::new(
+            ErrorCode::PermissionDenied,
+            "Primary ACP Session rejected native tool execution",
+        )),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+#[path = "turn_tests.rs"]
+mod tests;

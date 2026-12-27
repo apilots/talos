@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn review_is_bound_to_the_completed_revision_even_when_changes_overtake_the_return() {
-    for edit_first in [false, true] {
+    for edit_first in [Some(false), Some(true), None] {
         let dir = tempfile::tempdir().unwrap();
         let store = SqliteExecutionStore::open(&dir.path().join("execution.sqlite"))
             .await
@@ -78,6 +78,30 @@ async fn review_is_bound_to_the_completed_revision_even_when_changes_overtake_th
             ..owner
         };
         let done = run(&store, &reviewer, Some(request.origin())).await;
+        let exchange = store.agent_exchange("session", "turn").await.unwrap();
+        assert_eq!(exchange.len(), 1);
+        assert_eq!(exchange[0].text, "Review shared diff");
+        assert!(store
+            .agent_exchange("peer", "turn")
+            .await
+            .unwrap()
+            .is_empty());
+        let Some(edit_first) = edit_first else {
+            sqlx::query("UPDATE execution_events SET settled=1 WHERE session_id='peer'")
+                .execute(&store.pool)
+                .await
+                .unwrap();
+            store.clear(&reviewer, 0).await.unwrap();
+            store.close_detached_requests().await.unwrap();
+            store.close_detached_requests().await.unwrap();
+            let summary = store
+                .agent_delivery(&format!("return_{offset}"))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(summary.brief.contains("no longer available"));
+            continue;
+        };
         let reply = Terminal {
             session: "peer",
             agent: "turing",
@@ -99,17 +123,32 @@ async fn review_is_bound_to_the_completed_revision_even_when_changes_overtake_th
         let summary = format!("return_{offset}");
         for is_edit in [edit_first, !edit_first] {
             if is_edit {
-                store
-                    .commit_agent_terminal(
-                        &edit,
-                        Some(&notice),
-                        vec![Action::Continue {
-                            file_ids: vec![],
-                            work: "patch".into(),
-                            revision: 1,
-                            objective: "Change patch".into(),
-                        }],
+                let change = || Action::Continue {
+                    file_ids: vec![],
+                    work: "patch".into(),
+                    revision: 1,
+                    objective: "Change patch".into(),
+                };
+                if edit_first {
+                    sqlx::query("INSERT INTO automation_sessions(session_id,owner,context_json,coordinator_id)
+                        VALUES('session','alice','{}','peer')").execute(&store.pool).await.unwrap();
+                    sqlx::query("INSERT INTO automation_definitions(id,session_id,kind,body,pending_turn_id)
+                        VALUES('loop','session','loop',json_object('id','loop','sessionId','session','status','active'),'turn')")
+                        .execute(&store.pool).await.unwrap();
+                    assert!(store
+                        .commit_agent_terminal(&edit, Some(&notice), vec![change()])
+                        .await
+                        .unwrap_err()
+                        .is_code(talos_error::ErrorCode::Conflict));
+                    sqlx::query(
+                        "UPDATE automation_definitions SET pending_turn_id=NULL WHERE id='loop'",
                     )
+                    .execute(&store.pool)
+                    .await
+                    .unwrap();
+                }
+                store
+                    .commit_agent_terminal(&edit, Some(&notice), vec![change()])
                     .await
                     .unwrap();
             } else {
@@ -129,6 +168,17 @@ async fn review_is_bound_to_the_completed_revision_even_when_changes_overtake_th
                     .execute(&store.pool)
                     .await
                     .unwrap();
+                let history = store.agent_exchange("session", "turn").await.unwrap();
+                assert_eq!(history[1].sender, "turing");
+                assert_eq!(history[1].text, "Looks good");
+                let source: i64 = sqlx::query_scalar(
+                    "SELECT source_offset FROM agent_operations WHERE operation_id=?",
+                )
+                .bind(&summary)
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+                assert_eq!(source, offset);
                 if !edit_first {
                     let current = store.agent_delivery(&summary).await.unwrap().unwrap();
                     assert!(current.brief.contains("Looks good"));

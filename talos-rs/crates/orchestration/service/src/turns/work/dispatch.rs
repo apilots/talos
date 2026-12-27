@@ -101,6 +101,13 @@ impl TurnService {
         }
         let origin = d.origin();
         if let Some(identity) = active {
+            // A waiting Turn must resume through its pending user action.
+            if !matches!(
+                store.active_turn_state(session).await?,
+                Some((current, talos_agent_api::ActiveTurnState::Running)) if current == identity
+            ) {
+                return Ok(());
+            }
             let input = agent_protocol::completed_agent_user_input(
                 &identity.turn_id,
                 &format!("msg_{id}"),
@@ -121,20 +128,9 @@ impl TurnService {
                     },
                     Some(&peer),
                 )
-                .await?;
-            // A Turn may finish between inspection and Steer. As with an
-            // unsupported Provider, take the pending revision when idle.
-            // Never resubmit after durable admission, even if consumption fails.
-            let permit = match admission {
-                Err(error)
-                    if matches!(
-                        error.error_code(),
-                        ErrorCode::InvalidRequest | ErrorCode::ResourceNotFound
-                    ) && !agent_protocol::AgentAdmissionUnconfirmed::contains(&error) =>
-                {
-                    return Ok(())
-                }
-                other => other?.permit,
+                .await;
+            let Some(permit) = steer_permit(admission)? else {
+                return Ok(());
             };
             drop(lock);
             drop(lease);
@@ -175,3 +171,25 @@ fn command(delivery: &Delivery, command: IdempotentCommand) -> AgentCommandIdent
         ),
     }
 }
+
+// Unsupported live input or a Turn finishing during preflight leaves the revision
+// pending until idle. Never retry a potentially committed admission as a new Turn.
+fn steer_permit(
+    admission: TalosResult<TalosResult<agent_protocol::AgentAdmission>>,
+) -> TalosResult<Option<agent_protocol::AgentAdmissionPermit>> {
+    match admission.flatten() {
+        Err(error)
+            if matches!(
+                error.error_code(),
+                ErrorCode::InvalidRequest | ErrorCode::ResourceNotFound
+            ) && !agent_protocol::AgentAdmissionUnconfirmed::contains(&error) =>
+        {
+            Ok(None)
+        }
+        other => other.map(|admission| Some(admission.permit)),
+    }
+}
+
+#[cfg(test)]
+#[path = "dispatch_tests.rs"]
+mod tests;

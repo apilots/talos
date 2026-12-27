@@ -352,9 +352,17 @@ async fn team_leader_handoff_existing_and_new_and_delete_guard() {
         node_id: LOCAL_COMPUTER_ID.into(),
         agent_id: "beta".into(),
     };
-    let c_ref = AgentRef {
-        node_id: LOCAL_COMPUTER_ID.into(),
+    let successor = talos_types::AgentNewSuccessorSpec {
         agent_id: "gamma".into(),
+        name: "Gamma".into(),
+        description: String::new(),
+        enabled: true,
+        provider_kind: AgentProviderKind::Kernel,
+        avatar: talos_types::AgentAvatar::Preset {
+            shape: talos_types::AgentAvatarShape::Orbit,
+            color: talos_types::AgentAvatarColor::Blue,
+        },
+        model_selection: None,
     };
 
     let a_saved = store
@@ -441,8 +449,8 @@ async fn team_leader_handoff_existing_and_new_and_delete_guard() {
             "alice",
             "beta",
             handoff.new_leader.presentation.revision,
-            &c_ref,
-            &observation(&def_with("gamma", "Gamma", None, false)),
+            &successor,
+            &observation(&def_with("gamma", "Gamma", Some("gamma-session"), false)),
             &preset_presentation(0),
         )
         .await
@@ -662,14 +670,32 @@ async fn agent_merge_preserves_work_and_routine_provenance_and_revalidates_confl
         store.plan_merge("alice", &request, "b").await.unwrap(),
         plan
     );
+    // A previously executed Primary has a prepared workspace and definition.
+    let mut prepared = context.clone();
+    prepared.session.workspace.root = "/workspace".into();
+    prepared.session.definition = Some(AgentDefinitionInfo {
+        provider_kind: primary.provider_kind,
+        ..def_with("beta", "Beta", Some("b"), false)
+    });
+    let prepared_json = serde_json::to_string(&prepared).unwrap();
     storage
-        .execute("DELETE FROM automation_sessions WHERE session_id='b'", &[])
+        .execute(
+            "UPDATE automation_sessions SET context_json=? WHERE session_id='b'",
+            &[&prepared_json],
+        )
         .await
         .unwrap();
     store
         .commit_merge("alice", &request, commit())
         .await
         .unwrap();
+    assert!(storage
+        .exists(
+            "SELECT 1 FROM automation_sessions WHERE session_id='b' AND context_json=?",
+            &[&prepared_json]
+        )
+        .await
+        .unwrap());
     assert_eq!(store.merge_cleanup().await.unwrap().len(), 1);
     store.observe(&[source, next]).await.unwrap();
     assert_eq!(

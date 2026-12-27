@@ -16,7 +16,8 @@ pub struct MergePlan {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct MergeCleanup {
     pub source: String,
-    pub source_revision: u64,
+    /// Only merges retire the source definition. Handoffs publish a successor only.
+    pub source_revision: Option<u64>,
     pub new_successor: Option<AgentNewSuccessorSpec>,
     pub target_session: String,
 }
@@ -282,7 +283,7 @@ pub(super) async fn commit(
     }
     let cleanup = MergeCleanup {
         source: source.clone(),
-        source_revision: change.source_revision,
+        source_revision: Some(change.source_revision),
         new_successor: request.new_successor.clone(),
         target_session: current.target_session.clone(),
     };
@@ -361,8 +362,14 @@ async fn transfer_routines(
             return Err(conflict());
         }
         if tx.execute("INSERT INTO automation_sessions(session_id,owner,context_json,coordinator_id) VALUES(?,?,?,?)
-            ON CONFLICT(session_id) DO UPDATE SET context_json=excluded.context_json,coordinator_id=excluded.coordinator_id
-            WHERE owner=excluded.owner AND json_extract(context_json,'$.session')=json_extract(excluded.context_json,'$.session')",
+            ON CONFLICT(session_id) DO UPDATE SET coordinator_id=excluded.coordinator_id
+            WHERE owner=excluded.owner
+            AND json_extract(context_json,'$.session.session_id')=excluded.session_id
+            AND json_extract(context_json,'$.session.session_kind')=json_extract(excluded.context_json,'$.session.session_kind')
+            AND json_extract(context_json,'$.session.provider_kind')=json_extract(excluded.context_json,'$.session.provider_kind')
+            AND json_extract(context_json,'$.session.bound_agent_id')=json_extract(excluded.context_json,'$.session.bound_agent_id')
+            AND json_extract(context_json,'$.session.workspace.workspace_id')=json_extract(excluded.context_json,'$.session.workspace.workspace_id')
+            AND json_extract(context_json,'$.session.workspace.user_id')=json_extract(excluded.context_json,'$.session.workspace.user_id')",
             &[target,user,&encode_json(&context,ERR_METADATA)?,&peer]).await?!=1 {return Err(conflict());}
         tx.execute("INSERT INTO inherited_routine_history SELECT session_id,id,activation_turn_id,activation_call_id,json_extract(body,'$.latestTurnId')
             FROM automation_definitions WHERE session_id=? AND cleared=0", &[source]).await?;

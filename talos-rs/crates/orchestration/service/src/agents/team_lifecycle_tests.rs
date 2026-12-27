@@ -150,32 +150,59 @@ async fn team_lifecycle_handoff_move_and_leader_delete_guard_work_end_to_end() {
     assert_eq!(team_list.data[1].role, Some(AgentRole::Member));
 
     // Hand off leadership from beta to a brand new successor gamma.
-    let new_handoff = service
-        .handoff_agent_leader(
-            &alice,
-            AgentLeaderHandoffRequest {
-                agent_ref: handoff.new_leader.agent_ref.clone(),
-                expected_leader_revision: handoff
-                    .new_leader
-                    .metadata
-                    .as_ref()
-                    .unwrap()
-                    .metadata_revision,
-                successor_agent_id: None,
-                expected_successor_revision: None,
-                new_successor: Some(AgentNewSuccessorSpec {
-                    agent_id: "gamma".into(),
-                    name: "Gamma".into(),
-                    enabled: true,
-                    description: "New lead".into(),
-                    provider_kind: AgentProviderKind::Kernel,
-                    avatar: avatar.clone(),
-                    model_selection: None,
-                }),
-            },
-        )
+    let succession = AgentLeaderHandoffRequest {
+        agent_ref: handoff.new_leader.agent_ref.clone(),
+        expected_leader_revision: handoff
+            .new_leader
+            .metadata
+            .as_ref()
+            .unwrap()
+            .metadata_revision,
+        successor_agent_id: None,
+        expected_successor_revision: None,
+        new_successor: Some(AgentNewSuccessorSpec {
+            agent_id: "gamma".into(),
+            name: "Gamma".into(),
+            enabled: true,
+            description: "New lead".into(),
+            provider_kind: AgentProviderKind::Kernel,
+            avatar: avatar.clone(),
+            model_selection: None,
+        }),
+    };
+    // Lose the publication acknowledgement and recover the same Primary on replay.
+    sqlx::query(
+        "CREATE TRIGGER interrupt_handoff BEFORE UPDATE OF merge_cleanup ON agents
+         WHEN OLD.merge_cleanup IS NOT NULL AND NEW.merge_cleanup IS NULL
+         BEGIN SELECT RAISE(ABORT, 'interrupted publication'); END",
+    )
+    .execute(storage.pool())
+    .await
+    .unwrap();
+    assert!(service
+        .handoff_agent_leader(&alice, succession.clone())
+        .await
+        .is_err());
+    sqlx::query("DROP TRIGGER interrupt_handoff")
+        .execute(storage.pool())
         .await
         .unwrap();
+    let new_handoff = service
+        .handoff_agent_leader(&alice, succession.clone())
+        .await
+        .unwrap();
+    let replay = service
+        .handoff_agent_leader(&alice, succession)
+        .await
+        .unwrap();
+    assert_eq!(new_handoff, replay);
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM agents WHERE pending=1 OR merge_cleanup IS NOT NULL",
+    )
+    .fetch_one(storage.pool())
+    .await
+    .unwrap();
+    assert_eq!(pending, 0);
     assert_eq!(new_handoff.new_leader.agent_ref.agent_id, "gamma");
     assert_eq!(new_handoff.new_leader.role, Some(AgentRole::Leader));
     assert_eq!(new_handoff.previous_leader.role, Some(AgentRole::Member));
@@ -413,5 +440,96 @@ async fn merge_through_existing_agent(provider: AgentProviderKind) {
         .is_err());
     service.refresh_local_agent_inventory().await.unwrap();
     assert_eq!(service.merge_agent(&actor, next).await.unwrap(), last);
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn routine_creation_initializes_only_the_owners_reserved_primary() {
+    use talos_store::node::NodeStore;
+    use talos_types::{
+        AgentCreateRequest, AutomationAction, AutomationRequest, GoalAction, SessionKind,
+    };
+    let (_home, runtime, _, _, _) = catalog_runtime().await;
+    let storage = Arc::new(SqliteStorage::from_pool(
+        talos_store::test_fixtures::pool(&runtime.store).clone(),
+    ));
+    let sessions = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
+    let nodes = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
+    nodes
+        .upsert_local(talos_types::NodeStatus::Enabled, 1)
+        .await
+        .unwrap();
+    let auth = Arc::new(TestAuthService);
+    let projects = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
+    let config = runtime.config.read().unwrap().clone();
+    let service = TalosService::with_execution_capabilities(
+        crate::NodeAccess::local(nodes, Default::default()),
+        sessions.clone(),
+        projects,
+        Arc::new(TimelineEventService::new(sessions.clone())),
+        config,
+        auth.clone(),
+        auth,
+        runtime.capabilities(&uuid::Uuid::new_v4().to_string()),
+    )
+    .unwrap()
+    .with_agent_management(Arc::new(SqliteAgentStore::new(storage)));
+    service
+        .install_session_automation(sessions.automation_store())
+        .unwrap();
+    let alice = Actor::regular("alice").with_access_token("alice");
+    let agent = service
+        .create_agent(
+            &alice,
+            AgentCreateRequest {
+                agent_ref: AgentRef {
+                    node_id: talos_types::LOCAL_COMPUTER_ID.into(),
+                    agent_id: "first".into(),
+                },
+                name: "First".into(),
+                enabled: true,
+                description: String::new(),
+                provider_kind: AgentProviderKind::Kernel,
+                avatar: AgentAvatar::Preset {
+                    shape: AgentAvatarShape::Orbit,
+                    color: AgentAvatarColor::Blue,
+                },
+                model_selection: None,
+                team_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    let session_id = agent.definition.conversation_session_id.unwrap();
+    let request = AutomationRequest {
+        session_id: session_id.clone(),
+        action: AutomationAction::Goal {
+            action: GoalAction::Create {
+                objective: "Inspect".into(),
+                token_budget: None,
+            },
+        },
+    };
+    let bob = Actor::regular("bob").with_access_token("bob");
+    assert!(service
+        .execute_automation(&bob, request.clone())
+        .await
+        .is_err());
+    assert!(service
+        .sessions
+        .load_binding(&session_id)
+        .await
+        .unwrap()
+        .is_none());
+    service.execute_automation(&alice, request).await.unwrap();
+    let session = service
+        .sessions
+        .load_record(&session_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(session.session_kind, SessionKind::Primary);
+    assert_eq!(session.bound_agent_id.as_deref(), Some("first"));
+    assert_eq!(session.user_id, "alice");
     runtime.shutdown().await.unwrap();
 }

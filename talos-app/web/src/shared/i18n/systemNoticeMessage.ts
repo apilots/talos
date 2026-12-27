@@ -3,6 +3,11 @@ import type { AppProtocol } from "@talos/sdk-core";
 import { apiErrorMessage } from "./apiErrorMessage";
 import { i18n } from "./setup";
 
+export const AgentConversationContext = createContext<{
+  agentId: string;
+  openExchange: (requestId: string, trigger: HTMLButtonElement) => void;
+} | undefined>(undefined);
+
 export const AgentNames = createContext<ReadonlyMap<string, string>>(new Map());
 
 /** Localize retained structured notices on every render, including history replay. */

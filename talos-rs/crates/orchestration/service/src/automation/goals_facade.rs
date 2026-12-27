@@ -64,7 +64,23 @@ impl TalosService {
         actor: &Actor,
         request: AutomationRequest,
     ) -> ServiceResult<AutomationControlResult> {
-        let context = self.automation_context(actor, &request.session_id).await?;
+        let context = match self.automation_context(actor, &request.session_id).await {
+            Ok(context) => Some(context),
+            Err(error)
+                if error.is_code(talos_error::ErrorCode::ResourceNotFound)
+                    && matches!(
+                        &request.action,
+                        AutomationAction::Goal {
+                            action: GoalAction::Create { .. }
+                        } | AutomationAction::Loop {
+                            action: LoopAction::Create { .. }
+                        }
+                    ) =>
+            {
+                None
+            }
+            Err(error) => return Err(error),
+        };
         // Only an in-process foreground owner can progress work without a scheduler.
         if actor.request_origin.is_remote()
             && matches!(
@@ -86,6 +102,12 @@ impl TalosService {
             ));
         }
         let automation = self.automation()?;
+        let context = if let Some(context) = context {
+            context
+        } else {
+            Box::pin(self.initialize_routine_primary(actor, &request.session_id)).await?;
+            self.automation_context(actor, &request.session_id).await?
+        };
         // Keep the execution state machine off the nested HTTP dispatch stack.
         Box::pin(automation.execute_action(context, &actor.user_id, request.action)).await
     }

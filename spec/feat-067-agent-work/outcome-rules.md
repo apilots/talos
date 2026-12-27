@@ -43,7 +43,7 @@ Only a result covering the latest accepted instructions can finish the revised t
 
 ### Cancellation
 
-Accept an authenticated stop by request ID and optional branch even when the initiating Primary has no active Turn. The UI and a verified `cancel` decision use the same handler. Persist the stop first. Invalidate outstanding starts, updates and returns for that scope. Follow existing request links to cancel only unfinished dependent work. A peer receives a scoped cancellation for the original request, never authority over another Agent's Session.
+Accept an authenticated stop by request ID and optional branch even when the initiating Primary has no active Turn. Only a verified user control can interrupt a request. A model cannot infer permission to stop from text. Persist the stop first. Invalidate outstanding starts, updates and returns for that scope. Follow existing request links to cancel only unfinished dependent work. A peer receives a scoped cancellation for the original request, never authority over another Agent's Session.
 
 Use [Turn interruption](../../talos-rs/crates/orchestration/service/src/turns/interrupt.rs) only for a matching active Turn. A newly admitted unrelated Turn is untouched. If admission raced the stop, reconcile its command before reporting the outcome. Confirm interruption or surface uncertainty. Preserve completed effects, close cancelled branches once and let unaffected siblings finish. A repeated stop returns the recorded disposition.
 

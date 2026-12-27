@@ -35,6 +35,7 @@ CREATE TABLE agent_decisions (
     request_id TEXT NOT NULL,
     public_outcome TEXT
 );
+CREATE INDEX agent_decisions_request ON agent_decisions(request_id);
 -- A branch retains its disposition for replay. Only pending items are dispatched.
 CREATE TABLE agent_operations (
     operation_id TEXT PRIMARY KEY NOT NULL,
@@ -50,12 +51,13 @@ CREATE TABLE agent_operations (
     revision INTEGER NOT NULL,
     brief TEXT NOT NULL,
     file_ids TEXT CHECK (file_ids IS NULL OR json_type(file_ids)='array'),
-    state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','admitted','completed','stopped','replaced','failed')),
+    state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','admitted','completed','stopped','replaced','failed','detached')),
     admitted_turn TEXT,
     result TEXT,
     created_at INTEGER NOT NULL
 );
 CREATE INDEX agent_operations_ready ON agent_operations(source_offset, operation_id) WHERE state='pending';
+CREATE INDEX agent_operations_detached ON agent_operations(operation_id) WHERE state='detached';
 CREATE INDEX agent_operations_group ON agent_operations(source_offset);
 CREATE INDEX agent_operations_turn ON agent_operations(target_session, target_generation, admitted_turn);
 CREATE INDEX agent_operations_request ON agent_operations(request_id, source_offset);

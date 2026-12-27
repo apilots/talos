@@ -14,6 +14,46 @@ const PUBLIC_BRANCHES: &str = "
       AND o.purpose IN ('work','request') AND json_extract(d.public_outcome,'$.kind')='handoff'";
 
 impl SqliteExecutionStore {
+    /// A crash between a Team move or Session clear and execution cleanup leaves the same
+    /// durable marker for the normal recovery sweep.
+    pub async fn close_detached_requests(&self) -> TalosResult<Vec<AgentTurnRef>> {
+        let ids: Vec<String> =
+            sqlx::query_scalar("SELECT operation_id FROM agent_operations WHERE state='detached'")
+                .fetch_all(&self.pool)
+                .await
+                .map_err(database_error)?;
+        let mut live = vec![];
+        for id in ids {
+            let mut tx = self.pool.begin().await.map_err(database_error)?;
+            let row: Option<(i64, String)> = sqlx::query_as(
+                "UPDATE agent_operations SET state='stopped'
+                WHERE operation_id=? AND state='detached' RETURNING source_offset,sender",
+            )
+            .bind(&id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(database_error)?;
+            if let Some((group, owner)) = row {
+                live.extend(
+                    stop_descendants(&mut tx, &id, Some(&id))
+                        .await?
+                        .unwrap_or_default(),
+                );
+                sqlx::query(
+                    "UPDATE agent_operations SET state='failed',result='The task is no longer available.'
+                    WHERE operation_id=?",
+                )
+                .bind(&id)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+                commit::join_group(&mut tx, group, &owner, chrono::Utc::now().timestamp()).await?;
+            }
+            tx.commit().await.map_err(database_error)?;
+        }
+        Ok(live)
+    }
+
     // Take the SQLite writer before resolving scope, as in reserve_writer_binding.
     async fn stop_writer(&self, primary: &str) -> TalosResult<Transaction<'_, Sqlite>> {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
@@ -67,7 +107,7 @@ impl SqliteExecutionStore {
             // The last cancellation is also a join boundary. Keep successful
             // siblings, but never wake a Primary when every branch was stopped.
             let (active, finished): (bool, bool) = sqlx::query_as(
-                "SELECT max(state IN ('pending','admitted')),max(state IN ('completed','failed'))
+                "SELECT max(state IN ('pending','admitted','detached')),max(state IN ('completed','failed'))
                  FROM agent_operations WHERE source_offset=? AND purpose IN ('work','request')",
             )
             .bind(group)
@@ -76,14 +116,8 @@ impl SqliteExecutionStore {
             .map_err(database_error)?;
             if !active {
                 if finished {
-                    commit::join_group(
-                        &mut tx,
-                        group,
-                        &owner,
-                        group,
-                        chrono::Utc::now().timestamp(),
-                    )
-                    .await?;
+                    commit::join_group(&mut tx, group, &owner, chrono::Utc::now().timestamp())
+                        .await?;
                 } else {
                     super::super::automation::stop_request(&mut tx, primary, &request).await?;
                 }
@@ -133,8 +167,8 @@ async fn stop_descendants(
             JOIN agent_operations o USING(source_offset)
             WHERE o.purpose='request'
         )
-        UPDATE agent_operations SET state='stopped',brief=''
-         WHERE state IN ('pending','admitted','stopped')
+        UPDATE agent_operations SET state='stopped',brief=CASE WHEN admitted_turn IS NOT NULL AND purpose IN ('request','answer','clarification') THEN brief ELSE '' END
+         WHERE state IN ('pending','admitted','stopped','detached')
            AND (operation_id=? OR request_id IN (SELECT id FROM scope) OR source_offset IN
              (SELECT source_offset FROM agent_decisions WHERE request_id IN (SELECT id FROM scope)))
         RETURNING target_session, admitted_turn",

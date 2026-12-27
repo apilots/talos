@@ -115,11 +115,10 @@ async fn agent_send_replays_in_the_scoped_workspace_and_denies_session_send() {
     };
 
     let home = tempfile::tempdir().unwrap();
-    let mut config = configured_test_config()
+    let mut config = configured_test_config_with_turn_model()
         .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()));
     config.apply_derived_paths();
     config.llm.anthropic.api_key = None;
-    crate::test_support::config::configure_model(&mut config);
     std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
     let mut value = serde_json::to_value(&config).unwrap();
     value["logging"].as_object_mut().unwrap().remove("file");
@@ -134,6 +133,8 @@ async fn agent_send_replays_in_the_scoped_workspace_and_denies_session_send() {
         home.path(),
         config.clone(),
         FakeMode::Respond(|turn| {
+            // First contact via agent/send, peer delivery and local Work all inherit their owner.
+            assert_eq!(turn.context.model_selection.model_ref.id, "turn-model");
             let has_input = |fragment: &str| turn.initial_input.blocks.iter().any(|block| {
                 matches!(&block.content, talos_agent_api::AgentMessageBlockContent::UserContent(
                     talos_types::AgentUserContent::Text { text }
@@ -201,7 +202,12 @@ async fn agent_send_replays_in_the_scoped_workspace_and_denies_session_send() {
             shape: AgentAvatarShape::Orbit,
             color: AgentAvatarColor::Blue,
         },
-        model_selection: None,
+        model_selection: Some(talos_types::ModelSelection::without_reasoning(
+            talos_types::ModelRef {
+                provider: config.llm.provider.clone(),
+                id: "turn-model".into(),
+            },
+        )),
         team_id: None,
     };
     let created = service

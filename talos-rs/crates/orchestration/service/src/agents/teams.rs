@@ -1,9 +1,6 @@
 //! Application orchestration for owner-scoped Agent Teams, Leader handoff, and Team moves.
 use crate::{Actor, TalosService};
-use agent_protocol::{
-    AgentDefinitionCreateParams, AgentDefinitionDeleteParams, AgentDefinitionObservation,
-    AgentDefinitionReadParams,
-};
+use agent_protocol::{AgentDefinitionObservation, AgentDefinitionReadParams};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::agent::AgentTeamRecord;
 use talos_types::*;
@@ -129,10 +126,7 @@ impl TalosService {
             (None, Some(new_spec)) => {
                 talos_config::validate_agent_id(&new_spec.agent_id)?;
                 Self::validate_agent_avatar(environment.as_ref(), actor, &new_spec.avatar).await?;
-                let successor_local = AgentRef {
-                    node_id: local.node_id.clone(),
-                    agent_id: new_spec.agent_id.clone(),
-                };
+                self.recover_agent_merges(environment.as_ref()).await?;
                 // Validate leader state before creating a new definition unless this is an idempotent replay.
                 let leader_membership = catalog
                     .read_agent_membership(&local.agent_id, &actor.user_id)
@@ -160,61 +154,37 @@ impl TalosService {
                         ));
                     }
                 }
-                let claim = catalog
-                    .reserve_name(&successor_local, &new_spec.name)
-                    .await?;
-                let create_result = environment
-                    .create_agent_definition(
+                // On replay, validate against the published definition without allocating a new Primary.
+                let session_id = if is_replay {
+                    String::new()
+                } else {
+                    uuid::Uuid::new_v4().to_string()
+                };
+                let definition = environment
+                    .prepare_successor(
                         crate::access::environment_context(actor),
-                        AgentDefinitionCreateParams {
-                            agent_id: successor_local.agent_id.clone(),
-                            name: new_spec.name.clone(),
-                            enabled: new_spec.enabled,
-                            description: new_spec.description,
-                            provider_kind: new_spec.provider_kind,
-                        },
-                    )
-                    .await;
-                let definition = self
-                    .settle_agent_name_claim(
-                        catalog,
-                        &successor_local,
-                        &new_spec.name,
-                        claim,
-                        create_result,
+                        super::merge::successor(&new_spec),
+                        session_id,
+                        false,
                     )
                     .await?;
-                let change =
-                    super::facade::presentation(new_spec.avatar, new_spec.model_selection, 0)?;
-                match catalog
+                let change = super::facade::presentation(
+                    new_spec.avatar.clone(),
+                    new_spec.model_selection.clone(),
+                    0,
+                )?;
+                let outcome = catalog
                     .handoff_leader_to_new(
                         &actor.user_id,
                         &local.agent_id,
                         request.expected_leader_revision,
-                        &successor_local,
+                        &new_spec,
                         &AgentDefinitionObservation::from(&definition),
                         &change,
                     )
-                    .await
-                {
-                    Ok(outcome) => outcome,
-                    Err(error) => {
-                        if !is_replay {
-                            let _ = environment
-                                .delete_agent_definition(
-                                    crate::access::environment_context(actor),
-                                    AgentDefinitionDeleteParams {
-                                        agent_id: successor_local.agent_id.clone(),
-                                        expected_definition_revision: definition
-                                            .definition_revision,
-                                    },
-                                )
-                                .await;
-                            let _ = catalog.release_name(&successor_local, &new_spec.name).await;
-                        }
-                        return Err(error);
-                    }
-                }
+                    .await?;
+                self.recover_agent_merges(environment.as_ref()).await?;
+                outcome
             }
             _ => {
                 return Err(TalosError::new(
@@ -305,6 +275,9 @@ impl TalosService {
             )
             .await?;
 
+        drop(_inventory);
+        self.turns.settle_detached_requests().await?;
+        self.turns.dispatch_agent_operations().await;
         let moved_def = environment
             .read_agent_definition(
                 crate::access::environment_context(actor),

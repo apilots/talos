@@ -25,10 +25,6 @@ pub enum Decision {
     Continue {
         tasks: Vec<Revision>,
     },
-    Cancel {
-        #[serde(rename = "requestId")]
-        request_id: String,
-    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -88,7 +84,6 @@ pub struct DecisionContext<'a> {
     pub peers: Vec<Peer<'a>>,
     pub ancestors: &'a [String],
     pub recent_work: Vec<WorkSummary>,
-    pub confirmed_stop: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -214,7 +209,6 @@ impl DecisionContext<'_> {
                             })
                     })
             }
-            Decision::Cancel { request_id } => self.confirmed_stop == Some(request_id.as_str()),
         };
         if !valid {
             return Err(invalid());
@@ -238,7 +232,6 @@ impl Decision {
             Self::Message { requests } => requests.iter().all(|m| {
                 allowed(&m.file_ids) && (m.file_ids.is_empty() || m.purpose != Purpose::Update)
             }),
-            Self::Cancel { .. } => true,
         }
     }
 }

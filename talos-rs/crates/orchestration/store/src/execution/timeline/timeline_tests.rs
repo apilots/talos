@@ -241,7 +241,7 @@ async fn primary_file_ids_only_include_direct_attachments_and_explicit_replies()
             &run,
             vec![
                 event(1, AgentEventPayload::TurnStarted(AgentTurnStarted {})),
-                event(2, AgentEventPayload::MessageCompleted(input)),
+                event(2, AgentEventPayload::MessageCompleted(input.clone())),
             ],
             &checkpoint(2),
         )
@@ -273,6 +273,31 @@ async fn primary_file_ids_only_include_direct_attachments_and_explicit_replies()
         .execute(&store.pool).await.unwrap();
     assert_eq!(
         store.primary_file_ids(&scope).await.unwrap(),
+        std::collections::BTreeSet::from(["shared".to_owned()])
+    );
+
+    // A successor inherits only the same public subset, even before its first reply.
+    sqlx::query("INSERT INTO agents(agent_id,user_id,conversation_session_id) VALUES('next','alice','successor')")
+        .execute(&store.pool).await.unwrap();
+    let next = AgentSessionContext {
+        session_id: "successor".into(),
+        bound_agent_id: Some("next".into()),
+        ..scope
+    };
+    let mut start = event(1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
+    start.identity.session_id.clone_from(&next.session_id);
+    let run = crate::execution::test_fixtures::run_command(&next, None, input);
+    store
+        .admit(&next, &run, vec![start], &checkpoint(1))
+        .await
+        .unwrap();
+    assert!(store.primary_file_ids(&next).await.unwrap().is_empty());
+    sqlx::query("UPDATE agents SET retired=1,merged_into_agent_id='next' WHERE agent_id='g1'")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.primary_file_ids(&next).await.unwrap(),
         std::collections::BTreeSet::from(["shared".to_owned()])
     );
 }

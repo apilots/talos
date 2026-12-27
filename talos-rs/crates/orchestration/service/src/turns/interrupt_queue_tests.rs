@@ -224,3 +224,53 @@ fn running_turn_events(
     .unwrap();
     crate::test_support::canonical_user_admission(identity, message, 1, true)
 }
+
+#[tokio::test]
+async fn stale_branch_cannot_prevent_interruption_of_a_live_sibling() {
+    let (service, _, journal) = test_application_with_execution(
+        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
+        configured_test_config(),
+    )
+    .await;
+    let actor = Actor::regular("member-user");
+    let mut live = Vec::new();
+    for session_id in ["reused", "sibling"] {
+        service
+            .create_http_session(&actor, session_id)
+            .await
+            .unwrap();
+        let started = service
+            .start_turn(
+                &actor,
+                request_source(),
+                start_turn_request(session_id, "running"),
+                None,
+            )
+            .await
+            .unwrap();
+        live.push(AgentTurnRef::new(session_id, started.turn_id));
+    }
+    let unrelated = std::mem::replace(&mut live[0], AgentTurnRef::new("reused", "finished"));
+    service
+        .interrupt_agent_work(&actor, "primary", live)
+        .await
+        .unwrap();
+    assert_eq!(
+        journal
+            .active_turn_state("reused")
+            .await
+            .unwrap()
+            .unwrap()
+            .0,
+        unrelated
+    );
+    assert!(journal
+        .active_turn_state("sibling")
+        .await
+        .unwrap()
+        .is_none());
+    service
+        .cancel_active_turn(&actor, "reused", &unrelated.turn_id)
+        .await
+        .unwrap();
+}

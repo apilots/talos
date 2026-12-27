@@ -5,6 +5,7 @@ use sqlx::{Sqlite, Transaction};
 use talos_error::{TalosError, TalosResult};
 
 mod commit;
+mod exchange;
 mod stop;
 pub use commit::{Action, Terminal};
 
@@ -234,7 +235,8 @@ impl SqliteExecutionStore {
         turn: &str,
     ) -> TalosResult<()> {
         let changed = sqlx::query(
-            "UPDATE agent_operations AS o SET state='admitted',admitted_turn=?,brief='',file_ids=NULL
+            "UPDATE agent_operations AS o SET state='admitted',admitted_turn=?,
+             brief=CASE WHEN purpose IN ('request','clarification','answer') THEN brief ELSE '' END,file_ids=NULL
              WHERE operation_id=? AND request_id=? AND sender=? AND revision=? AND state='pending'
                AND target_session=? AND target_generation=? AND recipient=?
                AND EXISTS(SELECT 1 FROM eligible_agent_deliveries d WHERE d.operation_id=o.operation_id)",

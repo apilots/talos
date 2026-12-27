@@ -427,7 +427,8 @@ impl SqliteExecutionStore {
         }
         super::usage::ensure_settled(&mut tx, &session.session_id, generation).await?;
         if session.session_kind != talos_types::SessionKind::Standard {
-            sqlx::query("UPDATE agent_operations SET state='stopped' WHERE state IN ('pending','admitted')
+            sqlx::query("UPDATE agent_operations SET state=CASE WHEN purpose IN ('request','work')
+                   THEN 'detached' ELSE 'stopped' END WHERE state IN ('pending','admitted')
                  AND (target_session=? OR source_offset IN (SELECT event_offset FROM execution_events
                         WHERE session_id=? AND generation=?))")
                 .bind(&session.session_id).bind(&session.session_id).bind(generation as i64)

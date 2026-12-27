@@ -140,21 +140,20 @@ impl SqliteAgentStore {
         user_id: &str,
         leader_agent_id: &str,
         expected_leader_revision: u64,
-        successor_target: &AgentRef,
+        successor_spec: &talos_types::AgentNewSuccessorSpec,
         successor_definition: &AgentDefinitionObservation,
         successor_change: &AgentPresentation,
     ) -> TalosResult<TeamHandoffOutcome> {
         if user_id.trim().is_empty() {
             return Err(TalosError::authorization_denied());
         }
-        if leader_agent_id == successor_target.agent_id {
+        if leader_agent_id == successor_spec.agent_id {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
                 "Successor must be a different Agent.",
             ));
         }
-        if successor_definition.agent_id != successor_target.agent_id || successor_definition.system
-        {
+        if successor_definition.agent_id != successor_spec.agent_id || successor_definition.system {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
                 "Invalid successor Agent definition.",
@@ -179,7 +178,7 @@ impl SqliteAgentStore {
                 && leader.presentation.revision == expected_leader_revision.saturating_add(1)
             {
                 if let Some(existing_successor) =
-                    read_saved_state_in(transaction.as_mut(), &successor_target.agent_id, user_id)
+                    read_saved_state_in(transaction.as_mut(), &successor_spec.agent_id, user_id)
                         .await?
                 {
                     if existing_successor.team_id.as_deref() == Some(team_id.as_str())
@@ -189,7 +188,7 @@ impl SqliteAgentStore {
                             team_id,
                             previous_leader_id: leader_agent_id.to_owned(),
                             previous_leader: leader,
-                            new_leader_id: successor_target.agent_id.clone(),
+                            new_leader_id: successor_spec.agent_id.clone(),
                             new_leader: existing_successor,
                         });
                     }
@@ -220,41 +219,46 @@ impl SqliteAgentStore {
                 ));
             }
             upsert_observation(transaction.as_mut(), successor_definition, &now).await?;
-            Self::clear_name_reservation(
-                transaction.as_mut(),
-                successor_target,
-                &successor_definition.name,
-            )
-            .await?;
+            let publication = MergeCleanup {
+                source: successor_spec.agent_id.clone(),
+                source_revision: None,
+                new_successor: Some(successor_spec.clone()),
+                target_session: successor_definition.conversation_session_id.clone()
+                    .ok_or_else(|| TalosError::internal("Missing successor Primary."))?,
+            };
+            let pending = crate::sqlite_helpers::encode_json(&publication, ERR_METADATA)?;
             save_presentation_in(
                 transaction.as_mut(),
-                &successor_target.agent_id,
+                &successor_spec.agent_id,
                 user_id,
                 successor_change,
                 &now,
             )
             .await?;
-            transaction
+            let promoted = transaction
                 .execute(
                     "UPDATE agents
-                     SET team_id = ?, role = 'leader'
+                     SET team_id = ?, role = 'leader', merge_cleanup = ?
                      WHERE agent_id = ? AND pending = 0 AND retired = 0 AND system = 0 AND user_id = ?",
-                    &[&team_id, &successor_target.agent_id, user_id],
+                    &[&team_id, &pending, &successor_spec.agent_id, user_id],
                 )
                 .await?;
+            if promoted != 1 {
+                return Err(TalosError::new(ErrorCode::Conflict, "Successor changed."));
+            }
             let previous_leader =
                 read_saved_state_in(transaction.as_mut(), leader_agent_id, user_id)
                     .await?
                     .ok_or_else(|| TalosError::internal("Missing demoted Leader receipt."))?;
             let new_leader =
-                read_saved_state_in(transaction.as_mut(), &successor_target.agent_id, user_id)
+                read_saved_state_in(transaction.as_mut(), &successor_spec.agent_id, user_id)
                     .await?
                     .ok_or_else(|| TalosError::internal("Missing promoted Leader receipt."))?;
             Ok(TeamHandoffOutcome {
                 team_id,
                 previous_leader_id: leader_agent_id.to_owned(),
                 previous_leader,
-                new_leader_id: successor_target.agent_id.clone(),
+                new_leader_id: successor_spec.agent_id.clone(),
                 new_leader,
             })
         }
@@ -414,7 +418,7 @@ impl SqliteAgentStore {
             // A later move back must not revive an outstanding cross-Team delivery.
             transaction
                 .execute(
-                    "UPDATE agent_operations SET state='stopped'
+                    "UPDATE agent_operations SET state=CASE WHEN purpose='request' THEN 'detached' ELSE 'stopped' END
                  WHERE state IN ('pending','admitted') AND sender<>recipient
                    AND (sender=? OR recipient=?)",
                     &[agent_id, agent_id],

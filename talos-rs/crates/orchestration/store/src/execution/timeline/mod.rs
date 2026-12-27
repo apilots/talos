@@ -241,19 +241,26 @@ impl SqliteExecutionStore {
             .timeline_transaction(scope, generation, Access::Read)
             .await?;
         let ids: Vec<String> = sqlx::query_scalar(
-            "SELECT json_extract(b.value,'$.content.data.fileId')
+            "WITH roots(id,generation) AS (
+                SELECT ?1, ?2 UNION ALL
+                SELECT s.session_key,s.generation FROM agents a
+                JOIN inherited_agent_sessions i ON i.owner=a.agent_id AND i.user_id=a.user_id
+                JOIN sessions s ON s.session_key=i.session_id AND s.user_id=a.user_id
+                WHERE a.conversation_session_id=?1 AND s.kind='primary'
+             )
+             SELECT json_extract(b.value,'$.content.data.fileId')
              FROM primary_user_inputs u JOIN turn_admissions a
                ON a.session_id=u.session_id AND a.generation=u.generation AND a.turn_id=u.turn_id
               AND u.event_offset BETWEEN a.first_offset AND a.last_offset
              JOIN json_each(a.request_json,'$.params.input.blocks') b
-             WHERE u.session_id=?1 AND u.generation=?2
+             WHERE (u.session_id,u.generation) IN (SELECT * FROM roots)
                AND json_extract(b.value,'$.content.type')='userContent'
                AND json_extract(b.value,'$.content.data.type')='file'
                AND json_type(b.value,'$.content.data.fileId')='text'
              UNION
              SELECT f.value FROM timeline t
              JOIN json_each(t.notice_json,'$.notice.content.data.fileIds') f
-             WHERE t.session_id=?1 AND t.generation=?2 AND f.type='text'
+             WHERE (t.session_id,t.generation) IN (SELECT * FROM roots) AND f.type='text'
                AND json_extract(t.notice_json,'$.identity.sessionId')=t.session_id
                AND json_extract(t.notice_json,'$.identity.turnId')=t.turn_id
                AND json_extract(t.notice_json,'$.notice.content.type')='primaryOutcome'

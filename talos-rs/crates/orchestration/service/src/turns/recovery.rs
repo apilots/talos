@@ -1,6 +1,35 @@
 use super::TurnService;
 use talos_error::{ErrorCode, TalosResult};
 impl TurnService {
+    pub(crate) async fn agent_exchange(
+        &self,
+        session: &str,
+        request: &str,
+    ) -> TalosResult<Vec<talos_types::AgentExchangeMessage>> {
+        self.core
+            .execution_store()?
+            .agent_exchange(session, request)
+            .await
+    }
+
+    pub(crate) async fn settle_detached_requests(&self) -> TalosResult<()> {
+        let Some(store) = &self.core.execution_store else {
+            return Ok(());
+        };
+        for target in store.close_detached_requests().await? {
+            if let Some(binding) = self.sessions.load_binding(&target.session_id).await? {
+                if let Err(error) =
+                    Box::pin(self.interrupt_canonical_turn(&binding, &target.turn_id)).await
+                {
+                    if !error.is_code(ErrorCode::ResourceNotFound) {
+                        talos_logging::report_error(&error);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// A crash can leave an active marker before the first Store admission,
     /// with no delivery backlog for the reconciliation sweep to discover.
     pub(crate) async fn recover_aborted_admission(
@@ -117,6 +146,7 @@ impl TurnService {
         let Some(store) = &self.core.execution_store else {
             return Ok(0);
         };
+        self.settle_detached_requests().await?;
         // Serialize page selection across clones, never Session ownership or settlement.
         let candidates = {
             let mut after = self.reconciliation_after.lock().await;

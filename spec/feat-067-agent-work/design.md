@@ -43,9 +43,9 @@ Arrows between Agents are [Service deliveries](events.md#agent-messages). Turing
 
 ### Agent Teams
 
-A Team groups one user's Agents for an area of work. The picker filters the list and sets the default recipient. Sessions, Work, Routines, memory and Activity belong to each Agent. A Team has no inbox, execution context, permissions or scheduler.
+A Team groups one user's Agents for an area of work. The Agents entry opens the Team list. Choose one Team to see its Leader and members. Sessions, Work, Routines, memory and Activity belong to each Agent. A Team has no inbox, execution context, permissions or scheduler.
 
-- Place a Team picker above the [Agents list](../../talos-app/web/src/pages/agents/AgentsPage.tsx). Initialize Talos for the owner on the selected Computer. A Personal Agent belongs to exactly one group. [Use the existing Agent row](recovery.md#agent-ownership-and-leadership) for grouping. Computer-level Provider definitions do not create a separate copy of an Agent per viewer.
+- Use two levels in [Agents](../../talos-app/web/src/pages/agents/AgentsPage.tsx). Offer Team creation on the first level, Agent creation and a return action on the second. Never combine members from different Teams in a single list. Initialize Talos for the owner on the selected Computer. A Personal Agent belongs to exactly one group. [Use the existing Agent row](recovery.md#agent-ownership-and-leadership) for grouping. Computer-level Provider definitions do not create a separate copy of an Agent per viewer.
 - Store `teamId` and `AgentRole` (`Leader` or `Member`) on the Agent and expose both in [AgentSummary](../../talos-rs/crates/common/types/src/agent.rs). Pin the Leader first. The first Agent becomes Leader, others join as Members. [Import existing Agents once](recovery.md#agent-ownership-and-leadership).
 - Hand leadership to an existing or new Agent atomically. Require a successor when moving or deleting the Leader if members remain. Empty groups have no Leader.
 - Route by saved role without a second Leader pointer. Leadership grants no extra authority. If the Leader is unavailable, address another member or change Leader.
@@ -74,7 +74,7 @@ The target keeps one writable Primary, its identity, model and permissions. Show
 | Waiting | Show the responsible Agent and a short question or approval link. Resolve the exact pending action on its original surface |
 | Finished | Replace transient progress with the outcome, relevant files and exceptions. A failed or stopped task reports its actual disposition. No expandable thought process or tool trace |
 
-Keep one final answer per user request. Derive progress from confirmed events. Show a concise attributed exchange in [Activity](../../talos-app/web/src/features/agents/AgentDetails.tsx) and shared outputs in the [Library](../../talos-app/web/src/features/files/FileLibrary.tsx). Peer input remains attributed in Primary history and never appears as a user message. Show the same public result after reconnect.
+Keep one final answer per user request. Derive progress from confirmed events. Keep a small clickable peer reference in the conversation after completion. Open the shared request, questions, progress and answers in a read-only exchange with a back action. Never reveal internal Work briefs, raw model decisions or tool output. Show controls in [Activity](../../talos-app/web/src/features/agents/AgentDetails.tsx) and shared outputs in the [Library](../../talos-app/web/src/features/files/FileLibrary.tsx). Peer input remains attributed in Primary history and never appears as a user message. Show the same public result after reconnect.
 
 ### Routines
 

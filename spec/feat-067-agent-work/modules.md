@@ -10,7 +10,7 @@
 | --- | --- |
 | `app/talos-base` | [Assemble](../../talos-rs/crates/app/talos-base/src/application_runtime.rs) Gateway, concrete Providers, Service and Store. Enable maintenance and coordinate shutdown |
 | `orchestration/service` | Authenticate, resolve scope, build trusted inputs, dispatch Turns, publish visible results and run [Automation](../../talos-rs/crates/orchestration/service/src/automation/scheduler.rs) |
-| `orchestration/agents` · #295 | Apply Team and Agent rules, select decision context, validate the Primary's five actions and commit request, Work and result transitions through [AgentStore](../../talos-rs/crates/orchestration/store/src/agent/mod.rs) |
+| `orchestration/agents` · #295 | Apply Team and Agent rules, select decision context, validate the Primary's four actions and commit request, Work and result transitions through [AgentStore](../../talos-rs/crates/orchestration/store/src/agent/mod.rs) |
 | `agent/harness` | [Own live execution](../../talos-rs/crates/agent/harness/src/lib.rs), gates, resource lifetimes, the user queue, Subagents, Provider invocation and recovery |
 | `agent/core` · `talos-agent` | Define [Provider and Session contracts](../../talos-rs/crates/agent/core/src/provider.rs), identity keys and the event pipeline. Kernel and ACP implement the same SPI |
 | `orchestration/store` | Own queries, transactions, journal, command replay and Timeline positions. Use the existing database |

@@ -138,7 +138,9 @@ impl TalosService {
         .await?;
         let turns = self.turns.clone();
         let automation = self.session_automation.clone();
-        self.turns
+        let coordinated = session.session_kind != talos_types::SessionKind::Standard;
+        let cleared = self
+            .turns
             .finish_maintenance(token, async move {
                 let _guards = (ownership, automation_write, ingress);
                 let id = session.id.clone();
@@ -150,6 +152,12 @@ impl TalosService {
                 }
                 Ok(cleared)
             })
-            .await
+            .await?;
+        drop(_execution);
+        if coordinated {
+            self.turns.settle_detached_requests().await?;
+            self.turns.dispatch_agent_operations().await;
+        }
+        Ok(cleared)
     }
 }

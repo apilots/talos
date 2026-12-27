@@ -4,6 +4,55 @@ use std::path::PathBuf;
 use talos_error::{TalosError, TalosResult};
 
 impl TalosService {
+    /// Creating a Routine may be the first use of an owned Agent's fixed Primary.
+    pub(crate) async fn initialize_routine_primary(
+        &self,
+        actor: &Actor,
+        session_id: &str,
+    ) -> TalosResult<()> {
+        let Some((agent_id, false)) = self.sessions.find_agent_conversation(session_id).await?
+        else {
+            return Ok(());
+        };
+        let target = self
+            .agent_target(
+                actor,
+                &talos_types::AgentRef {
+                    node_id: talos_types::LOCAL_COMPUTER_ID.into(),
+                    agent_id,
+                },
+            )
+            .await?;
+        self.ensure_agent_definition_management(actor, &target.node_id)
+            .await?;
+        let _inventory = self.lock_agent_inventory(&target.node_id).await;
+        let catalog = self.agent_metadata_store()?;
+        if catalog
+            .read_agent_membership(&target.agent_id, &actor.user_id)
+            .await?
+            .team_id
+            .is_none()
+            || self.sessions.load_binding(session_id).await?.is_some()
+        {
+            return Ok(());
+        }
+        self.create_session_record(
+            actor,
+            crate::sessions::CreateSessionRequest {
+                session_id: session_id.into(),
+                provider_kind: None,
+                node_id: Some(target.node_id),
+                source: talos_types::talos::SessionSource::system(),
+                model_selection: None,
+                user_permission_mode: None,
+                project_id: None,
+                current_directory: None,
+            },
+        )
+        .await?;
+        Ok(())
+    }
+
     pub(crate) async fn resolve_new_session_ownership(
         &self,
         actor: &Actor,

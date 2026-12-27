@@ -47,7 +47,7 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, ini
   const currentTeams = useAgentTeams(nodeId, Boolean(initialTeams && !editing && nodeId && initialTeams[0]?.nodeId !== nodeId));
   const teams = initialTeams?.[0]?.nodeId === nodeId ? initialTeams : currentTeams.data?.data;
   const defaultTeamId = teams?.find(team => team.isDefault)?.teamId ?? teams?.[0]?.teamId ?? "";
-  const [selectedTeam, setTeamId] = useState(value?.summary.teamId ?? (initialTeamId && initialTeamId !== "all" ? initialTeamId : defaultTeamId));
+  const [selectedTeam, setTeamId] = useState(value?.summary.teamId ?? initialTeamId ?? defaultTeamId);
   const teamId = teams?.some(team => team.teamId === selectedTeam) ? selectedTeam : defaultTeamId;
   const [name, setName] = useState(value ? duplicate ? t("copyName", { name: value.summary.name }) : value.summary.name : "");
   const identityDoc = useWorkspaceDoc("identity", confirmed?.summary.agentRef ?? value?.summary.agentRef ?? { nodeId, agentId: id }, Boolean(confirmed ?? value));

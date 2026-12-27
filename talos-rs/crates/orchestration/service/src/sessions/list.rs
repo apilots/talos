@@ -134,8 +134,16 @@ impl crate::TalosService {
                 "Native history is unavailable for Primary Sessions.",
             ));
         }
-        self.ensure_session_execution_ready(&session).await?;
         use talos_types::SessionActivityAction as Action;
+        if let Action::Exchange { request_id } = &params.action {
+            if session.session_kind != talos_types::SessionKind::Primary {
+                return Err(TalosError::authorization_denied());
+            }
+            return Ok(talos_types::SessionActivityResponse::Exchange {
+                items: self.turns.agent_exchange(&session.id, request_id).await?,
+            });
+        }
+        self.ensure_session_execution_ready(&session).await?;
         match &params.action {
             Action::Delegations | Action::CancelDelegation { .. }
                 if session.session_kind != talos_types::SessionKind::Primary =>

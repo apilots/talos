@@ -876,6 +876,26 @@
         }
       ]
     },
+    "AgentExchangeMessage": {
+      "description": "A message intentionally shared between peers. Internal decisions stay private.",
+      "properties": {
+        "recipient": {
+          "type": "string"
+        },
+        "sender": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "recipient",
+        "sender",
+        "text"
+      ],
+      "type": "object"
+    },
     "AgentExecutionSummary": {
       "additionalProperties": false,
       "description": "Bounded execution summary produced during one Agent Turn.",
@@ -17522,6 +17542,25 @@
         {
           "additionalProperties": false,
           "properties": {
+            "requestId": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "exchange"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "requestId",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "id": {
               "type": "string"
             },
@@ -17632,6 +17671,27 @@
           },
           "required": [
             "messages",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "items": {
+              "items": {
+                "$ref": "#/definitions/AgentExchangeMessage"
+              },
+              "type": "array"
+            },
+            "type": {
+              "enum": [
+                "exchange"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "items",
             "type"
           ],
           "type": "object"

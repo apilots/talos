@@ -91,7 +91,7 @@ impl SqliteExecutionStore {
         }
         let stopped: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM agent_operations
-            WHERE target_session=? AND target_generation=? AND admitted_turn=? AND state='stopped'
+            WHERE target_session=? AND target_generation=? AND admitted_turn=? AND state IN ('stopped','detached','failed')
               AND request_id=?)",
         )
         .bind(fact.session)
@@ -157,9 +157,12 @@ impl SqliteExecutionStore {
                            AND NOT EXISTS (SELECT 1 FROM agent_operations original
                              WHERE original.operation_id=agent_work.request_id AND original.purpose='request'
                                AND original.state='admitted' AND original.operation_id<>?)
+                           AND NOT EXISTS (SELECT 1 FROM automation_definitions
+                             WHERE session_id=? AND pending_turn_id=agent_work.request_id AND pending_turn_id<>?
+                               AND cleared=0 AND status='active')
                          RETURNING current_root",
                     ).bind(&objective).bind(fact.request).bind(fact.at).bind(&work).bind(fact.agent)
-                        .bind(revision as i64).bind(fact.request).fetch_optional(&mut *tx).await.map_err(database_error)?;
+                        .bind(revision as i64).bind(fact.request).bind(fact.session).bind(fact.request).fetch_optional(&mut *tx).await.map_err(database_error)?;
                     if changed.ok_or_else(conflict)?.is_none() {
                         let root = uuid::Uuid::now_v7().to_string();
                         reserve_root(&mut tx, &root, &work, fact.agent).await?;
@@ -189,8 +192,12 @@ impl SqliteExecutionStore {
                             .bind(summary).bind(files).bind(format!("return_{group}"))
                             .execute(&mut *tx).await.map_err(database_error)?;
                     }
-                    sqlx::query("UPDATE agent_operations SET state='replaced' WHERE work_id=? AND state IN ('pending','admitted')")
-                        .bind(&work).execute(&mut *tx).await.map_err(database_error)?;
+                    let previous: Vec<i64> = sqlx::query_scalar("UPDATE agent_operations SET state='replaced'
+                        WHERE work_id=? AND state IN ('pending','admitted') RETURNING source_offset")
+                        .bind(&work).fetch_all(&mut *tx).await.map_err(database_error)?;
+                    for group in previous {
+                        join_group(&mut tx, group, fact.agent, fact.at).await?;
+                    }
                     enqueue(
                         &mut tx,
                         fact,
@@ -219,9 +226,16 @@ impl SqliteExecutionStore {
                     let request = match purpose {
                         "request" => id.as_str(),
                         "update" => {
-                            sqlx::query("UPDATE agent_operations SET result=? WHERE operation_id=?
-                                AND sender=? AND recipient=? AND purpose='request' AND state='admitted'")
-                                .bind(text).bind(fact.request).bind(recipient).bind(fact.agent)
+                            // Record a progress message without waking the requester.
+                            sqlx::query("INSERT INTO agent_operations(operation_id,source_offset,sender,recipient,
+                                purpose,request_id,target_session,target_generation,revision,brief,state,created_at)
+                                SELECT ?,?,recipient,sender,'update',operation_id,a.conversation_session_id,s.generation,0,?,'completed',?
+                                FROM agent_operations o JOIN agents a ON a.agent_id=o.sender
+                                JOIN sessions s ON s.session_key=a.conversation_session_id
+                                WHERE o.operation_id=? AND o.sender=? AND o.recipient=?
+                                  AND o.purpose='request' AND o.state='admitted'")
+                                .bind(&id).bind(fact.offset)
+                                .bind(text).bind(fact.at).bind(fact.request).bind(recipient).bind(fact.agent)
                                 .execute(&mut *tx).await.map_err(database_error)?;
                             continue;
                         }
@@ -367,7 +381,7 @@ async fn finish_branch(
             .await
             .map_err(database_error)?;
     }
-    join_group(tx, group, &owner, fact.offset, fact.at).await
+    join_group(tx, group, &owner, fact.at).await
 }
 
 async fn group_summary(
@@ -413,14 +427,15 @@ pub(super) async fn join_group(
     tx: &mut Transaction<'_, Sqlite>,
     group: i64,
     owner: &str,
-    source: i64,
     at: i64,
 ) -> TalosResult<()> {
     let request: Option<String>=sqlx::query_scalar(
         "SELECT d.request_id FROM agent_decisions d JOIN execution_events e ON e.event_offset=d.source_offset
          JOIN sessions s ON s.session_key=e.session_id AND s.generation=e.generation
-         WHERE d.source_offset=? AND NOT EXISTS(SELECT 1 FROM agent_operations WHERE source_offset=d.source_offset
-              AND purpose IN ('work','request') AND state IN ('pending','admitted'))",
+         WHERE d.source_offset=? AND EXISTS(SELECT 1 FROM agent_operations WHERE source_offset=d.source_offset
+              AND purpose IN ('work','request') AND state IN ('completed','failed'))
+            AND NOT EXISTS(SELECT 1 FROM agent_operations WHERE source_offset=d.source_offset
+              AND purpose IN ('work','request') AND state IN ('pending','admitted','detached'))",
     ).bind(group).fetch_optional(&mut **tx).await.map_err(database_error)?;
     let Some(request) = request else {
         return Ok(());
@@ -433,7 +448,7 @@ pub(super) async fn join_group(
         SELECT ?,?,a.agent_id,a.agent_id,'return',?,s.session_key,s.generation,0,?,?,?
         FROM agents a JOIN sessions s ON s.session_key=a.conversation_session_id
         WHERE a.agent_id=? AND NOT a.retired AND NOT s.retired")
-        .bind(format!("return_{group}")).bind(source).bind(request).bind(summary).bind(files).bind(at).bind(owner)
+        .bind(format!("return_{group}")).bind(group).bind(request).bind(summary).bind(files).bind(at).bind(owner)
         .execute(&mut **tx).await.map_err(database_error)?;
     Ok(())
 }
@@ -449,7 +464,7 @@ impl SqliteExecutionStore {
             .bind(id).fetch_optional(&mut *tx).await.map_err(database_error)?;
         if let Some((group, owner, purpose, at)) = rejected {
             if matches!(purpose.as_str(), "work" | "request") {
-                join_group(&mut tx, group, &owner, group, at).await?;
+                join_group(&mut tx, group, &owner, at).await?;
             }
         }
         tx.commit().await.map_err(database_error)

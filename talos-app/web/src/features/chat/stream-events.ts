@@ -104,7 +104,7 @@ export interface ChatTimelineBuildResult {
 
 export function buildBlocksFromHistorySnapshot(response: SessionHistoryResponse | undefined): ChatTimelineBuildResult {
   const result: ChatTimelineBuildResult = { blocks: [], inputItems: [], messageIds: new Set() };
-  const { hidden } = primaryProgress(response);
+  const { hidden, contacts } = primaryProgress(response);
   for (const turn of response?.data ?? []) {
     const primary = turn.notices.some(({ event }) =>
       event.type === "systemNotice" && event.data.notice.content.type === "primaryOutcome");
@@ -118,6 +118,14 @@ export function buildBlocksFromHistorySnapshot(response: SessionHistoryResponse 
     });
     for (const block of built.blocks) {
       if (primary && block.kind === "timeline" && !block.items.length && !block.error) continue;
+      if (block.kind === "notice" && block.notice.content.type === "primaryOutcome") {
+        const { content } = block.notice;
+        const { kind, requestId } = content.data;
+        const participants = requestId && contacts.get(requestId);
+        if (participants && (kind === "handoff" || kind === "activity")) {
+          block.notice = { ...block.notice, content: { ...content, data: { ...content.data, agentIds: [...participants] } } };
+        }
+      }
       result.blocks.push(block);
     }
     const inputOffset = result.inputItems.length;
@@ -284,15 +292,14 @@ export function applyStreamEvent(
           }],
         };
         messages.push(reply);
-        applyMessageCompleted(sessionId, identity.turnId, reply, accumulator);
       }
       const metrics = projectionMetrics(accumulator);
       const result: AgentRunResult = kind === "failed" && error
         ? { status: "failed", result: { messages, metrics, failure: { error, retryable: false } } }
         : { status: "completed", result: { messages, metrics, completion: { stopReason: "endTurn" } } };
       markPendingInputCompleted(sessionId);
-      state.setTimelineLive(sessionId, false);
-      state.setPendingUserAction(sessionId, undefined);
+      // A Primary return can have no active user message. Project text and files together from the completed Turn.
+      state.resetLiveResponse(sessionId);
       state.setSessionStatus(sessionId, error ? "error" : undefined);
       state.setStreamError(sessionId, error);
       state.setStreamMeta(sessionId, { isStreaming: false, connectionState: "idle", activeTurnId: undefined,

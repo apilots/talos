@@ -5,7 +5,7 @@ export { AgentSidebar } from "./AgentSidebar";
 export { useAgentProgress } from "./agent-status";
 export { AgentTransferDialog, MoveTeamDialog, TeamCreateDialog } from "./AgentTeamDialogs";
 export { defaultAgentAvatar } from "./avatar-options";
-export { agentPath, useAgent, useAgents, useAgentSummary, useAgentTeams } from "./queries";
+export { agentPath, teamMembers, useAgent, useAgents, useAgentSummary, useAgentTeams } from "./queries";
 export { useAgentProviders } from "./queries";
 export { AgentProviderSelect } from "./AgentProviderSelect";
 export type { AgentProviderBrand } from "./AgentProviderLogo";

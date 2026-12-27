@@ -8,7 +8,7 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::agent::{MergeCommit, MergePlan};
 use talos_types::*;
 
-fn successor(spec: &AgentNewSuccessorSpec) -> AgentDefinitionCreateParams {
+pub(super) fn successor(spec: &AgentNewSuccessorSpec) -> AgentDefinitionCreateParams {
     AgentDefinitionCreateParams {
         agent_id: spec.agent_id.clone(),
         name: spec.name.clone(),
@@ -36,15 +36,17 @@ impl TalosService {
                     )
                     .await?;
             }
-            environment
-                .delete_agent_definition(
-                    context,
-                    AgentDefinitionDeleteParams {
-                        agent_id: pending.source.clone(),
-                        expected_definition_revision: pending.source_revision,
-                    },
-                )
-                .await?;
+            if let Some(source_revision) = pending.source_revision {
+                environment
+                    .delete_agent_definition(
+                        context,
+                        AgentDefinitionDeleteParams {
+                            agent_id: pending.source.clone(),
+                            expected_definition_revision: source_revision,
+                        },
+                    )
+                    .await?;
+            }
             catalog.finish_merge_cleanup(&pending.source).await?;
         }
         Ok(())
@@ -213,13 +215,9 @@ impl TalosService {
                 let workspace = environment
                     .workspace_info(crate::access::environment_context(actor))
                     .await?;
-                let selection = match &new_agent {
-                    Some((_, change)) => change.model_selection.clone(),
-                    None => catalog
-                        .read_agent_presentation(&next.agent_id, &actor.user_id)
-                        .await?
-                        .and_then(|value| value.model_selection),
-                };
+                let selection = new_agent
+                    .as_ref()
+                    .and_then(|(_, change)| change.model_selection.clone());
                 // A staged successor uses its default Provider until the definition is published.
                 let mut record = self
                     .sessions
