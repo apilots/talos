@@ -505,3 +505,34 @@ async fn session_kind_is_derived_as_standard_across_create_list_restart_and_fork
         assert_eq!(wire["sessionKind"], serde_json::json!("standard"));
     }
 }
+
+#[tokio::test]
+async fn activity_pages_filter_before_limiting_and_break_ties_by_session_id() {
+    let store = store().await;
+    for (id, activity) in [("a", 10), ("b", 10), ("c", 20), ("pinned", 30)] {
+        let mut row = record(id, "owner", None, None);
+        row.created_at = 1;
+        row.last_activity = activity;
+        row.pinned = id == "pinned";
+        store.insert_session_record(&row).await.unwrap();
+    }
+    let mut query = SessionQuery {
+        user_id: Some("owner".into()),
+        pinned: Some(false),
+        without_project: true,
+        limit: Some(2),
+        ..Default::default()
+    };
+    let page = store.list_hydrated_sessions(&query).await.unwrap();
+    assert_eq!(
+        page.iter().map(|(s, _)| s.id.as_str()).collect::<Vec<_>>(),
+        ["c", "a"]
+    );
+    query.after = Some(SessionPageCursor {
+        timestamp: page[1].0.last_activity,
+        session_id: page[1].0.id.clone(),
+    });
+    let tail = store.list_hydrated_sessions(&query).await.unwrap();
+    assert_eq!(tail.len(), 1);
+    assert_eq!(tail[0].0.id, "b");
+}

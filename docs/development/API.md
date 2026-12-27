@@ -56,6 +56,14 @@ actor can read child history, active turn and timeline under the parent's
 access checks. Child sessions remain outside ordinary session management
 and direct turn submission.
 
+## Session list pagination
+
+Session lists order by descending `lastActivity` and ascending Session ID for ties.
+Pass the returned `nextCursor` unchanged as `after` with the same filters and no
+offset. An absent cursor marks the final page. The sidebar queries pinned Sessions
+separately, uses `pinned=false` with `withoutProject=true` for ordinary chats, and
+uses `pinned=false` with `projectId` for each expanded project.
+
 ## Session messages
 
 Use `session/send` or `POST /v1/sessions/{sessionId}/send` with `sessionId`,

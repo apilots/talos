@@ -6,6 +6,7 @@ use talos_storage::Storage;
 use super::{SessionBinding, SessionQuery, SessionRecord, SessionTreeScope};
 use crate::sqlite_helpers::{RowBuilder, StorageQueryExt, StorageTxQueryExt};
 
+mod page;
 mod record;
 
 #[async_trait]
@@ -398,48 +399,16 @@ impl SessionStore for SqliteSessionStore {
         &self,
         query: &SessionQuery,
     ) -> TalosResult<Vec<(SessionRecord, bool)>> {
-        let mut filter_query = query.clone();
-        filter_query.limit = None;
-        filter_query.offset = None;
-        filter_query.after = None;
-        let mut sql = format!(
-            "SELECT {} FROM sessions {}",
-            record::HYDRATED_SESSION_SELECT,
-            record::SESSION_AGENT_JOIN
-        );
-        let mut params = Vec::new();
-        append_session_filters(&filter_query, &mut sql, &mut params);
-        sql.push_str(" AND sessions.retired = 0");
-
+        let (sql, params) = page::activity_page(query);
         let params_ref = params.iter().map(String::as_str).collect::<Vec<_>>();
-        let rows = self.storage.query(&sql, &params_ref).await?;
-        let mut records = Vec::with_capacity(rows.len());
-        for row in rows {
-            let (record, has_active_turn, _) = Self::parse_hydrated_session(&row)?;
-            if query
-                .provider
-                .as_ref()
-                .is_some_and(|value| record.source_provider.as_str() != value)
-            {
-                continue;
-            }
-            if let Some(after) = &query.after {
-                if !(record.last_activity < after.timestamp
-                    || (record.last_activity == after.timestamp && record.id > after.session_id))
-                {
-                    continue;
-                }
-            }
-            records.push((record, has_active_turn));
-        }
-        records.sort_unstable_by(|(a, _), (b, _)| {
-            b.last_activity
-                .cmp(&a.last_activity)
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        let offset = query.offset.unwrap_or_default();
-        let limit = query.limit.unwrap_or(usize::MAX);
-        Ok(records.into_iter().skip(offset).take(limit).collect())
+        self.storage
+            .query(&sql, &params_ref)
+            .await?
+            .iter()
+            .map(|row| {
+                Self::parse_hydrated_session(row).map(|(record, active, _)| (record, active))
+            })
+            .collect()
     }
 
     async fn set_session_pinned(&self, session_id: &str, pinned: bool) -> TalosResult<bool> {
@@ -753,6 +722,16 @@ fn append_session_filters(query: &SessionQuery, sql: &mut String, params: &mut V
             params.push(tree_root_session_id.clone());
         }
         SessionTreeScope::All => {}
+    }
+    if let Some(pinned) = query.pinned {
+        clauses.push(if pinned {
+            "sessions.pinned = 1"
+        } else {
+            "sessions.pinned = 0"
+        });
+    }
+    if query.without_project {
+        clauses.push("NOT EXISTS (SELECT 1 FROM projects p WHERE p.user_id=sessions.user_id AND p.project_id=sessions.project_id)");
     }
     if query.exclude_read_only {
         clauses.push("sessions.read_only = 0");

@@ -122,12 +122,8 @@ async fn retained_metadata_and_identity_do_not_wait_for_registration_retirement(
             .list_sessions(
                 &actor,
                 talos_types::SessionListRequest {
-                    provider_kind: None,
-                    bound_agent_id: None,
                     node_id: Some(talos_types::LOCAL_COMPUTER_ID.into()),
-                    limit: None,
-                    offset: None,
-                    project_id: None,
+                    ..Default::default()
                 },
             )
             .await

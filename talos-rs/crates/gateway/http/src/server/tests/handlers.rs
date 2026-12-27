@@ -1015,15 +1015,20 @@ async fn session_list_provider_filters_match_rpc_and_reject_legacy_fields() {
     ] {
         let request = SessionListRequest {
             provider_kind: Some(provider),
+            limit: Some(1),
+            pinned: Some(false),
+            without_project: Some(true),
+            after: Some("9223372036854775807:session:0".to_string()),
             ..Default::default()
         };
         let data: talos_types::SessionListResponse = shared_get(
             &state,
-            &format!("/v1/sessions?providerKind={wire}"),
+            &format!("/v1/sessions?providerKind={wire}&limit=1&pinned=false&withoutProject=true&after=9223372036854775807%3Asession%3A0"),
             rpc_test_params!(list_sessions, request),
         )
         .await;
         assert_eq!(data.sessions.len(), expected);
+        assert!(data.next_cursor.is_none());
     }
     for field in ["agentId", "includeAgentIdentity"] {
         let response = get_response(

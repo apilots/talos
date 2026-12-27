@@ -727,17 +727,7 @@ async fn cross_account_isolation_blocks_other_user_reads_after_removal_and_reenr
     assert!(fixture
         .runtime
         .service
-        .list_sessions(
-            &user_2,
-            talos_types::SessionListRequest {
-                provider_kind: None,
-                bound_agent_id: None,
-                node_id: None,
-                limit: None,
-                offset: None,
-                project_id: None,
-            },
-        )
+        .list_sessions(&user_2, talos_types::SessionListRequest::default(),)
         .await
         .unwrap()
         .sessions
