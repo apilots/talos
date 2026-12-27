@@ -2,8 +2,8 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Sqlite};
 use talos_error::{TalosError, TalosResult};
 use talos_memory::{
-    DreamMemoryDate, DreamMemoryProvenance, DreamMemorySourceRange, MemoryId, MemoryScope,
-    MemorySessionId,
+    DreamMemoryDate, DreamMemoryMetadata, DreamMemoryProvenance, DreamMemorySourceRange,
+    MemoryDurability, MemoryId, MemoryProjectId, MemoryScope, MemorySessionId,
 };
 
 use super::store::MemoryStore;
@@ -12,6 +12,10 @@ use super::types::{
     MemorySearchQuery, MemorySearchRecord,
 };
 use crate::sqlite_helpers::{storage_error, SqliteRowExt};
+
+// Evaluate on every read, including between maintenance runs and index rebuilds.
+const ACTIVE_ENTRY: &str =
+    "e.archived = 0 AND (e.expires_at IS NULL OR e.expires_at > unixepoch())";
 
 impl MemoryStore {
     /// Search one user scope with deterministic ranking and bounded results.
@@ -55,7 +59,7 @@ impl MemoryStore {
             ));
         }
         sqlx::query(&format!(
-            "SELECT {} FROM memory_entries WHERE workspace_id = ? AND user_id = ? AND workspace_root = ? AND memory_id = ?",
+            "SELECT {} FROM memory_entries e WHERE workspace_id = ? AND user_id = ? AND workspace_root = ? AND memory_id = ? AND {ACTIVE_ENTRY}",
             record_columns()
         ))
         .bind(index_scope.workspace_id())
@@ -80,8 +84,9 @@ impl MemoryStore {
         ));
         sql.push_bind(fts_literal(query.text.trim()));
         push_search_filters(&mut sql, scope, query);
+        push_project_order(&mut sql, query);
         sql.push(
-            " ORDER BY bm25(memory_entries_fts, 2.0, 1.0) * CASE e.importance WHEN 'high' THEN 1.2 WHEN 'low' THEN 0.8 ELSE 1.0 END ASC, e.occurred_at DESC, e.memory_id ASC LIMIT ",
+            "bm25(memory_entries_fts, 2.0, 1.0) * CASE e.importance WHEN 'high' THEN 1.2 WHEN 'low' THEN 0.8 ELSE 1.0 END ASC, e.occurred_at DESC, e.memory_id ASC LIMIT ",
         );
         sql.push_bind(i64::from(query.limit));
         sql.build()
@@ -104,7 +109,8 @@ impl MemoryStore {
         sql.push_bind(query.text.trim());
         sql.push(")) > 0)");
         push_search_filters(&mut sql, scope, query);
-        sql.push(" ORDER BY CASE WHEN instr(lower(e.title), lower(");
+        push_project_order(&mut sql, query);
+        sql.push("CASE WHEN instr(lower(e.title), lower(");
         sql.push_bind(query.text.trim());
         sql.push(")) > 0 THEN 0 ELSE 1 END ASC, CASE WHEN instr(lower(e.title), lower(");
         sql.push_bind(query.text.trim());
@@ -121,12 +127,23 @@ impl MemoryStore {
     }
 }
 
+fn push_project_order<'a>(sql: &mut QueryBuilder<'a, Sqlite>, query: &'a MemorySearchQuery) {
+    sql.push(" ORDER BY ");
+    if let Some(project_id) = &query.active_project_id {
+        sql.push("CASE WHEN e.project_id = ")
+            .push_bind(project_id)
+            .push(" THEN 0 WHEN e.project_id IS NULL THEN 1 ELSE 2 END, ");
+    }
+}
+
 fn push_search_filters<'a>(
     sql: &mut QueryBuilder<'a, Sqlite>,
     scope: &'a MemoryIndexScope,
     query: &MemorySearchQuery,
 ) {
-    sql.push(" AND e.workspace_id = ")
+    sql.push(" AND ")
+        .push(ACTIVE_ENTRY)
+        .push(" AND e.workspace_id = ")
         .push_bind(scope.workspace_id())
         .push(" AND e.user_id = ")
         .push_bind(scope.user_id())
@@ -191,7 +208,7 @@ fn build_preview(body: &str, query: &str) -> String {
 }
 
 fn record_columns() -> &'static str {
-    "memory_id, title, body, kind, importance, occurred_at, source_date, session_id, source_from_seq, source_until_seq"
+    "memory_id, title, body, kind, importance, occurred_at, source_date, session_id, source_from_seq, source_until_seq, durability, expires_at, archived, project_id, formation"
 }
 
 fn record_columns_with_alias(alias: &str) -> String {
@@ -208,13 +225,34 @@ fn record_from_row(row: &SqliteRow) -> TalosResult<MemoryRecord> {
     let session_id: Option<String> = row.col("session_id")?;
     let source_from_seq = row.opt_u64_col("source_from_seq")?;
     let source_until_seq = row.opt_u64_col("source_until_seq")?;
+    let occurred_at = row.col("occurred_at")?;
     Ok(MemoryRecord {
         memory_id: MemoryId::parse(memory_id).map_err(invalid_stored_memory)?,
         title: row.col("title")?,
         body: row.col("body")?,
         kind: parse_memory_kind(&row.col::<String>("kind")?)?,
         importance: parse_memory_importance(&row.col::<String>("importance")?)?,
-        occurred_at: row.col("occurred_at")?,
+        occurred_at,
+        formation: row
+            .col::<Option<String>>("formation")?
+            .as_deref()
+            .map(talos_memory::FormationStamp::parse)
+            .transpose()
+            .map_err(invalid_stored_memory)?,
+        metadata: DreamMemoryMetadata {
+            durability: MemoryDurability::parse(
+                &row.col::<String>("durability")?,
+                row.col("expires_at")?,
+                occurred_at,
+            )
+            .map_err(invalid_stored_memory)?,
+            archived: row.col("archived")?,
+            project_id: row
+                .col::<Option<String>>("project_id")?
+                .map(MemoryProjectId::parse)
+                .transpose()
+                .map_err(invalid_stored_memory)?,
+        },
         source_date: DreamMemoryDate::parse(&source_date).map_err(invalid_stored_memory)?,
         provenance: decode_provenance(session_id, source_from_seq, source_until_seq)?,
     })

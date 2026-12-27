@@ -100,6 +100,39 @@ pub trait UserWorkspaceMemoryReader: Send + Sync {
 
 /// Trusted, scoped mutation access to User Workspace Memory.
 pub trait UserWorkspaceMemoryWriter: Send + Sync {
+    /// The execution service also uses the trusted Session for capacity recovery.
+    fn apply_in_session<'a>(
+        &'a self,
+        scope: &'a MemoryScope,
+        _session_id: &'a str,
+        update: super::UserWorkspaceMemoryUpdate,
+    ) -> Pin<Box<dyn Future<Output = TalosResult<UserWorkspaceMemorySnapshot>> + Send + 'a>> {
+        use super::UserWorkspaceMemoryUpdate;
+        Box::pin(async move {
+            match update {
+                UserWorkspaceMemoryUpdate::CreateEntry { entry } => {
+                    self.create_entry(scope, entry).await
+                }
+                UserWorkspaceMemoryUpdate::UpdateEntry { key, update } => {
+                    self.update_entry(scope, &key, update).await
+                }
+                UserWorkspaceMemoryUpdate::UpsertEntry { entry } => {
+                    self.upsert_entry(scope, entry).await
+                }
+                UserWorkspaceMemoryUpdate::ReplaceEntry { entry } => {
+                    self.replace_entry(scope, entry).await
+                }
+                UserWorkspaceMemoryUpdate::RemoveEntry { key } => {
+                    self.remove_entry(scope, &key).await
+                }
+                UserWorkspaceMemoryUpdate::ReplaceDocument {
+                    content,
+                    base_version,
+                } => self.replace_document(scope, content, base_version).await,
+            }
+        })
+    }
+
     fn create_entry<'a>(
         &'a self,
         scope: &'a MemoryScope,

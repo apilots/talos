@@ -1,5 +1,7 @@
 mod bundle;
 mod consistency;
+mod maintenance;
+pub use maintenance::{DreamMaintenanceBatch, DreamMerge};
 mod search;
 mod source;
 mod store;

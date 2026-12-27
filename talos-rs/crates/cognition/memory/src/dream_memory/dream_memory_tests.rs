@@ -25,11 +25,13 @@ fn timestamp(year: i32, month: u32, day: u32, hour: u32) -> i64 {
 
 fn batch(from_seq: u64, until_seq: u64) -> MemoryWriteBatch {
     MemoryWriteBatch {
+        project_id: None,
         session_id: "session-1".to_string(),
         occurred_at: timestamp(2026, 8, 27, 9),
         source_from_seq: from_seq,
         source_until_seq: until_seq,
         candidates: vec![MemoryCandidate {
+            ttl_seconds: None,
             title: "Stable preference".to_string(),
             body: "The user prefers concise answers.".to_string(),
             kind: MemoryKind::Preference,
@@ -60,7 +62,7 @@ fn document_round_trip_is_canonical() {
         memory_id.as_str()
     )));
     assert!(markdown.contains(
-        "- **Occurred At:** 1787794200\n- **Session:** session-1\n- **Kind:** preference\n- **Importance:** normal\n- **Source From Seq:** 10\n- **Source Until Seq:** 24\n\nThe user prefers concise answers."
+        "- **Occurred At:** 1787794200\n- **Session:** session-1\n- **Kind:** preference\n- **Importance:** normal\n- **Source From Seq:** 10\n- **Source Until Seq:** 24\n- **Durability:** permanent\n- **Archived:** false\n\nThe user prefers concise answers."
     ));
 
     let parsed = DreamMemoryDocument::parse(context, &markdown).expect("parse round trip");
@@ -163,6 +165,7 @@ fn append_is_idempotent_and_rejects_overlap_or_wrong_partition() {
 
     let mut colliding_batch = batch(30, 40);
     colliding_batch.candidates.push(MemoryCandidate {
+        ttl_seconds: None,
         title: "Stable constraint".to_string(),
         body: "The user requires deterministic updates.".to_string(),
         kind: MemoryKind::Fact,
@@ -218,4 +221,89 @@ fn dream_document_validates_user_and_provider_provenance() {
 
     let bad_provider = user_md.replace("by: user:user-1", "by: provider/unknown");
     assert!(DreamMemoryDocument::parse(ctx, &bad_provider).is_err());
+}
+
+#[test]
+fn lifecycle_metadata_preserves_legacy_entries_and_validates_expiry() {
+    let ctx = context("2026-08-27");
+    let mut request = batch(1, 2);
+    let mut document = DreamMemoryDocument::new(
+        ctx.clone(),
+        MemoryProducer::Provider(AgentProviderKind::Kernel),
+        request.occurred_at,
+    )
+    .unwrap();
+    document.append_batch(&request).unwrap();
+    let legacy = document
+        .render()
+        .unwrap()
+        .replace("- **Durability:** permanent\n- **Archived:** false\n", "");
+    let mut mixed = DreamMemoryDocument::parse(ctx.clone(), &legacy).unwrap();
+    assert_eq!(
+        mixed.entries()[0].metadata(),
+        &DreamMemoryMetadata::default()
+    );
+    assert!(!mixed.entries()[0].has_explicit_metadata());
+    assert_eq!(mixed.render().unwrap(), legacy);
+
+    request.source_from_seq = 3;
+    request.source_until_seq = 4;
+    request.project_id = Some("project-1".into());
+    request.candidates[0].ttl_seconds = std::num::NonZeroU64::new(u64::MAX);
+    assert!(mixed.append_batch(&request).is_err());
+    assert_eq!(mixed.render().unwrap(), legacy);
+    request.candidates[0].ttl_seconds = std::num::NonZeroU64::new(60);
+    mixed.append_batch(&request).unwrap();
+    let rendered = mixed.render().unwrap();
+    assert_eq!(rendered.matches("**Durability:**").count(), 1);
+    assert_eq!(
+        DreamMemoryDocument::parse(ctx.clone(), &rendered)
+            .unwrap()
+            .entries(),
+        mixed.entries()
+    );
+    let expiry = format!("- **Expires At:** {}\n", request.occurred_at + 60);
+    for invalid in [
+        rendered.replace(&expiry, ""),
+        rendered.replace(
+            &expiry,
+            &format!("- **Expires At:** {}\n", request.occurred_at),
+        ),
+        rendered.replace("temporary", "permanent"),
+        rendered.replace("temporary", "unknown"),
+        rendered.replace("Archived:** false", "Archived:** 1"),
+        rendered.replace("project-1", "invalid\tproject"),
+        rendered.replace("- **Archived:** false\n", ""),
+        rendered.replace("- **Durability:** temporary\n", ""),
+    ] {
+        assert!(DreamMemoryDocument::parse(ctx.clone(), &invalid).is_err());
+    }
+    let snapshot = crate::DreamMemoryDaySnapshot::new(
+        ctx.date(),
+        crate::DreamMemoryDayRevision::from_content(Some(&rendered)),
+        mixed.entries().to_vec(),
+    );
+    assert_eq!(
+        snapshot
+            .clone()
+            .for_formation(Some("project-1"), request.occurred_at + 59)
+            .entries(),
+        &mixed.entries()[1..]
+    );
+    assert_eq!(
+        snapshot
+            .clone()
+            .for_formation(None, request.occurred_at)
+            .entries(),
+        &mixed.entries()[..1]
+    );
+    assert!(snapshot
+        .clone()
+        .for_formation(Some("project-2"), request.occurred_at)
+        .entries()
+        .is_empty());
+    assert!(snapshot
+        .for_formation(Some("project-1"), request.occurred_at + 60)
+        .entries()
+        .is_empty());
 }

@@ -9,8 +9,8 @@ use super::entry_codec::{from_knowledge_entry, to_knowledge_entry};
 use super::profile::dream_memory_profile;
 use super::{
     DreamMemoryAppendResult, DreamMemoryDocumentContext, DreamMemoryEntry, DreamMemoryError,
-    DreamMemoryErrorKind, DreamMemoryProvenance, DreamMemoryResult, DreamMemorySourceRange,
-    MemoryId, MemorySessionId,
+    DreamMemoryErrorKind, DreamMemoryMetadata, DreamMemoryProvenance, DreamMemoryResult,
+    DreamMemorySourceRange, MemoryDurability, MemoryId, MemoryProjectId, MemorySessionId,
 };
 use crate::{MemoryProducer, MemoryWriteBatch};
 
@@ -154,6 +154,36 @@ impl DreamMemoryDocument {
         self.insert_entry(entry)
     }
 
+    /// Replace one entry without rebuilding unrelated or legacy blocks.
+    pub fn replace_entry(&mut self, entry: DreamMemoryEntry) -> DreamMemoryResult<()> {
+        entry.validate_for(&self.context)?;
+        let Some(position) = self
+            .entries
+            .iter()
+            .position(|old| old.memory_id() == entry.memory_id())
+        else {
+            return Err(DreamMemoryError::new(
+                DreamMemoryErrorKind::NotFound,
+                "missing Dream Memory entry",
+            ));
+        };
+        if self.entries[position].provenance() != entry.provenance()
+            || self.entries[position].occurred_at() != entry.occurred_at()
+        {
+            return Err(DreamMemoryError::new(
+                DreamMemoryErrorKind::Conflict,
+                "Dream Memory origin changed",
+            ));
+        }
+        let profile = dream_memory_profile(self.context.date(), self.generated.clone())?;
+        self.document = KnowledgeDocument::builder(&profile)
+            .from_markdown(self.document.render()?)
+            .replace_entry(to_knowledge_entry(&entry)?)
+            .build()?;
+        self.entries[position] = entry;
+        Ok(())
+    }
+
     /// Returns all typed entries in canonical file order.
     #[must_use]
     pub fn entries(&self) -> &[DreamMemoryEntry] {
@@ -165,7 +195,8 @@ impl DreamMemoryDocument {
         self.document.render().map_err(Into::into)
     }
 
-    fn insert_entry(&mut self, entry: DreamMemoryEntry) -> DreamMemoryResult<()> {
+    fn insert_entry(&mut self, mut entry: DreamMemoryEntry) -> DreamMemoryResult<()> {
+        entry.initialize_metadata();
         entry.validate_for(&self.context)?;
         let mut entries = self.entries.clone();
         entries.push(entry.clone());
@@ -263,7 +294,17 @@ fn expected_entries(
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>();
             let memory_id = MemoryId::generated(format!("mem_{}", &hex[..32]));
+            let durability = MemoryDurability::from_ttl(batch.occurred_at, candidate.ttl_seconds)?;
             let entry = DreamMemoryEntry::builder()
+                .metadata(DreamMemoryMetadata {
+                    durability,
+                    archived: false,
+                    project_id: batch
+                        .project_id
+                        .clone()
+                        .map(MemoryProjectId::parse)
+                        .transpose()?,
+                })
                 .memory_id(memory_id)
                 .title(normalize_text(&candidate.title))
                 .body(normalize_text(&candidate.body))
@@ -276,7 +317,11 @@ fn expected_entries(
                 })
                 .build()?;
             entry.validate_for(context)?;
-            Ok(entry)
+            if durability.expires_at().is_some() {
+                entry.stamped(Vec::new(), false)
+            } else {
+                Ok(entry)
+            }
         })
         .collect()
 }

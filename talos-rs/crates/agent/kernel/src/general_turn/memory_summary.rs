@@ -5,23 +5,72 @@ use super::dream_memory_prompt::{
 use super::*;
 use talos_llm_provider::Usage;
 
-pub(super) fn validate_memory_candidates(
-    candidates: &[talos_memory::MemoryCandidate],
-) -> TalosResult<()> {
-    if candidates.len() > 8
-        || candidates.iter().any(|candidate| {
-            candidate.title.trim().is_empty()
-                || candidate.body.trim().is_empty()
-                || candidate.title.chars().count() > 160
-                || candidate.body.chars().count() > 1_000
-        })
-    {
-        return Err(talos_error::TalosError::new(
+pub(super) fn resolve_memory_candidates(
+    candidates: Vec<serde_json::Value>,
+    coverage: &CompactSummaryCoverage,
+) -> TalosResult<Vec<talos_memory::MemoryCandidate>> {
+    let invalid = || {
+        TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "memory candidates are invalid".to_string(),
-        ));
+            "memory candidates are invalid",
+        )
+    };
+    if candidates.len() > 8 {
+        return Err(invalid());
     }
-    Ok(())
+    let mut resolved = Vec::new();
+    let mut invalid_ttl = false;
+    for value in candidates {
+        // Resolve untrusted references before decoding into storage's relative TTL type.
+        let source = value.get("source_turn").filter(|field| !field.is_null());
+        let source_time = match source {
+            Some(label) => label
+                .as_u64()
+                .and_then(|seq| coverage.source_times.get(&seq).copied()),
+            None if coverage.source_times.len() == 1 => Some(coverage.occurred_at),
+            None => None,
+        };
+        if let Some(ttl) = value.get("ttl_seconds").filter(|field| !field.is_null()) {
+            if ttl.as_u64().is_none_or(|n| n == 0) {
+                invalid_ttl = true;
+                continue;
+            }
+        } else if source.is_some() {
+            continue;
+        }
+        let mut candidate: talos_memory::MemoryCandidate =
+            serde_json::from_value(value).map_err(|_| invalid())?;
+        if candidate.title.trim().is_empty()
+            || candidate.body.trim().is_empty()
+            || candidate.title.chars().count() > 160
+            || candidate.body.chars().count() > 1_000
+        {
+            return Err(invalid());
+        }
+        if let Some(ttl) = candidate.ttl_seconds {
+            let Some(start) = source_time else { continue };
+            let Ok(durability) = talos_memory::MemoryDurability::from_ttl(start, Some(ttl)) else {
+                invalid_ttl = true;
+                continue;
+            };
+            // Storage anchors all candidates at the batch end. Never turn a spent TTL into None.
+            let Some(remaining) = durability
+                .expires_at()
+                .and_then(|expiry| expiry.checked_sub(coverage.occurred_at))
+                .and_then(|seconds| u64::try_from(seconds).ok())
+                .and_then(std::num::NonZeroU64::new)
+            else {
+                continue;
+            };
+            candidate.ttl_seconds = Some(remaining);
+        }
+        resolved.push(candidate);
+    }
+    // Preserve rejection of invalid-only output, without losing valid siblings.
+    if invalid_ttl && resolved.is_empty() {
+        return Err(invalid());
+    }
+    Ok(resolved)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -128,7 +177,8 @@ impl MemoryFormationParams<'_> {
         &self,
         snapshot: &talos_memory::DreamMemoryDaySnapshot,
         previous: u64,
-        coverage: CompactSummaryCoverage,
+        project_id: Option<String>,
+        coverage: &CompactSummaryCoverage,
         candidates: Vec<talos_memory::MemoryCandidate>,
     ) -> TalosResult<()> {
         self.dream_memory_store
@@ -138,6 +188,7 @@ impl MemoryFormationParams<'_> {
                     snapshot,
                     self.producer.clone(),
                     MemoryWriteBatch {
+                        project_id,
                         session_id: self.session_id.to_string(),
                         occurred_at: coverage.occurred_at,
                         source_from_seq: coverage.covers_from_seq,
@@ -175,11 +226,11 @@ impl CompactableTranscriptUnit<'_> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct CompactSummaryCoverage {
     pub(super) covers_from_seq: u64,
     pub(super) covers_until_seq: u64,
-    pub(super) source_turn_count: usize,
+    source_times: BTreeMap<u64, i64>,
     pub(super) occurred_at: i64,
 }
 
@@ -295,6 +346,11 @@ pub(super) fn render_transcript(units: &[CompactableTranscriptUnit<'_>]) -> Stri
 fn build_compactable_transcript_units(
     context: &crate::SessionPromptContext,
 ) -> Vec<CompactableTranscriptUnit<'_>> {
+    let labels: BTreeMap<_, _> = context
+        .source_turns
+        .iter()
+        .map(|turn| (turn.turn_id.as_str(), turn.completed_event_seq))
+        .collect();
     let mut units: Vec<CompactableTranscriptUnit<'_>> = Vec::new();
     for message in &context.prompt.recent_messages {
         let Some(rendered) = render_transcript_line(message) else {
@@ -307,6 +363,10 @@ fn build_compactable_transcript_units(
             unit.rendered.push('\n');
             unit.rendered.push_str(&rendered);
         } else {
+            let rendered = match labels.get(message.header.turn_id.as_str()) {
+                Some(seq) => format!("[source_turn={seq}] {rendered}"),
+                None => rendered,
+            };
             units.push(CompactableTranscriptUnit {
                 kind: CompactableTranscriptUnitKind::HistoryTurn,
                 header: &message.header,
@@ -438,13 +498,13 @@ pub(super) fn compact_summary_coverage(
     let mut coverage = CompactSummaryCoverage {
         covers_from_seq: first,
         covers_until_seq: first,
-        source_turn_count: 1,
+        source_times: BTreeMap::from([(first, turn.completed_at)]),
         occurred_at: turn.completed_at,
     };
     for (sequence, turn) in covered {
         coverage.covers_until_seq = sequence;
         coverage.occurred_at = turn.completed_at;
-        coverage.source_turn_count += 1;
+        coverage.source_times.insert(sequence, turn.completed_at);
     }
     Ok(Some(coverage))
 }
@@ -454,6 +514,7 @@ async fn request_compaction_output(
     selected_model: &str,
     llm_provider: Arc<dyn LlmProvider>,
     transcript: &str,
+    coverage: &CompactSummaryCoverage,
     snapshot: &talos_memory::DreamMemoryDaySnapshot,
     previous_working_memory: Option<&crate::KernelWorkingMemory>,
 ) -> TalosResult<(CompactionMemoryOutput, Usage)> {
@@ -493,6 +554,11 @@ async fn request_compaction_output(
             "Dream Memory mode mismatch for session '{session_id}'"
         )));
     };
+    let memory_candidates =
+        resolve_memory_candidates(memory_candidates, coverage).map_err(|error| {
+            compaction_summary_error(format!("validate compaction for session '{session_id}'"))
+                .with_source(error)
+        })?;
     let parsed = CompactionMemoryOutput {
         title,
         facts,
@@ -507,10 +573,6 @@ async fn request_compaction_output(
             "compaction title is blank for session '{session_id}'"
         )));
     }
-    validate_memory_candidates(&parsed.memory_candidates).map_err(|error| {
-        compaction_summary_error(format!("validate compaction for session '{session_id}'"))
-            .with_source(error)
-    })?;
     Ok((parsed, response.usage))
 }
 
@@ -588,8 +650,8 @@ pub async fn compact_session_memory(
     let previous_covers_until_seq = compact_cursor
         .map(|cursor| cursor.covers_until_seq)
         .unwrap_or_default();
-    let memory_processed_until_event_seq = memory_progress_store
-        .processed_until_event_seq(session_id)
+    let (memory_processed_until_event_seq, project_id) = memory_progress_store
+        .memory_formation_state(session_id, memory_scope)
         .await?;
     let history = match super::memory_context::load_memory_context(
         session_prompt_context_source,
@@ -660,7 +722,10 @@ pub async fn compact_session_memory(
     };
     let occurred_at = coverage.occurred_at;
     let date = date_for_timestamp(occurred_at, &kernel_config.timezone)?;
-    let snapshot = dream_memory_store.read_day(memory_scope, date).await?;
+    let snapshot = dream_memory_store
+        .read_day(memory_scope, date)
+        .await?
+        .for_formation(project_id.as_deref(), Utc::now().timestamp());
     let selected_model = kernel_config
         .compaction
         .model
@@ -671,6 +736,7 @@ pub async fn compact_session_memory(
         &selected_model,
         llm_provider,
         &history.transcript,
+        &coverage,
         &snapshot,
         previous_working_memory.as_ref(),
     )
@@ -682,7 +748,8 @@ pub async fn compact_session_memory(
             .commit_memory(
                 &snapshot,
                 memory_processed_until_event_seq,
-                coverage,
+                project_id,
+                &coverage,
                 summary.memory_candidates,
             )
             .await?;
@@ -693,7 +760,7 @@ pub async fn compact_session_memory(
         previous_covers_until_seq,
         covers_from_seq = coverage.covers_from_seq,
         covers_until_seq = coverage.covers_until_seq,
-        source_turn_count = coverage.source_turn_count,
+        source_turn_count = coverage.source_times.len(),
         compacted_unit_count = history.unit_count,
         has_working_memory = summary.working_memory.is_some(),
         "compact summary coverage advanced"
@@ -712,7 +779,7 @@ pub async fn compact_session_memory(
                     timestamp: Utc::now(),
                 },
                 covers_until_seq: coverage.covers_until_seq,
-                source_turn_count: coverage.source_turn_count,
+                source_turn_count: coverage.source_times.len(),
                 content: session_summary_content,
                 working_memory: summary.working_memory,
             },

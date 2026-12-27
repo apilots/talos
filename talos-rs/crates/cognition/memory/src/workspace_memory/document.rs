@@ -88,6 +88,49 @@ impl UserWorkspaceMemoryDocument {
         self.rebuild(|builder| Ok(builder.update_entry(key, generic_update)))
     }
 
+    /// Mark only structured model writes. A tool correction to a protected key
+    /// must not make the resulting entry eligible for automatic removal.
+    pub fn apply_model_update(
+        self,
+        update: super::UserWorkspaceMemoryUpdate,
+        origin: super::WorkspaceMemoryOrigin,
+    ) -> KnowledgeFormatResult<Self> {
+        use super::UserWorkspaceMemoryUpdate as Update;
+        let mark = |mut entry: UserWorkspaceMemoryEntry| {
+            if let Some(old) = self.get_entry(&entry.key).filter(|old| !old.is_managed()) {
+                entry.permanent |= old.permanent;
+                entry.managed = None;
+                entry
+            } else {
+                entry.managed_by(origin)
+            }
+        };
+        match update {
+            Update::CreateEntry { entry } => {
+                let entry = mark(entry);
+                self.create_entry(entry)
+            }
+            Update::UpsertEntry { entry } => {
+                let entry = mark(entry);
+                self.upsert_entry(entry)
+            }
+            Update::ReplaceEntry { entry } => {
+                let entry = mark(entry);
+                self.replace_entry(entry)
+            }
+            Update::UpdateEntry { key, update } => {
+                update.validate()?;
+                let Some(old) = self.get_entry(&key) else {
+                    return self.update_entry(&key, update);
+                };
+                let entry = mark(apply_typed_update(old, update));
+                self.replace_entry(entry)
+            }
+            Update::RemoveEntry { key } => self.remove_entry(&key),
+            Update::ReplaceDocument { content, .. } => Self::parse(&content),
+        }
+    }
+
     /// Creates or completely replaces an entry by stable key.
     pub fn upsert_entry(self, entry: UserWorkspaceMemoryEntry) -> KnowledgeFormatResult<Self> {
         self.rebuild(|builder| Ok(builder.upsert_entry(to_knowledge_entry(entry)?)))
@@ -136,6 +179,19 @@ impl UserWorkspaceMemoryDocument {
             .collect()
     }
 
+    /// Build an archive without unrelated entries or user-authored free text.
+    pub fn archive_entries(
+        &self,
+        entries: Vec<UserWorkspaceMemoryEntry>,
+    ) -> KnowledgeFormatResult<String> {
+        let profile = user_workspace_memory_profile(self.generated.clone())?;
+        let mut archive = KnowledgeDocument::builder(&profile).create_document();
+        for entry in entries {
+            archive = archive.create_entry(to_knowledge_entry(entry)?);
+        }
+        archive.build()?.render()
+    }
+
     /// Renders canonical OKF Markdown.
     pub fn render(&self) -> KnowledgeFormatResult<String> {
         self.document.render()
@@ -143,7 +199,13 @@ impl UserWorkspaceMemoryDocument {
 
     /// Renders the dynamic Prompt projection.
     pub fn prompt_view(&self) -> KnowledgeFormatResult<String> {
-        self.document.prompt_view()
+        Ok(self
+            .document
+            .prompt_view()?
+            .lines()
+            .filter(|line| !line.starts_with("- **Managed:** "))
+            .collect::<Vec<_>>()
+            .join("\n"))
     }
 
     fn rebuild(
@@ -228,7 +290,7 @@ fn from_knowledge_entry(entry: &KnowledgeEntry) -> KnowledgeFormatResult<UserWor
         )
     })?;
     let fields = parse_fields(entry.body.as_str())?;
-    UserWorkspaceMemoryEntry::builder()
+    let mut parsed = UserWorkspaceMemoryEntry::builder()
         .key(entry.key.as_str())
         .section(section)
         .title(entry.title.clone())
@@ -246,7 +308,15 @@ fn from_knowledge_entry(entry: &KnowledgeEntry) -> KnowledgeFormatResult<UserWor
             UserWorkspaceMemoryEntryBuilderField::Status,
         )
         .apply_optional("Next", &fields, UserWorkspaceMemoryEntryBuilderField::Next)
-        .build()
+        .build()?;
+    parsed.permanent = matches!(fields.get("Durability"),Some(value) if value=="permanent");
+    parsed.managed = fields.get("Managed").cloned();
+    // Preserve unknown/manual fields in the original document. They disqualify
+    // the block even when the known business fields have not changed.
+    if entry_body(&parsed) != entry.body.as_str() {
+        parsed.managed = None;
+    }
+    Ok(parsed)
 }
 
 trait OptionalBuilderFields {
@@ -299,6 +369,12 @@ fn entry_body(entry: &UserWorkspaceMemoryEntry) -> String {
         if let Some(value) = value {
             fields.push(format!("- **{name}:** {value}"));
         }
+    }
+    if entry.permanent {
+        fields.push("- **Durability:** permanent".into());
+    }
+    if let Some(stamp) = &entry.managed {
+        fields.push(format!("- **Managed:** {stamp}"));
     }
     fields.join("\n")
 }

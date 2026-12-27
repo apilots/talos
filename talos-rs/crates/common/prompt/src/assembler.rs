@@ -410,12 +410,20 @@ pub(crate) fn build_retrieved_memories_section(
     max_items: usize,
     max_chars: usize,
 ) -> Option<PromptSection> {
+    let now = Utc::now().timestamp();
     let lines = memories
         .iter()
+        .filter(|memory| memory.source.is_active_at(now))
         .take(max_items)
         .map(|memory| {
+            let origin = memory
+                .source
+                .project_id
+                .as_deref()
+                .map(|id| format!(" [project: {id}]"))
+                .unwrap_or_default();
             format!(
-                "- {}: {}\n  {}",
+                "- {}{origin}: {}\n  {}",
                 memory.memory_id,
                 memory.title.trim(),
                 memory.body.trim()

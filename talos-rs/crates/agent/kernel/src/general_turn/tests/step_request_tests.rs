@@ -43,6 +43,8 @@ async fn test_build_general_turn_step_request() {
         importance: talos_types::MemoryImportance::High,
         occurred_at: 1,
         source: talos_types::MemorySourceInfo {
+            project_id: Some("project-a".to_string()),
+            expires_at: None,
             date: "2026-07-20".to_string(),
             session_id: None,
             from_seq: None,
@@ -54,8 +56,17 @@ async fn test_build_general_turn_step_request() {
 
     assert!(request.messages.iter().any(|message| {
         message.content.contains("retrieved_memories")
+            && message.content.contains("[project: project-a]")
             && message.content.contains("The user prefers tea.")
     }));
+
+    state.retrieved_memories[0].source.expires_at = Some(2);
+    let after_expiry =
+        build_general_turn_step_request(&prepared, &state, Vec::new(), false, 4, 2_000);
+    assert!(!after_expiry
+        .messages
+        .iter()
+        .any(|message| message.content.contains("The user prefers tea.")));
 
     let tool_output = ChatMessage::tool("lookup", "WebFetch", "Verified dates");
     state.messages.push(tool_output.clone());

@@ -1,4 +1,9 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use talos_memory::{UserWorkspaceMemoryUpdate, WorkspaceMemoryOrigin};
+
+#[path = "workspace_maintenance.rs"]
+mod maintenance;
 
 use chrono::Utc;
 use talos_error::{TalosError, TalosResult};
@@ -13,14 +18,16 @@ use talos_types::{DocUpdateRequest, ExpectedFileVersion};
 use crate::workspace::file::{ensure_workspace_write_version, workspace_revision};
 
 /// Shared filesystem boundary for every User Workspace Memory caller.
-#[derive(Debug, Clone, Default)]
-pub struct UserWorkspaceMemoryService;
+#[derive(Clone, Default)]
+pub struct UserWorkspaceMemoryService {
+    maintenance: Option<Arc<maintenance::Maintenance>>,
+}
 
 impl UserWorkspaceMemoryService {
-    /// Creates the stateless shared service.
+    /// Creates a filesystem service without background maintenance.
     #[must_use]
     pub const fn new() -> Self {
-        Self
+        Self { maintenance: None }
     }
 
     /// Reads raw and parsed state without creating a missing file.
@@ -110,6 +117,16 @@ impl UserWorkspaceMemoryService {
         content: String,
         base_version: ExpectedFileVersion,
     ) -> TalosResult<UserWorkspaceMemorySnapshot> {
+        self.save_document(scope, content, base_version, None).await
+    }
+
+    async fn save_document(
+        &self,
+        scope: &MemoryScope,
+        content: String,
+        base_version: ExpectedFileVersion,
+        archive: Option<String>,
+    ) -> TalosResult<UserWorkspaceMemorySnapshot> {
         let path = memory_path(scope);
         talos_fs::with_file_lock(&path, || async {
             let existing = talos_fs::read_file(&path).await?;
@@ -122,6 +139,9 @@ impl UserWorkspaceMemoryService {
             )?;
             let document = UserWorkspaceMemoryDocument::parse(&content).map_err(map_write_error)?;
             let rendered = document.render().map_err(map_write_error)?;
+            if let Some(archive) = archive {
+                maintenance::save_archive(scope, &archive).await?;
+            }
             talos_fs::write_file(&path, &rendered).await?;
             valid_snapshot(&path, rendered, document).await
         })
@@ -194,6 +214,17 @@ impl UserWorkspaceMemoryReader for UserWorkspaceMemoryService {
 }
 
 impl UserWorkspaceMemoryWriter for UserWorkspaceMemoryService {
+    fn apply_in_session<'a>(
+        &'a self,
+        scope: &'a MemoryScope,
+        session_id: &'a str,
+        update: UserWorkspaceMemoryUpdate,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = TalosResult<UserWorkspaceMemorySnapshot>> + Send + 'a>,
+    > {
+        Box::pin(self.apply_model_update(scope, session_id, None, update))
+    }
+
     fn create_entry<'a>(
         &'a self,
         scope: &'a MemoryScope,
@@ -344,7 +375,7 @@ fn map_write_error(error: KnowledgeFormatError) -> TalosError {
     TalosError::new(
         talos_error::ErrorCode::InvalidRequest,
         format!(
-            "MEMORY.md was not saved: {error}. Shorten the proposed change, or review and explicitly edit the current MEMORY.md before retrying."
+            "MEMORY.md was not saved: {error}. Protected entries require manual review. Shorten the proposed change, or review and explicitly edit the current MEMORY.md before retrying."
         ),
     )
 }

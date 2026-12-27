@@ -51,7 +51,9 @@ impl Tool for MemorySearchTool {
     ) -> TalosResult<ToolOutputPayload> {
         let (reader, scope) = context.require_memory_reader_and_scope("memory_search")?;
         let request: MemorySearchRequest = crate::decode_tool_request(input, "memory_search")?;
-        let response = reader.search(scope, request).await?;
+        let response = reader
+            .search_in_session(scope, context.session_id(), request)
+            .await?;
         ToolOutputPayload::success_json(&response, "serialize memory_search result")
     }
 }

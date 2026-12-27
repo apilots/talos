@@ -44,6 +44,7 @@ fn memory_reflection_defaults_to_enabled_and_can_be_disabled() {
     let disabled: crate::MemoryConfig =
         serde_yaml::from_str("reflection_enabled: false\n").unwrap();
     assert!(default.reflection_enabled);
+    assert!(!default.query_rewrite_enabled);
     assert!(!disabled.reflection_enabled);
 }
 

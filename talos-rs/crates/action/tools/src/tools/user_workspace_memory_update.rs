@@ -83,31 +83,9 @@ impl Tool for UserWorkspaceMemoryUpdateTool {
             )
         })?;
         let update = parse_update(input)?;
-        let snapshot = match update {
-            UserWorkspaceMemoryUpdate::CreateEntry { entry } => {
-                writer.create_entry(scope, entry).await?
-            }
-            UserWorkspaceMemoryUpdate::UpdateEntry { key, update } => {
-                writer.update_entry(scope, &key, update).await?
-            }
-            UserWorkspaceMemoryUpdate::UpsertEntry { entry } => {
-                writer.upsert_entry(scope, entry).await?
-            }
-            UserWorkspaceMemoryUpdate::ReplaceEntry { entry } => {
-                writer.replace_entry(scope, entry).await?
-            }
-            UserWorkspaceMemoryUpdate::RemoveEntry { key } => {
-                writer.remove_entry(scope, &key).await?
-            }
-            UserWorkspaceMemoryUpdate::ReplaceDocument {
-                content,
-                base_version,
-            } => {
-                writer
-                    .replace_document(scope, content, base_version)
-                    .await?
-            }
-        };
+        let snapshot = writer
+            .apply_in_session(scope, context.session_id(), update)
+            .await?;
         let state = match &snapshot {
             UserWorkspaceMemorySnapshot::Missing { .. } => ToolMemoryFileState::Missing,
             UserWorkspaceMemorySnapshot::Valid { .. } => ToolMemoryFileState::Valid,
@@ -137,6 +115,7 @@ fn entry_schema() -> Value {
         "required": ["key", "section", "title", "kind", "summary"],
         "properties": {
             "key": key_schema(),
+            "permanent": {"type":"boolean", "description":"Set true only for explicitly permanent memories."},
             "section": {"enum": ["interaction_guidance", "key_knowledge", "active_context"]},
             "title": {"type": "string", "maxLength": 160},
             "kind": {"enum": ["preference", "fact", "decision", "task", "episode"]},

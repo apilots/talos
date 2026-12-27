@@ -282,7 +282,11 @@ async fn full_memory_reports_rendered_capacity_and_allows_versioned_recovery() {
         .document()
         .unwrap()
         .clone()
-        .create_entry(candidate.clone())
+        .create_entry(
+            candidate
+                .clone()
+                .managed_by(talos_memory::WorkspaceMemoryOrigin::Tool),
+        )
         .unwrap()
         .render()
         .unwrap();
@@ -345,6 +349,9 @@ async fn full_memory_reports_rendered_capacity_and_allows_versioned_recovery() {
     assert_eq!(service.get_entry(&scope, "keep").await.unwrap(), Some(keep));
     assert_eq!(
         service.get_entry(&scope, "new").await.unwrap(),
-        Some(candidate)
+        Some(candidate.managed_by(talos_memory::WorkspaceMemoryOrigin::Tool))
     );
 }
+
+#[path = "workspace_maintenance_tests.rs"]
+mod maintenance;

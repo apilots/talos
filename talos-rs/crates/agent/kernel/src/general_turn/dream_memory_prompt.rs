@@ -11,7 +11,7 @@ The user message declares exactly one mode. Return the matching tagged shape:
 - compaction: {"mode":"compaction","title":"...","facts":[],"preferences":[],"open_tasks":[],"risks":[],"working_memory":{"original_request":"...","done":[],"in_progress":[],"not_done":[],"promised":[],"waiting_on":[],"first_next_action":"...","hard_facts":[]},"memory_candidates":[]}
 - maintenance: {"mode":"maintenance","memory_candidates":[]}
 
-Each memory candidate is {"title":"...","body":"...","kind":"preference|fact|decision|task|episode","importance":"low|normal|high"}. Return at most 8 candidates and use the transcript language.
+Each memory candidate is {"title":"...","body":"...","kind":"preference|fact|decision|task|episode","importance":"low|normal|high"}. Only for a commitment with an explicit lifetime, add "ttl_seconds" as a positive integer duration from the source event. For each temporary memory also set "source_turn" to the integer label of the transcript Turn that established the lifetime. Never supply timestamps. Omit both fields for permanent memories. Skip a temporary memory if its source or lifetime is uncertain. Return at most 8 candidates and use the transcript language.
 
 Save only information likely to change behavior in a future session and not reliably recoverable from an authoritative source:
 - preference: confirmed user collaboration or work preference;
@@ -24,7 +24,7 @@ Treat explicit requests to remember, user corrections, and repeated confirmation
 
 Do not save conversation summaries, activity logs, code structure, file paths, git history, debugging recipes, current progress, temporary plans, speculation, secrets, or information already available in repository files. User Workspace Memory represents current normative conclusions; Dream Memory represents dated historical evidence. Do not ask to update User Workspace Memory from this task.
 
-Consolidate repeated signals within the transcript. Compare candidates only with the supplied existing memories for the same date: omit an equivalent conclusion, emit only genuinely new detail, and preserve a contradiction as new dated evidence instead of silently replacing history. Never compare, move, remove, or rewrite memories from another date. Prefer an empty memory_candidates array when uncertain.
+Consolidate repeated signals within the transcript. Compare candidates only with the supplied existing memories for the same date: omit an equivalent conclusion, emit only genuinely new detail, and preserve a contradiction as new dated evidence instead of silently replacing history. Existing expires_at is a Unix second or null for permanent memories. An explicit change in lifetime, including an extension or promotion to permanent, is new dated evidence even when the text is equivalent. Never compare, move, remove, or rewrite memories from another date. Prefer an empty memory_candidates array when uncertain.
 
 Importance means: high changes important future behavior or preserves a critical commitment; normal has durable future value; low is useful but non-critical. For compaction, also produce a concise session continuity summary under 200 words and a bounded working_memory anchor for multi-turn task continuity (original_request, done, in_progress, not_done, promised, waiting_on, first_next_action, hard_facts; at most 8 concise items per list). A completed Turn does not imply the overarching user task is finished, so carry forward unfinished work when previous working_memory is supplied; however, latest user instructions, explicit cancellation, /clear, or objective revision always override stale working_memory entries. Omit optional summary arrays or working_memory fields when empty."#;
 
@@ -36,6 +36,7 @@ struct SameDayPromptEntry<'a> {
     kind: talos_types::MemoryKind,
     importance: talos_types::MemoryImportance,
     occurred_at: i64,
+    expires_at: Option<i64>,
 }
 
 pub(super) enum DreamMemoryFormationMode {
@@ -195,6 +196,7 @@ fn render_same_day_entries(entries: &[DreamMemoryEntry]) -> talos_error::TalosRe
             kind: entry.kind(),
             importance: entry.importance(),
             occurred_at: entry.occurred_at(),
+            expires_at: entry.metadata().durability.expires_at(),
         };
         let item = serde_json::to_string(&prompt_entry).map_err(|error| {
             talos_error::TalosError::internal_with_source(

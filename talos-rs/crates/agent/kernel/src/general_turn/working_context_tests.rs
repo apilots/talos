@@ -53,6 +53,8 @@ fn tea_preference(body: String) -> talos_types::MemoryInfo {
         importance: talos_types::MemoryImportance::High,
         occurred_at: 1,
         source: talos_types::MemorySourceInfo {
+            project_id: None,
+            expires_at: None,
             date: "2026-07-20".to_string(),
             session_id: None,
             from_seq: None,
