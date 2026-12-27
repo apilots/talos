@@ -277,6 +277,7 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
   "session/history": sessionParams,
   "session/subagents": sessionParams,
   "session/list": emptyParams,
+  "session/count": (params) => isRecord(params) && Object.keys(params).length === 0,
   "session/patch": sessionParams,
   "session/get": sessionParams,
   "session/fork": (params) => sessionParams(params) && hasString(params, "atTurnId") && hasString(params, "requestId"),

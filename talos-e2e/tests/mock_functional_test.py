@@ -267,6 +267,13 @@ class TuiAppServerAndInteractionTests(unittest.TestCase):
             ph2(_req([{"role": "user", "content": "Use the Bash tool to sleep for 30 seconds, then answer with ok"}], tools=["Bash"]))
         self.assertTrue(pv2())  # sleep overflow (3)
 
+    def test_protocol_queue_can_steer_before_the_first_model_request(self):
+        handler, _ = mock_handlers.create_handler("09_app_server/protocol_e2e")
+        sleep = {"role": "user", "content": "Use the Bash tool to sleep for 30 seconds, then answer with ok"}
+        steer = {"role": "user", "content": "Use this instruction instead"}
+        reply = handler(_req([sleep, steer], tools=["Bash"]))
+        self.assertEqual(reply["tool"]["arguments"], {"command": "sleep 30"})
+
     def test_mcp_e2e_handles_snapshot_reference_without_synthetic_titles(self):
         h, v = mock_handlers.create_handler("09_app_server/mcp_e2e")
         p = (

@@ -15,6 +15,19 @@ use talos_app_protocol::requests::{ClientRequest, ClientRequestParams};
 use talos_app_server::{AppServerApplication, TalosApplicationAdapter};
 use talos_auth::RequestIdentity;
 
+impl super::HttpServer {
+    /// Only the typed application endpoint is reachable on the profile listener.
+    /// Install the login check in-process so headers cannot switch auth modes.
+    pub fn local_router(&self) -> axum::Router {
+        axum::Router::new()
+            .route(
+                "/v1/app/request",
+                axum::routing::post_service(self.router()),
+            )
+            .layer(axum::Extension(super::auth::LocalAttachment))
+    }
+}
+
 pub(super) struct DispatchContext {
     identity: RequestIdentity,
     delegated: Option<RelayDelegatedAuth>,

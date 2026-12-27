@@ -58,8 +58,7 @@ def run(cluster):
             with sqlite3.connect(f'file:{cluster.connections_home}/data/talos-connections.db?mode=ro', uri=True) as db:
                 return db.execute('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,)).fetchone()[0]
 
-        # Plugin commands use the TUI execution runtime. A models query alone
-        # only opens the lightweight product runtime and cannot catch a takeover.
+        # Both commands must attach without acquiring ownership or registering a TUI.
         lease = desktop_lease()
         result = command('cli-with-desktop', [cli_binary, 'plugin', 'skill', 'list'])
         require(result.returncode == 0, 'Local CLI execution failed alongside Desktop')
@@ -67,7 +66,7 @@ def run(cluster):
                 'CLI replaced or disconnected the Desktop registration')
         proof('terminal_preserves_live_desktop_lease')
         local = json.loads((home / 'upgrades/state.json').read_text())
-        require(set(local['products']) == {'desktop', 'tui'}, 'Shared home lost a client')
+        require(set(local['products']) == {'desktop'}, 'API commands unexpectedly registered another product')
         require('pending_version' not in local, 'Upgrade did not finish')
         proof('shared_home_records_participating_products')
     finally:
@@ -86,7 +85,12 @@ def run(cluster):
     require(app.returncode == 0, 'Cached app-server authorization failed; inspect app-server-cache.log')
     proof('app_server_existing_owned_session')
     cli = [cli_binary, 'models', '--format', 'json']
-    result = command('cli-cache', cli)
+    host = Desktop(cluster, home, 'auth-cli-host')
+    try:
+        host.call('desktop/computerIdentity')
+        result = command('cli-cache', cli)
+    finally:
+        host.close()
     require(result.returncode == 0, 'Cached CLI authorization failed; inspect cli-cache.log')
     models = json.loads((REPORT / 'cli-cache.stdout').read_text())
     require(isinstance(models, list) and models, 'CLI did not read the owned Computer model catalog')
@@ -99,10 +103,17 @@ def run(cluster):
     cloud = next(process for process in cluster.processes
                  if Path(process.args[0]) == Path(os.environ['TALOS_CLOUD_SERVER_BIN']))
     cluster.stop(cloud)
-    offline = command('cli-cache-offline', cli)
+    missing = command('cli-no-host', cli)
+    require(missing.returncode != 0, 'CLI started another host')
+    host = Desktop(cluster, home, 'auth-offline')
+    try:
+        wait_for(lambda: any((home / 'run/gateways').glob('*.json')), 'offline host registration')
+        offline = command('cli-cache-offline', cli)
+    finally:
+        host.close()
     require(offline.returncode != 0, 'CLI authorized from cache while Auth was offline')
     require(credential_file.read_bytes() == credential, 'Offline validation changed Computer credentials')
-    proof('cli_cached_session_requires_cloud_validation')
+    proof('cli_cached_session_requires_live_gateway')
     for path in REPORT.iterdir():
         if path.suffix not in ('.log', '.stdout'):
             continue

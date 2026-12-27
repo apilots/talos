@@ -128,6 +128,7 @@ TUI_TARGET = 'case:08_tui/controlled_chat'
 EXEC_TARGET = 'case:05_cli/exec_unattended'
 IMAGE_EVIDENCE_TARGET = 'case:05_cli/exec_image_evidence'
 PLUGIN_CLI_TARGET = 'case:05_cli/plugin_lifecycle'
+GATEWAY_CLI_TARGET = 'case:05_cli/gateway_attachment'
 PLUGIN_API_TARGET = 'case:09_app_server/plugin_api_lifecycle'
 MEDIA_OWNERS = ('desktop-media', 'desktop-ipc', 'desktop-server-requests', 'ipc-guard',
                 'ipc.', 'preload.', 'app-server-controller')
@@ -221,7 +222,7 @@ class Impact:
         self.targets['webui'].update(WORKSPACE_CASES['webui'] | {RUNNING_TURN_TARGET})
         for category, cases in PREVIEW_CASES.items():
             self.targets[category].update(cases)
-        self.targets['tui'].update({TUI_TARGET, AUTOMATION_TUI_TARGET, EXEC_TARGET, IMAGE_EVIDENCE_TARGET, PLUGIN_CLI_TARGET, CLI_MOCK_TARGET})
+        self.targets['tui'].update({TUI_TARGET, AUTOMATION_TUI_TARGET, EXEC_TARGET, IMAGE_EVIDENCE_TARGET, PLUGIN_CLI_TARGET, GATEWAY_CLI_TARGET, CLI_MOCK_TARGET})
         self.targets['webui'].add(AUTOMATION_WEB_TARGET)
         self.installer = self.mcp = self.harness = self.is_full = True
 
@@ -247,13 +248,25 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                     result.targets['tui'].add(CLI_MOCK_TARGET)
                     result.targets['server'].add(SERVER_TARGETS['http-chat'])
                 if owner == 'talos-llm-provider' or path.startswith((
-                        'talos-rs/apps/tui/src/cli/',
+                        'talos-rs/apps/tui/src/cli/', 'talos-rs/apps/cli/src/types.rs',
                         'talos-rs/crates/action/tools/src/tools/read',
                         'talos-rs/crates/action/tools/src/runtimes/fs_read')):
                     result.targets['tui'].add(IMAGE_EVIDENCE_TARGET)
-                if path.startswith('talos-rs/apps/tui/src/cli/'):
+                if owner == 'talos-cli' or path.startswith('talos-rs/apps/tui/src/cli/'):
                     result.targets['tui'].update({PLUGIN_CLI_TARGET, CLI_MOCK_TARGET})
                     add_migrated(groups={'06_tools'}, categories={'tui'})
+                if owner == 'talos-cli' or path.startswith((
+                        'talos-rs/apps/tui/src/main.rs',
+                        'talos-rs/crates/gateway/sdk/src/connection',
+                        'talos-rs/crates/gateway/sdk/src/app_server/request.rs',
+                        'talos-rs/crates/gateway/http/src/server/app_request.rs',
+                        'talos-rs/crates/gateway/http/src/server/auth.rs',
+                        'talos-rs/crates/app/talos-base/src/local_gateway.rs',
+                        'talos-rs/crates/app/talos-base/src/desktop_cloud.rs',
+                        'talos-rs/crates/app/talos-base/src/server_routing.rs',
+                        'talos-rs/crates/app/talos-base/src/server_runtime.rs',
+                        'talos-rs/crates/app/talos-base/src/lib.rs')):
+                    result.targets['tui'].add(GATEWAY_CLI_TARGET)
                 if owner == 'talos-plugin':
                     result.targets['tui'].add(PLUGIN_CLI_TARGET)
                     result.targets['server'].add(PLUGIN_API_TARGET)
@@ -262,7 +275,8 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                             'talos-rs/apps/app-server-test-client/src/main.rs',
                             'talos-rs/apps/app-server-test-client/src/scenario.rs'):
                     result.targets['server'].add(PLUGIN_API_TARGET)
-                if path in ('talos-rs/apps/tui/src/cli/mod.rs', 'talos-rs/apps/tui/src/cli/types.rs',
+                if path in ('talos-rs/apps/tui/src/cli/mod.rs', 'talos-rs/apps/cli/src/types.rs',
+                            'talos-rs/apps/cli/src/lib.rs', 'talos-rs/apps/cli/src/model.rs',
                             'talos-rs/apps/tui/src/cli/trajectory.rs', 'talos-rs/apps/tui/src/main.rs', 'talos-rs/apps/tui/src/model_selection.rs'):
                     result.targets['tui'].update({EXEC_TARGET, CLI_MOCK_TARGET})
                     add_migrated(groups={'06_tools'}, categories={'tui'})
@@ -348,6 +362,14 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
             elif path.startswith('talos-e2e/scenarios/23_browser_container/'):
                 for category, cases in CONTAINER_CASES.items():
                     result.targets[category].update(cases)
+            elif path in ('talos-e2e/scripts/gateway_attachment.py',
+                          'talos-e2e/scenarios/05_cli/gateway_attachment.sh'):
+                result.targets['tui'].add(GATEWAY_CLI_TARGET)
+            elif path == 'talos-e2e/scripts/cli_gateway.py':
+                result.targets['tui'].update({GATEWAY_CLI_TARGET, EXEC_TARGET, PLUGIN_CLI_TARGET, CLI_MOCK_TARGET})
+                result.targets['server'].add(AUTOMATION_TARGET)
+                add_migrated(groups={'06_tools'}, categories={'tui'})
+                result.installer = True
             elif path in ('talos-e2e/scripts/exec_image_evidence.py',
                           'talos-e2e/scenarios/05_cli/exec_image_evidence.sh'):
                 result.targets['tui'].add(IMAGE_EVIDENCE_TARGET)
@@ -408,7 +430,7 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                         'talos-e2e/scenarios/05_cli/requirements.json'):
                 result.targets['tui'].add(PLUGIN_CLI_TARGET)
                 if path == 'talos-e2e/scenarios/05_cli/requirements.json':
-                    result.targets['tui'].update({EXEC_TARGET, IMAGE_EVIDENCE_TARGET, CLI_MOCK_TARGET})
+                    result.targets['tui'].update({EXEC_TARGET, IMAGE_EVIDENCE_TARGET, CLI_MOCK_TARGET, GATEWAY_CLI_TARGET})
                     result.targets['server'].add(SERVER_TARGETS['http-chat'])
                 if path == 'talos-e2e/scripts/plugin_cli.py':
                     result.targets['desktop'].update(CONTAINER_CASES['desktop'])
@@ -553,7 +575,8 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
         for category, cases in PREVIEW_CASES.items():
             result.targets[category].update(cases)
     if any(path.startswith(('talos-rs/apps/tui/src/automation',
-                            'talos-rs/apps/tui/src/cli/automation')) for path in paths):
+                            'talos-rs/apps/cli/src/automation', 'talos-rs/apps/cli/src/types.rs',
+                            'talos-rs/apps/cli/src/lib.rs')) for path in paths):
         result.targets['server'].add(AUTOMATION_TARGET)
     # Expand each owner's acceptance independently, then union the results. A
     # TUI+MCP edit must not accidentally take a broader route than those edits alone.

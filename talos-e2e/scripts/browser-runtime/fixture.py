@@ -468,7 +468,10 @@ HTTPServer(('127.0.0.1',18080),H).serve_forever()
             return
         if plugin_packages_only:
             from plugin_cli import remote_packages
-            remote_packages(node, name, remote_cli_environment(document, node, name), REPORT)
+            from cli_gateway import running_host
+            env = remote_cli_environment(document, node, name)
+            with running_host(env):
+                remote_packages(node, name, env, REPORT)
             return
         snapshot = data(http(url + '/v1/browser', {'nodeId': node, 'operation': {'kind': 'read'}}, computer_id=node))
         require(snapshot['host'] == 'docker' and snapshot['enabled'], 'Wrong canonical browser capability')
@@ -494,7 +497,9 @@ HTTPServer(('127.0.0.1',18080),H).serve_forever()
         if os.environ.get('TALOS_E2E_NATIVE_MEDIA')=='1':
             desktop_env = native_media(document,node,name)
             from plugin_cli import remote_cli
-            remote_cli(url,node,name,desktop_env,http,data,REPORT)
+            from cli_gateway import running_host
+            with running_host(desktop_env):
+                remote_cli(url,node,name,desktop_env,http,data,REPORT)
             browser_task(url,node,attachment,'desktop-resumed-task')
         pressure_and_expiry(url,node,http,data,wait,REPORT)
         before=data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'read'}},computer_id=node))

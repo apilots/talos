@@ -28,12 +28,14 @@
     },
     "cli_bash.sh": {
       "binaries": [
-        "cli"
+        "cli",
+        "app_server"
       ]
     },
     "cli_memory_search.sh": {
       "binaries": [
-        "cli"
+        "cli",
+        "app_server"
       ]
     },
     "web_search.sh": {

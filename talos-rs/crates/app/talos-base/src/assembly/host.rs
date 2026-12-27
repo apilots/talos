@@ -64,7 +64,6 @@ impl ExecutionHost {
         self.finished.is_cancelled()
     }
 
-    #[cfg(test)]
     pub fn has_automation_scheduler(&self) -> bool {
         self.scheduler
             .lock()
@@ -144,6 +143,10 @@ impl LocalExecutionPort for ExecutionHost {
 
     fn child_resources(&self, parent: agent_protocol::AgentSessionContext) -> LocalResourceBinder {
         ExecutionHost::child_resources(self, parent)
+    }
+
+    fn has_automation_scheduler(&self) -> bool {
+        self.has_automation_scheduler()
     }
 
     fn start_automation(self: Arc<Self>, automation: Arc<SessionAutomationService>) {

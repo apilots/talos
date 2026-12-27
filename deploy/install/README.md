@@ -24,6 +24,10 @@ The installer selects the requested release bundle for the current supported CPU
 verifies its release checksum, installs immutable product resources, and activates a stable
 launcher.
 
+After installation, `talos` and `talos exec` can run on their own.
+Management commands such as `talos status` require a running, signed-in host
+in the same Talos Home or an [explicit Gateway and user token](../../talos-rs/apps/tui/README.md#migration-for-existing-scripts).
+
 The first command installs TUI without prompting. Use the other commands to install Server or Connections.
 
 ```bash

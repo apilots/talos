@@ -104,7 +104,8 @@ pub struct AppServerClient {
 struct ComputerHttpTransport {
     client: reqwest::Client,
     origin: reqwest::Url,
-    computer_id: String,
+    computer_id: Option<String>,
+    local_attachment: bool,
     access_token: String,
     tasks: crate::TimelineReaders,
 }

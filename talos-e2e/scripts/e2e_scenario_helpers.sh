@@ -169,7 +169,8 @@ prepare_e2e_cli_model() {
 
   cli="${TALOS_E2E_CLI_BIN:-${TALOS_RS_DIR}/target/debug/talos}"
 
-  models_json="$(run_e2e_cli models --format json)"
+  prepare_binary TALOS_E2E_APP_SERVER_BIN app-server app-server
+  models_json="$(python3 "${TALOS_E2E_DIR}/scripts/cli_gateway.py" "${cli}" models --format json)"
   primary_model="$(select_e2e_model_from_cli_json "${models_json}")"
   primary_provider="$(select_e2e_model_provider_from_cli_json "${models_json}" "${primary_model}")"
   if [[ -z "${primary_model}" || -z "${primary_provider}" ]]; then

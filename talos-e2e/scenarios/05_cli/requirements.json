@@ -16,10 +16,15 @@
     ]
   },
   "cases": {
+    "gateway_attachment.sh": {
+      "checks": [],
+      "binaries": ["cli", "app_server", "server"]
+    },
     "full_flow.sh": {
       "model_mode": "mock",
       "binaries": [
-        "cli"
+        "cli",
+        "app_server"
       ]
     },
     "bilingual_chat.sh": {
@@ -39,7 +44,8 @@
       ],
       "checks": [],
       "binaries": [
-        "cli"
+        "cli",
+        "app_server"
       ]
     },
     "exec_unattended.sh": {

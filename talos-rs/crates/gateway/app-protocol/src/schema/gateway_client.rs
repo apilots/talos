@@ -123,6 +123,7 @@ fn http_route_spec(
         "trajectory/readRequest" => ("POST", "/v1/trajectory/request/read", "json"),
         "trajectory/readTool" => ("POST", "/v1/trajectory/tool/read", "json"),
         "trajectory/readPayload" => ("POST", "/v1/trajectory/payload/read", "json"),
+        "session/count" => ("GET", "/v1/session/count", "query"),
         "session/list" => ("GET", "/v1/sessions", "query"),
         "session/get" => ("GET", "/v1/sessions/{sessionId}", "queryRest"),
         "session/patch" => ("PATCH", "/v1/sessions/{sessionId}", "json"),

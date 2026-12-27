@@ -259,7 +259,10 @@ def run():
         start()
         with urllib.request.urlopen(URL, timeout=15) as response:
             assert '/assets/' in response.read().decode(), 'Packaged WebUI missing'
-        subprocess.run(['talos', 'status'], env=env, check=True, capture_output=True, timeout=45)
+        # This anonymous image has no personal login. Target its public loopback API explicitly.
+        status = subprocess.run(['talos', '--gateway', URL, '--token-stdin', 'status'],
+                                input=b'anonymous-fixture\n', env=env, check=True, capture_output=True, timeout=45)
+        assert b'Active sessions:' in status.stdout, 'Packaged CLI did not read Gateway status'
         tui(env)
         llm = api('/v1/llm?nodeId=local')['config']
         llm['custom_providers'][fixture.MODEL_PROVIDER]['models'][0]['name'] = 'Edited after shared TUI'

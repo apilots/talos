@@ -51,8 +51,41 @@ async fn run(
         }
         return Ok(());
     }
-    let mode = cli::parse_terminal_mode();
-    // Both product-only commands and interactive sessions prepare the same home.
+    let mode = match talos_cli::parse(std::env::args_os()) {
+        Ok(mode) => mode,
+        Err(error) => error.exit(),
+    };
+    let (kind, exec) = match mode {
+        talos_cli::Mode::Gateway(command) => {
+            let config = match &command.gateway {
+                Some(endpoint) => {
+                    use std::io::{IsTerminal, Read};
+                    let stdin = std::io::stdin();
+                    if stdin.is_terminal() {
+                        return Err("Pipe a user token to --token-stdin.".into());
+                    }
+                    let mut token = String::new();
+                    stdin.lock().take(16385).read_to_string(&mut token)?;
+                    if token.len() > 16384 {
+                        return Err("Gateway token is too long.".into());
+                    }
+                    talos_sdk::GatewayClientConfig::explicit(
+                        endpoint,
+                        token.trim_end_matches(['\r', '\n']).to_owned().into(),
+                    )?
+                }
+                None => Default::default(),
+            };
+            let mut client = talos_sdk::connect_gateway(config).await?;
+            let result = talos_cli::run_api(command, &mut client, &mut std::io::stdout()).await;
+            let shutdown = SdkGatewayClient::shutdown(&mut client).await;
+            result?;
+            shutdown?;
+            return Ok(());
+        }
+        talos_cli::Mode::Tui => (talos_error::SessionOwnerKind::Tui, None),
+        talos_cli::Mode::Exec(cmd) => (talos_error::SessionOwnerKind::Exec, Some(cmd)),
+    };
     let _home = match talos_base::LocalProduct::Tui.enter().await? {
         talos_base::ClientAccess::Granted(lease) => lease,
         talos_base::ClientAccess::Busy(version) => {
@@ -68,18 +101,13 @@ async fn run(
             return Err(version_help(&version).into());
         }
     };
-    let ownership = cli::session_ownership(&mode);
-    match mode {
-        cli::TerminalMode::Tui => run_embedded_tui(log_guard, ownership).await,
-        cli::TerminalMode::Command(command) => {
-            let mut client = if cli::product_only(&command) {
-                create_product_client(log_guard, cli::needs_execution_management(&command)).await?
-            } else {
-                create_embedded_client(log_guard, ownership).await?
-            };
-            ensure_authenticated(&mut client, CloudLoginClientKind::Cli, "Talos CLI").await?;
-            cli::run_cli_with_client(command, client).await
-        }
+    let ownership = talos_base::SessionOwnershipPolicy { kind };
+    if let Some(cmd) = exec {
+        let mut client = create_embedded_client(log_guard, ownership).await?;
+        ensure_authenticated(&mut client, CloudLoginClientKind::Cli, "Talos CLI").await?;
+        cli::run_exec(client, cmd).await
+    } else {
+        run_embedded_tui(log_guard, ownership).await
     }
 }
 
@@ -106,19 +134,6 @@ async fn create_embedded_client(
     *log_guard = Some(app_server.log_guard);
     let client = EmbeddedServerClient::from_runtime(app_server.runtime).await?;
     Ok(client)
-}
-
-async fn create_product_client(
-    log_guard: &mut Option<talos_logging::LogGuard>,
-    manage_execution: bool,
-) -> Result<EmbeddedServerClient, Box<dyn std::error::Error>> {
-    let options = talos_base::TalosServerOptions {
-        logging_stdout: Some(false),
-        ..Default::default()
-    };
-    let server = talos_base::run_embedded_product_server(Some(&options), manage_execution).await?;
-    *log_guard = Some(server.log_guard);
-    Ok(EmbeddedServerClient::from_product_runtime(server.runtime).await?)
 }
 
 async fn run_embedded_tui(

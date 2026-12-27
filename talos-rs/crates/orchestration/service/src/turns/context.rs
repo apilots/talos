@@ -55,6 +55,7 @@ pub trait LocalExecutionPort: Send + Sync {
     fn is_finished(&self) -> bool;
     fn local_resources(&self) -> LocalResourceBinder;
     fn child_resources(&self, parent: agent_protocol::AgentSessionContext) -> LocalResourceBinder;
+    fn has_automation_scheduler(&self) -> bool;
     fn start_automation(
         self: Arc<Self>,
         automation: Arc<crate::automation::SessionAutomationService>,

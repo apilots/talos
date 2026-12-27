@@ -25,6 +25,7 @@ pub(super) struct SubagentsQuery {
 }
 
 gateway_http_handlers! {
+    query pub(super) count_sessions_handler => count_sessions;
     product_query pub(super) list_sessions_handler => list_sessions;
     path_query_fields pub(super) get_session_handler => get_session [SessionGetQuery, session_id, passive];
     path_json pub(super) patch_session_handler => patch_session [session_id];

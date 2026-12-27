@@ -33,7 +33,16 @@ def _protocol_e2e_handler() -> HandlerResult:
             return aux
 
         last_user, tool_results = _tail_tool_results(body)
-        if "sleep for 30 seconds" in last_user:
+        # The queue client can steer before the first model dispatch. In that
+        # order both inputs belong to the same sleep turn that it interrupts.
+        tail = (body.get("messages") or [])[-2:]
+        users = _role_texts({"messages": tail}, "user")
+        steered_sleep = (
+            len(users) == 2
+            and "sleep for 30 seconds" in users[0]
+            and "Use this instruction instead" in users[1]
+        )
+        if "sleep for 30 seconds" in last_user or steered_sleep:
             if tool_results:
                 raise AssertionError(f"{case_id}: interrupted sleep turn should not reach follow-up round")
             require_tool(case_id, body, "Bash")

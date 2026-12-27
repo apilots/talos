@@ -1,5 +1,6 @@
 """Run the CLI's unattended lifecycle against a controlled loopback provider."""
 
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -14,6 +15,7 @@ from uuid import uuid4
 
 import yaml
 
+from cli_gateway import fixture_login
 from model_protocol_fixture import MODEL, chat_chunks, prepare
 from automation_observation import events as execution_events, node_database
 
@@ -184,7 +186,7 @@ def exercise(root, work, report):
     config = home / "conf/talos.yaml"
     config.parent.mkdir(parents=True)
     server = FixtureState(workspace, home / "data/talos.db", node_database(home))
-    with MockLlmServer(server.handle) as mock:
+    with MockLlmServer(server.handle) as mock, ExitStack() as stack:
         prepare(root / "conf/talos-dev.yaml", config, mock.port, work / "plan.tsv")
         settings = yaml.safe_load(config.read_text())
         settings["gateway"]["auth"] = False
@@ -193,9 +195,11 @@ def exercise(root, work, report):
         settings["agent"]["kernel"]["tools"]["sandbox_policy"]["user_permission_mode"] = "ask_for_approval"
         settings["agent"]["kernel"]["plugins"]["sources"] = []
         config.write_text(yaml.safe_dump(settings))
-        original = config.read_bytes()
         environment = dict(os.environ, TALOS_HOME=str(home), TALOS_CONFIG=str(config),
                            TALOS_RESOURCE_DIR=str(root), TALOS_TUI_NO_BROWSER="1")
+        stack.enter_context(fixture_login(environment))
+        original = config.read_bytes()
+
         def run(case, expected, session, *flags, evidence_name=None):
             evidence_name = evidence_name or case
             trace_file = report / f"{evidence_name}.trajectory.json"
@@ -370,6 +374,15 @@ def exercise(root, work, report):
             assert install.returncode == 0, install.stderr
             installed = json.loads(install.stdout)["install"]
             assert installed["enabled"] and installed["name"] == "while-running", installed
+            listed = subprocess.run(
+                [environment["TALOS_E2E_CLI_BIN"], "plugin", "mcp", "list"],
+                env=environment, cwd=workspace, capture_output=True, text=True, timeout=15)
+            assert listed.returncode == 0, listed.stderr
+            assert any(p["id"] == installed["plugin_id"] for p in json.loads(listed.stdout)["plugins"])
+            denied = subprocess.run(
+                [environment["TALOS_E2E_CLI_BIN"], "goal", "--session", existing, "start", "no scheduler"],
+                env=environment, cwd=workspace, capture_output=True, text=True, timeout=15)
+            assert denied.returncode == 1 and "cannot schedule" in denied.stderr.lower(), denied.stderr
             time.sleep(2)
             assert holder.poll() is None, "owner exited before two scan ticks"
             with sqlite3.connect(database) as db:
@@ -386,8 +399,7 @@ def exercise(root, work, report):
         listed = subprocess.run(
             [environment["TALOS_E2E_CLI_BIN"], "plugin", "mcp", "list"],
             env=environment, cwd=workspace, capture_output=True, text=True, timeout=15)
-        assert listed.returncode == 0, listed.stderr
-        assert any(p["id"] == installed["plugin_id"] for p in json.loads(listed.stdout)["plugins"])
+        assert listed.returncode == 1 and "No matching local Talos Gateway" in listed.stderr, listed.stderr
         run("recovered", 0, crash_session)
         run("recovered-again", 0, crash_session)
         recovered_marker = json.loads(marker_path.read_text())

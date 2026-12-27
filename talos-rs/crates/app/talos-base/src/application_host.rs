@@ -43,7 +43,8 @@ pub(crate) struct ApplicationHost {
     >,
     pub lifecycle: tokio::sync::Mutex<()>,
     pub agent_inventory: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
-    pub reconciliation_stop: tokio_util::sync::CancellationToken,
+    pub local_gateway: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    pub drain_started: tokio_util::sync::CancellationToken,
     pub reconciliation_task: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     pub background: std::sync::Mutex<super::application_account_refresh::RefreshTasks>,
 }
@@ -53,7 +54,7 @@ impl Drop for ApplicationHost {
         if let Some(task) = self.agent_inventory.get_mut().take() {
             task.abort();
         }
-        self.reconciliation_stop.cancel();
+        self.drain_started.cancel();
         if let Some(task) = self.reconciliation_task.get_mut().take() {
             task.abort();
         }
@@ -140,11 +141,11 @@ impl ApplicationHost {
 
     pub(crate) async fn start_background_reconciliation(&self) {
         let mut slot = self.reconciliation_task.lock().await;
-        if self.reconciliation_stop.is_cancelled() || slot.is_some() {
+        if self.drain_started.is_cancelled() || slot.is_some() {
             return;
         }
         let service = self.service.clone();
-        let stop = self.reconciliation_stop.clone();
+        let stop = self.drain_started.clone();
         *slot = Some(tokio::spawn(async move {
             let mut timer = tokio::time::interval(std::time::Duration::from_secs(1));
             timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -162,7 +163,17 @@ impl ApplicationHost {
     }
 
     pub(crate) async fn stop_background_reconciliation(&self) -> TalosResult<()> {
-        self.reconciliation_stop.cancel();
+        self.drain_started.cancel();
+        if let Some(mut listener) = self.local_gateway.lock().await.take() {
+            // Allow admitted requests to finish before tearing down their services.
+            if tokio::time::timeout(std::time::Duration::from_secs(5), &mut listener)
+                .await
+                .is_err()
+            {
+                listener.abort();
+                let _ = listener.await;
+            }
+        }
         if let Some(task) = self.reconciliation_task.lock().await.take() {
             if let Err(error) = task.await {
                 if error.is_panic() {

@@ -893,7 +893,7 @@ if grep -Eq 'TALOS_LLM_|TALOS_WEB_SEARCH_|TALOS_CONFIG|SUPER_SECRET_SENTINEL_KEY
         smoke = subprocess.run(command + ["09_app_server/smoke_e2e.sh"], capture_output=True, text=True, check=True)
         self.assertEqual(smoke.stdout.splitlines(), ["app_server", "test_client"])
         cli = subprocess.run(command + ["06_tools/cli_bash.sh"], capture_output=True, text=True, check=True)
-        self.assertEqual(cli.stdout.splitlines(), ["cli", "mockllm"])
+        self.assertEqual(cli.stdout.splitlines(), ["app_server", "cli", "mockllm"])
         cli_live = subprocess.run(
             command + ["06_tools/cli_bash.sh"],
             env={**os.environ, "TALOS_E2E_MODEL_MODE": "live"},
@@ -901,7 +901,7 @@ if grep -Eq 'TALOS_LLM_|TALOS_WEB_SEARCH_|TALOS_CONFIG|SUPER_SECRET_SENTINEL_KEY
             text=True,
             check=True,
         )
-        self.assertEqual(cli_live.stdout.splitlines(), ["cli"])
+        self.assertEqual(cli_live.stdout.splitlines(), ["app_server", "cli"])
 
 
 if __name__ == "__main__":

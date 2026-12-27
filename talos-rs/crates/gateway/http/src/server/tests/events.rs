@@ -244,6 +244,15 @@ async fn local_count_and_timeline_share_visibility_and_replay_across_adapters() 
     let adapter = TalosApplicationAdapter::new(gateway.clone(), 32);
     assert_eq!(gateway.local_session_count(&owner).await.unwrap(), 1);
     assert_eq!(gateway.local_session_count(&other).await.unwrap(), 0);
+    for (actor, count) in [(&owner, 1), (&other, 0)] {
+        assert_eq!(
+            gateway
+                .count_sessions(actor, Default::default())
+                .await
+                .unwrap(),
+            talos_types::SessionCountResponse { count }
+        );
+    }
     let ids = timeline_ids(&state).await;
     let request = talos_types::SubscribeTimelineRequest {
         session_id: "mock-session".into(),

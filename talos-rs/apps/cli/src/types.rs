@@ -7,6 +7,14 @@ use clap::{Args, Parser, Subcommand};
 #[command(version)]
 #[command(about = "Talos terminal command mode", long_about = None)]
 pub(crate) struct Cli {
+    /// Select a Gateway instead of the running local host (API commands only).
+    #[arg(long, value_name = "URL", requires = "token_stdin")]
+    pub(crate) gateway: Option<String>,
+
+    /// Read the access token for --gateway from stdin.
+    #[arg(long, requires = "gateway")]
+    pub(crate) token_stdin: bool,
+
     /// Terminal command mode command.
     #[command(subcommand)]
     pub(crate) command: Option<Commands>,
@@ -37,7 +45,7 @@ pub(crate) enum Commands {
     Loop(LoopCmd),
     /// Manage Session automation and owner-scoped native Jobs.
     Automation(AutomationCmd),
-    /// System status check.
+    /// Check status on the running Gateway.
     Status,
 }
 
@@ -45,43 +53,43 @@ pub(crate) enum Commands {
 #[command(
     after_help = "Exit codes: 0 completed, 1 execution failed, 2 invalid arguments, 3 waiting for input, 4 session held by another owner.\n--trajectory stays null while the turn is waiting. Waiting is not a terminal turn, so no partial trajectory is written.\nThe last stdout line is JSON: {\"sessionId\",\"turnId\",\"status\":\"completed\"|\"failed\"|\"waiting\"}."
 )]
-pub(crate) struct ExecCmd {
+pub struct ExecCmd {
     /// Session ID to reuse. A new session is created when omitted.
     #[arg(long)]
-    pub(crate) session: Option<String>,
+    pub session: Option<String>,
 
     /// Provider-qualified model override (`provider:model`).
     #[arg(short, long)]
-    pub(crate) model: Option<String>,
+    pub model: Option<String>,
 
     /// User ID for the request context.
     #[arg(long)]
-    pub(crate) user: Option<String>,
+    pub user: Option<String>,
 
     /// Save Full Access for the session. Use only in disposable environments.
     #[arg(long)]
-    pub(crate) dangerously_skip_permissions: bool,
+    pub dangerously_skip_permissions: bool,
 
     /// Write the canonical Turn trajectory response to a new JSON file.
     #[arg(long, value_name = "FILE")]
-    pub(crate) trajectory: Option<std::path::PathBuf>,
+    pub trajectory: Option<std::path::PathBuf>,
 
     /// Write canonical message blocks, including tool arguments and results, to a new JSON file.
     #[arg(long, value_name = "FILE", requires = "trajectory")]
-    pub(crate) transcript: Option<std::path::PathBuf>,
+    pub transcript: Option<std::path::PathBuf>,
 
     /// Append canonical lifecycle, completed-block and usage Agent events as JSONL.
     /// Content is opt-in; completed lines remain available if the process is killed.
     #[arg(long, value_name = "FILE")]
-    pub(crate) events: Option<std::path::PathBuf>,
+    pub events: Option<std::path::PathBuf>,
 
     /// Idempotency key forwarded as client_request_id. A repeat returns the original turn.
     #[arg(long)]
-    pub(crate) request_id: Option<String>,
+    pub request_id: Option<String>,
 
     /// Message to execute.
     #[arg(required = true, trailing_var_arg = true)]
-    pub(crate) message: Vec<String>,
+    pub message: Vec<String>,
 }
 
 #[derive(Subcommand)]
@@ -234,14 +242,14 @@ pub(crate) enum MarketplaceCommand {
 pub(crate) struct GoalCmd {
     /// Existing Session. Automation never creates a cross-Session scheduler.
     #[arg(long)]
-    pub(crate) session: String,
+    pub session: String,
     #[command(subcommand)]
     pub(crate) command: Option<GoalCommands>,
 }
 #[derive(Subcommand)]
 pub(crate) enum GoalCommands {
     Show,
-    /// Run this Goal in the foreground; keep this embedded owner process alive.
+    /// Start this Goal on the host and observe it until it pauses or ends.
     Start {
         #[arg(required = true, trailing_var_arg = true)]
         prompt: Vec<String>,
@@ -263,14 +271,14 @@ pub(crate) enum GoalCommands {
 #[derive(Args)]
 pub(crate) struct LoopCmd {
     #[arg(long)]
-    pub(crate) session: String,
+    pub session: String,
     #[command(subcommand)]
     pub(crate) command: Option<LoopCommands>,
 }
 #[derive(Subcommand)]
 pub(crate) enum LoopCommands {
     List,
-    /// Run this Loop in the foreground; keep this embedded owner process alive.
+    /// Start this Loop on the host and observe it until it stops.
     Start {
         /// Integer minutes, validated by the shared LoopSchedule contract.
         #[arg(long, conflicts_with = "dynamic")]

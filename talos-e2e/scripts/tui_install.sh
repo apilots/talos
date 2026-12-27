@@ -152,11 +152,11 @@ run_installed_tui_acceptance() {
   config_template_path="${talos_home}/conf/talos.yaml.template"
   resource_config_path="${install_root}/current/conf/talos.yaml"
   first_run_log="$(scenario_report_path "installed_tui_first_run.log")"
-  env -u TALOS_RESOURCE_DIR \
+  env -u TALOS_RESOURCE_DIR -u TALOS_CONFIG -u TALOS_GATEWAY_URL -u TALOS_SYSTEM_TOKEN \
     HOME="${isolated_home}" \
     TALOS_HOME="${talos_home}" \
     TALOS_TUI_NO_BROWSER=1 \
-    "${talos_command}" status >"${first_run_log}" 2>&1 &
+    "${talos_command}" tui >"${first_run_log}" 2>&1 &
   first_run_pid=$!
   for _ in {1..120}; do
     if [[ -f "${config_path}" && -f "${config_template_path}" ]]; then
@@ -185,15 +185,12 @@ run_installed_tui_acceptance() {
   cmp -s "${config_template_path}" "${resource_config_path}"
   echo "CASE tui_install_first_run PASS platform=${platform} arch=${architecture} template_initialized=true"
 
-  export TALOS_HOME="${talos_home}"
-  apply_test_config_overrides "${config_path}"
-  unset TALOS_HOME
   status_log="$(scenario_report_path "installed_tui_status.log")"
-  if ! env -u TALOS_RESOURCE_DIR \
+  if ! env -u TALOS_RESOURCE_DIR -u TALOS_CONFIG -u TALOS_GATEWAY_URL -u TALOS_SYSTEM_TOKEN \
     HOME="${isolated_home}" \
     TALOS_HOME="${talos_home}" \
     TALOS_TUI_NO_BROWSER=1 \
-    "${talos_command}" status >"${status_log}" 2>&1; then
+    python3 "${TALOS_E2E_DIR}/scripts/cli_gateway.py" --installed-status "${talos_command}" >"${status_log}" 2>&1; then
     cat "${status_log}" >&2
     exit 1
   fi
@@ -209,11 +206,11 @@ run_installed_tui_acceptance() {
 
   printf '\nlegacy_install_test: true\n' >>"${config_path}"
   printf '# stale template\n' >"${config_template_path}"
-  if ! env -u TALOS_RESOURCE_DIR \
+  if ! env -u TALOS_RESOURCE_DIR -u TALOS_CONFIG -u TALOS_GATEWAY_URL -u TALOS_SYSTEM_TOKEN \
     HOME="${isolated_home}" \
     TALOS_HOME="${talos_home}" \
     TALOS_TUI_NO_BROWSER=1 \
-    "${talos_command}" status >>"${status_log}" 2>&1; then
+    python3 "${TALOS_E2E_DIR}/scripts/cli_gateway.py" --installed-status "${talos_command}" >>"${status_log}" 2>&1; then
     cat "${status_log}" >&2
     exit 1
   fi

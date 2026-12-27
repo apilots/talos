@@ -63,6 +63,62 @@ impl CloudCall {
     }
 }
 
+/// Route the personal host's typed HTTP endpoint through the same Connections
+/// client and account checks as native Desktop requests.
+pub(super) struct PersonalComputerRouter {
+    host: std::sync::Arc<ApplicationHost>,
+    cloud: tokio::sync::OnceCell<DesktopCloud>,
+}
+
+impl PersonalComputerRouter {
+    pub(super) fn new(host: std::sync::Arc<ApplicationHost>) -> Self {
+        Self {
+            host,
+            cloud: Default::default(),
+        }
+    }
+}
+
+impl talos_gateway_http::ProductRequestRouter for PersonalComputerRouter {
+    fn route<'a>(
+        &'a self,
+        actor: Actor,
+        computer_id: String,
+        request: axum::extract::Request,
+    ) -> talos_gateway_http::ProductRouteFuture<'a> {
+        use axum::{extract::FromRequest, response::IntoResponse, Json};
+        use talos_app_protocol::requests::ClientRequestParams;
+        use talos_gateway_http::ProductRoute;
+
+        Box::pin(async move {
+            if computer_id == self.host.local_computer_id().await? {
+                return Ok(ProductRoute::Local(request));
+            }
+            let Json(params) = Json::<ClientRequestParams>::from_request(request, &())
+                .await
+                .map_err(|_| {
+                    TalosError::new(ErrorCode::InvalidRequest, "Invalid Computer request.")
+                })?;
+            let request = ClientRequest {
+                computer_id: Some(computer_id),
+                method: params.method(),
+                params,
+            };
+            let call = CloudCall::for_request(&actor, &request, &self.host)
+                .await?
+                .ok_or_else(TalosError::authorization_denied)?;
+            let cloud = self
+                .cloud
+                .get_or_try_init(|| async { DesktopCloud::new(&self.host.config.connections) })
+                .await?;
+            let data = cloud.send(&actor, call).await?;
+            Ok(ProductRoute::Remote(
+                Json(ApiResponse::success(data)).into_response(),
+            ))
+        })
+    }
+}
+
 pub(super) struct DesktopCloud {
     client: Client,
     origin: Url,

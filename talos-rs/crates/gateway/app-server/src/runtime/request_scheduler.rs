@@ -72,6 +72,7 @@ impl RequestClass {
             | ClientMethod::ComputerLocal
             | ClientMethod::DesktopComputerIdentity
             | ClientMethod::AuthSessionRead
+            | ClientMethod::SessionCount
             | ClientMethod::SessionList
             | ClientMethod::SessionGet
             | ClientMethod::SessionSubagents

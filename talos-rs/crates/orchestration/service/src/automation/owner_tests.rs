@@ -236,6 +236,77 @@ fn create_goal() -> AutomationAction {
     }
 }
 
+#[tokio::test]
+async fn external_start_requires_a_live_scheduler_before_mutation() {
+    let home = tempfile::tempdir().unwrap();
+    let store = open_journal(home.path()).await;
+    let fixture = execution_host(&home, store, None, &uuid::Uuid::new_v4().to_string()).await;
+    let settings = fixture._settings.read().unwrap().clone();
+    seed_session_record(&fixture.sessions, &fixture.agents, "cli", None, &settings).await;
+    let actor =
+        crate::Actor::regular("user-1").with_request_origin(talos_auth::RequestOrigin::Remote);
+    let missing = fixture
+        .service
+        .execute_automation(
+            &actor,
+            talos_types::AutomationRequest {
+                session_id: "absent".into(),
+                action: create_goal(),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(!missing.is_code(talos_error::ErrorCode::ServiceUnavailable));
+    for action in [
+        create_goal(),
+        AutomationAction::Goal {
+            action: GoalAction::Resume {
+                goal_id: "absent".into(),
+            },
+        },
+        AutomationAction::Loop {
+            action: talos_types::LoopAction::Create {
+                prompt: "task".into(),
+                schedule: talos_types::LoopSchedule::ModelDecided {},
+            },
+        },
+    ] {
+        let result = fixture
+            .service
+            .execute_automation(
+                &actor,
+                talos_types::AutomationRequest {
+                    session_id: "cli".into(),
+                    action,
+                },
+            )
+            .await;
+        assert!(result
+            .unwrap_err()
+            .is_code(talos_error::ErrorCode::ServiceUnavailable));
+    }
+    let snapshot = fixture
+        .service
+        .session_automation(&actor, "cli")
+        .await
+        .unwrap();
+    assert!(snapshot.goal.is_none() && snapshot.loops.is_empty());
+    fixture.service.start_session_automation().unwrap();
+    let result = fixture
+        .service
+        .execute_automation(
+            &actor,
+            talos_types::AutomationRequest {
+                session_id: "cli".into(),
+                action: create_goal(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(result.created_object.is_some());
+    fixture.host.shutdown().await.unwrap();
+}
+
 async fn exercise_local() {
     let home = tempfile::tempdir().unwrap();
     let store = open_journal(home.path()).await;

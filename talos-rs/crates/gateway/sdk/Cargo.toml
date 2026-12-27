@@ -7,10 +7,12 @@ license.workspace = true
 description = "Talos SDK library for connecting to App Server and gateway APIs"
 
 [dependencies]
-reqwest = { workspace = true, features = ["stream"] }
+reqwest = { workspace = true, features = ["stream", "rustls-tls"] }
 futures-util.workspace = true
 uuid.workspace = true
 talos-logging.workspace = true
+talos-config.workspace = true
+talos-fs.workspace = true
 async-trait = { workspace = true }
 base64 = { workspace = true }
 bytes = { workspace = true }
@@ -24,6 +26,7 @@ talos-auth = { workspace = true }
 talos-error = { workspace = true }
 
 [dev-dependencies]
+tempfile = "3"
 axum = "0.7"
 tokio = { workspace = true, features = ["test-util"] }
 

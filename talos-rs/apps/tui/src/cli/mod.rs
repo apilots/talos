@@ -1,9 +1,4 @@
-//! Talos terminal command mode.
-//!
-//! This module provides non-interactive terminal commands through the same
-//! embedded runtime and TUI gateway adapter used by interactive mode.
-
-use clap::Parser;
+//! Execute one non-interactive Turn on the embedded terminal host.
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Write;
@@ -23,144 +18,20 @@ use talos_tui::{
 use tokio::sync::mpsc;
 use tokio::sync::Mutex;
 
-mod automation;
-mod plugin;
 mod trajectory;
-mod types;
 
+use talos_cli::ExecCmd;
 use trajectory::ExecObservation;
-use types::{Cli, Commands, ExecCmd, ModelsCmd, SessionCommands};
 
-pub(crate) enum TerminalMode {
-    Tui,
-    Command(Commands),
-}
-
-pub(crate) fn session_ownership(mode: &TerminalMode) -> talos_base::SessionOwnershipPolicy {
-    let kind = match mode {
-        TerminalMode::Tui => talos_error::SessionOwnerKind::Tui,
-        TerminalMode::Command(Commands::Exec(_)) => talos_error::SessionOwnerKind::Exec,
-        TerminalMode::Command(_) => talos_error::SessionOwnerKind::Cli,
-    };
-    talos_base::SessionOwnershipPolicy { kind }
-}
-
-/// Only these management commands need the existing local execution journal.
-pub(crate) fn needs_execution_management(command: &Commands) -> bool {
-    matches!(
-        command,
-        Commands::Goal(_) | Commands::Loop(_) | Commands::Automation(_) | Commands::Session(_)
-    )
-}
-
-/// Product management commands coexist with the foreground executor.
-pub(crate) fn product_only(command: &Commands) -> bool {
-    match command {
-        Commands::Session(_) | Commands::Models(_) | Commands::Status => true,
-        Commands::Goal(command) => !matches!(
-            command.command,
-            Some(types::GoalCommands::Start { .. } | types::GoalCommands::Resume)
-        ),
-        Commands::Loop(command) => {
-            !matches!(command.command, Some(types::LoopCommands::Start { .. }))
-        }
-        Commands::Automation(command) => {
-            matches!(command.command, types::AutomationCommands::List { .. })
-        }
-        _ => false,
-    }
-}
-
-pub(crate) fn parse_terminal_mode() -> TerminalMode {
-    let cli = Cli::parse();
-    match cli.command {
-        None | Some(Commands::Tui) => TerminalMode::Tui,
-        Some(command) => TerminalMode::Command(command),
-    }
-}
-
-pub(crate) async fn run_cli_with_client(
-    command: Commands,
-    mut client: EmbeddedServerClient,
+pub(crate) async fn run_exec(
+    client: EmbeddedServerClient,
+    cmd: ExecCmd,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    if let Commands::Plugin(command) = command {
-        let result = plugin::execute(&mut client, command).await;
-        let shutdown_result = talos_sdk::GatewayClient::shutdown(&mut client).await;
-        let response = result?;
-        shutdown_result?;
-        println!("{}", serde_json::to_string_pretty(&response)?);
-        return Ok(());
-    }
     let client = Arc::new(Mutex::new(client));
-    let result = match command {
-        Commands::Exec(cmd) => execute_exec_command(client.clone(), cmd).await,
-        Commands::Models(cmd) => execute_models_command(client.clone(), cmd).await,
-        Commands::Session(cmd) => execute_session_command(client.clone(), cmd).await,
-        Commands::Status => execute_status_command(client.clone()).await,
-        Commands::Goal(cmd) => {
-            run_foreground_result(client.clone(), automation::goal(client.clone(), cmd).await).await
-        }
-        Commands::Loop(cmd) => {
-            run_foreground_result(
-                client.clone(),
-                automation::loop_task(client.clone(), cmd).await,
-            )
-            .await
-        }
-        Commands::Automation(cmd) => {
-            print_automation_result(automation::management(client.clone(), cmd).await)
-        }
-        Commands::Tui | Commands::Plugin(_) => unreachable!(),
-    };
+    let result = execute_exec_command(client.clone(), cmd).await;
     let shutdown_result = client.shutdown().await;
     result?;
     shutdown_result?;
-    Ok(())
-}
-
-async fn run_foreground_result(
-    client: Arc<Mutex<EmbeddedServerClient>>,
-    result: talos_error::TalosResult<automation::CommandOutput>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let output = result?;
-    println!("{}", serde_json::to_string_pretty(&output.value)?);
-    if let Some((session, object)) = output.foreground {
-        eprintln!("Keeping this embedded automation owner in the foreground. Keep this process running; Ctrl-C retains the existing process termination behavior.");
-        // The observer stays read-only. This explicit command owns progression
-        // until it observes completion or exits, without starting a host scheduler.
-        let owner = client.lock().await.request_handle();
-        let observer =
-            talos_tui::wait_for_session_automation(client, session.clone(), object.clone());
-        tokio::pin!(observer);
-        let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        tick.tick().await;
-        loop {
-            tokio::select! {
-                biased;
-                result = &mut observer => {
-                    result?;
-                    break;
-                }
-                _ = tick.tick() => {
-                    if let Err(error) = owner.advance_foreground_automation(&session, &object).await {
-                        if !error.is_code(ErrorCode::SessionHeld)
-                            && !error.is_code(ErrorCode::ActiveTurnRunning)
-                        {
-                            return Err(error.into());
-                        }
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-fn print_automation_result(
-    result: talos_error::TalosResult<serde_json::Value>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    println!("{}", serde_json::to_string_pretty(&result?)?);
     Ok(())
 }
 
@@ -287,79 +158,6 @@ async fn resolve_cli_model_selection(
     selection_for_key(&models, model_key, /*reasoning_effort*/ None).ok_or_else(|| {
         format!("model '{model_key}' is not available in the current model catalog").into()
     })
-}
-
-async fn execute_models_command(
-    client: Arc<dyn TerminalGatewayClient>,
-    cmd: ModelsCmd,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let models = client.list_models(Default::default()).await?.models;
-    if cmd.format == "json" {
-        println!("{}", serde_json::to_string_pretty(&models)?);
-    } else {
-        println!("Available models:");
-        for (i, model) in models.iter().enumerate() {
-            println!("{}. {} ({})", i, model.model.id, model.provider);
-        }
-    }
-    Ok(())
-}
-
-async fn execute_session_command(
-    client: Arc<dyn TerminalGatewayClient>,
-    cmd: SessionCommands,
-) -> Result<(), Box<dyn std::error::Error>> {
-    match cmd {
-        SessionCommands::List { limit } => {
-            let sessions = client.list_sessions().await?;
-            println!("Active Sessions:");
-            for (i, session) in sessions.iter().take(limit).enumerate() {
-                println!(
-                    "{}. ID: {} | Model: {}:{} | Messages: {}",
-                    i,
-                    session.id,
-                    session.model_selection.model_ref.provider,
-                    session.model_selection.model_ref.id,
-                    session.message_count
-                );
-            }
-        }
-        SessionCommands::Info { session_id } => {
-            let session = client.get_session(&session_id).await?;
-            println!("Session Info:");
-            println!("  ID: {}", session.id);
-            println!(
-                "  Model: {}:{}",
-                session.model_selection.model_ref.provider, session.model_selection.model_ref.id
-            );
-            println!("  Messages: {}", session.message_count);
-        }
-        SessionCommands::SetModel { session_id, model } => {
-            let model_selection = resolve_cli_model_selection(client.as_ref(), &model).await?;
-            let session = client
-                .update_session_model_selection(&session_id, &model_selection)
-                .await?;
-            println!("Session model updated:");
-            println!("  ID: {}", session.id);
-            println!(
-                "  Model: {}:{}",
-                session.model_selection.model_ref.provider, session.model_selection.model_ref.id
-            );
-        }
-    }
-    Ok(())
-}
-
-async fn execute_status_command(
-    client: Arc<Mutex<EmbeddedServerClient>>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    // Status only needs the primary Session count, even when Server owns the execution runtime.
-    let session_count = client.lock().await.local_session_count().await?;
-    let models = client.list_models(Default::default()).await?.models;
-    println!("Status: Talos runtime accessible");
-    println!("Active sessions: {session_count}");
-    println!("Available models: {}", models.len());
-    Ok(())
 }
 
 async fn render_timeline_events(

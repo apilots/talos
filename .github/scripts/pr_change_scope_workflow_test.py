@@ -126,7 +126,7 @@ class WorkflowTests(unittest.TestCase):
         selected = plan(['talos-e2e/scenarios/05_cli/full_flow.sh'])['categories']['tui']['scenarios']['include']
         self.assertEqual(len(selected), 1)
         task = selected[0]
-        self.assertEqual(set(task['binaries']), {'cli', 'mockllm', 'sandbox'})
+        self.assertEqual(set(task['binaries']), {'cli', 'app_server', 'mockllm', 'sandbox'})
         self.assertFalse(task['contract_auth'])
         for binary in task['binaries']:
             self.binary(binary)
@@ -139,6 +139,7 @@ class WorkflowTests(unittest.TestCase):
         for _, kwargs in self.calls:
             self.assertEqual(kwargs['env']['TALOS_E2E_MODEL_MODE'], 'mock')
             self.assertNotIn('TALOS_E2E_CONTRACT_AUTH', kwargs['env'])
+            self.assertEqual(kwargs['env']['TALOS_E2E_APP_SERVER_BIN'], str(self.root / 'output/ci-binaries/app-server'))
             self.assertEqual(kwargs['env']['TALOS_E2E_MOCKLLM_BIN'], str(self.root / 'output/ci-binaries/mockllm'))
             self.assertEqual(kwargs['env']['TALOS_E2E_CLI_BIN'], str(self.root / 'output/ci-binaries/talos'))
             self.assertEqual(kwargs['env']['TALOS_E2E_SANDBOX_BIN'], str(self.root / 'output/ci-binaries/talos-linux-sandbox-launcher'))

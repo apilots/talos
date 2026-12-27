@@ -5584,6 +5584,8 @@ dependencies = [
  "bytes",
  "chrono",
  "futures-util",
+ "hyper",
+ "hyper-util",
  "opendal",
  "rcgen",
  "reqwest 0.12.28",
@@ -5674,6 +5676,19 @@ dependencies = [
  "tokio-util",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "talos-cli"
+version = "0.1.25-SNAPSHOT"
+dependencies = [
+ "clap",
+ "serde",
+ "serde_json",
+ "talos-error",
+ "talos-sdk",
+ "talos-types",
+ "tokio",
 ]
 
 [[package]]
@@ -6226,9 +6241,12 @@ dependencies = [
  "talos-agent-api",
  "talos-app-protocol",
  "talos-auth",
+ "talos-config",
  "talos-error",
+ "talos-fs",
  "talos-logging",
  "talos-types",
+ "tempfile",
  "tokio",
  "uuid",
 ]
@@ -6445,13 +6463,13 @@ dependencies = [
  "async-trait",
  "bytes",
  "chrono",
- "clap",
  "crossterm",
  "image",
  "ratatui",
  "serde",
  "serde_json",
  "talos-base",
+ "talos-cli",
  "talos-error",
  "talos-logging",
  "talos-sdk",

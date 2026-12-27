@@ -69,9 +69,13 @@ impl SessionAutomationService {
                     cancelled_boundary,
                 );
             }
-            let progression: TalosResult<()> = self
-                .advance_automation(binding, bind, chrono::Utc::now().timestamp(), true)
-                .await;
+            let progression = Box::pin(self.advance_automation(
+                binding,
+                bind,
+                chrono::Utc::now().timestamp(),
+                true,
+            ))
+            .await;
             if let Err(error) = progression {
                 talos_logging::report_error(&error);
             }
