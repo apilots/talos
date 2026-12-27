@@ -525,6 +525,8 @@ export class TalosClient {
     list: (query?: AppProtocol.MemoryFileListRequest) => this.httpCall("memory/file/list", query ?? {}),
     get: (request: AppProtocol.MemoryFileReadRequest) => this.httpCall("memory/file/read", request),
     put: (request: AppProtocol.MemoryFileWriteRequest) => this.httpCall("memory/file/write", request),
+    listEntries: (query: AppProtocol.MemoryEntryListRequest = {}, options?: RequestControlOptions) =>
+      this.httpCall("memory/entry/list", query, options?.signal),
     search: (query: AppProtocol.MemorySearchRequest, options?: RequestControlOptions) =>
       this.httpCall("memory/search", query, options?.signal),
     getEntry: (request: AppProtocol.MemoryGetRequest) => this.httpCall("memory/get", request),

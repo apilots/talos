@@ -63,6 +63,7 @@ macro_rules! for_each_environment_method {
             (list_memory_files, (talos_types::MemoryFileListRequest), talos_types::MemoryFileListResponse, (|_: &talos_types::MemoryFileListRequest| false))
             (read_memory_file, (talos_types::MemoryFileReadRequest), talos_types::MemoryFileReadResponse, (|_: &talos_types::MemoryFileReadRequest| false))
             (write_memory_file, (talos_types::MemoryFileWriteRequest), talos_types::MemoryFileWriteResponse, (|_: &talos_types::MemoryFileWriteRequest| false))
+            (list_memory_entries, (talos_types::MemoryEntryListRequest), talos_types::MemoryEntryListResponse, (|_: &talos_types::MemoryEntryListRequest| false))
             (search_memory, (talos_types::MemorySearchRequest), talos_types::MemorySearchResponse, (|_: &talos_types::MemorySearchRequest| false))
             (get_memory, (talos_types::MemoryGetRequest), talos_types::MemoryGetResponse, (|_: &talos_types::MemoryGetRequest| false))
             // ManagedFiles

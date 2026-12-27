@@ -6954,6 +6954,24 @@
           "properties": {
             "method": {
               "enum": [
+                "memory/entry/list"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/MemoryEntryListRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "memory/search"
               ],
               "type": "string"
@@ -9565,6 +9583,9 @@
         "mcp/server/list": {
           "$ref": "#/definitions/McpServerListResponse"
         },
+        "memory/entry/list": {
+          "$ref": "#/definitions/MemoryEntryListResponse"
+        },
         "memory/file/list": {
           "$ref": "#/definitions/MemoryFileListResponse"
         },
@@ -9821,6 +9842,7 @@
         "mcp/server/credentials/update",
         "mcp/server/import",
         "mcp/server/list",
+        "memory/entry/list",
         "memory/file/list",
         "memory/file/read",
         "memory/file/write",
@@ -12189,6 +12211,97 @@
         "streamableHttp"
       ],
       "type": "string"
+    },
+    "MemoryEntryListRequest": {
+      "properties": {
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "importance": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MemoryImportance"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kinds": {
+          "default": null,
+          "items": {
+            "$ref": "#/definitions/MemoryKind"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "limit": {
+          "default": null,
+          "description": "Page size, from 1 to 100. Defaults to 30.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "nodeId": {
+          "default": null,
+          "description": "Omitted or null selects the local Computer.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "query": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sinceAt": {
+          "default": null,
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "untilAt": {
+          "default": null,
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "MemoryEntryListResponse": {
+      "properties": {
+        "data": {
+          "items": {
+            "$ref": "#/definitions/MemorySearchHit"
+          },
+          "type": "array"
+        },
+        "nextCursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "type": "object"
     },
     "MemoryFileDetail": {
       "properties": {
@@ -22387,6 +22500,9 @@
     "mcp_server_list_response": {
       "$ref": "#/definitions/McpServerListResponse"
     },
+    "memory_entry_list_response": {
+      "$ref": "#/definitions/MemoryEntryListResponse"
+    },
     "memory_file_list_response": {
       "$ref": "#/definitions/MemoryFileListResponse"
     },
@@ -22715,6 +22831,7 @@
     "mcp_authentication_response",
     "mcp_authentication_start_response",
     "mcp_server_list_response",
+    "memory_entry_list_response",
     "memory_file_list_response",
     "memory_file_read_response",
     "memory_file_write_response",

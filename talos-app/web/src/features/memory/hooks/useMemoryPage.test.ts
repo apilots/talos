@@ -5,6 +5,7 @@ import { createQueryWrapper } from "@/shared/test/query-wrapper";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { useActiveEntries } from "./useActiveEntries";
 import { getTodayDateString, useMemoryPage } from "./useMemoryPage";
 
 const listMemoryFiles = vi.fn();
@@ -271,4 +272,25 @@ describe("useMemoryPage helpers", () => {
     expect(result.current.selectedDetail.version_token).toBe("");
     expect(result.current.selectedDetail.content).toBe("");
   });
+});
+
+it("removes cached hits at their expiry even without a refetch", () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(1000);
+    const items = [1, 2, 3, undefined].map((expiresAt) => ({
+      memoryId: String(expiresAt), kind: "fact" as const, importance: "normal" as const,
+      preview: "", title: "", occurredAt: 1, rank: 0,
+      source: { date: "1970-01-01", sessionId: null, fromSeq: null, untilSeq: null, expiresAt },
+    }));
+    const { result, unmount } = renderHook(() => useActiveEntries(items));
+    expect(result.current).toEqual(items.slice(1));
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(result.current).toEqual(items.slice(2));
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(result.current).toEqual(items.slice(3));
+    unmount();
+  } finally {
+    vi.useRealTimers();
+  }
 });

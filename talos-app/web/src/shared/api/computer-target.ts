@@ -96,6 +96,7 @@ export function bindComputerTarget(
       list: async request => (await owner(request)).memory.list({ ...target, ...request }),
       get: async request => (await owner(request)).memory.get({ ...target, ...request }),
       put: async request => (await owner(request)).memory.put({ ...target, ...request }),
+      listEntries: async (request, options) => (await owner(request)).memory.listEntries({ ...target, ...request }, options),
       search: async (request, options) => (await owner(request)).memory.search({ ...target, ...request }, options),
       getEntry: async request => (await owner(request)).memory.getEntry({ ...target, ...request }),
     },

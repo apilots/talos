@@ -447,6 +447,16 @@ impl NodeEnvironment for Manager {
             })
         })
     }
+    fn list_memory_entries(
+        &self,
+        context: EnvironmentContext,
+        params: MemoryEntryListRequest,
+    ) -> AgentFuture<'_, TalosResult<MemoryEntryListResponse>> {
+        Box::pin(async move {
+            let (actor, memory) = self.workspace.memory(&context)?;
+            memory.list_entries(&actor, params).await
+        })
+    }
     fn search_memory(
         &self,
         context: EnvironmentContext,

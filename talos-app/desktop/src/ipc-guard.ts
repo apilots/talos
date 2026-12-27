@@ -227,6 +227,7 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
   "fs/directory/read": fsDirectoryReadParams,
   "git/checkout/read": gitCheckoutParams,
   "git/worktree/manage": gitWorktreeManageParams,
+  "memory/entry/list": emptyParams,
   "memory/file/list": emptyParams,
   "memory/file/read": (params) => hasString(params, "date"),
   "memory/file/write": (params) => hasString(params, "date") && hasString(params, "content"),

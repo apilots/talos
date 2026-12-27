@@ -14,6 +14,8 @@ use talos_memory::{
     MemorySessionId, MemoryTimezone, MemoryUserId, MemoryWriteBatch,
 };
 
+#[path = "entry_list_tests.rs"]
+mod entry_list_tests;
 #[path = "maintenance_tests.rs"]
 mod maintenance_tests;
 #[path = "workspace_scope_tests.rs"]
@@ -494,6 +496,13 @@ async fn rebuild_replaces_changed_sources_and_isolates_workspace_user_root_scope
         .await
         .expect("changed rebuild");
 
+    let (listed, next) = store
+        .list_entries(&user_one, &Default::default())
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].preview, "beta memory");
+    assert!(next.is_none());
     assert_eq!(search_len(&store, &user_one, "alpha").await, 0);
     assert_eq!(search_len(&store, &user_one, "beta").await, 1);
     assert_eq!(
@@ -974,6 +983,11 @@ async fn lifecycle_survives_edits_archive_rebuild_and_restore() {
         first.metadata.project_id.as_ref().unwrap().as_str(),
         "project-a"
     );
+    let (listed, _) = store
+        .list_entries(&scope, &Default::default())
+        .await
+        .unwrap();
+    assert_eq!(listed[0].memory.metadata, first.metadata);
     let id = first.memory_id.as_str();
     let date = "2026-07-17";
     let path = workspace.path().join("memory/2026-07-17.md");
@@ -998,6 +1012,12 @@ async fn lifecycle_survives_edits_archive_rebuild_and_restore() {
         .is_err());
     write_current_batch(&store, &scope, &batch).await.unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), archived);
+    assert!(store
+        .list_entries(&scope, &Default::default())
+        .await
+        .unwrap()
+        .0
+        .is_empty());
     fs::remove_file(workspace.path().join("memory/index.md")).unwrap();
     fs::remove_file(workspace.path().join("memory/log.md")).unwrap();
     let fresh = MemoryStore::in_memory().await.unwrap();
@@ -1080,6 +1100,12 @@ async fn expired_entries_remain_editable_but_are_not_retrieved_after_rebuild() {
         .fetch_one(&index.pool)
         .await
         .unwrap();
+        assert!(index
+            .list_entries(&scope, &Default::default())
+            .await
+            .unwrap()
+            .0
+            .is_empty());
         assert_eq!(search_len(index, &scope, "rh").await, 0);
         assert_eq!(search_len(index, &scope, "rhinoceros").await, 0);
         assert!(index.get(&scope, &id).await.unwrap().is_none());

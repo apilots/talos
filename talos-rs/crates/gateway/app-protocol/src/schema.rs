@@ -202,6 +202,7 @@ pub struct AppProtocolSchemaRoot {
     pub plugin_uninstall_response: talos_types::PluginUninstallResponse,
     pub plugin_enable_response: talos_types::PluginEnableResponse,
     pub plugin_disable_response: talos_types::PluginDisableResponse,
+    pub memory_entry_list_response: talos_types::MemoryEntryListResponse,
     pub memory_search_response: talos_types::MemorySearchResponse,
     pub memory_get_response: talos_types::MemoryGetResponse,
 }
@@ -512,6 +513,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::MemoryImportance>());
     output.push_str(&export::<talos_types::MemorySourceInfo>());
     output.push_str(&export::<talos_types::MemorySearchHit>());
+    output.push_str(&export::<talos_types::MemoryEntryListResponse>());
     output.push_str(&export::<talos_types::MemorySearchResponse>());
     output.push_str(&export::<talos_types::MemoryInfo>());
     output.push_str(&export::<talos_types::MemoryGetResponse>());
@@ -669,6 +671,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::AuthSessionUserSnapshot>());
     output.push_str(&export::<talos_types::UserCurrentRequest>());
     output.push_str(&export::<talos_types::UserCurrentResponse>());
+    output.push_str(&export::<talos_types::MemoryEntryListRequest>());
     output.push_str(&export::<talos_types::MemorySearchRequest>());
     output.push_str(&export::<talos_types::MemoryGetRequest>());
     output.push_str(&export::<talos_auth::UserRole>());

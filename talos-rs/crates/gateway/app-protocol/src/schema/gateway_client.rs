@@ -70,9 +70,9 @@ fn default_param_expr(wire: &str) -> Option<&'static str> {
     match wire {
         "agent/list" | "auth/logout" | "auth/session/read" | "auth/session/clear"
         | "computer/list" | "config/reload" | "file/list" | "mcp/server/list"
-        | "memory/file/list" | "model/list" | "plugin/source/list" | "profile/read"
-        | "project/list" | "skills/refresh" | "user/current" | "workspace/doc/list"
-        | "workspace/info" => Some("{}"),
+        | "memory/entry/list" | "memory/file/list" | "model/list" | "plugin/source/list"
+        | "profile/read" | "project/list" | "skills/refresh" | "user/current"
+        | "workspace/doc/list" | "workspace/info" => Some("{}"),
         "skills/list" => Some("{ include_disabled: false }"),
         "fs/directory/read" => Some("{ path: null }"),
         _ => None,
@@ -171,6 +171,7 @@ fn http_route_spec(
         "mcp/server/credentials/update" => ("PUT", "/v1/mcp/servers/credentials", "json"),
         "auth/logout" => ("POST", "/v1/auth/logout", "none"),
         "user/current" => ("GET", "/v1/user", "none"),
+        "memory/entry/list" => ("GET", "/v1/memory/entries", "query"),
         "memory/search" => ("GET", "/v1/memory/search", "query"),
         "memory/get" => ("GET", "/v1/memory/entries/{memoryId}", "queryRest"),
         _ => return None,
