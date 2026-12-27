@@ -77,6 +77,21 @@ impl EmbeddedServerClient {
         })
     }
 
+    pub(super) async fn publish_embedded_artifact(
+        &mut self,
+        request: talos_types::ArtifactPublishRequest,
+        data: Bytes,
+    ) -> TalosResult<talos_types::ArtifactPublishResponse> {
+        self.runtime
+            .gateway
+            .publish_artifact(
+                &self.actor,
+                request,
+                Box::pin(futures_util::stream::iter([Ok(data)])),
+            )
+            .await
+    }
+
     pub(super) async fn shutdown_embedded_runtime(&mut self) -> TalosResult<()> {
         if let Some(remote) = self.remote.take() {
             talos_sdk::GatewayClient::shutdown(&mut *remote.lock().await).await?;

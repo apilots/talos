@@ -94,6 +94,12 @@ Require the system token for an attached Server harness. If either
 part is missing, never substitute an operator login. A personal host
 uses the current profile's Home login only when accessible and verified.
 
+Stage 4 controlled callers share the host profile's public registration
+directory. The Server path reads registration and lock files only.
+It never reads the operator login. For a custom profile, Stage 5 must
+preserve the trusted registration location or suppress publication when
+the approved sandbox cannot access it. Do not relax TLS verification.
+
 A stale binding fails even if another host is running. For an ordinary
 shell use a unique compatible local host in the current profile. If several
 are available, report ambiguity and allow an explicit address. Never scan
@@ -106,22 +112,29 @@ Each host binds an ephemeral IPv4 loopback TLS listener. A locked
 `run/gateways/<uuid>.json` entry under the active Home advertises the
 port, public certificate and host kind. The SDK ignores unlocked entries,
 disables proxies and redirects for this connection, and trusts only that
-certificate. The signing key stays in memory. The private listener accepts
-`POST /v1/app/request`. It matches the current cached token and Cloud
-origin and verifies the user through the host's AuthService. Public user
-token bootstrap is confined to the explicit HTTP transport. The same
-Gateway enforces Computer ownership and Session access on both transports.
-Harness environment injection and publication remain separate work.
+certificate. The signing key stays in memory. The [private listener](../../talos-rs/crates/gateway/http/src/server/app_request.rs#L21)
+currently accepts `POST /v1/app/request`. It matches the current cached
+token and Cloud origin and verifies the user through the host's AuthService.
+The [SDK](../../talos-rs/crates/gateway/sdk/src/connection.rs) currently
+rejects system credentials on this path.
 
-## API gaps
+Stage 4 adds only `POST /v1/artifacts`, `GET /v1/artifacts` and the
+existing `GET /v1/files/{fileId}/content` to this local allowlist for
+the new CLI operations. Reuse the public handlers with local authentication.
+Only the local Server's publish route can authenticate the system actor.
+Keep generic dispatch, list and download on user credentials. Preserve
+certificate pinning and local routing. User bootstrap remains confined
+to explicit HTTP connections. Harness injection follows in Stage 5.
 
-- `talos status` needs the existing [Gateway count](../../talos-rs/crates/gateway/core/src/session.rs#L15)
+## API coverage
+
+- `talos status` uses the existing [Gateway count](../../talos-rs/crates/gateway/core/src/session.rs#L15)
   exposed as `session/count` with empty input and `{count}` output.
   Preserve [owner and primary scope](../../talos-rs/crates/orchestration/service/src/sessions/service.rs#L47)
   and [read-only exclusions](../../talos-rs/crates/orchestration/store/src/session/store.rs#L745).
   The [profile aggregate](../../talos-rs/crates/orchestration/store/src/execution/profile.rs#L158)
   has different eligibility rules.
-- FEAT-069 adds [artifact publish and list](commands.md#artifact-publication).
+- [Stage 4](stage-4.md) adds [artifact publish and list](commands.md#artifact-publication).
   Download uses the existing File API. Bytes flow between the CLI machine
   and the selected Gateway. Neither end interprets the other's local path.
   All other commands use the [current typed operations](../../talos-rs/crates/gateway/app-protocol/src/manifest.rs)

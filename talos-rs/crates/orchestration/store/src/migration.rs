@@ -151,6 +151,15 @@ async fn guard_against_legacy_database(
                 .fetch_all(&mut *conn)
                 .await
                 .map_err(apply_migration_error)?;
+        if require_target_columns {
+            let schema_version: i64 = sqlx::query_scalar("PRAGMA user_version")
+                .fetch_one(&mut *conn)
+                .await
+                .map_err(apply_migration_error)?;
+            if schema_version != rows.last().map_or(0, |(version, _)| *version) {
+                return Err(incompatible_legacy_db_error());
+            }
+        }
         // The current user_version can hide a missing earlier migration in
         // databases created by parallel development branches. Only a prefix
         // of the ordered migration set can be upgraded safely.

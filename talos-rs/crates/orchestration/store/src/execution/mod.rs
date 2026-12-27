@@ -8,6 +8,8 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
+mod artifact;
+pub use artifact::PublicationStart;
 mod automation;
 mod command_replay;
 mod profile;
@@ -56,6 +58,7 @@ fn complete_identity(scope: &AgentSessionContext) -> bool {
 pub const EXECUTION_ACTIVATION: &str = "PRAGMA user_version = 3;";
 pub const EXECUTION_SCHEMA: &str = concat!(
     include_str!("../../../../../../conf/migrations/sqlite/0001_init.sql"),
+    include_str!("../../../../../../conf/migrations/sqlite/0002_session_artifacts.sql"),
     include_str!("../../../../../../conf/migrations/sqlite/0003_swarm.sql"),
 );
 

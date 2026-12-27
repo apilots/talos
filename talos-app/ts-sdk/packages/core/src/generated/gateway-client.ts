@@ -85,6 +85,8 @@ interface GatewayRpcResults {
   "config/update": AppProtocol.ConfigResponse;
   "config/delete": AppProtocol.ConfigDeleteResponse;
   "config/reload": AppProtocol.ConfigReloadResponse;
+  "artifact/publish": AppProtocol.ArtifactPublishResponse;
+  "artifact/list": AppProtocol.ArtifactListResponse;
   "file/upload": AppProtocol.FileUploadResponse;
   "file/list": AppProtocol.FileListResponse;
   "file/read": AppProtocol.FileReadResponse;
@@ -601,6 +603,14 @@ export abstract class GeneratedGatewayClient {
 
   reloadConfig(request: GatewayRpcMethodMap["config/reload"]["params"] = {}) {
     return this.call("config/reload", request);
+  }
+
+  publishArtifact(request: GatewayRpcMethodMap["artifact/publish"]["params"]) {
+    return this.call("artifact/publish", request);
+  }
+
+  listArtifacts(request: GatewayRpcMethodMap["artifact/list"]["params"]) {
+    return this.call("artifact/list", request);
   }
 
   protected uploadFile(request: GatewayRpcMethodMap["file/upload"]["params"]) {

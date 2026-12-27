@@ -31,6 +31,11 @@ async fn no_control_or_credential_fallback() {
         (read, true),
         (&["--browser-mcp"], true),
         (&["status"], true),
+        (&["artifacts", "list"], true),
+        (
+            &["artifacts", "publish", "--session", "s", "--", "report.txt"],
+            true,
+        ),
         (&["session", "list"], true),
         (&["swarm", "confirm"], true),
         (

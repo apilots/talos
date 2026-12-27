@@ -35,7 +35,11 @@ impl RelayLane {
     pub fn for_path(path: &str) -> Self {
         if path.contains("/media") || path.contains("/desktop/stream") {
             Self::Media
-        } else if path.contains("/files") || path.contains("/file/") {
+        } else if path.contains("/files")
+            || path.contains("/file/")
+            || path.contains("/artifacts")
+            || path.contains("/artifact/")
+        {
             Self::File
         } else {
             Self::Interactive

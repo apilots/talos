@@ -1,60 +1,10 @@
-use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+pub(crate) use agent_protocol::acp_binding::Binding;
+pub use agent_protocol::acp_binding::{provider_id, AcpBindingKey, AcpBindingStore};
+use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
-
-use serde::{Deserialize, Serialize};
 use talos_agent::{AgentFuture, AgentResult, AgentSessionContext};
 use talos_error::{ErrorCode, TalosError};
-use talos_types::AgentProviderKind;
-
-use crate::prompt::ContextRevision;
-
-/// Semantic lookup key for one durable native ACP Session binding.
-///
-/// Strictly isolates recovery records by Provider, Workspace, owner (`user_id`),
-/// bound Agent (when present), and Session ID.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct AcpBindingKey {
-    pub provider_id: String,
-    pub provider_kind: AgentProviderKind,
-    pub workspace_id: String,
-    pub user_id: String,
-    pub bound_agent_id: Option<String>,
-    pub session_id: String,
-}
-
-impl AcpBindingKey {
-    pub fn from_context(provider_id: &str, context: &AgentSessionContext) -> Self {
-        Self {
-            provider_id: provider_id.to_owned(),
-            provider_kind: context.provider_kind,
-            workspace_id: context.workspace.workspace_id.clone(),
-            user_id: context.workspace.user_id.clone(),
-            bound_agent_id: context.bound_agent_id.clone(),
-            session_id: context.session_id.clone(),
-        }
-    }
-}
-
-/// Narrow persistence interface consumed by ACP for durable native Session recovery.
-/// Service owns the durable implementation, retention, and cleanup.
-pub trait AcpBindingStore: Send + Sync {
-    fn load<'a>(&'a self, key: &'a AcpBindingKey) -> AgentFuture<'a, AgentResult<Option<String>>>;
-
-    fn save<'a>(
-        &'a self,
-        key: &'a AcpBindingKey,
-        payload_json: String,
-    ) -> AgentFuture<'a, AgentResult<()>>;
-
-    fn create<'a>(
-        &'a self,
-        key: &'a AcpBindingKey,
-        payload_json: String,
-    ) -> AgentFuture<'a, AgentResult<()>>;
-
-    fn delete<'a>(&'a self, key: &'a AcpBindingKey) -> AgentFuture<'a, AgentResult<()>>;
-}
 
 /// In-memory [`AcpBindingStore`] implementation for isolated ACP tests and fixtures.
 #[derive(Clone, Default)]
@@ -141,109 +91,6 @@ impl AcpBindingStore for InMemoryAcpBindingStore {
     }
 }
 
-/// Native identity, permission baseline and exact fork coordinates. Message content stays in the Agent.
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Binding {
-    #[serde(default, skip_serializing_if = "ContextRevision::is_empty")]
-    pub(crate) context: ContextRevision,
-    pub(crate) cwd: PathBuf,
-    pub(crate) session_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) restore_mode: Option<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(crate) turn_ends: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) forked_from: Option<(String, String)>,
-}
-
-impl Binding {
-    pub(crate) fn new(cwd: PathBuf, session_id: String) -> Self {
-        Self {
-            context: ContextRevision::default(),
-            cwd,
-            session_id,
-            restore_mode: None,
-            turn_ends: BTreeMap::new(),
-            forked_from: None,
-        }
-    }
-
-    pub(crate) fn decode(contents: &str) -> AgentResult<Self> {
-        let binding: Self = serde_json::from_str(contents).map_err(|error| {
-            TalosError::internal_with_source("Invalid ACP Agent session binding", error)
-        })?;
-        if binding.session_id.trim().is_empty() || !binding.cwd.is_absolute() {
-            return Err(TalosError::internal(
-                "Invalid ACP Agent session binding: missing native session ID or absolute cwd",
-            ));
-        }
-        Ok(binding)
-    }
-
-    pub(crate) fn encode(&self) -> AgentResult<String> {
-        serde_json::to_string(self).map_err(|error| {
-            TalosError::internal_with_source("Encode ACP Agent session binding", error)
-        })
-    }
-
-    pub(crate) async fn load(
-        store: &dyn AcpBindingStore,
-        key: &AcpBindingKey,
-    ) -> AgentResult<Option<Self>> {
-        store
-            .load(key)
-            .await?
-            .map(|contents| Self::decode(&contents))
-            .transpose()
-    }
-
-    pub(crate) async fn save(
-        &self,
-        store: &dyn AcpBindingStore,
-        key: &AcpBindingKey,
-    ) -> AgentResult<()> {
-        store.save(key, self.encode()?).await
-    }
-
-    pub(crate) async fn create(
-        &self,
-        store: &dyn AcpBindingStore,
-        key: &AcpBindingKey,
-    ) -> AgentResult<()> {
-        store.create(key, self.encode()?).await
-    }
-
-    pub(crate) async fn delete(
-        store: &dyn AcpBindingStore,
-        key: &AcpBindingKey,
-    ) -> AgentResult<()> {
-        store.delete(key).await
-    }
-
-    pub(crate) fn require_cwd(&self, cwd: &Path) -> AgentResult<()> {
-        if self.cwd != cwd {
-            return Err(TalosError::new(
-                ErrorCode::Conflict,
-                "ACP Agent session is bound to its original working directory",
-            ));
-        }
-        Ok(())
-    }
-}
-
-/// Use the same storage namespace for provider startup and offline checks.
-pub fn provider_id(kind: AgentProviderKind) -> Option<&'static str> {
-    use AgentProviderKind::*;
-    match kind {
-        Kernel => None,
-        Codex => Some("codex"),
-        Antigravity => Some("antigravity"),
-        Pi => Some("pi"),
-        Claude => Some("claude"),
-    }
-}
-
 /// An existing native session cannot resume in a different directory.
 pub async fn check_working_directory_change(
     store: &dyn AcpBindingStore,
@@ -268,7 +115,9 @@ pub async fn check_working_directory_change(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use talos_types::AgentProviderKind;
 
     fn session_ctx(
         provider_kind: AgentProviderKind,

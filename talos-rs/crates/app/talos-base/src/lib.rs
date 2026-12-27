@@ -59,6 +59,7 @@ mod dream_memory_maintenance_tests;
 mod host_identity;
 mod llm_provider;
 mod local_gateway;
+const SESSION_ARTIFACTS: bool = true;
 mod management_host;
 mod native_job_controls;
 #[cfg(feature = "relay-client")]
@@ -387,7 +388,10 @@ async fn serve_stdio(
         validator,
         talos_app_server::AppServerConfig {
             desktop_host: desktop_host_bridge,
-            capabilities: talos_app_protocol::requests::ServerCapabilities { relay: false },
+            capabilities: talos_app_protocol::requests::ServerCapabilities {
+                relay: false,
+                session_artifacts: SESSION_ARTIFACTS,
+            },
             auth_enabled: config.gateway.auth,
             cloud_auth_url: Some(config.cloud.web_base_url.clone()),
             ..talos_app_server::AppServerConfig::default()
@@ -410,7 +414,10 @@ pub(crate) fn product_capability_routes(_policy: talos_types::RuntimePolicy) -> 
         "/v1/capabilities",
         axum::routing::get(move || async move {
             axum::Json(talos_types::ApiResponse::success(
-                talos_app_protocol::requests::ServerCapabilities { relay: false },
+                talos_app_protocol::requests::ServerCapabilities {
+                    relay: false,
+                    session_artifacts: SESSION_ARTIFACTS,
+                },
             ))
         }),
     )

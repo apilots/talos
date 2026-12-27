@@ -1,3 +1,4 @@
+mod artifact;
 mod automation;
 mod computers;
 mod file;

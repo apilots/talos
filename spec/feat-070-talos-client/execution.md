@@ -11,7 +11,7 @@ and resolves the Talos or native ACP Session ID within its allowed scope.
 A Session ID conveys no access.
 
 ```text
-Agent uses the Talos Skill
+Agent activates the built-in artifacts Skill
   -> talos artifacts publish --session s7 -- ./report.pdf
   -> SDK GatewayClient: artifact/publish(target, metadata, bytes)
   -> selected Gateway authenticates the caller
@@ -29,9 +29,9 @@ Agent uses the Talos Skill
   does not promise model-visible IDs.
 - **Native ID.** [Session creation and resume](../../talos-rs/crates/agent/provider-acp/src/session.rs#L175)
   already relate the Talos key to the ACP Session. The
-  [binding key](../../talos-rs/crates/agent/provider-acp/src/binding.rs#L16)
+  [binding key](../../talos-rs/crates/common/agent-protocol/src/acp_binding.rs#L14)
   contains provider, Workspace, owner, optional Agent and Talos Session.
-  [Binding.session_id](../../talos-rs/crates/agent/provider-acp/src/binding.rs#L151)
+  [Binding.session_id](../../talos-rs/crates/common/agent-protocol/src/acp_binding.rs#L78)
   holds the native ID. These two IDs are not interchangeable.
 - **Process.** [Provider selection](../../talos-rs/crates/agent/core/src/lib.rs#L44)
   permits shared instances. [Connection reuse](../../talos-rs/crates/agent/provider-acp/src/lib.rs#L102)
@@ -81,8 +81,8 @@ Never inject or read Session or Turn IDs via the environment,
 even for a dedicated process. Kernel and every ACP adapter use the
 same [target flags](commands.md#session-selection).
 
-When both the Talos Skill and publication are enabled, the host supplies
-one example in the current model context for all four harnesses.
+Only when the built-in `artifacts` Skill is active and publication is
+available does the host supply a current command example.
 Use the executing `AgentContext.session.session_id` directly, for example
 `talos artifacts publish --session s7 -- ./report.pdf`. Never copy an
 example from a prior message, the static Skill or a parent Session.
@@ -94,7 +94,7 @@ example from a prior message, the static Skill or a parent Session.
   Add a separate host context block after constructing user input.
   Exclude it from [title selection](../../talos-rs/crates/agent/provider-acp/src/connection/handle.rs#L118),
   user-visible transcripts, Talos replay and cached Workspace instructions.
-  Refresh on every Turn, resume and fork. If the provider retains older
+  Refresh on each activation, including after resume or fork. If the provider retains older
   history, mark only the current block authoritative.
 
 Children need their own authorized binding. Withhold the example and
@@ -105,37 +105,27 @@ Without a target the CLI returns a usage error.
 
 ## Server-side resolution
 
-1. Authenticate through the selected Gateway. Accept exactly one typed
-   [target](commands.md#session-selection). For a user call, restrict lookup to the
-   authenticated account. For a system call, restrict it to the issuing
-   Server's trusted execution scope and derive the account from the saved
-   Session owner. Check for a [prior submission](#admission-and-settlement)
-   before active lookup. Steps 2–5 apply to new submissions. Reject a new
-   publish if the active Turn belongs to a different runtime, even with
-   a shared Talos Home.
-2. For a Talos ID load the authorized Session directly. For an ACP ID
-   resolve an exact native binding in that scope, optionally narrowed by
-   provider ID. Check current Workspace, provider kind, bound Agent, Session
-   generation and binding identity. Require a single valid mapping.
-   On ambiguity return a conflict with no candidate list. Ask for an
-   explicit Talos ID. Never guess by latest activity or fall through to
-   the other ID namespace.
-3. Apply the same authorization to both forms. Require the right to submit
-   outputs to the target, including Project and Session restrictions.
-   Read-only visibility is insufficient. Return the same safe error for
-   inaccessible and unknown targets. No special approval for ACP or
-   Project membership. Respect any existing deny or approval decision.
-4. Use [Steer targeting](../../talos-rs/crates/orchestration/service/src/turns/tools/send.rs#L361).
-   A new publish names only the Session. At first admission Service binds
-   its single eligible running Turn and generation. A fresh request first
-   received after a Turn change belongs to the new running Turn. Reject
-   missing, waiting, cancelling or sealing executions. Never inject user
-   input, queue a message or start a Turn for an upload. A retry stays
-   bound to the original receipt even across a Turn change.
-5. Derive owner, Project ID or NULL, associated Agent and any Work binding
-   server-side. Recheck current authorization, generation, native mapping
-   when applicable and Turn before publishing. Account changes, clear,
-   deletion, native rebinding or cancellation cannot retarget a request.
+1. Authenticate at the selected Gateway. Check the typed
+   [target](commands.md#session-selection) and [prior request](#publication-and-replay)
+   before any new resolution. Scope a user call to that account and a
+   system call to the issuing Server's local Computer.
+2. For a new request, load the persisted Talos Session by ID or resolve
+   exactly one current ACP binding, optionally narrowed by provider.
+   Verify Workspace, provider, bound Agent, generation and binding identity.
+   Report ambiguity without listing candidates. Require an explicit Talos
+   ID to disambiguate. Never guess by activity, parent or another namespace.
+3. Check Session write access, Project ownership and configured upload
+   policy against the saved owner. Unknown and inaccessible targets share
+   the same safe error. A child needs its own writable persisted Session.
+   Use existing permissions without adding an ACP confirmation.
+4. Pin the canonical Session, generation, owner, Project ID or NULL and
+   verified associations. Revalidate these and any native mapping at the
+   publication commit. Clear, deletion and rebinding cannot redirect a write.
+   The host must be reachable. Session eligibility is independent of its
+   Turn state, including before a first Turn, during a wait and after exit.
+5. Archive without calling Steer, scheduling work, starting a Turn or
+   appending history. Public uploads carry no evidence of a particular
+   Turn. Leave `turnId` and `toolCallId` null even during generation.
 
 ### Reuse existing bindings
 
@@ -143,48 +133,36 @@ The [SQLite table](../../conf/migrations/sqlite/0001_init.sql#L222) indexes
 the Talos ID. The native ID is inside `binding_json`. The
 [adapter bridge](../../talos-rs/crates/app/talos-base/src/assembly/binding.rs)
 and [Store](../../talos-rs/crates/orchestration/store/src/execution/native_bindings.rs)
-currently provide forward lookup. Reverse resolution is proposed work.
+provide forward lookup. For reverse lookup, index the native ID as a
+virtual SQLite column. Verify candidates using the same [binding decoder](../../talos-rs/crates/common/agent-protocol/src/acp_binding.rs) as the ACP provider.
 
-For v1, narrow the search to eligible active Session bindings in the
-caller's authorized scope on the owning runtime, then use the binding owner's
-decoder for exact matches. Bound the candidate set and fail on overflow
-rather than choosing a partial match. Do not scan historical JSON on each
-upload. A future reverse index must follow the same create, resume, fork,
-replace, clear and delete lifecycle. A fork targets its own current native
-ID, never the recorded parent. Neither lookup belongs in the CLI.
+Provide indexed reverse lookup over current durable bindings, including
+idle Sessions. Extract the native ID with the provider's decoder. Populate
+existing bindings during upgrade or a bounded initialization pass before
+enabling native lookup. Maintain the mapping with binding save, replacement,
+clear and deletion. A fork gets its own binding. Verify the exact match in
+the authorized scope before use. Keep native decoding out of the CLI.
 
-### Admission and settlement
+### Publication and replay
 
-A separate CLI process sends a single request to the live Gateway.
-All persistence and Turn settlement happen in the owning Service. There
-is no CLI access to the execution store. Follow FEAT-069's commit protocol.
+Use the [FEAT-069 commit protocol](../feat-069-session-artifacts/persistence.md#commit-protocol)
+in the owning Service for every host. A separate CLI process makes one
+public call. The Store records one operation per authenticated scope,
+Computer and `clientRequestId`. Use the user account or stable issuing
+Server authority as scope. Never persist a bearer secret as identity.
 
-1. **Replay or reserve.** Index requests by authenticated caller scope
-   (user account or issuing Server authority), owning Computer and
-   `clientRequestId`. Derive scope from authentication before resolving
-   any live binding. Persist the original typed reference, resolved owner,
-   canonical Session, generation, binding, Turn, metadata and body digest.
-   On a hit, reauthorize against that saved target. An exact match returns
-   the prior receipt even after settlement, with no active ACP lookup.
-   Report pending for an in-flight reservation. Reject conflicting reuse
-   or lost access without disclosing the saved target. Never admit a
-   second write on replay. On a miss, resolve and reserve atomically
-   against the running execution. Concurrent duplicates share one record.
-2. **Prepare** through FileService outside a database transaction. A Store
-   transaction records the digest, private File and receipt and marks the
-   submission ready only if the Turn admission record is still `active`
-   with the same execution owner, Session, generation, Turn and binding.
-   Recheck authorization. Only this committed transition permits `accepted`.
-3. **Seal** by transitioning that same admission record from `active` to
-   `sealing` and freezing the ordered ready set atomically. If preparation
-   wins, settlement must account for that receipt. If sealing wins, a late
-   writer gets a stale-target error, retires its private staging object and
-   cannot return `accepted`. Do not hold this transaction during file I/O.
-4. **Publish** on successful terminal commit after revalidation. Surface
-   per-item failures. Failure or cancellation releases pending objects.
-   An accepted submission is pending until the saved revision is visible.
-   Crash recovery uses the same durable records and never reopens a sealed
-   Turn to admit late writes.
+- For an existing request, reauthorize the pinned Session and revision
+  using current credentials. Compare the original typed target, metadata
+  and bytes. Return the committed result for an exact match even if the
+  original ACP binding has since changed. No fresh native search, new
+  File or fallback to another generation. A concurrent duplicate can
+  wait or receive a retryable error with the same request ID.
+- For a new request, reserve the authorized target, stream into a private
+  File and commit the File, revision, Session occurrence and replay result
+  together. Return `published` only after commit. A lost response can be
+  retried with the same ID. An interrupted upload is recovered by the
+  publication path. Turn progress, failure and cancellation have no role
+  in commit, recovery or cleanup.
 
 ## Authorization limits
 

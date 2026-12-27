@@ -10,6 +10,7 @@ mod desktop;
 mod file_preview;
 mod gateway_client;
 mod subagents;
+mod swarm;
 mod user_action;
 pub use browser::generate_typescript as generate_browser_typescript;
 pub use desktop::generate_typescript as generate_desktop_typescript;
@@ -19,6 +20,7 @@ pub use gateway_client::{
     http_route_specs as gateway_http_route_specs, GatewayHttpRouteSpec,
 };
 pub use subagents::generate_typescript as generate_subagents_typescript;
+pub use swarm::generate_typescript as generate_swarm_typescript;
 pub use user_action::generate_typescript as generate_user_action_typescript;
 mod error_codes;
 use error_codes::{export_app_server_error_code, export_error_code_runtime_enum};
@@ -144,6 +146,8 @@ pub struct AppProtocolSchemaRoot {
     pub auth_session_read_response: talos_types::AuthSessionReadResponse,
     pub auth_session_clear_response: talos_types::AuthSessionClearResponse,
     pub user_current_response: talos_types::UserCurrentResponse,
+    pub artifact_publish_response: talos_types::ArtifactPublishResponse,
+    pub artifact_list_response: talos_types::ArtifactListResponse,
     pub file_upload_response: talos_types::FileUploadResponse,
     pub mcp_authentication_start_response: talos_types::McpAuthenticationStartResponse,
     pub mcp_authentication_response: talos_types::McpAuthenticationResponse,
@@ -227,6 +231,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&desktop::imports());
     output.push_str(&file_preview::imports());
     output.push_str(&subagents::imports());
+    output.push_str(&swarm::imports());
     output.push_str(&user_action::imports());
     output.push_str(&export::<crate::version::ProtocolVersion>());
     let version = serde_json::to_string(&crate::version::ProtocolVersion::CURRENT)
@@ -248,6 +253,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<crate::requests::ClientCapabilities>());
     output.push_str(&export::<crate::requests::ActorCredentials>());
     output.push_str(&export::<crate::requests::ActorCredential>());
+    output.push_str(&export::<crate::requests::ArtifactPublishParams>());
     output.push_str(&export::<crate::requests::FileUploadParams>());
     output.push_str(&export::<talos_types::ProfileReadRequest>());
     output.push_str(&export::<talos_types::ProfileReadResponse>());
@@ -355,25 +361,6 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<
         talos_agent_api::trajectory::TrajectoryPayloadEncoding,
     >());
-    output.push_str(&export::<talos_types::swarm::SwarmPlan>());
-    output.push_str(&export::<talos_types::swarm::PlanMember>());
-    output.push_str(&export::<talos_types::swarm::MemberRole>());
-    output.push_str(&export::<talos_types::swarm::Revision>());
-    output.push_str(&export::<talos_types::swarm::BoardPageRequest>());
-    output.push_str(&export::<talos_types::swarm::BoardPost>());
-    output.push_str(&export::<talos_types::swarm::BoardPage>());
-    output.push_str(&export::<talos_types::swarm::TaskStatus>());
-    output.push_str(&export::<talos_types::swarm::Reservation>());
-    output.push_str(&export::<talos_types::swarm::TaskSnapshot>());
-    output.push_str(&export::<talos_types::swarm::OwnerAction>());
-    output.push_str(&export::<talos_types::swarm::PlanDecision>());
-    output.push_str(&export::<talos_types::swarm::SwarmGetRequest>());
-    output.push_str(&export::<talos_types::swarm::SwarmBoardListRequest>());
-    output.push_str(&export::<talos_types::swarm::SwarmDecideRequest>());
-    output.push_str(&export::<talos_types::SessionSubagentsRequest>());
-    output.push_str(&export::<talos_types::SessionSubagentsResponse>());
-    output.push_str(&export::<talos_types::SessionSubagent>());
-    output.push_str(&export::<talos_types::SessionSubagentStatus>());
     output.push_str(&export::<talos_types::SessionHistorySort>());
 
     output.push_str(&export::<talos_types::SessionHistoryRequest>());
@@ -502,6 +489,19 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::ModelReadiness>());
     output.push_str(&export::<talos_types::ProviderKeyStatus>());
     output.push_str(&export::<talos_types::ProviderProtocolCapabilities>());
+    output.push_str(&export::<talos_types::ArtifactTarget>());
+    output.push_str(&export::<talos_types::ArtifactPublishRequest>());
+    output.push_str(&export::<talos_types::ArtifactPublishResponse>());
+    output.push_str(&export::<talos_types::ArtifactPublishStatus>());
+    output.push_str(&export::<talos_types::ArtifactListRequest>());
+    output.push_str(&export::<talos_types::ArtifactListResponse>());
+    output.push_str(&export::<talos_types::ArtifactProjectState>());
+    output.push_str(&export::<talos_types::ArtifactStatus>());
+    output.push_str(&export::<talos_types::ArtifactEntry>());
+    output.push_str(&export::<talos_types::ArtifactOccurrence>());
+    output.push_str(&export::<talos_types::ArtifactOrigin>());
+    output.push_str(&export::<talos_types::ArtifactMedia>());
+    output.push_str(&export::<talos_types::ArtifactProducer>());
     output.push_str(&export::<talos_types::FileScope>());
     output.push_str(&export::<talos_types::FileInfo>());
     output.push_str(&export::<talos_types::FileUploadRequest>());

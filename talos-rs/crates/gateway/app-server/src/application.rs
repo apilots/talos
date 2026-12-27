@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 use talos_agent_api::AgentTurnRef;
 use talos_app_protocol::errors::AppServerErrorBody;
-use talos_app_protocol::requests::{ClientRequest, ClientRequestParams, FileUploadParams};
+use talos_app_protocol::requests::{ClientRequest, ClientRequestParams};
 use talos_auth::Actor;
 use talos_auth::CloudSessionCache;
 use talos_gateway::{Gateway, TimelineSubscription};

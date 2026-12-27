@@ -64,7 +64,7 @@ describe("ElectronAppServerClient", () => {
           name: "talos-app-server",
           version: "0.1.5",
           auth_enabled: false,
-          cloud_auth_url: "http://127.0.0.1:8787", capabilities: { relay: true },
+          cloud_auth_url: "http://127.0.0.1:8787", capabilities: { relay: true, sessionArtifacts: true },
         },
       } })),
       invoke:  function <T>(): Promise<AppProtocol.ApiResponse<T>> {
@@ -78,8 +78,52 @@ describe("ElectronAppServerClient", () => {
       name: "talos-app-server",
           version: "0.1.5",
       auth_enabled: false,
-      cloud_auth_url: "http://127.0.0.1:8787", capabilities: { relay: true },
+      cloud_auth_url: "http://127.0.0.1:8787", capabilities: { relay: true, sessionArtifacts: true },
     });
+  });
+
+  it("publishes and lists artifacts through the desktop renderer bridge", async () => {
+    const calls: Array<{ method: string; params: unknown }> = [];
+    const published: AppProtocol.ArtifactPublishResponse = {
+      status: "published",
+      clientRequestId: "req_72",
+      sessionId: "s7",
+      artifactId: "art_5",
+      revision: 1,
+      fileId: "file9",
+    };
+    const listed: AppProtocol.ArtifactListResponse = {
+      data: [],
+      nextCursor: null,
+    };
+    const invoke: DesktopTalosInvoke = function <T>(
+      method: DesktopTalosMethod,
+      params: unknown,
+    ): Promise<AppProtocol.ApiResponse<T>> {
+      calls.push({ method, params });
+      const data = method === "artifact/publish" ? published : listed;
+      return Promise.resolve({ status: "success", data: data as T });
+    };
+    const client = new ElectronAppServerClient({
+      invoke,
+      onEvent: () => () => undefined,
+      onSubscriptionTerminated: () => () => undefined,
+    });
+    const publishRequest: AppProtocol.ArtifactPublishRequest = {
+      target: { kind: "talos", sessionId: "s7" },
+      clientRequestId: "req_72",
+      filename: "report.pdf",
+      title: "Q4 Report",
+      deliveryGroup: "batch-1",
+    };
+
+    await expect(client.artifacts.publish(publishRequest, new Uint8Array([97, 98]))).resolves.toEqual(published);
+    await expect(client.artifacts.list({ sessionId: "s7", limit: 15 })).resolves.toEqual(listed);
+
+    expect(calls).toEqual([
+      { method: "artifact/publish", params: { request: publishRequest, dataBase64: "YWI=" } },
+      { method: "artifact/list", params: { sessionId: "s7", limit: 15, withoutProject: false } },
+    ]);
   });
 
   it.each([AppProtocol.ErrorCode.InternalError, AppProtocol.ErrorCode.InvalidRequest])(

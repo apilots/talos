@@ -60,6 +60,7 @@ fn typescript_fixture_is_current() {
         ("file-preview.ts", generate_file_preview_typescript()),
         ("gateway-client.ts", generate_gateway_client_typescript()),
         ("subagents.ts", generate_subagents_typescript()),
+        ("swarm.ts", generate_swarm_typescript()),
         ("user-action.ts", generate_user_action_typescript()),
     ] {
         let actual = std::fs::read_to_string(typescript_fixture_path().with_file_name(name))

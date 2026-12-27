@@ -40,126 +40,16 @@ impl FileService {
         &self,
         actor: &Actor,
         request: FileUploadRequest,
-        mut body: FileByteStream,
+        body: FileByteStream,
     ) -> TalosResult<FileUploadResponse> {
-        let original_filename = validation::filename(request.filename, &self.limits)?;
-        let tags = validation::tags(request.tags, &self.limits)?;
-        validation::metadata(&request.metadata, &self.limits)?;
-        let mut media_type_validator = validation::MediaTypeValidator::new(&original_filename);
-
-        let file_id = uuid::Uuid::now_v7().to_string();
-        let object_key = format!(
-            "{file_id}/content{}",
-            validation::normalized_suffix(&original_filename)
-        );
-        let now = chrono::Utc::now().timestamp();
-        let record = FileRecord {
-            file_id: file_id.clone(),
-            owner_user_id: actor.user_id.clone(),
-            project_id: match request.scope {
-                talos_types::FileScope::Personal => None,
-                talos_types::FileScope::Project { project_id } => Some(project_id),
-            },
-            storage_id: self.default_storage_id.clone(),
-            object_key,
-            original_filename,
-            mime_type: None,
-            size_bytes: None,
-            status: FileStatus::Uploading,
-            tags,
-            metadata: request.metadata,
-            created_at: now,
-            updated_at: now,
-        };
+        let record = self.allocate(actor, request)?;
+        let file_id = record.file_id.clone();
         let _upload = self
             .try_guard_upload(&file_id)?
             .ok_or_else(|| TalosError::internal("New file ID is already in use."))?;
         self.store.create_file(record.clone()).await?;
 
-        let operator = self.operator(&record.storage_id)?;
-        let mut writer = match operator.writer(&record.object_key).await {
-            Ok(writer) => writer,
-            Err(error) => {
-                return self
-                    .fail_upload(&record, None, opendal_error("create file writer", error))
-                    .await
-            }
-        };
-        let mut size_bytes = 0_u64;
-        while let Some(chunk) = body.next().await {
-            let chunk = match chunk {
-                Ok(chunk) => chunk,
-                Err(error) => {
-                    return self
-                        .fail_upload(
-                            &record,
-                            Some(&mut writer),
-                            TalosError::internal_with_source(
-                                "read file upload body; technical details were withheld.",
-                                error,
-                            ),
-                        )
-                        .await
-                }
-            };
-            let Some(next_size) = size_bytes.checked_add(chunk.len() as u64) else {
-                return self
-                    .fail_upload(
-                        &record,
-                        Some(&mut writer),
-                        TalosError::new(ErrorCode::UploadTooLarge, "file upload size overflow"),
-                    )
-                    .await;
-            };
-            size_bytes = next_size;
-            if size_bytes > self.limits.max_upload_bytes {
-                return self
-                    .fail_upload(
-                        &record,
-                        Some(&mut writer),
-                        TalosError::new(
-                            ErrorCode::UploadTooLarge,
-                            format!("file upload exceeds {} bytes", self.limits.max_upload_bytes),
-                        ),
-                    )
-                    .await;
-            }
-            media_type_validator.observe(&chunk);
-            if let Err(error) = writer.write(chunk).await {
-                return self
-                    .fail_upload(
-                        &record,
-                        Some(&mut writer),
-                        opendal_error("write file object", error),
-                    )
-                    .await;
-            }
-        }
-
-        let mime_type = match media_type_validator.detected_mime_type() {
-            Some(mime_type) if self.allowed_mime_types.contains(&mime_type) => mime_type,
-            detected => {
-                let message = detected
-                    .map(|mime_type| format!("unsupported detected MIME type: {mime_type}"))
-                    .unwrap_or_else(|| "file MIME type could not be detected".to_string());
-                return self
-                    .fail_upload(
-                        &record,
-                        Some(&mut writer),
-                        TalosError::new(ErrorCode::UnsupportedMediaType, message),
-                    )
-                    .await;
-            }
-        };
-        if let Err(error) = writer.close().await {
-            return self
-                .fail_upload(
-                    &record,
-                    Some(&mut writer),
-                    opendal_error("close file object", error),
-                )
-                .await;
-        }
+        let (mime_type, size_bytes) = self.write_object(&record, body, None).await?;
         let ready_at = chrono::Utc::now().timestamp();
         match self
             .store
@@ -198,6 +88,139 @@ impl FileService {
         })
     }
 
+    pub(super) fn allocate(
+        &self,
+        actor: &Actor,
+        request: FileUploadRequest,
+    ) -> TalosResult<FileRecord> {
+        let original_filename = validation::filename(request.filename, &self.limits)?;
+        let tags = validation::tags(request.tags, &self.limits)?;
+        validation::metadata(&request.metadata, &self.limits)?;
+        let file_id = uuid::Uuid::now_v7().to_string();
+        let object_key = format!(
+            "{file_id}/content{}",
+            validation::normalized_suffix(&original_filename)
+        );
+        let now = chrono::Utc::now().timestamp();
+        let record = FileRecord {
+            file_id: file_id.clone(),
+            owner_user_id: actor.user_id.clone(),
+            project_id: match request.scope {
+                talos_types::FileScope::Personal => None,
+                talos_types::FileScope::Project { project_id } => Some(project_id),
+            },
+            storage_id: self.default_storage_id.clone(),
+            object_key,
+            original_filename,
+            mime_type: None,
+            size_bytes: None,
+            status: FileStatus::Uploading,
+            tags,
+            metadata: request.metadata,
+            created_at: now,
+            updated_at: now,
+        };
+        Ok(record)
+    }
+
+    pub(super) async fn write_object(
+        &self,
+        record: &FileRecord,
+        mut body: FileByteStream,
+        mut digest: Option<&mut sha2::Sha256>,
+    ) -> TalosResult<(String, u64)> {
+        let mut media_type_validator =
+            validation::MediaTypeValidator::new(&record.original_filename);
+        let operator = self.operator(&record.storage_id)?;
+        let mut writer = match operator.writer(&record.object_key).await {
+            Ok(writer) => writer,
+            Err(error) => {
+                return self
+                    .fail_upload(record, None, opendal_error("create file writer", error))
+                    .await
+            }
+        };
+        let mut size_bytes = 0_u64;
+        while let Some(chunk) = body.next().await {
+            let chunk = match chunk {
+                Ok(chunk) => chunk,
+                Err(error) => {
+                    return self
+                        .fail_upload(
+                            record,
+                            Some(&mut writer),
+                            TalosError::internal_with_source(
+                                "read file upload body; technical details were withheld.",
+                                error,
+                            ),
+                        )
+                        .await
+                }
+            };
+            let Some(next_size) = size_bytes.checked_add(chunk.len() as u64) else {
+                return self
+                    .fail_upload(
+                        record,
+                        Some(&mut writer),
+                        TalosError::new(ErrorCode::UploadTooLarge, "file upload size overflow"),
+                    )
+                    .await;
+            };
+            size_bytes = next_size;
+            if size_bytes > self.limits.max_upload_bytes {
+                return self
+                    .fail_upload(
+                        record,
+                        Some(&mut writer),
+                        TalosError::new(
+                            ErrorCode::UploadTooLarge,
+                            format!("file upload exceeds {} bytes", self.limits.max_upload_bytes),
+                        ),
+                    )
+                    .await;
+            }
+            media_type_validator.observe(&chunk);
+            if let Some(hash) = digest.as_deref_mut() {
+                sha2::Digest::update(hash, &chunk);
+            }
+            if let Err(error) = writer.write(chunk).await {
+                return self
+                    .fail_upload(
+                        record,
+                        Some(&mut writer),
+                        opendal_error("write file object", error),
+                    )
+                    .await;
+            }
+        }
+
+        let mime_type = match media_type_validator.detected_mime_type() {
+            Some(mime_type) if self.allowed_mime_types.contains(&mime_type) => mime_type,
+            detected => {
+                let message = detected
+                    .map(|mime_type| format!("unsupported detected MIME type: {mime_type}"))
+                    .unwrap_or_else(|| "file MIME type could not be detected".to_string());
+                return self
+                    .fail_upload(
+                        record,
+                        Some(&mut writer),
+                        TalosError::new(ErrorCode::UnsupportedMediaType, message),
+                    )
+                    .await;
+            }
+        };
+        if let Err(error) = writer.close().await {
+            return self
+                .fail_upload(
+                    record,
+                    Some(&mut writer),
+                    opendal_error("close file object", error),
+                )
+                .await;
+        }
+        Ok((mime_type, size_bytes))
+    }
+
     async fn fail_upload<T>(
         &self,
         record: &FileRecord,
@@ -215,7 +238,7 @@ impl FileService {
         Err(upload_error)
     }
 
-    async fn cleanup_upload(
+    pub(super) async fn cleanup_upload(
         &self,
         record: &FileRecord,
         writer: Option<&mut Writer>,

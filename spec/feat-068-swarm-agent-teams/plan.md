@@ -8,13 +8,13 @@ Each stage is independently reviewable. Keep unavailable actions hidden and pres
 | --- | --- |
 | 1 | #366 single CLI and #367 shared Harness are on main. [Talos Client](../feat-070-talos-client/design.md) stages 1–3 alone lack launching Gateway discovery and sandbox delivery. Supply verified host routing at Kernel and ACP launch before testing role calls |
 | 2 | Demonstrated isolated role channel on each eligible host and Provider |
-| 3 | [Shared Skill discovery and ACP delivery](../feat-070-talos-client/commands.md#talos-skill) available for supported adapters |
+| 3 | [Shared Skill discovery and ACP delivery](../feat-070-talos-client/commands.md#system-skill-resources) available for supported adapters |
 | 4 | Private member root isolation and Workspace bindings from stage 2. Only the optional Personal Agent route requires [#295](../feat-067-agent-work/design.md) authorization, Work admission, attributed delivery and one-shot returns |
 | 5 | Verified SDK projections, admission, recovery and scoped controls |
 
 ## Integration order
 
-1. Integrate [Talos Client #368](https://github.com/apilots/talos/pull/368) first. Bring the merged main into [Swarm #322](https://github.com/apilots/talos/pull/322), verify the migration ledger and upgrade from the artifact schema, then publish the core changes. Test CLI routing and denial of artifact credentials on Swarm calls. The branch reserves `0003_swarm.sql` after `0002_session_artifacts.sql`. Use disposable databases during development.
+1. [Talos Client #368](https://github.com/apilots/talos/pull/368) landed first. [Swarm #322](https://github.com/apilots/talos/pull/322) builds on its shared CLI and adds `0003_swarm.sql` after `0002_session_artifacts.sql`. Verify the full migration ledger, upgrade from the artifact schema, CLI routing and denial of artifact credentials on Swarm calls. Discard unpublished development databases that skipped the artifact migration.
 2. Enable the [Swarm Skill](../../talos-rs/crates/action/skills/builtins/swarm/SKILL.md) and Session entry only after FEAT-070 stage 5 supplies shared resource registration and on-demand delivery. Core persistence and controls can ship independently. Verify both Kernel and ACP delivery through the shared catalog.
 3. Keep [Agent Work #295](../feat-067-agent-work/design.md) independent. Only future Personal Agent delegation needs its admission and authorization. Recheck Primary and Work exclusions when those Session kinds become available.
 

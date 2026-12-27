@@ -14,10 +14,10 @@ mod sqlite_helpers;
 pub use execution::{timeline, CommandReplay, ProfileRetention, SqliteExecutionAutomationStore};
 pub use execution::{
     CancelledDispatchBoundary, ExecutionHistoryMessages, ExecutionTitleText, NativeBindingKey,
-    PreparedSessionFork, PrimarySessionEntry, PrimarySessionPage, PrimarySessionState, RecordRange,
-    SessionFork, SessionHistoryState, SessionListQuery, SessionPageCursor, SessionScope,
-    SqliteExecutionStore, TurnLog, WorktreeOperationRecord, WorktreeRemoval, EXECUTION_ACTIVATION,
-    EXECUTION_SCHEMA,
+    PreparedSessionFork, PrimarySessionEntry, PrimarySessionPage, PrimarySessionState,
+    PublicationStart, RecordRange, SessionFork, SessionHistoryState, SessionListQuery,
+    SessionPageCursor, SessionScope, SqliteExecutionStore, TurnLog, WorktreeOperationRecord,
+    WorktreeRemoval, EXECUTION_ACTIVATION, EXECUTION_SCHEMA,
 };
 pub use sqlite_helpers::{in_memory_storage, in_memory_storage_with_max_connections};
 

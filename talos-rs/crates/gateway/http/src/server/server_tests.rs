@@ -234,6 +234,7 @@ async fn state_with_journal(
         reload_hook,
     );
     let files = test_file_service(&execution_db, config.base_config.storage.files.clone()).await;
+    files.set_history(execution_store.clone());
     let execution_project_store = SqliteProjectStore::new(storage).await.unwrap();
     for project in config.execution_projects {
         talos_store::project::ProjectStore::create_project(

@@ -195,7 +195,13 @@ impl AppServerClient {
         computer_id: String,
         trusted_ca_pem: Option<&[u8]>,
     ) -> TalosResult<Self> {
-        Self::connect_http(endpoint, access_token, Some(computer_id), trusted_ca_pem)
+        Self::connect_http(
+            endpoint,
+            access_token,
+            Some(computer_id),
+            trusted_ca_pem,
+            super::HttpAuthMode::ExplicitUser,
+        )
     }
 
     pub(crate) fn connect_http(
@@ -203,6 +209,7 @@ impl AppServerClient {
         access_token: String,
         computer_id: Option<String>,
         trusted_ca_pem: Option<&[u8]>,
+        auth_mode: super::HttpAuthMode,
     ) -> TalosResult<Self> {
         let origin = reqwest::Url::parse(endpoint).map_err(|_| {
             TalosError::new(ErrorCode::InvalidRequest, "Expected a Gateway origin.")
@@ -237,7 +244,7 @@ impl AppServerClient {
             computer_http: Some(super::ComputerHttpTransport {
                 client: client.build().map_err(http_error)?,
                 origin,
-                local_attachment: computer_id.is_none() && trusted_ca_pem.is_some(),
+                auth_mode,
                 computer_id,
                 access_token,
                 tasks: Default::default(),
@@ -258,6 +265,16 @@ impl AppServerClient {
 }
 
 impl super::ComputerHttpTransport {
+    pub(super) fn require_user_auth(&self) -> TalosResult<()> {
+        if self.auth_mode == super::HttpAuthMode::LocalSystem {
+            return Err(TalosError::new(
+                ErrorCode::PermissionDenied,
+                "This operation requires a user access token.",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn authorized(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         let request = request.bearer_auth(&self.access_token);
         match &self.computer_id {
@@ -276,7 +293,9 @@ impl super::ComputerHttpTransport {
             .try_clone()
             .ok_or_else(|| TalosError::internal("Product request body is not replayable."))?;
         let response = request.send().await.map_err(http_error)?;
-        if self.local_attachment || response.status() != reqwest::StatusCode::UNAUTHORIZED {
+        if self.auth_mode != super::HttpAuthMode::ExplicitUser
+            || response.status() != reqwest::StatusCode::UNAUTHORIZED
+        {
             return Ok(response);
         }
         drop(response);
@@ -309,6 +328,7 @@ impl super::ComputerHttpTransport {
     }
 
     async fn request<P: serde::Serialize>(&self, method: &str, params: P) -> TalosResult<Value> {
+        self.require_user_auth()?;
         let params = serde_json::to_value(params).map_err(http_error)?;
         let mut request = talos_app_protocol::requests::ClientRequest::decode(method, Some(params))
             .map_err(super::response::map_app_server_error)?;
@@ -361,6 +381,102 @@ impl super::ComputerHttpTransport {
                 "Talos Server rejected the product request.",
             ))
         }
+    }
+
+    pub(super) async fn publish_artifact(
+        &self,
+        request: talos_types::ArtifactPublishRequest,
+        data: bytes::Bytes,
+    ) -> TalosResult<talos_types::ArtifactPublishResponse> {
+        let (content_type, body) = super::files::encode_multipart_artifact(&request, &data)?;
+        let url = self.origin.join("v1/artifacts").map_err(http_error)?;
+        let outgoing = self
+            .authorized(self.client.post(url))
+            .header(reqwest::header::CONTENT_TYPE, content_type)
+            .header("x-talos-file-transfer", "true")
+            .body(body)
+            .timeout(APP_SERVER_PLUGIN_REQUEST_TIMEOUT);
+        let response = self.send_authorized(outgoing).await?;
+        Self::decode_transfer(response).await
+    }
+
+    pub(super) async fn list_artifacts(
+        &self,
+        request: talos_types::ArtifactListRequest,
+    ) -> TalosResult<talos_types::ArtifactListResponse> {
+        self.require_user_auth()?;
+        let mut url = self.origin.join("v1/artifacts").map_err(http_error)?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            if let Some(session_id) = &request.session_id {
+                pairs.append_pair("sessionId", session_id);
+            }
+            if let Some(project_id) = &request.project_id {
+                pairs.append_pair("projectId", project_id);
+            }
+            if request.without_project {
+                pairs.append_pair("withoutProject", "true");
+            }
+            if let Some(cursor) = &request.cursor {
+                pairs.append_pair("cursor", cursor);
+            }
+            if let Some(limit) = request.limit {
+                pairs.append_pair("limit", &limit.to_string());
+            }
+        }
+        if url.query().is_some_and(str::is_empty) {
+            url.set_query(None);
+        }
+        let response = self
+            .send_authorized(
+                self.authorized(self.client.get(url))
+                    .timeout(APP_SERVER_REQUEST_TIMEOUT),
+            )
+            .await?;
+        Self::decode_transfer(response).await
+    }
+
+    pub(super) async fn read_file_content(
+        &self,
+        request: &talos_types::FileReadRequest,
+    ) -> TalosResult<talos_types::FileContentResponse> {
+        self.require_user_auth()?;
+        if request.file_id.trim().is_empty() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "File ID is required.",
+            ));
+        }
+        let mut url = self.origin.clone();
+        url.path_segments_mut()
+            .map_err(|_| TalosError::new(ErrorCode::InvalidRequest, "Expected a Gateway origin."))?
+            .pop_if_empty()
+            .push("v1")
+            .push("files")
+            .push(&request.file_id)
+            .push("content");
+        let response = self
+            .send_authorized(
+                self.authorized(self.client.get(url))
+                    .header("x-talos-file-transfer", "true")
+                    .timeout(APP_SERVER_PLUGIN_REQUEST_TIMEOUT),
+            )
+            .await?;
+        Self::decode_transfer(response).await
+    }
+
+    async fn decode_transfer<T: DeserializeOwned>(response: reqwest::Response) -> TalosResult<T> {
+        let status = response.status();
+        let data = super::response::decode_api_response(
+            response.json::<Value>().await.map_err(http_error)?,
+        )?;
+        if !status.is_success() {
+            return Err(TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "File transfer unavailable.",
+            ));
+        }
+        serde_json::from_value(data).map_err(http_error)
     }
 }
 

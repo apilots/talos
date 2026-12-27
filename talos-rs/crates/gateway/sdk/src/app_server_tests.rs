@@ -79,6 +79,26 @@ fn file_upload_params_use_canonical_padded_base64() {
 }
 
 #[test]
+fn artifact_publish_params_use_canonical_padded_base64() {
+    let params = files::artifact_publish_params(
+        talos_types::ArtifactPublishRequest {
+            target: talos_types::ArtifactTarget::Talos {
+                session_id: "s7".to_string(),
+            },
+            client_request_id: "req-1".to_string(),
+            filename: "report.pdf".to_string(),
+            title: Some("Report".to_string()),
+            delivery_group: None,
+        },
+        Bytes::from_static(b"ab"),
+    );
+
+    assert_eq!(params.data_base64, "YWI=");
+    assert_eq!(params.request.filename, "report.pdf");
+    assert_eq!(params.request.client_request_id, "req-1");
+}
+
+#[test]
 fn decodes_message_queue_change_notification_without_timeline_event() {
     let notification = JsonRpcNotification::new(
         "messageQueue/changed",
@@ -697,62 +717,8 @@ async fn automation_changes_are_scoped_and_close_lagged_subscription() {
     assert!(senders.lock().await.is_empty());
 }
 
-#[tokio::test]
-async fn product_http_preserves_typed_request_and_authenticated_computer_scope() {
-    use axum::{routing::post, Json, Router};
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}", listener.local_addr().unwrap());
-    let router = Router::new().route(
-        "/v1/app/request",
-        post(
-            |headers: axum::http::HeaderMap,
-             Json(params): Json<talos_app_protocol::requests::ClientRequestParams>| async move {
-                assert_eq!(headers["authorization"], "Bearer private-token");
-                assert_eq!(headers["x-talos-computer"], "computer-a");
-                use talos_app_protocol::requests::ClientRequestParams;
-                let data = match params {
-                    ClientRequestParams::ModelList(_) => {
-                        serde_json::json!({"source":"cloud-product"})
-                    }
-                    ClientRequestParams::SwarmBoardList(request) => {
-                        assert_eq!(request.session_id, "source");
-                        assert_eq!(request.task_id, "task");
-                        assert_eq!(request.page.after_seq, Some(6));
-                        serde_json::json!({"posts":[],"latestSeq":6,"hasMore":false})
-                    }
-                    _ => panic!("unexpected product request"),
-                };
-                Json(serde_json::json!({"status":"success","data":data}))
-            },
-        ),
-    );
-    let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let mut client = AppServerClient::connect_computer_http(
-        &endpoint,
-        "private-token".into(),
-        "computer-a".into(),
-        None,
-    )
-    .unwrap();
-    let value = client
-        .request_value("model/list", ModelListRequest::default())
-        .await
-        .unwrap();
-    assert_eq!(value["source"], "cloud-product");
-    let page = client
-        .list_swarm_board(crate::SwarmBoardListRequest {
-            session_id: "source".into(),
-            task_id: "task".into(),
-            page: talos_types::swarm::BoardPageRequest {
-                after_seq: Some(6),
-                ..Default::default()
-            },
-        })
-        .await
-        .unwrap();
-    assert_eq!(page.latest_seq, 6);
-    task.abort();
-}
+#[path = "computer_scope_tests.rs"]
+mod computer_scope_tests;
 
 #[tokio::test]
 async fn product_http_streams_timeline_without_importing_remote_session_state() {

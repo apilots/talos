@@ -31,10 +31,10 @@ impl FileService {
         let (Some(history), Some(id)) = (self.history.get(), id) else {
             return Ok(None);
         };
+        let mut ids = history.session_artifact_files(id).await?;
         let Some(session) = history.session_scope(id).await? else {
-            return Ok(Some(BTreeSet::new()));
+            return Ok(Some(ids));
         };
-        let mut ids = BTreeSet::new();
         let mut after_cursor = None;
         loop {
             let page = history

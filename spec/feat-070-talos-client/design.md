@@ -7,8 +7,9 @@
 Stages 1–3 implement management commands, local attachment, explicit
 user tokens and observation of host-owned automation. [Migration and
 verification](verification.md#management-command-migration) cover this
-change. Artifact commands, the shared Skill and injection of harness
-credentials remain planned.
+change. [Stage 4](stage-4.md) has passed local acceptance for publication, listing,
+download and Server authentication. Stage 5 adds harness injection and
+the built-in `artifacts` Skill through the shared Skill lifecycle. Stage 6 verifies real harnesses and sandboxes.
 
 ## Decision
 
@@ -39,8 +40,11 @@ explicit URL, or one Server-managed `TALOS_SYSTEM_TOKEN` shared by
 trusted harnesses. Every host supplies `TALOS_GATEWAY_URL` to its
 harnesses. Server also supplies the system token. One Server is one
 trust boundary. Publish always takes an explicit Session reference.
-Service follows [Steer targeting](execution.md#server-side-resolution)
-on first admission. The client supplies no Turn ID.
+Service authorizes the [persisted Session](execution.md#server-side-resolution).
+A successful publish archives one immutable revision immediately. Its
+File is already readable by the authorized owner, even while the Agent
+is still working. Publication has no Turn argument, running requirement
+or completion hook. A later cancellation cannot undo the archive.
 
 [Sandbox support](verification.md#sandbox-support) depends on normal
 tool permissions. A denied connection leaves the file local.
@@ -57,14 +61,11 @@ tool permissions. A denied connection leaves the file local.
 ## Current implementation
 
 [1ab9e925b](https://github.com/apilots/talos/commit/1ab9e925b10cea9f58497760076e85debc893d95)
-merged a separate CLI into the terminal app. Today the
-[`talos` binary](../../talos-rs/apps/tui/Cargo.toml) has a
-[private command module](../../talos-rs/apps/tui/src/cli/mod.rs).
-[Startup](../../talos-rs/apps/tui/src/main.rs) selects ownership, home
-compatibility, authentication and either the product or execution runtime.
-Some command code imports the TUI's gateway abstraction, model selection,
-rendering helpers and automation wait loop. Moving that module wholesale
-would create a dependency cycle.
+merged a separate CLI into the terminal app. Stages 1–3 kept the
+[`talos` binary](../../talos-rs/apps/tui/Cargo.toml) there and extracted
+the [API library](../../talos-rs/apps/cli/src/lib.rs).
+[Startup](../../talos-rs/apps/tui/src/main.rs) separates local execution
+from Gateway commands. All Stage 4 commands use the Gateway branch.
 
 Follow the [SDK architecture](../../docs/architecture/CLIENT_ARCHITECTURE.md).
 The [Rust SDK](../../talos-rs/crates/gateway/sdk/src/contract.rs),
@@ -75,7 +76,7 @@ user file bytes. That call alone establishes no execution provenance.
 
 ## Library boundary
 
-Add `talos-rs/apps/cli` to the [workspace](../../talos-rs/Cargo.toml) as
+Keep `talos-rs/apps/cli` in the [workspace](../../talos-rs/Cargo.toml) as
 package `talos-cli`, imported as `talos_cli`, with a library target only.
 Leave `[[bin]] name = "talos"` in `apps/tui`. No `talos-client` SDK fork.
 
@@ -195,7 +196,7 @@ over HTTP. The Service restricts it to trusted foreground callers.
 | Area | Client responsibility | Authority |
 | --- | --- | --- |
 | Files | Reuse normal upload, download and preview methods in product clients | FileService owns bytes and access |
-| Session Artifacts, companion draft `feat-069-session-artifacts` | Submit an explicit output, display the receipt, list saved versions through product clients | Artifact service owns Session resolution, policy, origin, publication and retention |
+| [Session Artifacts](../feat-069-session-artifacts/design.md) | Submit one chosen file, return saved IDs, list and download with user credentials | Artifact service owns Session resolution, policy, origin, publication and retention |
 | [Agent Work](../feat-067-agent-work/design.md) compatibility | Leave room for a future `talos agents send` under that feature's own contract | A human send uses the authenticated user. Internal coordination stays inside Service. An Agent shell cannot impersonate a peer. |
 
 This proposal does not change Agent Work, delegate tasks, create a public
@@ -204,7 +205,8 @@ attachments remain ordinary authorized Files. An authorized reference to a
 published revision can travel with a result without copying bytes or changing
 the producer. Keep a private execution's unselected files private.
 
-The companion draft has its own registry entry and lifecycle. The normative
-interface shared with it is [explicit publication](commands.md#artifact-publication).
-Implement command extraction independently. Enable publication only after
-the execution host, domain service and reader all support it.
+[FEAT-069](../feat-069-session-artifacts/design.md#public-api-contract)
+owns the wire contract and publication semantics. This spec owns the
+[command surface](commands.md#artifact-publication), SDK access and
+caller authentication. Enable the commands when the owning host supports
+publication and the corresponding reads.

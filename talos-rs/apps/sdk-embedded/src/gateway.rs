@@ -11,7 +11,7 @@ talos_app_protocol::gateway_method_policy! {
         DesktopComputerIdentity, DesktopComputerEnroll,
         FilePreviewPrepare, FilePreviewRead, FilePreviewClose, ComputerLocal,
         TrajectoryCapabilities, TurnStart, EventUnsubscribe, FileUpload, FileContent,
-        AuthLogout, AuthLoginStart, AuthLoginStatus, AuthSessionClear, UserCurrent;
+        ArtifactPublish, AuthLogout, AuthLoginStart, AuthLoginStatus, AuthSessionClear, UserCurrent;
     connections:
         ComputerList, ComputerRead, ComputerCreate, ComputerRename, ComputerDelete,
         ComputerSetStatus, ComputerRotateCredential;
@@ -135,6 +135,18 @@ macro_rules! impl_embedded_gateway_client {
                 }
 
                 self.read_embedded_file_content(request).await
+            }
+
+            async fn publish_artifact(
+                &mut self,
+                request: talos_types::ArtifactPublishRequest,
+                data: Bytes,
+            ) -> TalosResult<talos_types::ArtifactPublishResponse> {
+                if let Some(remote) = &self.remote {
+                    return remote.lock().await.publish_artifact(request, data).await;
+                }
+
+                self.publish_embedded_artifact(request, data).await
             }
 
             async fn shutdown(&mut self) -> TalosResult<()> {
