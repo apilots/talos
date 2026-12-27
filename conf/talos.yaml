@@ -163,6 +163,9 @@ agent:
       model: null
   agents: []
   identity: null
+  acp:
+    idle_timeout_secs: 1800
+    max_idle_processes: 3
   message_queue:
     max_messages_per_session: 10
     default_send_policy: queue

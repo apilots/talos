@@ -67,6 +67,7 @@ pub struct AcpProviderParams {
 /// Shared ACP implementation used by external Agent launch profiles.
 #[derive(Clone)]
 pub struct AcpProvider {
+    idle: talos_config::AcpConfig,
     discover_on_new: bool,
     terminal_stop_grace: Option<std::time::Duration>,
     concurrent_prompts: bool,
@@ -96,53 +97,43 @@ struct ProviderInner {
 
 struct StartedProvider {
     control: AgentOperationControl,
-    connection: Option<connection::Connection>,
+    shutdown: tokio::sync::watch::Sender<()>,
 }
 
 impl ProviderInner {
-    async fn existing_handle(&self) -> Option<connection::Handle> {
-        self.started
-            .lock()
-            .await
-            .as_ref()?
-            .connection
-            .as_ref()
-            .and_then(connection::Connection::handle)
-    }
-
-    async fn handle(&self, concurrent_prompts: bool) -> AgentResult<connection::Handle> {
-        let mut started = self.started.lock().await;
-        let provider = started.as_mut().ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::ProviderUnavailable,
-                "ACP Provider has not started",
+    async fn connect(
+        &self,
+        concurrent_prompts: bool,
+        session: Option<&AgentOperationControl>,
+    ) -> AgentResult<connection::Connection> {
+        // Subscribe under the start lock, then negotiate independently of other Sessions.
+        let (control, shutdown) = {
+            let started = self.started.lock().await;
+            let provider = started.as_ref().ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::ProviderUnavailable,
+                    "ACP Provider has not started",
+                )
+            })?;
+            (
+                session.unwrap_or(&provider.control).clone(),
+                provider.shutdown.subscribe(),
             )
-        })?;
-        if let Some(handle) = provider
-            .connection
-            .as_ref()
-            .and_then(connection::Connection::handle)
-        {
-            return Ok(handle);
-        }
+        };
         let mut launch = self.launch.clone();
         if let Some(host) = &self.host {
             let mut env = BTreeMap::new();
             host.gateway.apply(&mut env);
             launch = launch.envs(env);
         }
-        let connection = connection::Connection::start(
+        connection::Connection::start(
             launch,
             self.allow_compatibility,
             concurrent_prompts,
-            provider.control.clone(),
+            control,
+            shutdown,
         )
-        .await?;
-        provider
-            .connection
-            .insert(connection)
-            .handle()
-            .ok_or_else(connection::disconnected)
+        .await
     }
 }
 
@@ -158,6 +149,11 @@ impl AcpProvider {
         permissions: PermissionMapping,
     ) -> AgentResult<Self> {
         Self::prepare(params, true, permissions)
+    }
+
+    pub fn with_idle_limits(mut self, config: talos_config::AcpConfig) -> Self {
+        self.idle = config;
+        self
     }
 
     /// Allow cached discovery via a short-lived session when session/options is unavailable.
@@ -222,6 +218,7 @@ impl AcpProvider {
             }
         }
         Ok(Self {
+            idle: Default::default(),
             discover_on_new: false,
             terminal_stop_grace: None,
             concurrent_prompts: false,
@@ -279,26 +276,11 @@ impl AgentProvider for AcpProvider {
         talos_skills::validate_portable_selection(&(host.skill_roots)()?, name.trim(), path.trim())
     }
 
-    async fn native_session_title(
-        &self,
-        session: &AgentSessionContext,
-    ) -> AgentResult<Option<String>> {
-        let Some(connection) = self.inner.existing_handle().await else {
-            return Ok(None);
-        };
-        let key = binding::AcpBindingKey::from_context(&self.inner.provider_id, session);
-        let Some(binding) = binding::Binding::load(self.inner.bindings.as_ref(), &key).await?
-        else {
-            return Ok(None);
-        };
-        Ok(connection.title(&binding.session_id).await)
-    }
-
-    async fn supports_dynamic_input(&self) -> bool {
-        self.inner
-            .existing_handle()
-            .await
-            .is_some_and(|handle| handle.capabilities().dynamic_input)
+    fn idle_process_limits(&self) -> Option<(std::time::Duration, usize)> {
+        Some((
+            std::time::Duration::from_secs(self.idle.idle_timeout_secs),
+            self.idle.max_idle_processes,
+        ))
     }
 
     async fn start(&self, control: AgentOperationControl) -> AgentResult<()> {
@@ -310,7 +292,7 @@ impl AgentProvider for AcpProvider {
             .await
             .get_or_insert(StartedProvider {
                 control,
-                connection: None,
+                shutdown: tokio::sync::watch::channel(()).0,
             });
         Ok(())
     }
@@ -321,6 +303,7 @@ impl AgentProvider for AcpProvider {
         provider_kind: talos_types::AgentProviderKind,
         bound_agent_id: Option<&str>,
         session_id: Option<&str>,
+        cached: Option<&Self::Session>,
         refresh: bool,
     ) -> AgentResult<Option<talos_types::ModelListResponse>> {
         let scope = configuration::scope_hash(&self.inner, workspace);
@@ -340,8 +323,7 @@ impl AgentProvider for AcpProvider {
                 }
             }
         }
-        let connection = self.inner.handle(self.concurrent_prompts).await?;
-        let binding = if let Some(session_id) = session_id {
+        let (binding, cached) = if let Some(session_id) = session_id {
             let binding_key = binding::AcpBindingKey::from_context(
                 &self.inner.provider_id,
                 &AgentSessionContext {
@@ -352,13 +334,92 @@ impl AgentProvider for AcpProvider {
                     definition: None,
                 },
             );
-            binding::Binding::load(self.inner.bindings.as_ref(), &binding_key).await?
+            let binding =
+                binding::Binding::load(self.inner.bindings.as_ref(), &binding_key).await?;
+            let cached = cached.filter(|session| {
+                session.matches_binding(&self.inner, &binding_key, &workspace.root)
+            });
+            (binding, cached)
         } else {
-            None
+            (None, None)
         };
-        let live = binding
-            .as_ref()
-            .and_then(|b| connection.options(&b.session_id));
+        let _inspection = match cached {
+            Some(session) => Some(session.inspection.read().await),
+            None => None,
+        };
+        let attached = match cached {
+            Some(session) => session.existing_handle().await,
+            None => None,
+        };
+        let mut probe = None;
+        let connection = match attached {
+            Some(handle) => handle,
+            None => probe
+                .insert(self.inner.connect(self.concurrent_prompts, None).await?)
+                .handle()
+                .ok_or_else(connection::disconnected)?,
+        };
+        let result = self
+            .read_catalog(
+                connection,
+                workspace,
+                scope,
+                binding.as_ref(),
+                session_id.is_none(),
+                refresh,
+            )
+            .await;
+        if let Some(probe) = probe {
+            if let Err(error) = probe.shutdown().await {
+                if result.is_ok() {
+                    return Err(error);
+                }
+                talos_logging::report_error(&error);
+            }
+        }
+        result
+    }
+
+    async fn session(
+        &self,
+        context: AgentSessionContext,
+        control: AgentOperationControl,
+    ) -> AgentResult<Self::Session> {
+        Ok(AcpSession::new(
+            context,
+            control,
+            self.inner.clone(),
+            self.inspector.clone(),
+            self.terminal_stop_grace,
+            self.concurrent_prompts,
+        ))
+    }
+
+    fn force_session_cleanup_on_shutdown(&self) -> bool {
+        true
+    }
+
+    async fn shutdown(&self, _control: AgentOperationControl) -> AgentResult<()> {
+        let started = self.inner.started.lock().await.take();
+        if let Some(provider) = started {
+            provider.shutdown.send_replace(());
+            provider.shutdown.closed().await;
+        }
+        Ok(())
+    }
+}
+
+impl AcpProvider {
+    async fn read_catalog(
+        &self,
+        connection: connection::Handle,
+        workspace: &talos_config::EffectiveWorkspace,
+        scope: Option<[u8; 32]>,
+        binding: Option<&binding::Binding>,
+        provider_catalog: bool,
+        refresh: bool,
+    ) -> AgentResult<Option<talos_types::ModelListResponse>> {
+        let live = binding.and_then(|b| connection.options(&b.session_id));
         let mut agent_options = match live {
             Some(options) if !refresh => configuration::project(&options)?,
             _ => {
@@ -368,7 +429,7 @@ impl AgentProvider for AcpProvider {
         };
         let (permission_modes, default_permission_mode) = self.inner.permissions.catalog(
             &mut agent_options,
-            binding.as_ref().and_then(|b| b.restore_mode.as_deref()),
+            binding.and_then(|b| b.restore_mode.as_deref()),
         );
         let id = agent_options
             .iter()
@@ -409,7 +470,7 @@ impl AgentProvider for AcpProvider {
         }
         let (models, reasoning_effort) =
             configuration::models_for(&self.inner, workspace, &agent_options, &agent_input);
-        let accounts = if session_id.is_none() {
+        let accounts = if provider_catalog {
             match self.inspector.catalog_accounts(&inspect_ctx).await {
                 Ok(accounts) => accounts,
                 Err(error) if refresh => return Err(error),
@@ -441,7 +502,7 @@ impl AgentProvider for AcpProvider {
             accounts,
             refreshed_at,
         };
-        if session_id.is_none() {
+        if provider_catalog {
             if let Some(hash) = scope {
                 snapshot::save(
                     &self.inner.state_root,
@@ -452,29 +513,6 @@ impl AgentProvider for AcpProvider {
             }
         }
         Ok(Some(response))
-    }
-
-    async fn session(
-        &self,
-        context: AgentSessionContext,
-        control: AgentOperationControl,
-    ) -> AgentResult<Self::Session> {
-        Ok(AcpSession::new(
-            context,
-            control,
-            self.inner.clone(),
-            self.inspector.clone(),
-            self.terminal_stop_grace,
-            self.concurrent_prompts,
-        ))
-    }
-
-    async fn shutdown(&self, _control: AgentOperationControl) -> AgentResult<()> {
-        let started = self.inner.started.lock().await.take();
-        if let Some(connection) = started.and_then(|provider| provider.connection) {
-            connection.shutdown().await?;
-        }
-        Ok(())
     }
 }
 

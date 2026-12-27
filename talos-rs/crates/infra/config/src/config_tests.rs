@@ -49,6 +49,25 @@ fn memory_reflection_defaults_to_enabled_and_can_be_disabled() {
 }
 
 #[test]
+fn acp_process_limits_default_independently() {
+    assert_eq!(
+        Config::default().agent.acp,
+        AcpConfig {
+            idle_timeout_secs: 1800,
+            max_idle_processes: 3,
+        }
+    );
+    let config: Config = serde_yaml::from_str("agent:\n  acp:\n    max_idle_processes: 0").unwrap();
+    assert_eq!(
+        config.agent.acp,
+        AcpConfig {
+            idle_timeout_secs: 1800,
+            max_idle_processes: 0
+        }
+    );
+}
+
+#[test]
 fn message_queue_config_parses_custom_capacity() {
     let config: Config = serde_yaml::from_str(
         r#"

@@ -25,12 +25,14 @@ where
     pub(super) async fn start_provider(&self) -> AgentResult<()> {
         self.inner
             .provider_started
-            .get_or_try_init(|| {
+            .get_or_try_init(|| async {
                 self.inner
                     .provider
                     .start(AgentOperationControl::from_run_control(
                         &self.inner.provider_control,
                     ))
+                    .await?;
+                self.start_idle_maintenance()
             })
             .await?;
         Ok(())
@@ -116,6 +118,7 @@ where
         match self.inner.sessions.entry(cache_key.clone()) {
             Entry::Vacant(entry) => {
                 let cached = CachedSession {
+                    last_turn: tokio::time::Instant::now(),
                     context,
                     session,
                     control,
@@ -150,6 +153,19 @@ where
             tokio::time::Instant::now() + RUN_COMPLETION_TIMEOUT,
         )
         .await?;
+        // A read and the first Turn may both reach a cold native Session.
+        // Only the winner owns a connection. Recheck after releasing our
+        // unused handle, since shutdown or explicit close can race disposal.
+        if self.inner.capabilities.native_sessions
+            && self.inner.accepting.load(Ordering::Acquire)
+            && !operation_control.cancellation().is_requested()
+        {
+            if let Some(current) = self.inner.sessions.get(&cache_key) {
+                if current.context == context {
+                    return Ok(current.clone());
+                }
+            }
+        }
         Err(TalosError::new(
             talos_error::ErrorCode::Conflict,
             "Agent Session handle was acquired concurrently",

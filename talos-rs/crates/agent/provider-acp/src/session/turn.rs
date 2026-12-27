@@ -8,10 +8,17 @@ use talos_types::{PendingUserAction, UserActionParams, UserActionState};
 
 impl LiveSession {
     pub(super) fn discard_disconnected(state: &mut Option<Self>) {
-        state.take_if(|live| live.native.disconnected() || live.connection.disconnected());
+        state.take_if(|live| {
+            live.native.disconnected()
+                || live.connection.disconnected()
+                || live.idle_close_completed()
+        });
     }
 
     pub(super) fn require_idle_prompt(&mut self) -> AgentResult<()> {
+        if self.idle_close.is_some() {
+            return Err(busy());
+        }
         self.prompt.abandon();
         while !self.prompt.is_idle() {
             let Some(event) = self.prompt.try_next(&mut self.native) else {

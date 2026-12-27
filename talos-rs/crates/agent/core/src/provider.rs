@@ -214,9 +214,9 @@ pub trait AgentProvider: Clone + Send + Sync + 'static {
         Ok(())
     }
 
-    /// Check the current connection before reserving input for a live Turn.
-    fn supports_dynamic_input(&self) -> impl Future<Output = bool> + Send {
-        async { self.capabilities().dynamic_input }
+    /// Optional idle timeout and maximum idle process count per Harness.
+    fn idle_process_limits(&self) -> Option<(std::time::Duration, usize)> {
+        None
     }
 
     /// Start resources shared by this Provider's Sessions under Harness ownership.
@@ -240,6 +240,7 @@ pub trait AgentProvider: Clone + Send + Sync + 'static {
         _provider_kind: talos_types::AgentProviderKind,
         _bound_agent_id: Option<&str>,
         _session_id: Option<&str>,
+        _cached: Option<&Self::Session>,
         _refresh: bool,
     ) -> impl Future<Output = AgentResult<Option<talos_types::ModelListResponse>>> + Send {
         async { Ok(None) }
@@ -255,14 +256,6 @@ pub trait AgentProvider: Clone + Send + Sync + 'static {
         control: AgentOperationControl,
     ) -> impl Future<Output = AgentResult<Self::Session>> + Send;
 
-    /// Read a native Session title maintained by this Provider, if supported.
-    fn native_session_title(
-        &self,
-        _session: &AgentSessionContext,
-    ) -> impl Future<Output = AgentResult<Option<String>>> + Send {
-        async { Ok(None) }
-    }
-
     /// Form long-term Session memory and report usage before committing its result.
     fn form_dream_memory(
         &self,
@@ -271,6 +264,12 @@ pub trait AgentProvider: Clone + Send + Sync + 'static {
         _control: AgentOperationControl,
     ) -> impl Future<Output = AgentResult<Option<u64>>> + Send {
         async { Ok(None) }
+    }
+
+    /// Independent child processes must be torn down even when native close fails.
+    /// Other Providers retain their handles for a retry.
+    fn force_session_cleanup_on_shutdown(&self) -> bool {
+        false
     }
 
     /// Release all idle process-wide Provider resources during shutdown.
@@ -286,6 +285,29 @@ pub trait AgentProvider: Clone + Send + Sync + 'static {
 /// must not import Talos Session Records, Timeline, idempotency, or recovery
 /// policy. Every spawned task or process must use the supplied control.
 pub trait AgentSession: Send + Sync + 'static {
+    /// Read a native Session title maintained by this Provider, if supported.
+    fn native_session_title(&self) -> impl Future<Output = AgentResult<Option<String>>> + Send {
+        async { Ok(None) }
+    }
+
+    /// Refine the Provider capability using this Session's negotiated connection.
+    fn supports_dynamic_input(&self) -> impl Future<Output = bool> + Send {
+        async { true }
+    }
+
+    /// Start of uninterrupted safe process idleness. Unknown or non-resumable means None.
+    fn idle_since(&self) -> Option<tokio::time::Instant> {
+        None
+    }
+
+    /// Revalidate the observed idle period before releasing transient resources.
+    fn release_idle(
+        &self,
+        _since: tokio::time::Instant,
+    ) -> impl Future<Output = AgentResult<()>> + Send {
+        async { Ok(()) }
+    }
+
     /// Execute or continue one logical Turn invocation.
     fn turn(
         &self,

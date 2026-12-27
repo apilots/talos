@@ -52,6 +52,23 @@ pub enum SessionMessageSendPolicy {
     Steer,
 }
 
+/// Retention of safely resumable ACP subprocesses within one Provider instance.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct AcpConfig {
+    pub idle_timeout_secs: u64,
+    pub max_idle_processes: usize,
+}
+
+impl Default for AcpConfig {
+    fn default() -> Self {
+        Self {
+            idle_timeout_secs: 30 * 60,
+            max_idle_processes: 3,
+        }
+    }
+}
+
 /// Session message queue settings and default send policy.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
@@ -326,6 +343,8 @@ pub struct AgentConfig {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub providers: BTreeMap<AgentProviderKind, AgentProviderDefaults>,
 
+    pub acp: AcpConfig,
+
     /// Session-scoped in-memory message queue settings.
     pub message_queue: MessageQueueConfig,
 
@@ -366,6 +385,7 @@ impl Default for AgentConfig {
             identity: None,
             inner_model: None,
             providers: BTreeMap::new(),
+            acp: AcpConfig::default(),
             message_queue: MessageQueueConfig::default(),
             subagent_admission: SubagentAdmissionConfig::default(),
             timeline_replay_batch_size: 1_024,

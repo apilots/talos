@@ -85,8 +85,8 @@ async fn check_abandoned_replay(script: &str, cause: &str) {
         result = &mut replay => panic!("unexpected replay result: {result:?}"),
     }
     if cause == "overflow" {
-        // Stop polling history while a second Session orders a full queue of updates.
-        finished(run("session-2", "flood-replay").await);
+        // Stop polling history while the fixture sends a full queue of updates.
+        fixture.signal("flood-replay").await;
         let error = tokio::time::timeout(Duration::from_secs(5), replay)
             .await
             .unwrap()
@@ -99,16 +99,16 @@ async fn check_abandoned_replay(script: &str, cause: &str) {
         drop(replay);
     }
     blocked("before-setup").await;
-    finished(run("session-2", "finish-replay").await);
+    fixture.signal("finish-replay").await;
     if v2 {
         // The first close detached the original live Session before replay.
         wait_for("session/close", 2).await;
         blocked("before-close").await;
         if cause == "cancel" {
-            finished(run("session-2", "fail-close").await);
+            fixture.signal("fail-close").await;
             blocked("after-failed-close").await;
         } else {
-            finished(run("session-2", "finish-close").await);
+            fixture.signal("finish-close").await;
         }
     }
     assert_eq!(count(setup), 1);
