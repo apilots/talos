@@ -1,6 +1,6 @@
 //! Owner-started Swarms run one reservation at a time. Recheck the same
 //! eligibility under the journal writer lock that commits Turn admission.
-use super::control::{check_owner, conflict, snapshot};
+use super::control::{conflict, snapshot};
 use super::lifecycle::revoke;
 use super::*;
 use agent_protocol::{AgentExecutionCommand, AgentRunCheckpoint};
@@ -8,9 +8,7 @@ use talos_agent_api::{
     AgentAssistantTextPhase, AgentEvent, AgentEventPayload, AgentMessageBlockContent,
     AgentMessageBlockStatus, AgentMessageRole, AgentMessageStatus, AgentStopReason, AgentTurnRef,
 };
-use talos_types::swarm::{
-    MemberState, Reservation, SwarmOwner, TaskSnapshot, TaskStatus, MAX_BODY_BYTES,
-};
+use talos_types::swarm::{MemberState, TaskStatus, MAX_BODY_BYTES};
 
 fn ready(task: &TaskSnapshot) -> Option<&Reservation> {
     if task.status != TaskStatus::Active
@@ -26,7 +24,7 @@ fn ready(task: &TaskSnapshot) -> Option<&Reservation> {
             .iter()
             .any(|m| m.member_id == id && m.state == state)
     };
-    task.plan.as_ref()?.members.iter().find_map(|member| {
+    task.plan.members.iter().find_map(|member| {
         if has_state(&member.member_id, MemberState::Pending)
             && member
                 .depends_on
@@ -42,20 +40,12 @@ fn ready(task: &TaskSnapshot) -> Option<&Reservation> {
     })
 }
 
-async fn automatic(tx: &mut Tx<'_>, task: &str) -> TalosResult<bool> {
-    sqlx::query_scalar("SELECT start_request_id IS NOT NULL FROM swarm_tasks WHERE task_id=?")
-        .bind(task)
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(database_error)
-}
-
 impl SqliteExecutionStore {
     /// Internal recovery inventory. Always recheck ownership before dispatch.
     pub async fn active_swarm_tasks(&self) -> TalosResult<Vec<(SwarmOwner, String)>> {
         let rows: Vec<(String, String, String, String)> = sqlx::query_as(
             "SELECT account_id,computer_id,source_id,task_id FROM swarm_tasks
-             WHERE status='active' AND start_request_id IS NOT NULL ORDER BY rowid",
+             WHERE status='active' ORDER BY rowid",
         )
         .fetch_all(&self.pool)
         .await
@@ -75,21 +65,43 @@ impl SqliteExecutionStore {
             .collect())
     }
 
-    pub async fn pending_swarm_reservations(
+    /// Read the next assignment and its evidence from one revision. Admission
+    /// rechecks authority after the host prepares the execution context.
+    pub async fn next_swarm_dispatch(
         &self,
         owner: &SwarmOwner,
         task: &str,
-    ) -> TalosResult<Vec<Reservation>> {
+    ) -> TalosResult<Option<SwarmDispatch>> {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         let generation = check_owner(&mut tx, owner, false).await?;
         let current = snapshot(&mut tx, owner, generation, task).await?;
-        let result = if automatic(&mut tx, task).await? {
-            ready(&current).cloned().into_iter().collect()
-        } else {
-            vec![]
+        let Some(reservation) = ready(&current).cloned() else {
+            tx.commit().await.map_err(database_error)?;
+            return Ok(None);
         };
+        let rows: Vec<(i64, String, String)> = sqlx::query_as(
+            "SELECT seq,sender,body FROM swarm_board_posts WHERE task_id=?
+             AND objective_revision=? AND plan_revision=? ORDER BY seq",
+        )
+        .bind(task)
+        .bind(number(current.revision.objective_revision)?)
+        .bind(number(current.revision.plan_revision)?)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(database_error)?;
         tx.commit().await.map_err(database_error)?;
-        Ok(result)
+        Ok(Some(SwarmDispatch {
+            task: current,
+            reservation,
+            evidence: rows
+                .into_iter()
+                .map(|(seq, sender, body)| BoardPost {
+                    seq: seq as u64,
+                    sender,
+                    body,
+                })
+                .collect(),
+        }))
     }
 
     /// An ambiguous launch error can race a committed admission. Never
@@ -103,7 +115,6 @@ impl SqliteExecutionStore {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         let generation = check_owner(&mut tx, owner, false).await?;
         let current = snapshot(&mut tx, owner, generation, task).await?;
-        require(automatic(&mut tx, task).await?)?;
         if current.status == TaskStatus::Failed {
             let replay = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM swarm_assignments
@@ -144,7 +155,7 @@ impl SqliteExecutionStore {
             "SELECT t.account_id,t.computer_id,t.source_id,t.task_id,a.assignment_id,a.state
              FROM swarm_private_roots r JOIN swarm_assignments a USING(task_id,assignment_id,session_id)
              JOIN swarm_tasks t USING(task_id)
-             WHERE r.session_id=? AND t.start_request_id IS NOT NULL",
+             WHERE r.session_id=?",
         ).bind(&identity.session_id).fetch_optional(&mut **tx).await.map_err(database_error)?;
         let Some((account_id, computer_id, session_id, task, assignment, state)) = row else {
             return Ok(());
@@ -225,16 +236,15 @@ impl SqliteExecutionStore {
         let Some(task) = task else {
             return Self::settle_swarm_member(tx, id).await;
         };
-        // An empty request ID cannot be supplied through the board protocol.
         // Only the final answer crosses this boundary, never reasoning or tool output.
         let body = result
             .as_ref()
             .map_or("No valid member result was received.", |r| {
                 r.evidence.trim()
             });
-        sqlx::query("INSERT INTO swarm_board_posts(task_id,seq,objective_revision,plan_revision,sender,assignment_id,client_request_id,body)
+        sqlx::query("INSERT INTO swarm_board_posts(task_id,seq,objective_revision,plan_revision,sender,assignment_id,body)
             SELECT task_id,(SELECT COALESCE(MAX(seq),0)+1 FROM swarm_board_posts WHERE task_id=?),
-                   objective_revision,plan_revision,'member/'||member_id,assignment_id,'',?
+                   objective_revision,plan_revision,'member/'||member_id,assignment_id,?
             FROM swarm_assignments WHERE task_id=? AND assignment_id=?")
             .bind(&task).bind(body).bind(&task).bind(assignment)
             .execute(&mut **tx).await.map_err(database_error)?;

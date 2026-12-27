@@ -4,9 +4,9 @@ use super::*;
 use crate::execution::{decode, encode};
 use sha2::{Digest, Sha256};
 use talos_types::swarm::{
-    MemberProgress, OwnerAction, PlanDecision, Reservation, SwarmOwner, SwarmPlan, TaskSnapshot,
-    TaskStatus,
+    MemberProgress, OwnerAction, PlanDecision, Reservation, TaskSnapshot, TaskStatus,
 };
+use talos_types::AgentProviderKind;
 use uuid::Uuid;
 
 pub(super) fn validate_request_id(id: &str) -> TalosResult<()> {
@@ -26,46 +26,13 @@ pub(super) fn conflict() -> TalosError {
     )
 }
 
-// Reserve the writer and check the live source before returning even an old receipt.
-pub(super) async fn check_owner(
-    tx: &mut Tx<'_>,
-    owner: &SwarmOwner,
-    maintenance: bool,
-) -> TalosResult<i64> {
-    require(!matches!(
-        owner.account_id.as_str(),
-        "" | "anonymous" | talos_types::LOCAL_COMPUTER_ID
-    ))?;
-    let generation = sqlx::query_scalar(
-        "UPDATE sessions SET generation=generation WHERE session_key=? AND user_id=?
-         AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key)
-         RETURNING generation",
-    )
-    .bind(&owner.session_id)
-    .bind(&owner.account_id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(database_error)?
-    .ok_or_else(TalosError::authorization_denied)?;
-    root(
-        tx,
-        &owner.account_id,
-        &owner.session_id,
-        generation,
-        None,
-        maintenance,
-    )
-    .await?;
-    Ok(generation)
-}
-
 pub(super) async fn snapshot(
     tx: &mut Tx<'_>,
     owner: &SwarmOwner,
     generation: i64,
     task: &str,
 ) -> TalosResult<TaskSnapshot> {
-    type SnapshotRow = (String, i64, i64, String, Option<String>, i64);
+    type SnapshotRow = (String, i64, i64, String, String, i64);
     let row: SnapshotRow = sqlx::query_as(
         "SELECT objective,objective_revision,plan_revision,json_quote(status),plan_json,
                 COALESCE((SELECT MAX(seq) FROM swarm_board_posts WHERE task_id=t.task_id),0)
@@ -100,7 +67,7 @@ pub(super) async fn snapshot(
             plan_revision: plan_revision as u64,
         },
         status: decode(&status)?,
-        plan: plan.as_deref().map(decode).transpose()?,
+        plan: decode(&plan)?,
         // A revoked, unfinished reservation has no active execution to project.
         progress: rows
             .iter()
@@ -127,7 +94,7 @@ async fn apply(tx: &mut Tx<'_>, current: &TaskSnapshot, action: &OwnerAction) ->
     use TaskStatus::*;
     let task = &current.task_id;
     match (current.status, action) {
-        (Planning | PendingConfirmation | Active, OwnerAction::Edit(plan)) => {
+        (PendingConfirmation | Active, OwnerAction::Edit(plan)) => {
             if running(tx, task).await? {
                 return Err(conflict());
             }
@@ -153,13 +120,17 @@ async fn apply(tx: &mut Tx<'_>, current: &TaskSnapshot, action: &OwnerAction) ->
             let busy: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM swarm_tasks t JOIN swarm_tasks other
                  ON t.source_id=other.source_id AND t.source_generation=other.source_generation
-                 WHERE t.task_id=? AND t.start_request_id IS NOT NULL
-                 AND other.status IN ('active','cancelling') AND other.start_request_id IS NOT NULL)"
-            ).bind(task).fetch_one(&mut **tx).await.map_err(database_error)?;
+                 WHERE t.task_id=?
+                 AND other.status IN ('active','cancelling'))",
+            )
+            .bind(task)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(database_error)?;
             if busy {
                 return Err(conflict());
             }
-            let plan = current.plan.as_ref().ok_or_else(conflict)?;
+            let plan = &current.plan;
             for member in &plan.members {
                 sqlx::query(
                     "INSERT INTO swarm_assignments(task_id,member_id,assignment_id,generation,objective_revision,plan_revision)
@@ -181,7 +152,7 @@ async fn apply(tx: &mut Tx<'_>, current: &TaskSnapshot, action: &OwnerAction) ->
                 .map_err(database_error)?;
         }
         (PendingConfirmation, OwnerAction::Reject)
-        | (Planning | PendingConfirmation | Active | Cancelling, OwnerAction::Cancel) => {
+        | (PendingConfirmation | Active | Cancelling, OwnerAction::Cancel) => {
             cancel(tx, task).await?;
         }
         _ => return Err(conflict()),
@@ -211,32 +182,9 @@ impl SqliteExecutionStore {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         let generation = check_owner(&mut tx, owner, true).await?;
         let task = snapshot(&mut tx, owner, generation, task).await?;
-        BoardRequest::Read(page.clone()).validate(&task.revision)?;
         let result = read(&mut tx, &task.task_id, number(task.latest_seq)?, page).await?;
         tx.commit().await.map_err(database_error)?;
         Ok(result)
-    }
-
-    /// Service validates the domain plan before submitting this coordinator-only operation.
-    pub async fn propose_swarm_plan(
-        &self,
-        scope: &RoleScope,
-        request_id: &str,
-        plan: SwarmPlan,
-    ) -> TalosResult<TaskSnapshot> {
-        require(scope.role == Role::Coordinator)?;
-        let owner = SwarmOwner {
-            account_id: scope.account_id.clone(),
-            computer_id: scope.computer_id.clone(),
-            session_id: scope.session_id.clone(),
-        };
-        let decision = PlanDecision {
-            task_id: scope.task_id.clone(),
-            client_request_id: request_id.to_owned(),
-            expected_revision: scope.revision.clone(),
-            action: OwnerAction::Edit(plan),
-        };
-        self.decide(&owner, &decision, Some(scope)).await
     }
 
     /// Service must authenticate the owner and validate any plan edit.
@@ -244,15 +192,6 @@ impl SqliteExecutionStore {
         &self,
         owner: &SwarmOwner,
         decision: &PlanDecision,
-    ) -> TalosResult<TaskSnapshot> {
-        self.decide(owner, decision, None).await
-    }
-
-    async fn decide(
-        &self,
-        owner: &SwarmOwner,
-        decision: &PlanDecision,
-        coordinator: Option<&RoleScope>,
     ) -> TalosResult<TaskSnapshot> {
         let id = &decision.client_request_id;
         validate_request_id(id)?;
@@ -265,12 +204,6 @@ impl SqliteExecutionStore {
         .await?;
         let task = &decision.task_id;
         let current = snapshot(&mut tx, owner, generation, task).await?;
-        let caller = if let Some(scope) = coordinator {
-            self.authorize(&mut tx, scope).await?;
-            "coordinator"
-        } else {
-            "owner"
-        };
         let operation = match decision.action {
             OwnerAction::Edit(_) => "edit",
             OwnerAction::Confirm => "confirm",
@@ -279,10 +212,9 @@ impl SqliteExecutionStore {
         };
         let digest = Sha256::digest(encode(decision)?.as_bytes()).to_vec();
         let previous: Option<(Vec<u8>, String)> = sqlx::query_as(
-            "SELECT request_hash,receipt FROM swarm_commands WHERE task_id=? AND caller=? AND operation=? AND request_id=?",
+            "SELECT request_hash,receipt FROM swarm_commands WHERE task_id=? AND operation=? AND request_id=?",
         )
         .bind(task)
-        .bind(caller)
         .bind(operation)
         .bind(id)
         .fetch_optional(&mut *tx)
@@ -304,10 +236,9 @@ impl SqliteExecutionStore {
         apply(&mut tx, &current, &decision.action).await?;
         let result = snapshot(&mut tx, owner, generation, task).await?;
         sqlx::query(
-            "INSERT INTO swarm_commands(task_id,caller,operation,request_id,request_hash,receipt) VALUES(?,?,?,?,?,?)",
+            "INSERT INTO swarm_commands(task_id,operation,request_id,request_hash,receipt) VALUES(?,?,?,?,?)",
         )
         .bind(task)
-        .bind(caller)
         .bind(operation)
         .bind(id)
         .bind(digest)

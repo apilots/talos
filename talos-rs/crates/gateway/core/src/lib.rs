@@ -8,7 +8,6 @@ mod profile;
 mod project;
 mod session;
 mod swarm;
-mod swarm_role;
 mod turn;
 mod user_auth;
 
@@ -16,7 +15,6 @@ use std::sync::Arc;
 use talos_error::TalosResult;
 use talos_service::TalosService;
 
-pub use swarm_role::SwarmRoleSocket;
 pub use talos_service::{
     read_trusted_ca, FileByteStream, McpOAuthCallbackOutcome, TimelineSubscription,
     TimelineSubscriptionCloseReason, TimelineSubscriptionClosed, TimelineSubscriptionMessage,

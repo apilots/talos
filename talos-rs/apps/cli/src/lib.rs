@@ -12,7 +12,6 @@ use talos_sdk::{GatewayClient, SessionConf, SessionGetRequest, SessionPatchReque
 use types::{Cli, Commands, ModelsCmd, SessionCommands};
 
 pub use model::{model_key, selection_for_key};
-pub use swarm::BoardCommand;
 pub use types::ExecCmd;
 
 pub enum Mode {
@@ -30,28 +29,14 @@ pub fn parse(
     args: impl IntoIterator<Item = impl Into<std::ffi::OsString> + Clone>,
 ) -> Result<Mode, clap::Error> {
     let cli = Cli::try_parse_from(args)?;
-    let role = talos_sdk::in_swarm_role();
-    if !role
-        && matches!(cli.command, Some(Commands::Swarm(_)))
-        && std::env::var_os("TALOS_SYSTEM_TOKEN").is_some()
-    {
+    select_mode(cli, std::env::var_os("TALOS_SYSTEM_TOKEN").is_some())
+}
+
+fn select_mode(cli: Cli, has_system_token: bool) -> Result<Mode, clap::Error> {
+    if has_system_token && matches!(cli.command, Some(Commands::Swarm(_))) {
         return Err(Cli::command().error(
             clap::error::ErrorKind::ArgumentConflict,
             "Swarm cannot use system credentials.",
-        ));
-    }
-    select_mode(cli, role)
-}
-
-fn select_mode(cli: Cli, role: bool) -> Result<Mode, clap::Error> {
-    let board = matches!(
-        cli.command,
-        Some(Commands::Swarm(swarm::SwarmCommand::Board(_)))
-    );
-    if role != board || (role && cli.gateway.is_some()) {
-        return Err(Cli::command().error(
-            clap::error::ErrorKind::ArgumentConflict,
-            "Board commands require an active Swarm role and only its private channel.",
         ));
     }
     if let Some(url) = &cli.gateway {
@@ -96,7 +81,7 @@ pub async fn run_api(
     out: &mut impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let result = match api.command {
-        Commands::Swarm(command) => return swarm::execute_owner(client, command, out).await,
+        Commands::Swarm(command) => return swarm::execute(client, command, out).await,
         Commands::Plugin(command) => plugin::execute(client, command).await?,
         Commands::Models(cmd) => return execute_models_command(client, out, cmd).await,
         Commands::Session(cmd) => return execute_session_command(client, out, cmd).await,

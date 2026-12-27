@@ -1,26 +1,22 @@
-import type { SwarmSummary } from "../view";
 import { Network } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { Button } from "@/shared/ui/Button";
-import { useSwarmSource } from "../source";
-import { Input, Textarea } from "@/shared/ui/Input";
-import { useStartSwarmMutation } from "../hooks/useSwarmQueries";
+import type { SwarmSession } from "../SwarmProvider";
+import { Textarea } from "@/shared/ui/Input";
+import { useSwarmMutation } from "../hooks/useSwarmQueries";
 
 interface SwarmStartFormProps {
-  sessionId: string;
-  loadError?: unknown;
-  onStarted: (swarm: SwarmSummary) => void;
+  session: SwarmSession;
+  onStarted: (taskId: string) => void;
   onCancel?: () => void;
 }
 
-export function SwarmStartForm({ sessionId, loadError, onStarted, onCancel }: SwarmStartFormProps) {
+export function SwarmStartForm({ session, onStarted, onCancel }: SwarmStartFormProps) {
   const { t } = useTranslation("swarm");
-  const configurable = !useSwarmSource().objectiveOnly;
-  const startMutation = useStartSwarmMutation(sessionId);
+  const startMutation = useSwarmMutation(session);
   const [objective, setObjective] = useState("");
-  const [maxConcurrency, setMaxConcurrency] = useState("4");
 
   return (
     <div className="flex h-full flex-col overflow-y-auto p-5 text-sm text-ink">
@@ -29,27 +25,13 @@ export function SwarmStartForm({ sessionId, loadError, onStarted, onCancel }: Sw
         <h2 className="font-semibold">{t("start.emptyTitle")}</h2>
       </div>
       <p className="mt-1.5 text-xs leading-5 text-muted">{t("start.emptyDetail")}</p>
-      {loadError ? (
-        <p role="alert" className="mt-3 text-xs text-danger">
-          {userVisibleErrorMessage(loadError, t("errors.loadFailed"))}
-        </p>
-      ) : null}
       <form
         className="mt-4 space-y-3 rounded-xl border border-border bg-card p-4"
         onSubmit={(event) => {
           event.preventDefault();
           const text = objective.trim();
           if (!text || startMutation.isPending) return;
-          const parsed = Number.parseInt(maxConcurrency, 10);
-          startMutation.mutate(
-            { objective: text, maxConcurrency: configurable ? (Number.isFinite(parsed) && parsed > 0 ? parsed : 4) : null },
-            {
-              onSuccess: (response) => {
-                setObjective("");
-                onStarted(response.swarm);
-              },
-            },
-          );
+          startMutation.mutate({ objective: text }, { onSuccess: task => onStarted(task.taskId) });
         }}
       >
         <label className="block space-y-1 text-xs">
@@ -62,17 +44,6 @@ export function SwarmStartForm({ sessionId, loadError, onStarted, onCancel }: Sw
             onChange={(event) => setObjective(event.target.value)}
           />
         </label>
-        {configurable && <label className="block space-y-1 text-xs">
-          <span className="font-medium text-ink">{t("start.maxConcurrencyLabel")}</span>
-          <Input
-            type="number"
-            min={1}
-            max={12}
-            className="h-8 w-24 px-2.5 py-1 text-xs"
-            value={maxConcurrency}
-            onChange={(event) => setMaxConcurrency(event.target.value)}
-          />
-        </label>}
         {startMutation.error ? (
           <p role="alert" className="text-xs text-danger">
             {userVisibleErrorMessage(startMutation.error, t("errors.actionFailed"))}

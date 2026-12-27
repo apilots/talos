@@ -1,4 +1,4 @@
-//! Owner operations use the authenticated Session binding, independent of the role socket.
+//! Owner operations use the authenticated Session binding.
 use crate::Gateway;
 use talos_error::TalosResult;
 use talos_service::Actor;

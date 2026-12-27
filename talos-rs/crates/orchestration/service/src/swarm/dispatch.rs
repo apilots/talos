@@ -83,8 +83,7 @@ impl crate::TalosService {
         let plan = talos_swarm::preview(objective)?;
         self.swarm_selection(&source).await?;
         self.sessions.ensure_execution_supported(&source.id).await?;
-        self.swarm()?
-            .store
+        self.swarm_store()?
             .start_swarm(&owner, &request.client_request_id, objective, &plan)
             .await
     }
@@ -121,26 +120,20 @@ impl crate::TalosService {
     }
 
     async fn dispatch_swarm(&self, owner: &SwarmOwner, task: &str) -> TalosResult<()> {
-        let host = self.swarm()?;
-        while let Some(next) = host
-            .store
-            .pending_swarm_reservations(owner, task)
-            .await?
-            .into_iter()
-            .next()
-        {
+        let store = self.swarm_store()?;
+        while let Some(next) = store.next_swarm_dispatch(owner, task).await? {
             // Leave pending reservations for a live host during shutdown.
             if !self.turns.accepts_swarm_dispatch() {
                 return Ok(());
             }
-            if let Err(error) = self.dispatch_one(&host, owner, task, &next).await {
+            if let Err(error) = self.dispatch_one(store, owner, &next).await {
                 // Another process can own the very same admitted reservation.
                 if self.turns.accepts_swarm_dispatch()
                     && !crate::turns::admission_conflict(&error)
                     && !error.is_code(ErrorCode::SessionHeld)
                 {
-                    host.store
-                        .fail_swarm_reservation(owner, task, &next)
+                    store
+                        .fail_swarm_reservation(owner, task, &next.reservation)
                         .await?;
                 }
                 return Err(error);
@@ -151,16 +144,17 @@ impl crate::TalosService {
 
     async fn dispatch_one(
         &self,
-        host: &SwarmService,
+        store: &SqliteExecutionStore,
         owner: &SwarmOwner,
-        task: &str,
-        next: &Reservation,
+        dispatch: &SwarmDispatch,
     ) -> TalosResult<()> {
-        let snapshot = host.store.swarm_snapshot(owner, task).await?;
+        let snapshot = &dispatch.task;
+        let next = &dispatch.reservation;
         let member = snapshot
             .plan
-            .as_ref()
-            .and_then(|plan| plan.members.iter().find(|m| m.member_id == next.member_id))
+            .members
+            .iter()
+            .find(|m| m.member_id == next.member_id)
             .ok_or_else(TalosError::authorization_denied)?;
         let binding = self
             .sessions
@@ -176,11 +170,7 @@ impl crate::TalosService {
             .build_agent_context(&source, source_turn)
             .await?;
         context.working_directory = self.sessions.resolve_working_directory(&source).await?;
-        let evidence = host
-            .store
-            .swarm_evidence(owner, task, &snapshot.revision)
-            .await?;
-        let text = talos_swarm::member_brief(&snapshot, member, &evidence);
+        let text = talos_swarm::member_brief(snapshot, member, &dispatch.evidence);
         let input = agent_protocol::completed_agent_user_input(
             &next.assignment_id,
             &format!("swarm-{}", next.assignment_id),
@@ -189,8 +179,14 @@ impl crate::TalosService {
             },
             chrono::Utc::now().timestamp(),
         )?;
-        context.session.session_id = host
-            .provision(owner, task, &snapshot.revision, next, source.provider_kind)
+        context.session.session_id = store
+            .provision_swarm_member(
+                owner,
+                &snapshot.task_id,
+                &snapshot.revision,
+                next,
+                source.provider_kind,
+            )
             .await?;
         context.history_cursor = Some(Default::default());
         self.turns

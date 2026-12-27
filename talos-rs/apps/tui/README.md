@@ -111,6 +111,7 @@ same action. Replace the revision numbers below with those you reviewed.
 talos swarm start --session SESSION_ID --request-id start-1 "Verify the release"
 talos swarm list --session SESSION_ID
 talos swarm confirm --session SESSION_ID --task TASK_ID --objective-revision 1 --plan-revision 1 --request-id confirm-1
+talos swarm board --session SESSION_ID --task TASK_ID --limit 20
 ```
 
 ## Goal, Loop and Automation

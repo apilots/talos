@@ -223,7 +223,7 @@ export function RightWorkspace({ modal, width, maxWidth, toggleRef }: {
           {window.kind === "subagents" ? context.key === ownerKey && context.sessionId === window.sessionId
             ? <SubagentsPanel key={window.listRevision ?? 0} sessionId={window.sessionId} visible={selected} /> : null
             : window.kind === "swarm" ? context.key === ownerKey && context.sessionId === window.sessionId
-            ? <SwarmPanel sessionId={window.sessionId} initialSwarmId={window.swarmId} visible={selected} /> : null
+            ? selected && <SwarmPanel {...window} /> : null
             : window.kind === "browser" ? activeWindow ? <DesktopBrowserPage tab={window} selected={selected} /> : null
             : window.kind === "webpage" ? <WebPagePreview url={window.url} onNavigate={(url, title) => navigateWebpage(context.key,key,url,title)} />
             : selected && window.kind === "computer" ? <ComputerDesktop nodeId={window.nodeId} expanded={expanded} onExitInput={() => toggleRef.current?.focus()} />

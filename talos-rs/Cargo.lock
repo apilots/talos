@@ -5401,7 +5401,6 @@ dependencies = [
  "talos-types",
  "tempfile",
  "tokio",
- "tokio-util",
  "tracing",
 ]
 
@@ -5592,7 +5591,6 @@ dependencies = [
  "rcgen",
  "reqwest 0.12.28",
  "reqwest-websocket",
- "rustix 1.1.4",
  "rustls",
  "serde",
  "serde_json",
@@ -5628,7 +5626,6 @@ dependencies = [
  "talos-llm-openrouter",
  "talos-llm-provider",
  "talos-logging",
- "talos-macos-sandbox",
  "talos-mcp",
  "talos-memory",
  "talos-plugin",
@@ -5870,11 +5867,8 @@ dependencies = [
  "agent-protocol",
  "async-trait",
  "base64 0.22.1",
- "futures-util",
  "mockall",
- "rustix 1.1.4",
  "serde_json",
- "sysinfo",
  "talos-agent",
  "talos-agent-api",
  "talos-agent-kernel",
@@ -5893,7 +5887,6 @@ dependencies = [
  "talos-types",
  "tempfile",
  "tokio",
- "tokio-util",
  "tracing",
 ]
 
@@ -6291,7 +6284,6 @@ dependencies = [
  "talos-types",
  "tempfile",
  "tokio",
- "tokio-util",
  "uuid",
 ]
 
@@ -6526,14 +6518,9 @@ dependencies = [
  "talos-base",
  "talos-cli",
  "talos-error",
- "talos-gateway",
  "talos-logging",
  "talos-sdk",
  "talos-sdk-embedded",
- "talos-service",
- "talos-store",
- "talos-tools",
- "talos-tools-policy",
  "talos-types",
  "tempfile",
  "tokio",

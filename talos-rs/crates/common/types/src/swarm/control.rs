@@ -16,7 +16,6 @@ pub struct SwarmOwner {
 #[schemars(rename = "SwarmTaskStatus")]
 #[ts(rename = "SwarmTaskStatus", rename_all = "camelCase")]
 pub enum TaskStatus {
-    Planning,
     PendingConfirmation,
     Active,
     Cancelling,
@@ -43,7 +42,7 @@ pub struct TaskSnapshot {
     pub revision: Revision,
     pub objective: String,
     pub status: TaskStatus,
-    pub plan: Option<SwarmPlan>,
+    pub plan: SwarmPlan,
     pub reservations: Vec<Reservation>,
     #[serde(default)]
     pub progress: Vec<MemberProgress>,
@@ -51,7 +50,6 @@ pub struct TaskSnapshot {
     pub latest_seq: u64,
 }
 
-/// User decisions never appear on the role socket.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schemars(rename = "SwarmOwnerAction")]

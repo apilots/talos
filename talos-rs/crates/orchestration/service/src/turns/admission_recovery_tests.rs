@@ -789,10 +789,11 @@ async fn swarm_orphan_recovery_waits_for_the_owner_and_skips_public_delivery() {
         .await
         .unwrap();
     let target = store
-        .pending_swarm_reservations(&owner, &task.task_id)
+        .next_swarm_dispatch(&owner, &task.task_id)
         .await
         .unwrap()
-        .remove(0);
+        .unwrap()
+        .reservation;
     let id = store
         .provision_swarm_member(
             &owner,

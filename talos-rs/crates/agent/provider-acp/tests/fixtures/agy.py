@@ -100,8 +100,7 @@ for line in sys.stdin:
         send(id=rid, result={"configOptions": options(sessions[sid])})
     elif method == "session/prompt":
         value = params["prompt"][0]["text"]
-        expected_model = "default" if value == "first" or "--dedicated" in sys.argv else "opaque-small"
-        assert sessions[sid]["model"] == expected_model
+        assert sessions[sid]["model"] == ("default" if value == "first" else "opaque-small")
         if value == "first":
             assert sessions[sid]["mode"] == "auto"
             # Simulate an adapter that titles from a flattened prompt prefix.
@@ -246,11 +245,6 @@ for line in sys.stdin:
             send(id=pending.pop(target_sid), result={"stopReason": "end_turn"})
         else:
             outcome = request["result"]["outcome"]
-            if "--dedicated" in sys.argv:
-                assert outcome["outcome"] == "cancelled"
-                text(rid, "cancelled")
-                send(id=pending.pop(rid), result={"stopReason": "end_turn"})
-                continue
             if outcome["outcome"] == "selected":
                 update(rid, "tool_call_update", toolCallId="run", status="completed", content=edits)
                 text(rid, "permission:" + outcome["optionId"])

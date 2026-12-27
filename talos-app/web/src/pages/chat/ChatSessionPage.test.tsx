@@ -67,7 +67,7 @@ describe("ChatSessionPage", () => {
     swarm.list.mockReset().mockResolvedValue({ tasks: [], enabled: true });
     swarm.start.mockReset().mockResolvedValue({
       taskId: "task", objective, revision: { objectiveRevision: 1, planRevision: 0 },
-      reservations: [], progress: [], status: "planning", plan: null, latestSeq: 0,
+      reservations: [], progress: [], status: "pendingConfirmation", plan: { members: [], successCriteria: [], costWarning: "" }, latestSeq: 0,
     });
     apiMocks.gitWorktree.mockResolvedValue({ checkout: null, unavailable: false, worktrees: [] });
     apiMocks.files.mockResolvedValue({ data: [], nextCursor: null });

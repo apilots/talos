@@ -1,46 +1,29 @@
-import { useSwarmAvailable } from "@/features/swarm";
 import * as Popover from "@radix-ui/react-popover";
-import { ChevronRight, Network, ShieldAlert } from "lucide-react";
-import { useState } from "react";
+import { ChevronRight, Network } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
-  countActiveRosterMembers,
+  useSwarmSession,
   isLiveSwarmStatus,
   pickPreferredSwarm,
   swarmStatusTone,
-  useSwarmDetailQuery,
-  useSwarmListQuery,
 } from "@/features/swarm";
-import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { useAppStore } from "@/shared/store/app-store";
 import { Badge } from "@/shared/ui/Badge";
 import { Button } from "@/shared/ui/Button";
 
-export function SwarmMenu(props: Parameters<typeof ConnectedSwarmMenu>[0]) {
-  return useSwarmAvailable() ? <ConnectedSwarmMenu {...props} /> : null;
-}
-
-function ConnectedSwarmMenu({ sessionId }: { sessionId: string }) {
+export function SwarmMenu({ sessionId }: { sessionId: string }) {
   const { t } = useTranslation("swarm");
-  const [open, setOpen] = useState(false);
-  const openWindow = useAppStore((state) => state.openWorkspaceWindow);
-  const listQuery = useSwarmListQuery(sessionId, true);
-  const swarms = listQuery.data?.swarms ?? [];
-  const activeSwarm = pickPreferredSwarm(swarms);
-  const detailQuery = useSwarmDetailQuery(
-    sessionId,
-    activeSwarm?.swarmId,
-    Boolean(activeSwarm) && (open || isLiveSwarmStatus(activeSwarm?.status)),
-  );
-  const pendingApprovals = detailQuery.data?.pendingApprovalCount ?? 0;
-  const members = detailQuery.data?.members ?? [];
-  const activeMemberCount = countActiveRosterMembers(members);
-  const workingCount = members.filter((member) => member.activityState === "working").length;
-  const waitingCount = members.filter((member) => member.progress ? member.progress === "pending" : member.activityState === "waiting").length;
-  const hasLiveSwarm = Boolean(activeSwarm && isLiveSwarmStatus(activeSwarm.status));
+  const session = useSwarmSession(sessionId);
+  const openWindow = useAppStore(state => state.openWorkspaceWindow);
+  if (!session) return null;
+  const task = pickPreferredSwarm(session.tasks);
+  const hasLiveSwarm = task && isLiveSwarmStatus(task.status);
+  const memberCount = task?.plan.members.length ?? 0;
+  const workingCount = task?.progress.filter(item => item.state === "running").length ?? 0;
+  const waitingCount = memberCount - (task?.progress.filter(item => item.state !== "pending").length ?? 0);
 
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Root>
       <Popover.Trigger asChild>
         <Button
           variant="ghost"
@@ -55,14 +38,6 @@ function ConnectedSwarmMenu({ sessionId }: { sessionId: string }) {
               className="size-1.5 rounded-full bg-brand"
             />
           ) : null}
-          {pendingApprovals > 0 ? (
-            <span
-              aria-label={t("card.approvals", { count: pendingApprovals })}
-              className="inline-flex min-w-4 items-center justify-center rounded-full bg-warning/20 px-1 text-[10px] font-semibold leading-4 text-warning tabular-nums"
-            >
-              {pendingApprovals}
-            </span>
-          ) : null}
         </Button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -75,25 +50,21 @@ function ConnectedSwarmMenu({ sessionId }: { sessionId: string }) {
         >
           <div className="flex items-center justify-between gap-2 pb-2">
             <span className="text-xs font-medium text-muted">{t("title")}</span>
-            {activeSwarm ? (
-              <Badge tone={swarmStatusTone(activeSwarm.status)} className="px-2 py-0 text-[10px]">
-                {t(`status.${activeSwarm.status}`)}
+            {task ? (
+              <Badge tone={swarmStatusTone(task.status)} className="px-2 py-0 text-[10px]">
+                {t(`status.${task.status}`)}
               </Badge>
             ) : null}
           </div>
 
-          {listQuery.error ? (
-            <p role="alert" className="py-2 text-xs text-danger">
-              {userVisibleErrorMessage(listQuery.error, t("errors.loadFailed"))}
-            </p>
-          ) : activeSwarm ? (
+          {task ? (
             <div className="space-y-2">
-              <p className="truncate text-sm font-medium text-ink" title={activeSwarm.title}>
-                {activeSwarm.title}
+              <p className="truncate text-sm font-medium text-ink" title={task.objective}>
+                {task.objective}
               </p>
               <div className="flex flex-wrap gap-1.5 text-[11px] text-muted">
                 <span className="rounded bg-surface px-1.5 py-0.5 tabular-nums">
-                  {t("card.members", { count: activeMemberCount })}
+                  {t("card.members", { count: memberCount })}
                 </span>
                 <span className="rounded bg-surface px-1.5 py-0.5 tabular-nums">
                   {t("card.working", { count: workingCount })}
@@ -102,12 +73,6 @@ function ConnectedSwarmMenu({ sessionId }: { sessionId: string }) {
                   {t("card.waiting", { count: waitingCount })}
                 </span>
               </div>
-              {pendingApprovals > 0 ? (
-                <p className="flex items-center gap-1 text-xs font-medium text-warning">
-                  <ShieldAlert aria-hidden="true" size={13} />
-                  {t("card.approvals", { count: pendingApprovals })}
-                </p>
-              ) : null}
             </div>
           ) : (
             <div className="space-y-1 py-1 text-xs text-muted">
@@ -124,7 +89,7 @@ function ConnectedSwarmMenu({ sessionId }: { sessionId: string }) {
                 openWindow({
                   kind: "swarm",
                   sessionId,
-                  ...(activeSwarm ? { swarmId: activeSwarm.swarmId } : {}),
+                  ...(task ? { swarmId: task.taskId } : {}),
                 })
               }
               className="mt-3 flex min-h-9 w-full items-center gap-2 rounded-lg border border-divider bg-surface px-2.5 py-1.5 text-xs font-medium text-ink hover:bg-hover focus-visible:ring-2 focus-visible:ring-brand"

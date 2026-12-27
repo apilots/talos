@@ -20459,7 +20459,6 @@
       "type": "string"
     },
     "SwarmOwnerAction": {
-      "description": "User decisions never appear on the role socket.",
       "oneOf": [
         {
           "enum": [
@@ -20632,14 +20631,7 @@
           "type": "string"
         },
         "plan": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/SwarmPlan"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/definitions/SwarmPlan"
         },
         "progress": {
           "default": [],
@@ -20667,6 +20659,7 @@
       "required": [
         "latestSeq",
         "objective",
+        "plan",
         "reservations",
         "revision",
         "status",
@@ -20676,7 +20669,6 @@
     },
     "SwarmTaskStatus": {
       "enum": [
-        "planning",
         "pendingConfirmation",
         "active",
         "cancelling",

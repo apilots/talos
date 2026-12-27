@@ -155,41 +155,40 @@ impl TuiApp {
             task.revision.plan_revision,
             task.objective
         )];
-        if let Some(plan) = &task.plan {
-            for member in &plan.members {
-                let mut line = format!(
-                    "{} ({}, {:?}) · {}",
-                    member.name, member.member_id, member.role, member.responsibility
-                );
-                if !member.depends_on.is_empty() {
-                    line.push_str(&format!(" · after {}", member.depends_on.join(", ")));
-                }
-                if let Some(progress) = task
-                    .progress
-                    .iter()
-                    .find(|p| p.member_id == member.member_id)
-                {
-                    line.push_str(&format!(" · {:?}", progress.state));
-                }
-                lines.push(line);
+        let plan = &task.plan;
+        for member in &plan.members {
+            let mut line = format!(
+                "{} ({}, {:?}) · {}",
+                member.name, member.member_id, member.role, member.responsibility
+            );
+            if !member.depends_on.is_empty() {
+                line.push_str(&format!(" · after {}", member.depends_on.join(", ")));
             }
-            lines.push(format!(
-                "Success criteria: {}",
-                plan.success_criteria.join(" · ")
-            ));
-            lines.push(plan.cost_warning.clone());
-            if task.status == TaskStatus::PendingConfirmation {
-                lines.push("Ctrl+Y confirm this plan · Ctrl+N reject · Esc dismiss".into());
-                self.swarm.review = Some(SwarmDecideRequest {
-                    session_id,
-                    decision: PlanDecision {
-                        task_id: task.task_id.clone(),
-                        expected_revision: task.revision.clone(),
-                        client_request_id: Uuid::new_v4().to_string(),
-                        action: OwnerAction::Confirm,
-                    },
-                });
+            if let Some(progress) = task
+                .progress
+                .iter()
+                .find(|p| p.member_id == member.member_id)
+            {
+                line.push_str(&format!(" · {:?}", progress.state));
             }
+            lines.push(line);
+        }
+        lines.push(format!(
+            "Success criteria: {}",
+            plan.success_criteria.join(" · ")
+        ));
+        lines.push(plan.cost_warning.clone());
+        if task.status == TaskStatus::PendingConfirmation {
+            lines.push("Ctrl+Y confirm this plan · Ctrl+N reject · Esc dismiss".into());
+            self.swarm.review = Some(SwarmDecideRequest {
+                session_id,
+                decision: PlanDecision {
+                    task_id: task.task_id.clone(),
+                    expected_revision: task.revision.clone(),
+                    client_request_id: Uuid::new_v4().to_string(),
+                    action: OwnerAction::Confirm,
+                },
+            });
         }
         self.push_system_notice(lines.join("\n"));
     }

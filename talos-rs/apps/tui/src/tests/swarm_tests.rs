@@ -13,7 +13,7 @@ fn connected(native: bool) -> (TuiApp, Arc<MockGatewayClient>) {
             plan_revision: 4,
         },
         status: TaskStatus::PendingConfirmation,
-        plan: Some(SwarmPlan {
+        plan: SwarmPlan {
             members: vec![PlanMember {
                 member_id: "reviewer".into(),
                 name: "Reviewer".into(),
@@ -23,7 +23,7 @@ fn connected(native: bool) -> (TuiApp, Arc<MockGatewayClient>) {
             }],
             success_criteria: vec!["All checks pass".into()],
             cost_warning: "Uses additional tokens".into(),
-        }),
+        },
         progress: vec![],
         reservations: vec![],
         latest_seq: 0,

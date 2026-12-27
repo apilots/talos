@@ -103,12 +103,6 @@ fn validate_system_token(raw: std::ffi::OsString) -> TalosResult<String> {
 }
 
 pub async fn connect_gateway(config: GatewayClientConfig) -> TalosResult<AppServerClient> {
-    if crate::in_swarm_role() {
-        return Err(TalosError::new(
-            ErrorCode::PermissionDenied,
-            "A Swarm role cannot connect to a user Gateway.",
-        ));
-    }
     match (config.gateway, config.token) {
         (Some(url), Some(token)) => {
             if token.0.starts_with(SYSTEM_TOKEN_PREFIX) {

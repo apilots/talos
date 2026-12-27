@@ -263,7 +263,7 @@ impl SqliteSessionStore {
              AND COALESCE(sessions.workspace_user_id,sessions.user_id)=t.account_id
              AND sessions.settings IS NOT NULL AND sessions.tree_root_session_id IS NULL
              AND sessions.read_only=0 AND sessions.retired=0 AND agents.agent_id IS NULL
-             AND t.status='active' AND t.start_request_id IS NOT NULL
+             AND t.status='active'
              AND a.revoked=0 AND a.state='pending' AND a.objective_revision=t.objective_revision
              AND a.plan_revision=t.plan_revision"
         );

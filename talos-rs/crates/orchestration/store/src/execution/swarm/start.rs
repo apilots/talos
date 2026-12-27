@@ -1,5 +1,5 @@
 //! Session-scoped entry and review receipts.
-use super::control::{check_owner, snapshot, validate_request_id};
+use super::control::{snapshot, validate_request_id};
 use super::*;
 use crate::execution::{decode, encode};
 use sha2::{Digest, Sha256};
@@ -7,42 +7,6 @@ use talos_types::swarm::{SwarmOwner, SwarmPlan, TaskSnapshot};
 use uuid::Uuid;
 
 impl SqliteExecutionStore {
-    /// Feed the next member only terminal evidence from this confirmed
-    /// revision. Owner board pagination also includes historical revisions.
-    pub async fn swarm_evidence(
-        &self,
-        owner: &SwarmOwner,
-        task: &str,
-        revision: &Revision,
-    ) -> TalosResult<Vec<BoardPost>> {
-        let mut tx = self.pool.begin().await.map_err(database_error)?;
-        let generation = check_owner(&mut tx, owner, false).await?;
-        let current = snapshot(&mut tx, owner, generation, task).await?;
-        require(
-            current.status == talos_types::swarm::TaskStatus::Active
-                && current.revision == *revision,
-        )?;
-        let rows: Vec<(i64, String, String)> = sqlx::query_as(
-            "SELECT seq,sender,body FROM swarm_board_posts WHERE task_id=?
-             AND objective_revision=? AND plan_revision=? AND client_request_id='' ORDER BY seq",
-        )
-        .bind(task)
-        .bind(number(revision.objective_revision)?)
-        .bind(number(revision.plan_revision)?)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(database_error)?;
-        tx.commit().await.map_err(database_error)?;
-        Ok(rows
-            .into_iter()
-            .map(|(seq, sender, body)| BoardPost {
-                seq: seq as u64,
-                sender,
-                body,
-            })
-            .collect())
-    }
-
     /// Return only tasks belonging to this source generation, newest first.
     pub async fn swarm_tasks(&self, owner: &SwarmOwner) -> TalosResult<Vec<TaskSnapshot>> {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
@@ -88,7 +52,7 @@ impl SqliteExecutionStore {
         let previous: Option<(Vec<u8>, String)> = sqlx::query_as(
             "SELECT request_hash,receipt FROM swarm_tasks t JOIN swarm_commands c USING(task_id)
              WHERE source_id=? AND source_generation=? AND account_id=? AND computer_id=?
-               AND start_request_id=? AND caller='owner' AND operation='start' AND c.request_id=t.start_request_id",
+               AND start_request_id=? AND operation='start' AND c.request_id=t.start_request_id",
         )
         .bind(&owner.session_id)
         .bind(generation)
@@ -117,8 +81,8 @@ impl SqliteExecutionStore {
             .execute(&mut *tx).await.map_err(database_error)?;
         let result = snapshot(&mut tx, owner, generation, &task).await?;
         sqlx::query(
-            "INSERT INTO swarm_commands(task_id,caller,operation,request_id,request_hash,receipt)
-                     VALUES(?,'owner','start',?,?,?)",
+            "INSERT INTO swarm_commands(task_id,operation,request_id,request_hash,receipt)
+                     VALUES(?,'start',?,?,?)",
         )
         .bind(&task)
         .bind(request_id)

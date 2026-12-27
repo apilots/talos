@@ -4,7 +4,7 @@ use crate::test_support::service_fixture::{
     TestAgentExecutionMode,
 };
 use crate::Actor;
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use talos_agent_api::{AgentMessageBlockContent, AgentUserContent};
 use talos_types::swarm::{SwarmStartRequest, TaskStatus};
 
@@ -148,8 +148,8 @@ async fn recovery_dispatches_missing_wake_and_failure_blocks_downstream_members(
     let (_dir, service, actor) = fixture(TestAgentExecutionMode::ExecutionFailed).await;
     let preview = service.start_swarm(&actor, start()).await.unwrap();
     let owner = service.swarm_owner(&actor, "source").await.unwrap();
-    let host = service.swarm().unwrap();
-    host.store
+    let store = service.swarm_store().unwrap();
+    store
         .decide_swarm_plan(&owner, &confirm(&preview))
         .await
         .unwrap();
@@ -164,8 +164,7 @@ async fn recovery_dispatches_missing_wake_and_failure_blocks_downstream_members(
     assert!(gate.try_write_owned().is_err());
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
-            let task = host
-                .store
+            let task = store
                 .swarm_snapshot(&owner, &preview.task_id)
                 .await
                 .unwrap();
@@ -196,13 +195,12 @@ async fn confirmation_serializes_mutating_plans_for_the_same_source() {
         .await
         .unwrap();
     let owner = service.swarm_owner(&actor, "source").await.unwrap();
-    let host = service.swarm().unwrap();
-    host.store
+    let store = service.swarm_store().unwrap();
+    store
         .decide_swarm_plan(&owner, &confirm(&first))
         .await
         .unwrap();
-    assert!(host
-        .store
+    assert!(store
         .decide_swarm_plan(&owner, &confirm(&second))
         .await
         .unwrap_err()
@@ -212,8 +210,8 @@ async fn confirmation_serializes_mutating_plans_for_the_same_source() {
         client_request_id: "cancel".into(),
         ..confirm(&first)
     };
-    host.store.decide_swarm_plan(&owner, &cancel).await.unwrap();
-    host.store
+    store.decide_swarm_plan(&owner, &cancel).await.unwrap();
+    store
         .decide_swarm_plan(&owner, &confirm(&second))
         .await
         .unwrap();
@@ -224,22 +222,19 @@ async fn draining_host_leaves_unadmitted_reservations_for_recovery() {
     let (_dir, service, actor) = fixture(TestAgentExecutionMode::ExecutionFailed).await;
     let preview = service.start_swarm(&actor, start()).await.unwrap();
     let owner = service.swarm_owner(&actor, "source").await.unwrap();
-    let host = service.swarm().unwrap();
-    host.store
+    let store = service.swarm_store().unwrap();
+    store
         .decide_swarm_plan(&owner, &confirm(&preview))
         .await
         .unwrap();
     service.begin_execution_drain();
     service.recover_swarms().await.unwrap();
     service.drain_execution_delivery().await;
-    assert_eq!(
-        host.store
-            .pending_swarm_reservations(&owner, &preview.task_id)
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
+    assert!(store
+        .next_swarm_dispatch(&owner, &preview.task_id)
+        .await
+        .unwrap()
+        .is_some());
 }
 
 #[tokio::test]

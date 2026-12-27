@@ -63,6 +63,7 @@ CLI 使用同一个 Gateway。只在重试同一操作时复用请求 ID，确�
 talos swarm start --session SESSION_ID --request-id start-1 "验证发布"
 talos swarm list --session SESSION_ID
 talos swarm confirm --session SESSION_ID --task TASK_ID --objective-revision 1 --plan-revision 1 --request-id confirm-1
+talos swarm board --session SESSION_ID --task TASK_ID --limit 20
 ```
 
 ## Goal、Loop 与 Automation

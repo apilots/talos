@@ -5,7 +5,7 @@ use talos_agent_api::{
     AgentMessageBlockStatus, AgentMessageRole, AgentMessageStatus, AgentStopReason,
     AgentTurnCompleted,
 };
-use talos_types::swarm::{MemberState, Reservation, TaskSnapshot};
+use talos_types::swarm::{MemberState, Reservation};
 
 #[tokio::test]
 async fn start_on_unbound_source_is_scoped_and_retries_the_review_receipt() {
@@ -35,25 +35,16 @@ async fn start_on_unbound_source_is_scoped_and_retries_the_review_receipt() {
         .is_code(ErrorCode::IdempotencyConflict));
     assert!(store.active_swarm_tasks().await.unwrap().is_empty());
     let active = store
-        .decide_swarm_plan(
-            &source,
-            &PlanDecision {
-                task_id: first.task_id.clone(),
-                ..decision(&first.revision, "confirm", OwnerAction::Confirm)
-            },
-        )
+        .decide_swarm_plan(&source, &decision(&first, "confirm", OwnerAction::Confirm))
         .await
         .unwrap();
     assert_eq!(create().await.unwrap(), first);
     assert_eq!(active.reservations.len(), 3);
-    assert_eq!(
-        store
-            .pending_swarm_reservations(&source, &first.task_id)
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
+    assert!(store
+        .next_swarm_dispatch(&source, &first.task_id)
+        .await
+        .unwrap()
+        .is_some());
     sqlx::query("INSERT INTO agents(agent_id,conversation_session_id) VALUES('agent','new')")
         .execute(&store.pool)
         .await
@@ -71,13 +62,7 @@ async fn automatic(store: &SqliteExecutionStore, request_id: &str) -> TaskSnapsh
         .await
         .unwrap();
     store
-        .decide_swarm_plan(
-            &owner(),
-            &PlanDecision {
-                task_id: task.task_id,
-                ..decision(&task.revision, "confirm", OwnerAction::Confirm)
-            },
-        )
+        .decide_swarm_plan(&owner(), &decision(&task, "confirm", OwnerAction::Confirm))
         .await
         .unwrap()
 }
@@ -178,12 +163,8 @@ async fn admission_rechecks_dependencies_and_terminal_commit_releases_the_next_m
         .unwrap();
     assert!(admit(&store, &task, blocked).await.is_err());
     for name in ["research", "integration", "review"] {
-        let ready = store
-            .pending_swarm_reservations(&owner(), id)
-            .await
-            .unwrap();
-        assert_eq!(ready.len(), 1);
-        let target = &ready[0];
+        let ready = store.next_swarm_dispatch(&owner(), id).await.unwrap();
+        let target = &ready.unwrap().reservation;
         assert_eq!(target.member_id, name);
         let binding = admit(&store, &task, target).await.unwrap();
         assert!(admit(&store, &task, target).await.is_err());
@@ -192,10 +173,10 @@ async fn admission_rechecks_dependencies_and_terminal_commit_releases_the_next_m
             .await
             .is_err());
         assert!(store
-            .pending_swarm_reservations(&owner(), id)
+            .next_swarm_dispatch(&owner(), id)
             .await
             .unwrap()
-            .is_empty());
+            .is_none());
         complete(&store, &binding, &target.assignment_id)
             .await
             .unwrap();
@@ -225,6 +206,40 @@ async fn admission_rechecks_dependencies_and_terminal_commit_releases_the_next_m
     assert_eq!(board.latest_seq, 3);
     assert_eq!(board.posts[0].sender, "member/research");
     assert_eq!(board.posts[0].body, "/cancel is only text");
+    for (after_seq, before_seq, expected) in [(Some(1), None, 2), (None, Some(3), 2)] {
+        let page = store
+            .swarm_owner_board(
+                &owner(),
+                id,
+                BoardPageRequest {
+                    after_seq,
+                    before_seq,
+                    limit: Some(1),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.posts[0].seq, expected);
+        assert_eq!(page.latest_seq, 3);
+        assert!(page.has_more);
+    }
+    for page in [
+        BoardPageRequest {
+            after_seq: Some(1),
+            before_seq: Some(3),
+            limit: None,
+        },
+        BoardPageRequest {
+            limit: Some(MAX_PAGE_SIZE + 1),
+            ..Default::default()
+        },
+    ] {
+        assert!(store
+            .swarm_owner_board(&owner(), id, page)
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::InvalidRequest));
+    }
     assert!(store.active_swarm_tasks().await.unwrap().is_empty());
 }
 
@@ -233,11 +248,10 @@ async fn cancellation_fences_late_admission_even_after_restarting_with_the_same_
     let (_dir, store) = admitted_store().await;
     let task = automatic(&store, "first").await;
     let ready = store
-        .pending_swarm_reservations(&owner(), &task.task_id)
+        .next_swarm_dispatch(&owner(), &task.task_id)
         .await
         .unwrap();
-    assert_eq!(ready.len(), 1);
-    let target = &ready[0];
+    let target = &ready.unwrap().reservation;
     // Pause dispatch after allocating the private session but before Turn admission.
     let session_id = store
         .provision_swarm_member(
@@ -249,10 +263,7 @@ async fn cancellation_fences_late_admission_even_after_restarting_with_the_same_
         )
         .await
         .unwrap();
-    let stop = PlanDecision {
-        task_id: task.task_id,
-        ..decision(&task.revision, "cancel", OwnerAction::Cancel)
-    };
+    let stop = decision(&task, "cancel", OwnerAction::Cancel);
     let stopped = store.decide_swarm_plan(&owner(), &stop).await.unwrap();
     assert_eq!(stopped.status, TaskStatus::Cancelled);
 
@@ -284,10 +295,11 @@ async fn launch_failure_interruption_and_cancellation_block_dispatch_after_reope
         let task = automatic(&store, "start").await;
         let id = &task.task_id;
         let target = store
-            .pending_swarm_reservations(&owner(), id)
+            .next_swarm_dispatch(&owner(), id)
             .await
             .unwrap()
-            .remove(0);
+            .unwrap()
+            .reservation;
         if case == "launch" {
             for _ in 0..2 {
                 store
@@ -304,21 +316,31 @@ async fn launch_failure_interruption_and_cancellation_block_dispatch_after_reope
                 .unwrap();
             assert_eq!(store.active_swarm_tasks().await.unwrap().len(), 1);
             assert!(store
-                .pending_swarm_reservations(&owner(), id)
+                .next_swarm_dispatch(&owner(), id)
                 .await
                 .unwrap()
-                .is_empty());
+                .is_none());
             if case == "cancel" {
-                store
-                    .decide_swarm_plan(
-                        &owner(),
-                        &PlanDecision {
-                            task_id: id.clone(),
-                            ..decision(&task.revision, "cancel", OwnerAction::Cancel)
-                        },
-                    )
+                // Maintenance blocks dispatch but cannot lock the owner out of cancellation.
+                sqlx::query("UPDATE turn_admissions SET request_json=json_set(request_json,'$.type','compaction') WHERE session_id='session'")
+                    .execute(&store.pool).await.unwrap();
+                assert!(store.next_swarm_dispatch(&owner(), id).await.is_err());
+                let stopping = store
+                    .decide_swarm_plan(&owner(), &decision(&task, "cancel", OwnerAction::Cancel))
                     .await
                     .unwrap();
+                assert_eq!(stopping.status, TaskStatus::Cancelling);
+                assert_eq!(
+                    store
+                        .swarm_pending_interrupts(&owner(), id, &task.revision)
+                        .await
+                        .unwrap()
+                        .len(),
+                    1
+                );
+                // End simulated maintenance before the restart checks.
+                sqlx::query("UPDATE turn_admissions SET request_json=json_set(request_json,'$.type','run') WHERE session_id='session'")
+                    .execute(&store.pool).await.unwrap();
                 complete(&store, &binding, &target.assignment_id)
                     .await
                     .unwrap();
@@ -351,10 +373,10 @@ async fn launch_failure_interruption_and_cancellation_block_dispatch_after_reope
             .iter()
             .any(|m| m.state == MemberState::Running));
         assert!(reopened
-            .pending_swarm_reservations(&owner(), id)
+            .next_swarm_dispatch(&owner(), id)
             .await
             .unwrap()
-            .is_empty());
+            .is_none());
         assert!(reopened.active_swarm_tasks().await.unwrap().is_empty());
     }
 }
@@ -365,10 +387,11 @@ async fn exclusive_recovery_closes_waiting_swarm_turn_without_public_delivery() 
         let (dir, store) = admitted_store().await;
         let task = automatic(&store, "start").await;
         let reservation = store
-            .pending_swarm_reservations(&owner(), &task.task_id)
+            .next_swarm_dispatch(&owner(), &task.task_id)
             .await
             .unwrap()
-            .remove(0);
+            .unwrap()
+            .reservation;
         let binding = admit(&store, &task, &reservation).await.unwrap();
         let mut waiting = event(
             2,
@@ -402,13 +425,7 @@ async fn exclusive_recovery_closes_waiting_swarm_turn_without_public_delivery() 
             .unwrap();
         if cancelling {
             store
-                .decide_swarm_plan(
-                    &owner(),
-                    &PlanDecision {
-                        task_id: task.task_id.clone(),
-                        ..decision(&task.revision, "stop", OwnerAction::Cancel)
-                    },
-                )
+                .decide_swarm_plan(&owner(), &decision(&task, "stop", OwnerAction::Cancel))
                 .await
                 .unwrap();
         }
@@ -445,10 +462,11 @@ async fn negative_or_unstructured_final_answers_cannot_release_downstream_member
         let task = automatic(&store, "start").await;
         let id = &task.task_id;
         let first = store
-            .pending_swarm_reservations(&owner(), id)
+            .next_swarm_dispatch(&owner(), id)
             .await
             .unwrap()
-            .remove(0);
+            .unwrap()
+            .reservation;
         let binding = admit(&store, &task, &first).await.unwrap();
         complete_with(&store, &binding, &first.assignment_id, text)
             .await
@@ -456,10 +474,10 @@ async fn negative_or_unstructured_final_answers_cannot_release_downstream_member
         let snapshot = store.swarm_snapshot(&owner(), id).await.unwrap();
         assert_eq!(snapshot.status, TaskStatus::Failed);
         assert!(store
-            .pending_swarm_reservations(&owner(), id)
+            .next_swarm_dispatch(&owner(), id)
             .await
             .unwrap()
-            .is_empty());
+            .is_none());
         let board = store
             .swarm_owner_board(&owner(), id, Default::default())
             .await

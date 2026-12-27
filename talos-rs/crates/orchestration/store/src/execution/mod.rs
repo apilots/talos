@@ -30,6 +30,7 @@ pub use session_list::{
     PrimarySessionEntry, PrimarySessionPage, PrimarySessionState, SessionHistoryState,
     SessionListQuery, SessionPageCursor, SessionScope,
 };
+pub use swarm::SwarmDispatch;
 pub(crate) mod supplement_merge;
 pub mod timeline;
 pub use command_replay::CommandReplay;

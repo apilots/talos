@@ -1,14 +1,27 @@
 import { useQuery } from "@tanstack/react-query";
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import type { AppProtocol } from "@talos/sdk-browser";
+import { createContext, useContext, type ReactNode } from "react";
+import { isServiceUnavailable } from "@/shared/api/is-service-unavailable";
 import { getTalosClient } from "@/shared/api/client";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
-import { gatewaySwarmSource } from "./gateway";
-import { useScopedSwarmList } from "./hooks/useSwarmQueries";
-import { SwarmSource } from "./source";
+import { isLiveSwarmStatus } from "./swarmPresentation";
 
+export interface SwarmSession {
+  scope: string;
+  nodeId: string;
+  sessionId: string;
+  tasks: AppProtocol.SwarmTaskSnapshot[];
+}
+
+const Session = createContext<SwarmSession | undefined>(undefined);
 const CheckingSwarm = createContext(false);
 export const useCheckingSwarm = () => useContext(CheckingSwarm);
+
+export function useSwarmSession(sessionId: string) {
+  const session = useContext(Session);
+  return session?.sessionId === sessionId ? session : undefined;
+}
 
 export function SwarmProvider({ children, nodeId, sessionId }: {
   children: ReactNode;
@@ -18,7 +31,7 @@ export function SwarmProvider({ children, nodeId, sessionId }: {
   const scope = useAppStore(state => connectionScope(state.connection));
   const capability = useQuery({
     queryKey: ["talos", scope, "swarm-capability", nodeId, sessionId],
-    enabled: Boolean(nodeId),
+    enabled: Boolean(nodeId && sessionId),
     retry: false,
     staleTime: 60_000,
     queryFn: async () => {
@@ -28,14 +41,24 @@ export function SwarmProvider({ children, nodeId, sessionId }: {
       return capabilities?.relay === true || capabilities?.swarm === true;
     },
   });
-  const source = useMemo(() => gatewaySwarmSource(nodeId ?? "", sessionId), [nodeId, sessionId]);
-  const supported = Boolean(nodeId && capability.data && !capability.error);
-  const checking = Boolean(nodeId && capability.isPending);
-  const list = useScopedSwarmList(source, sessionId, supported);
-  const available = supported && !list.error && list.data?.enabled;
+  const supported = Boolean(nodeId && sessionId && capability.data && !capability.error);
+  const list = useQuery({
+    queryKey: ["talos", scope, "swarm", nodeId, sessionId, "list"],
+    enabled: supported,
+    retry: (count, error) => count === 0 && isServiceUnavailable(error),
+    gcTime: 0,
+    queryFn: async () => (await getTalosClient({ nodeId, sessionId })).swarm.list({ sessionId }),
+    refetchInterval: ({ state }) =>
+      (!state.error || isServiceUnavailable(state.error)) && state.data?.enabled
+        && state.data.tasks.some(task => isLiveSwarmStatus(task.status))
+        ? 3_000 : false,
+  });
+  const checking = Boolean(nodeId && sessionId && (capability.isPending || (supported && list.isPending)));
+  const session = nodeId && supported && !list.error && list.data?.enabled
+    ? { scope, nodeId, sessionId, tasks: list.data.tasks } : undefined;
   return (
-    <CheckingSwarm value={checking || (supported && list.isPending)}>
-      <SwarmSource value={available ? source : null}>{children}</SwarmSource>
+    <CheckingSwarm value={checking}>
+      <Session value={session}>{children}</Session>
     </CheckingSwarm>
   );
 }

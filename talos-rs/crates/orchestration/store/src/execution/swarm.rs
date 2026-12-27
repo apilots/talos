@@ -1,12 +1,18 @@
-//! Durable Swarm bindings. Only the host supplies RoleScope, never a board caller.
+//! Persisted Session tasks and the owner-visible evidence board.
 use super::{database_error, SqliteExecutionStore};
 use sqlx::{Sqlite, Transaction};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::swarm::{
-    BoardPage, BoardPageRequest, BoardPost, BoardPostRequest, BoardRequest, Revision, Role,
-    RoleScope, MAX_PAGE_SIZE,
+    BoardPage, BoardPageRequest, BoardPost, Reservation, Revision, SwarmOwner, TaskSnapshot,
+    MAX_PAGE_SIZE,
 };
-use talos_types::AgentProviderKind;
+
+/// Internal dispatch input from one checked revision. Never sent to clients.
+pub struct SwarmDispatch {
+    pub task: TaskSnapshot,
+    pub reservation: Reservation,
+    pub evidence: Vec<BoardPost>,
+}
 
 mod control;
 mod dispatch;
@@ -29,19 +35,18 @@ fn number(value: u64) -> TalosResult<i64> {
 
 // Reserve the SQLite writer before checking authority, including on replay.
 // A member may outlive the coordinator Turn, but never its eligible source root.
-async fn root(
-    tx: &mut Tx<'_>,
-    account: &str,
-    id: &str,
-    generation: i64,
-    turn: Option<&str>,
-    maintenance: bool,
-) -> TalosResult<AgentProviderKind> {
+async fn check_owner(tx: &mut Tx<'_>, owner: &SwarmOwner, maintenance: bool) -> TalosResult<i64> {
+    let account = owner.account_id.as_str();
+    let id = &owner.session_id;
+    require(!matches!(
+        account,
+        "" | "anonymous" | talos_types::LOCAL_COMPUTER_ID
+    ))?;
     // Older bindings predate session_kind. A registered automation context alone
     // is normal for interactive Sessions, so inspect definitions and the original Run.
-    let (provider, binding): (String, Option<String>) = sqlx::query_as(
+    let (generation, provider, binding): (i64, String, Option<String>) = sqlx::query_as(
         "UPDATE sessions SET generation = generation
-         WHERE session_key = ? AND generation = ? AND (? IS NULL OR active_turn_id = ?)
+         WHERE session_key = ? AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key)
            AND user_id = ? AND COALESCE(workspace_user_id, user_id) = ?
            AND retired = 0 AND read_only = 0
            AND tree_root_session_id IS NULL AND (binding_json IS NOT NULL OR active_turn_id IS NULL)
@@ -62,12 +67,9 @@ async fn root(
                  AND json_extract(a.request_json, '$.params.context.session.session_id') = a.session_id
                  AND json_extract(a.request_json, '$.params.automation_origin') IS NULL
                  AND json_extract(a.request_json, '$.params.session_input') IS NULL))))
-         RETURNING provider_kind, binding_json",
+         RETURNING generation, provider_kind, binding_json",
     )
     .bind(id)
-    .bind(generation)
-    .bind(turn)
-    .bind(turn)
     .bind(account)
     .bind(account)
     .bind(maintenance)
@@ -76,278 +78,19 @@ async fn root(
     .map_err(database_error)?
     .ok_or_else(TalosError::authorization_denied)?;
     // An existing, idle source can be reviewed before its first Harness admission.
-    // An executing role always needs a matching durable binding.
     let Some(binding) = binding else {
-        require(turn.is_none())?;
-        return AgentProviderKind::parse(&provider);
+        talos_types::AgentProviderKind::parse(&provider)?;
+        return Ok(generation);
     };
     let session: agent_protocol::AgentSessionContext = super::decode(&binding)?;
     require(
-        session.session_id == id
+        session.session_id == *id
             && session.workspace.user_id == account
             && session.provider_kind.as_str() == provider
             && session.bound_agent_id.is_none()
             && session.definition.is_none(),
     )?;
-    Ok(session.provider_kind)
-}
-
-impl SqliteExecutionStore {
-    async fn active(&self, tx: &mut Tx<'_>, scope: &RoleScope) -> TalosResult<AgentProviderKind> {
-        scope.validate()?;
-        require(!matches!(
-            scope.account_id.as_str(),
-            "anonymous" | talos_types::LOCAL_COMPUTER_ID
-        ))?;
-        let generation = number(scope.generation)?;
-        let provider = root(
-            tx,
-            &scope.account_id,
-            &scope.session_id,
-            generation,
-            Some(&scope.turn_id),
-            false,
-        )
-        .await?;
-        let waiting: bool = sqlx::query_scalar(
-            "SELECT c.waiting_sequence IS NOT NULL FROM turn_checkpoints c
-             JOIN execution_events e USING (session_id, generation, turn_id)
-             WHERE c.session_id = ? AND c.generation = ? AND c.turn_id = ?
-               AND c.cancellation_requested = 0 AND e.sequence = c.last_sequence AND e.settlement_json IS NULL",
-        )
-        .bind(&scope.session_id)
-        .bind(generation)
-        .bind(&scope.turn_id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(database_error)?
-        .ok_or_else(TalosError::authorization_denied)?;
-        require(
-            self.classify_active_turn(&scope.session_id, &scope.turn_id, waiting)
-                == talos_agent_api::ActiveTurnState::Running,
-        )?;
-        Ok(provider)
-    }
-
-    async fn authorize(
-        &self,
-        tx: &mut Tx<'_>,
-        scope: &RoleScope,
-    ) -> TalosResult<AgentProviderKind> {
-        let provider = self.active(tx, scope).await?;
-        let source: (String, i64) = sqlx::query_as(
-            "SELECT t.source_id, t.source_generation FROM swarm_tasks t
-             WHERE t.task_id = ? AND t.account_id = ? AND t.computer_id = ?
-               AND t.objective_revision = ? AND t.plan_revision = ?
-               AND t.status IN ('planning','pendingConfirmation','active')
-               AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=t.source_id)",
-        )
-        .bind(&scope.task_id)
-        .bind(&scope.account_id)
-        .bind(&scope.computer_id)
-        .bind(number(scope.revision.objective_revision)?)
-        .bind(number(scope.revision.plan_revision)?)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(database_error)?
-        .ok_or_else(TalosError::authorization_denied)?;
-        match &scope.role {
-            Role::Coordinator => {
-                require(source.0 == scope.session_id && source.1 == number(scope.generation)?)
-            }
-            Role::Member {
-                member_id,
-                assignment_id,
-            } => {
-                require(source.0 != scope.session_id)?;
-                root(tx, &scope.account_id, &source.0, source.1, None, false).await?;
-                let bound = sqlx::query_scalar(
-                    "SELECT EXISTS(SELECT 1 FROM swarm_assignments a
-                     JOIN swarm_private_roots r USING (task_id,assignment_id,session_id)
-                     JOIN swarm_tasks t USING (task_id)
-                     WHERE a.task_id = ? AND a.member_id = ? AND a.assignment_id = ?
-                       AND a.session_id = ? AND a.generation = ? AND a.revoked = 0
-                       AND a.objective_revision = ? AND a.plan_revision = ? AND t.status='active')",
-                )
-                .bind(&scope.task_id)
-                .bind(member_id)
-                .bind(assignment_id)
-                .bind(&scope.session_id)
-                .bind(number(scope.generation)?)
-                .bind(number(scope.revision.objective_revision)?)
-                .bind(number(scope.revision.plan_revision)?)
-                .fetch_one(&mut **tx)
-                .await
-                .map_err(database_error)?;
-                require(bound)
-            }
-        }?;
-        Ok(provider)
-    }
-}
-
-fn assignment<'a>(
-    coordinator: &RoleScope,
-    member: &'a RoleScope,
-) -> TalosResult<(&'a str, &'a str)> {
-    member.validate()?;
-    require(
-        coordinator.role == Role::Coordinator
-            && coordinator.account_id == member.account_id
-            && coordinator.computer_id == member.computer_id
-            && coordinator.task_id == member.task_id
-            && coordinator.revision == member.revision
-            && coordinator.session_id != member.session_id,
-    )?;
-    match &member.role {
-        Role::Member {
-            member_id,
-            assignment_id,
-        } => Ok((member_id, assignment_id)),
-        Role::Coordinator => Err(TalosError::authorization_denied()),
-    }
-}
-
-impl SqliteExecutionStore {
-    /// Verify the launch target. Board access repeats the check at commit.
-    pub async fn verify_swarm_turn(&self, scope: &RoleScope) -> TalosResult<AgentProviderKind> {
-        let mut tx = self.pool.begin().await.map_err(database_error)?;
-        let provider = self.authorize(&mut tx, scope).await?;
-        tx.commit().await.map_err(database_error)?;
-        Ok(provider)
-    }
-
-    pub async fn create_swarm_task(
-        &self,
-        coordinator: &RoleScope,
-        objective: &str,
-    ) -> TalosResult<()> {
-        require(coordinator.role == Role::Coordinator)?;
-        if objective.trim().is_empty() {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Missing Swarm objective.",
-            ));
-        }
-        let mut tx = self.pool.begin().await.map_err(database_error)?;
-        self.active(&mut tx, coordinator).await?;
-        let result = sqlx::query(
-            "INSERT INTO swarm_tasks(task_id, account_id, computer_id, source_id, source_generation,
-                                     objective, objective_revision, plan_revision)
-             SELECT ?, ?, ?, ?, ?, ?, ?, ?
-             WHERE NOT EXISTS(SELECT 1 FROM swarm_private_sessions WHERE session_id = ?)
-             ON CONFLICT(task_id) DO UPDATE SET objective = excluded.objective
-             WHERE account_id = excluded.account_id AND computer_id = excluded.computer_id
-               AND source_id = excluded.source_id AND source_generation = excluded.source_generation
-               AND objective = excluded.objective AND objective_revision = excluded.objective_revision
-               AND plan_revision = excluded.plan_revision",
-        )
-        .bind(&coordinator.task_id)
-        .bind(&coordinator.account_id)
-        .bind(&coordinator.computer_id)
-        .bind(&coordinator.session_id)
-        .bind(number(coordinator.generation)?)
-        .bind(objective)
-        .bind(number(coordinator.revision.objective_revision)?)
-        .bind(number(coordinator.revision.plan_revision)?)
-        .bind(&coordinator.session_id)
-        .execute(&mut *tx).await.map_err(database_error)?;
-        require(result.rows_affected() == 1)?;
-        tx.commit().await.map_err(database_error)
-    }
-
-    pub async fn revoke_swarm_member(
-        &self,
-        coordinator: &RoleScope,
-        member: &RoleScope,
-    ) -> TalosResult<()> {
-        let (id, assignment_id) = assignment(coordinator, member)?;
-        let mut tx = self.pool.begin().await.map_err(database_error)?;
-        self.authorize(&mut tx, coordinator).await?;
-        let result = sqlx::query(
-            "UPDATE swarm_assignments SET revoked = 1
-             WHERE task_id = ? AND member_id = ? AND assignment_id = ?
-               AND session_id = ? AND generation = ? AND objective_revision = ? AND plan_revision = ?",
-        )
-        .bind(&member.task_id)
-        .bind(id)
-        .bind(assignment_id)
-        .bind(&member.session_id)
-        .bind(number(member.generation)?)
-        .bind(number(member.revision.objective_revision)?)
-        .bind(number(member.revision.plan_revision)?)
-        .execute(&mut *tx).await.map_err(database_error)?;
-        require(result.rows_affected() == 1)?;
-        Self::drain_revoked(&mut tx, &member.task_id).await?;
-        tx.commit().await.map_err(database_error)
-    }
-
-    pub async fn swarm_board(
-        &self,
-        scope: &RoleScope,
-        request: BoardRequest,
-    ) -> TalosResult<BoardPage> {
-        let mut tx = self.pool.begin().await.map_err(database_error)?;
-        self.authorize(&mut tx, scope).await?;
-        request.validate(&scope.revision)?;
-        let latest: i64 = sqlx::query_scalar(
-            "SELECT COALESCE(MAX(seq), 0) FROM swarm_board_posts WHERE task_id = ?",
-        )
-        .bind(&scope.task_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(database_error)?;
-        let response = match request {
-            BoardRequest::Read(page) => read(&mut tx, &scope.task_id, latest, page).await?,
-            BoardRequest::Post(post) => append(&mut tx, scope, latest, post).await?,
-        };
-        tx.commit().await.map_err(database_error)?;
-        Ok(response)
-    }
-}
-
-async fn append(
-    tx: &mut Tx<'_>,
-    scope: &RoleScope,
-    latest: i64,
-    post: BoardPostRequest,
-) -> TalosResult<BoardPage> {
-    let (sender, assignment) = match &scope.role {
-        Role::Coordinator => ("coordinator".to_owned(), ""),
-        Role::Member {
-            member_id,
-            assignment_id,
-        } => (format!("member/{member_id}"), assignment_id.as_str()),
-    };
-    let seq: i64 = sqlx::query_scalar(
-        "INSERT INTO swarm_board_posts(task_id, seq, objective_revision, plan_revision, sender,
-                                        assignment_id, client_request_id, body)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(task_id, sender, assignment_id, client_request_id) DO UPDATE SET body = excluded.body
-         WHERE objective_revision = excluded.objective_revision AND plan_revision = excluded.plan_revision
-           AND body = excluded.body
-         RETURNING seq",
-    )
-    .bind(&scope.task_id)
-    .bind(latest.checked_add(1).ok_or_else(|| TalosError::internal("Swarm board sequence exhausted."))?)
-    .bind(number(scope.revision.objective_revision)?)
-    .bind(number(scope.revision.plan_revision)?)
-    .bind(&sender)
-    .bind(assignment)
-    .bind(&post.client_request_id)
-    .bind(&post.body)
-    .fetch_optional(&mut **tx).await.map_err(database_error)?
-    .ok_or_else(|| TalosError::new(ErrorCode::IdempotencyConflict,
-        "The board request ID already identifies a different post."))?;
-    Ok(BoardPage {
-        posts: vec![BoardPost {
-            seq: seq as u64,
-            sender,
-            body: post.body,
-        }],
-        latest_seq: seq as u64,
-        has_more: false,
-    })
+    Ok(generation)
 }
 
 async fn read(
@@ -357,6 +100,14 @@ async fn read(
     page: BoardPageRequest,
 ) -> TalosResult<BoardPage> {
     let limit = page.limit.unwrap_or(MAX_PAGE_SIZE);
+    if (page.after_seq.is_some() && page.before_seq.is_some())
+        || !(1..=MAX_PAGE_SIZE).contains(&limit)
+    {
+        return Err(TalosError::new(
+            ErrorCode::InvalidRequest,
+            "Invalid Swarm board page.",
+        ));
+    }
     let (query, cursor) = match page.after_seq {
         Some(after) => (
             "SELECT seq, sender, body FROM swarm_board_posts WHERE task_id = ? AND seq > ? ORDER BY seq LIMIT ?",

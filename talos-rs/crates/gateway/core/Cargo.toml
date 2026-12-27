@@ -6,8 +6,6 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-futures-util = { workspace = true, features = ["sink"] }
-tokio-util = { workspace = true, features = ["codec"] }
 base64 = { workspace = true }
 talos-agent-api = { workspace = true }
 talos-app-protocol = { workspace = true }
@@ -17,18 +15,10 @@ talos-config = { path = "../../infra/config" }
 talos-error = { path = "../../infra/error" }
 talos-types = { path = "../../common/types" }
 serde_json = "1.0"
-tempfile = "3"
-tokio = { workspace = true, features = ["io-util", "net", "process"] }
+tokio = { workspace = true }
 tracing = "0.1"
 
-[target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["process"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-sysinfo.workspace = true
-
 [dev-dependencies]
-tokio = { workspace = true, features = ["test-util"] }
 async-trait = "0.1"
 talos-service = { workspace = true, features = ["test-support"] }
 mockall = "0.12"
@@ -42,6 +32,7 @@ talos-store = { workspace = true, features = ["test-support"] }
 talos-storage = { path = "../../infra/storage" }
 talos-tools = { workspace = true }
 talos-tools-policy = { workspace = true }
+tempfile = "3"
 
 [lints]
 workspace = true

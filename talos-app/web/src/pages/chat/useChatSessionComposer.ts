@@ -1,4 +1,4 @@
-import { useCheckingSwarm, useStartSwarmMutation, useSwarmAvailable } from "@/features/swarm";
+import { useCheckingSwarm, useSwarmMutation, useSwarmSession } from "@/features/swarm";
 import { useAppStore } from "@/shared/store/app-store";
 import { useSessionAutomation } from "@/features/automation";
 import { automationRequestError, prepareAutomationMessage } from "@/features/automation";
@@ -115,8 +115,9 @@ export function useChatSessionComposer({
     queryFn: async () => (await getTalosClient({ nodeId })).automation.commandCatalog({}),
     enabled: !session && Boolean(nodeId), staleTime: Infinity });
 
-  const canSwarm = useSwarmAvailable() && session?.sessionKind === "standard" && !agentConversation;
-  const startSwarm = useStartSwarmMutation(sessionId);
+  const swarm = useSwarmSession(sessionId);
+  const canSwarm = swarm && session?.sessionKind === "standard" && !agentConversation;
+  const startSwarm = useSwarmMutation(swarm);
   const openWindow = useAppStore(state => state.openWorkspaceWindow);
   const checkingSwarm = useCheckingSwarm();
   const draftRef = useRef(chat.draft);
@@ -128,7 +129,7 @@ export function useChatSessionComposer({
       const draft = chat.draft;
       const result = objective ? await startSwarm.mutateAsync({ objective }) : undefined;
       if (ownerRef.current !== owner) return;
-      openWindow({ kind: "swarm", sessionId, ...(result ? { swarmId: result.swarm.swarmId } : { create: true }) });
+      openWindow({ kind: "swarm", sessionId, ...(result ? { swarmId: result.taskId } : { create: true }) });
       if (draftRef.current === draft) chat.setDraft("");
     } : undefined,
     nodeId,
