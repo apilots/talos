@@ -213,12 +213,7 @@ export class TalosClient {
   capabilities = {
     read: async (): Promise<AppProtocol.ServerCapabilities> => {
       const root = this.routeRoot ?? this;
-      const raw = await root.getJson<Partial<AppProtocol.ServerCapabilities>>("/v1/capabilities");
-      const caps: AppProtocol.ServerCapabilities = {
-        ...raw,
-        relay: raw.relay === true,
-        sessionArtifacts: raw.sessionArtifacts === true,
-      };
+      const caps = await root.getJson<AppProtocol.ServerCapabilities>("/v1/capabilities");
       root.cachedCapabilities = caps;
       return caps;
     },

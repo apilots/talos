@@ -112,10 +112,10 @@ describe("TalosClient artifacts", () => {
     );
   });
 
-  it("propagates selected computer routing and normalizes sessionArtifacts capability", async () => {
+  it("propagates selected computer routing and reads the sessionArtifacts capability", async () => {
     const request = vi
       .fn()
-      .mockResolvedValueOnce({ relay: true })
+      .mockResolvedValueOnce({ relay: true, sessionArtifacts: false })
       .mockResolvedValueOnce({ relay: false, sessionArtifacts: true })
       .mockResolvedValueOnce({ data: [], nextCursor: null });
     const client = new TalosClient(

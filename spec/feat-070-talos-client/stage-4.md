@@ -19,7 +19,7 @@ TUI, Exec, Goal, Loop or automation lifecycle.
 ## Integration decisions after review
 
 - Use `ServerCapabilities.sessionArtifacts` in initialization and product
-  capabilities. Treat a missing flag as false. Use the owning host's
+  capabilities. Use the owning host's
   support flag to suppress the old Workspace Add sweep. Return the full
   [list row](../feat-069-session-artifacts/design.md#source-and-occurrence)
   with empty media and null notice until their producers ship.

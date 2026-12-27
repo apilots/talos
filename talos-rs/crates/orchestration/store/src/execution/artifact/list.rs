@@ -82,8 +82,10 @@ impl SqliteExecutionStore {
             "SELECT
              r.publication,r.file_id,r.artifact_id,r.created_at,r.revision,r.deleted_at,
              a.project_id,p.project_id AS
-             linked_project,a.title,s.session_key,s.generation,ag.agent_id
-             FROM artifact_revisions r JOIN artifacts a ON a.artifact_id=r.artifact_id
+             linked_project,a.title,s.session_key,s.generation,ag.agent_id, ",
+        );
+        sql.push(target::TREE_COLUMNS).push(
+            " FROM artifact_revisions r JOIN artifacts a ON a.artifact_id=r.artifact_id
              AND a.owner_user_id=r.owner_user_id
              LEFT JOIN projects p ON p.project_id=a.project_id AND
              p.user_id=a.owner_user_id
@@ -138,8 +140,15 @@ impl SqliteExecutionStore {
             } else {
                 ArtifactProjectState::Unavailable
             };
-            let session_id: Option<String> = row.col("session_key")?;
-            let agent_id = row.col("agent_id")?;
+            let (session_id, origin_generation, agent_id) = if target::valid_tree(&row)? {
+                (
+                    row.col("session_key")?,
+                    row.opt_u64_col("generation")?,
+                    row.col("agent_id")?,
+                )
+            } else {
+                (None, None, None)
+            };
             let status = if row.col::<Option<i64>>("deleted_at")?.is_some() {
                 ArtifactStatus::Deleted
             } else {
@@ -157,7 +166,7 @@ impl SqliteExecutionStore {
                 origin: ArtifactOrigin {
                     project_id,
                     session_id,
-                    generation: row.opt_u64_col("generation")?,
+                    generation: origin_generation,
                     turn_id: None,
                     agent_id,
                     tool_call_id: None,

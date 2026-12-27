@@ -4,6 +4,7 @@ use agent_protocol::{
     acp_binding::{provider_id, Binding},
     AgentSessionContext,
 };
+use futures_util::TryStreamExt;
 use talos_types::{AgentProviderKind, ArtifactTarget};
 
 fn caller_scope(caller: &str) -> TalosResult<Option<&str>> {
@@ -12,6 +13,56 @@ fn caller_scope(caller: &str) -> TalosResult<Option<&str>> {
         Some(("server", id)) if !id.is_empty() => Ok(None),
         _ => Err(unavailable()),
     }
+}
+
+// Both publication and catalog projection must observe the same live tree in
+// the current snapshot. Product Sessions use the local (NULL account) tree.
+pub(super) const TREE_COLUMNS: &str = "
+    s.workspace_id, COALESCE(s.workspace_user_id,s.user_id) AS namespace,
+    s.provider_kind, s.tree_root_session_id,
+    EXISTS(SELECT 1 FROM child_sessions WHERE session_id=s.session_key) AS is_child,
+    CASE WHEN s.tree_root_session_id IS NOT NULL THEN s.binding_json END AS child_binding,
+    (SELECT root.binding_json FROM child_sessions c
+     JOIN sessions root ON root.session_key=c.root_id
+     WHERE c.session_id=s.session_key AND c.root_id=s.tree_root_session_id
+       AND c.user_id=COALESCE(s.workspace_user_id,s.user_id)
+       AND c.provider_kind=s.provider_kind AND c.workspace_id=s.workspace_id
+       AND root.tree_root_session_id IS NULL AND root.settings IS NOT NULL
+       AND root.retired=0 AND root.read_only=0 AND root.user_id=s.user_id
+       AND root.workspace_id=s.workspace_id AND root.project_id IS s.project_id
+       AND root.provider_kind=c.provider_kind
+       AND COALESCE(root.workspace_user_id,root.user_id)=c.user_id
+       AND NOT EXISTS (SELECT 1 FROM child_sessions WHERE session_id=root.session_key)
+       AND NOT EXISTS (SELECT 1 FROM child_tree_owners t WHERE t.root_id=root.session_key
+           AND (t.account IS NOT NULL OR t.provider_kind<>c.provider_kind OR
+                t.user_id<>c.user_id OR t.workspace_id<>c.workspace_id))) AS root_binding";
+
+pub(super) fn valid_tree(row: &SqliteRow) -> TalosResult<bool> {
+    let Some(root) = row.col::<Option<String>>("tree_root_session_id")? else {
+        // Root Sessions can publish before the first Turn creates a binding.
+        return Ok(!row.col::<bool>("is_child")?);
+    };
+    let kind = AgentProviderKind::parse(&row.col::<String>("provider_kind")?)?;
+    let child = row.col("session_key")?;
+    for (column, id) in [("child_binding", child), ("root_binding", root)] {
+        let expected = AgentSessionContext::from_saved_ids(
+            kind,
+            row.col("agent_id")?,
+            id,
+            row.col("workspace_id")?,
+            row.col("namespace")?,
+        );
+        let Some(json) = row.col::<Option<String>>(column)? else {
+            return Ok(false);
+        };
+        let Ok(saved) = serde_json::from_str(&json) else {
+            return Ok(false);
+        };
+        if !BindingCheck::History.matches(&saved, &expected) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Match the adapter namespace separately from the current product owner.
@@ -37,10 +88,8 @@ pub(super) async fn resolve(
         "n.provider_id AS provider, n.binding_json"
     };
     let sql = format!(
-        "SELECT s.session_key,s.user_id,s.generation,s.project_id,s.workspace_id,
-             COALESCE(s.workspace_user_id,s.user_id) AS namespace,s.provider_kind,
-             s.tree_root_session_id,a.agent_id,{provider},
-             CASE WHEN s.tree_root_session_id IS NOT NULL THEN s.binding_json END AS child_binding
+        "SELECT s.session_key,s.user_id,s.generation,s.project_id,a.agent_id,{provider},
+             {TREE_COLUMNS}
              FROM sessions s LEFT JOIN agents a ON a.pending=0 AND
              a.conversation_session_id=COALESCE(s.tree_root_session_id,s.session_key)
              {join}
@@ -48,16 +97,7 @@ pub(super) async fn resolve(
              AND s.settings IS NOT NULL AND s.retired=0 AND s.read_only=0
              AND (a.agent_id IS NULL OR (a.retired=0 AND a.user_id IN ('',s.user_id)))
              AND (s.project_id IS NULL OR EXISTS(SELECT 1 FROM projects p
-             WHERE p.user_id=s.user_id AND p.project_id=s.project_id))
-             AND (s.tree_root_session_id IS NULL OR EXISTS(
-             SELECT 1 FROM child_sessions c JOIN sessions root ON root.session_key=c.root_id
-             WHERE c.session_id=s.session_key AND c.root_id=s.tree_root_session_id
-             AND c.user_id=COALESCE(s.workspace_user_id,s.user_id)
-             AND c.provider_kind=s.provider_kind AND c.workspace_id=s.workspace_id
-             AND root.tree_root_session_id IS NULL AND root.binding_json IS NOT NULL
-             AND root.settings IS NOT NULL AND root.retired=0 AND root.read_only=0
-             AND root.user_id=s.user_id AND root.workspace_id=s.workspace_id
-             AND root.project_id IS s.project_id)) LIMIT 2"
+             WHERE p.user_id=s.user_id AND p.project_id=s.project_id))"
     );
     let q = sqlx::query(&sql);
     let q = match target {
@@ -70,38 +110,36 @@ pub(super) async fn resolve(
             .bind(provider_id)
             .bind(provider_id),
     };
-    let rows = q
-        .bind(owner)
-        .bind(owner)
-        .fetch_all(&mut *db)
-        .await
-        .map_err(database_error)?;
-    let row = match rows.as_slice() {
-        [one] => one,
-        [] => return Err(unavailable()),
-        _ => {
+    // Count only current, authorized bindings. An obsolete child can share a
+    // native ID with a live Session. Stop at the second valid match.
+    let mut rows = q.bind(owner).bind(owner).fetch(&mut *db);
+    let mut matched = None;
+    while let Some(row) = rows.try_next().await.map_err(database_error)? {
+        if !valid_tree(&row)? {
+            continue;
+        }
+        if let ArtifactTarget::Acp {
+            native_session_id, ..
+        } = target
+        {
+            let kind = AgentProviderKind::parse(&row.col::<String>("provider_kind")?)?;
+            let provider: Option<String> = row.col("provider")?;
+            if provider.as_deref() != provider_id(kind)
+                || !Binding::decode(&row.col::<String>("binding_json")?)
+                    .is_ok_and(|binding| binding.session_id == *native_session_id)
+            {
+                continue;
+            }
+        }
+        if matched.replace(row).is_some() {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "Ambiguous native Session. Supply the Talos Session ID.",
-            ))
-        }
-    };
-    let provider_kind: String = row.col("provider_kind")?;
-    let native_provider: Option<String> = row.col("provider")?;
-    if let ArtifactTarget::Acp {
-        native_session_id, ..
-    } = target
-    {
-        let kind = AgentProviderKind::parse(&provider_kind)?;
-        let binding =
-            Binding::decode(&row.col::<String>("binding_json")?).map_err(|_| unavailable())?;
-        if native_provider.as_deref() != provider_id(kind)
-            || binding.session_id != *native_session_id
-        {
-            return Err(unavailable());
+            ));
         }
     }
-    let dest = ArtifactDestination {
+    let row = matched.ok_or_else(unavailable)?;
+    Ok(ArtifactDestination {
         owner: row.col("user_id")?,
         session_id: row.col("session_key")?,
         generation: row.col("generation")?,
@@ -109,28 +147,10 @@ pub(super) async fn resolve(
         agent_id: row.col("agent_id")?,
         workspace_id: row.col("workspace_id")?,
         namespace: row.col("namespace")?,
-        provider_kind,
-        native_provider,
+        provider_kind: row.col("provider_kind")?,
+        native_provider: row.col("provider")?,
         root_id: row.col("tree_root_session_id")?,
-    };
-    if dest.root_id.is_some() {
-        // A child must have its own admitted identity. A root may publish before its first Turn.
-        let json = row
-            .col::<Option<String>>("child_binding")?
-            .ok_or_else(unavailable)?;
-        let saved = decode_json(&json, "child Session binding")?;
-        let requested = AgentSessionContext::from_saved_ids(
-            AgentProviderKind::parse(&dest.provider_kind)?,
-            dest.agent_id.clone(),
-            dest.session_id.clone(),
-            dest.workspace_id.clone(),
-            dest.namespace.clone(),
-        );
-        if !BindingCheck::History.matches(&saved, &requested) {
-            return Err(unavailable());
-        }
-    }
-    Ok(dest)
+    })
 }
 
 pub(super) async fn verify(

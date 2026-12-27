@@ -202,8 +202,8 @@ Project is unavailable for filtering and never becomes “No Project”.
 Validate Project access even when the query also supplies a Session. Apply
 the filter before pagination and include it in cursors and client cache keys.
 
-Advertise `ServerCapabilities.sessionArtifacts` on the selected Computer. Default
-to false when absent. This capability covers publish and list. Advertise
+Advertise `ServerCapabilities.sessionArtifacts` on the selected Computer.
+This capability covers publish and list. Advertise
 later actions separately as they ship. Register these methods with the
 same owner selection as Files. A Session request follows the saved binding. An unscoped library
 request uses the selected Computer. Do not retry against a different Computer.

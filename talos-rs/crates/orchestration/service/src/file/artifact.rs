@@ -48,7 +48,9 @@ impl TalosService {
     ) -> TalosResult<ArtifactPublishResponse> {
         validate(&request)?;
         let caller = match publisher {
-            Publisher::User(actor) => format!("user:{}", actor.user_id),
+            Publisher::User(actor) if actor.matches_selected_computer(LOCAL_COMPUTER_ID) => {
+                format!("user:{}", actor.user_id)
+            }
             Publisher::LocalServer(id)
                 if self.runtime_policy == RuntimePolicy::SharedServer && !id.is_empty() =>
             {

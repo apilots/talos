@@ -56,7 +56,12 @@ async fn native_publication_replays_after_binding_replacement_and_restart() {
             .unwrap();
         if initial {
             let mut db = storage.pool().acquire().await.unwrap();
-            for (id, parent) in [("root", None), ("chat", Some("root"))] {
+            // Only the currently registered child owns the reused native ID.
+            for (id, parent) in [
+                ("root", None),
+                ("earlier", Some("root")),
+                ("chat", Some("root")),
+            ] {
                 let binding = agent_protocol::AgentSessionContext::from_saved_ids(
                     talos_types::AgentProviderKind::Codex,
                     Some("system-agent".into()),
@@ -79,12 +84,16 @@ async fn native_publication_replays_after_binding_replacement_and_restart() {
             sqlx::raw_sql(
                 r#"INSERT INTO agents(agent_id,conversation_session_id,system)
                    VALUES('system-agent','root',1);
+                   INSERT INTO child_tree_owners(root_id,account,provider_kind,user_id,workspace_id)
+                   VALUES('root',NULL,'codex','original','default');
                    INSERT INTO child_sessions(session_id,root_id,agent_path,provider_kind,user_id,
                      workspace_id,parent_json,created_at,last_activity)
                    VALUES('chat','root','/root/chat','codex','original','default','{}',1,1);
                    INSERT INTO native_session_bindings(provider_id,provider_kind,workspace_id,
                      user_id,bound_agent_id,session_id,binding_json)
-                   VALUES('codex','codex','default','original','system-agent','chat',
+                   VALUES('codex','codex','default','original','system-agent','earlier',
+                     '{"session_id":"native","cwd":"/tmp"}'),
+                     ('codex','codex','default','original','system-agent','chat',
                      '{"session_id":"native","cwd":"/tmp"}');"#,
             )
             .execute(&mut *db)
