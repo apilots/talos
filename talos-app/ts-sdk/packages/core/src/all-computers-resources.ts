@@ -99,6 +99,8 @@ export async function listAllComputersProjects(
 
 /** Options for {@link listAllComputersSessions}. */
 export interface ListAllComputersSessionsOptions {
+  pinned?: boolean;
+  withoutProject?: boolean;
   providerKind?: AppProtocol.AgentProviderKind | null;
   boundAgentId?: string | null;
   projectId?: string | null;
@@ -145,23 +147,24 @@ export async function listAllComputersSessions(
       cursor: options.cursor,
       fetchComputerPage: async (computer, pageOptions) => {
         const collected: AppProtocol.SessionListEntry[] = [];
-        let batchOffset = 0;
+        let after: string | undefined;
         for (;;) {
           const response = await deps.listComputerSessions(computer.nodeId, {
             nodeId: computer.nodeId,
             providerKind: options.providerKind ?? null,
             boundAgentId: options.boundAgentId ?? null,
-            projectId: options.projectId ?? null,
+            pinned: options.pinned, withoutProject: options.withoutProject, projectId: options.projectId ?? null,
             limit: pageOptions.limit,
-            offset: batchOffset,
+            offset: null,
+            after,
           }, options.signal);
           for (const item of response.sessions) {
             if (!pageOptions.after || compareAllComputersSortKey(sessionAllComputersSortKey(item, computer), pageOptions.after) > 0) {
               collected.push(item);
             }
           }
-          batchOffset += response.sessions.length;
-          if (response.sessions.length < pageOptions.limit || response.sessions.length === 0 || collected.length >= pageOptions.limit) {
+          after = response.nextCursor;
+          if (!after || collected.length >= pageOptions.limit) {
             break;
           }
         }
@@ -182,7 +185,7 @@ export async function listAllComputersSessions(
         nodeId: computer.nodeId,
         providerKind: options.providerKind ?? null,
         boundAgentId: options.boundAgentId ?? null,
-        projectId: options.projectId ?? null,
+        pinned: options.pinned, withoutProject: options.withoutProject, projectId: options.projectId ?? null,
         limit: null,
         offset: null,
       }, options.signal).then((response) => response.sessions);

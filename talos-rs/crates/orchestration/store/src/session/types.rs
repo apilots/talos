@@ -86,6 +86,9 @@ pub enum SessionTreeScope {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SessionQuery {
+    pub pinned: Option<bool>,
+    #[serde(default)]
+    pub without_project: bool,
     pub provider_kind: Option<AgentProviderKind>,
     pub bound_agent_id: Option<String>,
     pub exclude_read_only: bool,

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createSessions, now, projectGroups, renderSidebar, session } from "./Sidebar.test-support";
 
@@ -199,53 +199,28 @@ describe("Sidebar", () => {
     expect(screen.getByText("Log out")).toBeTruthy();
   });
 
-  it("expands chat rows from Show more when more than ten chats exist", () => {
-    renderSidebar({
-      chats: createSessions(12, null),
-      currentPath: "/sessions/chat-1",
-      projectGroups: [],
-    });
-
-    expect(screen.getByText("Chat session 10")).toBeTruthy();
-    expect(screen.queryByText("Chat session 11")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-
-    expect(screen.getByText("Chat session 11")).toBeTruthy();
-    expect(screen.getByText("Chat session 12")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  it("requests another chat page at the scroll boundary", () => {
+    const loadNextChats = vi.fn();
+    renderSidebar({ chats: createSessions(20, null), loadNextChats });
+    const root = screen.getByText("Chats").closest("[data-session-scroll]")!;
+    Object.defineProperty(root, "clientHeight", { value: 400 });
+    fireEvent.scroll(root);
+    expect(loadNextChats).toHaveBeenCalledOnce();
+    expect(screen.getByText("Chat session 20")).toBeTruthy();
   });
 
-  it("expands project session rows from Show more when more than five project sessions exist", () => {
-    const projectId = "project-talos";
-    renderSidebar({
-      currentPath: "/sessions/project-talos-1",
-      projectGroups: [
-        {
-          project: {
-            id: projectId,
-            name: "talos",
-            directory: "/Users/test/talos",
-            createdAt: now,
-            updatedAt: now,
-            origin: "server",
-            sessionCount: 7,
-          },
-          sessions: createSessions(7, projectId),
-        },
-      ],
-    });
-
+  it("loads project sessions only on expansion and pages independently", () => {
+    const onOpenChange = vi.fn();
+    const loadNext = vi.fn();
+    renderSidebar({ projectGroups: [{ project: { id: "project-talos", name: "talos", directory: "/Users/test/talos",
+      createdAt: now, updatedAt: now, origin: "server", sessionCount: 7 },
+      sessions: createSessions(5, "project-talos"), onOpenChange, loadNext }] });
     fireEvent.click(screen.getByText("talos"));
-
+    expect(onOpenChange).toHaveBeenCalledWith(true);
     expect(screen.getByText("Project session 5")).toBeTruthy();
-    expect(screen.queryByText("Project session 6")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-
-    expect(screen.getByText("Project session 6")).toBeTruthy();
-    expect(screen.getByText("Project session 7")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    const root = screen.getByText("Projects").closest("[data-session-scroll]")!;
+    Object.defineProperty(root, "clientHeight", { value: 400 });
+    fireEvent.scroll(root);
+    expect(loadNext).toHaveBeenCalledOnce();
   });
-
 });

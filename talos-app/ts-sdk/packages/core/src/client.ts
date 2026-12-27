@@ -295,6 +295,9 @@ export class TalosClient {
     list: async (query?: AppProtocol.SessionListRequest, signal?: AbortSignal): Promise<AppProtocol.SessionListResponse> => {
       if (!query?.nodeId && !this.computerId && await this.isRelayPlane()) {
         const result = await this.sessions.listAllComputers({
+          pinned: query?.pinned,
+          withoutProject: query?.withoutProject,
+          cursor: query?.after,
           providerKind: query?.providerKind ?? null,
           boundAgentId: query?.boundAgentId ?? null,
           projectId: query?.projectId ?? null,
@@ -302,7 +305,7 @@ export class TalosClient {
           offset: query?.offset ?? null,
           signal,
         });
-        return { sessions: result.items.map((entry) => entry.item) };
+        return { sessions: result.items.map((entry) => entry.item), ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}) };
       }
       return this.httpCall("session/list", query ?? {}, signal);
     },

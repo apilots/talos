@@ -137,6 +137,13 @@ impl ResourceAccessService {
             provider_kind: request.provider_kind,
             bound_agent_id: request.bound_agent_id,
             project_id: request.project_id,
+            pinned: request.pinned,
+            without_project: request.without_project.unwrap_or_default(),
+            after: request
+                .after
+                .as_deref()
+                .map(crate::sessions::SessionService::parse_session_cursor)
+                .transpose()?,
             limit: request.limit,
             offset: request.offset,
             ..SessionQuery::default()

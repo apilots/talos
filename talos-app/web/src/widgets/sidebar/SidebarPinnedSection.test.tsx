@@ -200,6 +200,13 @@ describe("Sidebar pinned sessions", () => {
       );
       expect(document.activeElement).toBe(pinButton);
 
+      // The source list refreshes before the pinned response arrives.
+      rerender(
+        <MemoryRouter initialEntries={[currentPath]}>
+          <Sidebar {...baseProps} chats={[]} pinnedSessions={[]} pendingPinSessionIds={new Set(["chat-1"])} />
+        </MemoryRouter>,
+      );
+
       rerender(
         <MemoryRouter initialEntries={[currentPath]}>
           <Sidebar

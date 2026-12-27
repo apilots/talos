@@ -17694,6 +17694,12 @@
     "SessionListRequest": {
       "additionalProperties": false,
       "properties": {
+        "after": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "boundAgentId": {
           "type": [
             "string",
@@ -17726,6 +17732,12 @@
             "null"
           ]
         },
+        "pinned": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "projectId": {
           "default": null,
           "type": [
@@ -17742,6 +17754,13 @@
               "type": "null"
             }
           ]
+        },
+        "withoutProject": {
+          "description": "Sessions without a visible Project, including orphaned Project references.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -17749,6 +17768,12 @@
     "SessionListResponse": {
       "additionalProperties": false,
       "properties": {
+        "nextCursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "sessions": {
           "items": {
             "$ref": "#/definitions/SessionListEntry"

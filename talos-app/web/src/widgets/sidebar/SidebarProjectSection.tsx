@@ -8,6 +8,7 @@ import type { ProjectView } from "@/shared/types/ui";
 import { SidebarProjectActionsMenu } from "./SidebarProjectActionsMenu";
 import { SidebarProjectRemoveDialog } from "./SidebarProjectRemoveDialog";
 import { SidebarProjectRenameDialog } from "./SidebarProjectRenameDialog";
+import { SessionPageEnd } from "./SessionPageEnd";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { SidebarSessionRow, type SidebarSessionItem } from "./SidebarSessionRow";
 import { sidebarInteractiveRowClass } from "./sidebarRowStyles";
@@ -15,6 +16,10 @@ import { sidebarInteractiveRowClass } from "./sidebarRowStyles";
 export interface SidebarProjectGroup {
   project: ProjectView;
   sessions: SidebarSessionItem[];
+  retry?: () => void;
+  loadNext?: () => void;
+  expanded?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 interface SidebarProjectSectionProps {
@@ -44,11 +49,9 @@ export function SidebarProjectSection({
 }: SidebarProjectSectionProps) {
   const { t } = useTranslation(["sidebar", "common"]);
   const [open, setOpen] = useState(true);
-  const [expandedProjectIds, setExpandedProjectIds] = useState<Set<string>>(() => new Set());
   const [menuProjectId, setMenuProjectId] = useState<string | null>(null);
   const [renameProject, setRenameProject] = useState<ProjectView | null>(null);
   const [removeProject, setRemoveProject] = useState<ProjectView | null>(null);
-  const [expandedSessionProjectIds, setExpandedSessionProjectIds] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     if (!menuProjectId) {
@@ -74,21 +77,18 @@ export function SidebarProjectSection({
     return () => document.removeEventListener("pointerdown", closeMenuOnOutsidePointer, true);
   }, [menuProjectId]);
 
-  function toggleProject(projectId: string) {
-    setExpandedProjectIds((current) => {
-      const next = new Set(current);
-      if (next.has(projectId)) {
-        next.delete(projectId);
-      } else {
-        next.add(projectId);
+  function toggleProjects() {
+    if (open) {
+      for (const group of groups) {
+        if (group.expanded) group.onOpenChange?.(false);
       }
-      return next;
-    });
+    }
+    setOpen(!open);
   }
 
   return (
     <section className="mt-1" data-sidebar-section="projects">
-      <SidebarSectionHeader label={t("projects")} onToggle={() => setOpen((value) => !value)} open={open} />
+      <SidebarSectionHeader label={t("projects")} onToggle={toggleProjects} open={open} />
       {open ? (
         <div className="mt-1 space-y-1">
           {groups.map((group) => {
@@ -107,7 +107,7 @@ export function SidebarProjectSection({
                 </div>
               );
             }
-            const projectOpen = expandedProjectIds.has(group.project.id);
+            const projectOpen = group.expanded ?? false;
             return (
               <ProjectGroup
                 currentPath={currentPath}
@@ -124,17 +124,12 @@ export function SidebarProjectSection({
                   setMenuProjectId(null);
                   setRenameProject(group.project);
                 }}
-                onShowMoreSessions={() => {
-                  setExpandedSessionProjectIds((current) => new Set(current).add(group.project.id));
-                }}
                 onDeleteSession={onDeleteSession}
                 onSelectSession={onSelectSession}
                 onTogglePinSession={onTogglePinSession}
                 pendingPinSessionIds={pendingPinSessionIds}
-                onToggleProject={() => toggleProject(group.project.id)}
+                onToggleProject={() => group.onOpenChange?.(!projectOpen)}
                 open={projectOpen}
-                sessionsExpanded={expandedSessionProjectIds.has(group.project.id)}
-                showMoreLabel={t("common:showMore")}
               />
             );
           })}
@@ -174,15 +169,12 @@ function ProjectGroup({
   onRemoveProject,
   onCreateProjectThread,
   onRenameProject,
-  onShowMoreSessions,
   onDeleteSession,
   onSelectSession,
   onTogglePinSession,
   pendingPinSessionIds,
   onToggleProject,
   open,
-  sessionsExpanded,
-  showMoreLabel,
 }: {
   currentPath: string;
   group: SidebarProjectGroup;
@@ -191,18 +183,13 @@ function ProjectGroup({
   onRemoveProject: () => void;
   onCreateProjectThread: () => void;
   onRenameProject: () => void;
-  onShowMoreSessions: () => void;
   onDeleteSession: (session: SidebarSessionItem) => void;
   onSelectSession: (sessionId: string) => void;
   onTogglePinSession?: (sessionId: string, pinned: boolean) => Promise<void> | void;
   pendingPinSessionIds?: ReadonlySet<string>;
   onToggleProject: () => void;
   open: boolean;
-  sessionsExpanded: boolean;
-  showMoreLabel: string;
 }) {
-  const visibleSessions = sessionsExpanded ? group.sessions : group.sessions.slice(0, 5);
-
   return (
     <div>
       <div
@@ -270,7 +257,7 @@ function ProjectGroup({
       </div>
       {open ? (
         <div className="mt-1 space-y-1">
-          {visibleSessions.map((session) => (
+          {group.sessions.map((session) => (
             <SidebarSessionRow
               currentPath={currentPath}
               indent
@@ -282,15 +269,7 @@ function ProjectGroup({
               session={session}
             />
           ))}
-          {group.sessions.length > 5 && !sessionsExpanded ? (
-            <button
-              className="ml-10 px-3 py-2 text-left text-sm text-muted transition hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/30"
-              onClick={onShowMoreSessions}
-              type="button"
-            >
-              {showMoreLabel}
-            </button>
-          ) : null}
+          <SessionPageEnd project load={group.loadNext} retry={group.retry} />
         </div>
       ) : null}
     </div>

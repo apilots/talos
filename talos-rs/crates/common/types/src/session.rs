@@ -223,6 +223,16 @@ impl SessionConfigOverridePolicy {
 #[ts(rename_all = "camelCase")]
 pub struct SessionListRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub after: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pinned: Option<bool>,
+    /// Sessions without a visible Project, including orphaned Project references.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub without_project: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub provider_kind: Option<crate::AgentProviderKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -244,6 +254,9 @@ pub struct SessionListRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct SessionListResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub next_cursor: Option<String>,
     pub sessions: Vec<SessionListEntry>,
 }
 
