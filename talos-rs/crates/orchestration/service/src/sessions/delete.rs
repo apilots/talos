@@ -12,7 +12,12 @@ impl TalosService {
     /// permits the original Store deletion and transactional Sync capture.
     pub async fn delete_session(&self, actor: &Actor, session_id: &str) -> ServiceResult<bool> {
         let session = self.access.load_session_binding(actor, session_id).await?;
-        if session.session_kind == talos_types::SessionKind::Primary {
+        if session.session_kind == talos_types::SessionKind::Primary
+            && !matches!(
+                self.sessions.find_agent_conversation(session_id).await?,
+                Some((_, true))
+            )
+        {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "A fixed Agent conversation cannot be deleted independently.",

@@ -271,6 +271,12 @@ async fn deleted_agent_keeps_history_until_owner_deletes_the_session() {
     assert!(serde_json::to_string(&before)
         .unwrap()
         .contains("Reviewed."));
+    assert!(runtime
+        .service
+        .delete_session(&actor, session_id)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::Conflict));
     runtime
         .service
         .delete_agent(
