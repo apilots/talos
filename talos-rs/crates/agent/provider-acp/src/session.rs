@@ -204,45 +204,36 @@ impl AcpSession {
         if cwd == self.context.workspace.root {
             talos_fs::create_directory(&cwd, true)?;
         }
+        if let Some(binding) = prior {
+            return self.resume_native(connection, &binding).await;
+        }
         let instructions =
             prompt::session_instructions(&self.context, connection.supports_system_prompt())
                 .await?;
         let delivered_instructions = instructions
             .as_deref()
             .map(prompt::instructions_fingerprint);
-        let (binding, native) = match prior {
-            Some(binding) => {
-                let native = connection
-                    .resume(&binding.session_id, &cwd, self.work.clone(), instructions)
-                    .await?;
-                self.validate_resumed_mode(&binding, &native).await?;
-                (binding, native)
-            }
-            None => {
-                let native = connection
-                    .create(&cwd, self.work.clone(), instructions)
-                    .await?;
-                let mut binding = Binding::new(cwd, native.session.session_id().to_string());
-                if self.is_primary() {
-                    let selected_mode = crate::permissions::select_primary_mode(
-                        &native,
-                        self.provider.primary_preferred_modes,
-                    );
-                    binding = binding.with_policy(Some(SessionPolicy::Primary {
-                        mode: selected_mode,
-                        isolated_process: self.provider.has_isolated_primary_process(),
-                    }));
-                }
-                if let Err(error) = binding
-                    .save(self.provider.bindings.as_ref(), &self.binding_key)
-                    .await
-                {
-                    let _ = native.session.close().await;
-                    return Err(error);
-                }
-                (binding, native)
-            }
-        };
+        let native = connection
+            .create(&cwd, self.work.clone(), instructions)
+            .await?;
+        let mut binding = Binding::new(cwd, native.session.session_id().to_string());
+        if self.is_primary() {
+            let selected_mode = crate::permissions::select_primary_mode(
+                &native,
+                self.provider.primary_preferred_modes,
+            );
+            binding = binding.with_policy(Some(SessionPolicy::Primary {
+                mode: selected_mode,
+                isolated_process: self.provider.has_isolated_primary_process(),
+            }));
+        }
+        if let Err(error) = binding
+            .save(self.provider.bindings.as_ref(), &self.binding_key)
+            .await
+        {
+            let _ = native.session.close().await;
+            return Err(error);
+        }
         Ok(LiveSession::new(
             connection,
             binding,
@@ -281,6 +272,15 @@ impl AcpSession {
         }
         let connection = self.handle().await?;
         connection.require_background_work()?;
+        *state = Some(self.resume_native(connection.clone(), binding).await?);
+        Ok(connection)
+    }
+
+    async fn resume_native(
+        &self,
+        connection: Handle,
+        binding: &Binding,
+    ) -> AgentResult<LiveSession> {
         let instructions =
             prompt::session_instructions(&self.context, connection.supports_system_prompt())
                 .await?;
@@ -296,13 +296,12 @@ impl AcpSession {
             )
             .await?;
         self.validate_resumed_mode(binding, &native).await?;
-        *state = Some(LiveSession::new(
-            connection.clone(),
+        Ok(LiveSession::new(
+            connection,
             binding.clone(),
             native,
             delivered_instructions,
-        ));
-        Ok(connection)
+        ))
     }
 }
 

@@ -345,12 +345,14 @@ impl AgentStore for SqliteAgentStore {
         successor_agent_id: &str,
         expected_successor_revision: u64,
     ) -> TalosResult<TeamHandoffOutcome> {
-        self.handoff_leader_to_existing_row(
+        self.handoff_leader(
             user_id,
             leader_agent_id,
             expected_leader_revision,
-            successor_agent_id,
-            expected_successor_revision,
+            teams::Successor::Existing {
+                id: successor_agent_id,
+                revision: expected_successor_revision,
+            },
         )
         .await
     }
@@ -364,13 +366,15 @@ impl AgentStore for SqliteAgentStore {
         successor_definition: &AgentDefinitionObservation,
         successor_change: &AgentPresentation,
     ) -> TalosResult<TeamHandoffOutcome> {
-        self.handoff_leader_to_new_row(
+        self.handoff_leader(
             user_id,
             leader_agent_id,
             expected_leader_revision,
-            successor_spec,
-            successor_definition,
-            successor_change,
+            teams::Successor::New {
+                spec: successor_spec,
+                definition: successor_definition,
+                change: successor_change,
+            },
         )
         .await
     }

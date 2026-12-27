@@ -341,175 +341,60 @@ async fn team_import_assigns_only_owned_non_system_agents_and_picks_earliest_lea
     assert_eq!(teams_again, teams);
 }
 
+async fn team_pair(store: &SqliteAgentStore) -> (SavedAgentState, SavedAgentState) {
+    async fn save(store: &SqliteAgentStore, id: &str, team: Option<&str>) -> SavedAgentState {
+        let target = AgentRef {
+            node_id: LOCAL_COMPUTER_ID.into(),
+            agent_id: id.into(),
+        };
+        store
+            .save_agent_with_team(
+                &target,
+                "alice",
+                &observation(&def_with(id, id, None, false)),
+                &preset_presentation(0),
+                team,
+            )
+            .await
+            .unwrap()
+    }
+    let leader = save(store, "alpha", None).await;
+    let member = save(store, "beta", leader.team_id.as_deref()).await;
+    (leader, member)
+}
+
 #[tokio::test]
-async fn team_leader_handoff_existing_and_new_and_delete_guard() {
-    let (_storage, store) = store().await;
-    let a_ref = AgentRef {
-        node_id: LOCAL_COMPUTER_ID.into(),
-        agent_id: "alpha".into(),
-    };
-    let b_ref = AgentRef {
-        node_id: LOCAL_COMPUTER_ID.into(),
-        agent_id: "beta".into(),
-    };
-    let successor = talos_types::AgentNewSuccessorSpec {
-        agent_id: "gamma".into(),
-        name: "Gamma".into(),
-        description: String::new(),
-        enabled: true,
-        provider_kind: AgentProviderKind::Kernel,
-        avatar: talos_types::AgentAvatar::Preset {
-            shape: talos_types::AgentAvatarShape::Orbit,
-            color: talos_types::AgentAvatarColor::Blue,
-        },
-        model_selection: None,
-    };
-
-    let a_saved = store
-        .save_agent_with_team(
-            &a_ref,
-            "alice",
-            &observation(&def_with("alpha", "Alpha", None, false)),
-            &preset_presentation(0),
-            None,
-        )
-        .await
-        .unwrap();
-    assert_eq!(a_saved.role, Some(talos_types::AgentRole::Leader));
-    let team_id = a_saved.team_id.clone().unwrap();
-
-    let b_saved = store
-        .save_agent_with_team(
-            &b_ref,
-            "alice",
-            &observation(&def_with("beta", "Beta", None, false)),
-            &preset_presentation(0),
-            Some(&team_id),
-        )
-        .await
-        .unwrap();
-    assert_eq!(b_saved.role, Some(talos_types::AgentRole::Member));
-
-    // Leader with remaining members cannot be deleted.
-    assert!(store
-        .check_deletable("alpha", "alice")
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::Conflict));
-    // Member can be deleted.
+async fn handoff_replays_original_revisions_and_rejects_competing_updates() {
+    let (_, store) = store().await;
+    let (leader, member) = team_pair(&store).await;
     store.check_deletable("beta", "alice").await.unwrap();
-
-    // Hand off leadership from alpha -> beta.
-    let handoff = store
-        .handoff_leader_to_existing(
+    let handoff = || {
+        store.handoff_leader_to_existing(
             "alice",
             "alpha",
-            a_saved.presentation.revision,
+            leader.presentation.revision,
             "beta",
-            b_saved.presentation.revision,
+            member.presentation.revision,
         )
-        .await
-        .unwrap();
-    assert_eq!(handoff.team_id, team_id);
-    assert_eq!(
-        handoff.previous_leader.role,
-        Some(talos_types::AgentRole::Member)
-    );
-    assert_eq!(
-        handoff.new_leader.role,
-        Some(talos_types::AgentRole::Leader)
-    );
-
-    // Idempotent replay with original revisions succeeds.
-    let replay = store
-        .handoff_leader_to_existing(
-            "alice",
-            "alpha",
-            a_saved.presentation.revision,
-            "beta",
-            b_saved.presentation.revision,
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        replay.new_leader.presentation.revision,
-        handoff.new_leader.presentation.revision
-    );
-
-    // Stale competing handoff is rejected.
+    };
+    let committed = handoff().await.unwrap();
+    assert_eq!(handoff().await.unwrap(), committed);
     assert!(store
         .handoff_leader_to_existing("alice", "beta", 0, "alpha", 0)
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
-
-    // Hand off leadership from beta -> brand new agent gamma in one transaction.
-    let new_handoff = store
-        .handoff_leader_to_new(
-            "alice",
-            "beta",
-            handoff.new_leader.presentation.revision,
-            &successor,
-            &observation(&def_with("gamma", "Gamma", Some("gamma-session"), false)),
-            &preset_presentation(0),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        new_handoff.previous_leader.role,
-        Some(talos_types::AgentRole::Member)
-    );
-    assert_eq!(
-        new_handoff.new_leader.role,
-        Some(talos_types::AgentRole::Leader)
-    );
-    assert_eq!(
-        new_handoff.new_leader.team_id.as_deref(),
-        Some(team_id.as_str())
-    );
-
-    // Now alpha and beta can be retired, leaving gamma as sole member -> deletable.
-    store.retire_definition(&a_ref).await.unwrap();
-    store.retire_definition(&b_ref).await.unwrap();
-    store.check_deletable("gamma", "alice").await.unwrap();
 }
 
 #[tokio::test]
 async fn team_move_requires_a_successor_and_preserves_one_leader() {
-    let store = SqliteAgentStore::new(crate::in_memory_storage().await.unwrap());
+    let (_, store) = store().await;
     let team_b = store
         .create_team("alice", "team-b", "Research")
         .await
         .unwrap();
-    let a_ref = AgentRef {
-        node_id: LOCAL_COMPUTER_ID.into(),
-        agent_id: "alpha".into(),
-    };
-    let b_ref = AgentRef {
-        node_id: LOCAL_COMPUTER_ID.into(),
-        agent_id: "beta".into(),
-    };
-    let a_saved = store
-        .save_agent_with_team(
-            &a_ref,
-            "alice",
-            &observation(&def_with("alpha", "Alpha", None, false)),
-            &preset_presentation(0),
-            None,
-        )
-        .await
-        .unwrap();
-    let team_a_id = a_saved.team_id.clone().unwrap();
-    let b_saved = store
-        .save_agent_with_team(
-            &b_ref,
-            "alice",
-            &observation(&def_with("beta", "Beta", None, false)),
-            &preset_presentation(0),
-            Some(&team_a_id),
-        )
-        .await
-        .unwrap();
+    let (a_saved, b_saved) = team_pair(&store).await;
+    let team_a_id = a_saved.team_id.unwrap();
 
     // Moving Leader without successor when members remain is rejected.
     assert!(store

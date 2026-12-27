@@ -2,7 +2,7 @@
 use super::*;
 use crate::sqlite_helpers::StorageTxQueryExt;
 mod leadership;
-use talos_storage::StorageTransaction;
+pub(super) use leadership::Successor;
 use talos_types::AgentRole;
 
 pub const DEFAULT_TEAM_NAME: &str = "Talos";
@@ -73,43 +73,53 @@ pub(super) async fn has_unresolved_operations(
     tx.exists(UNRESOLVED_OPERATIONS, &[agent_id]).await
 }
 
+async fn finish_team_write<T>(
+    tx: Box<dyn StorageTransaction>,
+    result: TalosResult<T>,
+) -> TalosResult<T> {
+    if result.is_ok() {
+        tx.commit().await?;
+    } else {
+        tx.rollback().await?;
+    }
+    result
+}
+
+const MEMBERSHIP: &str = "SELECT team_id, role FROM agents
+    WHERE agent_id = ? AND pending = 0 AND retired = 0 AND system = 0 AND user_id = ?";
+
+fn membership(row: &talos_storage::Row) -> TalosResult<AgentMembership> {
+    Ok(AgentMembership {
+        team_id: row.opt_non_empty("team_id"),
+        role: decode_role(row.opt_non_empty("role"))?,
+    })
+}
+
 async fn team_has_leader(
-    transaction: &mut dyn StorageTransaction,
+    tx: &mut dyn StorageTransaction,
     user_id: &str,
     team_id: &str,
 ) -> TalosResult<bool> {
-    let rows = transaction
-        .query(
-            "SELECT 1 AS has_leader
-             FROM agents
-             WHERE pending = 0 AND retired = 0 AND system = 0
-               AND user_id = ? AND team_id = ? AND role = 'leader'
-             LIMIT 1",
-            &[user_id, team_id],
-        )
-        .await?;
-    Ok(!rows.is_empty())
+    tx.exists(
+        "SELECT 1 FROM agents WHERE pending = 0 AND retired = 0 AND system = 0
+           AND user_id = ? AND team_id = ? AND role = 'leader' LIMIT 1",
+        &[user_id, team_id],
+    )
+    .await
 }
 
-async fn count_other_team_members(
-    transaction: &mut dyn StorageTransaction,
+async fn has_other_team_members(
+    tx: &mut dyn StorageTransaction,
     user_id: &str,
     team_id: &str,
-    exclude_agent_id: &str,
-) -> TalosResult<i64> {
-    let rows = transaction
-        .query(
-            "SELECT COUNT(*) AS cnt
-             FROM agents
-             WHERE pending = 0 AND retired = 0 AND system = 0
-               AND user_id = ? AND team_id = ? AND agent_id <> ?",
-            &[user_id, team_id, exclude_agent_id],
-        )
-        .await?;
-    let row = rows
-        .first()
-        .ok_or_else(|| TalosError::internal("Missing Team member count."))?;
-    row.req_i64("cnt", ERR_TEAM)
+    agent_id: &str,
+) -> TalosResult<bool> {
+    tx.exists(
+        "SELECT 1 FROM agents WHERE pending = 0 AND retired = 0 AND system = 0
+           AND user_id = ? AND team_id = ? AND agent_id <> ? LIMIT 1",
+        &[user_id, team_id, agent_id],
+    )
+    .await
 }
 
 async fn require_owned_team(
@@ -163,14 +173,9 @@ pub(super) async fn ensure_default_team_in(
     if user_id.trim().is_empty() {
         return Err(TalosError::authorization_denied());
     }
-    let existing = transaction
-        .query(
-            "SELECT team_id, name, is_default, created_at, updated_at
-             FROM agent_teams
-             WHERE user_id = ? AND is_default = 1",
-            &[user_id],
-        )
-        .await?;
+    const DEFAULT_TEAM: &str = "SELECT team_id, name, is_default, created_at, updated_at
+        FROM agent_teams WHERE user_id = ? AND is_default = 1";
+    let existing = transaction.query(DEFAULT_TEAM, &[user_id]).await?;
     let default_team = if let Some(row) = existing.first() {
         decode_team_row(row)?
     } else {
@@ -183,14 +188,7 @@ pub(super) async fn ensure_default_team_in(
                 &[&team_id, user_id, DEFAULT_TEAM_NAME, DEFAULT_TEAM_NAME, now, now],
             )
             .await?;
-        let rows = transaction
-            .query(
-                "SELECT team_id, name, is_default, created_at, updated_at
-                 FROM agent_teams
-                 WHERE user_id = ? AND is_default = 1",
-                &[user_id],
-            )
-            .await?;
+        let rows = transaction.query(DEFAULT_TEAM, &[user_id]).await?;
         let row = rows
             .first()
             .ok_or_else(|| TalosError::internal("Missing default Talos Team."))?;
@@ -261,32 +259,19 @@ pub(super) async fn assign_team_on_save_in(
     if system {
         return Ok(AgentMembership::default());
     }
-    let rows = transaction
-        .query(
-            "SELECT team_id, role
-             FROM agents
-             WHERE agent_id = ? AND pending = 0 AND retired = 0 AND system = 0 AND user_id = ?",
-            &[agent_id, user_id],
-        )
-        .await?;
-    let row = rows
-        .first()
-        .ok_or_else(|| TalosError::internal("Missing saved Agent row."))?;
-    let existing_team = row.opt_non_empty("team_id");
-    let existing_role = decode_role(row.opt_non_empty("role"))?;
-    if let (Some(team_id), Some(role)) = (existing_team, existing_role) {
-        if let Some(requested) = requested_team_id {
-            if requested != team_id {
-                return Err(TalosError::new(
-                    ErrorCode::Conflict,
-                    "Agent already belongs to a different Team.",
-                ));
-            }
+    let rows = transaction.query(MEMBERSHIP, &[agent_id, user_id]).await?;
+    let existing = membership(
+        rows.first()
+            .ok_or_else(|| TalosError::internal("Missing saved Agent row."))?,
+    )?;
+    if let (Some(team_id), Some(_)) = (&existing.team_id, existing.role) {
+        if requested_team_id.is_some_and(|id| id != team_id) {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Agent already belongs to a different Team.",
+            ));
         }
-        return Ok(AgentMembership {
-            team_id: Some(team_id),
-            role: Some(role),
-        });
+        return Ok(existing);
     }
 
     let target_team_id = match requested_team_id {
@@ -298,7 +283,7 @@ pub(super) async fn assign_team_on_save_in(
         }
     };
     let other_leader = transaction
-        .query(
+        .exists(
             "SELECT 1 AS has_leader
              FROM agents
              WHERE pending = 0 AND retired = 0 AND system = 0
@@ -308,7 +293,7 @@ pub(super) async fn assign_team_on_save_in(
             &[user_id, &target_team_id, agent_id],
         )
         .await?;
-    let (role_str, role) = if !other_leader.is_empty() {
+    let (role_str, role) = if other_leader {
         ("member", AgentRole::Member)
     } else {
         ("leader", AgentRole::Leader)
@@ -337,15 +322,8 @@ impl SqliteAgentStore {
     ) -> TalosResult<AgentTeamRecord> {
         let now = chrono::Utc::now().timestamp().to_string();
         let mut transaction = self.storage.begin_transaction().await?;
-        let team = match ensure_default_team_in(transaction.as_mut(), user_id, &now).await {
-            Ok(team) => team,
-            Err(error) => {
-                transaction.rollback().await?;
-                return Err(error);
-            }
-        };
-        transaction.commit().await?;
-        Ok(team)
+        let result = ensure_default_team_in(transaction.as_mut(), user_id, &now).await;
+        finish_team_write(transaction, result).await
     }
 
     pub(super) async fn list_teams_rows(&self, user_id: &str) -> TalosResult<Vec<AgentTeamRecord>> {
@@ -354,7 +332,7 @@ impl SqliteAgentStore {
         }
         let now = chrono::Utc::now().timestamp().to_string();
         let mut transaction = self.storage.begin_transaction().await?;
-        let teams = match async {
+        let result = async {
             ensure_default_team_in(transaction.as_mut(), user_id, &now).await?;
             let rows = transaction
                 .query(
@@ -369,16 +347,8 @@ impl SqliteAgentStore {
                 .map(decode_team_row)
                 .collect::<TalosResult<Vec<_>>>()
         }
-        .await
-        {
-            Ok(teams) => teams,
-            Err(error) => {
-                transaction.rollback().await?;
-                return Err(error);
-            }
-        };
-        transaction.commit().await?;
-        Ok(teams)
+        .await;
+        finish_team_write(transaction, result).await
     }
 
     pub(super) async fn create_team_row(
@@ -400,7 +370,7 @@ impl SqliteAgentStore {
         }
         let now = chrono::Utc::now().timestamp().to_string();
         let mut transaction = self.storage.begin_transaction().await?;
-        let created = match async {
+        let result = async {
             ensure_default_team_in(transaction.as_mut(), user_id, &now).await?;
             let existing_by_id = transaction
                 .query(
@@ -422,12 +392,12 @@ impl SqliteAgentStore {
                 ));
             }
             let existing_by_name = transaction
-                .query(
+                .exists(
                     "SELECT team_id FROM agent_teams WHERE user_id = ? AND name_key = lower(?)",
                     &[user_id, trimmed_name],
                 )
                 .await?;
-            if !existing_by_name.is_empty() {
+            if existing_by_name {
                 return Err(TalosError::new(
                     ErrorCode::Conflict,
                     "A Team with this name already exists on this Computer.",
@@ -442,16 +412,8 @@ impl SqliteAgentStore {
                 .await?;
             require_owned_team(transaction.as_mut(), user_id, trimmed_id).await
         }
-        .await
-        {
-            Ok(team) => team,
-            Err(error) => {
-                transaction.rollback().await?;
-                return Err(error);
-            }
-        };
-        transaction.commit().await?;
-        Ok(created)
+        .await;
+        finish_team_write(transaction, result).await
     }
 
     pub(super) async fn read_agent_membership_row(
@@ -462,23 +424,14 @@ impl SqliteAgentStore {
         if agent_id.is_empty() || user_id.is_empty() {
             return Err(TalosError::authorization_denied());
         }
-        let row = self
+        match self
             .storage
-            .query_opt(
-                "SELECT team_id, role
-                 FROM agents
-                 WHERE agent_id = ? AND pending = 0 AND retired = 0 AND system = 0
-                   AND user_id = ?",
-                &[agent_id, user_id],
-            )
-            .await?;
-        let Some(row) = row else {
-            return Ok(AgentMembership::default());
-        };
-        Ok(AgentMembership {
-            team_id: row.opt_non_empty("team_id"),
-            role: decode_role(row.opt_non_empty("role"))?,
-        })
+            .query_opt(MEMBERSHIP, &[agent_id, user_id])
+            .await?
+        {
+            Some(row) => membership(&row),
+            None => Ok(AgentMembership::default()),
+        }
     }
 
     pub(super) async fn check_deletable_row(
@@ -491,15 +444,7 @@ impl SqliteAgentStore {
         }
         let mut transaction = self.storage.begin_transaction().await?;
         let result = async {
-            let rows = transaction
-                .query(
-                    "SELECT team_id, role
-                     FROM agents
-                     WHERE agent_id = ? AND pending = 0 AND retired = 0 AND system = 0
-                       AND user_id = ?",
-                    &[agent_id, user_id],
-                )
-                .await?;
+            let rows = transaction.query(MEMBERSHIP, &[agent_id, user_id]).await?;
             let Some(row) = rows.first() else {
                 return Ok(());
             };
@@ -509,19 +454,13 @@ impl SqliteAgentStore {
                     "Resolve pending Agent deliveries before deleting this Agent.",
                 ));
             }
-            let team_id = row.opt_non_empty("team_id");
-            let role = decode_role(row.opt_non_empty("role"))?;
-            if role == Some(AgentRole::Leader) {
-                if let Some(tid) = team_id {
-                    let others =
-                        count_other_team_members(transaction.as_mut(), user_id, &tid, agent_id)
-                            .await?;
-                    if others > 0 {
-                        return Err(TalosError::new(
-                            ErrorCode::Conflict,
-                            "Hand off Team leadership to another member before deleting the Leader.",
-                        ));
-                    }
+            let member = membership(row)?;
+            if let (Some(team), Some(AgentRole::Leader)) = (member.team_id, member.role) {
+                if has_other_team_members(transaction.as_mut(), user_id, &team, agent_id).await? {
+                    return Err(TalosError::new(
+                        ErrorCode::Conflict,
+                        "Hand off Team leadership to another member before deleting the Leader.",
+                    ));
                 }
             }
             Ok(())

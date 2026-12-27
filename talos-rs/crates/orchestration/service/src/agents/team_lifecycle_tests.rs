@@ -1,11 +1,35 @@
 //! Team membership, succession, and archive ownership through the product API.
 use super::*;
 
+fn create(id: &str) -> talos_types::AgentCreateRequest {
+    let avatar = AgentAvatar::Preset {
+        shape: AgentAvatarShape::Orbit,
+        color: AgentAvatarColor::Blue,
+    };
+    talos_types::AgentCreateRequest {
+        agent_ref: AgentRef {
+            node_id: talos_types::LOCAL_COMPUTER_ID.into(),
+            agent_id: id.into(),
+        },
+        name: id.into(),
+        enabled: true,
+        description: String::new(),
+        provider_kind: AgentProviderKind::Kernel,
+        avatar,
+        model_selection: None,
+        team_id: None,
+    }
+}
+
+fn revision(agent: &talos_types::AgentSummary) -> u64 {
+    agent.metadata.as_ref().unwrap().metadata_revision
+}
+
 #[tokio::test]
 async fn team_lifecycle_handoff_move_and_leader_delete_guard_work_end_to_end() {
     use talos_types::{
-        AgentCreateRequest, AgentDeleteRequest, AgentLeaderHandoffRequest, AgentMoveTeamRequest,
-        AgentNewSuccessorSpec, AgentRole, AgentTeamCreateRequest, AgentTeamListRequest,
+        AgentDeleteRequest, AgentLeaderHandoffRequest, AgentMoveTeamRequest, AgentNewSuccessorSpec,
+        AgentRole, AgentTeamCreateRequest, AgentTeamListRequest,
     };
 
     let (_temp, runtime, _, mut service, storage) = catalog_runtime().await;
@@ -17,11 +41,6 @@ async fn team_lifecycle_handoff_move_and_leader_delete_guard_work_end_to_end() {
     service.nodes = nodes;
     service = service.with_agent_management(catalog);
     let alice = Actor::regular("alice").with_access_token("alice");
-    let avatar = AgentAvatar::Preset {
-        shape: AgentAvatarShape::Orbit,
-        color: AgentAvatarColor::Blue,
-    };
-
     // Default Talos team is created lazily for owner.
     let initial_teams = service
         .list_agent_teams(&alice, AgentTeamListRequest::default())
@@ -52,18 +71,9 @@ async fn team_lifecycle_handoff_move_and_leader_delete_guard_work_end_to_end() {
     let alpha = service
         .create_agent(
             &alice,
-            AgentCreateRequest {
-                agent_ref: AgentRef {
-                    node_id: talos_types::LOCAL_COMPUTER_ID.into(),
-                    agent_id: "alpha".into(),
-                },
-                name: "Alpha".into(),
-                enabled: true,
-                description: String::new(),
-                provider_kind: AgentProviderKind::Kernel,
-                avatar: avatar.clone(),
-                model_selection: None,
+            talos_types::AgentCreateRequest {
                 team_id: Some(default_team_id.clone()),
+                ..create("alpha")
             },
         )
         .await
@@ -77,18 +87,9 @@ async fn team_lifecycle_handoff_move_and_leader_delete_guard_work_end_to_end() {
     let beta = service
         .create_agent(
             &alice,
-            AgentCreateRequest {
-                agent_ref: AgentRef {
-                    node_id: talos_types::LOCAL_COMPUTER_ID.into(),
-                    agent_id: "beta".into(),
-                },
-                name: "Beta".into(),
-                enabled: true,
-                description: String::new(),
-                provider_kind: AgentProviderKind::Kernel,
-                avatar: avatar.clone(),
-                model_selection: None,
+            talos_types::AgentCreateRequest {
                 team_id: Some(default_team_id.clone()),
+                ..create("beta")
             },
         )
         .await
@@ -114,16 +115,9 @@ async fn team_lifecycle_handoff_move_and_leader_delete_guard_work_end_to_end() {
             &alice,
             AgentLeaderHandoffRequest {
                 agent_ref: alpha.summary.agent_ref.clone(),
-                expected_leader_revision: alpha
-                    .summary
-                    .metadata
-                    .as_ref()
-                    .unwrap()
-                    .metadata_revision,
+                expected_leader_revision: revision(&alpha.summary),
                 successor_agent_id: Some("beta".into()),
-                expected_successor_revision: Some(
-                    beta.summary.metadata.as_ref().unwrap().metadata_revision,
-                ),
+                expected_successor_revision: Some(revision(&beta.summary)),
                 new_successor: None,
             },
         )
@@ -152,12 +146,7 @@ async fn team_lifecycle_handoff_move_and_leader_delete_guard_work_end_to_end() {
     // Hand off leadership from beta to a brand new successor gamma.
     let succession = AgentLeaderHandoffRequest {
         agent_ref: handoff.new_leader.agent_ref.clone(),
-        expected_leader_revision: handoff
-            .new_leader
-            .metadata
-            .as_ref()
-            .unwrap()
-            .metadata_revision,
+        expected_leader_revision: revision(&handoff.new_leader),
         successor_agent_id: None,
         expected_successor_revision: None,
         new_successor: Some(AgentNewSuccessorSpec {
@@ -166,7 +155,7 @@ async fn team_lifecycle_handoff_move_and_leader_delete_guard_work_end_to_end() {
             enabled: true,
             description: "New lead".into(),
             provider_kind: AgentProviderKind::Kernel,
-            avatar: avatar.clone(),
+            avatar: create("gamma").avatar,
             model_selection: None,
         }),
     };
@@ -213,22 +202,10 @@ async fn team_lifecycle_handoff_move_and_leader_delete_guard_work_end_to_end() {
             &alice,
             AgentMoveTeamRequest {
                 agent_ref: new_handoff.new_leader.agent_ref.clone(),
-                expected_metadata_revision: new_handoff
-                    .new_leader
-                    .metadata
-                    .as_ref()
-                    .unwrap()
-                    .metadata_revision,
+                expected_metadata_revision: revision(&new_handoff.new_leader),
                 target_team_id: research_team.team_id.clone(),
                 successor_agent_id: Some("beta".into()),
-                expected_successor_revision: Some(
-                    new_handoff
-                        .previous_leader
-                        .metadata
-                        .as_ref()
-                        .unwrap()
-                        .metadata_revision,
-                ),
+                expected_successor_revision: Some(revision(&new_handoff.previous_leader)),
             },
         )
         .await
@@ -284,9 +261,7 @@ async fn agent_merge_reserves_both_primaries_and_replays_after_cleanup() {
 
 async fn merge_through_existing_agent(provider: AgentProviderKind) {
     use talos_store::agent::AgentStore;
-    use talos_types::{
-        AgentCreateRequest, AgentMergeRequest, AgentNewSuccessorSpec, AgentReadRequest, AgentRole,
-    };
+    use talos_types::{AgentMergeRequest, AgentNewSuccessorSpec, AgentReadRequest, AgentRole};
     let (_home, runtime, _, mut service, storage) = catalog_runtime().await;
     service.nodes = crate::NodeAccess::local(
         Arc::new(talos_store::node::SqliteNodeStore::new(&storage)),
@@ -295,23 +270,6 @@ async fn merge_through_existing_agent(provider: AgentProviderKind) {
     let catalog = Arc::new(SqliteAgentStore::new(storage.clone()));
     service = service.with_agent_management(catalog.clone());
     let actor = Actor::regular("alice").with_access_token("alice");
-    let avatar = AgentAvatar::Preset {
-        shape: AgentAvatarShape::Orbit,
-        color: AgentAvatarColor::Blue,
-    };
-    let create = |id: &str| AgentCreateRequest {
-        agent_ref: AgentRef {
-            node_id: talos_types::LOCAL_COMPUTER_ID.into(),
-            agent_id: id.into(),
-        },
-        name: id.into(),
-        enabled: true,
-        description: String::new(),
-        provider_kind: AgentProviderKind::Kernel,
-        avatar: avatar.clone(),
-        model_selection: None,
-        team_id: None,
-    };
     let source = service.create_agent(&actor, create("alpha")).await.unwrap();
     let mut existing = create("beta");
     existing.provider_kind = provider;
@@ -404,7 +362,7 @@ async fn merge_through_existing_agent(provider: AgentProviderKind) {
             enabled: true,
             description: String::new(),
             provider_kind: AgentProviderKind::Kernel,
-            avatar: avatar.clone(),
+            avatar: create("gamma").avatar,
             model_selection: None,
         }),
         confirm: true,
@@ -479,9 +437,7 @@ async fn merge_through_existing_agent(provider: AgentProviderKind) {
 #[tokio::test]
 async fn routine_creation_initializes_only_the_owners_reserved_primary() {
     use talos_store::node::NodeStore;
-    use talos_types::{
-        AgentCreateRequest, AutomationAction, AutomationRequest, GoalAction, SessionKind,
-    };
+    use talos_types::{AutomationAction, AutomationRequest, GoalAction, SessionKind};
     let (_home, runtime, _, _, _) = catalog_runtime().await;
     let storage = Arc::new(SqliteStorage::from_pool(
         talos_store::test_fixtures::pool(&runtime.store).clone(),
@@ -511,28 +467,7 @@ async fn routine_creation_initializes_only_the_owners_reserved_primary() {
         .install_session_automation(sessions.automation_store())
         .unwrap();
     let alice = Actor::regular("alice").with_access_token("alice");
-    let agent = service
-        .create_agent(
-            &alice,
-            AgentCreateRequest {
-                agent_ref: AgentRef {
-                    node_id: talos_types::LOCAL_COMPUTER_ID.into(),
-                    agent_id: "first".into(),
-                },
-                name: "First".into(),
-                enabled: true,
-                description: String::new(),
-                provider_kind: AgentProviderKind::Kernel,
-                avatar: AgentAvatar::Preset {
-                    shape: AgentAvatarShape::Orbit,
-                    color: AgentAvatarColor::Blue,
-                },
-                model_selection: None,
-                team_id: None,
-            },
-        )
-        .await
-        .unwrap();
+    let agent = service.create_agent(&alice, create("first")).await.unwrap();
     let session_id = agent.definition.conversation_session_id.unwrap();
     let request = AutomationRequest {
         session_id: session_id.clone(),

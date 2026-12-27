@@ -1,14 +1,12 @@
 import { useRef, useState } from "react";
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Clock3, Repeat2 } from "lucide-react";
 import type { AppProtocol } from "@talos/sdk-browser";
 import { getTalosClient } from "@/shared/api/client";
 import { useComputers, useProductScope } from "@/features/computers";
 import { agentPath, useAgents } from "@/features/agents";
-import { AutomationListRow } from "@/features/automation";
-import { AutomationEditDialog } from "@/features/automation";
-import type { AutomationTask } from "@/features/automation";
+import { AutomationEditDialog, AutomationListRow, useAutomationList, type AutomationTask } from "@/features/automation";
 import { apiErrorMessage, userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { Button } from "@/shared/ui/Button";
 
@@ -25,10 +23,11 @@ function AutomationPageContent() {
   const fallbackFocusRef = useRef<HTMLHeadingElement>(null);
   const [tab, setTab] = useState<"unfinished" | "ended" | "jobs">("unfinished");
   const [editing, setEditing] = useState<AutomationTask>();
-  const tasks = useInfiniteQuery({ queryKey: ["talos", scope, "automation", "list", computers.selectedId, tab],
-    initialPageParam: null as string | null,
-    queryFn: async ({ pageParam }) => (await getTalosClient({ nodeId: computers.selectedId })).automation.list({ sessionId: null, scope: tab === "ended" ? "ended" : "unfinished", cursor: pageParam, limit: 30 }),
-    getNextPageParam: (page) => page.nextCursor ?? undefined, enabled: tab !== "jobs", refetchInterval: 5_000, retry: false });
+  const { tasks, entries, mutation } = useAutomationList({
+    nodeId: computers.selectedId,
+    filter: tab === "ended" ? "ended" : "unfinished",
+    enabled: tab !== "jobs",
+  });
   const jobs = useQuery({ queryKey: ["talos", scope, "builtin-jobs", computers.selectedId],
     queryFn: async () => (await getTalosClient({ nodeId: computers.selectedId })).builtinJobs.list({ computerId: computers.selectedId }),
     enabled: tab === "jobs" && Boolean(computers.selectedId), refetchInterval: 5_000, retry: false });
@@ -39,13 +38,8 @@ function AutomationPageContent() {
       if (entry.conversationSessionId) primaryAgents.set(entry.conversationSessionId, entry);
     }
   }
-  const mutation = useMutation({
-    mutationFn: async (request: AppProtocol.AutomationRequest) => (await getTalosClient({ sessionId: request.sessionId })).automation.execute(request),
-    onSuccess: () => cache.invalidateQueries({ queryKey: ["talos", scope, "automation"] }),
-  });
   const jobMutation = useMutation({ mutationFn: async (request: AppProtocol.BuiltinJobControlRequest) => (await getTalosClient({ nodeId: request.computerId })).builtinJobs.control(request),
     onSuccess: () => cache.invalidateQueries({ queryKey: ["talos", scope, "builtin-jobs"] }) });
-  const entries = tasks.data?.pages.flatMap((page) => page.data) ?? [];
   const error = (tab === "jobs" ? jobs.error ?? jobMutation.error : tasks.error ?? mutation.error);
   const date = (seconds: number | null) => seconds === null ? t("automation:unknown") : new Date(seconds * 1000).toLocaleString(i18n.resolvedLanguage);
   return <div className="h-full min-h-0 overflow-y-auto">
@@ -62,8 +56,7 @@ function AutomationPageContent() {
         {tasks.isPending ? <p className="py-10 text-sm text-muted">{t("common:loading")}</p> : null}
         {!tasks.isPending && !tasks.error && entries.length === 0 ? <div className="py-16 text-center"><Clock3 size={24} className="mx-auto mb-4 text-muted/60" /><p className="text-sm text-ink">{t("automation:empty")}</p><p className="mt-2 text-xs text-muted">{t("automation:emptyHint")}</p></div> : null}
         <div className="divide-y divide-border/60">
-          {entries.map((entry) => {
-            const task: AutomationTask = entry.type === "goal" ? { type: "goal", value: entry.goal } : { type: "loop", value: entry.loopTask };
+          {entries.map((task) => {
             const primaryAgent = primaryAgents.get(task.value.sessionId);
             return <AutomationListRow key={`${task.type}-${task.value.id}`} task={task} computerId={computers.selectedId} openPath={primaryAgent ? agentPath(primaryAgent.agentRef) : undefined} openLabel={primaryAgent ? t("automation:openAgent") : undefined} pending={mutation.isPending} onEdit={setEditing} onAction={(action) => mutation.mutateAsync({ sessionId: task.value.sessionId, action })} />;
           })}

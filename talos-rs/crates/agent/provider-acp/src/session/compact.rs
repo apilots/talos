@@ -20,7 +20,6 @@ use super::{busy, AcpSession, CancelOnDrop, LiveSession};
 use crate::binding::Binding;
 use crate::connection::prompt::Event;
 use crate::output::{content_text, token_usage, unix_timestamp_secs, Compactions};
-use crate::prompt;
 
 #[derive(Default)]
 struct CompactRun {
@@ -392,27 +391,7 @@ impl AcpSession {
             _ = session_cancellation.requested() => return Err(crate::cancelled()),
             connection = self.handle() => connection?,
         };
-        let instructions =
-            prompt::session_instructions(&self.context, connection.supports_system_prompt())
-                .await?;
-        let delivered_instructions = instructions
-            .as_deref()
-            .map(prompt::instructions_fingerprint);
-        let native = connection
-            .resume(
-                &binding.session_id,
-                &binding.cwd,
-                self.work.clone(),
-                instructions,
-            )
-            .await?;
-        self.validate_resumed_mode(binding, &native).await?;
-        Ok(LiveSession::new(
-            connection,
-            binding.clone(),
-            native,
-            delivered_instructions,
-        ))
+        self.resume_native(connection, binding).await
     }
 }
 

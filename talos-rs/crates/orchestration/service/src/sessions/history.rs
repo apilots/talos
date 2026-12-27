@@ -148,98 +148,22 @@ impl SessionHistoryService {
         if sort == SessionHistorySort::Desc {
             terminals.reverse();
         }
-        if scope.session_kind == talos_types::SessionKind::Primary {
-            let outcome_turn_ids: Vec<String> = terminals
-                .iter()
-                .filter(|terminal| terminal.notice.is_some())
-                .map(|terminal| terminal.identity.turn_id.clone())
-                .collect();
-            let mut visible_user_messages = self
-                .event_service
-                .turn_visible_messages(&scope, &outcome_turn_ids, high_water_event_seq)
-                .await?;
-            let legacy_terminals: Vec<_> = terminals
-                .iter()
-                .filter(|terminal| terminal.notice.is_none())
-                .collect();
-            let mut legacy_turns = HashMap::with_capacity(legacy_terminals.len());
-            if let Some(first) = legacy_terminals.first() {
-                let mut reducer = AgentEventReducer::new(first.identity.clone());
-                let mut origin = None;
-                let mut index = 0usize;
-                let complete = self
-                    .event_service
-                    .scan_history(&scope, &first.identity, 1, |fact| {
-                        let expected = legacy_terminals[index];
-                        if fact.event.identity != expected.identity {
-                            return Ok(false);
-                        }
-                        if fact.automation_input.is_some() {
-                            origin = fact.automation_input;
-                        }
-                        if !fact.event.payload.is_terminal() {
-                            reducer.apply(fact.event)?;
-                            return Ok(false);
-                        }
-                        if Some(fact.event.sequence) != expected.sequence {
-                            return Err(history_changed());
-                        }
-                        reducer.apply(fact.event.clone())?;
-                        #[cfg(test)]
-                        self.event_service.probe.checkpoint();
-                        let checkpoint = reducer.checkpoint();
-                        let mut turn = SessionHistoryTurn::from_terminal(
-                            fact.event,
-                            expected.event_seq,
-                            checkpoint.messages,
-                            checkpoint.metrics,
-                            origin.take(),
-                        )?;
-                        turn.session_inputs = fact
-                            .history_supplement
-                            .map(|capture| capture.session_inputs)
-                            .filter(|inputs| !inputs.is_empty());
-                        legacy_turns.insert(expected.event_seq, turn);
-                        index += 1;
-                        let Some(next) = legacy_terminals.get(index) else {
-                            return Ok(true);
-                        };
-                        reducer = AgentEventReducer::new(next.identity.clone());
-                        Ok(false)
-                    })
-                    .await?;
-                if !complete {
-                    return Err(history_changed());
-                }
-            }
-            for terminal in terminals {
-                if let Some(record) = terminal.notice {
-                    let talos_agent_api::TimelineEventPayload::SystemNotice(notice) = record.event
-                    else {
-                        return Err(history_changed());
-                    };
-                    let messages = visible_user_messages
-                        .remove(&terminal.identity.turn_id)
-                        .unwrap_or_default();
-                    data.push(SessionHistoryTurn::from_primary_outcome(
-                        notice,
-                        terminal.event_seq,
-                        messages,
-                    )?);
-                } else {
-                    let turn = legacy_turns
-                        .remove(&terminal.event_seq)
-                        .ok_or_else(history_changed)?;
-                    data.push(turn);
-                }
-            }
-        } else if let Some(first) = terminals.first() {
+        // Standard and pre-upgrade Primary turns use the same execution journal.
+        // Post-upgrade Primary outcomes are already public and need no reduction.
+        let execution: Vec<_> = terminals
+            .iter()
+            .filter(|t| {
+                scope.session_kind != talos_types::SessionKind::Primary || t.notice.is_none()
+            })
+            .collect();
+        let mut execution = execution.into_iter().peekable();
+        if let Some(first) = execution.peek().copied() {
             let mut reducer = AgentEventReducer::new(first.identity.clone());
             let mut origin = None;
             let complete = self
                 .event_service
                 .scan_history(&scope, &first.identity, 1, |fact| {
-                    let expected = &terminals[data.len()];
+                    let expected = execution.peek().ok_or_else(history_changed)?;
                     if fact.event.identity != expected.identity {
                         return Ok(false);
                     }
@@ -269,7 +193,8 @@ impl SessionHistoryService {
                         .map(|capture| capture.session_inputs)
                         .filter(|inputs| !inputs.is_empty());
                     data.push(turn);
-                    let Some(next) = terminals.get(data.len()) else {
+                    execution.next();
+                    let Some(next) = execution.peek() else {
                         return Ok(true);
                     };
                     reducer = AgentEventReducer::new(next.identity.clone());
@@ -278,6 +203,36 @@ impl SessionHistoryService {
                 .await?;
             if !complete {
                 return Err(history_changed());
+            }
+        }
+        if scope.session_kind == talos_types::SessionKind::Primary {
+            let outcome_turn_ids: Vec<String> = terminals
+                .iter()
+                .filter(|terminal| terminal.notice.is_some())
+                .map(|terminal| terminal.identity.turn_id.clone())
+                .collect();
+            let mut visible_user_messages = self
+                .event_service
+                .turn_visible_messages(&scope, &outcome_turn_ids, high_water_event_seq)
+                .await?;
+            let mut legacy = std::mem::take(&mut data).into_iter();
+            for terminal in terminals {
+                if let Some(record) = terminal.notice {
+                    let talos_agent_api::TimelineEventPayload::SystemNotice(notice) = record.event
+                    else {
+                        return Err(history_changed());
+                    };
+                    let messages = visible_user_messages
+                        .remove(&terminal.identity.turn_id)
+                        .unwrap_or_default();
+                    data.push(SessionHistoryTurn::from_primary_outcome(
+                        notice,
+                        terminal.event_seq,
+                        messages,
+                    )?);
+                } else {
+                    data.push(legacy.next().ok_or_else(history_changed)?);
+                }
             }
         }
         if sort == SessionHistorySort::Desc {

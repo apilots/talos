@@ -1,12 +1,12 @@
 //! Application orchestration for owner-scoped Agent Teams, Leader handoff, and Team moves.
 use crate::{Actor, TalosService};
-use agent_protocol::{AgentDefinitionObservation, AgentDefinitionReadParams};
+use agent_protocol::{AgentDefinitionObservation, AgentDefinitionReadParams, NodeEnvironment};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::agent::AgentTeamRecord;
+use talos_store::agent::{AgentTeamRecord, SavedAgentState};
 use talos_types::*;
 
 impl TalosService {
-    async fn resolve_team_node(&self, actor: &Actor, node_id: Option<&str>) -> TalosResult<String> {
+    async fn check_team_node(&self, actor: &Actor, node_id: Option<&str>) -> TalosResult<()> {
         let selected_node = self.selected_metadata_node(actor).await?;
         let target_node = match node_id {
             Some(node) => {
@@ -31,22 +31,18 @@ impl TalosService {
             ));
         }
         self.ensure_agent_definition_management(actor, &target_node)
-            .await?;
-        Ok(target_node)
+            .await
     }
 
-    async fn public_team(&self, actor: &Actor, record: AgentTeamRecord) -> TalosResult<AgentTeam> {
-        let alias = self.local_computer(actor).await?.node_id;
-        let node_id =
-            super::catalog::public_node_id(LOCAL_COMPUTER_ID, alias.as_deref()).to_owned();
-        Ok(AgentTeam {
+    fn public_team(record: AgentTeamRecord, alias: Option<&str>) -> AgentTeam {
+        AgentTeam {
             team_id: record.team_id,
-            node_id,
+            node_id: super::catalog::public_node_id(LOCAL_COMPUTER_ID, alias).to_owned(),
             name: record.name,
             is_default: record.is_default,
             created_at: record.created_at,
             updated_at: record.updated_at,
-        })
+        }
     }
 
     pub async fn list_agent_teams(
@@ -54,15 +50,15 @@ impl TalosService {
         actor: &Actor,
         request: AgentTeamListRequest,
     ) -> TalosResult<AgentTeamListResponse> {
-        let _node = self
-            .resolve_team_node(actor, request.node_id.as_deref())
+        self.check_team_node(actor, request.node_id.as_deref())
             .await?;
         let store = self.agent_metadata_store()?;
         let records = store.list_teams(&actor.user_id).await?;
-        let mut data = Vec::with_capacity(records.len());
-        for record in records {
-            data.push(self.public_team(actor, record).await?);
-        }
+        let alias = self.local_computer(actor).await?.node_id;
+        let data = records
+            .into_iter()
+            .map(|record| Self::public_team(record, alias.as_deref()))
+            .collect();
         Ok(AgentTeamListResponse { data })
     }
 
@@ -71,8 +67,7 @@ impl TalosService {
         actor: &Actor,
         request: AgentTeamCreateRequest,
     ) -> TalosResult<AgentTeam> {
-        let _node = self
-            .resolve_team_node(actor, request.node_id.as_deref())
+        self.check_team_node(actor, request.node_id.as_deref())
             .await?;
         let name = request.name.trim();
         if name.is_empty() || name.chars().count() > 80 {
@@ -88,7 +83,8 @@ impl TalosService {
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let store = self.agent_metadata_store()?;
         let record = store.create_team(&actor.user_id, &team_id, name).await?;
-        self.public_team(actor, record).await
+        let alias = self.local_computer(actor).await?.node_id;
+        Ok(Self::public_team(record, alias.as_deref()))
     }
 
     pub async fn handoff_agent_leader(
@@ -194,58 +190,26 @@ impl TalosService {
             }
         };
 
-        let prev_ref = AgentRef {
-            node_id: local.node_id.clone(),
-            agent_id: outcome.previous_leader_id.clone(),
-        };
-        let next_ref = AgentRef {
-            node_id: local.node_id.clone(),
-            agent_id: outcome.new_leader_id.clone(),
-        };
-        let prev_def = environment
-            .read_agent_definition(
-                crate::access::environment_context(actor),
-                AgentDefinitionReadParams {
-                    agent_id: prev_ref.agent_id.clone(),
-                },
-            )
-            .await?;
-        let next_def = environment
-            .read_agent_definition(
-                crate::access::environment_context(actor),
-                AgentDefinitionReadParams {
-                    agent_id: next_ref.agent_id.clone(),
-                },
-            )
-            .await?;
-        let prev_public = self.public_agent_ref(actor, &prev_ref).await?;
-        let next_public = self.public_agent_ref(actor, &next_ref).await?;
-        let prev_meta = Some(Self::decode_presentation(
-            &prev_public,
-            outcome.previous_leader.presentation,
-        )?);
-        let next_meta = Some(Self::decode_presentation(
-            &next_public,
-            outcome.new_leader.presentation,
-        )?);
         Ok(AgentLeaderHandoffResponse {
             team_id: outcome.team_id,
-            previous_leader: super::facade::agent_info(
-                prev_public,
-                prev_def,
-                prev_meta,
-                outcome.previous_leader.team_id,
-                outcome.previous_leader.role,
-            )
-            .summary,
-            new_leader: super::facade::agent_info(
-                next_public,
-                next_def,
-                next_meta,
-                outcome.new_leader.team_id,
-                outcome.new_leader.role,
-            )
-            .summary,
+            previous_leader: self
+                .team_agent_summary(
+                    actor,
+                    environment.as_ref(),
+                    &local.node_id,
+                    outcome.previous_leader_id,
+                    outcome.previous_leader,
+                )
+                .await?,
+            new_leader: self
+                .team_agent_summary(
+                    actor,
+                    environment.as_ref(),
+                    &local.node_id,
+                    outcome.new_leader_id,
+                    outcome.new_leader,
+                )
+                .await?,
         })
     }
 
@@ -278,58 +242,20 @@ impl TalosService {
         drop(_inventory);
         self.turns.settle_detached_requests().await?;
         self.turns.dispatch_agent_operations().await;
-        let moved_def = environment
-            .read_agent_definition(
-                crate::access::environment_context(actor),
-                AgentDefinitionReadParams {
-                    agent_id: local.agent_id.clone(),
-                },
+        let agent = self
+            .team_agent_summary(
+                actor,
+                environment.as_ref(),
+                &local.node_id,
+                local.agent_id,
+                outcome.agent,
             )
             .await?;
-        let moved_public = self.public_agent_ref(actor, &local).await?;
-        let moved_meta = Some(Self::decode_presentation(
-            &moved_public,
-            outcome.agent.presentation,
-        )?);
-        let agent = super::facade::agent_info(
-            moved_public,
-            moved_def,
-            moved_meta,
-            outcome.agent.team_id,
-            outcome.agent.role,
-        )
-        .summary;
-
         let new_source_leader = match (outcome.new_source_leader_id, outcome.new_source_leader) {
-            (Some(leader_id), Some(state)) => {
-                let leader_local = AgentRef {
-                    node_id: local.node_id.clone(),
-                    agent_id: leader_id,
-                };
-                let leader_def = environment
-                    .read_agent_definition(
-                        crate::access::environment_context(actor),
-                        AgentDefinitionReadParams {
-                            agent_id: leader_local.agent_id.clone(),
-                        },
-                    )
-                    .await?;
-                let leader_public = self.public_agent_ref(actor, &leader_local).await?;
-                let leader_meta = Some(Self::decode_presentation(
-                    &leader_public,
-                    state.presentation,
-                )?);
-                Some(
-                    super::facade::agent_info(
-                        leader_public,
-                        leader_def,
-                        leader_meta,
-                        state.team_id,
-                        state.role,
-                    )
-                    .summary,
-                )
-            }
+            (Some(id), Some(state)) => Some(
+                self.team_agent_summary(actor, environment.as_ref(), &local.node_id, id, state)
+                    .await?,
+            ),
             _ => None,
         };
 
@@ -337,5 +263,41 @@ impl TalosService {
             agent,
             new_source_leader,
         })
+    }
+
+    async fn team_agent_summary(
+        &self,
+        actor: &Actor,
+        environment: &dyn NodeEnvironment,
+        node_id: &str,
+        agent_id: String,
+        state: SavedAgentState,
+    ) -> TalosResult<AgentSummary> {
+        let definition = environment
+            .read_agent_definition(
+                crate::access::environment_context(actor),
+                AgentDefinitionReadParams {
+                    agent_id: agent_id.clone(),
+                },
+            )
+            .await?;
+        let public = self
+            .public_agent_ref(
+                actor,
+                &AgentRef {
+                    node_id: node_id.to_owned(),
+                    agent_id,
+                },
+            )
+            .await?;
+        let metadata = Self::decode_presentation(&public, state.presentation)?;
+        Ok(super::facade::agent_info(
+            public,
+            definition,
+            Some(metadata),
+            state.team_id,
+            state.role,
+        )
+        .summary)
     }
 }

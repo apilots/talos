@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { AppProtocol, TalosApiError } from "@talos/sdk-core";
+import { loop } from "@/features/automation/automation.test-support";
 import { AgentDetails } from "./AgentDetails";
 
 const api = vi.hoisted(() => ({
@@ -211,20 +212,8 @@ it("scopes Routines to the verified conversation, supports ended items and share
   api.sessions.activeTurn.mockResolvedValue({ activeTurn: null });
   api.automation.list.mockReset().mockImplementation(({ scope }: { scope: string }) => Promise.resolve({
     data: scope === "ended"
-      ? [{
-          type: "loop",
-          loopTask: {
-            id: "loop-ended", sessionId: "s1", prompt: "Old check", schedule: { type: "modelDecided" },
-            configRevision: 1, status: "stopped", stopReason: "userStopped", reason: null, nextDueAt: null, latestTurnId: null, createdAt: 1, updatedAt: 2,
-          },
-        }]
-      : [{
-          type: "loop",
-          loopTask: {
-            id: "loop-1", sessionId: "s1", prompt: "Check CI", schedule: { type: "fixedInterval", minutes: 10 },
-            configRevision: 2, status: "active", stopReason: null, reason: null, nextDueAt: null, latestTurnId: null, createdAt: 1, updatedAt: 2,
-          },
-        }],
+      ? [{ type: "loop", loopTask: loop({ id: "loop-ended", prompt: "Old check", status: "stopped", stopReason: "userStopped" }) }]
+      : [{ type: "loop", loopTask: loop({ schedule: { type: "fixedInterval", minutes: 10 } }) }],
     nextCursor: null,
   }));
   api.automation.execute.mockReset().mockResolvedValue({ effect: "applied", createdObject: null, boundOrigin: null, snapshot: { sessionId: "s1", goal: null, loops: [] } });
