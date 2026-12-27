@@ -479,14 +479,18 @@ async fn primary_recall_prioritizes_explicit_ids_and_authorized_archived_summari
         .await
         .unwrap();
     let ids: Vec<_> = scope.recent.iter().map(|w| w.work_id.as_str()).collect();
-    assert_eq!(ids.len(), 20);
+    assert_eq!(ids.len(), RECENT_WORK_LIMIT);
     assert_eq!(&ids[..3], &["agent_1_0", "summary", "recent_300"]);
     assert!(!ids.contains(&"peer_task") && !ids.contains(&"foreign"));
+    sqlx::query("UPDATE agent_work SET request_id='return' WHERE work_id='recent_1'")
+        .execute(&store.pool)
+        .await
+        .unwrap();
     let internal = store
         .collaboration_for_turn("g1", Some("return"), &turn)
         .await
         .unwrap();
-    assert_eq!(internal.recent[0].work_id, "recent_300");
+    assert_eq!(internal.recent[0].work_id, "recent_1");
     assert!(!internal.recent.iter().any(|w| w.work_id == "agent_1_0"));
 }
 
