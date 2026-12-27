@@ -5384,6 +5384,7 @@ dependencies = [
  "base64 0.22.1",
  "infer",
  "moka",
+ "process-wrap",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -5397,10 +5398,13 @@ dependencies = [
  "talos-memory",
  "talos-prompt",
  "talos-run-control",
+ "talos-skills",
  "talos-types",
  "tempfile",
  "tokio",
+ "tokio-util",
  "tracing",
+ "windows",
 ]
 
 [[package]]

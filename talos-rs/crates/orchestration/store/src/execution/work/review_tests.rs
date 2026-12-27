@@ -1,5 +1,19 @@
 use super::*;
 
+async fn correction<'a>(store: &SqliteExecutionStore, fact: &Terminal<'a>) -> Terminal<'a> {
+    let offset = sqlx::query_scalar(
+            "INSERT INTO execution_events(session_id,generation,turn_id,sequence,settlement_json)
+             SELECT session_id,generation,'edit',1,settlement_json FROM execution_events WHERE event_offset=?
+             RETURNING event_offset",
+        ).bind(fact.offset).fetch_one(&store.pool).await.unwrap();
+    Terminal {
+        turn: "edit",
+        request: "edit",
+        offset,
+        ..*fact
+    }
+}
+
 #[tokio::test]
 async fn review_is_bound_to_the_completed_revision_even_when_changes_overtake_the_return() {
     for edit_first in [Some(false), Some(true), None] {
@@ -109,17 +123,7 @@ async fn review_is_bound_to_the_completed_revision_even_when_changes_overtake_th
             offset: done,
             ..fact
         };
-        let correction = sqlx::query_scalar(
-            "INSERT INTO execution_events(session_id,generation,turn_id,sequence,settlement_json)
-             SELECT session_id,generation,'edit',1,settlement_json FROM execution_events WHERE event_offset=?
-             RETURNING event_offset",
-        ).bind(offset).fetch_one(&store.pool).await.unwrap();
-        let edit = Terminal {
-            turn: "edit",
-            request: "edit",
-            offset: correction,
-            ..fact
-        };
+        let edit = correction(&store, &fact).await;
         let summary = format!("return_{offset}");
         for is_edit in [edit_first, !edit_first] {
             if is_edit {
@@ -196,5 +200,88 @@ async fn review_is_bound_to_the_completed_revision_even_when_changes_overtake_th
                 "result":"Revision changed. Fresh review required."
             }]])
         );
+    }
+}
+
+#[tokio::test]
+async fn corrections_remove_only_superseded_results_and_fence_stale_rejections() {
+    for (late_sibling, replace_both) in [(false, false), (false, true), (true, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("execution.sqlite");
+        let (primary, fact, _) = parallel_handoff(&db).await;
+        let store = SqliteExecutionStore::open(&db).await.unwrap();
+        let jobs = store.pending_agent_deliveries(None).await.unwrap();
+        let joined = format!("return_{}", fact.offset);
+        let finish = async |index: usize, result: Action| {
+            let d = store.agent_delivery(&jobs[index].1).await.unwrap().unwrap();
+            let scope = AgentSessionContext {
+                session_id: d.target_session.clone(),
+                session_kind: SessionKind::Work,
+                ..primary.clone()
+            };
+            let offset = run(&store, &scope, Some(d.origin())).await;
+            let work = Terminal {
+                session: &scope.session_id,
+                offset,
+                ..fact
+            };
+            store
+                .commit_agent_terminal(&work, None, vec![result])
+                .await
+                .unwrap();
+        };
+        let sibling = || finish(1, Action::Finish("valid".into(), vec!["kept".into()]));
+        finish(0, Action::Finish("stale".into(), vec![])).await;
+        if !late_sibling {
+            sibling().await;
+        }
+        let old = store.agent_delivery(&joined).await.unwrap();
+        assert_eq!(old.is_none(), late_sibling);
+        let edit = correction(&store, &fact).await;
+        let changes = jobs
+            .iter()
+            .take(if replace_both { 2 } else { 1 })
+            .map(|(_, id, _)| Action::Continue {
+                file_ids: vec![],
+                work: id.clone(),
+                revision: 1,
+                objective: "Revise".into(),
+            })
+            .collect();
+        store
+            .commit_agent_terminal(&edit, None, changes)
+            .await
+            .unwrap();
+        if let Some(old) = old {
+            assert!(old.brief.contains("stale"));
+            let mut tx = store.pool.begin().await.unwrap();
+            let origin = old.origin();
+            let admission =
+                SqliteExecutionStore::admit_agent_input(&mut tx, &origin, &primary, 0, "stale")
+                    .await;
+            assert!(admission
+                .unwrap_err()
+                .is_code(talos_error::ErrorCode::PermissionDenied));
+            tx.rollback().await.unwrap();
+            store
+                .reject_agent_delivery(&joined, old.revision)
+                .await
+                .unwrap();
+        } else {
+            sibling().await;
+        }
+        let current = store.agent_delivery(&joined).await.unwrap();
+        if replace_both {
+            assert!(current.is_none());
+        } else {
+            let current = current.unwrap();
+            assert_eq!(current.brief, r#"[["g1","valid"]]"#);
+            assert_eq!(current.file_ids.as_deref(), Some(r#"["kept"]"#));
+            store
+                .reject_agent_delivery(&joined, current.revision)
+                .await
+                .unwrap();
+            assert!(store.agent_delivery(&joined).await.unwrap().is_none());
+        }
     }
 }

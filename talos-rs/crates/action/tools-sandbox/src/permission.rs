@@ -324,6 +324,7 @@ pub enum ToolExecutionLocation {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolSandboxEnvironment {
+    pub session_kind: Option<talos_types::SessionKind>,
     pub readable_roots: Vec<AbsolutePathBuf>,
     pub workspace_roots: Vec<AbsolutePathBuf>,
     pub denied_roots: Vec<AbsolutePathBuf>,
@@ -340,6 +341,7 @@ impl ToolSandboxEnvironment {
         }
         let workspace_roots = compact_paths(workspace_roots);
         Ok(Self {
+            session_kind: None,
             readable_roots: workspace_roots.clone(),
             workspace_roots,
             denied_roots: compact_paths(denied_roots),
@@ -525,6 +527,16 @@ fn request_fingerprint(request: &ToolSandboxRequest) -> String {
         let _ = write!(scope, "|denied={}", root.as_path().display());
     }
     let _ = write!(scope, "|location={:?}", request.environment.location);
+    // Preserve pending Standard approvals while binding private calls to their narrower scope.
+    if request.invocation.tool_name.eq_ignore_ascii_case("bash")
+        && request.environment.session_kind != Some(talos_types::SessionKind::Standard)
+    {
+        let _ = write!(
+            scope,
+            "|session_kind={:?}",
+            request.environment.session_kind
+        );
+    }
     format!("sar_{:x}", Sha256::digest(scope.as_bytes()))
 }
 

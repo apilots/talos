@@ -549,11 +549,21 @@ pub fn bind_harness_for_test<P: AgentProvider>(
     provider: P,
     journal: Arc<talos_store::SqliteExecutionStore>,
 ) -> Arc<dyn agent_protocol::AgentHarness> {
-    crate::create_agent_harness(
+    bind_harness_with_services_for_test(
         provider_kind,
         bound_agent_id,
         provider,
         journal,
         Default::default(),
     )
+}
+
+pub fn bind_harness_with_services_for_test<P: AgentProvider>(
+    provider_kind: talos_types::AgentProviderKind,
+    bound_agent_id: Option<&str>,
+    provider: P,
+    journal: Arc<talos_store::SqliteExecutionStore>,
+    services: talos_agent::AgentHarnessServices,
+) -> Arc<dyn agent_protocol::AgentHarness> {
+    crate::create_agent_harness(provider_kind, bound_agent_id, provider, journal, services)
 }

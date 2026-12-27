@@ -153,7 +153,7 @@ impl crate::TalosService {
         for target in live {
             let binding = match self
                 .access
-                .load_session_binding(actor, &target.session_id)
+                .load_root_binding(actor, &target.session_id)
                 .await
             {
                 Ok(binding) => binding,

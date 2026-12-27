@@ -7,6 +7,7 @@ use talos_tools::{
 };
 
 pub(crate) struct ResourceTools {
+    pub session_kind: talos_types::SessionKind,
     pub registry: Arc<ToolRegistry>,
     pub images: Arc<dyn ToolImageStore>,
     pub control: Option<Arc<dyn AgentControl>>,
@@ -67,6 +68,7 @@ impl ToolExecutorPort for ResourceTools {
         let context = self
             .registry
             .build_context(session_id, user_id, config)
+            .with_session_kind(self.session_kind)
             .with_image_store(self.images.clone());
         let context = if let Some(control) = &self.control {
             context.with_agent_control(control.clone())

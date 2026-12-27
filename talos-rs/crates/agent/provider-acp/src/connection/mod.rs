@@ -5,12 +5,18 @@ pub(crate) mod prompt;
 mod routing;
 mod v1;
 mod v2;
+#[cfg(windows)]
+mod windows;
 mod work;
 
 use std::sync::Arc;
 
+#[cfg(windows)]
+use self::windows::AcpAgent;
 use agent_client_protocol::v2::{schema, ActiveSession, ConnectionTo};
-use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client, Error};
+#[cfg(not(windows))]
+use agent_client_protocol::AcpAgent;
+use agent_client_protocol::{AcpAgentConfig, Agent, Client, Error};
 use talos_agent::{AgentOperationControl, AgentResult};
 use talos_error::{ErrorCode, TalosError};
 use talos_run_control::{RunTask, RunTaskCompletion};
@@ -120,6 +126,7 @@ impl Handle {
 }
 
 pub(crate) struct Connection {
+    unattached_since: Option<tokio::time::Instant>,
     handle: Handle,
     stop: oneshot::Sender<()>,
     client: mpsc::Receiver<Peer>,
@@ -139,6 +146,7 @@ impl Connection {
         allow_v1: bool,
         v1_concurrent_prompt: bool,
         control: AgentOperationControl,
+        mut shutdown: tokio::sync::watch::Receiver<()>,
     ) -> AgentResult<Self> {
         Self::start_inner(
             launch,
@@ -146,6 +154,9 @@ impl Connection {
             v1_concurrent_prompt,
             control.tasks(),
             control.cancellation(),
+            async move {
+                let _ = shutdown.changed().await;
+            },
         )
         .await
     }
@@ -163,6 +174,7 @@ impl Connection {
             v1_concurrent_prompt,
             control.tasks(),
             control.cancellation(),
+            std::future::pending(),
         )
         .await
     }
@@ -173,6 +185,7 @@ impl Connection {
         v1_concurrent_prompt: bool,
         tasks: talos_run_control::RunTaskGroup,
         cancellation: talos_run_control::Cancellation,
+        shutdown: impl std::future::Future<Output = ()> + Send + 'static,
     ) -> AgentResult<Self> {
         let launch = resolve_launch(launch);
         let (ready_tx, mut ready) = mpsc::channel(1);
@@ -199,9 +212,10 @@ impl Connection {
                     result = connector.connect_to(move || AcpAgent::new(launch.clone())) => result,
                     _ = cancellation.requested() => Ok(()),
                     _ = stop_rx => Ok(()),
+                    _ = shutdown => Ok(()),
                 };
                 driver_routes.lock().unwrap().clear();
-                // The SDK owns process shutdown and process-group cleanup.
+                // Dropping the transport terminates the process group or Job.
                 RunTaskCompletion::Confirmed(result)
             })
             .map_err(|error| {
@@ -214,6 +228,7 @@ impl Connection {
         tokio::select! {
             result = ready.recv() => match result {
                 Some(peer) => Ok(Self {
+                    unattached_since: Some(tokio::time::Instant::now()),
                     handle: Handle { peer, routes, auth_update },
                     stop,
                     client: ready,
@@ -235,6 +250,19 @@ impl Connection {
                 Err(crate::cancelled())
             }
         }
+    }
+
+    // A replay route can outlive its reader until setup and close both finish.
+    pub(crate) fn unattached_since(&mut self) -> Option<tokio::time::Instant> {
+        if !self.handle.routes.lock().unwrap().is_empty() || self.handle.disconnected() {
+            self.unattached_since = None;
+            return None;
+        }
+        Some(
+            *self
+                .unattached_since
+                .get_or_insert_with(tokio::time::Instant::now),
+        )
     }
 
     pub(crate) fn handle(&self) -> Option<Handle> {

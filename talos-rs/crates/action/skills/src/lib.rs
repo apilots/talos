@@ -17,8 +17,9 @@ pub use prompt::{
 };
 pub use state::{load_skill_state, PluginSkillStateKey, SkillState};
 pub use system::{
-    builtin_automation_skills, explicit_automation_selector, system_automation_selector,
-    BuiltinAutomationSkill,
+    builtin_automation_skills, builtin_skills, explicit_automation_selector,
+    system_automation_selector, system_skill_selector, validate_portable_selection,
+    BuiltinAutomationSkill, BuiltinSkill, PORTABLE_SKILLS,
 };
 
 #[cfg(test)]

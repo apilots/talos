@@ -120,6 +120,31 @@ providers and binds them via `&mut ProviderBinder`. Assembly `hooks.rs` installs
 worktree and browser hooks. Only Kernel receives the LLM-backed memory observer.
 Service verifies the stored Provider and Agent identity before reflection.
 
+### ACP process lifetime
+
+Each cached Talos Session lazily starts its own ACP process and SDK connection.
+Turns reuse that connection. A disconnect, cancellation or close affects only
+that Session. A catalog lookup without a live attachment uses a temporary
+probe. Unix uses the SDK process group and Windows uses a kill-on-close Job
+Object with the SDK byte-stream transport.
+
+Each ACP Harness checks for eligible idle processes every 1–30 seconds
+and releases the oldest first. `agent.acp.idle_timeout_secs` defaults to 1800 and
+`agent.acp.max_idle_processes` defaults to 3. Zero in either field releases
+eligible processes on the next sweep. The limit excludes active Turns,
+pending user actions, Sessions with background work and Sessions without
+reliable background or resume support. An attached V1 Session cannot report
+a complete background snapshot and stays resident. For V2 the idle period
+starts after Turn settlement and an explicit empty background snapshot.
+Management reads do not renew it. A process without a native attachment can
+also be released once replay and close barriers finish.
+
+Idle release preserves the binding and the lightweight Harness handle. The
+next Turn resumes the exact native Session. A failed resume is surfaced to
+the caller. Explicit clear deletes the binding.
+
+### Harness shutdown
+
 `RetiredHarnesses` (`agents/retired.rs`) is the single shutdown owner for
 retired instances across reload, `AgentDefinitions::delete`, and host shutdown,
 deduplicating by `Arc::ptr_eq` and flipping a synchronous retired flag checked by

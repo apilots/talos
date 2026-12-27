@@ -171,13 +171,8 @@ pub(super) async fn plan(
         sessions.push(sid);
     }
     if busy
-        || tx
-            .exists(
-                "SELECT 1 FROM agent_operations WHERE state IN ('pending','admitted')
-        AND (sender IN (?,?) OR recipient IN (?,?))",
-                &[source, target, source, target],
-            )
-            .await?
+        || teams::has_unresolved_operations(tx, source).await?
+        || teams::has_unresolved_operations(tx, target).await?
     {
         conflicts.push("An Agent has active Turns or pending deliveries.".into());
     }

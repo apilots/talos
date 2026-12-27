@@ -6,25 +6,39 @@ from pathlib import Path
 import sys
 
 log_path = Path(sys.argv[1])
-state_path = log_path.with_suffix(".sessions.json")
-state = json.loads(state_path.read_text()) if state_path.exists() else {"next": 0, "sessions": {}}
+sessions = {}
 active = set()
 pending_permissions = {}
 late_echo_prompts = {}
 failed_imports = set()
 held_replay = None
 held_close = None
-model_probes = 0
-prompt_sequence = state.get("prompts", 0)
+close_policy = {}
+probe_count = log_path.with_suffix(".probes")
+
+
+def session_path(sid):
+    return log_path.with_suffix(f".{sid}.json")
+
+
+def allocate():
+    index = 1
+    while True:
+        sid = f"native-{index}"
+        try:
+            session_path(sid).touch(exist_ok=False)
+            return sid
+        except FileExistsError:
+            index += 1
 
 
 def persist():
-    state_path.write_text(json.dumps(state), encoding="utf-8")
+    session_path(session_id).write_text(json.dumps(sessions[session_id]), encoding="utf-8")
 
 
 def log(value):
     with log_path.open("a", encoding="utf-8") as output:
-        output.write(json.dumps(value) + "\n")
+        output.write(json.dumps({**value, "pid": os.getpid()}) + "\n")
 
 
 def send(value):
@@ -63,8 +77,8 @@ def report_watch(session_id):
 
 
 def options(session_id=None):
-    selected = state["sessions"].get(session_id, {}).get("model", "opaque-small")
-    reasoning = state["sessions"].get(session_id, {}).get("reasoning", "medium")
+    selected = sessions.get(session_id, {}).get("model", "opaque-small")
+    reasoning = sessions.get(session_id, {}).get("reasoning", "medium")
     modes = {
         "codex": ["workspace-write", "agent", "agent-full-access"],
         "claude": ["default", "auto", "bypassPermissions"],
@@ -76,10 +90,10 @@ def options(session_id=None):
         {"configId": "native-thinking", "name": "Thinking", "category": "thought_level", "type": "select", "currentValue": reasoning,
          "options": [{"value": value, "name": value.title()} for value in ["light", "medium", "high", "r7"]]},
         {"configId": "mode", "name": "Mode", "category": "mode", "type": "select",
-         "currentValue": state["sessions"].get(session_id, {}).get("mode", modes[0]),
+         "currentValue": sessions.get(session_id, {}).get("mode", modes[0]),
          "options": [{"value": value, "name": value.title()} for value in modes]},
         {"configId": "native-fast", "name": "Fast", "type": "boolean",
-         "currentValue": state["sessions"].get(session_id, {}).get("fast", False)},
+         "currentValue": sessions.get(session_id, {}).get("fast", False)},
     ]
 
 
@@ -123,6 +137,39 @@ for line in sys.stdin:
         respond(request, {"protocolVersion": 2, "info": {"name": "talos-acp-fixture", "version": "1"},
                           "capabilities": {"auth": {"status": {}}, "quota": {}, "session": {"prompt": {"image": {}, "audio": {}, "embeddedContext": {}}, "options": {}, "fork": {}, "systemPrompt": {}}}})
     elif method == "auth/status":
+        signal = log_path.with_suffix(".signal")
+        value = signal.read_text() if signal.exists() else None
+        if value:
+            signal.unlink()
+        if value == "flood-replay":
+            for _ in range(300):
+                text(held_replay["params"]["sessionId"], "earlier", "late")
+        if value == "finish-replay":
+            old = held_replay["params"]["sessionId"]
+            update(old, {"sessionUpdate": "replay_complete"})
+            idle(old)
+            respond(held_replay, {"configOptions": options(old)})
+        if value in ("finish-close", "fail-close"):
+            if value == "finish-close":
+                respond(held_close, {})
+            else:
+                send({"id": held_close["id"], "error": {"code": -32603, "message": "Cannot close"}})
+            held_replay = held_close = None
+        if value == "flood":
+            old = next(iter(failed_imports))
+            for _ in range(300):
+                text(old, "late-noise", "late")
+        if value == "release":
+            old = failed_imports.pop()
+            tool_image(old, "iVBORw0KGgoBAgM=")
+            send({"id": "late-approval", "method": "session/request_permission", "params": {
+                "sessionId": old, "title": "Stale approval", "options": [
+                    {"optionId": "allow", "name": "Allow once", "kind": "allow_once"}]}})
+            idle(old, "cancelled")
+        if value == "withdraw-approval":
+            (request_id,) = pending_permissions
+            send({"method": "$/cancel_request", "params": {"requestId": request_id}})
+            del pending_permissions[request_id]
         accounts = [{"active": True, "label": "OpenAI API key"}] if "--codex-key" in sys.argv else []
         respond(request, {"state": "authenticated", "accounts": accounts})
     elif method == "quota/status":
@@ -137,40 +184,40 @@ for line in sys.stdin:
             send({"id": request["id"], "error": {"code": -32603, "message": "SECRET_MARKER", "data": {"d": "SECRET_MARKER"}}})
             continue
         assert os.path.isdir(params["cwd"]) and os.path.isabs(params["cwd"]), request
-        state["next"] += 1
-        session_id = "native-" + str(state["next"])
-        state["sessions"][session_id] = {"cwd": params["cwd"], "model": "opaque-small", "history": []}
+        session_id = allocate()
+        sessions[session_id] = {"cwd": params["cwd"], "model": "opaque-small", "history": []}
         active.add(session_id)
         persist()
         cmds = [] if "--no-compact" in sys.argv else [{"type": "command", "name": "compact", "description": "Compact context"}]
         respond(request, {"sessionId": session_id, "configOptions": options(session_id), "availableCommands": cmds})
     elif method == "session/fork":
-        source = state["sessions"][params["sessionId"]]
+        source = sessions[params["sessionId"]]
         assert params["cwd"] == source["cwd"]
         boundary = next(i for i, (mid, _) in enumerate(source["history"]) if "after-" + mid == params["cursorId"])
-        state["next"] += 1
-        session_id = "native-" + str(state["next"])
-        state["sessions"][session_id] = {**source, "history": source["history"][:boundary + 1]}
+        session_id = allocate()
+        sessions[session_id] = {**source, "history": source["history"][:boundary + 1]}
         active.add(session_id)
         persist()
         cmds = [] if "--no-compact" in sys.argv else [{"type": "command", "name": "compact", "description": "Compact context"}]
         respond(request, {"sessionId": session_id, "configOptions": options(session_id), "availableCommands": cmds})
     elif method == "session/resume":
         session_id = params["sessionId"]
-        if session_id not in state["sessions"]:
+        if session_path(session_id).exists():
+            sessions[session_id] = json.loads(session_path(session_id).read_text(encoding="utf-8"))
+        if session_id not in sessions:
             send({"id": request["id"], "error": {"code": -32001, "message": "Unknown fixture session"}})
             continue
         active.add(session_id)
         # A resumed native session can retain a long transcript independently of
         # Talos canonical history. Ordinary resume must not import that transcript.
-        history = state["sessions"][session_id]["history"]
+        history = sessions[session_id]["history"]
         if len(history) <= 256:
             history.extend([["retained-" + str(index), "retained native history"] for index in range(300)])
             persist()
         replay_from = params.get("replayFrom")
         if replay_from is not None:
             assert replay_from == {"type": "start"}, request
-            if state["sessions"][session_id].pop("holdReplay", False):
+            if sessions[session_id].pop("holdReplay", False):
                 held_replay = request
                 continue
             for message_id, value in history:
@@ -183,7 +230,7 @@ for line in sys.stdin:
                                         "capabilities": {"fork": {}}, "anchor": {
                                             "type": "agent_message", "messageId": message_id, "position": "after"}})
             update(session_id, {"sessionUpdate": "replay_complete"})
-        if state["sessions"][session_id].get("watch"):
+        if sessions[session_id].get("watch"):
             report_watch(session_id)
         else:
             idle(session_id)
@@ -197,11 +244,12 @@ for line in sys.stdin:
                  "mode": "mode"}[params["configId"]]
         # A successful response can report a fallback mode for the current model.
         value = params["value"]
-        state["sessions"][session_id][field] = "edit" if log_path.stem == "native" and field == "mode" and value == "auto" else value
+        sessions[session_id][field] = "edit" if log_path.stem == "native" and field == "mode" and value == "auto" else value
         persist()
         result = options(session_id)
         if field == "model" and "--partial-probe" in sys.argv:
-            model_probes += 1
+            model_probes = int(probe_count.read_text()) + 1 if probe_count.exists() else 1
+            probe_count.write_text(str(model_probes))
             if model_probes == 1:
                 # Let the per-model deadline expire without blocking session/close.
                 continue
@@ -211,14 +259,16 @@ for line in sys.stdin:
     elif method == "session/prompt":
         session_id = params["sessionId"]
         assert session_id in active, request
-        prompt_sequence += 1
-        state["prompts"] = prompt_sequence
+        prompt_sequence = sessions[session_id].get("prompts", 0) + 1
+        sessions[session_id]["prompts"] = prompt_sequence
         message_id = "output-" + str(prompt_sequence)
         user_id = "input-" + str(prompt_sequence)
-        session = state["sessions"][session_id]
+        session = sessions[session_id]
         prompt = params["prompt"]
         value = next((block["text"] for block in reversed(prompt) if block["type"] == "text"), "rich-input")
         persist()
+        if value == "crash":
+            sys.exit(17)
         if value == "disconnect":
             break
         if value == "reject":
@@ -263,33 +313,10 @@ for line in sys.stdin:
             update(session_id, {"sessionUpdate": "state_update", "state": "idle", "stopReason": "error", "background": [],
                                 "error": {"code": -32603, "message": "SECRET_MARKER", "data": {"d": "SECRET_MARKER"}}})
             continue
+        if value in ("reject-close", "defer-close"):
+            close_policy[session_id] = value
         if value == "hold-replay":
             session["holdReplay"] = True
-        if value == "flood-replay":
-            for _ in range(300):
-                text(held_replay["params"]["sessionId"], "earlier", "late")
-        if value == "finish-replay":
-            old = held_replay["params"]["sessionId"]
-            update(old, {"sessionUpdate": "replay_complete"})
-            idle(old)
-            respond(held_replay, {"configOptions": options(old)})
-        if value in ("finish-close", "fail-close"):
-            if value == "finish-close":
-                respond(held_close, {})
-            else:
-                send({"id": held_close["id"], "error": {"code": -32603, "message": "Cannot close"}})
-            held_replay = held_close = None
-        if value == "flood":
-            old = next(iter(failed_imports))
-            for _ in range(300):
-                text(old, "late-noise", "late")
-        if value == "release":
-            old = failed_imports.pop()
-            tool_image(old, "iVBORw0KGgoBAgM=")
-            send({"id": "late-approval", "method": "session/request_permission", "params": {
-                "sessionId": old, "title": "Stale approval", "options": [
-                    {"optionId": "allow", "name": "Allow once", "kind": "allow_once"}]}})
-            idle(old, "cancelled")
         if value == "cancel":
             text(session_id, message_id, "waiting for cancellation")
             continue
@@ -360,10 +387,6 @@ for line in sys.stdin:
                           {"const": "r", "title": "Red"}, {"const": "b", "title": "Blue"}]}}, "required": ["color"]}}})
             update(session_id, {"sessionUpdate": "state_update", "state": "requires_action", "background": []})
             continue
-        if value == "withdraw-approval":
-            (request_id,) = pending_permissions
-            send({"method": "$/cancel_request", "params": {"requestId": request_id}})
-            del pending_permissions[request_id]
         if value == "permissions":
             request_id = "permission-" + session_id + "-" + str(prompt_sequence)
             pending_permissions[request_id] = (session_id, message_id)
@@ -372,6 +395,10 @@ for line in sys.stdin:
                   "options": [{"optionId": "reject-opaque", "name": "Reject always", "kind": "reject_always"},
                               {"optionId": "allow-opaque", "name": "Allow once", "kind": "allow_once"}]}})
             update(session_id, {"sessionUpdate": "state_update", "state": "requires_action", "background": []})
+            continue
+        if value == "unknown-work":
+            text(session_id, message_id, "Unknown")
+            update(session_id, {"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn"})
             continue
         if value == "watch":
             session["watch"] = True
@@ -428,7 +455,7 @@ for line in sys.stdin:
     elif method == "tool_call/cancel":
         session_id = params["sessionId"]
         assert params["toolCallId"] == "job-1"
-        state["sessions"][session_id].pop("watch", None)
+        sessions[session_id].pop("watch", None)
         persist()
         update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "job-1", "status": "cancelled"})
         idle(session_id)
@@ -437,7 +464,7 @@ for line in sys.stdin:
         session_id = params["sessionId"]
         assert session_id in active, request
         if session_id in failed_imports:
-            # Defer cancellation until the other Session explicitly releases it.
+            # Defer cancellation until the fixture explicitly releases it.
             continue
         for request_id, (pending_session, _) in list(pending_permissions.items()):
             if pending_session == session_id:
@@ -449,6 +476,14 @@ for line in sys.stdin:
             update(session_id, {"sessionUpdate": "user_message", "messageId": user_id, "content": prompt})
             respond(prompt_request, {"messageId": user_id})
     elif method == "session/close":
+        policy = close_policy.pop(params["sessionId"], None)
+        if policy:
+            report_watch(params["sessionId"])
+            if policy == "defer-close":
+                held_close = request
+            else:
+                send({"id": request["id"], "error": {"code": -32603, "message": "Cannot close"}})
+            continue
         if held_replay and held_replay["params"]["sessionId"] == params["sessionId"]:
             held_close = request
             continue

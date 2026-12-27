@@ -163,7 +163,7 @@ async fn parallel_work_replays_once_and_returns_only_after_both_results() {
     let primary = scope.clone();
     let jobs = store.pending_agent_deliveries(None).await.unwrap();
     assert_eq!(jobs.len(), 2);
-    for (index, (_, id)) in jobs.iter().enumerate() {
+    for (index, (_, id, _)) in jobs.iter().enumerate() {
         let d = store.agent_delivery(id).await.unwrap().unwrap();
         assert_eq!(d.file_ids.as_deref(), Some(r#"["input"]"#));
         scope.session_id.clone_from(&d.target_session);

@@ -169,6 +169,20 @@ impl ResourceAccessService {
         actor: &Actor,
         session_id: &str,
     ) -> TalosResult<SessionBinding> {
+        let record = self.load_root_binding(actor, session_id).await?;
+        if record.session_kind == talos_types::SessionKind::Work {
+            return Err(TalosError::authorization_denied());
+        }
+        Ok(record)
+    }
+
+    /// Also admits private Work roots for an exact pending action or an
+    /// internally resolved cancellation. Never select a new execution this way.
+    pub(crate) async fn load_root_binding(
+        &self,
+        actor: &Actor,
+        session_id: &str,
+    ) -> TalosResult<SessionBinding> {
         let record = self.visible_binding(actor, session_id).await?;
         if record.tree_root_session_id.is_some() {
             return Err(TalosError::new(

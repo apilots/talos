@@ -10,7 +10,8 @@ pub(super) async fn active(
     id: &str,
     generation: i64,
 ) -> TalosResult<Option<TimelineActiveTurn>> {
-    let row: Option<(String, String, i64, i64, bool, bool, Option<String>)> = sqlx::query_as(
+    type ActiveTurnRow = (String, String, i64, i64, bool, bool, Option<String>);
+    let row: Option<ActiveTurnRow> = sqlx::query_as(
         "SELECT s.active_turn_id,s.kind,t.event_seq,t.persisted_at,
                 COALESCE(json_extract(e.settlement_json,'$.type')='waitingForInput',0),
                 COALESCE(c.cancellation_requested,0),

@@ -174,13 +174,65 @@ impl UserWorkspaceMemoryReader for MissingUserWorkspaceMemory {
 }
 
 impl SkillRootsResolver for TestSkillRootsResolver {
+    fn publication_available(&self) -> bool {
+        true
+    }
+
     fn skill_roots(&self, kernel_config: &AgentKernelConfig) -> TalosResult<SkillRoots> {
         Ok(SkillRoots {
-            roots: Vec::new(),
+            roots: vec![talos_skills::SkillRoot {
+                path: Path::new(&kernel_config.workspace_dir).join(".system"),
+                scope: talos_skills::SkillScope::System,
+                read_only: true,
+                source_plugin: None,
+                source_install: None,
+            }],
             state_path: Path::new(&kernel_config.workspace_dir).join("skills-state.json"),
             max_skill_md_bytes: kernel_config.skills.max_skill_md_bytes,
             max_available_summary_bytes: kernel_config.skills.max_available_summary_bytes,
         })
+    }
+}
+
+#[tokio::test]
+async fn running_turn_projects_the_portable_skill_into_model_input_only() {
+    let home = tempfile::tempdir().unwrap();
+    let directory = home.path().join(".system/artifacts");
+    std::fs::create_dir_all(&directory).unwrap();
+    let resource = talos_skills::builtin_skills()
+        .find(|s| s.name == "artifacts")
+        .unwrap();
+    std::fs::write(directory.join("SKILL.md"), resource.contents).unwrap();
+    let provider = provider(home.path());
+    let mut context = context(AgentTurnRef::new("current", "active"), home.path());
+    let input = talos_agent_kernel::UserInput {
+        text: "Deliver with $artifacts".into(),
+        file_ids: Vec::new(),
+    };
+    let active = crate::execution::prepare_live_input(&provider, &context, input.clone())
+        .await
+        .unwrap();
+    assert_eq!(active.input, input);
+    assert_eq!(
+        active
+            .message
+            .content
+            .matches("talos artifacts publish --session current")
+            .count(),
+        1
+    );
+    for kind in [
+        talos_types::SessionKind::Primary,
+        talos_types::SessionKind::Work,
+    ] {
+        context.session.session_kind = kind;
+        let active = crate::execution::prepare_live_input(&provider, &context, input.clone())
+            .await
+            .unwrap();
+        assert!(!active
+            .message
+            .content
+            .contains("talos artifacts publish --session current"));
     }
 }
 

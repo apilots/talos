@@ -1,5 +1,6 @@
 //! Owner-scoped Agent Team grouping, Leader handoff, Team move, and deletion guards.
 use super::*;
+use crate::sqlite_helpers::StorageTxQueryExt;
 mod leadership;
 use talos_storage::StorageTransaction;
 use talos_types::AgentRole;
@@ -63,6 +64,18 @@ fn decode_team_row(row: &talos_storage::Row) -> TalosResult<AgentTeamRecord> {
         created_at: row.req_i64("created_at", ERR_TEAM)?,
         updated_at: row.req_i64("updated_at", ERR_TEAM)?,
     })
+}
+
+pub(super) async fn has_unresolved_operations(
+    tx: &mut dyn StorageTransaction,
+    agent_id: &str,
+) -> TalosResult<bool> {
+    tx.exists(
+        "SELECT 1 FROM agent_operations WHERE state IN ('pending','admitted','detached')
+         AND (sender=? OR recipient=?)",
+        &[agent_id, agent_id],
+    )
+    .await
 }
 
 async fn team_has_leader(
@@ -495,6 +508,12 @@ impl SqliteAgentStore {
             let Some(row) = rows.first() else {
                 return Ok(());
             };
+            if has_unresolved_operations(transaction.as_mut(), agent_id).await? {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "Resolve pending Agent deliveries before deleting this Agent.",
+                ));
+            }
             let team_id = row.opt_non_empty("team_id");
             let role = decode_role(row.opt_non_empty("role"))?;
             if role == Some(AgentRole::Leader) {

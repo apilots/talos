@@ -16,7 +16,9 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{AgentProviderKind, AgentTurnRef, SessionKind};
 use tokio::sync::watch;
 
+mod binding;
 mod marker;
+use binding::Binding;
 
 tokio::task_local! {
     static TURN_TOKEN: u64;
@@ -88,30 +90,6 @@ struct CleanupReceipt {
 pub(crate) enum CleanupOperation {
     Session(SessionMaintenance),
     Dream,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Binding {
-    #[serde(default)]
-    session_kind: SessionKind,
-    provider_kind: AgentProviderKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    bound_agent_id: Option<String>,
-    workspace_id: String,
-    user_id: String,
-}
-
-impl From<&AgentSessionContext> for Binding {
-    fn from(context: &AgentSessionContext) -> Self {
-        Self {
-            session_kind: context.session_kind,
-            provider_kind: context.provider_kind,
-            bound_agent_id: context.bound_agent_id.clone(),
-            workspace_id: context.workspace.workspace_id.clone(),
-            user_id: context.workspace.user_id.clone(),
-        }
-    }
 }
 
 #[derive(Debug)]

@@ -108,16 +108,6 @@ impl super::SessionService {
         } else {
             talos_types::SessionKind::Primary
         };
-        if let Some(record) = self.load_record(&d.target_session).await? {
-            if record.bound_agent_id.as_deref() != Some(&d.recipient)
-                || record.user_id != d.user_id
-                || record.session_kind != kind
-                || record.project_id != d.project_id
-            {
-                return Err(talos_error::TalosError::authorization_denied());
-            }
-            return Ok(record);
-        }
         let env = self
             .local_environment(talos_types::LOCAL_COMPUTER_ID, &d.user_id)
             .await?;
@@ -136,6 +126,17 @@ impl super::SessionService {
                 && definition.conversation_session_id.as_ref() != Some(&d.target_session))
         {
             return Err(talos_error::TalosError::authorization_denied());
+        }
+        if let Some(record) = self.load_record(&d.target_session).await? {
+            if record.bound_agent_id.as_deref() != Some(&d.recipient)
+                || record.provider_kind != definition.provider_kind
+                || record.user_id != d.user_id
+                || record.session_kind != kind
+                || record.project_id != d.project_id
+            {
+                return Err(talos_error::TalosError::authorization_denied());
+            }
+            return Ok(record);
         }
         let workspace = env.workspace_info(ctx).await?;
         self.create_session_with_tree_identity(

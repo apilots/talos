@@ -10,6 +10,7 @@ description = "Shared ACP V2 SDK implementation of the Talos Agent Provider"
 talos-config.workspace = true
 talos-logging.workspace = true
 talos-prompt.workspace = true
+talos-skills.workspace = true
 talos-memory.workspace = true
 base64.workspace = true
 sha2.workspace = true
@@ -29,6 +30,11 @@ similar = "2.7"
 tokio = { workspace = true, features = ["process", "io-util"] }
 tempfile = "3"
 tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+process-wrap = { version = "9.1.0", default-features = false, features = ["tokio1", "creation-flags", "job-object", "kill-on-drop"] }
+tokio-util = { workspace = true, features = ["compat"] }
+windows = { version = "0.62.2", features = ["Win32_System_Threading"] }
 
 [lints]
 workspace = true

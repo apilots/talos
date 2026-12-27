@@ -76,6 +76,25 @@ impl TimelineEventService {
         let scope = self
             .history_source(&active_turn.identity.session_id)
             .await?;
+        // The owner can answer the exact pending action without reading the
+        // private brief, checkpoint, or tool events.
+        if scope.session_kind == talos_types::SessionKind::Work {
+            let pending_input = if active_turn.state == ActiveTurnState::WaitingForInput {
+                self.active_waiting_input(&scope, &active_turn.identity)
+                    .await?
+            } else {
+                None
+            };
+            return Ok(ActiveTurnSnapshot {
+                active_turn,
+                last_sequence: 0,
+                last_event_seq: through,
+                messages: vec![],
+                metrics: Default::default(),
+                pending_input,
+                notices: vec![],
+            });
+        }
         let (last_sequence, messages, metrics, pending_input) =
             if scope.session_kind == talos_types::SessionKind::Primary {
                 // Never reduce raw execution events into a public Primary active snapshot.

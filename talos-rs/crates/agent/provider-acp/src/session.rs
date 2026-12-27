@@ -1,4 +1,5 @@
 mod compact;
+mod process;
 mod turn;
 
 use std::sync::Arc;
@@ -27,6 +28,8 @@ pub struct AcpSession {
     binding_key: AcpBindingKey,
     terminal_stop_grace: Option<std::time::Duration>,
     concurrent_prompts: bool,
+    pub(crate) inspection: tokio::sync::RwLock<()>,
+    connection: Mutex<Option<crate::connection::Connection>>,
     live: Mutex<Option<LiveSession>>,
     work: crate::connection::SessionWork,
 }
@@ -35,6 +38,7 @@ struct LiveSession {
     connection: Handle,
     binding: Binding,
     native: NativeSession,
+    idle_close: Option<tokio::sync::oneshot::Receiver<AgentResult<()>>>,
     foreground: Option<Foreground>,
     pending: Option<PendingInteraction>,
     prompt: Prompt,
@@ -107,6 +111,8 @@ impl AcpSession {
             binding_key,
             terminal_stop_grace,
             concurrent_prompts,
+            inspection: Default::default(),
+            connection: Mutex::new(None),
             live: Mutex::new(None),
             work: Default::default(),
         }
@@ -116,10 +122,35 @@ impl AcpSession {
         crate::is_primary_session(&self.context)
     }
 
-    async fn handle(&self) -> AgentResult<Handle> {
-        self.provider
-            .handle_for(self.is_primary(), self.concurrent_prompts)
-            .await
+    fn check_binding_policy(&self, binding: &Binding) -> AgentResult<()> {
+        binding.require_policy(
+            self.is_primary(),
+            self.provider.has_isolated_primary_process(),
+            self.provider.primary_preferred_modes,
+        )?;
+        Ok(())
+    }
+
+    async fn validate_resumed_mode(
+        &self,
+        binding: &Binding,
+        native: &NativeSession,
+    ) -> AgentResult<()> {
+        if self.is_primary()
+            && binding.primary_mode().is_none()
+            && crate::permissions::select_primary_mode(
+                native,
+                self.provider.primary_preferred_modes,
+            )
+            .is_some()
+        {
+            let _ = native.session.close().await;
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Primary ACP Session binding is missing the required restrictive mode policy",
+            ));
+        }
+        Ok(())
     }
 
     /// Native replay requires an exclusive attachment. Never detach a live
@@ -162,11 +193,7 @@ impl AcpSession {
         }
         if let Some(binding) = &prior {
             binding.require_cwd(&cwd)?;
-            binding.require_policy(
-                self.is_primary(),
-                self.provider.has_isolated_primary_process(),
-                self.provider.primary_preferred_modes,
-            )?;
+            self.check_binding_policy(binding)?;
         }
         let cancellation = turn.control.cancellation();
         let connection = tokio::select! {
@@ -185,28 +212,10 @@ impl AcpSession {
             .map(prompt::instructions_fingerprint);
         let (binding, native) = match prior {
             Some(binding) => {
-                let saved_mode = binding.require_policy(
-                    self.is_primary(),
-                    self.provider.has_isolated_primary_process(),
-                    self.provider.primary_preferred_modes,
-                )?;
                 let native = connection
                     .resume(&binding.session_id, &cwd, self.work.clone(), instructions)
                     .await?;
-                if self.is_primary()
-                    && saved_mode.is_none()
-                    && crate::permissions::select_primary_mode(
-                        &native,
-                        self.provider.primary_preferred_modes,
-                    )
-                    .is_some()
-                {
-                    let _ = native.session.close().await;
-                    return Err(TalosError::new(
-                        ErrorCode::Conflict,
-                        "Primary ACP Session binding is missing the required restrictive mode policy",
-                    ));
-                }
+                self.validate_resumed_mode(&binding, &native).await?;
                 (binding, native)
             }
             None => {
@@ -245,7 +254,13 @@ impl AcpSession {
     // Only a read can restore observation. Never replay a prompt, approval or
     // cancellation on a replacement attachment.
     async fn work_connection(&self, binding: &Binding, restore: bool) -> AgentResult<Handle> {
-        if let Some(connection) = self.provider.existing_handle_for(self.is_primary()).await {
+        self.check_binding_policy(binding)?;
+        // Consume a late successful close before considering the route. An
+        // active foreground still owns the lock and permits concurrent reads.
+        if let Ok(mut state) = self.live.try_lock() {
+            LiveSession::discard_disconnected(&mut state);
+        }
+        if let Some(connection) = self.existing_handle().await {
             if connection.owns_work(&binding.session_id, &self.work) {
                 return Ok(connection);
             }
@@ -280,6 +295,7 @@ impl AcpSession {
                 instructions,
             )
             .await?;
+        self.validate_resumed_mode(binding, &native).await?;
         *state = Some(LiveSession::new(
             connection.clone(),
             binding.clone(),
@@ -306,6 +322,7 @@ impl LiveSession {
             connection,
             binding,
             native,
+            idle_close: None,
             foreground: None,
             pending: None,
             prompt: Prompt::default(),
@@ -335,6 +352,33 @@ impl LiveSession {
 }
 
 impl AgentSession for AcpSession {
+    fn idle_since(&self) -> Option<tokio::time::Instant> {
+        self.process_idle_since()
+    }
+
+    async fn release_idle(&self, since: tokio::time::Instant) -> AgentResult<()> {
+        self.release_idle_process(since).await
+    }
+
+    async fn native_session_title(&self) -> AgentResult<Option<String>> {
+        let _inspection = self.inspection.read().await;
+        let Some(connection) = self.existing_handle().await else {
+            return Ok(None);
+        };
+        let Some(binding) =
+            Binding::load(self.provider.bindings.as_ref(), &self.binding_key).await?
+        else {
+            return Ok(None);
+        };
+        Ok(connection.title(&binding.session_id).await)
+    }
+
+    async fn supports_dynamic_input(&self) -> bool {
+        self.existing_handle()
+            .await
+            .is_some_and(|handle| handle.capabilities().dynamic_input)
+    }
+
     fn has_live_continuation(&self, continuation: &AgentContinuationRef) -> AgentResult<bool> {
         let mut state = self.live.try_lock().map_err(|_| busy())?;
         LiveSession::discard_disconnected(&mut state);
@@ -361,6 +405,7 @@ impl AgentSession for AcpSession {
         action: talos_types::SessionActivityAction,
     ) -> AgentResult<Option<talos_types::SessionActivityResponse>> {
         use talos_types::{SessionActivityAction as Action, SessionActivityResponse as Response};
+        let _inspection = self.inspection.read().await;
         if action == Action::AccountStatus {
             let handle = self.handle().await?;
             talos_fs::create_directory(&self.context.workspace.root, true)?;
@@ -431,6 +476,7 @@ impl AgentSession for AcpSession {
     }
 
     async fn fork(&self, target: &AgentSessionContext, at_turn_id: &str) -> AgentResult<bool> {
+        let _inspection = self.inspection.read().await;
         let connection = self.handle().await?;
         if !connection.can_fork() {
             return Err(TalosError::new(
@@ -575,8 +621,7 @@ impl AgentSession for AcpSession {
             }
             let (blocks, context) = prompt::build_turn(
                 &turn,
-                &self.provider.attachment_reader,
-                self.provider.memory_reader.as_ref(),
+                &self.provider,
                 &live.binding.context,
                 live.delivered_instructions.as_deref(),
                 &live.connection.prompt_capabilities(),
@@ -668,6 +713,7 @@ impl AgentSession for AcpSession {
         &self,
         params: SessionCompactionParams,
     ) -> AgentResult<SessionCompactionResult> {
+        let _inspection = self.inspection.read().await;
         self.compact_session(params).await
     }
 
@@ -701,6 +747,7 @@ impl AgentSession for AcpSession {
     }
 
     async fn close(&self, control: AgentOperationControl) -> AgentResult<()> {
+        let _exclusive = self.inspection.write().await;
         let mut state = self.live.lock().await;
         LiveSession::discard_disconnected(&mut state);
         if let Some(live) = state.as_mut() {
@@ -717,6 +764,15 @@ impl AgentSession for AcpSession {
                 }
             }
             state.take();
+        }
+        let mut slot = self.connection.lock().await;
+        if let Some(connection) = slot.take() {
+            // Always reap the driver, but do not replay a prior transport failure.
+            let connected = connection.handle().is_some();
+            let result = connection.shutdown().await;
+            if connected {
+                result?;
+            }
         }
         Ok(())
     }

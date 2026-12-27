@@ -192,9 +192,10 @@ impl DecisionContext<'_> {
                                 Purpose::Request => {
                                     self.ancestors.len() < 8 && !self.ancestors.contains(peer)
                                 }
-                                Purpose::Clarification | Purpose::Update => {
-                                    self.requester == Some(peer.as_str())
+                                Purpose::Clarification => {
+                                    requests.len() == 1 && self.requester == Some(peer.as_str())
                                 }
+                                Purpose::Update => self.requester == Some(peer.as_str()),
                                 Purpose::Answer => self.question_from == Some(peer.as_str()),
                             }
                     })

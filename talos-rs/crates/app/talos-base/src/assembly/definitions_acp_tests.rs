@@ -1,11 +1,3 @@
-#[cfg(any(
-    feature = "acp-codex",
-    feature = "acp-claude",
-    feature = "acp-antigravity",
-    feature = "acp-pi"
-))]
-use std::sync::Arc;
-
 use agent_protocol::{
     AgentDefinitionCreateParams, AgentDefinitionDeleteParams, EnvironmentContext, ModelListParams,
 };
@@ -487,9 +479,21 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             AgentProviderKind::Kernel => unreachable!(),
         };
         assert_eq!(catalog.permission_modes, modes);
+        // Native permission overrides and additional inputs belong to a registered Work root.
         let mut params = run(&execution, Some(id), "ignored-personal-session");
+        let root = format!("{id}-work");
+        super::acp_tests::register_agent_roots(
+            &config.talos_paths().sqlite_db,
+            "owner",
+            id,
+            &params.context.session.session_id,
+            Some(&root),
+        )
+        .await;
+        params.context.session.session_kind = talos_types::SessionKind::Work;
+        params.context.session.session_id = root;
         params.context.model = None;
-        let mut selection = catalog.default_model_selection;
+        let mut selection = catalog.default_model_selection.clone();
         if kind == AgentProviderKind::Codex {
             assert_eq!(catalog.default_permission_mode, Some(ApproveForMe));
             assert_eq!(selection.model_ref.id, "opaque-large");
@@ -516,8 +520,8 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             execution.use_local_resources(move |_| {
                 Box::pin(async move {
                     Ok(SessionResources {
-                        attachment_reader: Arc::new(InvocationFile(note)),
-                        tool_image_store: Arc::new(UnusedFiles),
+                        attachment_reader: std::sync::Arc::new(InvocationFile(note)),
+                        tool_image_store: std::sync::Arc::new(UnusedFiles),
                         session_owner: None,
                     })
                 })
@@ -582,7 +586,7 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
                     environment.session_activity(
                         context(),
                         talos_types::SessionActivityRequest {
-                            session_kind: talos_types::SessionKind::Primary,
+                            session_kind: params.context.session.session_kind,
                             provider_kind: kind,
                             bound_agent_id: Some(id.into()),
                             session_id: params.context.session.session_id.clone(),
@@ -740,21 +744,19 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             )
             .await
             .unwrap();
+        // Work settings persist on its native Session and never change the Primary catalog.
         assert_eq!(
-            current.default_model_selection.model_ref,
-            selection.model_ref
+            current.default_model_selection,
+            catalog.default_model_selection
         );
-        for (name, value) in selection.agent_options.unwrap() {
-            assert_eq!(
-                current
-                    .agent_options
-                    .iter()
-                    .find(|option| option.id == name)
-                    .unwrap()
-                    .current,
-                value
-            );
-        }
+        assert_eq!(current.agent_options, catalog.agent_options);
+        let native: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(home.path().join(format!("{id}.native-1.json"))).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(native["model"], selection.model_ref.id);
+        assert_eq!(native["reasoning"], "high");
+        assert_eq!(native["fast"], true);
         let calls = std::fs::read_to_string(home.path().join(format!("{id}.jsonl")))
             .unwrap()
             .lines()

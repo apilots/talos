@@ -52,7 +52,8 @@ const HANDOFF_DISPOSITION: &str = "
          AND json_extract(t.notice_json,'$.notice.content.data.kind')='handoff' THEN (
         SELECT CASE
             WHEN r.operation_id IS NOT NULL THEN
-                CASE WHEN r.state='stopped' AND r.admitted_turn IS NULL THEN 'stopped' END
+                CASE WHEN r.state='stopped' AND r.admitted_turn IS NULL THEN 'stopped'
+                     WHEN r.state='replaced' THEN 'activity' END
             WHEN MAX(o.state IN ('pending','admitted','detached')) THEN NULL
             WHEN MAX(o.state='stopped') THEN 'stopped'
             WHEN MAX(o.state='replaced') THEN 'activity'

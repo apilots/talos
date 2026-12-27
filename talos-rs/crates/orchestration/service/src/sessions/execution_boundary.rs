@@ -62,11 +62,17 @@ impl SessionService {
             .map_or(0, |state| state.history_cursor.history_generation))
     }
 
-    pub(crate) async fn ensure_history_supported(&self, session_id: &str) -> TalosResult<()> {
-        if self.session_store.is_inherited_history(session_id).await? {
+    pub(crate) async fn ensure_history_supported(
+        &self,
+        session: &talos_store::session::SessionBinding,
+    ) -> TalosResult<()> {
+        if self.session_store.is_inherited_history(&session.id).await? {
             return Ok(());
         }
-        self.ensure_execution_supported(session_id).await
+        if session.session_kind == talos_types::SessionKind::Work {
+            return Err(TalosError::authorization_denied());
+        }
+        self.ensure_execution_supported(&session.id).await
     }
 
     pub(crate) async fn ensure_execution_supported(&self, session_id: &str) -> TalosResult<()> {

@@ -203,10 +203,10 @@ impl SqliteExecutionStore {
     pub async fn pending_agent_deliveries(
         &self,
         after: Option<(i64, &str)>,
-    ) -> TalosResult<Vec<(i64, String)>> {
+    ) -> TalosResult<Vec<(i64, String, i64)>> {
         let (offset, id) = after.unwrap_or((0, ""));
         sqlx::query_as(
-            "SELECT o.source_offset,o.operation_id FROM agent_operations o
+            "SELECT o.source_offset,o.operation_id,o.revision FROM agent_operations o
              JOIN execution_events e ON e.event_offset=o.source_offset
              WHERE o.state='pending' AND e.settled=1 AND (o.source_offset,o.operation_id)>(?,?)
              ORDER BY o.source_offset,o.operation_id LIMIT 32",

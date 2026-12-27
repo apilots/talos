@@ -34,9 +34,9 @@ impl TurnService {
             if page.is_empty() {
                 return;
             }
-            after = page.last().cloned();
-            for (_, id) in page {
-                if let Err(e) = Box::pin(self.dispatch_agent_operation(&id)).await {
+            after = page.last().map(|(offset, id, _)| (*offset, id.clone()));
+            for (_, id, revision) in page {
+                if let Err(e) = Box::pin(self.dispatch_agent_operation(&id, revision)).await {
                     if !e.is_code(ErrorCode::ActiveTurnRunning)
                         && !e.is_code(ErrorCode::SessionHeld)
                         && !e.is_code(ErrorCode::Conflict)
@@ -51,7 +51,7 @@ impl TurnService {
                                     | ErrorCode::SessionNotFound
                             )
                         {
-                            if let Err(error) = store.reject_agent_delivery(&id).await {
+                            if let Err(error) = store.reject_agent_delivery(&id, revision).await {
                                 talos_logging::report_error(&error);
                             }
                         }
@@ -61,11 +61,14 @@ impl TurnService {
         }
     }
 
-    async fn dispatch_agent_operation(&self, id: &str) -> TalosResult<()> {
+    async fn dispatch_agent_operation(&self, id: &str, revision: i64) -> TalosResult<()> {
         let store = self.core.execution_store()?;
         let Some(d) = store.agent_delivery(id).await? else {
-            return store.reject_agent_delivery(id).await;
+            return store.reject_agent_delivery(id, revision).await;
         };
+        if d.revision != revision {
+            return Ok(());
+        }
         let session = &d.target_session;
         let lease = self.pin_session(session)?;
         let lock = self.queue.lock_dispatch(session).await;

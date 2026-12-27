@@ -70,7 +70,7 @@ impl TalosService {
         crate::timeline::TimelineSubscriptionService,
     )> {
         let session = self.access.load_history_session(actor, session_id).await?;
-        self.sessions.ensure_history_supported(session_id).await?;
+        self.sessions.ensure_history_supported(&session).await?;
         let scope = self.sessions.build_agent_session_context(&session).await?;
         Ok((session, self.events.for_session(scope)))
     }
@@ -80,8 +80,18 @@ impl TalosService {
         actor: &Actor,
         session_id: &str,
     ) -> ServiceResult<talos_agent_api::SessionActiveTurnResponse> {
-        let events = self.history_reader(actor, session_id).await?;
-        events.event_service().read_active_turn(session_id).await
+        let session = self.access.load_history_session(actor, session_id).await?;
+        if session.session_kind == talos_types::SessionKind::Work {
+            self.sessions.ensure_execution_supported(session_id).await?;
+        } else {
+            self.sessions.ensure_history_supported(&session).await?;
+        }
+        let scope = self.sessions.build_agent_session_context(&session).await?;
+        self.events
+            .for_session(scope)
+            .event_service()
+            .read_active_turn(session_id)
+            .await
     }
 
     pub async fn recover_timeline(

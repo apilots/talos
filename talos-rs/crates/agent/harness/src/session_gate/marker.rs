@@ -20,19 +20,12 @@ impl SessionGate {
     }
 
     fn decode_marker(bytes: &[u8]) -> TalosResult<Marker> {
-        let mut marker: Marker = serde_json::from_slice(bytes).map_err(|error| {
+        serde_json::from_slice(bytes).map_err(|error| {
             TalosError::internal_with_source(
                 "Execution marker is invalid; recovery is required.",
                 error,
             )
-        })?;
-        // Before kinds were persisted, every dedicated Agent used its fixed conversation.
-        if marker.binding.session_kind == SessionKind::Standard
-            && marker.binding.bound_agent_id.is_some()
-        {
-            marker.binding.session_kind = SessionKind::Primary;
-        }
-        Ok(marker)
+        })
     }
 
     pub(super) fn visit_markers(

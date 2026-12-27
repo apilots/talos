@@ -35,6 +35,11 @@ fn a_peer_can_ask_its_requester_but_cannot_delegate_back_or_invent_authority() {
     assert!(context
         .decide(&question.replace("clarification", "update"))
         .is_err());
+    let batch = r#"{"v":1,"action":"message","requests":[{"agentId":"g1","text":"Which project?","purpose":"clarification"},{"agentId":"turing","text":"Inspect"}]}"#;
+    assert!(context.decide(batch).is_err());
+    assert!(context
+        .decide(&batch.replace("clarification", "update"))
+        .is_ok());
     for invalid in [
         r#"{"v":1,"action":"cancel","requestId":"unverified"}"#,
         r#"{"v":1,"action":"reply","text":"yes","approved":true}"#,

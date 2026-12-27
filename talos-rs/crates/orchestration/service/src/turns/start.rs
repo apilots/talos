@@ -199,9 +199,6 @@ impl TalosService {
                 "Session providerKind binding is immutable.",
             ));
         }
-        if session.session_kind == talos_types::SessionKind::Work {
-            return Err(TalosError::authorization_denied());
-        }
         if session.session_kind == talos_types::SessionKind::Primary
             && (request.project_id.is_some() || request.current_directory.is_some())
         {

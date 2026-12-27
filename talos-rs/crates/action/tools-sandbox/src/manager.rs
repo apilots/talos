@@ -29,6 +29,7 @@ pub(crate) enum LocalSandboxTarget {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ToolSandboxContext {
+    session_kind: Option<talos_types::SessionKind>,
     pub(crate) invocation: ToolInvocationIdentity,
     pub(crate) effective_policy: EffectiveToolPermissionPolicy,
     pub(crate) user_mode: UserPermissionMode,
@@ -38,6 +39,7 @@ pub(crate) struct ToolSandboxContext {
 impl ToolSandboxContext {
     pub(crate) fn new(
         invocation: ToolInvocationIdentity,
+        session_kind: Option<talos_types::SessionKind>,
         effective_policy: EffectiveToolPermissionPolicy,
         user_mode: UserPermissionMode,
         platform: Option<SandboxProviderPlatform>,
@@ -58,6 +60,7 @@ impl ToolSandboxContext {
         }
         Ok(Self {
             invocation,
+            session_kind,
             effective_policy,
             user_mode,
             target,
@@ -76,6 +79,7 @@ struct SandboxProviderRegistration {
 }
 
 pub(crate) struct SandboxManager {
+    pub(crate) gateway: talos_types::harness_gateway::HarnessGateway,
     platform: Option<SandboxProviderPlatform>,
     providers: Vec<SandboxProviderRegistration>,
     unavailable: Option<ToolSandboxProviderDiagnostic>,
@@ -126,6 +130,7 @@ impl SandboxManager {
             None => Vec::new(),
         };
         Self {
+            gateway: Default::default(),
             platform,
             providers,
             unavailable,
@@ -141,6 +146,19 @@ impl SandboxManager {
         command: ToolProcessCommand,
         context: &ToolSandboxContext,
     ) -> Result<PreparedToolCommand, TalosSandboxError> {
+        let mut command = command;
+        if !context.is_noop() {
+            command
+                .env
+                .retain(|name, _| allowed_sandbox_environment(name));
+        }
+        if context.session_kind == Some(talos_types::SessionKind::Standard)
+            && context.invocation.tool_name.eq_ignore_ascii_case("bash")
+        {
+            self.gateway.apply(&mut command.env);
+        } else {
+            talos_types::harness_gateway::HarnessGateway::clear_overrides(&mut command.env);
+        }
         match context.target {
             LocalSandboxTarget::Noop => NoopBackend::prepare(command, context),
             LocalSandboxTarget::Provider(platform) => {
@@ -301,9 +319,6 @@ impl SandboxExecutionCompiler {
         if context.effective_policy.sandbox != SandboxCapability::Enabled {
             return Err(TalosSandboxError::InvalidLocalExecutionContext);
         }
-        command
-            .env
-            .retain(|name, _| allowed_sandbox_environment(name));
         let private_tmp = tempfile::Builder::new()
             .prefix("talos-sandbox-")
             .tempdir()

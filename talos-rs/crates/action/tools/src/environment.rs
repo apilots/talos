@@ -256,6 +256,10 @@ fn limit_environment(environment: &mut BTreeMap<String, String>) -> TalosResult<
         ("TMPDIR", MAX_ENVIRONMENT_VALUE_BYTES),
         ("TERM", "xterm-256color".len()),
         ("xcrun_nocache", "1".len()),
+        // Host launch values are applied after the ordinary export filter.
+        ("TALOS_HOME", MAX_ENVIRONMENT_VALUE_BYTES),
+        ("TALOS_GATEWAY_URL", "https://127.0.0.1:65535".len()),
+        ("TALOS_SYSTEM_TOKEN", 128),
     ];
     for (name, value_bytes) in injections {
         entries += 1;

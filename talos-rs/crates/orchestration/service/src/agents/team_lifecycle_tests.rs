@@ -324,6 +324,39 @@ async fn merge_through_existing_agent(provider: AgentProviderKind) {
         new_successor: None,
         confirm: false,
     };
+    // Even without a running Turn a detached request still owes its sender a result.
+    sqlx::raw_sql(
+        "INSERT INTO agent_decisions(source_offset,request_id) VALUES(1,'request');
+         INSERT INTO agent_operations(operation_id,source_offset,sender,recipient,purpose,request_id,
+            target_session,target_generation,revision,brief,state,created_at)
+         VALUES('request',1,'alpha','beta','request','request','target',0,0,'Review','detached',1);"
+    ).execute(storage.pool()).await.unwrap();
+    assert!(!service
+        .merge_agent(&actor, request.clone())
+        .await
+        .unwrap()
+        .conflicts
+        .is_empty());
+    for state in ["detached", "pending", "admitted"] {
+        sqlx::query("UPDATE agent_operations SET state=? WHERE operation_id='request'")
+            .bind(state)
+            .execute(storage.pool())
+            .await
+            .unwrap();
+        let delete = talos_types::AgentDeleteRequest {
+            agent_ref: target.summary.agent_ref.clone(),
+            expected_definition_revision: target.definition.definition_revision,
+        };
+        assert!(service
+            .delete_agent(&actor, delete)
+            .await
+            .unwrap_err()
+            .is_code(talos_error::ErrorCode::Conflict));
+    }
+    sqlx::query("UPDATE agent_operations SET state='failed' WHERE operation_id='request'")
+        .execute(storage.pool())
+        .await
+        .unwrap();
     let preview = service.merge_agent(&actor, request.clone()).await.unwrap();
     assert!(!preview.committed && preview.conflicts.is_empty());
     assert_eq!(preview.leader_agent_id, "beta");

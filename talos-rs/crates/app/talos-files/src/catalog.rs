@@ -38,6 +38,10 @@ impl FileService {
         let Some(session) = history.session_scope(id).await? else {
             return Ok(Some(ids));
         };
+        if session.session_kind == talos_types::SessionKind::Work {
+            // Work delivers selected files through its owner's public reply.
+            return Ok(Some(BTreeSet::new()));
+        }
         if session.session_kind == talos_types::SessionKind::Primary {
             // Only explicit publications, user attachments and public replies are visible.
             ids.extend(history.primary_file_ids(&session).await?);

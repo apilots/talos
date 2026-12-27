@@ -457,14 +457,7 @@ async fn v1_concurrent_steering_settles_only_after_all_in_flight_prompts_end() {
     })
     .await
     .unwrap();
-    finished(
-        invoke(
-            harness,
-            fixture.params("session-2", "release-v1-turn", "release-v1"),
-        )
-        .await
-        .1,
-    );
+    fixture.signal("release-v1").await;
     while idle_exec.events.recv().await.is_some() {}
     finished(idle_exec.settlement.recv().await.unwrap());
     let mut late_input = input_params(&idle_race_id, "late-v1-steer");
@@ -777,6 +770,10 @@ async fn cold_refresh_preserves_missing_observations_and_replaces_verified_ones(
 
     // Discover the snapshot path without warming the inactive model's cache entry.
     let mut seed = catalog(false).await.unwrap().unwrap();
+    assert!(fixture
+        .requests()
+        .iter()
+        .any(|call| call["event"] == "stdin_eof"));
     let path = std::fs::read_dir(fixture._home.path().join("native-bindings/acp/fixture"))
         .unwrap()
         .next()
@@ -934,4 +931,58 @@ async fn acp_turn_setup_sdk_error_redacts_public_error_and_retains_private_diagn
     assert_eq!(failure.error.code, ErrorCode::ProviderUnavailable);
     assert_eq!(failure.error.message, "ACP Agent operation failed");
     fixture.shutdown().await;
+}
+
+#[tokio::test]
+async fn cold_primary_compaction_restores_restrictive_mode_before_prompt() {
+    let provider = |home: &Path, log: &Path, store| {
+        make_provider(home, log, store, "agent.py")
+            .supports_compaction()
+            .with_primary_modes(&["default"])
+    };
+    let mut fixture = Fixture::with_provider(provider).await;
+    fixture.session.session_kind = talos_types::SessionKind::Primary;
+    register_agent_roots(
+        &fixture._home.path().join("execution.sqlite"),
+        "user-1",
+        TEST_AGENT_ID,
+        "session-1",
+        None,
+    )
+    .await;
+    fixture.run_ok("session-1", "t1", "fast").await;
+    fixture.shutdown().await;
+
+    // The adapter retained a more permissive mode outside the Talos process.
+    let saved = fixture.log.with_extension("native-1.json");
+    let mut native: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
+    native["mode"] = "auto".into();
+    std::fs::write(saved, serde_json::to_vec(&native).unwrap()).unwrap();
+    let harness = bind_harness_for_test(
+        fixture.session.provider_kind,
+        Some(TEST_AGENT_ID),
+        provider(fixture._home.path(), &fixture.log, fixture.journal.clone()),
+        fixture.journal.clone(),
+    );
+    let (_, settlement) =
+        run_compaction(harness.as_ref(), fixture.session.clone(), "session-1", "t2").await;
+    finished(settlement);
+    let calls = fixture.requests();
+    let resume = calls
+        .iter()
+        .position(|c| c["method"] == "session/resume")
+        .unwrap();
+    let compact = calls
+        .iter()
+        .position(|c| {
+            c["method"] == "session/prompt" && c["params"]["prompt"][0]["text"] == "/compact"
+        })
+        .unwrap();
+    assert!(calls[resume..compact]
+        .iter()
+        .any(|c| c["method"] == "session/set_config_option"
+            && c["params"]["configId"] == "mode"
+            && c["params"]["value"] == "default"));
+    shutdown_harness(harness.as_ref()).await;
 }

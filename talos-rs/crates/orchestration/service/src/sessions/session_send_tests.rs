@@ -144,6 +144,8 @@ async fn agent_send_replays_in_the_scoped_workspace_and_denies_session_send() {
                 "private-evidence".into()
             } else if has_input("private-evidence") {
                 r#"{"v":1,"action":"reply","text":"review-passed"}"#.into()
+            } else if has_input("Task could not be admitted.") {
+                r#"{"v":1,"action":"reply","text":"Peer unavailable"}"#.into()
             } else if has_input("review-passed") {
                 r#"{"v":1,"action":"reply","text":"Finished"}"#.into()
             } else if turn.context.session.bound_agent_id.as_deref() == Some("peer-reviewer") {
@@ -214,7 +216,7 @@ async fn agent_send_replays_in_the_scoped_workspace_and_denies_session_send() {
         .create_agent(&alice, create(agent_id, "Personal Helper"))
         .await
         .unwrap();
-    service
+    let peer = service
         .create_agent(&alice, create("peer-reviewer", "Peer Reviewer"))
         .await
         .unwrap();
@@ -250,42 +252,105 @@ async fn agent_send_replays_in_the_scoped_workspace_and_denies_session_send() {
             &alice,
             talos_types::AgentSendRequest {
                 text: "different".into(),
-                ..request
+                ..request.clone()
             }
         )
         .await
         .unwrap_err()
         .is_code(ErrorCode::IdempotencyConflict));
 
-    let public = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        loop {
-            let page = service
-                .get_session_history(
-                    &alice,
-                    talos_types::SessionHistoryRequest {
-                        passive: false,
-                        session_id: session_id.clone(),
-                        cursor: None,
-                        sort: None,
-                        limit: Some(5),
-                    },
-                )
-                .await
-                .unwrap();
-            if page.data.len() >= 2 {
-                break serde_json::to_string(&page).unwrap();
+    let wait_for_history = async |count: usize| {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let page = service
+                    .get_session_history(
+                        &alice,
+                        talos_types::SessionHistoryRequest {
+                            passive: false,
+                            session_id: session_id.clone(),
+                            cursor: None,
+                            sort: None,
+                            limit: Some(5),
+                        },
+                    )
+                    .await
+                    .unwrap();
+                if page.data.len() >= count {
+                    break serde_json::to_string(&page).unwrap();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(30)).await;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
-        }
-    })
-    .await
-    .unwrap();
+        })
+        .await
+        .unwrap()
+    };
+    let public = wait_for_history(2).await;
     assert!(public.contains("Finished"), "{public}");
     assert!(
         !public.contains("private-evidence")
             && !public.contains("Inspect")
             && !public.contains("review-passed")
     );
+    let work: String =
+        sqlx::query_scalar("SELECT current_root FROM agent_work WHERE owner_id='peer-reviewer'")
+            .fetch_one(talos_store::test_fixtures::pool(&runtime.store))
+            .await
+            .unwrap();
+    assert!(service
+        .delete_session(&alice, &session_id)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+    assert!(service
+        .delete_session(&alice, &work)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    assert!(service
+        .clear_session(&alice, &work)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    let retry = |id: &str| talos_types::RetryTurnRequest {
+        session_id: id.to_owned(),
+        input: talos_types::AgentUserInput {
+            content: vec![talos_types::AgentUserContent::Text {
+                text: "replace".into(),
+            }],
+        },
+        client_message_id: "retry".into(),
+        retry_of_message_id: "prior".into(),
+    };
+    assert!(service
+        .retry_turn(&alice, retry(&work))
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    assert!(service
+        .get_session_history(
+            &alice,
+            talos_types::SessionHistoryRequest {
+                passive: false,
+                session_id: work.clone(),
+                cursor: None,
+                sort: None,
+                limit: Some(5),
+            }
+        )
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    assert!(service
+        .get_active_turn(&alice, &work)
+        .await
+        .unwrap()
+        .active_turn
+        .is_none());
+    assert!(service
+        .get_active_turn(&bob, &work)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::ResourceNotFound));
     let expected_workspace = config
         .resolve_scoped_agent_workspace(
             config.default_workspace_id(),
@@ -393,6 +458,42 @@ async fn agent_send_replays_in_the_scoped_workspace_and_denies_session_send() {
             "{owner}/{workspace_id}/{workspace_user_id}: {error}"
         );
     }
+
+    // The existing peer Session must not bypass its newly disabled definition.
+    runtime
+        .agent_definitions()
+        .update(
+            crate::access::environment_context(&alice),
+            agent_protocol::AgentDefinitionUpdateParams {
+                agent_id: peer.definition.agent_id,
+                expected_definition_revision: peer.definition.definition_revision,
+                name: peer.definition.name,
+                enabled: false,
+                description: peer.definition.description,
+            },
+        )
+        .await
+        .unwrap();
+    service
+        .send_agent_message(
+            &alice,
+            talos_types::AgentSendRequest {
+                client_request_id: "disabled-peer".into(),
+                ..request
+            },
+        )
+        .await
+        .unwrap();
+    let blocked = wait_for_history(4).await;
+    assert!(service
+        .retry_turn(
+            &alice,
+            retry(&peer.definition.conversation_session_id.unwrap())
+        )
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+    assert!(blocked.contains("Peer unavailable"), "{blocked}");
 
     runtime.shutdown().await.unwrap();
 }

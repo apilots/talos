@@ -175,10 +175,23 @@ impl SqliteExecutionStore {
                     }
                     // A user correction can overtake a queued join. Refresh only unclaimed
                     // returns and invalidate any delivery read before this transaction.
+                    // A completed branch may still be waiting for its siblings or for
+                    // Primary admission. Keep already claimed returns immutable.
+                    sqlx::query(
+                        "UPDATE agent_operations AS o SET state='replaced'
+                         WHERE o.work_id=? AND o.revision=? AND o.state IN ('completed','failed')
+                           AND NOT EXISTS (SELECT 1 FROM agent_operations j
+                             WHERE j.operation_id='return_'||o.source_offset AND j.state<>'pending')",
+                    )
+                    .bind(&work)
+                    .bind(revision as i64)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(database_error)?;
                     let groups: Vec<i64> = sqlx::query_scalar(
                         "SELECT DISTINCT r.source_offset FROM agent_operations r
                          JOIN agent_operations j ON j.operation_id='return_'||r.source_offset
-                         WHERE (r.review_work_id=?1 OR (r.work_id=?1 AND r.file_ids IS NOT NULL))
+                         WHERE (r.review_work_id=?1 OR r.work_id=?1)
                            AND r.revision=?2 AND j.state='pending'",
                     )
                     .bind(&work)
@@ -188,9 +201,20 @@ impl SqliteExecutionStore {
                     .map_err(database_error)?;
                     for group in groups {
                         let (summary, files) = group_summary(&mut tx, group).await?;
-                        sqlx::query("UPDATE agent_operations SET brief=?,file_ids=?,revision=revision+1 WHERE operation_id=?")
-                            .bind(summary).bind(files).bind(format!("return_{group}"))
-                            .execute(&mut *tx).await.map_err(database_error)?;
+                        sqlx::query(
+                            "UPDATE agent_operations SET brief=?,file_ids=?,revision=revision+1,
+                             state=CASE WHEN EXISTS (SELECT 1 FROM agent_operations
+                               WHERE source_offset=? AND purpose IN ('work','request')
+                                 AND state IN ('completed','failed')) THEN 'pending' ELSE 'replaced' END
+                             WHERE operation_id=? AND state='pending'",
+                        )
+                        .bind(summary)
+                        .bind(files)
+                        .bind(group)
+                        .bind(format!("return_{group}"))
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(database_error)?;
                     }
                     let previous: Vec<i64> = sqlx::query_scalar("UPDATE agent_operations SET state='replaced'
                         WHERE work_id=? AND state IN ('pending','admitted') RETURNING source_offset")
@@ -456,12 +480,12 @@ pub(super) async fn join_group(
 impl SqliteExecutionStore {
     /// A definitive start rejection closes just this branch. Unknown admission
     /// still reconciles through the journal and can never create a second run.
-    pub async fn reject_agent_delivery(&self, id: &str) -> TalosResult<()> {
+    pub async fn reject_agent_delivery(&self, id: &str, revision: i64) -> TalosResult<()> {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         let rejected:Option<(i64,String,String,i64)>=sqlx::query_as(
             "UPDATE agent_operations SET state='failed', result='Task could not be admitted.'
-             WHERE operation_id=? AND state='pending' RETURNING source_offset,sender,purpose,created_at")
-            .bind(id).fetch_optional(&mut *tx).await.map_err(database_error)?;
+             WHERE operation_id=? AND revision=? AND state='pending' RETURNING source_offset,sender,purpose,created_at")
+            .bind(id).bind(revision).fetch_optional(&mut *tx).await.map_err(database_error)?;
         if let Some((group, owner, purpose, at)) = rejected {
             if matches!(purpose.as_str(), "work" | "request") {
                 join_group(&mut tx, group, &owner, at).await?;

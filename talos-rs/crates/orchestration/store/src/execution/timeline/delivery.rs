@@ -65,7 +65,8 @@ pub(super) async fn read(
         ..Default::default()
     };
     if matches!(query, DeliveryRead::Pending) {
-        let rows: Vec<(String, i64, i64, i64, bool, Option<String>, Option<String>)> = sqlx::query_as(
+        type PendingSettlementRow = (String, i64, i64, i64, bool, Option<String>, Option<String>);
+        let rows: Vec<PendingSettlementRow> = sqlx::query_as(
             "SELECT e.turn_id,e.sequence,e.event_offset,t.persisted_at,e.event_kind='turnCompleted',
              json_extract(e.settlement_json,'$.type'),
              json_extract(e.settlement_json,'$.missing_registration')
