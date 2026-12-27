@@ -215,6 +215,40 @@ impl SqliteExecutionStore {
             inserted,
         ))
     }
+    /// A finished Primary clears its execution slot before settlement publishes
+    /// the public terminal. Include unacknowledged facts, but not compact operations
+    /// or a notice already appended just before its settlement receipt.
+    pub async fn primary_outcome_pending(
+        &self,
+        scope: &AgentSessionContext,
+        generation: u64,
+        turn: Option<&str>,
+    ) -> TalosResult<bool> {
+        let (mut tx, _) = self
+            .timeline_transaction(scope, generation, Access::Read)
+            .await?;
+        let pending = sqlx::query_scalar(
+            "SELECT EXISTS(
+               SELECT 1 FROM execution_events e JOIN sessions s
+                 ON s.session_key=e.session_id AND s.generation=e.generation
+               WHERE e.session_id=?1 AND e.generation=?2 AND (?3 IS NULL OR e.turn_id=?3)
+                 AND s.kind='primary' AND s.tree_root_session_id IS NULL
+                 AND e.event_offset>s.primary_legacy_offset AND e.settled=0
+                 AND e.settlement_json IS NOT NULL AND json_extract(e.settlement_json,'$.type')='finished'
+                 AND NOT EXISTS(SELECT 1 FROM turn_admissions a WHERE a.session_id=e.session_id
+                     AND a.generation=e.generation AND a.turn_id=e.turn_id
+                     AND json_extract(a.request_json,'$.type')='compaction')
+                 AND NOT EXISTS(SELECT 1 FROM timeline t WHERE t.session_id=e.session_id
+                     AND t.generation=e.generation AND t.turn_id=e.turn_id
+                     AND t.notice_key='settled:'||e.event_offset)
+             )",
+        )
+        .bind(&scope.session_id).bind(generation as i64).bind(turn)
+        .fetch_one(&mut *tx).await.map_err(database_error)?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(pending)
+    }
+
     pub async fn timeline_active_turn(
         &self,
         scope: &AgentSessionContext,

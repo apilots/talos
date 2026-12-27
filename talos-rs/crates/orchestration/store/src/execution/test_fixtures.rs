@@ -278,7 +278,7 @@ pub async fn truncate_event_log(store: &SqliteExecutionStore, id: &str) {
         .unwrap();
 }
 
-pub(crate) fn run_command(
+pub fn run_command(
     binding: &AgentSessionContext,
     project: Option<&str>,
     input: AgentMessage,

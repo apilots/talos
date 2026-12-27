@@ -86,6 +86,12 @@ impl TimelineSubscriptionService {
                     .as_deref()
                     .is_none_or(|turn| turn == active.identity.turn_id)
             });
+        // Subscribe before checking settlement and take the replay cut afterwards:
+        // an outcome racing this read must land in either replay or live delivery.
+        let has_live_turn = has_live_turn
+            || (params.close_when_idle
+                && params.close_on_terminal
+                && self.pending_primary_outcome(&params).await?);
         let high_water_mark_event_id = self.latest_event_id(&params.session_id).await?;
         let last_consumed_seq = params
             .after_event_id
@@ -138,6 +144,26 @@ impl TimelineSubscriptionService {
 
     pub async fn has_live_turn(&self, session_id: &str) -> TalosResult<bool> {
         Ok(self.inner.display_active_turn(session_id).await?.is_some())
+    }
+
+    async fn pending_primary_outcome(
+        &self,
+        command: &TimelineSubscribeCommand,
+    ) -> TalosResult<bool> {
+        if !self
+            .inner
+            .source
+            .as_ref()
+            .is_some_and(|scope| scope.session_kind == talos_types::SessionKind::Primary)
+        {
+            return Ok(false);
+        }
+        let (store, scope, generation) = self.inner.timeline_scope(&command.session_id).await?;
+        crate::service::while_running(
+            &self.inner.stopped,
+            store.primary_outcome_pending(&scope, generation, command.turn_id.as_deref()),
+        )
+        .await
     }
 
     async fn blocked_observation(
