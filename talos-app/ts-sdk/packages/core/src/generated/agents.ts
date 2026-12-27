@@ -92,7 +92,27 @@ export type ExternalPermissionOptionKind = "allowOnce" | "allowAlways" | "reject
 
 export type ExternalPermissionResponse = { "type": "selectedOption", optionId: string, } | { "type": "cancelled" };
 
-export type AgentSummary = { activity: AgentActivity | null, conversationSessionId: string | null, agentRef: AgentRef, name: string, enabled: boolean, providerKind: AgentProviderKind, definitionRevision: number, system: boolean, metadata: AgentMetadata | null, available: boolean, };
+export type AgentRole = "leader" | "member";
+
+export type AgentTeam = { teamId: string, nodeId: string, name: string, isDefault: boolean, createdAt: number, updatedAt: number, };
+
+export type AgentTeamListRequest = { nodeId?: string | null, };
+
+export type AgentTeamListResponse = { data: Array<AgentTeam>, };
+
+export type AgentTeamCreateRequest = { nodeId?: string | null, teamId?: string | null, name: string, };
+
+export type AgentNewSuccessorSpec = { agentId: string, name: string, enabled: boolean, description: string, providerKind: AgentProviderKind, avatar: AgentAvatar, modelSelection: ModelSelection | null, };
+
+export type AgentLeaderHandoffRequest = { agentRef: AgentRef, expectedLeaderRevision: number, successorAgentId?: string | null, expectedSuccessorRevision?: number | null, newSuccessor?: AgentNewSuccessorSpec | null, };
+
+export type AgentLeaderHandoffResponse = { teamId: string, previousLeader: AgentSummary, newLeader: AgentSummary, };
+
+export type AgentMoveTeamRequest = { agentRef: AgentRef, expectedMetadataRevision: number, targetTeamId: string, successorAgentId?: string | null, expectedSuccessorRevision?: number | null, };
+
+export type AgentMoveTeamResponse = { agent: AgentSummary, newSourceLeader?: AgentSummary | null, };
+
+export type AgentSummary = { activity: AgentActivity | null, conversationSessionId: string | null, agentRef: AgentRef, name: string, enabled: boolean, providerKind: AgentProviderKind, definitionRevision: number, system: boolean, metadata: AgentMetadata | null, available: boolean, teamId?: string, role?: AgentRole, };
 
 export type AgentInfo = { summary: AgentSummary, definition: AgentDefinitionInfo, };
 
@@ -100,13 +120,13 @@ export type AgentListRequest = {
 /**
  * Exact Agent lookup requires its Computer identity.
  */
-agentId?: string | null, nodeId?: string | null, query?: string | null, cursor?: string | null, limit?: number | null, };
+agentId?: string | null, nodeId?: string | null, teamId?: string | null, query?: string | null, cursor?: string | null, limit?: number | null, };
 
 export type AgentListResponse = { data: Array<AgentSummary>, nextCursor: string | null, };
 
 export type AgentReadRequest = { agentRef: AgentRef, };
 
-export type AgentCreateRequest = { agentRef: AgentRef, name: string, enabled: boolean, description: string, providerKind: AgentProviderKind, avatar: AgentAvatar, modelSelection: ModelSelection | null, };
+export type AgentCreateRequest = { agentRef: AgentRef, name: string, enabled: boolean, description: string, providerKind: AgentProviderKind, avatar: AgentAvatar, modelSelection: ModelSelection | null, teamId?: string | null, };
 
 export type AgentUpdateRequest = { agentRef: AgentRef, expectedDefinitionRevision: number, name: string, enabled: boolean, description: string, avatar: AgentAvatar, modelSelection: ModelSelection | null, expectedMetadataRevision?: number | null, };
 

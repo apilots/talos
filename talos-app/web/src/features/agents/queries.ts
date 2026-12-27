@@ -43,7 +43,29 @@ export function useAgentProviders(nodeId: string | undefined, online: boolean) {
   });
 }
 
-export function useAgents(nodeId?: string, query = "", enabled = true, computers?: readonly AppProtocol.NodeInfo[]) {
+export function useAgentTeams(nodeId?: string, enabled = true) {
+  const scope = useProductScope();
+  return useQuery({
+    queryKey: ["talos", scope, "agent-teams", nodeId ?? "default"],
+    queryFn: async () => {
+      const client = nodeId
+        ? await getTalosClient({ nodeId })
+        : await getTalosClient({ service: "server" });
+      return client.agentTeams.list(nodeId ? { nodeId } : {});
+    },
+    enabled,
+    retry: false,
+    refetchOnWindowFocus: true,
+  });
+}
+
+export function useAgents(
+  nodeId?: string,
+  query = "",
+  enabled = true,
+  computers?: readonly AppProtocol.NodeInfo[],
+  teamId?: string,
+) {
   const scope = useProductScope();
   const emptyComputers = !nodeId && computers !== undefined && computers.length === 0;
   const singleEmbeddedId = !nodeId && computers?.length === 1 && computers[0].mode !== "remote"
@@ -54,15 +76,16 @@ export function useAgents(nodeId?: string, query = "", enabled = true, computers
         .map(({ nodeId: id, displayName, available }) => ({ nodeId: id, displayName, available }))
         .sort((left, right) => left.nodeId.localeCompare(right.nodeId))
     : undefined;
+  const teamFilter = teamId && teamId !== "all" ? teamId : undefined;
   return useInfiniteQuery<AgentsQueryPage>({
     queryKey: nodeId
-      ? ["talos", scope, "agents", nodeId, query]
-      : ["talos", scope, "agents", nodeId, query, emptyComputers ? [] : singleEmbeddedId ?? aggregationComputers],
+      ? ["talos", scope, "agents", nodeId, query, teamFilter]
+      : ["talos", scope, "agents", nodeId, query, emptyComputers ? [] : singleEmbeddedId ?? aggregationComputers, teamFilter],
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam }) => {
       const cursor = typeof pageParam === "string" ? pageParam : undefined;
       if (nodeId) {
-        return (await getTalosClient({ nodeId })).agents.list({ nodeId, query: query || undefined, cursor, limit: 50 });
+        return (await getTalosClient({ nodeId })).agents.list({ nodeId, teamId: teamFilter, query: query || undefined, cursor, limit: 50 });
       }
       if (emptyComputers) {
         return { data: [], hasMore: false, nextCursor: null, unavailableComputers: [] };
@@ -74,7 +97,12 @@ export function useAgents(nodeId?: string, query = "", enabled = true, computers
           cursor,
           fetchComputerPage: async (computer, pageOptions) => {
             const client = await getTalosClient({ nodeId: computer.nodeId });
-            return fetchComputerAgentPage(client.agents.list, computer, pageOptions, query || undefined);
+            return fetchComputerAgentPage(
+              (req, signal) => client.agents.list({ ...req, teamId: teamFilter }, signal),
+              computer,
+              pageOptions,
+              query || undefined,
+            );
           },
           sortKeyOf: agentAllComputersSortKey,
         });
@@ -88,12 +116,13 @@ export function useAgents(nodeId?: string, query = "", enabled = true, computers
       if (singleEmbeddedId) {
         return (await getTalosClient({ nodeId: singleEmbeddedId })).agents.list({
           nodeId: singleEmbeddedId,
+          teamId: teamFilter,
           query: query || undefined,
           cursor,
           limit: 50,
         });
       }
-      return (await getTalosClient({ service: "server" })).agents.list({ nodeId, query: query || undefined, cursor, limit: 50 });
+      return (await getTalosClient({ service: "server" })).agents.list({ nodeId, teamId: teamFilter, query: query || undefined, cursor, limit: 50 });
     },
     getNextPageParam: page => page.nextCursor ?? undefined,
     retry: false,

@@ -50,6 +50,7 @@ async fn management_retries_confirm_commits_without_overwriting_stale_changes() 
             file_id: avatar.file_id,
         },
         model_selection: None,
+        team_id: None,
     };
     // A rejected create must leave the same name available to a different Agent ID.
     let providers = runtime
@@ -184,6 +185,7 @@ async fn deleted_agent_keeps_history_until_owner_deletes_the_session() {
                     color: AgentAvatarColor::Ink,
                 },
                 model_selection: None,
+                team_id: None,
             },
         )
         .await

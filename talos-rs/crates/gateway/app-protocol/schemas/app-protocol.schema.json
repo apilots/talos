@@ -528,6 +528,12 @@
         },
         "providerKind": {
           "$ref": "#/definitions/AgentProviderKind"
+        },
+        "teamId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -928,6 +934,68 @@
         }
       ]
     },
+    "AgentLeaderHandoffRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "agentRef": {
+          "$ref": "#/definitions/AgentRef"
+        },
+        "expectedLeaderRevision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "expectedSuccessorRevision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "newSuccessor": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentNewSuccessorSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "successorAgentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agentRef",
+        "expectedLeaderRevision"
+      ],
+      "type": "object"
+    },
+    "AgentLeaderHandoffResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "newLeader": {
+          "$ref": "#/definitions/AgentSummary"
+        },
+        "previousLeader": {
+          "$ref": "#/definitions/AgentSummary"
+        },
+        "teamId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "newLeader",
+        "previousLeader",
+        "teamId"
+      ],
+      "type": "object"
+    },
     "AgentListRequest": {
       "additionalProperties": false,
       "properties": {
@@ -959,6 +1027,13 @@
           ]
         },
         "query": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "teamId": {
+          "default": null,
           "type": [
             "string",
             "null"
@@ -1493,6 +1568,107 @@
       ],
       "type": "object"
     },
+    "AgentMoveTeamRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "agentRef": {
+          "$ref": "#/definitions/AgentRef"
+        },
+        "expectedMetadataRevision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "expectedSuccessorRevision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "successorAgentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "targetTeamId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agentRef",
+        "expectedMetadataRevision",
+        "targetTeamId"
+      ],
+      "type": "object"
+    },
+    "AgentMoveTeamResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "$ref": "#/definitions/AgentSummary"
+        },
+        "newSourceLeader": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
+    },
+    "AgentNewSuccessorSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "agentId": {
+          "type": "string"
+        },
+        "avatar": {
+          "$ref": "#/definitions/AgentAvatar"
+        },
+        "description": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "modelSelection": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ModelSelection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "name": {
+          "type": "string"
+        },
+        "providerKind": {
+          "$ref": "#/definitions/AgentProviderKind"
+        }
+      },
+      "required": [
+        "agentId",
+        "avatar",
+        "description",
+        "enabled",
+        "name",
+        "providerKind"
+      ],
+      "type": "object"
+    },
     "AgentPath": {
       "description": "Canonical logical address of one node inside a Primary Session Agent tree.\n\nThis type owns path parsing and ancestry rules. Session IDs remain the durable execution identity and must not be inferred from this path.",
       "type": "string"
@@ -1798,6 +1974,13 @@
       ],
       "type": "object"
     },
+    "AgentRole": {
+      "enum": [
+        "leader",
+        "member"
+      ],
+      "type": "string"
+    },
     "AgentRunFailure": {
       "description": "Canonical failed Turn result preserving visible partial output.",
       "properties": {
@@ -2022,8 +2205,24 @@
         "providerKind": {
           "$ref": "#/definitions/AgentProviderKind"
         },
+        "role": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "system": {
           "type": "boolean"
+        },
+        "teamId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -2051,6 +2250,93 @@
       "required": [
         "content",
         "level"
+      ],
+      "type": "object"
+    },
+    "AgentTeam": {
+      "additionalProperties": false,
+      "properties": {
+        "createdAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "nodeId": {
+          "type": "string"
+        },
+        "teamId": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "createdAt",
+        "isDefault",
+        "name",
+        "nodeId",
+        "teamId",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "AgentTeamCreateRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "nodeId": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "teamId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "AgentTeamListRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "nodeId": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "AgentTeamListResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "items": {
+            "$ref": "#/definitions/AgentTeam"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "data"
       ],
       "type": "object"
     },
@@ -4776,6 +5062,42 @@
           "properties": {
             "method": {
               "enum": [
+                "agentTeam/list"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/AgentTeamListRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "agentTeam/create"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/AgentTeamCreateRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "agent/list"
               ],
               "type": "string"
@@ -4854,6 +5176,42 @@
             },
             "params": {
               "$ref": "#/definitions/AgentDeleteRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "agent/handoff"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/AgentLeaderHandoffRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "agent/moveTeam"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/AgentMoveTeamRequest"
             }
           },
           "required": [
@@ -9412,8 +9770,14 @@
         "agent/delete": {
           "$ref": "#/definitions/AgentDeleteResponse"
         },
+        "agent/handoff": {
+          "$ref": "#/definitions/AgentLeaderHandoffResponse"
+        },
         "agent/list": {
           "$ref": "#/definitions/AgentListResponse"
+        },
+        "agent/moveTeam": {
+          "$ref": "#/definitions/AgentMoveTeamResponse"
         },
         "agent/read": {
           "$ref": "#/definitions/AgentInfo"
@@ -9423,6 +9787,12 @@
         },
         "agentProvider/list": {
           "$ref": "#/definitions/AgentProviderListResponse"
+        },
+        "agentTeam/create": {
+          "$ref": "#/definitions/AgentTeam"
+        },
+        "agentTeam/list": {
+          "$ref": "#/definitions/AgentTeamListResponse"
         },
         "auth/login/cancel": {
           "$ref": "#/definitions/CloudLoginCancelResponse"
@@ -9785,10 +10155,14 @@
       "required": [
         "agent/create",
         "agent/delete",
+        "agent/handoff",
         "agent/list",
+        "agent/moveTeam",
         "agent/read",
         "agent/update",
         "agentProvider/list",
+        "agentTeam/create",
+        "agentTeam/list",
         "auth/login/cancel",
         "auth/login/start",
         "auth/login/status",
@@ -22268,11 +22642,23 @@
     "agent_info": {
       "$ref": "#/definitions/AgentInfo"
     },
+    "agent_leader_handoff_response": {
+      "$ref": "#/definitions/AgentLeaderHandoffResponse"
+    },
     "agent_list_response": {
       "$ref": "#/definitions/AgentListResponse"
     },
+    "agent_move_team_response": {
+      "$ref": "#/definitions/AgentMoveTeamResponse"
+    },
     "agent_provider_list_response": {
       "$ref": "#/definitions/AgentProviderListResponse"
+    },
+    "agent_team": {
+      "$ref": "#/definitions/AgentTeam"
+    },
+    "agent_team_list_response": {
+      "$ref": "#/definitions/AgentTeamListResponse"
     },
     "auth_logout_response": {
       "$ref": "#/definitions/AuthLogoutResponse"
@@ -22755,8 +23141,12 @@
   "required": [
     "agent_delete_response",
     "agent_info",
+    "agent_leader_handoff_response",
     "agent_list_response",
+    "agent_move_team_response",
     "agent_provider_list_response",
+    "agent_team",
+    "agent_team_list_response",
     "auth_logout_response",
     "auth_session_clear_response",
     "auth_session_read_response",

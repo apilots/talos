@@ -31,6 +31,7 @@ fn ts_type_name<T: TS + 'static>() -> String {
 const RPC_GROUPS: &[&str] = &[
     "agent",
     "agentProvider",
+    "agentTeam",
     "automation",
     "builtinJob",
     "computer",
@@ -68,11 +69,11 @@ fn kebab_path(wire: &str) -> String {
 
 fn default_param_expr(wire: &str) -> Option<&'static str> {
     match wire {
-        "agent/list" | "auth/logout" | "auth/session/read" | "auth/session/clear"
-        | "computer/list" | "config/reload" | "file/list" | "mcp/server/list"
-        | "memory/entry/list" | "memory/file/list" | "model/list" | "plugin/source/list"
-        | "profile/read" | "project/list" | "skills/refresh" | "user/current"
-        | "workspace/doc/list" | "workspace/info" => Some("{}"),
+        "agent/list" | "agentTeam/list" | "auth/logout" | "auth/session/read"
+        | "auth/session/clear" | "computer/list" | "config/reload" | "file/list"
+        | "mcp/server/list" | "memory/entry/list" | "memory/file/list" | "model/list"
+        | "plugin/source/list" | "profile/read" | "project/list" | "skills/refresh"
+        | "user/current" | "workspace/doc/list" | "workspace/info" => Some("{}"),
         "skills/list" => Some("{ include_disabled: false }"),
         "fs/directory/read" => Some("{ path: null }"),
         _ => None,
@@ -105,10 +106,14 @@ fn http_route_spec(
     }
     let (verb, path, mode) = match wire {
         "agentProvider/list" => ("GET", "/v1/computers/{nodeId}/agent-providers", "none"),
+        "agentTeam/list" => ("GET", "/v1/agent-teams", "query"),
+        "agentTeam/create" => ("POST", "/v1/agent-teams", "json"),
         "agent/list" => ("GET", "/v1/agents", "query"),
         "agent/create" => ("POST", "/v1/agents", "json"),
         "agent/update" => ("PUT", "/v1/agents/{agentRef.agentId}", "json"),
         "agent/delete" => ("DELETE", "/v1/agents/{agentRef.agentId}", "json"),
+        "agent/handoff" => ("POST", "/v1/agents/{agentRef.agentId}/handoff", "json"),
+        "agent/moveTeam" => ("POST", "/v1/agents/{agentRef.agentId}/move-team", "json"),
         "computer/local" => ("GET", "/v1/computers/local", "none"),
         "computer/list" => ("GET", "/v1/computers", "query"),
         "computer/read" => ("GET", "/v1/computers/{nodeId}", "none"),

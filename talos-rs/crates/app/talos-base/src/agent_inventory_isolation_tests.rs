@@ -114,6 +114,7 @@ async fn tui_startup_and_refresh_preserve_desktop_name_reservations_and_reject_c
             AgentListRequest {
                 node_id: Some(LOCAL_COMPUTER_ID.into()),
                 agent_id: None,
+                team_id: None,
                 query: None,
                 cursor: None,
                 limit: Some(50),
@@ -155,6 +156,7 @@ async fn tui_startup_and_refresh_preserve_desktop_name_reservations_and_reject_c
                     color: AgentAvatarColor::Blue,
                 },
                 model_selection: None,
+                team_id: None,
             },
         )
         .await
@@ -181,6 +183,7 @@ async fn tui_startup_and_refresh_preserve_desktop_name_reservations_and_reject_c
                     color: AgentAvatarColor::Blue,
                 },
                 model_selection: None,
+                team_id: None,
             },
         )
         .await
@@ -233,6 +236,7 @@ async fn stale_tui_snapshot_never_hides_or_overwrites_newly_published_desktop_ag
                     color: AgentAvatarColor::Blue,
                 },
                 model_selection: None,
+                team_id: None,
             },
         )
         .await
@@ -301,6 +305,7 @@ async fn stale_tui_snapshot_never_hides_or_overwrites_newly_published_desktop_ag
             AgentListRequest {
                 node_id: Some(LOCAL_COMPUTER_ID.into()),
                 agent_id: None,
+                team_id: None,
                 query: None,
                 cursor: None,
                 limit: Some(50),
@@ -389,6 +394,7 @@ async fn interrupted_management_writes_recover_across_restart_preserving_deletio
                     provider_kind: AgentProviderKind::Kernel,
                     avatar: updated_avatar,
                     model_selection: Some(model_selection),
+                    team_id: None,
                 },
             )
             .await

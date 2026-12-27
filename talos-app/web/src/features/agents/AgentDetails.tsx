@@ -1,7 +1,7 @@
 import { useWorkspaceDoc } from "@/features/workspace-docs";
 import { MarkdownRenderer } from "@/widgets/message-list/MarkdownRenderer";
 import { useState } from "react";
-import { Monitor } from "lucide-react";
+import { Monitor, Users } from "lucide-react";
 import type { AppProtocol } from "@talos/sdk-core";
 import { useTranslation } from "react-i18next";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
@@ -13,7 +13,14 @@ import { defaultAgentAvatar } from "./avatar-options";
 import { isSessionNotFound, useSessionActions, useSessionQuery } from "@/features/chat";
 import { useActiveTurnQuery } from "@/features/chat/hooks/useChatQueries";
 
-export function AgentDetails({ agent, active, computer }: { active: boolean; agent: AppProtocol.AgentSummary; computer?: Pick<AppProtocol.NodeInfo, "displayName" | "available"> }) {
+export function AgentDetails({ agent, active, computer, teams, onHandoff, onMoveTeam }: {
+  active: boolean;
+  agent: AppProtocol.AgentSummary;
+  computer?: Pick<AppProtocol.NodeInfo, "displayName" | "available">;
+  teams?: AppProtocol.AgentTeam[];
+  onHandoff?: () => void;
+  onMoveTeam?: () => void;
+}) {
   const { t } = useTranslation("agents");
   const [tab, setTab] = useState<"activity" | "library">("activity");
   const [memoryOpen, setMemoryOpen] = useState(false);
@@ -30,6 +37,9 @@ export function AgentDetails({ agent, active, computer }: { active: boolean; age
   const input = running?.messages.find(message => message.messageId === running.initialMessageId);
   const task = input?.blocks.flatMap(({ content }) => content.type === "userContent" && content.data.type === "text" ? [content.data.text] : []).join(" ");
   const { cancelTurn: stop } = useSessionActions(running?.identity.sessionId ?? "");
+  const team = teams?.find(entry => entry.teamId === agent.teamId);
+  const canMoveTeam = Boolean(onMoveTeam && teams && teams.length > 1 && agent.teamId);
+  const canHandoff = Boolean(onHandoff && agent.role === "leader");
   return <>
     <div className="flex flex-col items-center gap-4 pb-6 pt-5"><AgentAvatar avatar={agent.metadata?.avatar ?? defaultAgentAvatar} className="!size-16" nodeId={agent.agentRef.nodeId} /><h2 className="max-w-full truncate text-sm font-medium">{agent.name}</h2></div>
     <div className="agent-detail-tabs" role="tablist" aria-label={t("details")}>{(["activity", "library"] as const).map(item => <button aria-controls={`agent-panel-${item}`} aria-selected={tab === item} id={`agent-tab-${item}`} key={item} onClick={() => setTab(item)} role="tab" tabIndex={tab === item ? 0 : -1} type="button" onKeyDown={event => { if (event.key === "ArrowLeft" || event.key === "ArrowRight") { const next = tab === "activity" ? "library" : "activity"; setTab(next); document.getElementById(`agent-tab-${next}`)?.focus(); } }}>{t(item)}</button>)}</div>
@@ -40,6 +50,22 @@ export function AgentDetails({ agent, active, computer }: { active: boolean; age
             nodeId={agent.agentRef.nodeId} lastCompletedEventSeq={activeTurn.data?.lastCompletedEventSeq} />
         : null}
       <div><p className="mb-2 text-[11px] text-muted">{t("computer")}</p><div className="flex items-center gap-3 rounded-xl border border-border p-3 text-xs"><Monitor aria-hidden className="text-muted" size={15} /><span className="min-w-0 flex-1"><span className="block truncate">{computer?.displayName ?? agent.agentRef.nodeId}</span><span className="mt-1 block text-[10px] text-muted">{t(reachable ? "available" : "offline")}</span></span></div></div>
+      {team || agent.role ? <div>
+        <p className="mb-2 text-[11px] text-muted">{t("team")}</p>
+        <div className="rounded-xl border border-border p-3 text-xs">
+          <div className="flex items-center gap-3">
+            <Users aria-hidden className="text-muted" size={15} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{team?.name ?? agent.teamId}</span>
+              {agent.role ? <span className="mt-1 block text-[10px] text-muted">{t(agent.role === "leader" ? "leader" : "member")}</span> : null}
+            </span>
+          </div>
+          {canHandoff || canMoveTeam ? <div className="mt-3 flex flex-wrap gap-2 border-t border-divider pt-2.5">
+            {canHandoff ? <button className="rounded-lg border border-border px-2.5 py-1 text-[11px] hover:bg-hover" onClick={onHandoff} type="button">{t("handoffLeadership")}</button> : null}
+            {canMoveTeam ? <button className="rounded-lg border border-border px-2.5 py-1 text-[11px] hover:bg-hover" onClick={onMoveTeam} type="button">{t("moveTeam")}</button> : null}
+          </div> : null}
+        </div>
+      </div> : null}
       <div><p className="mb-2 text-[11px] text-muted">{t("provider")}</p><div className="flex items-center gap-3 rounded-xl border border-border p-3 text-xs"><AgentProviderLogo provider={agent.providerKind} /><span className="flex-1"><span className="block">{agentProviderName(agent.providerKind)}</span><span className="mt-1 block text-[10px] text-muted">{t(!reachable ? "offline" : !agent.enabled ? "disabled" : agent.available ? "supported" : "unavailable")}</span></span></div></div>
       <details className="border-t border-divider pt-4 text-xs"><summary className="cursor-pointer text-muted">{t("identity")}</summary>{identity.error ? <p role="alert" className="mt-3 text-danger">{userVisibleErrorMessage(identity.error, t("loadFailed"))}</p> : <div className="mt-3"><MarkdownRenderer hideMetadata text={identity.data?.content ?? ""} className="markdown-body prose prose-sm max-w-none break-words text-xs [&_h1]:text-sm [&_h2]:text-xs [&_h3]:text-xs" /></div>}</details>
       <details open={memoryOpen} className="border-t border-divider pt-4 text-xs" onToggle={event => setMemoryOpen(event.currentTarget.open)}><summary className="cursor-pointer text-muted">{t("memory")}</summary><div className="mt-3 max-h-80 overflow-y-auto">{memory.error ? <p role="alert" className="text-danger">{userVisibleErrorMessage(memory.error, t("loadFailed"))}</p> : memory.isLoading ? <p className="text-muted">{t("loading")}</p> : memory.data?.content ? <MarkdownRenderer hideMetadata text={memory.data.content} className="markdown-body prose prose-sm max-w-none break-words text-xs [&_h1]:text-sm [&_h2]:text-xs [&_h3]:text-xs" /> : <p className="text-muted">{t("noMemory")}</p>}</div></details>

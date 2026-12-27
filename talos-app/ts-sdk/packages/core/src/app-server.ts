@@ -6,6 +6,7 @@ import {
   GeneratedGatewayClient,
   createAgentRpc,
   createAgentProviderRpc,
+  createAgentTeamRpc,
   createAutomationRpc,
   createBuiltinJobRpc,
   createComputerRpc,
@@ -233,6 +234,7 @@ export class AppServerClient extends GeneratedGatewayClient {
 
   trajectory = createTrajectoryClient(createTrajectoryRpc(this.call));
   agentProviders = createAgentProviderRpc(this.call);
+  agentTeams = createAgentTeamRpc(this.call);
   agents = createAgentRpc(this.call);
 
   computers = createComputerRpc(this.call);

@@ -13,6 +13,11 @@ pub use catalog::{AgentCatalogParams, AgentCatalogRecord};
 mod name_tests;
 mod names;
 pub use names::AgentNameClaim;
+pub mod teams;
+pub use teams::{
+    AgentMembership, AgentTeamRecord, SavedAgentState, TeamHandoffOutcome, TeamMoveOutcome,
+    DEFAULT_TEAM_NAME,
+};
 
 use crate::sqlite_helpers::{StorageQueryExt, StorageRowExt};
 
@@ -32,7 +37,69 @@ pub trait AgentStore: Send + Sync {
         user_id: &str,
         definition: &AgentDefinitionObservation,
         change: &AgentPresentation,
-    ) -> TalosResult<AgentPresentation>;
+    ) -> TalosResult<AgentPresentation> {
+        Ok(self
+            .save_agent_with_team(target, user_id, definition, change, None)
+            .await?
+            .presentation)
+    }
+
+    async fn save_agent_with_team(
+        &self,
+        target: &AgentRef,
+        user_id: &str,
+        definition: &AgentDefinitionObservation,
+        change: &AgentPresentation,
+        team_id: Option<&str>,
+    ) -> TalosResult<SavedAgentState>;
+
+    async fn ensure_default_team(&self, user_id: &str) -> TalosResult<AgentTeamRecord>;
+
+    async fn list_teams(&self, user_id: &str) -> TalosResult<Vec<AgentTeamRecord>>;
+
+    async fn create_team(
+        &self,
+        user_id: &str,
+        team_id: &str,
+        name: &str,
+    ) -> TalosResult<AgentTeamRecord>;
+
+    async fn read_agent_membership(
+        &self,
+        agent_id: &str,
+        user_id: &str,
+    ) -> TalosResult<AgentMembership>;
+
+    async fn check_deletable(&self, agent_id: &str, user_id: &str) -> TalosResult<()>;
+
+    async fn handoff_leader_to_existing(
+        &self,
+        user_id: &str,
+        leader_agent_id: &str,
+        expected_leader_revision: u64,
+        successor_agent_id: &str,
+        expected_successor_revision: u64,
+    ) -> TalosResult<TeamHandoffOutcome>;
+
+    async fn handoff_leader_to_new(
+        &self,
+        user_id: &str,
+        leader_agent_id: &str,
+        expected_leader_revision: u64,
+        successor_target: &AgentRef,
+        successor_definition: &AgentDefinitionObservation,
+        successor_change: &AgentPresentation,
+    ) -> TalosResult<TeamHandoffOutcome>;
+
+    async fn move_agent_team(
+        &self,
+        user_id: &str,
+        agent_id: &str,
+        expected_metadata_revision: u64,
+        target_team_id: &str,
+        successor_agent_id: Option<&str>,
+        expected_successor_revision: Option<u64>,
+    ) -> TalosResult<TeamMoveOutcome>;
 
     async fn read_agent_presentation(
         &self,
@@ -99,14 +166,15 @@ impl AgentStore for SqliteAgentStore {
         transaction.commit().await
     }
 
-    /// Persist both the confirmed definition binding and user presentation on the unified row in one transaction.
-    async fn save_agent(
+    /// Persist both the confirmed definition binding, user presentation, and Team membership in one transaction.
+    async fn save_agent_with_team(
         &self,
         target: &AgentRef,
         user_id: &str,
         definition: &AgentDefinitionObservation,
         change: &AgentPresentation,
-    ) -> TalosResult<AgentPresentation> {
+        team_id: Option<&str>,
+    ) -> TalosResult<SavedAgentState> {
         if definition.agent_id != target.agent_id {
             return Err(TalosError::internal(
                 "Execution runtime returned an unexpected Agent identity.",
@@ -120,14 +188,28 @@ impl AgentStore for SqliteAgentStore {
         let saved = match async {
             upsert_observation(transaction.as_mut(), definition, &now).await?;
             Self::clear_name_reservation(transaction.as_mut(), target, &definition.name).await?;
-            save_presentation_in(
+            let presentation = save_presentation_in(
                 transaction.as_mut(),
                 &target.agent_id,
                 user_id,
                 change,
                 &now,
             )
-            .await
+            .await?;
+            let membership = teams::assign_team_on_save_in(
+                transaction.as_mut(),
+                &target.agent_id,
+                user_id,
+                definition.system,
+                team_id,
+                &now,
+            )
+            .await?;
+            Ok(SavedAgentState {
+                presentation,
+                team_id: membership.team_id,
+                role: membership.role,
+            })
         }
         .await
         {
@@ -139,6 +221,93 @@ impl AgentStore for SqliteAgentStore {
         };
         transaction.commit().await?;
         Ok(saved)
+    }
+
+    async fn ensure_default_team(&self, user_id: &str) -> TalosResult<AgentTeamRecord> {
+        self.ensure_default_team_rows(user_id).await
+    }
+
+    async fn list_teams(&self, user_id: &str) -> TalosResult<Vec<AgentTeamRecord>> {
+        self.list_teams_rows(user_id).await
+    }
+
+    async fn create_team(
+        &self,
+        user_id: &str,
+        team_id: &str,
+        name: &str,
+    ) -> TalosResult<AgentTeamRecord> {
+        self.create_team_row(user_id, team_id, name).await
+    }
+
+    async fn read_agent_membership(
+        &self,
+        agent_id: &str,
+        user_id: &str,
+    ) -> TalosResult<AgentMembership> {
+        self.read_agent_membership_row(agent_id, user_id).await
+    }
+
+    async fn check_deletable(&self, agent_id: &str, user_id: &str) -> TalosResult<()> {
+        self.check_deletable_row(agent_id, user_id).await
+    }
+
+    async fn handoff_leader_to_existing(
+        &self,
+        user_id: &str,
+        leader_agent_id: &str,
+        expected_leader_revision: u64,
+        successor_agent_id: &str,
+        expected_successor_revision: u64,
+    ) -> TalosResult<TeamHandoffOutcome> {
+        self.handoff_leader_to_existing_row(
+            user_id,
+            leader_agent_id,
+            expected_leader_revision,
+            successor_agent_id,
+            expected_successor_revision,
+        )
+        .await
+    }
+
+    async fn handoff_leader_to_new(
+        &self,
+        user_id: &str,
+        leader_agent_id: &str,
+        expected_leader_revision: u64,
+        successor_target: &AgentRef,
+        successor_definition: &AgentDefinitionObservation,
+        successor_change: &AgentPresentation,
+    ) -> TalosResult<TeamHandoffOutcome> {
+        self.handoff_leader_to_new_row(
+            user_id,
+            leader_agent_id,
+            expected_leader_revision,
+            successor_target,
+            successor_definition,
+            successor_change,
+        )
+        .await
+    }
+
+    async fn move_agent_team(
+        &self,
+        user_id: &str,
+        agent_id: &str,
+        expected_metadata_revision: u64,
+        target_team_id: &str,
+        successor_agent_id: Option<&str>,
+        expected_successor_revision: Option<u64>,
+    ) -> TalosResult<TeamMoveOutcome> {
+        self.move_agent_team_row(
+            user_id,
+            agent_id,
+            expected_metadata_revision,
+            target_team_id,
+            successor_agent_id,
+            expected_successor_revision,
+        )
+        .await
     }
 
     /// Read active user presentation metadata from the unified `agents` row.
@@ -198,6 +367,8 @@ impl AgentStore for SqliteAgentStore {
                  SET retired=1,
                      name_key='',
                      user_id='',
+                     team_id=NULL,
+                     role=NULL,
                      shape=NULL,
                      color=NULL,
                      file_id=NULL,

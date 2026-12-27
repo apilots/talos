@@ -74,3 +74,47 @@ it("displays agent@computer qualified names and unavailableComputers in All Comp
   expect(status.textContent).toContain("Offline Laptop (Offline)");
   expect(status.textContent).toContain("Lab Mini (Unreachable)");
 });
+
+it("renders the Team picker, create team button, and Leader badge", () => {
+  const leaderAgent: AppProtocol.AgentSummary = {
+    ...agent("comp-a", "a1", "Alpha"),
+    teamId: "team-1",
+    role: "leader",
+  };
+  const memberAgent: AppProtocol.AgentSummary = {
+    ...agent("comp-a", "a2", "Beta"),
+    teamId: "team-1",
+    role: "member",
+  };
+  const page = {
+    data: [leaderAgent, memberAgent],
+    nextCursor: null,
+  };
+  const onCreateTeam = vi.fn();
+
+  render(
+    <AgentSidebar
+      agents={{ data: { pages: [page], pageParams: [undefined] }, isPending: false, error: null, hasNextPage: false, isFetchingNextPage: false, fetchNextPage: vi.fn() } as unknown as ReturnType<typeof useAgents>}
+      computers={{
+        localId: "comp-a",
+        runtime: undefined,
+        list: { hasNextPage: false, isFetchingNextPage: false, fetchNextPage: vi.fn() } as never,
+        nodes: [node("comp-a", "Studio Mac", true)],
+      }}
+      filter="comp-a"
+      setFilter={vi.fn()}
+      query=""
+      setQuery={vi.fn()}
+      onSelect={vi.fn()}
+      onCreate={vi.fn()}
+      teams={[{ teamId: "team-1", nodeId: "comp-a", name: "Talos", isDefault: true, createdAt: 1, updatedAt: 1 }]}
+      teamId="team-1"
+      setTeamId={vi.fn()}
+      onCreateTeam={onCreateTeam}
+    />,
+  );
+
+  expect(screen.getByRole("combobox", { name: "Filter agents by team" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "New team" })).toBeTruthy();
+  expect(screen.getAllByText("Leader")).toHaveLength(1);
+});

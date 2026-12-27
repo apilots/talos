@@ -81,7 +81,11 @@ impl TalosService {
             None => Ok(None),
         }
     }
-    async fn agent_target(&self, actor: &Actor, target: &AgentRef) -> TalosResult<AgentRef> {
+    pub(super) async fn agent_target(
+        &self,
+        actor: &Actor,
+        target: &AgentRef,
+    ) -> TalosResult<AgentRef> {
         talos_config::validate_agent_id(&target.agent_id)?;
         let target_node = self
             .resolve_computer_metadata_node(actor, &target.node_id)
@@ -104,7 +108,11 @@ impl TalosService {
             agent_id: target.agent_id.clone(),
         })
     }
-    async fn public_agent_ref(&self, actor: &Actor, target: &AgentRef) -> TalosResult<AgentRef> {
+    pub(super) async fn public_agent_ref(
+        &self,
+        actor: &Actor,
+        target: &AgentRef,
+    ) -> TalosResult<AgentRef> {
         let alias = self.local_computer(actor).await?.node_id;
         Ok(AgentRef {
             node_id: super::catalog::public_node_id(&target.node_id, alias.as_deref()).to_owned(),
@@ -124,7 +132,7 @@ impl TalosService {
         }
         Ok(())
     }
-    async fn validate_agent_avatar(
+    pub(super) async fn validate_agent_avatar(
         environment: &dyn agent_protocol::NodeEnvironment,
         actor: &Actor,
         avatar: &AgentAvatar,
@@ -170,8 +178,17 @@ impl TalosService {
             .await?
             .map(|value| Self::decode_presentation(&local, value))
             .transpose()?;
+        let membership = catalog
+            .read_agent_membership(&local.agent_id, &actor.user_id)
+            .await?;
         let public_ref = self.public_agent_ref(actor, &local).await?;
-        Ok(agent_info(public_ref, definition, metadata))
+        Ok(agent_info(
+            public_ref,
+            definition,
+            metadata,
+            membership.team_id,
+            membership.role,
+        ))
     }
     /// Returns the confirmed definition and user presentation.
     /// Retry uncertain creates with the same immutable Agent ID.
@@ -192,6 +209,9 @@ impl TalosService {
             .await?
         {
             let record = Self::decode_presentation(&local, value)?;
+            let membership = catalog
+                .read_agent_membership(&local.agent_id, &actor.user_id)
+                .await?;
             let definition = environment
                 .read_agent_definition(
                     crate::access::environment_context(actor),
@@ -206,14 +226,33 @@ impl TalosService {
                 && definition.provider_kind == request.provider_kind
                 && record.avatar == request.avatar
                 && record.model_selection == request.model_selection
+                && request
+                    .team_id
+                    .as_deref()
+                    .is_none_or(|tid| membership.team_id.as_deref() == Some(tid))
             {
                 let public_ref = self.public_agent_ref(actor, &local).await?;
-                return Ok(agent_info(public_ref, definition, Some(record)));
+                return Ok(agent_info(
+                    public_ref,
+                    definition,
+                    Some(record),
+                    membership.team_id,
+                    membership.role,
+                ));
             }
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "Agent already exists with different settings.",
             ));
+        }
+        if let Some(requested_team_id) = request.team_id.as_deref() {
+            let teams = catalog.list_teams(&actor.user_id).await?;
+            if !teams.iter().any(|team| team.team_id == requested_team_id) {
+                return Err(TalosError::new(
+                    ErrorCode::ResourceNotFound,
+                    "Team was not found.",
+                ));
+            }
         }
         let claim = catalog.reserve_name(&local, &request.name).await?;
         let result = environment
@@ -233,16 +272,23 @@ impl TalosService {
             .await?;
         let change = presentation(request.avatar, request.model_selection, 0)?;
         let saved = catalog
-            .save_agent(
+            .save_agent_with_team(
                 &local,
                 &actor.user_id,
                 &AgentDefinitionObservation::from(&definition),
                 &change,
+                request.team_id.as_deref(),
             )
             .await?;
-        let metadata = Some(Self::decode_presentation(&local, saved)?);
+        let metadata = Some(Self::decode_presentation(&local, saved.presentation)?);
         let public_ref = self.public_agent_ref(actor, &local).await?;
-        Ok(agent_info(public_ref, definition, metadata))
+        Ok(agent_info(
+            public_ref,
+            definition,
+            metadata,
+            saved.team_id,
+            saved.role,
+        ))
     }
     /// Returns the confirmed definition and user presentation.
     pub async fn update_agent(
@@ -284,8 +330,17 @@ impl TalosService {
                     && definition.enabled == request.enabled
                     && definition.description == request.description
                 {
+                    let membership = catalog
+                        .read_agent_membership(&local.agent_id, &actor.user_id)
+                        .await?;
                     let public_ref = self.public_agent_ref(actor, &local).await?;
-                    return Ok(agent_info(public_ref, definition, Some(record)));
+                    return Ok(agent_info(
+                        public_ref,
+                        definition,
+                        Some(record),
+                        membership.team_id,
+                        membership.role,
+                    ));
                 }
             }
             return Err(TalosError::new(
@@ -315,16 +370,23 @@ impl TalosService {
             request.expected_metadata_revision.unwrap_or_default(),
         )?;
         let saved = catalog
-            .save_agent(
+            .save_agent_with_team(
                 &local,
                 &actor.user_id,
                 &AgentDefinitionObservation::from(&definition),
                 &change,
+                None,
             )
             .await?;
-        let metadata = Some(Self::decode_presentation(&local, saved)?);
+        let metadata = Some(Self::decode_presentation(&local, saved.presentation)?);
         let public_ref = self.public_agent_ref(actor, &local).await?;
-        Ok(agent_info(public_ref, definition, metadata))
+        Ok(agent_info(
+            public_ref,
+            definition,
+            metadata,
+            saved.team_id,
+            saved.role,
+        ))
     }
 
     pub(super) fn decode_presentation(
@@ -360,6 +422,9 @@ impl TalosService {
         let catalog = self.agent_metadata_store()?;
         let (_inventory, environment) =
             self.active_agent_environment(actor, &local.node_id).await?;
+        catalog
+            .check_deletable(&local.agent_id, &actor.user_id)
+            .await?;
         environment
             .delete_agent_definition(
                 crate::access::environment_context(actor),
@@ -376,7 +441,7 @@ impl TalosService {
         })
     }
     /// Keep an uncertain write reserved until the execution runtime confirms it.
-    async fn settle_agent_name_claim(
+    pub(super) async fn settle_agent_name_claim(
         &self,
         catalog: &dyn AgentStore,
         target: &AgentRef,
@@ -408,10 +473,12 @@ impl TalosService {
         result
     }
 }
-fn agent_info(
+pub(super) fn agent_info(
     target: AgentRef,
     definition: AgentDefinitionInfo,
     mut metadata: Option<AgentMetadata>,
+    team_id: Option<String>,
+    role: Option<AgentRole>,
 ) -> AgentInfo {
     if let Some(metadata) = &mut metadata {
         metadata.agent_ref = target.clone();
@@ -428,6 +495,8 @@ fn agent_info(
             system: definition.system,
             metadata,
             available: definition.enabled && definition.provider_available,
+            team_id,
+            role,
         },
         definition,
     }
@@ -447,7 +516,7 @@ fn enum_value<T: serde::de::DeserializeOwned>(name: String) -> TalosResult<T> {
     serde_json::from_value(serde_json::Value::String(name))
         .map_err(|e| TalosError::internal_with_source("Invalid Agent presentation.", e))
 }
-fn presentation(
+pub(super) fn presentation(
     avatar: AgentAvatar,
     model_selection: Option<ModelSelection>,
     revision: u64,

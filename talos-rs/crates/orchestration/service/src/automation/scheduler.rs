@@ -212,6 +212,7 @@ impl SessionAutomationService {
                 let entries = catalog
                     .query_catalog(talos_store::agent::AgentCatalogParams {
                         agent_id: Some(agent_id.to_owned()),
+                        ..Default::default()
                     })
                     .await?;
                 let active_binding = entries.iter().any(|(node_id, binding)| {

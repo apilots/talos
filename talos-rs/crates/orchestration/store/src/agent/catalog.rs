@@ -8,6 +8,7 @@ const ERR_CATALOG: &str = "Stored Agent binding is invalid.";
 #[derive(Default)]
 pub struct AgentCatalogParams {
     pub agent_id: Option<String>,
+    pub team_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +16,8 @@ pub struct AgentCatalogRecord {
     pub binding: agent_protocol::CatalogBinding,
     pub presentation: Option<agent_protocol::AgentPresentation>,
     pub activity: Option<u64>,
+    pub team_id: Option<String>,
+    pub role: Option<talos_types::AgentRole>,
 }
 
 impl SqliteAgentStore {
@@ -55,6 +58,7 @@ impl SqliteAgentStore {
         user_id: &str,
     ) -> TalosResult<Vec<AgentCatalogRecord>> {
         let agent = params.agent_id.as_deref().unwrap_or_default();
+        let team = params.team_id.as_deref().unwrap_or_default();
         let rows = self
             .storage
             .query(
@@ -70,6 +74,8 @@ impl SqliteAgentStore {
                          a.agent_id,
                          a.conversation_session_id,
                          a.created_at * 1000 AS created_ms,
+                         CASE WHEN a.user_id = ? THEN a.team_id ELSE NULL END AS team_id,
+                         CASE WHEN a.user_id = ? THEN a.role ELSE NULL END AS role,
                          CASE WHEN a.revision > 0 AND a.user_id IN ('', ?) THEN a.shape ELSE NULL END AS shape,
                          CASE WHEN a.revision > 0 AND a.user_id IN ('', ?) THEN a.color ELSE NULL END AS color,
                          CASE WHEN a.revision > 0 AND a.user_id IN ('', ?) THEN a.file_id ELSE NULL END AS file_id,
@@ -100,8 +106,9 @@ impl SqliteAgentStore {
                           AND s.session_key = a.conversation_session_id
                       WHERE a.pending = 0 AND a.retired = 0 AND a.system = 0
                         AND (? = '' OR a.agent_id = ?)
+                        AND (? = '' OR (a.user_id = ? AND a.team_id = ?))
                  )
-                 ORDER BY sort_ms DESC, agent_id ASC",
+                 ORDER BY CASE WHEN role = 'leader' THEN 0 ELSE 1 END ASC, sort_ms DESC, agent_id ASC",
                 &[
                     user_id,
                     user_id,
@@ -113,8 +120,13 @@ impl SqliteAgentStore {
                     user_id,
                     user_id,
                     user_id,
+                    user_id,
+                    user_id,
                     agent,
                     agent,
+                    team,
+                    user_id,
+                    team,
                 ],
             )
             .await?;
@@ -135,6 +147,8 @@ impl SqliteAgentStore {
                     },
                     presentation,
                     activity: (last_activity_ms > 0).then_some(last_activity_ms),
+                    team_id: row.opt_non_empty("team_id"),
+                    role: teams::decode_role(row.opt_non_empty("role"))?,
                 })
             })
             .collect()

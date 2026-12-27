@@ -494,6 +494,7 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
                 provider_kind: AgentProviderKind::Kernel,
                 avatar: avatar.clone(),
                 model_selection: None,
+                team_id: None,
             },
         )
         .await
@@ -513,6 +514,7 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
                 provider_kind: AgentProviderKind::Kernel,
                 avatar: avatar.clone(),
                 model_selection: None,
+                team_id: None,
             },
         )
         .await

@@ -157,7 +157,7 @@ async fn multiple_pending_names_preserve_the_observed_binding_and_recover_indepe
             .is_code(ErrorCode::Conflict));
     }
     let catalog = store
-        .query_catalog(AgentCatalogParams { agent_id: None })
+        .query_catalog(AgentCatalogParams::default())
         .await
         .unwrap();
     assert_eq!(catalog.len(), 1);

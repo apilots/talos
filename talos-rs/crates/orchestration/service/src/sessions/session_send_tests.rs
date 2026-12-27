@@ -186,6 +186,7 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
                     color: AgentAvatarColor::Blue,
                 },
                 model_selection: None,
+                team_id: None,
             },
         )
         .await

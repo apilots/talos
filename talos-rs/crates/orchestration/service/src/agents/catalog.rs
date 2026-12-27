@@ -91,6 +91,8 @@ impl super::AgentDefinitions {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct AgentCatalogCursor {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_leader: bool,
     last_activity: u64,
     node_id: String,
     agent_id: String,
@@ -157,8 +159,12 @@ impl TalosService {
             .transpose()?;
         let alias = self.local_computer(actor).await?.node_id;
         let store = self.agent_metadata_store()?;
+        if !actor.user_id.trim().is_empty() {
+            store.ensure_default_team(&actor.user_id).await?;
+        }
         let params = AgentCatalogParams {
             agent_id: request.agent_id,
+            team_id: request.team_id,
         };
         let mut records = std::collections::HashMap::new();
         for record in store
@@ -212,13 +218,15 @@ impl TalosService {
                 .map(|value| Self::decode_presentation(&agent_ref, value))
                 .transpose()?;
             let order = agent_sort_timestamp_ms(activity.as_ref(), metadata.as_ref());
+            let is_leader = record.role == Some(AgentRole::Leader);
             if let Some(cursor) = &after {
-                let node_order = public_id.cmp(&cursor.node_id);
-                if order > cursor.last_activity
-                    || (order == cursor.last_activity
-                        && (node_order.is_lt()
-                            || (node_order.is_eq() && agent_ref.agent_id <= cursor.agent_id)))
-                {
+                let cmp = cursor
+                    .is_leader
+                    .cmp(&is_leader)
+                    .then_with(|| cursor.last_activity.cmp(&order))
+                    .then_with(|| public_id.cmp(&cursor.node_id))
+                    .then_with(|| agent_ref.agent_id.cmp(&cursor.agent_id));
+                if cmp.is_le() {
                     continue;
                 }
             }
@@ -235,6 +243,8 @@ impl TalosService {
                     system: definition.system,
                     metadata,
                     available: definition.enabled && definition.provider_available,
+                    team_id: record.team_id,
+                    role: record.role,
                 },
             ));
         }
@@ -275,7 +285,11 @@ pub(super) fn catalog_page(
     limit: u32,
 ) -> TalosResult<AgentListResponse> {
     rows.sort_unstable_by(|(at, a), (bt, b)| {
-        bt.cmp(at)
+        let a_leader = a.role == Some(AgentRole::Leader);
+        let b_leader = b.role == Some(AgentRole::Leader);
+        b_leader
+            .cmp(&a_leader)
+            .then_with(|| bt.cmp(at))
             .then_with(|| a.agent_ref.node_id.cmp(&b.agent_ref.node_id))
             .then_with(|| a.agent_ref.agent_id.cmp(&b.agent_ref.agent_id))
     });
@@ -285,6 +299,7 @@ pub(super) fn catalog_page(
         .last()
         .filter(|_| more)
         .map(|(activity, summary)| AgentCatalogCursor {
+            is_leader: summary.role == Some(AgentRole::Leader),
             last_activity: *activity,
             node_id: summary.agent_ref.node_id.clone(),
             agent_id: summary.agent_ref.agent_id.clone(),

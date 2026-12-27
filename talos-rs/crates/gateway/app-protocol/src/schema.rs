@@ -40,8 +40,12 @@ pub fn json_value_schema(_generator: &mut schemars::gen::SchemaGenerator) -> Sch
 pub struct AppProtocolSchemaRoot {
     pub agent_list_response: talos_types::AgentListResponse,
     pub agent_provider_list_response: talos_types::AgentProviderListResponse,
+    pub agent_team_list_response: talos_types::AgentTeamListResponse,
+    pub agent_team: talos_types::AgentTeam,
     pub agent_info: talos_types::AgentInfo,
     pub agent_delete_response: talos_types::AgentDeleteResponse,
+    pub agent_leader_handoff_response: talos_types::AgentLeaderHandoffResponse,
+    pub agent_move_team_response: talos_types::AgentMoveTeamResponse,
 
     pub jsonrpc_message: JsonRpcMessage,
     pub client_request_params: ClientRequestParams,

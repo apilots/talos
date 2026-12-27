@@ -6,9 +6,10 @@ import type { useComputers } from "../computers/hooks";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { AgentComputerFilter } from "./AgentComputerFilter";
 import { AgentSidebarRow } from "./AgentSidebarRow";
+import { AgentTeamPicker } from "./AgentTeamPicker";
 import type { useAgents } from "./queries";
 
-export function AgentSidebar({ selected, onSelect, onCreate, createRef, agents, computers, filter, setFilter, query, setQuery }: {
+export function AgentSidebar({ selected, onSelect, onCreate, createRef, agents, computers, filter, setFilter, query, setQuery, teams, teamId, setTeamId, onCreateTeam }: {
   agents: ReturnType<typeof useAgents>;
   computers: Pick<ReturnType<typeof useComputers>, "list" | "localId" | "nodes" | "runtime">;
   filter: string;
@@ -19,6 +20,10 @@ export function AgentSidebar({ selected, onSelect, onCreate, createRef, agents, 
   onSelect: (ref: AppProtocol.AgentRef) => void;
   onCreate: () => void;
   createRef?: Ref<HTMLButtonElement>;
+  teams?: AppProtocol.AgentTeam[];
+  teamId?: string;
+  setTeamId?: (value: string) => void;
+  onCreateTeam?: () => void;
 }) {
   const { t } = useTranslation("agents");
   const [expanded, setExpanded] = useState(true);
@@ -40,6 +45,7 @@ export function AgentSidebar({ selected, onSelect, onCreate, createRef, agents, 
       </div>
       <button aria-label={t("newAgent")} className="agent-add-button" onClick={onCreate} ref={createRef} type="button"><Plus aria-hidden size={18} /></button>
     </div>
+    {teams && teams.length > 0 && setTeamId ? <AgentTeamPicker onCreateTeam={onCreateTeam} onValueChange={setTeamId} teams={teams} value={teamId ?? "all"} /> : null}
     <label className="agent-sidebar-search">
       <Search aria-hidden size={14} />
       <input aria-label={t("search")} className="w-full min-w-0 bg-transparent text-xs text-ink outline-none placeholder:text-muted" onChange={event => setQuery(event.target.value)} placeholder={t("search")} type="search" value={query} />

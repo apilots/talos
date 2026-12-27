@@ -15,6 +15,8 @@ use talos_types::*;
 
 gateway_http_handlers! {
     path pub(super) providers => list_agent_providers [node_id];
+    query pub(super) list_teams => list_agent_teams;
+    json pub(super) create_team => create_agent_team;
     query pub(super) list => list_agents;
     json pub(super) create => create_agent;
 }
@@ -22,8 +24,14 @@ gateway_http_handlers! {
 pub(super) fn routes() -> axum::Router<Arc<HttpApiState>> {
     axum::Router::new()
         .route("/v1/computers/:node_id/agent-providers", get(providers))
+        .route("/v1/agent-teams", get(list_teams).post(create_team))
         .route("/v1/agents", get(list).post(create))
         .route("/v1/agents/:agent_id", get(read).put(update).delete(delete))
+        .route("/v1/agents/:agent_id/handoff", axum::routing::post(handoff))
+        .route(
+            "/v1/agents/:agent_id/move-team",
+            axum::routing::post(move_team),
+        )
 }
 
 #[derive(Deserialize)]
@@ -65,3 +73,5 @@ macro_rules! agent_path_json {
 }
 agent_path_json!(update => update_agent);
 agent_path_json!(delete => delete_agent);
+agent_path_json!(handoff => handoff_agent_leader);
+agent_path_json!(move_team => move_agent_team);

@@ -23,11 +23,15 @@ vi.mock("@/features/agents", () => ({
   AgentSidebar: () => null,
   AgentEditorDialog: () => null,
   AgentDetails: () => null,
+  LeaderHandoffDialog: () => null,
+  MoveTeamDialog: () => null,
+  TeamCreateDialog: () => null,
   defaultAgentAvatar: { type: "preset", shape: "orbit", color: "ink" },
   agentPath: () => "/agents/computer/reviewer",
   useAgent: (ref: unknown, enabled: boolean) => { mocks.useAgent(ref, enabled); return enabled ? mocks.detail : { data: undefined, error: null }; },
   useAgents: (...args: unknown[]) => { mocks.useAgents(...args); return { data: undefined }; },
   useAgentSummary: () => mocks.summary,
+  useAgentTeams: () => ({ data: { data: [] } }),
 }));
 vi.mock("@/features/computers", () => ({ useProductScope: () => "test", useComputers: () => mocks.computers, useComputer: (nodeId: string) => ({ data: mocks.computers.nodes.find(node => node.nodeId === nodeId) }) }));
 vi.mock("@/features/chat", async () => ({ isSessionNotFound: (await import("@/features/chat/api")).isSessionNotFound, useSessionQuery: (...args: unknown[]) => { mocks.useSessionQuery(...args); return mocks.session; } }));
@@ -145,9 +149,9 @@ it("gates All Computers useAgents until computers.list finishes loading", () => 
   mocks.computers.list = { data: undefined, isPending: true };
   mocks.computers.nodes = [];
   const page = renderPage();
-  expect(mocks.useAgents).toHaveBeenCalledWith(undefined, "", false, []);
+  expect(mocks.useAgents).toHaveBeenCalledWith(undefined, "", false, [], "all");
 
   mocks.computers.list = { data: { pages: [] }, isPending: false };
   page.update();
-  expect(mocks.useAgents).toHaveBeenLastCalledWith(undefined, "", true, []);
+  expect(mocks.useAgents).toHaveBeenLastCalledWith(undefined, "", true, [], "all");
 });

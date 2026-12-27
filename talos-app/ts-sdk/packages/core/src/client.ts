@@ -2,6 +2,7 @@ import {
   GATEWAY_HTTP_ROUTES,
   createAgentHttpRpc,
   createAgentProviderRpc,
+  createAgentTeamRpc,
   createAutomationRpc,
   createBuiltinJobRpc,
   createComputerRpc,
@@ -369,6 +370,8 @@ export class TalosClient {
   };
 
   agentProviders = createAgentProviderRpc(this.httpCall);
+
+  agentTeams = createAgentTeamRpc(this.httpCall);
 
   agents = {
     ...createAgentHttpRpc(this.httpCall),

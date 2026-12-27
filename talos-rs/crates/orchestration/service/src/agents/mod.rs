@@ -5,6 +5,7 @@ pub(crate) mod definitions;
 mod facade;
 mod inventory;
 pub(crate) mod retired;
+mod teams;
 pub use definitions::AgentDefinitions;
 
 #[cfg(test)]

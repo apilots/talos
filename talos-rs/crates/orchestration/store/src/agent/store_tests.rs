@@ -29,7 +29,7 @@ async fn confirmed_removal_retires_inventory_and_preserves_binding() {
     store.observe(&[observation(&definition())]).await.unwrap();
     store.observe(&[]).await.unwrap();
     let page = store
-        .query_catalog(AgentCatalogParams { agent_id: None })
+        .query_catalog(AgentCatalogParams::default())
         .await
         .unwrap();
     assert!(page.is_empty());
@@ -54,7 +54,7 @@ async fn catalog_filters_by_agent_id() {
         .await
         .unwrap();
     let page = store
-        .query_catalog(AgentCatalogParams { agent_id: None })
+        .query_catalog(AgentCatalogParams::default())
         .await
         .unwrap();
     assert_eq!(page.len(), 2);
@@ -65,6 +65,7 @@ async fn catalog_filters_by_agent_id() {
     let single = store
         .query_catalog(AgentCatalogParams {
             agent_id: Some("beta".into()),
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -151,7 +152,7 @@ async fn unified_single_row_preserves_presentation_across_observations_and_compu
         .await
         .unwrap();
     let catalog = store
-        .list_agent_catalog_with_activity(AgentCatalogParams { agent_id: None }, "alice")
+        .list_agent_catalog_with_activity(AgentCatalogParams::default(), "alice")
         .await
         .unwrap();
     assert_eq!(catalog.len(), 1);
@@ -159,7 +160,7 @@ async fn unified_single_row_preserves_presentation_across_observations_and_compu
     assert_eq!(catalog[0].presentation.as_ref().unwrap().revision, 2);
 
     let bob_catalog = store
-        .list_agent_catalog_with_activity(AgentCatalogParams { agent_id: None }, "bob")
+        .list_agent_catalog_with_activity(AgentCatalogParams::default(), "bob")
         .await
         .unwrap();
     assert_eq!(bob_catalog.len(), 1);
@@ -245,4 +246,313 @@ async fn reobserving_retired_agent_preserves_presentation_while_explicit_delete_
         .await
         .unwrap()
         .is_none());
+}
+
+fn preset_presentation(revision: u64) -> agent_protocol::AgentPresentation {
+    agent_protocol::AgentPresentation {
+        shape: "orbit".into(),
+        color: "blue".into(),
+        file_id: String::new(),
+        model_selection: None,
+        revision,
+        created_at: 0,
+        updated_at: 0,
+    }
+}
+
+fn def_with(id: &str, name: &str, conv: Option<&str>, system: bool) -> AgentDefinitionInfo {
+    AgentDefinitionInfo {
+        conversation_session_id: conv.map(str::to_owned),
+        agent_id: id.into(),
+        name: name.into(),
+        enabled: true,
+        description: String::new(),
+        provider_kind: AgentProviderKind::Kernel,
+        provider_available: true,
+        definition_revision: 1,
+        system,
+    }
+}
+
+#[tokio::test]
+async fn team_import_assigns_only_owned_non_system_agents_and_picks_earliest_leader() {
+    let (storage, store) = store().await;
+    // Seed an unowned agent, a system agent, an agent owned via fixed conversation,
+    // and an agent with established owner user_id.
+    let unowned = observation(&def_with("unowned", "Unowned", None, false));
+    let system_agent = observation(&def_with("sys", "System", None, true));
+    let conv_owned = observation(&def_with("conv-agent", "ConvAgent", Some("conv-a"), false));
+    let direct_owned = observation(&def_with("direct-agent", "DirectAgent", None, false));
+    store
+        .observe(&[unowned, system_agent, conv_owned, direct_owned])
+        .await
+        .unwrap();
+
+    // Give direct-agent an owner and later created_at; conv-agent earlier created_at via session.
+    sqlx::query(
+        "UPDATE agents SET user_id = 'alice', created_at = 200 WHERE agent_id = 'direct-agent'",
+    )
+    .execute(storage.pool())
+    .await
+    .unwrap();
+    sqlx::query("UPDATE agents SET created_at = 100 WHERE agent_id = 'conv-agent'")
+        .execute(storage.pool())
+        .await
+        .unwrap();
+    storage
+        .execute(
+            "INSERT INTO sessions(session_key, user_id, provider_kind) VALUES('conv-a', 'alice', 'kernel')",
+            &[],
+        )
+        .await
+        .unwrap();
+
+    let teams = store.list_teams("alice").await.unwrap();
+    assert_eq!(teams.len(), 1);
+    assert_eq!(teams[0].name, DEFAULT_TEAM_NAME);
+    assert!(teams[0].is_default);
+    let default_id = teams[0].team_id.clone();
+
+    let conv_m = store
+        .read_agent_membership("conv-agent", "alice")
+        .await
+        .unwrap();
+    assert_eq!(conv_m.team_id.as_deref(), Some(default_id.as_str()));
+    assert_eq!(conv_m.role, Some(talos_types::AgentRole::Leader));
+
+    let direct_m = store
+        .read_agent_membership("direct-agent", "alice")
+        .await
+        .unwrap();
+    assert_eq!(direct_m.team_id.as_deref(), Some(default_id.as_str()));
+    assert_eq!(direct_m.role, Some(talos_types::AgentRole::Member));
+
+    // Unowned and system agents must NOT be claimed.
+    let unowned_m = store
+        .read_agent_membership("unowned", "alice")
+        .await
+        .unwrap();
+    assert!(unowned_m.team_id.is_none());
+    let sys_m = store.read_agent_membership("sys", "alice").await.unwrap();
+    assert!(sys_m.team_id.is_none());
+
+    // Replay preserves existing roles.
+    let teams_again = store.list_teams("alice").await.unwrap();
+    assert_eq!(teams_again, teams);
+}
+
+#[tokio::test]
+async fn team_leader_handoff_existing_and_new_and_delete_guard() {
+    let (_storage, store) = store().await;
+    let a_ref = AgentRef {
+        node_id: LOCAL_COMPUTER_ID.into(),
+        agent_id: "alpha".into(),
+    };
+    let b_ref = AgentRef {
+        node_id: LOCAL_COMPUTER_ID.into(),
+        agent_id: "beta".into(),
+    };
+    let c_ref = AgentRef {
+        node_id: LOCAL_COMPUTER_ID.into(),
+        agent_id: "gamma".into(),
+    };
+
+    let a_saved = store
+        .save_agent_with_team(
+            &a_ref,
+            "alice",
+            &observation(&def_with("alpha", "Alpha", None, false)),
+            &preset_presentation(0),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(a_saved.role, Some(talos_types::AgentRole::Leader));
+    let team_id = a_saved.team_id.clone().unwrap();
+
+    let b_saved = store
+        .save_agent_with_team(
+            &b_ref,
+            "alice",
+            &observation(&def_with("beta", "Beta", None, false)),
+            &preset_presentation(0),
+            Some(&team_id),
+        )
+        .await
+        .unwrap();
+    assert_eq!(b_saved.role, Some(talos_types::AgentRole::Member));
+
+    // Leader with remaining members cannot be deleted.
+    assert!(store
+        .check_deletable("alpha", "alice")
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+    // Member can be deleted.
+    store.check_deletable("beta", "alice").await.unwrap();
+
+    // Hand off leadership from alpha -> beta.
+    let handoff = store
+        .handoff_leader_to_existing(
+            "alice",
+            "alpha",
+            a_saved.presentation.revision,
+            "beta",
+            b_saved.presentation.revision,
+        )
+        .await
+        .unwrap();
+    assert_eq!(handoff.team_id, team_id);
+    assert_eq!(
+        handoff.previous_leader.role,
+        Some(talos_types::AgentRole::Member)
+    );
+    assert_eq!(
+        handoff.new_leader.role,
+        Some(talos_types::AgentRole::Leader)
+    );
+
+    // Idempotent replay with original revisions succeeds.
+    let replay = store
+        .handoff_leader_to_existing(
+            "alice",
+            "alpha",
+            a_saved.presentation.revision,
+            "beta",
+            b_saved.presentation.revision,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        replay.new_leader.presentation.revision,
+        handoff.new_leader.presentation.revision
+    );
+
+    // Stale competing handoff is rejected.
+    assert!(store
+        .handoff_leader_to_existing("alice", "beta", 0, "alpha", 0)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+
+    // Hand off leadership from beta -> brand new agent gamma in one transaction.
+    let new_handoff = store
+        .handoff_leader_to_new(
+            "alice",
+            "beta",
+            handoff.new_leader.presentation.revision,
+            &c_ref,
+            &observation(&def_with("gamma", "Gamma", None, false)),
+            &preset_presentation(0),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        new_handoff.previous_leader.role,
+        Some(talos_types::AgentRole::Member)
+    );
+    assert_eq!(
+        new_handoff.new_leader.role,
+        Some(talos_types::AgentRole::Leader)
+    );
+    assert_eq!(
+        new_handoff.new_leader.team_id.as_deref(),
+        Some(team_id.as_str())
+    );
+
+    // Now alpha and beta can be retired, leaving gamma as sole member -> deletable.
+    store.retire_definition(&a_ref).await.unwrap();
+    store.retire_definition(&b_ref).await.unwrap();
+    store.check_deletable("gamma", "alice").await.unwrap();
+}
+
+#[tokio::test]
+async fn team_move_requires_a_successor_and_preserves_one_leader() {
+    let store = SqliteAgentStore::new(crate::in_memory_storage().await.unwrap());
+    let team_b = store
+        .create_team("alice", "team-b", "Research")
+        .await
+        .unwrap();
+    let a_ref = AgentRef {
+        node_id: LOCAL_COMPUTER_ID.into(),
+        agent_id: "alpha".into(),
+    };
+    let b_ref = AgentRef {
+        node_id: LOCAL_COMPUTER_ID.into(),
+        agent_id: "beta".into(),
+    };
+    let a_saved = store
+        .save_agent_with_team(
+            &a_ref,
+            "alice",
+            &observation(&def_with("alpha", "Alpha", None, false)),
+            &preset_presentation(0),
+            None,
+        )
+        .await
+        .unwrap();
+    let team_a_id = a_saved.team_id.clone().unwrap();
+    let b_saved = store
+        .save_agent_with_team(
+            &b_ref,
+            "alice",
+            &observation(&def_with("beta", "Beta", None, false)),
+            &preset_presentation(0),
+            Some(&team_a_id),
+        )
+        .await
+        .unwrap();
+
+    // Moving Leader without successor when members remain is rejected.
+    assert!(store
+        .move_agent_team(
+            "alice",
+            "alpha",
+            a_saved.presentation.revision,
+            &team_b.team_id,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::InvalidRequest));
+
+    let moved_away = store
+        .move_agent_team(
+            "alice",
+            "alpha",
+            a_saved.presentation.revision,
+            &team_b.team_id,
+            Some("beta"),
+            Some(b_saved.presentation.revision),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        moved_away.agent.team_id.as_deref(),
+        Some(team_b.team_id.as_str())
+    );
+    assert_eq!(moved_away.agent.role, Some(talos_types::AgentRole::Leader));
+    assert_eq!(
+        moved_away.new_source_leader.as_ref().and_then(|s| s.role),
+        Some(talos_types::AgentRole::Leader)
+    );
+
+    // Move back to team_a: alpha joins as Member (beta is Leader).
+    let moved_back = store
+        .move_agent_team(
+            "alice",
+            "alpha",
+            moved_away.agent.presentation.revision,
+            &team_a_id,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        moved_back.agent.team_id.as_deref(),
+        Some(team_a_id.as_str())
+    );
+    assert_eq!(moved_back.agent.role, Some(talos_types::AgentRole::Member));
 }
