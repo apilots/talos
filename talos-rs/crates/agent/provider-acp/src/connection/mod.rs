@@ -139,6 +139,7 @@ impl Connection {
         allow_v1: bool,
         v1_concurrent_prompt: bool,
         control: AgentOperationControl,
+        mut shutdown: tokio::sync::watch::Receiver<()>,
     ) -> AgentResult<Self> {
         Self::start_inner(
             launch,
@@ -146,6 +147,9 @@ impl Connection {
             v1_concurrent_prompt,
             control.tasks(),
             control.cancellation(),
+            async move {
+                let _ = shutdown.changed().await;
+            },
         )
         .await
     }
@@ -163,6 +167,7 @@ impl Connection {
             v1_concurrent_prompt,
             control.tasks(),
             control.cancellation(),
+            std::future::pending(),
         )
         .await
     }
@@ -173,6 +178,7 @@ impl Connection {
         v1_concurrent_prompt: bool,
         tasks: talos_run_control::RunTaskGroup,
         cancellation: talos_run_control::Cancellation,
+        shutdown: impl std::future::Future<Output = ()> + Send + 'static,
     ) -> AgentResult<Self> {
         let launch = resolve_launch(launch);
         let (ready_tx, mut ready) = mpsc::channel(1);
@@ -199,6 +205,7 @@ impl Connection {
                     result = connector.connect_to(move || AcpAgent::new(launch.clone())) => result,
                     _ = cancellation.requested() => Ok(()),
                     _ = stop_rx => Ok(()),
+                    _ = shutdown => Ok(()),
                 };
                 driver_routes.lock().unwrap().clear();
                 // The SDK owns process shutdown and process-group cleanup.

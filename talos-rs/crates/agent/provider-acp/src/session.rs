@@ -27,6 +27,7 @@ pub struct AcpSession {
     binding_key: AcpBindingKey,
     terminal_stop_grace: Option<std::time::Duration>,
     concurrent_prompts: bool,
+    connection: Mutex<Option<crate::connection::Connection>>,
     live: Mutex<Option<LiveSession>>,
     work: crate::connection::SessionWork,
 }
@@ -107,13 +108,39 @@ impl AcpSession {
             binding_key,
             terminal_stop_grace,
             concurrent_prompts,
+            connection: Mutex::new(None),
             live: Mutex::new(None),
             work: Default::default(),
         }
     }
 
     async fn handle(&self) -> AgentResult<Handle> {
-        self.provider.handle(self.concurrent_prompts).await
+        let mut slot = self.connection.lock().await;
+        if let Some(handle) = slot
+            .as_ref()
+            .and_then(crate::connection::Connection::handle)
+        {
+            return Ok(handle);
+        }
+        if let Some(previous) = slot.take() {
+            // The failed operation already surfaced the transport failure.
+            let _ = previous.shutdown().await;
+        }
+        let connection = self
+            .provider
+            .connect(self.concurrent_prompts, Some(&self.control))
+            .await?;
+        slot.insert(connection)
+            .handle()
+            .ok_or_else(crate::connection::disconnected)
+    }
+
+    pub(crate) async fn existing_handle(&self) -> Option<Handle> {
+        self.connection
+            .lock()
+            .await
+            .as_ref()
+            .and_then(crate::connection::Connection::handle)
     }
 
     /// Native replay requires an exclusive attachment. Never detach a live
@@ -205,7 +232,7 @@ impl AcpSession {
     // Only a read can restore observation. Never replay a prompt, approval or
     // cancellation on a replacement attachment.
     async fn work_connection(&self, binding: &Binding, restore: bool) -> AgentResult<Handle> {
-        if let Some(connection) = self.provider.existing_handle().await {
+        if let Some(connection) = self.existing_handle().await {
             if connection.owns_work(&binding.session_id, &self.work) {
                 return Ok(connection);
             }
@@ -295,6 +322,24 @@ impl LiveSession {
 }
 
 impl AgentSession for AcpSession {
+    async fn native_session_title(&self) -> AgentResult<Option<String>> {
+        let Some(connection) = self.existing_handle().await else {
+            return Ok(None);
+        };
+        let Some(binding) =
+            Binding::load(self.provider.bindings.as_ref(), &self.binding_key).await?
+        else {
+            return Ok(None);
+        };
+        Ok(connection.title(&binding.session_id).await)
+    }
+
+    async fn supports_dynamic_input(&self) -> bool {
+        self.existing_handle()
+            .await
+            .is_some_and(|handle| handle.capabilities().dynamic_input)
+    }
+
     fn has_live_continuation(&self, continuation: &AgentContinuationRef) -> AgentResult<bool> {
         let mut state = self.live.try_lock().map_err(|_| busy())?;
         LiveSession::discard_disconnected(&mut state);
@@ -664,6 +709,10 @@ impl AgentSession for AcpSession {
                 }
             }
             state.take();
+        }
+        let mut slot = self.connection.lock().await;
+        if let Some(connection) = slot.take() {
+            connection.shutdown().await?;
         }
         Ok(())
     }

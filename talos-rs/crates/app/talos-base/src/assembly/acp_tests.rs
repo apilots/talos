@@ -195,6 +195,14 @@ impl Fixture {
         )
     }
 
+    // Order delayed native notifications before the status response on this same transport.
+    async fn signal(&self, command: &str) {
+        std::fs::write(self.log.with_extension("signal"), command).unwrap();
+        self.activity(talos_types::SessionActivityAction::AccountStatus)
+            .await;
+        assert!(!self.log.with_extension("signal").exists());
+    }
+
     async fn activity(
         &self,
         action: talos_types::SessionActivityAction,
@@ -585,11 +593,7 @@ async fn acp_withdrawn_approval_expires_and_releases_the_session() {
         panic!("expected a permission request");
     };
 
-    // A round trip on the shared connection orders the Agent's withdrawal
-    // before the late user reply without relying on a timer.
-    fixture
-        .run_ok("session-2", "barrier", "withdraw-approval")
-        .await;
+    fixture.signal("withdraw-approval").await;
 
     let params = user_action_reply(
         params,
@@ -613,91 +617,6 @@ async fn acp_withdrawn_approval_expires_and_releases_the_session() {
 }
 
 #[tokio::test]
-async fn acp_shared_connection_survives_session_close_and_native_restart_resume() {
-    let fixture = Fixture::new().await;
-    for (session, turn, input) in [
-        ("session-1", "first", "before-echo"),
-        ("session-2", "second", "fast"),
-    ] {
-        fixture.run_ok(session, turn, input).await;
-    }
-    fixture
-        .harness
-        .close_session(
-            fixture.session.clone(),
-            fixture.cursor(&fixture.session).await,
-        )
-        .await
-        .unwrap();
-    fixture.run_ok("session-2", "third", "still running").await;
-    assert_eq!(fixture.method_count("initialize"), 1);
-    fixture.shutdown().await;
-    let reopened = fixture.reopen();
-    // Cold close preserves a binding. Retirement clears the other one locally.
-    let before = fixture.methods();
-    reopened
-        .close_session(
-            fixture.session.clone(),
-            fixture.cursor(&fixture.session).await,
-        )
-        .await
-        .unwrap();
-    let other = AgentSessionContext {
-        session_id: "session-2".into(),
-        ..fixture.session.clone()
-    };
-    let other_cursor = fixture.cursor(&other).await;
-    reopened.retire_session(other, other_cursor).await.unwrap();
-    assert_eq!(fixture.methods(), before);
-    finished(
-        invoke(
-            reopened.as_ref(),
-            fixture.params("session-1", "resumed", "after restart"),
-        )
-        .await
-        .1,
-    );
-    assert!(fixture
-        .methods()
-        .iter()
-        .any(|method| method == "session/resume"));
-
-    // Another process can clear the same home while this handle is idle.
-    let peer = fixture.reopen();
-    let cursor = fixture
-        .journal
-        .execution_state(&fixture.session)
-        .await
-        .unwrap()
-        .unwrap()
-        .history_cursor;
-    AgentHarness::clear_session(peer.as_ref(), fixture.session.clone(), cursor)
-        .await
-        .unwrap();
-    shutdown_harness(peer.as_ref()).await;
-    let before = fixture.methods().len();
-    let mut next = fixture.params("session-1", "after-clear", "new conversation");
-    next.context.history_cursor = Some(
-        fixture
-            .journal
-            .execution_state(&fixture.session)
-            .await
-            .unwrap()
-            .unwrap()
-            .history_cursor,
-    );
-    finished(invoke(reopened.as_ref(), next).await.1);
-    assert_eq!(
-        fixture.methods()[before..]
-            .iter()
-            .filter(|m| *m == "session/new")
-            .count(),
-        1
-    );
-    shutdown_harness(reopened.as_ref()).await;
-}
-
-#[tokio::test]
 async fn acp_cancellation_leaves_other_sessions_and_the_connection_usable() {
     check_cancellation(Fixture::new().await).await;
 }
@@ -717,8 +636,8 @@ async fn check_cancellation(fixture: Fixture) {
         "native prompt must start before cancellation",
     )
     .await;
-    let before = fixture.methods();
     fixture.run_ok("session-2", "parallel", "fast").await;
+    let before = fixture.methods();
     let outcome = fixture
         .harness
         .interrupt(interrupt_params(identity))
@@ -915,7 +834,7 @@ async fn lost_terminal_is_unknown_after_resume_and_cannot_be_stopped() {
     fixture.run_ok("session-1", "start", "background").await;
     let _ = invoke(
         harness,
-        fixture.params("session-2", "disconnect", "disconnect"),
+        fixture.params("session-1", "disconnect", "disconnect"),
     )
     .await;
     let Response::BackgroundWork { items } = fixture.activity(Action::BackgroundWork).await else {
@@ -1064,7 +983,7 @@ async fn agy_v1_rejects_dynamic_input_without_recording_or_stopping_the_prompt()
         .await
         .unwrap_err();
     assert!(err.is_code(ErrorCode::InternalError));
-    fixture.run_ok("session-2", "release", "finish-input").await;
+    fixture.signal("finish-input").await;
     drain_finished(execution.events, execution.settlement)
         .await
         .unwrap();
