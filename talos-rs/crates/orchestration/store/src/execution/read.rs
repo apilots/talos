@@ -610,7 +610,8 @@ impl SqliteExecutionStore {
 
     pub async fn memory_progress(&self, session_id: &str) -> TalosResult<u64> {
         let value: Option<i64> = sqlx::query_scalar(
-            "SELECT memory_processed_until FROM sessions WHERE session_key = ? AND binding_json IS NOT NULL",
+            "SELECT memory_processed_until FROM sessions WHERE session_key = ? AND binding_json IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key)",
         )
         .bind(session_id)
         .fetch_optional(&self.pool)

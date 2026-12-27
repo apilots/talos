@@ -283,3 +283,118 @@ async fn memory_formation_state_uses_authorized_session_project_and_legacy_admis
     scope.user_id = "bob".into();
     assert!(store.memory_formation_state("s1", &scope).await.is_err());
 }
+
+#[tokio::test]
+async fn private_swarm_execution_is_unavailable_to_session_tools_and_dream() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SqliteExecutionStore::open(&dir.path().join("execution.sqlite"))
+        .await
+        .unwrap();
+    start(&store, "visible", Some("project"), 1).await;
+    let member = start(&store, "member", Some("project"), 3).await;
+    let child = start(&store, "child", Some("project"), 2).await;
+    sqlx::query("INSERT INTO swarm_private_roots VALUES ('member','task','assignment')")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO child_sessions(session_id,root_id,agent_path,provider_kind,user_id,workspace_id,parent_json,created_at,last_activity)
+                 VALUES ('child','member','/worker','kernel','alice','workspace','{}',1,1)")
+        .execute(&store.pool).await.unwrap();
+    sqlx::query("UPDATE sessions SET dream_ready_offset=1 WHERE session_key IN ('member','child')")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let page = store.list_primary_sessions(&project_query()).await.unwrap();
+    assert_eq!(page.entries[0].session_id, "visible");
+    assert!(!page.has_more);
+    assert!(store.pending_dream_root("alice").await.unwrap().is_none());
+    for binding in [&member, &child] {
+        let id = &binding.session_id;
+        assert!(store.is_swarm_private_session(id).await.unwrap());
+        assert_eq!(
+            store.session_scope(id).await.unwrap().as_ref(),
+            Some(binding)
+        );
+        assert!(store.memory_progress(id).await.is_err());
+        assert!(store.advance_memory_progress(id, 0, 0).await.is_err());
+        assert!(store
+            .read_dream_formation(&agent_protocol::DreamMemoryParams {
+                session: binding.clone(),
+                after_cursor: None,
+                managed: false,
+                acknowledge: false,
+            })
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::PermissionDenied));
+        assert!(store.primary_session_state(id, "alice").await.is_err());
+        assert!(store
+            .primary_session_history_state(id, "alice")
+            .await
+            .is_err());
+        assert!(store.session_send_context(id, 0).await.is_err());
+        let scope = talos_memory::MemoryScope {
+            workspace_id: binding.workspace.workspace_id.clone(),
+            user_id: binding.workspace.user_id.clone(),
+            workspace_root: binding.workspace.root.clone(),
+        };
+        assert!(store.memory_formation_state(id, &scope).await.is_err());
+        assert_eq!(
+            store.dream_consumption(binding).await.unwrap(),
+            (None, false)
+        );
+    }
+}
+
+#[tokio::test]
+async fn session_send_rechecks_each_private_participant_at_commit() {
+    use crate::execution::test_fixtures::command;
+    use agent_protocol::{AgentExecutionCommand, SessionInputOrigin};
+    use talos_types::{SessionHistoryInput, SessionMessageAuthor};
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = SqliteExecutionStore::open(&dir.path().join("execution.sqlite"))
+        .await
+        .unwrap();
+    for id in ["target", "source", "caller"] {
+        start(&store, id, None, 1).await;
+    }
+    let mut send = command();
+    let AgentExecutionCommand::Input { params } = &mut send else {
+        unreachable!()
+    };
+    params.identity = AgentTurnRef::new("target", "turn");
+    params.session_input = Some(SessionInputOrigin {
+        history: SessionHistoryInput {
+            message_id: params.input.message_id.clone(),
+            original_message_id: "original".into(),
+            author: SessionMessageAuthor::User,
+            sender: SessionMessageAuthor::Agent,
+        },
+        fingerprint: "request".into(),
+        visited: vec![],
+        hops: 1,
+        target_session_id: "target".into(),
+        target_generation: 0,
+        caller: Some((AgentTurnRef::new("caller", "turn"), 0)),
+        source: Some((AgentTurnRef::new("source", "turn"), 0)),
+    });
+    for participant in ["target", "source", "caller"] {
+        let mut tx = store.pool.begin().await.unwrap();
+        assert!(store
+            .validate_session_send(&mut tx, &send, "target", 0, "new-input")
+            .await
+            .unwrap());
+        sqlx::query("INSERT INTO swarm_private_roots VALUES (?, 'task', 'assignment')")
+            .bind(participant)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        assert!(store
+            .validate_session_send(&mut tx, &send, "target", 0, "new-input")
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::PermissionDenied));
+        tx.rollback().await.unwrap();
+    }
+}

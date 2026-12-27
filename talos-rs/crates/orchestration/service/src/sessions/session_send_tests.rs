@@ -497,3 +497,120 @@ async fn agent_send_replays_in_the_scoped_workspace_and_denies_session_send() {
 
     runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn private_member_and_children_are_unavailable_to_ordinary_session_operations() {
+    let (service, store) = test_application_mode(TestAgentExecutionMode::Accepted).await;
+    let actor = Actor::regular("alice");
+    service.create_http_session(&actor, "public").await.unwrap();
+    let member = service
+        .create_session_record(
+            &actor,
+            create_session_params("member", request_source(), None),
+        )
+        .await
+        .unwrap();
+    let mut child = member.clone();
+    child.id = "child".into();
+    child.tree_root_session_id = Some(member.id.clone());
+    store.insert_session_record(&child).await.unwrap();
+    let journal = service.sessions.execution_store.as_ref().unwrap();
+    let pool = talos_store::test_fixtures::pool(journal);
+    sqlx::query(
+        "INSERT INTO child_sessions(session_id,root_id,agent_path,provider_kind,user_id,workspace_id,parent_json,created_at,last_activity)
+         VALUES ('unprojected','member','/worker','kernel','alice','default','{}',1,1)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    mark_private_member(journal, "member").await;
+
+    assert_eq!(service.local_session_count(&actor).await.unwrap(), 1);
+    let list = service
+        .list_sessions(&actor, SessionListRequest::default())
+        .await
+        .unwrap();
+    assert_eq!(list.sessions.len(), 1);
+    assert_eq!(list.sessions[0].session.id, "public");
+    for id in ["member", "child", "unprojected"] {
+        let hidden = |error: TalosError| {
+            assert!(error.is_code(ErrorCode::ResourceNotFound), "{id}: {error}");
+        };
+        hidden(service.get_session(&actor, id).await.unwrap_err());
+        hidden(service.get_active_turn(&actor, id).await.unwrap_err());
+        hidden(
+            service
+                .get_session_history(
+                    &actor,
+                    talos_types::SessionHistoryRequest {
+                        passive: true,
+                        session_id: id.into(),
+                        cursor: None,
+                        sort: None,
+                        limit: Some(1),
+                    },
+                )
+                .await
+                .unwrap_err(),
+        );
+        hidden(
+            service
+                .patch_session(
+                    &actor,
+                    id,
+                    SessionPatch {
+                        pinned: Some(true),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap_err(),
+        );
+        hidden(service.delete_session(&actor, id).await.unwrap_err());
+        hidden(
+            service
+                .start_turn(
+                    &actor,
+                    request_source(),
+                    start_turn_request(id, "blocked"),
+                    None,
+                )
+                .await
+                .unwrap_err(),
+        );
+        for (target, input) in [
+            (
+                id,
+                SessionSendInput::Text {
+                    text: "hello".into(),
+                },
+            ),
+            (
+                "public",
+                SessionSendInput::Forward {
+                    turn: AgentTurnRef::new(id, "turn"),
+                    message_id: "message".into(),
+                },
+            ),
+        ] {
+            hidden(
+                service
+                    .send_session_message(
+                        &actor,
+                        SessionSendRequest {
+                            client_request_id: "request".into(),
+                            session_id: target.into(),
+                            input,
+                        },
+                    )
+                    .await
+                    .unwrap_err(),
+            );
+        }
+        assert!(service
+            .run_idle_execution_maintenance(id, |_| async { Ok(()) })
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::SessionNotFound));
+    }
+}

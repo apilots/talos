@@ -20,6 +20,7 @@ fn caller_scope(caller: &str) -> TalosResult<Option<&str>> {
 pub(super) const TREE_COLUMNS: &str = "
     s.workspace_id, COALESCE(s.workspace_user_id,s.user_id) AS namespace,
     s.kind, s.provider_kind, s.tree_root_session_id,
+    EXISTS(SELECT 1 FROM swarm_private_sessions WHERE session_id=s.session_key) AS is_private,
     EXISTS(SELECT 1 FROM child_sessions WHERE session_id=s.session_key) AS is_child,
     CASE WHEN s.tree_root_session_id IS NOT NULL THEN s.binding_json END AS child_binding,
     (SELECT root.binding_json FROM child_sessions c
@@ -38,6 +39,9 @@ pub(super) const TREE_COLUMNS: &str = "
                 t.user_id<>c.user_id OR t.workspace_id<>c.workspace_id))) AS root_binding";
 
 pub(super) fn valid_tree(row: &SqliteRow) -> TalosResult<bool> {
+    if row.col::<bool>("is_private")? {
+        return Ok(false);
+    }
     let Some(root) = row.col::<Option<String>>("tree_root_session_id")? else {
         // Root Sessions can publish before the first Turn creates a binding.
         return Ok(!row.col::<bool>("is_child")?);

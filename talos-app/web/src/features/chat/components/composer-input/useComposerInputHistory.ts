@@ -95,5 +95,5 @@ export function useComposerInputHistory({
     return false;
   };
 
-  return { handleKeyDown, reset };
+  return { handleKeyDown, reset, fromHistory: () => historyIndexRef.current !== null };
 }

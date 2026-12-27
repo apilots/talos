@@ -126,4 +126,4 @@ AND EXISTS(
       AND json_extract(a.request_json, '$.params.session_input') IS NULL
 );
 
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;

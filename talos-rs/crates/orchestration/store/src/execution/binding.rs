@@ -54,7 +54,9 @@ pub(super) async fn bind_execution_session(
          WHERE sessions.binding_json IS NULL
            AND COALESCE(sessions.workspace_user_id, sessions.user_id) = excluded.user_id
            AND sessions.provider_kind = excluded.provider_kind
-           AND sessions.kind = excluded.kind",
+           AND sessions.kind = excluded.kind
+           AND (sessions.workspace_id=excluded.workspace_id OR NOT EXISTS
+               (SELECT 1 FROM swarm_private_roots WHERE session_id=sessions.session_key))",
     )
     .bind(&session.session_id)
     .bind(&session.workspace.user_id)

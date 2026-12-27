@@ -26,6 +26,10 @@ impl InputHistoryState {
         self.selected = None;
     }
 
+    pub(crate) fn reset_selection(&mut self) {
+        self.selected = None;
+    }
+
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
         self.selected = None;

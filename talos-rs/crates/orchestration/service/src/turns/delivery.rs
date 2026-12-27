@@ -61,7 +61,7 @@ impl DeliveryTracker {
         self.tasks.close();
     }
 
-    fn is_stopping(&self) -> bool {
+    pub(super) fn is_stopping(&self) -> bool {
         self.delivery_stop.is_cancelled()
     }
 

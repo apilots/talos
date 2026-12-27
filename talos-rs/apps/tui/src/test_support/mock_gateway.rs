@@ -16,6 +16,10 @@ impl TestTuiAppExt for TuiApp {
 }
 
 pub(crate) struct MockGatewayState {
+    pub(crate) swarm: Option<talos_types::swarm::TaskSnapshot>,
+    pub(crate) next_swarm_start_error: Option<TalosError>,
+    pub(crate) swarm_starts: Vec<talos_sdk::SwarmStartRequest>,
+    pub(crate) swarm_decisions: Vec<talos_sdk::SwarmDecideRequest>,
     pub(crate) automation: Option<talos_sdk::SessionAutomationSnapshot>,
     pub(crate) automation_reads: usize,
     pub(crate) advance_gate: Option<Arc<tokio::sync::Notify>>,

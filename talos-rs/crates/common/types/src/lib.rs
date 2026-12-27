@@ -41,6 +41,7 @@ mod session_send;
 mod session_tool;
 pub mod skills;
 pub mod subagent;
+pub mod swarm;
 pub mod talos;
 mod talos_content_display;
 pub mod tool_prompt;

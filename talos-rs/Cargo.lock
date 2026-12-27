@@ -6366,6 +6366,7 @@ dependencies = [
  "talos-skills",
  "talos-storage",
  "talos-store",
+ "talos-swarm",
  "talos-tools",
  "talos-types",
  "tempfile",
@@ -6430,6 +6431,15 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "talos-swarm"
+version = "0.1.25-SNAPSHOT"
+dependencies = [
+ "serde_json",
+ "talos-error",
+ "talos-types",
 ]
 
 [[package]]

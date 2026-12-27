@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { ComputerRail, useComputers, useSelectedComputerId, useProductScope } from "@/features/computers";
-import { SidebarContainer } from "@/features/chat";
+import { SwarmProvider } from "@/features/swarm";
+import { SidebarContainer, useSessionQuery } from "@/features/chat";
 import { useAppStore } from "@/shared/store/app-store";
 import { AppNavigation, AppSessionContext, AppTopBar, WorkspaceControls } from "./AppTopBar";
 import { ComputerHomePage } from "@/pages/home/ComputerHomePage";
@@ -16,6 +17,11 @@ import { useDesktopBrowserWorkspace } from "@/features/web-preview";
 /** Five areas: app navigation, rail, project/sidebar, route content, workspace. */
 export function AppLayout() {
   const location = useLocation();
+  const sessionId = location.pathname.startsWith("/sessions/") ? location.pathname.slice("/sessions/".length) : "";
+  // The Session page owns loading and admission. Navigation observes its cache.
+  const { data, error } = useSessionQuery(sessionId, false);
+  const session = !error && data?.id === sessionId ? data : undefined;
+  const swarmNode = session?.sessionKind === "standard" ? session.nodeId : undefined;
   const { selected: computer } = useComputers();
   const computerId = useSelectedComputerId();
   const scope = useProductScope();
@@ -68,12 +74,12 @@ export function AppLayout() {
     if (workspaceVisible && !workspaceModal && workspaceWidth !== Math.round(sizes.workspace)) setWorkspaceWidth(sizes.workspace);
   }, [workspaceVisible, workspaceModal, workspaceWidth, sizes.workspace, setWorkspaceWidth]);
   const navigation = <AppNavigation sidebarVisible={sidebarVisible} sidebarAvailable={sidebarAvailable} sidebarToggleRef={sidebarToggle} onToggleSidebar={() => wide ? setSidebarOpen(!sidebarOpen) : setSidebarDrawerOpen(open => !open)} />;
-  const context = <AppSessionContext />;
+  const context = <AppSessionContext session={session} />;
   const sidebarExpanded = wide && sidebarVisible;
   const mainHeader = <AppTopBar className="h-full border-b-0 px-6 sm:px-6">{context}{!workspaceVisible ? <WorkspaceControls toggleRef={workspaceToggle} /> : null}</AppTopBar>;
   const modalHeader = <AppTopBar>{navigation}{context}{!workspaceVisible ? <WorkspaceControls toggleRef={workspaceToggle} /> : null}</AppTopBar>;
   const sidebarRegion = (wide && sidebarAvailable) || sidebarModal ? <AppSidebar modal={sidebarModal} visible={sidebarVisible} width={wide ? sizes.sidebar : Math.min(sidebarWidth, viewport.width - 56)} resizing={resizing} toggleRef={sidebarToggle} onClose={() => wide ? setSidebarOpen(false) : setSidebarDrawerOpen(false)} topBar={sidebarModal ? modalHeader : undefined}><SidebarContainer computer={computer} /></AppSidebar> : null;
-  return <div className="flex h-screen overflow-hidden bg-surface text-ink">
+  return <SwarmProvider sessionId={sessionId} nodeId={swarmNode}><div className="flex h-screen overflow-hidden bg-surface text-ink">
     <div className="h-full w-14 shrink-0"><ComputerRail /></div>
     <AppBusinessRegion inactive={workspaceModal} headerVisible={!choosingComputer && !agentsPage} sidebarExpanded={sidebarExpanded} sidebarWidth={sizes.sidebar} sidebarMax={sizes.sidebarMax} navigation={!sidebarModal ? navigation : undefined} mainHeader={!sidebarModal ? mainHeader : null} sidebar={wide ? sidebarRegion : null}>
       <AppMainContent key={`${scope}:${contentKey}`}>
@@ -82,5 +88,5 @@ export function AppLayout() {
     </AppBusinessRegion>
     {sidebarModal ? sidebarRegion : null}
     {hasWorkspace ? <RightWorkspace modal={workspaceModal} width={sizes.workspace} maxWidth={sizes.workspaceMax} toggleRef={workspaceToggle} /> : null}
-  </div>;
+  </div></SwarmProvider>;
 }

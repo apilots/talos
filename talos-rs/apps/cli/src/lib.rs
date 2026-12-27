@@ -3,6 +3,7 @@ mod artifacts;
 mod automation;
 mod model;
 mod plugin;
+mod swarm;
 mod types;
 
 use clap::{CommandFactory, Parser};
@@ -30,6 +31,16 @@ pub fn parse(
     args: impl IntoIterator<Item = impl Into<std::ffi::OsString> + Clone>,
 ) -> Result<Mode, clap::Error> {
     let cli = Cli::try_parse_from(args)?;
+    select_mode(cli, std::env::var_os("TALOS_SYSTEM_TOKEN").is_some())
+}
+
+fn select_mode(cli: Cli, has_system_token: bool) -> Result<Mode, clap::Error> {
+    if has_system_token && matches!(cli.command, Some(Commands::Swarm(_))) {
+        return Err(Cli::command().error(
+            clap::error::ErrorKind::ArgumentConflict,
+            "Swarm cannot use system credentials.",
+        ));
+    }
     if let Some(url) = &cli.gateway {
         talos_sdk::GatewayClientConfig::parse_origin(url).map_err(|_| {
             Cli::command().error(
@@ -72,6 +83,7 @@ pub async fn run_api(
     out: &mut impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let result = match api.command {
+        Commands::Swarm(command) => return swarm::execute(client, command, out).await,
         Commands::Plugin(command) => plugin::execute(client, command).await?,
         Commands::Models(cmd) => return execute_models_command(client, out, cmd).await,
         Commands::Session(cmd) => return execute_session_command(client, out, cmd).await,

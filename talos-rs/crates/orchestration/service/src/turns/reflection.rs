@@ -104,7 +104,12 @@ impl UserWorkspaceMemoryReflection {
             .expect("Execution config lock poisoned")
             .memory
             .reflection_enabled;
-        if !reflection_enabled {
+        if !reflection_enabled
+            || self
+                .history
+                .is_swarm_private_session(&event.identity.session_id)
+                .await?
+        {
             return Ok(());
         }
         if self

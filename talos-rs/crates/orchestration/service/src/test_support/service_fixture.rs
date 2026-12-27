@@ -34,6 +34,10 @@ pub(crate) use talos_types::{
 
 #[derive(Clone)]
 pub(crate) enum TestAgentExecutionMode {
+    CompleteWithEvidence(
+        Arc<Mutex<Vec<talos_agent_api::AgentMessage>>>,
+        Arc<std::sync::atomic::AtomicUsize>,
+    ),
     Accepted,
     LostAcceptedConfirmation,
     AdmissionBlocked {
@@ -112,6 +116,33 @@ impl talos_agent::AgentSession for TestAgentSession {
         {
             reached.notify_one();
             release.notified().await;
+        }
+        if let TestAgentExecutionMode::CompleteWithEvidence(inputs, _) = &self.execution.mode {
+            let index = {
+                let mut inputs = inputs.lock().unwrap();
+                inputs.push(turn.initial_input.clone());
+                inputs.len()
+            };
+            let message = turn.events.start_message(AgentMessageRole::Agent).await?;
+            let block = turn
+                .events
+                .start_block(
+                    &message,
+                    AgentMessageBlockContent::AssistantText(talos_agent_api::AgentAssistantText {
+                        text: serde_json::json!({"completed":true,"evidence":format!("Evidence {index}")}).to_string(),
+                        phase: talos_agent_api::AgentAssistantTextPhase::FinalAnswer,
+                    }),
+                )
+                .await?;
+            turn.events
+                .complete_block(&block, AgentMessageBlockStatus::Completed)
+                .await?;
+            turn.events
+                .complete_message(&message, AgentMessageStatus::Completed)
+                .await?;
+            return Ok(talos_agent::SessionTurnResult::Completed {
+                stop_reason: talos_agent_api::AgentStopReason::EndTurn,
+            });
         }
         if matches!(self.execution.mode, TestAgentExecutionMode::ExecutionFailed) {
             return Err(TalosError::internal("injected Agent execution failure"));
@@ -205,6 +236,9 @@ impl talos_agent::AgentSession for TestAgentSession {
     }
 
     async fn close(&self, _control: talos_agent::AgentOperationControl) -> TalosResult<()> {
+        if let TestAgentExecutionMode::CompleteWithEvidence(_, closed) = &self.execution.mode {
+            closed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         Ok(())
     }
 }
@@ -304,6 +338,17 @@ pub(crate) async fn test_application(
     config: TalosConfig,
 ) -> (TalosService, Arc<SqliteSessionStore>) {
     test_application_with_environment(agent_execution, config, None).await
+}
+
+pub(crate) async fn mark_private_member(store: &talos_store::SqliteExecutionStore, id: &str) {
+    sqlx::query(
+        "INSERT INTO swarm_private_roots(session_id,task_id,assignment_id) VALUES (?, 'task', ?)",
+    )
+    .bind(id)
+    .bind(id)
+    .execute(talos_store::test_fixtures::pool(store))
+    .await
+    .unwrap();
 }
 
 pub(crate) async fn test_application_mode(

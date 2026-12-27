@@ -58,6 +58,11 @@ interface GatewayRpcResults {
   "session/send": AppProtocol.SessionSendResponse;
   "session/rebuildView": AppProtocol.SessionRebuildViewResponse;
   "session/activity": AppProtocol.SessionActivityResponse;
+  "swarm/start": AppProtocol.SwarmTaskSnapshot;
+  "swarm/list": AppProtocol.SwarmListResponse;
+  "swarm/get": AppProtocol.SwarmTaskSnapshot;
+  "swarm/board/list": AppProtocol.SwarmBoardPage;
+  "swarm/decide": AppProtocol.SwarmTaskSnapshot;
   "session/subagents": AppProtocol.SessionSubagentsResponse;
   "session/active_turn": AppProtocol.SessionActiveTurnResponse;
   "session/history": AppProtocol.SessionHistoryResponse;
@@ -504,6 +509,26 @@ export abstract class GeneratedGatewayClient {
 
   sessionActivity(request: GatewayRpcMethodMap["session/activity"]["params"]) {
     return this.call("session/activity", request);
+  }
+
+  startSwarm(request: GatewayRpcMethodMap["swarm/start"]["params"]) {
+    return this.call("swarm/start", request);
+  }
+
+  listSwarms(request: GatewayRpcMethodMap["swarm/list"]["params"]) {
+    return this.call("swarm/list", request);
+  }
+
+  getSwarm(request: GatewayRpcMethodMap["swarm/get"]["params"]) {
+    return this.call("swarm/get", request);
+  }
+
+  listSwarmBoard(request: GatewayRpcMethodMap["swarm/board/list"]["params"]) {
+    return this.call("swarm/board/list", request);
+  }
+
+  decideSwarm(request: GatewayRpcMethodMap["swarm/decide"]["params"]) {
+    return this.call("swarm/decide", request);
   }
 
   getSessionSubagents(request: GatewayRpcMethodMap["session/subagents"]["params"]) {

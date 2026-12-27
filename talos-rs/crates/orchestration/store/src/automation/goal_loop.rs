@@ -7,6 +7,7 @@ use talos_storage::Storage;
 // Recheck the published root at read time. A historical conversation can still
 // have settings and a binding after its Agent has been retired.
 const ELIGIBLE_ROOT: &str = "s.settings IS NOT NULL AND NOT s.read_only AND NOT s.retired
+    AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=s.session_key)
     AND s.tree_root_session_id IS NULL AND (s.kind='standard' OR (s.kind='primary' AND EXISTS(
         SELECT 1 FROM agent_session_roots r WHERE r.session_id=s.session_key AND r.kind='primary' AND r.writable)))";
 

@@ -11,6 +11,7 @@ mod desktop;
 mod file_preview;
 mod gateway_client;
 mod subagents;
+mod swarm;
 mod user_action;
 pub use artifacts::generate_typescript as generate_artifacts_typescript;
 pub use browser::generate_typescript as generate_browser_typescript;
@@ -21,6 +22,7 @@ pub use gateway_client::{
     http_route_specs as gateway_http_route_specs, GatewayHttpRouteSpec,
 };
 pub use subagents::generate_typescript as generate_subagents_typescript;
+pub use swarm::generate_typescript as generate_swarm_typescript;
 pub use user_action::generate_typescript as generate_user_action_typescript;
 mod error_codes;
 use error_codes::{export_app_server_error_code, export_error_code_runtime_enum};
@@ -136,6 +138,9 @@ pub struct AppProtocolSchemaRoot {
     pub trajectory_readpayload_response: talos_agent_api::trajectory::TrajectoryReadPayloadResponse,
     pub trajectory_payload: talos_agent_api::trajectory::TrajectoryPayload,
     pub session_activity_response: talos_types::SessionActivityResponse,
+    pub swarm_list_response: talos_types::swarm::SwarmListResponse,
+    pub swarm_task_snapshot: talos_types::swarm::TaskSnapshot,
+    pub swarm_board_page: talos_types::swarm::BoardPage,
     pub session_subagents_response: talos_types::SessionSubagentsResponse,
     pub session_history_response: talos_agent_api::SessionHistoryResponse,
     pub session_active_turn_response: talos_agent_api::SessionActiveTurnResponse,
@@ -235,6 +240,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&desktop::imports());
     output.push_str(&file_preview::imports());
     output.push_str(&subagents::imports());
+    output.push_str(&swarm::imports());
     output.push_str(&user_action::imports());
     output.push_str(&export::<crate::version::ProtocolVersion>());
     let version = serde_json::to_string(&crate::version::ProtocolVersion::CURRENT)
@@ -363,10 +369,6 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<
         talos_agent_api::trajectory::TrajectoryPayloadEncoding,
     >());
-    output.push_str(&export::<talos_types::SessionSubagentsRequest>());
-    output.push_str(&export::<talos_types::SessionSubagentsResponse>());
-    output.push_str(&export::<talos_types::SessionSubagent>());
-    output.push_str(&export::<talos_types::SessionSubagentStatus>());
     output.push_str(&export::<talos_types::SessionHistorySort>());
 
     output.push_str(&export::<talos_types::SessionHistoryRequest>());

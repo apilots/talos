@@ -68,22 +68,21 @@ fn system_roots(workspace: &Path) -> SkillRoots {
     }
 }
 
-#[tokio::test]
-async fn artifacts_selects_one_system_document_for_the_executing_session() {
+async fn selected_portable_prompt(name: &str, session: &str, input: &str) -> String {
     let workspace = test_workspace_dir();
     let roots = system_roots(&workspace);
-    let selection = talos_skills::system_skill_selector(&roots, "artifacts").unwrap();
+    let selection = talos_skills::system_skill_selector(&roots, name).unwrap();
     let mut config = AgentKernelConfig {
         workspace_dir: workspace.to_string_lossy().into_owned(),
         ..Default::default()
     };
     config.prompt.bootstrap.enabled = false;
-    let mut ctx = build_ctx_with_stream_for_session("artifact-session", None);
+    let mut ctx = build_ctx_with_stream_for_session(session, None);
     let prepared = prepare_general_turn(
         &mut ctx,
         "talos",
         "assistant",
-        "Deliver the report with $artifacts",
+        input,
         Arc::new(NoopLlmProvider),
         Arc::new(ToolRegistry::new()),
         Arc::new(TestMemoryStore::new()),
@@ -96,12 +95,29 @@ async fn artifacts_selects_one_system_document_for_the_executing_session() {
     )
     .await
     .unwrap();
-    let prompt = prepared
+    prepared
         .messages
         .iter()
         .map(|m| m.content.as_str())
         .collect::<Vec<_>>()
-        .join("\n");
+        .join("\n")
+}
+
+#[tokio::test]
+async fn swarm_selects_one_system_document_for_the_executing_session() {
+    let prompt = selected_portable_prompt("swarm", "member", "Work with $swarm").await;
+    assert_eq!(prompt.matches("For a host-published assignment").count(), 1);
+    assert!(!prompt.contains("talos artifacts publish --session"));
+}
+
+#[tokio::test]
+async fn artifacts_selects_one_system_document_for_the_executing_session() {
+    let prompt = selected_portable_prompt(
+        "artifacts",
+        "artifact-session",
+        "Deliver the report with $artifacts",
+    )
+    .await;
     assert_eq!(
         prompt
             .matches("talos artifacts publish --session artifact-session")

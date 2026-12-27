@@ -58,6 +58,11 @@ fn main() {
     )
     .expect("subagents typescript fixture should be written");
     fs::write(
+        ts_path.with_file_name("swarm.ts"),
+        talos_app_protocol::schema::generate_swarm_typescript(),
+    )
+    .expect("swarm typescript fixture should be written");
+    fs::write(
         ts_path.with_file_name("user-action.ts"),
         talos_app_protocol::schema::generate_user_action_typescript(),
     )

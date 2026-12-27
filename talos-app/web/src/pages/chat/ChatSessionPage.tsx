@@ -14,6 +14,7 @@ import {
 } from "@/features/chat";
 import { agentPath } from "@/features/agents";
 import { useComputer, useLocalComputer, useProductScope } from "@/features/computers";
+import { SessionSwarmTodoBar } from "@/features/swarm";
 import { useAppStore } from "@/shared/store/app-store";
 import { sessionMessageSendPolicyOptions } from "@/shared/api/session-message-send-policy";
 import { isDesktopRuntime } from "@/shared/api/desktop-client";
@@ -237,6 +238,7 @@ export function ChatSessionContent({ sessionId, agentRef, executionAvailable = t
       </div>
       <div className={isAgentConversation || view === "conversation" ? `mt-4 shrink-0 ${conversationInsets}` : "hidden"}>
         <div className={composerColumn}>
+          {!agentRef && session?.sessionKind === "standard" ? <SessionSwarmTodoBar sessionId={sessionId} /> : null}
           <UserActionDock
             action={pendingUserAction}
             disabled={submitUserAction.isPending || pendingUserAction?.state !== "pending"}

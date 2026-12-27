@@ -13,6 +13,10 @@ fn declarations() -> Vec<(String, String)> {
         talos_types::SubagentSnapshot,
         talos_types::AgentTreeNode,
         talos_types::AgentTreeSnapshot,
+        talos_types::SessionSubagentsRequest,
+        talos_types::SessionSubagentsResponse,
+        talos_types::SessionSubagent,
+        talos_types::SessionSubagentStatus,
         talos_types::CollaborationToolResult,
     )
 }
@@ -22,5 +26,5 @@ pub(super) fn imports() -> String {
 }
 
 pub fn generate_typescript() -> String {
-    typescript::generate(declarations(), "AgentProviderKind")
+    typescript::generate(declarations(), "AgentProviderKind, ModelSelection")
 }

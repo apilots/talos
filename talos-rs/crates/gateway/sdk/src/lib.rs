@@ -30,6 +30,10 @@ mod login;
 pub use connection::{
     connect_gateway, GatewayClientConfig, GatewayToken, LocalGatewayRegistration,
 };
+pub use talos_types::swarm::{
+    SwarmBoardListRequest, SwarmDecideRequest, SwarmGetRequest, SwarmListRequest,
+    SwarmListResponse, SwarmStartRequest,
+};
 
 pub use app_server::{AppServerClient, AppServerClientConfig, AppServerOwnership};
 pub use contract::{

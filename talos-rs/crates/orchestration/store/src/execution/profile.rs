@@ -183,6 +183,7 @@ impl SqliteExecutionStore {
                                 AND u.message_role='user' AND u.event_offset<e.event_offset))
              FROM sessions s
              WHERE COALESCE(s.workspace_user_id,s.user_id)=?
+               AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=s.session_key)
                AND (s.settings IS NOT NULL OR s.initial_statistics IS NOT NULL
                     OR NULLIF(s.title,'') IS NOT NULL OR s.pinned<>0)
                AND (s.binding_json IS NULL OR (s.retired=0
@@ -239,6 +240,13 @@ mod tests {
             sqlx::query("INSERT INTO projects(project_id,user_id,name,directory,created_at,updated_at) VALUES(?,?,'Project',?,1,1)")
                 .bind(id).bind(user).bind(format!("/{id}")).execute(&store.pool).await.unwrap();
         }
+        sqlx::query("INSERT INTO sessions(session_key,user_id,provider_kind,initial_statistics)
+                     SELECT 'member',user_id,provider_kind,initial_statistics FROM sessions WHERE session_key='local'")
+            .execute(&store.pool).await.unwrap();
+        sqlx::query("INSERT INTO swarm_private_roots VALUES ('member','task','assignment')")
+            .execute(&store.pool)
+            .await
+            .unwrap();
         store.set_profile_timezone("Asia/Shanghai").unwrap();
         let profile = store
             .read_profile_at(

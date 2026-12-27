@@ -30,6 +30,10 @@ impl MockGatewayClient {
     pub(crate) fn new() -> Self {
         Self {
             state: Arc::new(Mutex::new(MockGatewayState {
+                swarm: None,
+                next_swarm_start_error: None,
+                swarm_starts: Vec::new(),
+                swarm_decisions: Vec::new(),
                 automation: None,
                 automation_reads: 0,
                 automation_requests: Vec::new(),
@@ -115,6 +119,54 @@ impl MockGatewayClient {
 
 #[async_trait]
 impl GatewayClient for MockGatewayClient {
+    async fn list_swarms(
+        &self,
+        _request: talos_sdk::SwarmListRequest,
+    ) -> TalosResult<talos_types::swarm::SwarmListResponse> {
+        let state = self.state.lock().unwrap();
+        Ok(talos_types::swarm::SwarmListResponse {
+            enabled: state.swarm.is_some(),
+            tasks: state.swarm.clone().into_iter().collect(),
+        })
+    }
+    async fn list_swarm_board(
+        &self,
+        request: talos_sdk::SwarmBoardListRequest,
+    ) -> TalosResult<talos_types::swarm::BoardPage> {
+        assert_eq!(request.session_id, "sess-test");
+        assert_eq!(request.task_id, "team-1");
+        Ok(talos_types::swarm::BoardPage {
+            latest_seq: 1,
+            has_more: false,
+            posts: vec![talos_types::swarm::BoardPost {
+                seq: 1,
+                sender: "reviewer".into(),
+                body: "Checks passed".into(),
+            }],
+        })
+    }
+
+    async fn start_swarm(
+        &self,
+        request: talos_sdk::SwarmStartRequest,
+    ) -> TalosResult<talos_types::swarm::TaskSnapshot> {
+        let mut state = self.state.lock().unwrap();
+        state.swarm_starts.push(request);
+        if let Some(error) = state.next_swarm_start_error.take() {
+            return Err(error);
+        }
+        Ok(state.swarm.clone().unwrap())
+    }
+    async fn decide_swarm(
+        &self,
+        request: talos_sdk::SwarmDecideRequest,
+    ) -> TalosResult<talos_types::swarm::TaskSnapshot> {
+        let mut state = self.state.lock().unwrap();
+        state.swarm_decisions.push(request);
+        let mut snapshot = state.swarm.clone().unwrap();
+        snapshot.status = talos_types::swarm::TaskStatus::Active;
+        Ok(snapshot)
+    }
     fn owns_foreground_automation(&self) -> bool {
         true
     }

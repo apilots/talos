@@ -266,7 +266,6 @@ impl TurnService {
             .await?
     }
 
-    #[cfg(test)]
     pub(crate) async fn interrupt(
         &self,
         params: agent_protocol::AgentInterruptParams,

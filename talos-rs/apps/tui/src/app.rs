@@ -27,6 +27,7 @@ const SESSION_INIT_RETRY_DELAY_MS: u64 = 250;
 impl TuiApp {
     pub(crate) fn build(gateway_client: Option<Arc<dyn GatewayClient>>) -> Self {
         let mut app = Self {
+            swarm: Default::default(),
             submitted_draft: None,
             input_buffer: String::new(),
             cursor_index: 0,
@@ -325,6 +326,7 @@ impl TuiApp {
         }
         self.model_request.node_id = Some(session.node_id.clone());
         if self.session_id.as_deref() != Some(session.id.as_str()) {
+            self.swarm = Default::default();
             self.foreground_automation = Default::default();
         }
         self.session_id = Some(session.id.clone());
@@ -345,6 +347,7 @@ impl TuiApp {
     }
 
     pub(crate) fn reset_chat_surface(&mut self) {
+        self.swarm = Default::default();
         self.render_runtime.reset_transcript();
         self.sync_session_header();
         self.rendered_chat_lines.clear();

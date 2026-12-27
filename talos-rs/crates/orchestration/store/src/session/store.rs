@@ -1,9 +1,9 @@
 use async_trait::async_trait;
 use std::sync::Arc;
 use talos_error::{TalosError, TalosResult};
-use talos_storage::Storage;
+use talos_storage::{Storage, StorageTransaction};
 
-use super::{SessionBinding, SessionQuery, SessionRecord, SessionTreeScope};
+use super::{SessionBinding, SessionQuery, SessionRecord};
 use crate::sqlite_helpers::{RowBuilder, StorageQueryExt, StorageTxQueryExt};
 
 mod page;
@@ -114,6 +114,24 @@ impl SqliteSessionStore {
             .await
     }
 
+    async fn begin_ordinary_delete(
+        &self,
+        session_id: &str,
+    ) -> TalosResult<Option<Box<dyn StorageTransaction>>> {
+        let mut transaction = self.storage.begin_transaction().await?;
+        if transaction
+            .exists(
+                "SELECT 1 FROM swarm_private_sessions WHERE session_id=?",
+                &[session_id],
+            )
+            .await?
+        {
+            transaction.rollback().await?;
+            return Ok(None);
+        }
+        Ok(Some(transaction))
+    }
+
     pub(crate) fn session_row(
         record: &SessionRecord,
         workspace_owner: &str,
@@ -203,7 +221,8 @@ impl SessionStore for SqliteSessionStore {
         Ok(self
             .storage
             .query(
-                "SELECT workspace_user_id AS namespace FROM sessions WHERE session_key = ? AND settings IS NOT NULL",
+                "SELECT workspace_user_id AS namespace FROM sessions WHERE session_key = ? AND settings IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key)",
                 &[session_id],
             )
             .await?
@@ -227,7 +246,8 @@ impl SessionStore for SqliteSessionStore {
         let rows = self
             .storage
             .query(
-                "SELECT read_only FROM sessions WHERE session_key = ? AND settings IS NOT NULL",
+                "SELECT read_only FROM sessions WHERE session_key = ? AND settings IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key)",
                 &[session_id],
             )
             .await?;
@@ -260,6 +280,18 @@ impl SessionStore for SqliteSessionStore {
         let row = Self::session_row(record, workspace_owner)?;
         let (sql, params) = row.build_insert("sessions", SESSION_UPSERT_SUFFIX);
         let mut transaction = self.storage.begin_transaction().await?;
+        if transaction
+            .exists(
+                "SELECT 1 FROM swarm_private_sessions WHERE session_id IN (?, ?)",
+                &[
+                    &record.id,
+                    record.tree_root_session_id.as_deref().unwrap_or(&record.id),
+                ],
+            )
+            .await?
+        {
+            return Err(TalosError::authorization_denied());
+        }
         if record.tree_root_session_id.is_none() {
             match record.bound_agent_id.as_deref() {
                 None => {
@@ -346,7 +378,8 @@ impl SessionStore for SqliteSessionStore {
             .query(
                 "SELECT 1 FROM sessions WHERE session_key=? AND user_id=?
              AND workspace_id=? AND COALESCE(workspace_user_id, user_id)=?
-             AND kind=? AND tree_root_session_id IS NULL AND settings IS NOT NULL",
+             AND kind=? AND tree_root_session_id IS NULL AND settings IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key)",
                 &[
                     &root.id,
                     &root.user_id,
@@ -364,6 +397,17 @@ impl SessionStore for SqliteSessionStore {
             .map(|row| row.id.as_str())
             .collect::<Vec<_>>();
         let placeholders = vec!["?"; keys.len()].join(",");
+        if tx
+            .exists(
+                &format!(
+                    "SELECT 1 FROM swarm_private_sessions WHERE session_id IN ({placeholders})"
+                ),
+                &keys,
+            )
+            .await?
+        {
+            return Err(TalosError::authorization_denied());
+        }
         let sql = format!(
             "SELECT {} FROM sessions {} WHERE sessions.session_key IN ({placeholders}) AND sessions.settings IS NOT NULL",
             record::SESSION_COLUMNS,
@@ -441,7 +485,8 @@ impl SessionStore for SqliteSessionStore {
         let pinned_num = i64::from(pinned).to_string();
         let affected = transaction
             .execute(
-                "UPDATE sessions SET pinned = ? WHERE session_key = ? AND settings IS NOT NULL AND retired = 0",
+                "UPDATE sessions SET pinned = ? WHERE session_key = ? AND settings IS NOT NULL AND retired = 0
+                 AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key)",
                 &[&pinned_num, session_id],
             )
             .await?;
@@ -459,7 +504,8 @@ impl SessionStore for SqliteSessionStore {
         let mut transaction = self.storage.begin_transaction().await?;
         let rows = transaction
             .query(
-                "SELECT settings, pinned, binding_json FROM sessions WHERE session_key = ? AND settings IS NOT NULL AND retired = 0",
+                "SELECT settings, pinned, binding_json FROM sessions WHERE session_key = ? AND settings IS NOT NULL AND retired = 0
+                 AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key)",
                 &[session_id],
             )
             .await?;
@@ -531,7 +577,7 @@ impl SessionStore for SqliteSessionStore {
             record::SESSION_AGENT_JOIN
         );
         let mut params = Vec::new();
-        append_session_filters(query, &mut sql, &mut params);
+        page::append_session_filters(query, &mut sql, &mut params);
         if query.limit.is_some() || query.offset.is_some() || query.after.is_some() {
             sql.push_str(" ORDER BY sessions.created_at DESC, sessions.session_key ASC");
         }
@@ -576,7 +622,7 @@ impl SessionStore for SqliteSessionStore {
             record::SESSION_AGENT_JOIN
         );
         let mut params = Vec::new();
-        append_session_filters(query, &mut sql, &mut params);
+        page::append_session_filters(query, &mut sql, &mut params);
 
         let params_ref = params.iter().map(String::as_str).collect::<Vec<_>>();
         Ok(self
@@ -589,7 +635,9 @@ impl SessionStore for SqliteSessionStore {
     }
 
     async fn delete_session_record(&self, session_id: &str) -> TalosResult<bool> {
-        let mut transaction = self.storage.begin_transaction().await?;
+        let Some(mut transaction) = self.begin_ordinary_delete(session_id).await? else {
+            return Ok(false);
+        };
         transaction
             .execute(
                 "DELETE FROM native_session_bindings WHERE session_id = ?",
@@ -615,7 +663,9 @@ impl SessionStore for SqliteSessionStore {
     }
 
     async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool> {
-        let mut transaction = self.storage.begin_transaction().await?;
+        let Some(mut transaction) = self.begin_ordinary_delete(session_id).await? else {
+            return Ok(false);
+        };
         transaction
             .execute(
                 "DELETE FROM native_session_bindings
@@ -649,7 +699,9 @@ impl SessionStore for SqliteSessionStore {
     }
 
     async fn delete_session_tree(&self, tree_root_session_id: &str) -> TalosResult<bool> {
-        let mut transaction = self.storage.begin_transaction().await?;
+        let Some(mut transaction) = self.begin_ordinary_delete(tree_root_session_id).await? else {
+            return Ok(false);
+        };
         transaction
             .execute(
                 "DELETE FROM native_session_bindings
@@ -735,67 +787,4 @@ fn update_cleared_context_binding(
     serde_json::to_string(&value)
         .map(Some)
         .map_err(|e| TalosError::internal_with_source("Encode execution session binding.", e))
-}
-
-fn append_session_filters(query: &SessionQuery, sql: &mut String, params: &mut Vec<String>) {
-    let mut clauses = vec!["sessions.settings IS NOT NULL"];
-    match &query.tree_scope {
-        SessionTreeScope::Primary => {
-            clauses.push("sessions.tree_root_session_id IS NULL");
-            clauses.push(if query.bound_agent_id.is_some() {
-                "sessions.kind = 'primary'"
-            } else {
-                "sessions.kind = 'standard'"
-            });
-        }
-        SessionTreeScope::SubagentTree {
-            tree_root_session_id,
-        } => {
-            clauses.push("sessions.tree_root_session_id = ?");
-            params.push(tree_root_session_id.clone());
-        }
-        SessionTreeScope::All => {}
-    }
-    if let Some(pinned) = query.pinned {
-        clauses.push(if pinned {
-            "sessions.pinned = 1"
-        } else {
-            "sessions.pinned = 0"
-        });
-    }
-    if query.without_project {
-        clauses.push("NOT EXISTS (SELECT 1 FROM projects p WHERE p.user_id=sessions.user_id AND p.project_id=sessions.project_id)");
-    }
-    if query.exclude_read_only {
-        clauses.push("sessions.read_only = 0");
-    }
-    if let Some(kind) = query.provider_kind {
-        clauses.push("sessions.provider_kind = ?");
-        params.push(kind.as_str().to_string());
-    }
-    if let Some(agent_id) = &query.bound_agent_id {
-        clauses.push("agents.agent_id = ?");
-        params.push(agent_id.clone());
-    }
-    for (clause, value) in [
-        ("sessions.user_id = ?", &query.user_id),
-        ("sessions.project_id = ?", &query.project_id),
-    ] {
-        if let Some(value) = value.as_deref() {
-            clauses.push(clause);
-            params.push(value.to_string());
-        }
-    }
-    if let Some(after) = &query.after {
-        clauses.push(
-            "sessions.created_at <= ? AND (sessions.created_at < ? OR sessions.session_key > ?)",
-        );
-        params.push(after.timestamp.to_string());
-        params.push(after.timestamp.to_string());
-        params.push(after.session_id.clone());
-    }
-    if !clauses.is_empty() {
-        sql.push_str(" WHERE ");
-        sql.push_str(&clauses.join(" AND "));
-    }
 }

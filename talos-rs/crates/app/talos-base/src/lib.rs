@@ -389,6 +389,7 @@ async fn serve_stdio(
             capabilities: talos_app_protocol::requests::ServerCapabilities {
                 relay: false,
                 session_artifacts: SESSION_ARTIFACTS,
+                swarm: true,
             },
             auth_enabled: config.gateway.auth,
             cloud_auth_url: Some(config.cloud.web_base_url.clone()),
@@ -415,6 +416,7 @@ pub(crate) fn product_capability_routes(_policy: talos_types::RuntimePolicy) -> 
                 talos_app_protocol::requests::ServerCapabilities {
                     relay: false,
                     session_artifacts: SESSION_ARTIFACTS,
+                    swarm: true,
                 },
             ))
         }),

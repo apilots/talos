@@ -100,6 +100,22 @@ pub(crate) fn attach_stored_session_scope(
 }
 
 impl SqliteExecutionStore {
+    /// Includes children registered by execution before their product projection exists.
+    pub async fn is_swarm_private_session(&self, session_id: &str) -> TalosResult<bool> {
+        Self::is_swarm_private_on(&self.pool, session_id).await
+    }
+
+    pub(in crate::execution) async fn is_swarm_private_on<'e>(
+        executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+        session_id: &str,
+    ) -> TalosResult<bool> {
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM swarm_private_sessions WHERE session_id=?)")
+            .bind(session_id)
+            .fetch_one(executor)
+            .await
+            .map_err(database_error)
+    }
+
     /// Read attribution from the same execution binding that owns the memory cursor.
     pub async fn memory_formation_state(
         &self,
@@ -118,7 +134,8 @@ impl SqliteExecutionStore {
     ) -> TalosResult<(AgentSessionContext, u64, Option<String>)> {
         let (binding, generation, progress): (String, i64, i64) = sqlx::query_as(
             "SELECT binding_json, generation, memory_processed_until FROM sessions
-             WHERE session_key = ? AND binding_json IS NOT NULL AND NOT retired",
+             WHERE session_key = ? AND binding_json IS NOT NULL AND NOT retired
+             AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key)",
         )
         .bind(session_id)
         .fetch_optional(&self.pool)
@@ -183,6 +200,11 @@ impl SqliteExecutionStore {
             return Err(TalosError::authorization_denied());
         }
         let _reader = self.session_gate(session_id)?.read_owned().await;
+        let mut tx = self.pool.begin().await.map_err(database_error)?;
+        // Returning None here would let a trusted caller initialize a private ID.
+        if Self::is_swarm_private_on(&mut *tx, session_id).await? {
+            return Err(TalosError::authorization_denied());
+        }
         // SQLite short-circuits CASE so only reads compute the history boundary.
         type SessionRow = (String, i64, bool, Option<String>, Option<bool>, i64);
         let row: Option<SessionRow> = sqlx::query_as(
@@ -199,7 +221,7 @@ impl SqliteExecutionStore {
         )
         .bind(include_history)
         .bind(session_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(database_error)?;
         let Some((raw, generation, retired, active_turn_id, waiting, completed_until)) = row else {
@@ -209,13 +231,14 @@ impl SqliteExecutionStore {
         if retired || binding.session_id != session_id || binding.workspace.user_id != user_id {
             return Err(TalosError::authorization_denied());
         }
-        let scope = resolve_session_scope(&self.pool, session_id, &raw, generation, None).await?;
+        let scope = resolve_session_scope(&mut *tx, session_id, &raw, generation, None).await?;
         if !matches!(
             scope.map(|s| s.tree_identity),
             Some(SessionTreeIdentity::Primary)
         ) {
             return Err(TalosError::authorization_denied());
         }
+        tx.commit().await.map_err(database_error)?;
         let active_turn_state = active_turn_id
             .as_deref()
             .zip(waiting)
@@ -304,6 +327,7 @@ impl SqliteExecutionStore {
                 FROM sessions s
                 WHERE s.binding_json IS NOT NULL
                   AND s.kind = 'standard' AND s.retired = 0
+                  AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=s.session_key)
                   AND json_extract(s.binding_json, '$.session_id') = s.session_key
                   AND json_extract(s.binding_json, '$.workspace.user_id') = ?1
                   AND (?2 IS NULL OR s.session_key = ?2)

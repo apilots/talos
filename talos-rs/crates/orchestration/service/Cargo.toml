@@ -48,6 +48,7 @@ talos-browser.workspace = true
 talos-guard-task = { workspace = true }
 talos-llm-provider = { workspace = true }
 talos-skills = { workspace = true }
+talos-swarm.workspace = true
 talos-tools = { workspace = true }
 
 [dev-dependencies]

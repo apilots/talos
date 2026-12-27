@@ -31,6 +31,7 @@ async fn check_kernel_send(namespace: &str) {
     for (id, owner, namespace) in [
         ("target", "alice", namespace),
         ("foreign", "bob", namespace),
+        ("member", "alice", namespace),
         ("other-namespace", "alice", "other"),
         ("caller", "alice", namespace),
     ] {
@@ -88,7 +89,8 @@ async fn check_kernel_send(namespace: &str) {
         policy: SessionToolSendPolicy::Allow,
         approval: None,
     };
-    for id in ["foreign", "other-namespace"] {
+    crate::test_support::service_fixture::mark_private_member(&journal, "member").await;
+    for id in ["foreign", "other-namespace", "member"] {
         let denied = control.send_local(request(id)).await.unwrap_err();
         assert!(denied.is_code(ErrorCode::PermissionDenied), "{denied}");
         assert!(journal.active_turn_state(id).await.unwrap().is_none());

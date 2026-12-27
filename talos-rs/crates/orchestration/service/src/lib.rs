@@ -14,6 +14,7 @@ mod profile;
 mod project;
 mod service;
 mod sessions;
+pub mod swarm;
 mod timeline;
 pub mod turns;
 pub mod workspace;

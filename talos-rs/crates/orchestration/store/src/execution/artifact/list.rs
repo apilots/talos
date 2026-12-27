@@ -28,7 +28,8 @@ impl SqliteExecutionStore {
                  JOIN sessions source ON source.session_key=i.session_id AND source.user_id=i.user_id
                  WHERE a.conversation_session_id=?1 AND source.kind='primary'
              ) AND s.settings IS NOT NULL AND s.retired=0 AND
-             r.deleted_at IS NULL",
+             NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=s.session_key)
+             AND r.deleted_at IS NULL",
         )
         .bind(session_id)
         .fetch_all(&self.pool)
@@ -52,7 +53,8 @@ impl SqliteExecutionStore {
             Some(
                 sqlx::query_scalar(
                     "SELECT generation FROM sessions
-             WHERE session_key=? AND user_id=? AND retired=0 AND settings IS NOT NULL",
+                     WHERE session_key=? AND user_id=? AND retired=0 AND settings IS NOT NULL
+                     AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key)",
                 )
                 .bind(id)
                 .bind(owner)

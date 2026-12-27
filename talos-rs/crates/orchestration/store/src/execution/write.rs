@@ -50,6 +50,10 @@ impl SqliteExecutionStore {
             .await
             .map_err(database_error)?;
         if unavailable {
+            // A cancelled Swarm reservation is still private after retirement.
+            if Self::is_swarm_private_on(&mut *tx, &session.session_id).await? {
+                return Err(TalosError::authorization_denied());
+            }
             return Err(TalosError::new(
                 ErrorCode::SessionNotFound,
                 "Execution Session is unavailable.",
@@ -132,6 +136,7 @@ impl SqliteExecutionStore {
                 }
             }
         }
+        Self::admit_swarm_turn(&mut tx, &identity, command).await?;
         let (first_offset, last_offset) =
             append(&mut tx, generation, &events, &ranges, None, Some(command)).await?;
         write_checkpoint(&mut tx, generation, &identity, checkpoint).await?;
@@ -300,6 +305,7 @@ impl SqliteExecutionStore {
             update_session_scope(&mut tx, &session.session_id, None, last.occurred_at).await?;
             sqlx::query("UPDATE sessions SET active_turn_id = NULL WHERE session_key = ? AND active_turn_id = ?")
                 .bind(&session.session_id).bind(&last.identity.turn_id).execute(&mut *tx).await.map_err(database_error)?;
+            Self::settle_swarm_turn(&mut tx, last, offset, checkpoint).await?;
         }
         if !terminal && !matches!(last.payload, AgentEventPayload::WaitingForInput(_)) {
             return self.commit_index(tx, lease).await;
@@ -434,6 +440,7 @@ impl SqliteExecutionStore {
                 .bind(&session.session_id).bind(&session.session_id).bind(generation as i64)
                 .execute(&mut *tx).await.map_err(database_error)?;
         }
+        Self::close_source_swarms(&mut tx, &session.session_id, generation).await?;
         // A failed product clear may be followed by deletion. Retire that already
         // cleared generation in place so another failed product commit remains
         // within the same exact next-generation retry fence.

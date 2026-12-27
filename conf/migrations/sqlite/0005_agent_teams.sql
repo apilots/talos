@@ -114,4 +114,4 @@ CREATE VIEW eligible_agent_deliveries AS
       AND (o.review_work_id IS NULL OR (reviewed.owner_id=o.sender AND reviewed.revision=o.revision AND reviewed.outcome IS NOT NULL))
       AND (o.work_id IS NULL OR (w.revision=o.revision AND w.current_root=o.target_session));
 
-PRAGMA user_version = 4;
+PRAGMA user_version = 5;

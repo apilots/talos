@@ -105,12 +105,12 @@ async fn fresh_startup_initializes_cleanly_and_is_idempotent_in_either_order() {
         let table_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM sqlite_master
              WHERE type = 'table'
-               AND name IN ('sessions', 'projects', 'agents', 'files', 'file_tags', 'execution_events', 'timeline')",
+               AND name IN ('sessions', 'projects', 'agents', 'files', 'file_tags', 'execution_events', 'timeline', 'artifacts', 'swarm_tasks', 'swarm_assignments', 'swarm_board_posts')",
         )
         .fetch_one(storage.pool())
         .await
         .expect("inspect initialized tables");
-        assert_eq!(table_count, 7);
+        assert_eq!(table_count, 11);
         assert!(!paths.data_dir.join("worker/execution.sqlite").exists());
     }
 }
