@@ -75,6 +75,7 @@ impl TurnService {
                 talos_logging::report_error(&error);
             }
         }
+        self.dispatch_agent_operations().await;
         Ok(reconciled)
     }
 

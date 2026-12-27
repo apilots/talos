@@ -193,7 +193,12 @@ impl SessionService {
         &self,
         params: CreateSessionParams,
     ) -> TalosResult<SessionRecord> {
-        self.create_session_with_tree_identity(params, SessionTreeIdentity::Primary)
+        let kind = if params.bound_agent_id.is_some() {
+            talos_types::SessionKind::Primary
+        } else {
+            talos_types::SessionKind::Standard
+        };
+        self.create_session_with_tree_identity(params, SessionTreeIdentity::Primary, kind)
             .await
     }
 
@@ -212,14 +217,16 @@ impl SessionService {
                 tree_root_session_id,
                 path: agent_path,
             },
+            talos_types::SessionKind::Standard,
         )
         .await
     }
 
-    async fn create_session_with_tree_identity(
+    pub(super) async fn create_session_with_tree_identity(
         &self,
         mut params: CreateSessionParams,
         tree_identity: SessionTreeIdentity,
+        kind: talos_types::SessionKind,
     ) -> TalosResult<SessionRecord> {
         if let Some(project_id) = params.project_id.as_deref() {
             self.validate_project_binding(project_id, &params.user_id)
@@ -232,7 +239,9 @@ impl SessionService {
                 params.current_directory,
             )
             .await?;
-        let record = self.build_session_record(params, tree_identity).await?;
+        let record = self
+            .build_session_record(params, tree_identity, kind)
+            .await?;
         self.session_store.insert_session_record(&record).await?;
         Ok(record)
     }
@@ -475,6 +484,7 @@ impl SessionService {
         &self,
         params: CreateSessionParams,
         tree_identity: SessionTreeIdentity,
+        session_kind: talos_types::SessionKind,
     ) -> TalosResult<SessionRecord> {
         let environment = self
             .local_environment(talos_types::LOCAL_COMPUTER_ID, &params.user_id)
@@ -527,11 +537,7 @@ impl SessionService {
         let now = chrono::Utc::now().timestamp_millis();
         let source = params.source;
         let record = SessionRecord {
-            session_kind: if params.bound_agent_id.is_some() {
-                talos_types::SessionKind::Primary
-            } else {
-                talos_types::SessionKind::Standard
-            },
+            session_kind,
             id: session_id,
             provider_kind: params.provider_kind,
             bound_agent_id: params.bound_agent_id,

@@ -41,6 +41,11 @@ impl TurnService {
     /// Single post-run settlement wake invoked by `consume_run` after final
     /// delivery, stream removal, and completion signaling — even with no listener.
     pub(super) async fn settle_after_run(&self, identity: &AgentTurnRef, needs_delivery: bool) {
+        self.finish_run_delivery(identity, needs_delivery).await;
+        self.dispatch_agent_operations().await;
+    }
+
+    async fn finish_run_delivery(&self, identity: &AgentTurnRef, needs_delivery: bool) {
         self.observe_queued_successor(&identity.session_id).await;
         if !needs_delivery {
             match self.finish_pending_delivery(&identity.session_id).await {
@@ -250,6 +255,13 @@ impl TurnService {
         for fact in pending {
             if fact.kind == PendingEffectKind::WaitingForInput {
                 self.complete_settlement(&fact.cursor).await?;
+                continue;
+            }
+            if session.tree_root_session_id.is_none()
+                && (is_primary || session.session_kind == talos_types::SessionKind::Work)
+            {
+                self.settle_agent_terminal(&session, &fact).await?;
+                settled_primary_terminal |= is_primary;
                 continue;
             }
             if let Err(error) = self.consume_execution_title(&session, &fact).await {

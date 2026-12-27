@@ -35,6 +35,7 @@ pub use profile::ProfileRetention;
 mod tree;
 mod turn;
 mod usage;
+pub mod work;
 mod worktree;
 mod write;
 pub use history::ExecutionHistoryMessages;

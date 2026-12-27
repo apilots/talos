@@ -5,10 +5,11 @@ fn a_peer_can_ask_its_requester_but_cannot_delegate_back_or_invent_authority() {
     let peers = ["g1".to_owned(), "turing".to_owned()];
     let context = DecisionContext {
         agent_id: "linus",
+        question_from: None,
         requester: Some("g1"),
         peers: &peers,
         ancestors: &peers[..1],
-        recent_work: &[],
+        recent_work: vec![],
         confirmed_stop: None,
     };
     let delegate = r#"{"v":1,"action":"message","requests":[{"agentId":"g1","text":"Check"}]}"#;

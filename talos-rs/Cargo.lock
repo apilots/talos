@@ -6336,6 +6336,7 @@ dependencies = [
  "sqlx",
  "talos-agent",
  "talos-agent-api",
+ "talos-agents",
  "talos-auth",
  "talos-browser",
  "talos-config",

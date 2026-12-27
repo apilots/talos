@@ -63,10 +63,11 @@ pub struct Revision {
 #[serde(rename_all = "camelCase")]
 pub struct DecisionContext<'a> {
     pub agent_id: &'a str,
+    pub question_from: Option<&'a str>,
     pub requester: Option<&'a str>,
     pub peers: &'a [String],
     pub ancestors: &'a [String],
-    pub recent_work: &'a [WorkSummary],
+    pub recent_work: Vec<WorkSummary>,
     pub confirmed_stop: Option<&'a str>,
 }
 
@@ -108,11 +109,31 @@ impl DecisionContext<'_> {
             return Err(invalid());
         }
         let action = serde_json::from_value(value).map_err(|_| invalid())?;
+        if let Some(asking) = self.question_from {
+            return match action {
+                Decision::Reply { text } if !text.trim().is_empty() => Ok(Decision::Message {
+                    requests: vec![Message {
+                        agent_id: asking.to_owned(),
+                        text,
+                        purpose: Purpose::Answer,
+                    }],
+                }),
+                Decision::Message { ref requests }
+                    if requests.len() == 1
+                        && requests[0].purpose == Purpose::Answer
+                        && requests[0].agent_id == asking
+                        && !requests[0].text.trim().is_empty() =>
+                {
+                    Ok(action)
+                }
+                _ => Err(invalid()),
+            };
+        }
         let mut seen = HashSet::new();
         let valid = match &action {
             Decision::Reply { text } => !text.trim().is_empty(),
             Decision::Assign { tasks } => {
-                !tasks.is_empty()
+                (1..=8).contains(&tasks.len())
                     && tasks.iter().all(|task| {
                         !task.objective.trim().is_empty()
                             && task
@@ -122,7 +143,7 @@ impl DecisionContext<'_> {
                     })
             }
             Decision::Message { requests } => {
-                !requests.is_empty()
+                (1..=8).contains(&requests.len())
                     && requests.iter().all(|request| {
                         let peer = &request.agent_id;
                         !request.text.trim().is_empty()
@@ -136,12 +157,12 @@ impl DecisionContext<'_> {
                                 Purpose::Clarification | Purpose::Update => {
                                     self.requester == Some(peer.as_str())
                                 }
-                                Purpose::Answer => true,
+                                Purpose::Answer => self.question_from == Some(peer.as_str()),
                             }
                     })
             }
             Decision::Continue { tasks } => {
-                !tasks.is_empty()
+                (1..=8).contains(&tasks.len())
                     && tasks.iter().all(|task| {
                         !task.objective.trim().is_empty()
                             && seen.insert(&task.work_id)

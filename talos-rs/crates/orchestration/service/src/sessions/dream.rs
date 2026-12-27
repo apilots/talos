@@ -181,6 +181,7 @@ impl TalosService {
                         )
                     })?;
                 if current.provider_kind != talos_types::AgentProviderKind::Kernel
+                    || current.session_kind != talos_types::SessionKind::Standard
                     || current.tree_root_session_id.is_some()
                 {
                     return Ok(None);

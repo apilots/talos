@@ -81,6 +81,15 @@ impl SqliteExecutionStore {
                 return Err(error.with_source(super::command_replay::DuplicateAdmission));
             }
         }
+        let origin = match command {
+            AgentExecutionCommand::Run { params } => params.agent_origin.as_ref(),
+            AgentExecutionCommand::Input { params } => params.agent_origin.as_ref(),
+            AgentExecutionCommand::Compaction { .. } => None,
+        };
+        if let Some(origin) = origin {
+            Self::admit_agent_input(&mut tx, origin, session, generation, &identity.turn_id)
+                .await?;
+        }
         let request = encode(command)?;
         if let AgentExecutionCommand::Run { params } = command {
             if session.session_kind == talos_types::SessionKind::Primary
@@ -411,6 +420,13 @@ impl SqliteExecutionStore {
             ));
         }
         super::usage::ensure_settled(&mut tx, &session.session_id, generation).await?;
+        if session.session_kind != talos_types::SessionKind::Standard {
+            sqlx::query("UPDATE agent_operations SET state='stopped' WHERE state IN ('pending','admitted')
+                 AND (target_session=? OR source_offset IN (SELECT event_offset FROM execution_events
+                        WHERE session_id=? AND generation=?))")
+                .bind(&session.session_id).bind(&session.session_id).bind(generation as i64)
+                .execute(&mut *tx).await.map_err(database_error)?;
+        }
         // A failed product clear may be followed by deletion. Retire that already
         // cleared generation in place so another failed product commit remains
         // within the same exact next-generation retry fence.

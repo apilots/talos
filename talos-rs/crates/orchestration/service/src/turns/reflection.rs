@@ -92,6 +92,7 @@ impl UserWorkspaceMemoryReflection {
                     definition.provider_kind != talos_types::AgentProviderKind::Kernel
                 })
             || context.identity() != event.identity
+            || context.session.session_kind != talos_types::SessionKind::Standard
             || !matches!(context.tree_identity, SessionTreeIdentity::Primary)
             || !reflection_is_eligible(event)
         {

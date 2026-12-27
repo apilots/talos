@@ -351,3 +351,41 @@ impl AgentSystemNotice {
 #[cfg(test)]
 #[path = "message_tests.rs"]
 mod tests;
+
+/// Collect only the final assistant text within the supplied UTF-8 byte limit.
+pub fn bounded_final_answer(messages: &[AgentMessage], max_bytes: usize) -> (String, bool) {
+    let mut output = String::new();
+    for text in messages
+        .iter()
+        .flat_map(|message| &message.blocks)
+        .filter_map(|block| {
+            let AgentMessageBlockContent::AssistantText(text) = &block.content else {
+                return None;
+            };
+            (text.phase == AgentAssistantTextPhase::FinalAnswer).then_some(text.text.as_str())
+        })
+    {
+        let separator = usize::from(!output.is_empty());
+        if output.len() + separator + text.len() <= max_bytes {
+            if separator == 1 {
+                output.push('\n');
+            }
+            output.push_str(text);
+            continue;
+        }
+        let remaining = max_bytes.saturating_sub(output.len());
+        if remaining > separator {
+            if separator == 1 {
+                output.push('\n');
+            }
+            let available = remaining - separator;
+            let mut boundary = available.min(text.len());
+            while !text.is_char_boundary(boundary) {
+                boundary -= 1;
+            }
+            output.push_str(&text[..boundary]);
+        }
+        return (output, true);
+    }
+    (output, false)
+}

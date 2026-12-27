@@ -1,0 +1,132 @@
+//! Dispatch committed operations after source settlement. The durable admission
+//! changes the operation state in the same transaction, including live Steer.
+use crate::turns::{queue::LocalInputSource, TurnService};
+use agent_protocol::{AgentCommandIdentity, AgentInputParams};
+use sha2::{Digest, Sha256};
+use talos_error::{ErrorCode, TalosResult};
+use talos_store::work::Delivery;
+use talos_types::{AgentTurnRef, AgentUserContent, AgentUserInput, IdempotentCommand};
+
+impl TurnService {
+    pub(crate) async fn dispatch_agent_operations(&self) {
+        if self.core.is_management_only() {
+            return;
+        }
+        let Ok(store) = self.core.execution_store() else {
+            return;
+        };
+        let mut after = None;
+        loop {
+            let page = match store
+                .pending_agent_deliveries(
+                    after
+                        .as_ref()
+                        .map(|(n, id): &(i64, String)| (*n, id.as_str())),
+                )
+                .await
+            {
+                Ok(page) => page,
+                Err(e) => {
+                    talos_logging::report_error(&e);
+                    return;
+                }
+            };
+            if page.is_empty() {
+                return;
+            }
+            after = page.last().cloned();
+            for (_, id) in page {
+                if let Err(e) = self.dispatch_agent_operation(&id).await {
+                    if !e.is_code(ErrorCode::ActiveTurnRunning)
+                        && !e.is_code(ErrorCode::SessionHeld)
+                        && !e.is_code(ErrorCode::Conflict)
+                    {
+                        talos_logging::report_error(&e);
+                    }
+                }
+            }
+        }
+    }
+
+    async fn dispatch_agent_operation(&self, id: &str) -> TalosResult<()> {
+        let store = self.core.execution_store()?;
+        let Some(d) = store.agent_delivery(id).await? else {
+            return Ok(());
+        };
+        let session = &d.target_session;
+        let lease = self.pin_session(session)?;
+        let lock = self.queue.lock_dispatch(session).await;
+        if !self.pending_inputs(session)?.is_empty() {
+            return Ok(());
+        }
+        let record = self.sessions.delivery_session(&d).await?;
+        let mut context = self
+            .sessions
+            .build_agent_context(&record, AgentTurnRef::new(session, format!("turn_{id}")))
+            .await?;
+        let (peer, _) = self.authorize_automation(&mut context)?;
+        let active = self.core.durable_state(&context.session).await?.active_turn;
+        if active.is_some() && d.work_id.is_none() {
+            return Ok(());
+        }
+        let input = AgentUserInput {
+            content: vec![AgentUserContent::Text {
+                text: d.brief.clone(),
+            }],
+        };
+        let origin = d.origin();
+        if let Some(identity) = active {
+            let input = agent_protocol::completed_agent_user_input(
+                &identity.turn_id,
+                &format!("msg_{id}"),
+                input,
+                d.created_at,
+            )?;
+            let permit = self
+                .execution()
+                .admit_input(
+                    AgentInputParams {
+                        agent_origin: Some(origin),
+                        session_input: None,
+                        command: Some(command(&d, IdempotentCommand::TurnInput)),
+                        provider_kind: record.provider_kind,
+                        bound_agent_id: record.bound_agent_id,
+                        identity,
+                        input,
+                    },
+                    Some(&peer),
+                )
+                .await??
+                .permit;
+            drop(lock);
+            drop(lease);
+            permit.consume().await?;
+        } else {
+            let (binding, bind) = self.bind_automation_command(context, &peer).await?;
+            self.execution()
+                .submit_local_input(
+                    &binding,
+                    &bind,
+                    input,
+                    None,
+                    LocalInputSource::Agent {
+                        origin: &origin,
+                        command: command(&d, IdempotentCommand::TurnSubmission),
+                        created_at: d.created_at,
+                    },
+                    None,
+                )
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+fn command(delivery: &Delivery, command: IdempotentCommand) -> AgentCommandIdentity {
+    AgentCommandIdentity {
+        command,
+        idempotency_key: format!("agent:{}", delivery.operation_id),
+        request_id: delivery.operation_id.clone(),
+        request_hash: format!("{:x}", Sha256::digest(delivery.brief.as_bytes())),
+    }
+}

@@ -192,6 +192,7 @@ impl SqliteExecutionStore {
             None => (None, 0),
         };
         if child
+            || session.session_kind != talos_types::SessionKind::Standard
             || session.provider_kind != talos_types::AgentProviderKind::Kernel
             || session.definition.as_ref().is_some_and(|definition| {
                 definition.provider_kind != talos_types::AgentProviderKind::Kernel
@@ -295,7 +296,7 @@ impl SqliteExecutionStore {
         let rows: Vec<(String, String)> = sqlx::query_as(
             "SELECT s.binding_json,s.session_key FROM sessions s
              LEFT JOIN dream_cursors d ON d.session_id=s.session_key AND d.generation=s.generation
-             WHERE s.binding_json IS NOT NULL AND s.retired=0
+             WHERE s.binding_json IS NOT NULL AND s.retired=0 AND s.kind='standard'
                AND NOT EXISTS(SELECT 1 FROM child_sessions c WHERE c.session_id=s.session_key)
                AND json_extract(s.binding_json,'$.workspace.user_id')=?
                AND (s.dream_ready_offset>COALESCE(d.covered_until_source_seq,0)

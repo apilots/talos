@@ -47,7 +47,6 @@ impl TurnService {
 
     /// Append one keyed typed Primary terminal outcome notice, acknowledge settlement,
     /// then broadcast the committed notice and refreshed active-turn state.
-    #[allow(dead_code)]
     pub(crate) async fn publish_primary_outcome(
         &self,
         cursor: &agent_protocol::AgentSessionEventCursor,
