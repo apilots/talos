@@ -61,13 +61,13 @@ async fn start_on_unbound_source_is_scoped_and_retries_the_review_receipt() {
     assert!(create().await.is_err());
 }
 
-async fn automatic(store: &SqliteExecutionStore) -> TaskSnapshot {
+async fn automatic(store: &SqliteExecutionStore, request_id: &str) -> TaskSnapshot {
     let mut plan = swarm_plan();
     plan.members[1].depends_on.push("research".into());
     plan.members[2].depends_on.push("integration".into());
     plan.members.reverse();
     let task = store
-        .start_swarm(&owner(), "start", "review", &plan)
+        .start_swarm(&owner(), request_id, "review", &plan)
         .await
         .unwrap();
     store
@@ -169,7 +169,7 @@ async fn complete_with(
 #[tokio::test]
 async fn admission_rechecks_dependencies_and_terminal_commit_releases_the_next_member_once() {
     let (dir, mut store) = admitted_store().await;
-    let task = automatic(&store).await;
+    let task = automatic(&store, "start").await;
     let id = &task.task_id;
     let blocked = task
         .reservations
@@ -229,10 +229,59 @@ async fn admission_rechecks_dependencies_and_terminal_commit_releases_the_next_m
 }
 
 #[tokio::test]
+async fn cancellation_fences_late_admission_even_after_restarting_with_the_same_members() {
+    let (_dir, store) = admitted_store().await;
+    let task = automatic(&store, "first").await;
+    let ready = store
+        .pending_swarm_reservations(&owner(), &task.task_id)
+        .await
+        .unwrap();
+    assert_eq!(ready.len(), 1);
+    let target = &ready[0];
+    // Pause dispatch after allocating the private session but before Turn admission.
+    let session_id = store
+        .provision_swarm_member(
+            &owner(),
+            &task.task_id,
+            &task.revision,
+            target,
+            AgentProviderKind::Kernel,
+        )
+        .await
+        .unwrap();
+    let stop = PlanDecision {
+        task_id: task.task_id,
+        ..decision(&task.revision, "cancel", OwnerAction::Cancel)
+    };
+    let stopped = store.decide_swarm_plan(&owner(), &stop).await.unwrap();
+    assert_eq!(stopped.status, TaskStatus::Cancelled);
+
+    let replacement = automatic(&store, "replacement").await;
+    let next = replacement
+        .reservations
+        .iter()
+        .find(|r| r.member_id == target.member_id)
+        .unwrap();
+    assert_ne!(next.assignment_id, target.assignment_id);
+    let current = admit(&store, &replacement, next).await.unwrap();
+    assert_ne!(current.session_id, session_id);
+    assert!(store.is_swarm_private_session(&session_id).await.unwrap());
+
+    let stale = AgentSessionContext {
+        session_id,
+        ..session()
+    };
+    let error = admit_named_turn(&store, &stale, None, 1, &target.assignment_id)
+        .await
+        .unwrap_err();
+    assert!(error.is_code(ErrorCode::PermissionDenied), "{error}");
+}
+
+#[tokio::test]
 async fn launch_failure_interruption_and_cancellation_block_dispatch_after_reopen() {
     for case in ["launch", "interrupted", "cancel"] {
         let (dir, store) = admitted_store().await;
-        let task = automatic(&store).await;
+        let task = automatic(&store, "start").await;
         let id = &task.task_id;
         let target = store
             .pending_swarm_reservations(&owner(), id)
@@ -314,7 +363,7 @@ async fn launch_failure_interruption_and_cancellation_block_dispatch_after_reope
 async fn exclusive_recovery_closes_waiting_swarm_turn_without_public_delivery() {
     for cancelling in [false, true] {
         let (dir, store) = admitted_store().await;
-        let task = automatic(&store).await;
+        let task = automatic(&store, "start").await;
         let reservation = store
             .pending_swarm_reservations(&owner(), &task.task_id)
             .await
@@ -393,7 +442,7 @@ async fn negative_or_unstructured_final_answers_cannot_release_downstream_member
         r#"{"completed":false,"evidence":"checks failed"}"#,
     ] {
         let (_dir, store) = admitted_store().await;
-        let task = automatic(&store).await;
+        let task = automatic(&store, "start").await;
         let id = &task.task_id;
         let first = store
             .pending_swarm_reservations(&owner(), id)
