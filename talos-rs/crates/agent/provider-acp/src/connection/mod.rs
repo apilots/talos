@@ -5,12 +5,18 @@ pub(crate) mod prompt;
 mod routing;
 mod v1;
 mod v2;
+#[cfg(windows)]
+mod windows;
 mod work;
 
 use std::sync::Arc;
 
+#[cfg(windows)]
+use self::windows::AcpAgent;
 use agent_client_protocol::v2::{schema, ActiveSession, ConnectionTo};
-use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client, Error};
+#[cfg(not(windows))]
+use agent_client_protocol::AcpAgent;
+use agent_client_protocol::{AcpAgentConfig, Agent, Client, Error};
 use talos_agent::{AgentOperationControl, AgentResult};
 use talos_error::{ErrorCode, TalosError};
 use talos_run_control::{RunTask, RunTaskCompletion};
@@ -208,7 +214,7 @@ impl Connection {
                     _ = shutdown => Ok(()),
                 };
                 driver_routes.lock().unwrap().clear();
-                // The SDK owns process shutdown and process-group cleanup.
+                // Dropping the transport terminates the process group or Job.
                 RunTaskCompletion::Confirmed(result)
             })
             .map_err(|error| {
