@@ -5397,6 +5397,7 @@ dependencies = [
  "talos-memory",
  "talos-prompt",
  "talos-run-control",
+ "talos-skills",
  "talos-types",
  "tempfile",
  "tokio",

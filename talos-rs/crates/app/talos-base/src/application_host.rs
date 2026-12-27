@@ -157,6 +157,10 @@ impl ApplicationHost {
                 }
                 if let Err(error) = service.reconcile_interrupted_deliveries().await {
                     talos_logging::report_error(&error);
+                    continue;
+                }
+                if let Err(error) = service.recover_swarms().await {
+                    talos_logging::report_error(&error);
                 }
             }
         }));

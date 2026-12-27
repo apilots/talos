@@ -23,6 +23,7 @@ pub mod file_api;
 pub mod file_preview;
 pub mod fs;
 pub mod git_checkout;
+pub mod harness_gateway;
 pub mod ids;
 pub mod mcp;
 pub mod mcp_credentials;

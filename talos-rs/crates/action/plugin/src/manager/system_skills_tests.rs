@@ -1,10 +1,10 @@
 use super::*;
 use crate::PluginStateStore;
 use talos_config::{PluginsRuntimeConfig, SkillsRuntimeConfig};
-use talos_skills::{read_document, refresh, system_automation_selector};
+use talos_skills::{read_document, refresh, system_skill_selector};
 
 #[test]
-fn same_plugin_owner_provisions_two_read_only_system_skills() {
+fn same_plugin_owner_provisions_read_only_system_skills() {
     let temp = tempfile::tempdir().unwrap();
     let state = PluginStateStore::new(temp.path());
     let manager = PluginManager::with_state_store(PluginsRuntimeConfig::default(), state.clone());
@@ -25,6 +25,18 @@ fn same_plugin_owner_provisions_two_read_only_system_skills() {
         .unwrap();
     assert_eq!(system.path, state.system_skills_dir());
     assert!(system.read_only);
+    let mut bundled =
+        std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills/builtins"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.is_dir())
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+    bundled.sort();
+    let mut registered = builtin_skills().map(|skill| skill.name).collect::<Vec<_>>();
+    registered.sort();
+    assert_eq!(bundled, registered);
+
     let skills = refresh(&roots).unwrap();
     assert_eq!(
         skills
@@ -32,11 +44,12 @@ fn same_plugin_owner_provisions_two_read_only_system_skills() {
             .iter()
             .filter(|skill| skill.scope == SkillScope::System)
             .count(),
-        2
+        builtin_skills().count()
     );
-    for skill in builtin_automation_skills() {
-        let selected = system_automation_selector(&roots, skill.mode).unwrap();
+    for skill in builtin_skills() {
+        let selected = system_skill_selector(&roots, skill.name).unwrap();
         let document = read_document(&roots, &selected).unwrap();
+        assert_eq!(document.summary.name, skill.name);
         assert_eq!(document.contents, skill.contents);
         assert!(document.summary.read_only);
         assert!(document.summary.source_install.is_none());
@@ -58,7 +71,7 @@ fn repairs_changed_builtin_content_from_embedded_asset() {
         .unwrap();
     assert_eq!(
         std::fs::read_to_string(path).unwrap(),
-        builtin_automation_skills()[0].contents
+        talos_skills::builtin_automation_skills()[0].contents
     );
 }
 

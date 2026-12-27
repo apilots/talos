@@ -72,7 +72,11 @@ fn build_prompt_builder<'a>(
     let roots = skill_options.roots.ok_or_else(|| {
         TalosError::internal("skill roots must be provided by the orchestration layer")
     })?;
-    let provider = std::sync::Arc::new(LocalSkillProvider::new(roots));
+    let mut provider = LocalSkillProvider::new(roots);
+    if skill_options.publication_available {
+        provider = provider.with_publication_target(session_id);
+    }
+    let provider = std::sync::Arc::new(provider);
     builder = builder.skills(
         provider,
         SkillPromptRequest {

@@ -44,24 +44,29 @@ Agent activates the built-in artifacts Skill
 ## Environment and provider support
 
 The host supplies [the local endpoint](gateway.md#local-default) at
-the actual child launch boundary. Kernel, Claude Code, Codex and Agy
-use the same contract. Only the SDK consumes the values.
+the actual child launch boundary. Kernel, Claude Code, Codex, Agy and Pi
+use the same contract. Each receives the host's `TALOS_HOME` so the SDK can
+verify the local registration and TLS certificate for that profile.
 
 | Launch host | Host-owned environment for the Talos Client |
 | --- | --- |
 | Desktop, TUI or Exec | `TALOS_GATEWAY_URL` |
 | Talos Server | `TALOS_GATEWAY_URL` and `TALOS_SYSTEM_TOKEN` |
 
+Attach before starting background work that can launch a shared adapter.
 Clear inherited and configured copies first. Keep both values stable for
 the lifetime of the issuing runtime. Relaunch adapters on host replacement.
 Do not add these values to the static Skill, Agent config or provider cache.
 
 - **ACP.** [Provider defaults](../../talos-rs/crates/app/talos-base/src/assembly/factory.rs#L87)
   supply PATH. [ACP setup](../../talos-rs/crates/agent/provider-acp/src/lib.rs#L214)
-  currently copies the environment for both launch and
+  keeps a credential-free template for launch and
   [inspection](../../talos-rs/crates/agent/provider-acp/src/inspect.rs#L143).
-  Set the host values only for the actual adapter launch. Keep inspection,
-  provisioning and unrelated processes clean.
+  Add host credentials only when starting the managed adapter. The SDK
+  inherits process variables, so mask reserved inherited values before
+  supplying the issuing host values. An empty masked system token with
+  a pinned origin permits personal authentication only on a verified
+  personal Gateway. Keep inspection and provisioning clean.
 - **Kernel.** The [sandbox compiler](../../talos-rs/crates/action/tools-sandbox/src/manager.rs#L305)
   filters `TALOS_*` and secrets. Add the host values to authorized tool
   shells after filtering and before preparing the platform command.
@@ -90,7 +95,7 @@ example from a prior message, the static Skill or a parent Session.
 - **Kernel** uses the [execution Session](../../talos-rs/crates/agent/provider-kernel/src/execution.rs#L202)
   in the per-Turn model instructions. Supplying a tool selector with an
   ID alone does not make it visible to the model.
-- **Claude Code, Codex and Agy** use the same [ACP prompt builder](../../talos-rs/crates/agent/provider-acp/src/prompt/mod.rs#L15).
+- **Claude Code, Codex, Agy and Pi** use the same [ACP prompt builder](../../talos-rs/crates/agent/provider-acp/src/prompt/mod.rs#L15).
   Add a separate host context block after constructing user input.
   Exclude it from [title selection](../../talos-rs/crates/agent/provider-acp/src/connection/handle.rs#L118),
   user-visible transcripts, Talos replay and cached Workspace instructions.

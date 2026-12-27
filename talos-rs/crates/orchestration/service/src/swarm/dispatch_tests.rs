@@ -25,13 +25,6 @@ async fn fixture(mode: TestAgentExecutionMode) -> (tempfile::TempDir, crate::Tal
         dir.path().to_owned(),
     ));
     let state = talos_plugin::PluginStateStore::new(dir.path().join("plugin-state"));
-    let skill = state.skill_installs_dir().join(".system/swarm/SKILL.md");
-    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
-    std::fs::write(
-        skill,
-        include_str!("../../../../action/skills/builtins/swarm/SKILL.md"),
-    )
-    .unwrap();
     let plugins = crate::plugins::PluginManagerService::with_manager(
         talos_plugin::PluginManager::with_state_store(config.agent.kernel.plugins.clone(), state),
     );
@@ -161,6 +154,14 @@ async fn recovery_dispatches_missing_wake_and_failure_blocks_downstream_members(
         .await
         .unwrap();
     service.reconcile_interrupted_deliveries().await.unwrap();
+    // Startup delivery repair must not acquire the dispatch gate, even
+    // transiently before the host has attached its provider environment.
+    let gate = service
+        .execution_gate
+        .for_key(&format!("swarm:{}", preview.task_id));
+    assert!(gate.clone().try_write_owned().is_ok());
+    service.recover_swarms().await.unwrap();
+    assert!(gate.try_write_owned().is_err());
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
             let task = host
@@ -239,4 +240,26 @@ async fn draining_host_leaves_unadmitted_reservations_for_recovery() {
             .len(),
         1
     );
+}
+
+#[tokio::test]
+async fn accessible_but_ineligible_source_preserves_native_commands() {
+    let (_dir, service, _) = fixture(TestAgentExecutionMode::ExecutionFailed).await;
+    let actor = Actor::regular("anonymous");
+    service.create_http_session(&actor, "guest").await.unwrap();
+    let catalog = service.list_swarms(&actor, "guest").await.unwrap();
+    assert!(!catalog.enabled && catalog.tasks.is_empty());
+    let request = SwarmStartRequest {
+        session_id: "guest".into(),
+        ..start()
+    };
+    assert!(service
+        .start_swarm(&actor, request)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    assert!(service
+        .list_swarms(&Actor::regular("other"), "source")
+        .await
+        .is_err());
 }

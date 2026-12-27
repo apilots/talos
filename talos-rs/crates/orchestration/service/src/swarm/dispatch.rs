@@ -58,7 +58,16 @@ impl crate::TalosService {
             return Ok(unavailable());
         }
         let owner = self.swarm_owner(actor, session_id).await?;
-        let tasks = self.swarm()?.store.swarm_tasks(&owner).await?;
+        let Some(store) = &self.sessions.execution_store else {
+            return Ok(unavailable());
+        };
+        // Source access was checked above. An accessible Session may still
+        // lack an eligible root or provider; preserve native slash handling.
+        let tasks = match store.swarm_tasks(&owner).await {
+            Ok(tasks) => tasks,
+            Err(error) if error.is_code(ErrorCode::PermissionDenied) => return Ok(unavailable()),
+            Err(error) => return Err(error),
+        };
         let enabled = self.swarm_selection(&source).await.is_ok();
         Ok(SwarmListResponse { tasks, enabled })
     }
@@ -80,8 +89,9 @@ impl crate::TalosService {
             .await
     }
 
-    /// Use the host's existing reconciliation tick to recover a lost wake.
-    pub(crate) async fn recover_swarms(&self) -> TalosResult<()> {
+    /// Call after MCP activation and Gateway attachment, then on the host's
+    /// reconciliation tick. A wake can launch the shared ACP process.
+    pub async fn recover_swarms(&self) -> TalosResult<()> {
         if !self.turns.accepts_swarm_dispatch() {
             return Ok(());
         }

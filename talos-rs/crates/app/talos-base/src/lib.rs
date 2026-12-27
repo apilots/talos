@@ -431,7 +431,7 @@ async fn build_application_runtime_after_startup(
     options: Option<&TalosServerOptions>,
     product: LocalProduct,
 ) -> TalosResult<TalosApplicationRuntime> {
-    let runtime = application_runtime::build_application_runtime_with_policy(
+    application_runtime::build_application_runtime_with_policy(
         config,
         migration_dir,
         options
@@ -442,22 +442,7 @@ async fn build_application_runtime_after_startup(
             .map(|options| options.computer_registration)
             .unwrap_or_default(),
     )
-    .await?;
-    // A blocked local listener must not take down the interactive host.
-    if product != LocalProduct::Server {
-        let http = talos_gateway_http::HttpServer::new(
-            runtime.gateway.clone(),
-            runtime.auth_service.clone(),
-            runtime.config.clone(),
-            "127.0.0.1",
-            0,
-        )
-        .with_computer_router(Arc::new(desktop_cloud::PersonalComputerRouter::new(
-            runtime.host.clone(),
-        )));
-        local_gateway::attach(&runtime, &http, false).await;
-    }
-    Ok(runtime)
+    .await
 }
 
 fn desktop_session_options() -> TalosServerOptions {

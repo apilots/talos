@@ -63,6 +63,10 @@ pub struct ToolSandbox {
 }
 
 impl ToolSandbox {
+    pub fn harness_gateway(&self) -> talos_types::harness_gateway::HarnessGateway {
+        self.execution.manager().gateway.clone()
+    }
+
     pub fn new() -> Self {
         Self::with_runtime_paths(SandboxRuntimePaths::default())
     }

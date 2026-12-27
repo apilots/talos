@@ -195,6 +195,7 @@ async fn system_prompt_preserves_delivered_instructions_revision_across_unapplie
         &ContextRevision::default(),
         delivered_v1.as_deref(),
         &schema::PromptCapabilities::default(),
+        None,
     )
     .await
     .unwrap();

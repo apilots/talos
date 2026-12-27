@@ -2,7 +2,7 @@ use std::path::Path;
 
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_fs::FileSystem;
-use talos_skills::{builtin_automation_skills, SkillRoot, SkillScope};
+use talos_skills::{builtin_skills, SkillRoot, SkillScope};
 
 use super::PluginManager;
 
@@ -12,8 +12,8 @@ impl PluginManager {
     pub(super) fn materialize_system_skills(&self) -> TalosResult<SkillRoot> {
         let root = self.state.system_skills_dir();
         reject_symlink(&root)?;
-        for skill in builtin_automation_skills() {
-            let directory = root.join(skill.mode.skill_name());
+        for skill in builtin_skills() {
+            let directory = root.join(skill.name);
             let path = directory.join("SKILL.md");
             reject_symlink(&directory)?;
             reject_symlink(&path)?;

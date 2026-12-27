@@ -227,6 +227,9 @@ fn merged_export_budget_preserves_required_environment_and_later_injections() {
         Some("1")
     );
     environment.insert("TMPDIR".into(), "x".repeat(MAX_ENVIRONMENT_VALUE_BYTES));
+    environment.insert("TALOS_HOME".into(), "h".repeat(MAX_ENVIRONMENT_VALUE_BYTES));
+    environment.insert("TALOS_GATEWAY_URL".into(), "https://127.0.0.1:65535".into());
+    environment.insert("TALOS_SYSTEM_TOKEN".into(), "s".repeat(128));
     environment.insert("xcrun_nocache".into(), "1".into());
     environment.insert("TERM".into(), "xterm-256color".into());
     assert!(environment.len() <= MAX_ENVIRONMENT_ENTRIES);
@@ -255,6 +258,9 @@ fn merged_export_bytes_leave_room_for_sandbox_injections() {
         .apply_environment(&mut environment)
         .unwrap();
     environment.insert("TMPDIR".into(), "x".repeat(MAX_ENVIRONMENT_VALUE_BYTES));
+    environment.insert("TALOS_HOME".into(), "h".repeat(MAX_ENVIRONMENT_VALUE_BYTES));
+    environment.insert("TALOS_GATEWAY_URL".into(), "https://127.0.0.1:65535".into());
+    environment.insert("TALOS_SYSTEM_TOKEN".into(), "s".repeat(128));
     environment.insert("xcrun_nocache".into(), "1".into());
     environment.insert("TERM".into(), "xterm-256color".into());
     assert!(

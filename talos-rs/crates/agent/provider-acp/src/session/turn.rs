@@ -211,12 +211,21 @@ impl AcpSession {
         let blocks = match prompt::user_input(
             delivery.input(),
             &turn.context,
-            &self.provider.attachment_reader,
+            &self.provider,
             &live.connection.prompt_capabilities(),
         )
         .await
         {
-            Ok(blocks) => blocks,
+            Ok((mut blocks, skills)) => {
+                if let Some(skills) = skills {
+                    prompt::append_context(
+                        &mut blocks,
+                        skills,
+                        &live.connection.prompt_capabilities(),
+                    );
+                }
+                blocks
+            }
             Err(error) => {
                 delivery.reject(error);
                 return Ok(None);

@@ -100,7 +100,10 @@ Use this skill to translate text.
         .expect("skill roots should load");
     assert_eq!(roots.state_path, fixture.state.skills_state_path());
     let snapshot = talos_skills::refresh(&roots).expect("installed skill should load");
-    assert_eq!(snapshot.skills.len(), 3);
+    assert_eq!(
+        snapshot.skills.len(),
+        talos_skills::builtin_skills().count() + 1
+    );
     assert_eq!(snapshot.skills[0].name, "translate");
     assert!(snapshot.skills[0].enabled);
     assert_eq!(
@@ -126,7 +129,10 @@ Use this skill to translate text.
             .expect("skill roots should load"),
     )
     .expect("installed skill should load");
-    assert_eq!(snapshot.skills.len(), 2);
+    assert_eq!(
+        snapshot.skills.len(),
+        talos_skills::builtin_skills().count()
+    );
     assert!(snapshot
         .skills
         .iter()

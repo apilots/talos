@@ -154,7 +154,7 @@ fn load_skill_prompt_context(
     provider.prompt_context(request).map(Some)
 }
 
-fn build_skill_injection_payload(injections: &[SkillPromptInjection]) -> Option<String> {
+pub fn build_skill_injection_payload(injections: &[SkillPromptInjection]) -> Option<String> {
     if injections.is_empty() {
         return None;
     }

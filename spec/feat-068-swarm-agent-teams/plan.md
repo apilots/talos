@@ -15,12 +15,12 @@ Each stage is independently reviewable. Keep unavailable actions hidden and pres
 ## Integration order
 
 1. [Talos Client #368](https://github.com/apilots/talos/pull/368) landed first. [Swarm #322](https://github.com/apilots/talos/pull/322) builds on its shared CLI and adds `0003_swarm.sql` after `0002_session_artifacts.sql`. Verify the full migration ledger, upgrade from the artifact schema, CLI routing and denial of artifact credentials on Swarm calls. Discard unpublished development databases that skipped the artifact migration.
-2. Enable the [Swarm Skill](../../talos-rs/crates/action/skills/builtins/swarm/SKILL.md) and Session entry only after FEAT-070 stage 5 supplies shared resource registration and on-demand delivery. Core persistence and controls can ship independently. Verify both Kernel and ACP delivery through the shared catalog.
+2. [Talos Client stage 5 #370](https://github.com/apilots/talos/pull/370) supplies shared registration and on-demand delivery. The [Swarm Skill](../../talos-rs/crates/action/skills/builtins/swarm/SKILL.md) uses the same portable list as Artifacts. Verify Kernel and ACP delivery through the shared catalog.
 3. Keep [Agent Work #295](../feat-067-agent-work/design.md) independent. Only future Personal Agent delegation needs its admission and authorization. Recheck Primary and Work exclusions when those Session kinds become available.
 
 ## Session activation and serial dispatch checkpoint
 
-- Register only the Swarm document in FEAT-070’s shared portable list after stage 5 lands. Exercise selection through PluginManager, Kernel and ACP. Verify zero deliveries in surrounding ordinary Turns and one in a selected Turn.
+- Keep one Swarm entry in FEAT-070’s shared portable list. Exercise selection through PluginManager, Kernel and ACP. Verify zero deliveries in surrounding ordinary Turns and one in a selected Turn.
 - Verify the Web menu next to Subagents, the empty form, slash collision handling, CLI and TUI review, cancellation, retry and stale revision checks. The owner adapter exposes only the implemented overview, board and member views.
 - Check isolated file binding, per-source serialization, duplicate admission, dependency ordering, interruption, missing wakes, terminal result validation and private recovery. Repeat against the merged main before updating #322.
 - Keep parallel worktrees, cross-provider assignment, automatic role sockets, quota handling, enforced verifier isolation and a single final report in the source timeline on the remaining acceptance list below.

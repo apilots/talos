@@ -70,9 +70,7 @@ impl TalosService {
     }
 
     pub async fn reconcile_interrupted_deliveries(&self) -> ServiceResult<usize> {
-        let count = self.turns.reconcile_interrupted_deliveries().await?;
-        self.recover_swarms().await?;
-        Ok(count)
+        self.turns.reconcile_interrupted_deliveries().await
     }
 
     #[cfg(any(test, feature = "test-support"))]
