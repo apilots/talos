@@ -212,6 +212,7 @@ impl SubagentService {
             .start_bound(
                 &binding,
                 AgentRunParams {
+                    agent_origin: None,
                     session_input: None,
                     subagent_limit: execution.core.subagent_limit(&context),
                     context,

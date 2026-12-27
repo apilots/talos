@@ -92,6 +92,7 @@ fn input_must_be_one_completed_user_message_for_the_same_turn() {
 
 fn run_params() -> AgentRunParams {
     AgentRunParams {
+        agent_origin: None,
         session_input: None,
         subagent_limit: None,
         command: None,
@@ -100,6 +101,7 @@ fn run_params() -> AgentRunParams {
             tree_identity: talos_types::SessionTreeIdentity::Primary,
             history_cursor: None,
             session: AgentSessionContext {
+                session_kind: talos_types::SessionKind::Standard,
                 definition: None,
                 provider_kind: talos_types::AgentProviderKind::Kernel,
                 bound_agent_id: None,

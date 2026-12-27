@@ -1,10 +1,12 @@
+import { AgentExchangeView } from "./AgentExchangeView";
+import { AgentNames } from "@/shared/i18n/systemNoticeMessage";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { AppProtocol } from "@talos/sdk-core";
-import { ArrowLeft, ChevronRight, Pencil, Plus, X } from "lucide-react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { ArrowLeft, ChevronRight, Pencil, Users, X } from "lucide-react";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { AgentAvatar, AgentSidebar, AgentEditorDialog, AgentDetails, defaultAgentAvatar, agentPath, useAgent, useAgents, useAgentSummary } from "@/features/agents";
+import { DelegatedActions, AgentAvatar, AgentSidebar, AgentEditorDialog, AgentDetails, AgentTransferDialog, MoveTeamDialog, TeamCreateDialog, defaultAgentAvatar, agentPath, teamMembers, useAgentProgress, useAgent, useAgents, useAgentSummary, useAgentTeams } from "@/features/agents";
 import { useComputer, useComputers, useProductScope } from "@/features/computers";
 import { isSessionNotFound, useSessionQuery } from "@/features/chat";
 import { AgentChatHome } from "@/pages/chat/AgentChatHome";
@@ -27,26 +29,42 @@ function AgentsWorkspace() {
   const [search] = useSearchParams();
   const navigate = useNavigate();
   const [editor, setEditor] = useState<"create" | "edit" | "copy">();
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const location = useLocation();
+  const routinesRequested = (location.state as { tab?: string } | null)?.tab === "routines";
+  const [detailsOpen, setDetailsOpen] = useState(routinesRequested);
+  useEffect(() => {
+    if (routinesRequested) setDetailsOpen(true);
+  }, [routinesRequested, location.key]);
   const [wide, setWide] = useState(() => window.matchMedia("(min-width: 1280px)").matches);
   const [deleting, setDeleting] = useState(false);
+  const [creatingTeam, setCreatingTeam] = useState<string>();
+  const [transfer, setTransfer] = useState<"handoff" | "merge">();
+  const [moveTeamOpen, setMoveTeamOpen] = useState(false);
   const detailsTrigger = useRef<HTMLButtonElement>(null);
   const detailsPanel = useRef<HTMLElement>(null);
   const createTrigger = useRef<HTMLButtonElement>(null);
   const ref = nodeId && agentId ? { nodeId, agentId } : undefined;
-  const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
-  const agentsEnabled = filter !== "all" || !computers.list.isPending;
-  const agents = useAgents(filter === "all" ? undefined : filter, query, agentsEnabled, computers.nodes);
-  const listed = agents.data?.pages.flatMap(page => page.data).find(entry => entry.agentRef.nodeId === nodeId && entry.agentRef.agentId === agentId);
-  const summary = useAgentSummary(listed ? undefined : ref);
-  const agent = listed ?? summary.data ?? undefined;
+  const summary = useAgentSummary(ref);
+  const agent = ref && !summary.error && summary.data?.agentRef.nodeId === ref.nodeId &&
+    summary.data.agentRef.agentId === ref.agentId ? summary.data : undefined;
+  // Deep links always follow the addressed Agent, never a Team from another route.
+  const teamNode = nodeId ?? search.get("computerId") ?? undefined;
+  const teamId = ref ? agent?.teamId : search.get("teamId");
+  const teamsQuery = useAgentTeams(teamNode, Boolean(teamNode && teamId));
+  const teams = teamsQuery.error ? [] : teamsQuery.data?.data.filter(item => item.nodeId === teamNode) ?? [];
+  const team = teams.find(item => item.teamId === teamId);
+  const matches = useAgents(team?.nodeId, query, Boolean(team && query), undefined, team?.teamId);
+  const directory = useAgents(team?.nodeId, "", Boolean(team), undefined, team?.teamId);
+  const agents = query ? matches : directory;
+  const allListed = teamMembers(directory.data, team);
   const localComputer = computers.localNode?.nodeId === nodeId ? computers.localNode : undefined;
   const computerDetail = useComputer(localComputer ? undefined : nodeId, computers.nodes.find(computer => computer.nodeId === nodeId));
   const computer = localComputer ?? computerDetail.data;
   const reachable = Boolean(computer?.available);
   const detail = useAgent(ref, reachable);
   const sessionId = agent?.conversationSessionId ?? undefined;
+  const progress = useAgentProgress(sessionId, reachable ? agent?.agentRef : undefined);
   const available = Boolean(agent?.conversationSessionId && agent.available && agent.enabled && !detail.error);
   const computerAvailability = computers.list.data
     ? JSON.stringify(computers.nodes
@@ -79,28 +97,48 @@ function AgentsWorkspace() {
     media.addEventListener("change", resize);
     return () => media.removeEventListener("change", resize);
   }, []);
+  function openTeam(target?: AppProtocol.AgentTeam) {
+    setQuery("");
+    setDetailsOpen(false);
+    void navigate(target ? `/agents?${new URLSearchParams({ computerId: target.nodeId, teamId: target.teamId })}` : "/agents");
+  }
   function select(target: AppProtocol.AgentRef) { setDetailsOpen(false); void navigate(agentPath(target)); }
   function closeDetails() {
     setDetailsOpen(false);
     if (detailsPanel.current?.contains(document.activeElement)) detailsTrigger.current?.focus();
   }
-  const detailContent = agent ? <AgentDetails active={detailsOpen} agent={agent} computer={computer} key={JSON.stringify(agent.agentRef)} /> : null;
+  const names = new Map(allListed.map(entry => [entry.agentRef.agentId, entry.name]));
+  if (query) for (const entry of teamMembers(matches.data, team)) names.set(entry.agentRef.agentId, entry.name);
+  if (agent) names.set(agent.agentRef.agentId, agent.name);
+  const detailContent = agent ? <AgentDetails initialTab={routinesRequested ? "routines" : "activity"} inheritedSessionIds={detail.data?.inheritedSessionIds ?? undefined} progress={progress} active={detailsOpen} agent={agent} computer={computer} key={JSON.stringify([agent.agentRef, location.key])} onHandoff={() => setTransfer("handoff")} onMerge={agent.teamId ? () => setTransfer("merge") : undefined} onMoveTeam={() => setMoveTeamOpen(true)} teams={teams} /> : null;
   const panelActions = <div className="flex items-center justify-between"><button aria-label={t("edit")} className="agent-control" disabled={!detail.data || Boolean(detail.error)} onClick={() => setEditor("edit")} type="button"><Pencil aria-hidden size={17} /></button><button aria-label={t("close")} className="agent-control" onClick={closeDetails} type="button"><X aria-hidden size={17} /></button></div>;
-  return <div className="agents-layout" data-selected={Boolean(agentId)}>
-    <AgentSidebar agents={agents} computers={computers} filter={filter} setFilter={setFilter} query={query} setQuery={setQuery} createRef={createTrigger} onCreate={() => setEditor("create")} onSelect={select} selected={ref} />
-    <main aria-label={t("title")} className="agents-main">
+  return <div className="agents-layout" data-selected={Boolean(agent)}>
+    <AgentSidebar selectedStatus={progress.status} agents={agents} computers={computers} team={team}
+      onCreateTeam={setCreatingTeam} onTeam={openTeam} query={query} setQuery={setQuery} createRef={createTrigger}
+      onCreate={() => setEditor("create")} onSelect={select} selected={ref} />
+    <AgentNames.Provider value={names}><main aria-label={t("title")} className="agents-main">
       {agent ? <div className="agents-content" data-details-open={detailsOpen}><div className="agents-conversation">
-        <header className="agent-conversation-header"><button aria-controls={wide ? "agent-details" : undefined} aria-expanded={detailsOpen} aria-haspopup={wide ? undefined : "dialog"} className="agent-name-pill" onClick={() => setDetailsOpen(open => !open)} ref={detailsTrigger} type="button"><AgentAvatar avatar={agent.metadata?.avatar ?? defaultAgentAvatar} className="!size-6" nodeId={agent.agentRef.nodeId} interactionRef={detailsTrigger} /><span className="truncate font-medium">{agent.name}</span><ChevronRight aria-hidden className="agent-name-chevron" size={14} /></button><button className="agent-control absolute left-2 md:hidden" onClick={() => void navigate("/agents")} type="button" aria-label={t("back")}><ArrowLeft aria-hidden size={16} /></button></header>
+        <header className="agent-conversation-header"><button aria-controls={wide ? "agent-details" : undefined} aria-expanded={detailsOpen} aria-haspopup={wide ? undefined : "dialog"} className="agent-name-pill" onClick={() => setDetailsOpen(open => !open)} ref={detailsTrigger} type="button"><AgentAvatar status={progress.status} avatar={agent.metadata?.avatar ?? defaultAgentAvatar} className="!size-6" nodeId={agent.agentRef.nodeId} interactionRef={detailsTrigger} /><span className="truncate font-medium">{agent.name}</span><ChevronRight aria-hidden className="agent-name-chevron" size={14} /></button><button className="agent-control absolute left-2 md:hidden" onClick={() => openTeam(team)} type="button" aria-label={t("back")}><ArrowLeft aria-hidden size={16} /></button></header>
         {detail.error ? <p role="alert" className="px-6 py-2 text-xs text-danger">{userVisibleErrorMessage(detail.error, t("loadFailed"))}</p> : null}
-        {sessionId ? <AgentConversation agent={agent} executionAvailable={available} key={sessionId} sessionId={sessionId} /> : <p className="flex flex-1 items-center justify-center p-8 text-center text-sm text-muted">{t("conversationNotCreated")}</p>}</div>{wide ? <aside aria-hidden={!detailsOpen} inert={!detailsOpen} aria-label={t("details")} className="agents-details" id="agent-details" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); closeDetails(); } }} ref={detailsPanel}><div className="agents-details-inner">{panelActions}{detailContent}</div></aside> : null}
+        {sessionId ? <AgentExchangeView key={sessionId} sessionId={sessionId} agentRef={agent.agentRef} activeRequests={progress.work}>
+          <AgentConversation waiting={progress.waiting} agent={agent} executionAvailable={available} sessionId={sessionId} />
+        </AgentExchangeView> : <p className="flex flex-1 items-center justify-center p-8 text-center text-sm text-muted">{t("conversationNotCreated")}</p>}</div>{wide ? <aside aria-hidden={!detailsOpen} inert={!detailsOpen} aria-label={t("details")} className="agents-details" id="agent-details" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); closeDetails(); } }} ref={detailsPanel}><div className="agents-details-inner">{panelActions}{detailContent}</div></aside> : null}
         {!wide && detailsOpen ? <DetailsDialog trigger={detailsTrigger} onClose={closeDetails} title={agent.name}>{panelActions}{detailContent}</DetailsDialog> : null}
-      </div> : <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">{summary.error ? <p role="alert" className="text-sm text-danger">{userVisibleErrorMessage(summary.error, t("loadFailed"))}</p> : summary.isFetching && ref ? <p className="text-xs text-muted">{t("loading")}</p> : <><AgentAvatar avatar={defaultAgentAvatar} className="!size-14 opacity-25" /><h2 className="text-sm text-muted">{t("chooseAgent")}</h2><Button onClick={() => setEditor("create")} variant="secondary"><Plus aria-hidden size={14} />{t("newAgent")}</Button></>}</div>}
-    </main>
-    {editor && (editor === "create" || detail.data) ? <AgentEditorDialog duplicate={editor === "copy"} key={editor} initialNodeId={search.get("computerId") ?? undefined} onClose={() => setEditor(undefined)} onCopy={editor === "edit" ? () => setEditor("copy") : undefined} onDelete={editor === "edit" ? () => { setEditor(undefined); setDeleting(true); } : undefined} onSaved={saved => { setEditor(undefined); select(saved.summary.agentRef); }} value={editor === "create" ? undefined : detail.data} /> : null}
-    {deleting && detail.data ? <DeleteDialog agent={detail.data} fallback={createTrigger} onClose={() => setDeleting(false)} onDeleted={() => { setDeleting(false); void navigate("/agents"); }} /> : null}
+      </div> : <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
+        {summary.error || teamsQuery.error ? <p role="alert" className="text-sm text-danger">{userVisibleErrorMessage(summary.error ?? teamsQuery.error, t("loadFailed"))}</p>
+          : (summary.isFetching && ref) || (teamId && teamsQuery.isPending) ? <p className="text-xs text-muted">{t("loading")}</p>
+          : <>{team ? <AgentAvatar avatar={defaultAgentAvatar} className="!size-14 opacity-25" /> : <Users aria-hidden size={40} className="text-muted opacity-40" />}
+            <h2 className="text-sm text-muted">{t(team ? "chooseAgent" : "chooseTeam")}</h2></>}
+      </div>}
+    </main></AgentNames.Provider>
+    {editor && (editor === "create" || detail.data) ? <AgentEditorDialog duplicate={editor === "copy"} key={editor} initialNodeId={team?.nodeId} initialTeamId={team?.teamId} teams={teams} onClose={() => setEditor(undefined)} onCopy={editor === "edit" ? () => setEditor("copy") : undefined} onDelete={editor === "edit" ? () => { setEditor(undefined); setDeleting(true); } : undefined} onSaved={saved => { setEditor(undefined); select(saved.summary.agentRef); }} value={editor === "create" ? undefined : detail.data} /> : null}
+    {deleting && detail.data ? <DeleteDialog agent={detail.data} fallback={createTrigger} onClose={() => setDeleting(false)} onDeleted={() => { setDeleting(false); openTeam(team); }} /> : null}
+    {creatingTeam ? <TeamCreateDialog nodeId={creatingTeam} onClose={() => setCreatingTeam(undefined)} onCreated={created => { setCreatingTeam(undefined); openTeam(created); }} /> : null}
+    {transfer && agent ? <AgentTransferDialog key={JSON.stringify(agent.agentRef)} source={agent} mode={transfer} onClose={() => setTransfer(undefined)} onDone={target => { setTransfer(undefined); select(target); }} /> : null}
+    {moveTeamOpen && agent ? <MoveTeamDialog agent={agent} onClose={() => setMoveTeamOpen(false)} onDone={() => setMoveTeamOpen(false)} teams={teams} /> : null}
   </div>;
 }
-function AgentConversation({ agent, sessionId, executionAvailable }: { agent: AppProtocol.AgentSummary; sessionId: string; executionAvailable: boolean }) {
+function AgentConversation({ agent, sessionId, executionAvailable, waiting }: { waiting: AppProtocol.AgentDelegation[]; agent: AppProtocol.AgentSummary; sessionId: string; executionAvailable: boolean }) {
   const { t } = useTranslation("agents");
   const scope = useProductScope();
   const cache = useQueryClient();
@@ -134,7 +172,7 @@ function AgentConversation({ agent, sessionId, executionAvailable }: { agent: Ap
   if (session.error) return <p role="alert" className="p-6 text-sm text-danger">{userVisibleErrorMessage(session.error, t("sessionsFailed"))}</p>;
   if (!session.data) return <p className="p-6 text-xs text-muted">{t("loading")}</p>;
   if (!matchesAgent) return <p role="alert" className="p-6 text-sm text-danger">{t("bindingMismatch")}</p>;
-  return <ChatSessionContent composerPlaceholder={t("messageAgent", { name: agent.name })} agentRef={agent.agentRef} executionAvailable={executionAvailable} sessionId={sessionId} />;
+  return <ChatSessionContent delegatedActions={session.data.sessionKind === "primary" && <DelegatedActions nodeId={nodeId} waiting={waiting} />} composerPlaceholder={t("messageAgent", { name: agent.name })} agentRef={agent.agentRef} executionAvailable={executionAvailable} sessionId={sessionId} />;
 }
 function DetailsDialog({ children, onClose, title, trigger }: { children: React.ReactNode; onClose: () => void; title: string; trigger: RefObject<HTMLButtonElement | null> }) {
   const restore = useDialogFocusReturn(trigger);

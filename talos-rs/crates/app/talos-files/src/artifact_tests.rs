@@ -64,6 +64,7 @@ async fn native_publication_replays_after_binding_replacement_and_restart() {
                 ("chat", Some("root")),
             ] {
                 let binding = agent_protocol::AgentSessionContext::from_saved_ids(
+                    talos_types::SessionKind::Primary,
                     talos_types::AgentProviderKind::Codex,
                     Some("system-agent".into()),
                     id.into(),
@@ -72,8 +73,8 @@ async fn native_publication_replays_after_binding_replacement_and_restart() {
                 );
                 sqlx::query(
                     "INSERT INTO sessions(session_key,user_id,provider_kind,workspace_user_id,
-                     settings,tree_root_session_id,binding_json)
-                     VALUES(?,'owner','codex','original','{}',?,?)",
+                     settings,tree_root_session_id,binding_json,kind)
+                     VALUES(?,'owner','codex','original','{}',?,?,'primary')",
                 )
                 .bind(id)
                 .bind(parent)
@@ -99,9 +100,9 @@ async fn native_publication_replays_after_binding_replacement_and_restart() {
                    VALUES('codex','codex','default','original','','worker',
                      '{"session_id":"native","cwd":"/tmp"}'),
                      ('codex','codex','default','original','system-agent','earlier',
-                     '{"session_id":"native","cwd":"/tmp"}'),
+                     '{"session_id":"native","cwd":"/tmp","policy":{"kind":"primary","isolated_process":true}}'),
                      ('codex','codex','default','original','system-agent','chat',
-                     '{"session_id":"native","cwd":"/tmp"}');"#,
+                     '{"session_id":"native","cwd":"/tmp","policy":{"kind":"primary","isolated_process":true}}');"#,
             )
             .execute(&mut *db)
             .await
@@ -147,6 +148,16 @@ async fn native_publication_replays_after_binding_replacement_and_restart() {
             .unwrap();
         assert_eq!(content.bytes.as_ref(), PNG);
         assert_eq!(response.session_id, "chat");
+        assert_eq!(
+            files.session_files(Some("chat")).await.unwrap().unwrap(),
+            [response.file_id.clone()].into()
+        );
+        assert!(files
+            .session_files(Some("root"))
+            .await
+            .unwrap()
+            .unwrap()
+            .is_empty());
         let listing = files
             .list_artifacts(&actor, Default::default())
             .await

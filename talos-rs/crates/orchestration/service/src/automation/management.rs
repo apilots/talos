@@ -8,7 +8,10 @@ impl SessionAutomationService {
     ) -> TalosResult<(String, bool)> {
         let authority = self.turns.authorize_automation(context)?;
         let id = &context.session.session_id;
-        if owner.is_empty() || !matches!(context.tree_identity, SessionTreeIdentity::Primary) {
+        if context.session.session_kind == SessionKind::Work
+            || owner.is_empty()
+            || !matches!(context.tree_identity, SessionTreeIdentity::Primary)
+        {
             return Err(TalosError::authorization_denied());
         }
         if self.execution.is_retired(id).await? {

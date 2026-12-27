@@ -119,6 +119,50 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 }
 
 #[tokio::test]
+async fn private_agent_processes_do_not_receive_delivery_credentials_or_instructions() {
+    use talos_types::SessionKind;
+    let fixture = Fixture::with_provider(|home, log, store| {
+        configured_provider(home, log, store, "agent.py", &[], false, |params| {
+            params.host = Some(test_host(home, Some("fixture-system")));
+            params.session_artifacts = true;
+            params
+                .env
+                .insert("TALOS_SYSTEM_TOKEN".into(), "override".into());
+            let probe = r#"import os, runpy, sys
+assert not os.environ.get('TALOS_GATEWAY_URL')
+assert not os.environ.get('TALOS_SYSTEM_TOKEN')
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name='__main__')
+"#;
+            params.args.splice(..0, ["-c".into(), probe.into()]);
+        })
+    })
+    .await;
+    register_agent_roots(
+        &fixture._home.path().join("execution.sqlite"),
+        "user-1",
+        TEST_AGENT_ID,
+        "primary",
+        Some("work"),
+    )
+    .await;
+    for kind in [SessionKind::Primary, SessionKind::Work] {
+        let mut params = fixture.params(kind.as_str(), kind.as_str(), "Deliver with $artifacts");
+        params.context.session.session_kind = kind;
+        finished(invoke(fixture.harness.as_ref(), params).await.1);
+    }
+    let calls = fixture.requests();
+    let prompts = prompt_blocks(&calls);
+    assert_eq!(prompts.len(), 2);
+    for blocks in prompts {
+        let text = serde_json::to_string(blocks).unwrap();
+        assert!(text.contains("Deliver with $artifacts"));
+        assert!(!text.contains("talos artifacts publish"));
+        assert!(!text.contains("talos artifacts list"));
+    }
+}
+
+#[tokio::test]
 async fn swarm_skill_injected_once_only_in_selected_acp_turn() {
     let fixture = Fixture::with_provider(|home, log, store| {
         configured_provider(home, log, store, "agent.py", &[], false, |params| {

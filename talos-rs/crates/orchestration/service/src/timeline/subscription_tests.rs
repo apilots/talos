@@ -770,3 +770,117 @@ async fn shutdown_before_initial_turn_observation_is_not_lag() {
     );
     assert!(stream.events.recv().await.is_none());
 }
+
+#[tokio::test]
+async fn primary_subscription_between_execution_and_public_settlement_waits_for_outcome() {
+    use talos_agent_api::{
+        AgentTurnStarted, PrimaryTurnOutcomeKind, PrimaryTurnOutcomeNotice, TimelineSystemNotice,
+    };
+    use talos_store::test_fixtures::{checkpoint, event, pool, run_command, session};
+    let (store, events, subscriptions) = fixture().await;
+    let journal = events.journal().await.unwrap();
+    sqlx::query("INSERT INTO agents(agent_id,user_id,conversation_session_id) VALUES('g1','alice','session')")
+        .execute(pool(&journal)).await.unwrap();
+    let scope = agent_protocol::AgentSessionContext {
+        session_kind: talos_types::SessionKind::Primary,
+        bound_agent_id: Some("g1".into()),
+        ..session()
+    };
+    let input = agent_protocol::completed_agent_user_input(
+        "turn",
+        "message",
+        talos_types::AgentUserInput {
+            content: vec![talos_types::AgentUserContent::Text {
+                text: "question".into(),
+            }],
+        },
+        1,
+    )
+    .unwrap();
+    journal
+        .admit(
+            &scope,
+            &run_command(&scope, None, input.clone()),
+            vec![
+                event(1, AgentEventPayload::TurnStarted(AgentTurnStarted {})),
+                event(2, AgentEventPayload::MessageCompleted(input)),
+            ],
+            &checkpoint(2),
+        )
+        .await
+        .unwrap();
+    journal
+        .append(
+            &scope,
+            vec![event(
+                3,
+                AgentEventPayload::TurnFailed(talos_agent_api::AgentTurnFailed {
+                    error: talos_error::TalosError::authorization_denied().to_api_error(),
+                    retryable: false,
+                }),
+            )],
+            &checkpoint(3),
+            Some(agent_protocol::AgentExecutionSettlement::Finished {
+                missing_registration: None,
+                memory_usage: vec![],
+                metrics: Default::default(),
+            }),
+        )
+        .await
+        .unwrap();
+    let subscriptions = subscriptions.for_session(scope);
+    let command = TimelineSubscribeCommand {
+        session_id: "session".into(),
+        turn_id: Some("turn".into()),
+        after_event_id: None,
+        replay_limit: 1,
+        close_when_idle: true,
+        close_on_terminal: true,
+    };
+    let other = subscriptions
+        .subscribe(TimelineSubscribeCommand {
+            turn_id: Some("other".into()),
+            ..command.clone()
+        })
+        .await
+        .unwrap();
+    assert!(!other.has_live_turn);
+    let mut sub = subscriptions.subscribe(command.clone()).await.unwrap();
+    assert!(sub.has_live_turn);
+    let offset: i64 = sqlx::query_scalar(
+        "SELECT event_offset FROM execution_events WHERE session_id='session' AND sequence=3",
+    )
+    .fetch_one(pool(&journal))
+    .await
+    .unwrap();
+    let outcome = crate::test_support::publish_test_notice(
+        &store,
+        subscriptions.event_service(),
+        TimelineSystemNotice::primary_outcome(
+            AgentTurnRef::new("session", "turn"),
+            2,
+            PrimaryTurnOutcomeNotice {
+                kind: PrimaryTurnOutcomeKind::Failed,
+                request_id: Some("turn".into()),
+                agent_ids: vec![],
+                file_ids: None,
+                text: None,
+                error: None,
+            },
+        ),
+        Some(format!("settled:{offset}")),
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        assert!(matches!(sub.events.recv().await, Some(TimelineSubscriptionMessage::Event(e)) if !e.event.is_terminal()));
+        assert!(matches!(sub.events.recv().await, Some(TimelineSubscriptionMessage::Event(e)) if *e == outcome));
+        assert!(matches!(sub.events.recv().await, Some(TimelineSubscriptionMessage::Closed(c)) if c.reason == TimelineSubscriptionCloseReason::Completed));
+    }).await.unwrap();
+    assert!(
+        !subscriptions
+            .subscribe(command)
+            .await
+            .unwrap()
+            .has_live_turn
+    );
+}

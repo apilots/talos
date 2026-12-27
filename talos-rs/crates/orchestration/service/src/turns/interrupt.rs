@@ -109,7 +109,82 @@ impl crate::TalosService {
     ) -> crate::ServiceResult<AgentInterruptOutcome> {
         let session = self.access.load_session_binding(actor, session_id).await?;
         self.ensure_session_execution_ready(&session).await?;
+        if session.session_kind == talos_types::SessionKind::Primary {
+            if let Some(live) = self
+                .turns
+                .core
+                .execution_store()?
+                .stop_agent_request(session_id, turn_id)
+                .await?
+            {
+                return self.interrupt_agent_work(actor, session_id, live).await;
+            }
+        }
         self.turns.interrupt_canonical_turn(&session, turn_id).await
+    }
+
+    pub(crate) async fn delegation_activity(
+        &self,
+        actor: &crate::Actor,
+        session_id: &str,
+        cancel: Option<&str>,
+    ) -> TalosResult<talos_types::SessionActivityResponse> {
+        let store = self.turns.core.execution_store()?;
+        if let Some(id) = cancel {
+            let live = store.stop_agent_branch(session_id, id).await?;
+            let outcome = self.interrupt_agent_work(actor, session_id, live).await?;
+            if matches!(outcome, AgentInterruptOutcome::CleanupUnconfirmed { .. }) {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::RunCleanupUnconfirmed,
+                    "The Agent has not confirmed cancellation.",
+                ));
+            }
+            self.turns.dispatch_agent_operations().await;
+        }
+        Ok(talos_types::SessionActivityResponse::Delegations {
+            items: store.agent_delegations(session_id).await?,
+        })
+    }
+
+    pub(crate) async fn interrupt_agent_work(
+        &self,
+        actor: &crate::Actor,
+        session_id: &str,
+        live: Vec<AgentTurnRef>,
+    ) -> TalosResult<AgentInterruptOutcome> {
+        if let Some(automation) = &self.session_automation {
+            automation.emit(session_id);
+        }
+        let mut result = Ok(AgentInterruptOutcome::Cancelled);
+        for target in live {
+            let binding = match self
+                .access
+                .load_root_binding(actor, &target.session_id)
+                .await
+            {
+                Ok(binding) => binding,
+                Err(error) => {
+                    result = result.and(Err(error));
+                    continue;
+                }
+            };
+            match self
+                .turns
+                .interrupt_canonical_turn(&binding, &target.turn_id)
+                .await
+            {
+                // A completed branch may already have yielded its Session to another Turn.
+                Err(error) if error.is_code(talos_error::ErrorCode::ResourceNotFound) => {}
+                Err(error) => result = result.and(Err(error)),
+                Ok(outcome @ AgentInterruptOutcome::CleanupUnconfirmed { .. })
+                    if result.is_ok() =>
+                {
+                    result = Ok(outcome);
+                }
+                _ => {}
+            }
+        }
+        result
     }
 
     pub async fn interrupt_turn(

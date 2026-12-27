@@ -17,7 +17,8 @@ pub(in crate::execution) type WriteLease = Arc<OwnedRwLockWriteGuard<()>>;
 
 #[derive(sqlx::FromRow)]
 struct SessionLogHead {
-    binding_json: String,
+    kind: String,
+    binding_json: Option<String>,
     generation: i64,
     log_end: i64,
     active_turn_id: Option<String>,
@@ -270,18 +271,26 @@ impl SqliteExecutionStore {
             return Err(conflict());
         }
         let row: Option<SessionLogHead> = sqlx::query_as(
-            "SELECT binding_json,generation,log_end,active_turn_id,retired FROM sessions WHERE session_key=? AND binding_json IS NOT NULL",
+            "SELECT kind,binding_json,generation,log_end,active_turn_id,retired FROM sessions WHERE session_key=?",
         )
         .bind(&session.session_id)
         .fetch_optional(&self.pool)
         .await
         .map_err(database_error)?;
         let (generation, end, active) = if let Some(row) = row {
-            if decode::<AgentSessionContext>(&row.binding_json)? != *session {
+            if talos_types::SessionKind::parse(&row.kind)? != session.session_kind {
                 return Err(TalosError::new(
                     talos_error::ErrorCode::PermissionDenied,
                     "Execution Session binding does not match the authorized scope.",
                 ));
+            }
+            if let Some(binding_json) = row.binding_json {
+                if decode::<AgentSessionContext>(&binding_json)? != *session {
+                    return Err(TalosError::new(
+                        talos_error::ErrorCode::PermissionDenied,
+                        "Execution Session binding does not match the authorized scope.",
+                    ));
+                }
             }
             if row.retired {
                 return Err(TalosError::new(

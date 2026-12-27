@@ -9,6 +9,11 @@ pub(super) fn project(
     provider: &crate::ProviderInner,
     context: &talos_agent::AgentContext,
 ) -> AgentResult<Option<String>> {
+    // The portable delivery Skill belongs to Standard Sessions. Private Agent
+    // contexts must not receive its instructions or a publication target.
+    if context.session.session_kind != talos_types::SessionKind::Standard {
+        return Ok(None);
+    }
     let Some(host) = &provider.host else {
         return Ok(None);
     };

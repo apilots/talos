@@ -4,7 +4,7 @@ use agent_protocol::AgentSessionEventCursor;
 use talos_error::TalosResult;
 use talos_store::timeline::DeliveryRead;
 
-pub(crate) use talos_store::timeline::PendingEffect;
+pub(crate) use talos_store::timeline::{PendingEffect, PendingEffectKind};
 
 impl TimelineEventService {
     pub(crate) async fn delivery_cursor(

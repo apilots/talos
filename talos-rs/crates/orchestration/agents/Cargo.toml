@@ -1,0 +1,15 @@
+[package]
+name = "talos-agents"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+talos-error.workspace = true
+talos-types.workspace = true
+
+[lints]
+workspace = true

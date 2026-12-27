@@ -43,6 +43,13 @@ impl SqliteAgentStore {
     ) -> TalosResult<AgentNameClaim> {
         let name = name.trim();
         let mut transaction = self.storage.begin_transaction().await?;
+        if merge::is_merged(transaction.as_mut(), &target.agent_id).await? {
+            transaction.rollback().await?;
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Merged Agent identities cannot be reused.",
+            ));
+        }
         if let Err(error) = Self::check_name(transaction.as_mut(), &target.agent_id, name).await {
             transaction.rollback().await?;
             return Err(error);

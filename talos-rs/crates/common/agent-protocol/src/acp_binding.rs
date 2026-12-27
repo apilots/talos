@@ -68,6 +68,18 @@ impl ContextRevision {
     }
 }
 
+/// Persisted execution policy for a native ACP binding.
+/// Standard and Work bindings omit this field (`None`) to preserve compatibility.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SessionPolicy {
+    Primary {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<String>,
+        isolated_process: bool,
+    },
+}
+
 /// Native identity, permission baseline and exact fork coordinates. Message content stays in the Agent.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -78,6 +90,8 @@ pub struct Binding {
     pub session_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restore_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    policy: Option<SessionPolicy>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub turn_ends: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -91,9 +105,67 @@ impl Binding {
             cwd,
             session_id,
             restore_mode: None,
+            policy: None,
             turn_ends: BTreeMap::new(),
             forked_from: None,
         }
+    }
+
+    pub fn with_policy(mut self, policy: Option<SessionPolicy>) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    pub fn primary_mode(&self) -> Option<&str> {
+        match &self.policy {
+            Some(SessionPolicy::Primary { mode, .. }) => mode.as_deref(),
+            None => None,
+        }
+    }
+
+    /// Guard native resume so a missing or incompatible policy can never
+    /// authorize a Primary resume, and a non-Primary Session cannot resume a
+    /// Primary binding.
+    pub fn require_policy(
+        &self,
+        is_primary: bool,
+        isolated_process: bool,
+        preferred_modes: &[&str],
+    ) -> AgentResult<Option<String>> {
+        if !is_primary {
+            if self.policy.is_some() {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "Cannot resume a non-Primary ACP Session from a Primary binding",
+                ));
+            }
+            return Ok(None);
+        }
+        let Some(SessionPolicy::Primary {
+            mode,
+            isolated_process: saved_isolated,
+        }) = &self.policy
+        else {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Cannot resume Primary ACP Session without a matching Primary policy",
+            ));
+        };
+        if *saved_isolated != isolated_process {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Primary ACP Session binding has an incompatible process isolation policy",
+            ));
+        }
+        if let Some(saved_mode) = mode.as_deref() {
+            if !preferred_modes.contains(&saved_mode) {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "Primary ACP Session binding has an incompatible restrictive mode policy",
+                ));
+            }
+        }
+        Ok(mode.clone())
     }
 
     pub fn decode(contents: &str) -> AgentResult<Self> {

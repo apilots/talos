@@ -201,6 +201,7 @@ impl crate::TalosService {
                 context,
                 input,
                 session_input: None,
+                agent_origin: None,
                 subagent_limit: None,
                 command: None,
                 automation_origin: None,

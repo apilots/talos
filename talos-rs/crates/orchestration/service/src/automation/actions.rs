@@ -1,5 +1,20 @@
 use super::*;
 impl SessionAutomationService {
+    pub(super) fn validate_evidence(evidence: &str) -> TalosResult<()> {
+        if evidence.trim().is_empty() {
+            return Err(invalid("Goal completion requires evidence."));
+        }
+        Ok(())
+    }
+    pub(super) fn validate_wake(decision: &LoopWakeDecision) -> TalosResult<()> {
+        if let LoopWakeDecision::Continue {
+            delay_minutes: 0, ..
+        } = decision
+        {
+            return Err(invalid("Loop interval must be at least one minute."));
+        }
+        Ok(())
+    }
     pub(crate) async fn execute(
         &self,
         session: &AgentContext,
@@ -10,10 +25,13 @@ impl SessionAutomationService {
             AutomationCaller::User => (None, None),
             AutomationCaller::Model { caller, call_id } => (Some(caller), Some(call_id)),
         };
-        if !matches!(
-            session.tree_identity,
-            talos_types::SessionTreeIdentity::Primary
-        ) {
+        if session.session.session_kind == SessionKind::Work
+            || (caller.is_some() && session.session.session_kind == SessionKind::Primary)
+            || !matches!(
+                session.tree_identity,
+                talos_types::SessionTreeIdentity::Primary
+            )
+        {
             return Err(invalid(
                 "Session automation is supported only on primary Sessions.",
             ));
@@ -125,9 +143,7 @@ impl SessionAutomationService {
                     let caller = caller.ok_or_else(|| {
                         invalid("Goal completion requires the current model invocation.")
                     })?;
-                    if evidence.trim().is_empty() {
-                        return Err(invalid("Goal completion requires evidence."));
-                    }
+                    Self::validate_evidence(&evidence)?;
                     let goal = self
                         .owned_goal(&session.session.session_id, &goal_id)
                         .await?;
@@ -322,12 +338,7 @@ impl SessionAutomationService {
                     {
                         return Err(conflict());
                     }
-                    if let LoopWakeDecision::Continue {
-                        delay_minutes: 0, ..
-                    } = decision
-                    {
-                        return Err(invalid("Loop interval must be at least one minute."));
-                    }
+                    Self::validate_wake(&decision)?;
                     if !matches!(self.store.origin(&caller.turn_ref()).await?,Some(AutomationTurnOrigin::Loop{loop_id:ref id,config_revision:rev,..}) if id==&loop_id && rev==config_revision)
                     {
                         return Err(conflict());
@@ -376,7 +387,11 @@ impl SessionAutomationService {
                                     .saturating_add(AUTOMATION_INITIAL_DELAY_SECONDS),
                             );
                     if let LoopSchedule::FixedInterval { minutes } = next.schedule {
-                        if !initial_wait && (schedule_changed || next.next_due_at.is_none()) {
+                        if !initial_wait
+                            && (schedule_changed || next.next_due_at.is_none())
+                            && (session.session.session_kind != SessionKind::Primary
+                                || next.config_revision != task.config_revision)
+                        {
                             next.next_due_at = if queued || running {
                                 None
                             } else {

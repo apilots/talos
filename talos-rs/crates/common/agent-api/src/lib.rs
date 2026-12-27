@@ -26,11 +26,12 @@ pub use event::{
 pub use history::{SessionHistoryResponse, SessionHistoryTurn};
 pub use lifecycle::ActiveTurnState;
 pub use message::{
-    AgentAssistantText, AgentAssistantTextPhase, AgentContextCompaction, AgentExecutionSummary,
-    AgentMessage, AgentMessageBlock, AgentMessageBlockContent, AgentMessageBlockStatus,
-    AgentMessageRole, AgentMessageStatus, AgentReasoning, AgentSystemNotice, AgentToolCall,
-    AgentToolCallArguments, AgentToolProgress, AgentToolResult, GitPlacementAction,
-    GitPlacementNotice, GitPlacementStatus, PromptWarning, PromptWarningFile, PromptWarningNotice,
+    bounded_final_answer, AgentAssistantText, AgentAssistantTextPhase, AgentContextCompaction,
+    AgentExecutionSummary, AgentMessage, AgentMessageBlock, AgentMessageBlockContent,
+    AgentMessageBlockStatus, AgentMessageRole, AgentMessageStatus, AgentReasoning,
+    AgentSystemNotice, AgentToolCall, AgentToolCallArguments, AgentToolProgress, AgentToolResult,
+    GitPlacementAction, GitPlacementNotice, GitPlacementStatus, PrimaryTurnOutcomeKind,
+    PrimaryTurnOutcomeNotice, PromptWarning, PromptWarningFile, PromptWarningNotice,
     SystemNoticeContent,
 };
 pub use run::{AgentRunFailure, AgentRunOutput, AgentRunResult};

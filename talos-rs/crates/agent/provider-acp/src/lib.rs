@@ -76,6 +76,10 @@ pub struct AcpProvider {
     inner: Arc<ProviderInner>,
 }
 
+pub(crate) fn is_primary_session(context: &AgentSessionContext) -> bool {
+    context.session_kind == talos_types::SessionKind::Primary
+}
+
 struct ProviderInner {
     host: Option<AcpHost>,
     provider_id: String,
@@ -83,6 +87,8 @@ struct ProviderInner {
     args: Vec<String>,
     env: BTreeMap<String, String>,
     launch: AcpAgentConfig,
+    primary_launch: Option<AcpAgentConfig>,
+    primary_preferred_modes: &'static [&'static str],
     allow_compatibility: bool,
     permissions: PermissionMapping,
     state_root: PathBuf,
@@ -101,10 +107,14 @@ struct StartedProvider {
 }
 
 impl ProviderInner {
+    fn has_isolated_primary_process(&self) -> bool {
+        self.primary_launch.is_some()
+    }
+
     async fn connect(
         &self,
         concurrent_prompts: bool,
-        session: Option<&AgentOperationControl>,
+        session: Option<(&AgentOperationControl, talos_types::SessionKind)>,
     ) -> AgentResult<connection::Connection> {
         // Subscribe under the start lock, then negotiate independently of other Sessions.
         let (control, shutdown) = {
@@ -116,12 +126,22 @@ impl ProviderInner {
                 )
             })?;
             (
-                session.unwrap_or(&provider.control).clone(),
+                session
+                    .map_or(&provider.control, |(control, _)| control)
+                    .clone(),
                 provider.shutdown.subscribe(),
             )
         };
-        let mut launch = self.launch.clone();
-        if let Some(host) = &self.host {
+        let kind = session.map(|(_, kind)| kind);
+        let mut launch = match kind {
+            Some(talos_types::SessionKind::Primary) => {
+                self.primary_launch.as_ref().unwrap_or(&self.launch)
+            }
+            _ => &self.launch,
+        }
+        .clone();
+        // A catalog probe or private Agent process must not inherit publication authority.
+        if let (Some(talos_types::SessionKind::Standard), Some(host)) = (kind, &self.host) {
             let mut env = BTreeMap::new();
             host.gateway.apply(&mut env);
             launch = launch.envs(env);
@@ -186,6 +206,49 @@ impl AcpProvider {
         self
     }
 
+    /// Configure ordered restrictive session mode IDs preferred for Primary Sessions.
+    pub fn with_primary_modes(mut self, modes: &'static [&'static str]) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("AcpProvider is not shared during construction")
+            .primary_preferred_modes = modes;
+        self
+    }
+
+    /// Restrict process-wide settings for each Primary Session launch.
+    pub fn with_primary_launch(
+        mut self,
+        command: PathBuf,
+        args: Vec<String>,
+        env: BTreeMap<String, String>,
+    ) -> AgentResult<Self> {
+        if command.as_os_str().is_empty() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "ACP Primary launch command must not be empty",
+            ));
+        }
+        Arc::get_mut(&mut self.inner)
+            .expect("AcpProvider is not shared during construction")
+            .primary_launch = Some(Self::launch_config(command, args, env));
+        Ok(self)
+    }
+
+    fn launch_config(
+        command: PathBuf,
+        args: Vec<String>,
+        mut env: BTreeMap<String, String>,
+    ) -> AcpAgentConfig {
+        // The ACP SDK extends the process environment and has no env_remove.
+        // Mask inherited host values even on launches without an attached Gateway.
+        talos_types::harness_gateway::HarnessGateway::clear_overrides(&mut env);
+        for name in talos_types::harness_gateway::HarnessGateway::RESERVED {
+            if name != "TALOS_HOME" && std::env::var_os(name).is_some() {
+                env.insert(name.to_owned(), String::new());
+            }
+        }
+        AcpAgentConfig::new(command).args(args).envs(env)
+    }
+
     fn prepare(
         params: AcpProviderParams,
         allow_compatibility: bool,
@@ -209,14 +272,6 @@ impl AcpProvider {
         }
         let mut env = params.env;
         talos_types::harness_gateway::HarnessGateway::clear_overrides(&mut env);
-        // The ACP SDK extends the process environment and has no env_remove.
-        // Mask inherited host values even on launches without an attached Gateway.
-        let mut launch_env = env.clone();
-        for name in talos_types::harness_gateway::HarnessGateway::RESERVED {
-            if name != "TALOS_HOME" && std::env::var_os(name).is_some() {
-                launch_env.insert(name.to_owned(), String::new());
-            }
-        }
         Ok(Self {
             idle: Default::default(),
             discover_on_new: false,
@@ -239,13 +294,13 @@ impl AcpProvider {
                 provider_id: params.provider_id,
                 command: params.command.clone(),
                 args: params.args.clone(),
+                launch: Self::launch_config(params.command, params.args, env.clone()),
+                primary_launch: None,
+                primary_preferred_modes: &[],
                 env,
                 host: params.host,
                 allow_compatibility,
                 permissions,
-                launch: AcpAgentConfig::new(params.command)
-                    .args(params.args)
-                    .envs(launch_env),
                 state_root: params.state_root,
                 bindings: params.binding_store,
                 attachment_reader: params.attachment_reader,
@@ -327,6 +382,7 @@ impl AgentProvider for AcpProvider {
             let binding_key = binding::AcpBindingKey::from_context(
                 &self.inner.provider_id,
                 &AgentSessionContext {
+                    session_kind: talos_types::SessionKind::Standard,
                     workspace: workspace.clone(),
                     provider_kind,
                     bound_agent_id: bound_agent_id.map(str::to_owned),

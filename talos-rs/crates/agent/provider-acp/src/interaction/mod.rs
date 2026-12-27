@@ -203,6 +203,30 @@ impl Interaction {
         }
     }
 
+    /// Deny an execution permission request immediately without surfacing it.
+    pub(crate) fn deny_permission(self) -> Result<(), Error> {
+        match self {
+            Self::Permission { request, responder } => {
+                let outcome = request
+                    .options
+                    .iter()
+                    .find(|option| {
+                        matches!(
+                            option.kind,
+                            schema::PermissionOptionKind::RejectOnce
+                                | schema::PermissionOptionKind::RejectAlways
+                        )
+                    })
+                    .map(|option| ExternalPermissionResponse::SelectedOption {
+                        option_id: option.option_id.to_string(),
+                    })
+                    .unwrap_or(ExternalPermissionResponse::Cancelled);
+                responder.respond(response_outcome(outcome))
+            }
+            Self::Form { .. } => self.cancel(),
+        }
+    }
+
     pub(crate) fn response(
         &self,
         action_id: &str,

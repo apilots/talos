@@ -248,6 +248,18 @@ def reliability(cluster):
     cluster.wait_node_settlement("talos-a", slow_sess)
 
 
+def _confirm_handoff(cluster, node_id, session, prompt, marker, via=None):
+    _, response = cluster.start_turn(
+        "alice", prompt, session=session, node_id=node_id, via=via, provider_kind=None
+    )
+    turn = data(response)["turnId"]
+    # Primary exposes the submitted user message and a typed terminal, not the model's decision.
+    events, outcome = cluster.events("alice", session, turn, node_id=node_id, via=via, primary=True)
+    require(len(events) == 1, f"Expected one public Primary user message, got {len(events)}")
+    require(outcome["requestId"] == turn and outcome["kind"] == "reply", f"Unexpected Primary outcome: {outcome}")
+    require(marker in outcome["text"], f"Personal Agent did not process handoff: {outcome!r}")
+
+
 def collaboration(cluster):
     """Verify cross-node standard Session <-> Personal Agent collaboration via talos-connections."""
     cluster.start(require_model=True)
@@ -295,15 +307,13 @@ def collaboration(cluster):
 
     # 3. Standard Session on Talos A -> Personal Agent on Talos B via talos-connections Relay.
     # Start turn on the Personal Agent's conversationSessionId via /v1/turns/start.
-    _, reply_b, events_b = cluster.turn(
-        "alice",
+    _confirm_handoff(
+        cluster,
+        talos_b["node_id"],
+        agent_b_conv_id,
         f"Received from Talos A session {sess_a}: {text_a.strip()}. Confirm by echoing exact token {marker_a}.",
-        session=agent_b_conv_id,
-        node_id=talos_b["node_id"],
-        provider_kind=None,
+        marker_a,
     )
-    require(marker_a in reply_b, f"Talos B Personal Agent did not process Talos A handoff: {reply_b!r}")
-    require(events_b[-1]["payload"]["type"] == "turnCompleted", "Talos B Personal Agent turn did not complete")
     require(
         cluster.node_query("talos-b", "SELECT session_key FROM sessions WHERE session_key=?", (agent_b_conv_id,)),
         "Talos B did not persist Personal Agent conversation session",
@@ -329,16 +339,14 @@ def collaboration(cluster):
     require(marker_b in text_b, f"Talos B standard session missing marker: {text_b!r}")
 
     # Route turn from Talos B's gateway through talos-connections Relay to Talos A's Personal Agent.
-    _, reply_a, events_a = cluster.turn(
-        "alice",
+    _confirm_handoff(
+        cluster,
+        talos_a["node_id"],
+        agent_a_conv_id,
         f"Received from Talos B session {sess_b}: {text_b.strip()}. Confirm by echoing exact token {marker_b}.",
-        session=agent_a_conv_id,
-        node_id=talos_a["node_id"],
+        marker_b,
         via=talos_b["url"],
-        provider_kind=None,
     )
-    require(marker_b in reply_a, f"Talos A Personal Agent did not process Talos B handoff: {reply_a!r}")
-    require(events_a[-1]["payload"]["type"] == "turnCompleted", "Talos A Personal Agent turn did not complete")
     require(
         cluster.node_query("talos-a", "SELECT session_key FROM sessions WHERE session_key=?", (agent_a_conv_id,)),
         "Talos A did not persist Personal Agent conversation session",

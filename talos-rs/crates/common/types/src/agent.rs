@@ -146,6 +146,28 @@ pub struct AgentActivity {
     pub last_activity_at: i64,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+pub enum AgentRole {
+    Leader,
+    Member,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct AgentTeam {
+    pub team_id: String,
+    pub node_id: String,
+    pub name: String,
+    pub is_default: bool,
+    #[ts(type = "number")]
+    pub created_at: i64,
+    #[ts(type = "number")]
+    pub updated_at: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
@@ -161,12 +183,21 @@ pub struct AgentSummary {
     pub system: bool,
     pub metadata: Option<AgentMetadata>,
     pub available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub team_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub role: Option<AgentRole>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct AgentInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub inherited_session_ids: Option<Vec<String>>,
     pub summary: AgentSummary,
     pub definition: AgentDefinitionInfo,
 }
@@ -180,6 +211,9 @@ pub struct AgentListRequest {
     pub agent_id: Option<String>,
     #[ts(optional = nullable)]
     pub node_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub team_id: Option<String>,
     #[ts(optional = nullable)]
     pub query: Option<String>,
     #[ts(optional = nullable)]
@@ -215,6 +249,9 @@ pub struct AgentCreateRequest {
     pub avatar: AgentAvatar,
     #[serde(default)]
     pub model_selection: Option<crate::ModelSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub team_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
@@ -248,4 +285,143 @@ pub struct AgentDeleteRequest {
 #[ts(rename_all = "camelCase")]
 pub struct AgentDeleteResponse {
     pub agent_ref: AgentRef,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct AgentTeamListRequest {
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub node_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct AgentTeamListResponse {
+    pub data: Vec<AgentTeam>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct AgentTeamCreateRequest {
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub node_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub team_id: Option<String>,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct AgentNewSuccessorSpec {
+    pub agent_id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub description: String,
+    pub provider_kind: AgentProviderKind,
+    pub avatar: AgentAvatar,
+    #[serde(default)]
+    pub model_selection: Option<crate::ModelSelection>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct AgentMergeRequest {
+    pub agent_ref: AgentRef,
+    pub confirm: bool,
+    #[ts(type = "number")]
+    pub expected_metadata_revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub successor_agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number | null", optional = nullable)]
+    pub expected_successor_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub new_successor: Option<AgentNewSuccessorSpec>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct AgentMergeResponse {
+    pub source_agent_id: String,
+    pub target_agent_id: String,
+    pub leader_agent_id: String,
+    pub history_session_ids: Vec<String>,
+    pub work_count: u32,
+    pub routine_count: u32,
+    pub conflicts: Vec<String>,
+    pub committed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct AgentLeaderHandoffRequest {
+    pub agent_ref: AgentRef,
+    #[ts(type = "number")]
+    pub expected_leader_revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub successor_agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number | null", optional = nullable)]
+    pub expected_successor_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub new_successor: Option<AgentNewSuccessorSpec>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct AgentLeaderHandoffResponse {
+    pub team_id: String,
+    pub previous_leader: AgentSummary,
+    pub new_leader: AgentSummary,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct AgentMoveTeamRequest {
+    pub agent_ref: AgentRef,
+    #[ts(type = "number")]
+    pub expected_metadata_revision: u64,
+    pub target_team_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub successor_agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number | null", optional = nullable)]
+    pub expected_successor_revision: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct AgentMoveTeamResponse {
+    pub agent: AgentSummary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub new_source_leader: Option<AgentSummary>,
+}
+
+/// Authenticated user request to send a text message to an Agent's fixed Primary conversation.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct AgentSendRequest {
+    pub agent_ref: AgentRef,
+    pub client_request_id: String,
+    pub text: String,
 }

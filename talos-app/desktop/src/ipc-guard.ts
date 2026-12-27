@@ -127,8 +127,14 @@ const pluginUpdateParams = (params: unknown) =>
     params.expected_source_commit === undefined ||
     typeof params.expected_source_commit === "string") &&
   ["reject_local_changes", "replace_local_changes"].includes(String(params.conflict_policy));
-const agentRefParams = (value: unknown) => isRecord(value) && hasString(value, "nodeId") && hasString(value, "agentId");
+const onlyKeys = (params: Record<string, unknown>, ...keys: string[]) =>
+  Object.keys(params).every((key) => keys.includes(key));
+const nonBlank = (value: unknown) => typeof value === "string" && value.trim().length > 0;
+const revision = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0;
+const agentRefParams = (value: unknown) => isRecord(value) && onlyKeys(value, "nodeId", "agentId") &&
+  nonBlank(value.nodeId) && nonBlank(value.agentId);
 const agentListParams = (params: unknown) => isRecord(params) &&
+  (params.teamId == null || nonBlank(params.teamId)) &&
   [params.agentId, params.nodeId, params.query, params.cursor].every((value) => value === undefined || value === null || typeof value === "string") &&
   (params.limit === undefined || params.limit === null || (typeof params.limit === "number" && Number.isInteger(params.limit) && params.limit >= 0 && params.limit <= 0xffffffff));
 const agentAvatar = (value: unknown) => isRecord(value) && (
@@ -137,15 +143,26 @@ const agentAvatar = (value: unknown) => isRecord(value) && (
   (value.type === "image" && hasString(value, "fileId"))
 );
 const agentReadParams = (params: unknown) => isRecord(params) && agentRefParams(params.agentRef);
-const agentDefinitionParams = (params: unknown) => agentReadParams(params) && isRecord(params) &&
+const agentDefinitionFields = (params: Record<string, unknown>) =>
   hasString(params, "name") && typeof params.enabled === "boolean" && hasString(params, "description") &&
   agentAvatar(params.avatar) && (params.modelSelection === null || isRecord(params.modelSelection));
+const agentDefinitionParams = (params: unknown) => agentReadParams(params) && isRecord(params) && agentDefinitionFields(params);
 const agentProviderKinds = {
   kernel: true, codex: true, antigravity: true, pi: true, claude: true,
 } satisfies Record<AppProtocol.AgentProviderKind, true>;
 const isAgentProviderKind = (kind: unknown) => typeof kind === "string" && Object.hasOwn(agentProviderKinds, kind);
 const agentCreateParams = (params: unknown) => agentDefinitionParams(params) && isRecord(params) &&
-  isAgentProviderKind(params.providerKind);
+  isAgentProviderKind(params.providerKind) && (params.teamId == null || nonBlank(params.teamId));
+const existingSuccessor = (params: Record<string, unknown>) =>
+  nonBlank(params.successorAgentId) && revision(params.expectedSuccessorRevision);
+const transferParams = (params: Record<string, unknown>, ...keys: string[]) => {
+  if (!agentReadParams(params) || !onlyKeys(params, "agentRef", "successorAgentId", "expectedSuccessorRevision", "newSuccessor", ...keys)) return false;
+  const next = params.newSuccessor;
+  if (next == null) return existingSuccessor(params);
+  return params.successorAgentId == null && params.expectedSuccessorRevision == null &&
+    isRecord(next) && onlyKeys(next, "agentId", "name", "enabled", "description", "providerKind", "avatar", "modelSelection") &&
+    nonBlank(next.agentId) && agentDefinitionFields(next) && isAgentProviderKind(next.providerKind);
+};
 const agentUpdateParams = (params: unknown) => agentDefinitionParams(params) && isRecord(params) &&
   Number.isSafeInteger(params.expectedDefinitionRevision) && Number(params.expectedDefinitionRevision) >= 0 &&
   (params.expectedMetadataRevision === undefined || params.expectedMetadataRevision === null || (Number.isSafeInteger(params.expectedMetadataRevision) && Number(params.expectedMetadataRevision) >= 0));
@@ -194,11 +211,24 @@ const messageQueueMessageParams = (params: unknown) =>
 
 const DESKTOP_RENDERER_METHOD_GUARDS = {
   "agentProvider/list": (params) => hasString(params, "nodeId"),
+  "agentTeam/list": (params) => isRecord(params) && onlyKeys(params, "nodeId") && (params.nodeId == null || nonBlank(params.nodeId)),
+  "agentTeam/create": (params) => isRecord(params) && onlyKeys(params, "nodeId", "teamId", "name") &&
+    (params.nodeId == null || nonBlank(params.nodeId)) && (params.teamId == null || nonBlank(params.teamId)) && nonBlank(params.name),
   "agent/list": agentListParams,
   "agent/read": agentReadParams,
   "agent/create": agentCreateParams,
   "agent/update": agentUpdateParams,
   "agent/delete": agentDeleteParams,
+  "agent/handoff": (params) => isRecord(params) && revision(params.expectedLeaderRevision) &&
+    transferParams(params, "expectedLeaderRevision"),
+  "agent/merge": (params) => isRecord(params) && revision(params.expectedMetadataRevision) &&
+    typeof params.confirm === "boolean" && transferParams(params, "expectedMetadataRevision", "confirm"),
+  "agent/moveTeam": (params) => isRecord(params) && agentReadParams(params) &&
+    onlyKeys(params, "agentRef", "expectedMetadataRevision", "targetTeamId", "successorAgentId", "expectedSuccessorRevision") &&
+    revision(params.expectedMetadataRevision) && nonBlank(params.targetTeamId) &&
+    ((params.successorAgentId == null && params.expectedSuccessorRevision == null) || existingSuccessor(params)),
+  "agent/send": (params) => isRecord(params) && agentReadParams(params) &&
+    onlyKeys(params, "agentRef", "clientRequestId", "text") && nonBlank(params.clientRequestId) && nonBlank(params.text),
   "desktop/computerIdentity": (params) => params === null || params === undefined,
   "desktop/computerEnroll": (params) => isRecord(params) && (params.nodeId === undefined || params.nodeId === null || typeof params.nodeId === "string"),
   "computer/list": (params) => isRecord(params) &&
@@ -276,6 +306,12 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
   "session/activity": (params) => {
     if (!isRecord(params) || !sessionParams(params) || !isRecord(params.action)) return false;
     const { type, kind, id } = params.action;
+    if (type === "delegations" || type === "exchange" || type === "cancelDelegation") {
+      if (!onlyKeys(params, "sessionId", "action") || !nonBlank(params.sessionId)) return false;
+      if (type === "exchange") return onlyKeys(params.action, "type", "requestId") && nonBlank(params.action.requestId);
+      if (type === "cancelDelegation") return onlyKeys(params.action, "type", "id") && nonBlank(id);
+      return onlyKeys(params.action, "type");
+    }
     return type === "accountStatus" || type === "nativeHistory" || type === "backgroundWork"
       || (type === "cancelWork" && (kind === "tool" || kind === "terminal" || kind === "subagent")
         && typeof id === "string" && id.trim().length > 0);

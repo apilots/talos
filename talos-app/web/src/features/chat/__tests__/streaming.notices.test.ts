@@ -103,3 +103,38 @@ it("retains a turn prompt warning in the same process position through live and 
     expect(projected.filter((block) => block.kind === "notice")).toEqual([]);
   }
 });
+
+it("keeps one exchange through clarification, local work and settlement with delivered files", () => {
+  function outcome(eventSeq: number, data: AppProtocol.PrimaryTurnOutcomeNotice) {
+    return applyStreamEvent("sess-1", {
+      eventId: `ev_${eventSeq}`, eventSeq, persistedAt: eventSeq,
+      event: { type: "systemNotice", data: {
+        identity: { sessionId: "sess-1", turnId: `turn-${eventSeq}` }, occurredAt: eventSeq,
+        notice: { level: "info", content: { type: "primaryOutcome", data } },
+      } },
+    })!;
+  }
+  const history = sessionHistory([]);
+  history.data = [
+    outcome(1, { kind: "handoff", requestId: "a", agentIds: ["first"] }),
+    outcome(2, { kind: "handoff", requestId: "b", agentIds: ["other"] }),
+    outcome(3, { kind: "handoff", requestId: "a", agentIds: ["local"] }),
+    outcome(4, { kind: "activity", requestId: "a", agentIds: ["first"] }),
+    outcome(5, { kind: "activity", requestId: "incoming", agentIds: ["peer"] }),
+  ];
+  expect(buildBlocksFromHistorySnapshot(history).blocks.map(block => block.id)).toEqual(["notice-ev_1", "notice-ev_2", "notice-ev_5"]);
+  history.data.push(outcome(6, { kind: "reply", requestId: "a", agentIds: [], text: "Done", fileIds: ["report"] }));
+  expect(useAppStore.getState().streams["sess-1"].isStreaming).toBe(false);
+  const replay = buildBlocksFromHistorySnapshot(history);
+  const blocks = buildSessionBlocks({
+    sessionId: "sess-1", streamState: useAppStore.getState().streams["sess-1"], history: replay,
+    waitingResponseTitle: "Waiting", waitingResponseDetail: "", stoppingResponseTitle: "Stopping", stoppingResponseDetail: "",
+  });
+  expect(blocks).toEqual(replay.blocks);
+  expect(blocks).toMatchObject([
+    { id: "notice-ev_1", notice: { content: { data: { agentIds: ["first", "local"] } } } },
+    { id: "notice-ev_2" }, { id: "notice-ev_5" },
+    { kind: "timeline", items: [{ text: "Done" }] },
+    { kind: "notice", notice: { content: { data: { fileIds: ["report"] } } } },
+  ]);
+});

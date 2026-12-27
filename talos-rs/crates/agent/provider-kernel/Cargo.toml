@@ -31,6 +31,7 @@ tracing = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
+talos-run-control = { workspace = true }
 tempfile = "3.8"
 
 [lints]

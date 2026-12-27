@@ -62,6 +62,7 @@ impl SessionGate {
         self.visit_markers(|marker| {
             if let Some(turn) = marker.active {
                 sessions.push(AgentSessionContext::from_saved_ids(
+                    marker.binding.session_kind,
                     marker.binding.provider_kind,
                     marker.binding.bound_agent_id,
                     turn.session_id,

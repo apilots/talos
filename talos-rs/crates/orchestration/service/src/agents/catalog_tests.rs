@@ -7,6 +7,26 @@ use talos_types::{
     GetNodeRequest, RuntimePolicy,
 };
 
+fn create(id: &str) -> talos_types::AgentCreateRequest {
+    let avatar = AgentAvatar::Preset {
+        shape: AgentAvatarShape::Orbit,
+        color: AgentAvatarColor::Blue,
+    };
+    talos_types::AgentCreateRequest {
+        agent_ref: AgentRef {
+            node_id: talos_types::LOCAL_COMPUTER_ID.into(),
+            agent_id: id.into(),
+        },
+        name: id.into(),
+        enabled: true,
+        description: String::new(),
+        provider_kind: AgentProviderKind::Kernel,
+        avatar,
+        model_selection: None,
+        team_id: None,
+    }
+}
+
 #[test]
 fn cursor_compares_the_local_alias_with_remote_computers() {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -24,6 +44,8 @@ fn cursor_compares_the_local_alias_with_remote_computers() {
         system: false,
         metadata: None,
         available: true,
+        team_id: None,
+        role: None,
     };
     let local = agent_catalog::public_node_id(talos_types::LOCAL_COMPUTER_ID, Some("z-local"));
     let page = agent_catalog::catalog_page(
@@ -45,19 +67,8 @@ fn cursor_compares_the_local_alias_with_remote_computers() {
 
 #[tokio::test]
 async fn list_agents_rejects_foreign_node_and_preserves_cursor_pagination() {
-    let (_home, runtime, _, mut service, storage) = catalog_runtime().await;
-    let catalog = Arc::new(SqliteAgentStore::new(storage.clone()));
-    let nodes = crate::NodeAccess::local(
-        Arc::new(talos_store::node::SqliteNodeStore::new(&storage)),
-        Default::default(),
-    );
-    service.nodes = nodes.clone();
-    service = service.with_agent_management(catalog);
+    let (_home, runtime, _, service, storage) = catalog_runtime().await;
     let actor = Actor::regular("user-1").with_access_token("user-1");
-    let avatar = AgentAvatar::Preset {
-        shape: AgentAvatarShape::Orbit,
-        color: AgentAvatarColor::Blue,
-    };
 
     let providers = service
         .list_agent_providers(
@@ -97,16 +108,8 @@ async fn list_agents_rejects_foreign_node_and_preserves_cursor_pagination() {
         .create_agent(
             &actor,
             talos_types::AgentCreateRequest {
-                agent_ref: AgentRef {
-                    node_id: talos_types::LOCAL_COMPUTER_ID.into(),
-                    agent_id: "alpha".into(),
-                },
                 name: "Alpha".into(),
-                enabled: true,
-                description: String::new(),
-                provider_kind: AgentProviderKind::Kernel,
-                avatar: avatar.clone(),
-                model_selection: None,
+                ..create("alpha")
             },
         )
         .await
@@ -116,16 +119,8 @@ async fn list_agents_rejects_foreign_node_and_preserves_cursor_pagination() {
         .create_agent(
             &actor,
             talos_types::AgentCreateRequest {
-                agent_ref: AgentRef {
-                    node_id: talos_types::LOCAL_COMPUTER_ID.into(),
-                    agent_id: "beta".into(),
-                },
                 name: "Beta".into(),
-                enabled: true,
-                description: String::new(),
-                provider_kind: AgentProviderKind::Kernel,
-                avatar,
-                model_selection: None,
+                ..create("beta")
             },
         )
         .await
@@ -158,11 +153,8 @@ async fn list_agents_rejects_foreign_node_and_preserves_cursor_pagination() {
         .list_agents(
             &actor,
             AgentListRequest {
-                agent_id: None,
-                node_id: None,
-                query: None,
-                cursor: None,
                 limit: Some(1),
+                ..Default::default()
             },
         )
         .await
@@ -172,11 +164,9 @@ async fn list_agents_rejects_foreign_node_and_preserves_cursor_pagination() {
         .list_agents(
             &actor,
             AgentListRequest {
-                agent_id: None,
-                node_id: None,
-                query: None,
                 cursor: first_page.next_cursor,
                 limit: Some(1),
+                ..Default::default()
             },
         )
         .await
@@ -188,34 +178,15 @@ async fn list_agents_rejects_foreign_node_and_preserves_cursor_pagination() {
 
 #[tokio::test]
 async fn selected_computer_scopes_list_agents_and_read_agent() {
-    let (_home, runtime, _, mut service, storage) = catalog_runtime().await;
-    let catalog = Arc::new(SqliteAgentStore::new(storage.clone()));
-    let nodes = crate::NodeAccess::local(
-        Arc::new(talos_store::node::SqliteNodeStore::new(&storage)),
-        Default::default(),
-    );
-    service.nodes = nodes.clone();
-    service = service.with_agent_management(catalog);
+    let (_home, runtime, _, service, _) = catalog_runtime().await;
     let actor = Actor::regular("user-1").with_access_token("user-1");
-    let avatar = AgentAvatar::Preset {
-        shape: AgentAvatarShape::Orbit,
-        color: AgentAvatarColor::Blue,
-    };
 
     let agent_a = service
         .create_agent(
             &actor,
             talos_types::AgentCreateRequest {
-                agent_ref: AgentRef {
-                    node_id: talos_types::LOCAL_COMPUTER_ID.into(),
-                    agent_id: "alpha".into(),
-                },
                 name: "Alpha".into(),
-                enabled: true,
-                description: String::new(),
-                provider_kind: AgentProviderKind::Kernel,
-                avatar,
-                model_selection: None,
+                ..create("alpha")
             },
         )
         .await
@@ -229,11 +200,8 @@ async fn selected_computer_scopes_list_agents_and_read_agent() {
         .list_agents(
             &scoped_local,
             AgentListRequest {
-                agent_id: None,
-                node_id: None,
-                query: None,
-                cursor: None,
                 limit: Some(50),
+                ..Default::default()
             },
         )
         .await
@@ -244,11 +212,9 @@ async fn selected_computer_scopes_list_agents_and_read_agent() {
         .list_agents(
             &scoped_local,
             AgentListRequest {
-                agent_id: None,
                 node_id: Some("other-computer".into()),
-                query: None,
-                cursor: None,
                 limit: Some(50),
+                ..Default::default()
             },
         )
         .await
@@ -287,8 +253,7 @@ async fn selected_computer_scopes_list_agents_and_read_agent() {
 #[tokio::test]
 async fn agent_avatar_create_and_update_use_the_definition_runtime() {
     use talos_types::{AgentCreateRequest, AgentUpdateRequest, FileScope, FileUploadRequest};
-    let (_home, runtime, files, service, storage) = catalog_runtime().await;
-    let service = service.with_agent_management(Arc::new(SqliteAgentStore::new(storage)));
+    let (_home, runtime, files, service, _) = catalog_runtime().await;
     let actor = Actor::regular("member-user");
     let image = || FileUploadRequest {
         filename: "avatar.png".into(),
@@ -328,6 +293,7 @@ async fn agent_avatar_create_and_update_use_the_definition_runtime() {
             provider_kind: AgentProviderKind::Kernel,
             avatar: missing_avatar.clone(),
             model_selection: None,
+            team_id: None,
         };
         assert!(service
             .create_agent(&actor, create.clone())
@@ -367,18 +333,6 @@ async fn catalog_runtime() -> (
     TalosService,
     Arc<SqliteStorage>,
 ) {
-    catalog_runtime_with(false).await
-}
-
-async fn catalog_runtime_with(
-    _separate_embedded_files: bool,
-) -> (
-    tempfile::TempDir,
-    crate::test_support::turn::TestDefinitionsRuntime,
-    Arc<crate::file::FileService>,
-    TalosService,
-    Arc<SqliteStorage>,
-) {
     use crate::file::FileService;
 
     let home = tempfile::tempdir().unwrap();
@@ -412,41 +366,32 @@ async fn catalog_runtime_with(
             .unwrap(),
     );
     let environment = Some(runtime.environment());
-    let (service, _) = test_application_with_storage(
+    let (mut service, _) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
         config,
         environment,
         storage.clone(),
     )
     .await;
-    {
-        use talos_store::node::NodeStore;
-        talos_store::node::SqliteNodeStore::new(&storage)
-            .upsert_local(talos_types::NodeStatus::Enabled, 1)
-            .await
-            .unwrap();
-    }
+    use talos_store::node::NodeStore;
+    let nodes = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
+    nodes
+        .upsert_local(talos_types::NodeStatus::Enabled, 1)
+        .await
+        .unwrap();
+    service.nodes = crate::NodeAccess::local(nodes, Default::default());
+    service = service.with_agent_management(Arc::new(SqliteAgentStore::new(storage.clone())));
     (home, runtime, files, service, storage)
 }
 
 #[tokio::test]
 async fn regular_user_can_manage_agents_on_managed_local_server() {
-    use talos_store::node::NodeStore;
     use talos_types::{
-        AgentCreateRequest, AgentDeleteRequest, AgentReadRequest, AgentUpdateRequest, NodeStatus,
+        AgentCreateRequest, AgentDeleteRequest, AgentReadRequest, AgentUpdateRequest,
     };
 
-    let (_home, runtime, _, mut service, storage) = catalog_runtime_with(false).await;
-    let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
-    node_store
-        .upsert_local(NodeStatus::Enabled, 1)
-        .await
-        .unwrap();
-    service.nodes = crate::NodeAccess::local(node_store, Default::default());
-    service = service
-        .with_runtime_policy(RuntimePolicy::SharedServer)
-        .with_agent_management(Arc::new(SqliteAgentStore::new(storage.clone())));
-
+    let (_home, runtime, _, service, storage) = catalog_runtime().await;
+    let service = service.with_runtime_policy(RuntimePolicy::SharedServer);
     let user = Actor::regular("user-1").with_access_token("user-1");
     let target = AgentRef {
         node_id: talos_types::LOCAL_COMPUTER_ID.into(),
@@ -467,6 +412,7 @@ async fn regular_user_can_manage_agents_on_managed_local_server() {
                 provider_kind: AgentProviderKind::Kernel,
                 avatar: avatar.clone(),
                 model_selection: None,
+                team_id: None,
             },
         )
         .await
@@ -478,6 +424,7 @@ async fn regular_user_can_manage_agents_on_managed_local_server() {
             AgentListRequest {
                 agent_id: None,
                 node_id: Some(talos_types::LOCAL_COMPUTER_ID.into()),
+                team_id: None,
                 query: None,
                 cursor: None,
                 limit: Some(50),
@@ -673,6 +620,7 @@ async fn interrupted_agent_write_recovers_after_restart_without_leaking_pending_
                         color: AgentAvatarColor::Blue,
                     },
                     model_selection: None,
+                    team_id: None,
                 },
             )
             .await
@@ -720,6 +668,7 @@ async fn interrupted_agent_write_recovers_after_restart_without_leaking_pending_
                         color: AgentAvatarColor::Blue,
                     },
                     model_selection: None,
+                    team_id: None,
                 },
             )
             .await
@@ -843,6 +792,7 @@ async fn interrupted_agent_write_recovers_after_restart_without_leaking_pending_
                 provider_kind: AgentProviderKind::Kernel,
                 avatar: updated_avatar.clone(),
                 model_selection: None,
+                team_id: None,
             },
         )
         .await
@@ -864,6 +814,7 @@ async fn interrupted_agent_write_recovers_after_restart_without_leaking_pending_
                 provider_kind: AgentProviderKind::Kernel,
                 avatar: updated_avatar.clone(),
                 model_selection: None,
+                team_id: None,
             },
         )
         .await
@@ -889,3 +840,6 @@ async fn interrupted_agent_write_recovers_after_restart_without_leaking_pending_
 
     runtime.shutdown().await.unwrap();
 }
+
+#[path = "team_lifecycle_tests.rs"]
+mod team_lifecycle_tests;

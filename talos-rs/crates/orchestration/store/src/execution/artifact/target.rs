@@ -5,7 +5,7 @@ use agent_protocol::{
     AgentSessionContext,
 };
 use futures_util::TryStreamExt;
-use talos_types::{AgentProviderKind, ArtifactTarget};
+use talos_types::{AgentProviderKind, ArtifactTarget, SessionKind};
 
 fn caller_scope(caller: &str) -> TalosResult<Option<&str>> {
     match caller.split_once(':') {
@@ -19,7 +19,7 @@ fn caller_scope(caller: &str) -> TalosResult<Option<&str>> {
 // the current snapshot. Product Sessions use the local (NULL account) tree.
 pub(super) const TREE_COLUMNS: &str = "
     s.workspace_id, COALESCE(s.workspace_user_id,s.user_id) AS namespace,
-    s.provider_kind, s.tree_root_session_id,
+    s.kind, s.provider_kind, s.tree_root_session_id,
     EXISTS(SELECT 1 FROM swarm_private_sessions WHERE session_id=s.session_key) AS is_private,
     EXISTS(SELECT 1 FROM child_sessions WHERE session_id=s.session_key) AS is_child,
     CASE WHEN s.tree_root_session_id IS NOT NULL THEN s.binding_json END AS child_binding,
@@ -31,7 +31,7 @@ pub(super) const TREE_COLUMNS: &str = "
        AND root.tree_root_session_id IS NULL AND root.settings IS NOT NULL
        AND root.retired=0 AND root.read_only=0 AND root.user_id=s.user_id
        AND root.workspace_id=s.workspace_id AND root.project_id IS s.project_id
-       AND root.provider_kind=c.provider_kind
+       AND root.kind=s.kind AND root.provider_kind=c.provider_kind
        AND COALESCE(root.workspace_user_id,root.user_id)=c.user_id
        AND NOT EXISTS (SELECT 1 FROM child_sessions WHERE session_id=root.session_key)
        AND NOT EXISTS (SELECT 1 FROM child_tree_owners t WHERE t.root_id=root.session_key
@@ -47,9 +47,11 @@ pub(super) fn valid_tree(row: &SqliteRow) -> TalosResult<bool> {
         return Ok(!row.col::<bool>("is_child")?);
     };
     let kind = AgentProviderKind::parse(&row.col::<String>("provider_kind")?)?;
+    let session_kind = SessionKind::parse(&row.col::<String>("kind")?)?;
     let child = row.col("session_key")?;
     for (column, id) in [("child_binding", child), ("root_binding", root)] {
         let expected = AgentSessionContext::from_saved_ids(
+            session_kind,
             kind,
             row.col("agent_id")?,
             id,
@@ -99,7 +101,8 @@ pub(super) async fn resolve(
              {join}
              WHERE {filter} AND (? IS NULL OR s.user_id=?)
              AND s.settings IS NOT NULL AND s.retired=0 AND s.read_only=0
-             AND (a.agent_id IS NULL OR (a.retired=0 AND a.user_id IN ('',s.user_id)))
+             AND ((s.kind='standard' AND a.agent_id IS NULL)
+                  OR (s.kind='primary' AND a.retired=0 AND a.user_id IN ('',s.user_id)))
              AND (s.project_id IS NULL OR EXISTS(SELECT 1 FROM projects p
              WHERE p.user_id=s.user_id AND p.project_id=s.project_id))"
     );

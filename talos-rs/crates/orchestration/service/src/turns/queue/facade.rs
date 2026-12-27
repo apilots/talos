@@ -10,6 +10,12 @@ impl TalosService {
         command: QueueCommand,
     ) -> ServiceResult<QueueReply> {
         let session = self.access.load_session(actor, id).await?;
+        if session.session_kind == SessionKind::Work
+            || (session.session_kind == SessionKind::Primary
+                && matches!(command, QueueCommand::Steer { .. }))
+        {
+            return Err(talos_error::TalosError::authorization_denied());
+        }
         if !matches!(command, QueueCommand::List) {
             self.sessions.ensure_execution_supported(id).await?;
         }

@@ -31,7 +31,11 @@ impl SessionService {
         let mut sessions = Vec::with_capacity(rows.len());
         for (record, has_active_turn) in rows {
             SessionConfigOverridePolicy::validate_conf(&record.conf)?;
-            let info = self.session_info(&record).await?;
+            let mut info = self.session_info(&record).await?;
+            if info.session_kind == talos_types::SessionKind::Work {
+                info.current_directory = None;
+                info.model_selection.agent_options = None;
+            }
             sessions.push(talos_types::SessionListEntry {
                 session: info,
                 has_active_turn,
@@ -126,7 +130,36 @@ impl crate::TalosService {
             .access
             .load_session_binding(actor, &params.session_id)
             .await?;
+        if session.session_kind == talos_types::SessionKind::Primary
+            && params.action == talos_types::SessionActivityAction::NativeHistory
+        {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::PermissionDenied,
+                "Native history is unavailable for Primary Sessions.",
+            ));
+        }
+        use talos_types::SessionActivityAction as Action;
+        if let Action::Exchange { request_id } = &params.action {
+            if session.session_kind != talos_types::SessionKind::Primary {
+                return Err(TalosError::authorization_denied());
+            }
+            return Ok(talos_types::SessionActivityResponse::Exchange {
+                items: self.turns.agent_exchange(&session.id, request_id).await?,
+            });
+        }
         self.ensure_session_execution_ready(&session).await?;
+        match &params.action {
+            Action::Delegations | Action::CancelDelegation { .. }
+                if session.session_kind != talos_types::SessionKind::Primary =>
+            {
+                return Err(TalosError::authorization_denied())
+            }
+            Action::Delegations => return self.delegation_activity(actor, &session.id, None).await,
+            Action::CancelDelegation { id } => {
+                return self.delegation_activity(actor, &session.id, Some(id)).await
+            }
+            _ => {}
+        }
         let workspace_user_id = self.sessions.workspace_user_id(&session).await?;
         let run = || async {
             let environment = self
@@ -141,6 +174,7 @@ impl crate::TalosService {
                         workspace_id: Some(session.workspace_id.clone()),
                     },
                     talos_types::SessionActivityRequest {
+                        session_kind: session.session_kind,
                         session_id: session.id.clone(),
                         provider_kind: session.provider_kind,
                         bound_agent_id: session.bound_agent_id.clone(),

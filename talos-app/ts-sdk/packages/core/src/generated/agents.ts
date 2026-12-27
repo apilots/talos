@@ -62,17 +62,25 @@ usedPercent: number | null,
  */
 disabled?: boolean, };
 
+export type AgentDelegation = { id: string, requestId: string, agentId: string, queued: boolean,
+/**
+ * Original responders only while a delegated Work is waiting for user input.
+ */
+waitingSessionIds?: Array<string>, };
+
+export type AgentExchangeMessage = { sender: string, recipient: string, text: string, };
+
 export type AgentWorkKind = "tool" | "terminal" | "subagent";
 
 export type AgentWorkItem = { kind: AgentWorkKind, id: string, title: string | null, status: TalosToolTaskStatus | null, cancellable: boolean, output: Array<TalosContentItem>, };
 
 export type NativeHistoryMessage = { id: string, role: string, text: string, };
 
-export type SessionActivityAction = { "type": "accountStatus" } | { "type": "nativeHistory" } | { "type": "backgroundWork" } | { "type": "cancelWork", kind: AgentWorkKind, id: string, };
+export type SessionActivityAction = { "type": "accountStatus" } | { "type": "nativeHistory" } | { "type": "delegations" } | { "type": "exchange", requestId: string, } | { "type": "cancelDelegation", id: string, } | { "type": "backgroundWork" } | { "type": "cancelWork", kind: AgentWorkKind, id: string, };
 
 export type SessionActivityParams = { sessionId: string, action: SessionActivityAction, };
 
-export type SessionActivityResponse = { "type": "accountStatus", status: AgentAccountStatus, } | { "type": "nativeHistory", messages: Array<NativeHistoryMessage>, } | { "type": "backgroundWork", items: Array<AgentWorkItem>, } | { "type": "cancelWork", item: AgentWorkItem, };
+export type SessionActivityResponse = { "type": "accountStatus", status: AgentAccountStatus, } | { "type": "nativeHistory", messages: Array<NativeHistoryMessage>, } | { "type": "exchange", items: Array<AgentExchangeMessage>, } | { "type": "delegations", items: Array<AgentDelegation>, } | { "type": "backgroundWork", items: Array<AgentWorkItem>, } | { "type": "cancelWork", item: AgentWorkItem, };
 
 export type AgentConfigValue = string | boolean;
 
@@ -92,27 +100,53 @@ export type ExternalPermissionOptionKind = "allowOnce" | "allowAlways" | "reject
 
 export type ExternalPermissionResponse = { "type": "selectedOption", optionId: string, } | { "type": "cancelled" };
 
-export type AgentSummary = { activity: AgentActivity | null, conversationSessionId: string | null, agentRef: AgentRef, name: string, enabled: boolean, providerKind: AgentProviderKind, definitionRevision: number, system: boolean, metadata: AgentMetadata | null, available: boolean, };
+export type AgentRole = "leader" | "member";
 
-export type AgentInfo = { summary: AgentSummary, definition: AgentDefinitionInfo, };
+export type AgentTeam = { teamId: string, nodeId: string, name: string, isDefault: boolean, createdAt: number, updatedAt: number, };
+
+export type AgentTeamListRequest = { nodeId?: string | null, };
+
+export type AgentTeamListResponse = { data: Array<AgentTeam>, };
+
+export type AgentTeamCreateRequest = { nodeId?: string | null, teamId?: string | null, name: string, };
+
+export type AgentNewSuccessorSpec = { agentId: string, name: string, enabled: boolean, description: string, providerKind: AgentProviderKind, avatar: AgentAvatar, modelSelection: ModelSelection | null, };
+
+export type AgentLeaderHandoffRequest = { agentRef: AgentRef, expectedLeaderRevision: number, successorAgentId?: string | null, expectedSuccessorRevision?: number | null, newSuccessor?: AgentNewSuccessorSpec | null, };
+
+export type AgentMergeRequest = { agentRef: AgentRef, confirm: boolean, expectedMetadataRevision: number, successorAgentId?: string | null, expectedSuccessorRevision?: number | null, newSuccessor?: AgentNewSuccessorSpec | null, };
+
+export type AgentLeaderHandoffResponse = { teamId: string, previousLeader: AgentSummary, newLeader: AgentSummary, };
+
+export type AgentMergeResponse = { sourceAgentId: string, targetAgentId: string, leaderAgentId: string, historySessionIds: Array<string>, workCount: number, routineCount: number, conflicts: Array<string>, committed: boolean, };
+
+export type AgentMoveTeamRequest = { agentRef: AgentRef, expectedMetadataRevision: number, targetTeamId: string, successorAgentId?: string | null, expectedSuccessorRevision?: number | null, };
+
+export type AgentMoveTeamResponse = { agent: AgentSummary, newSourceLeader?: AgentSummary | null, };
+
+export type AgentSummary = { activity: AgentActivity | null, conversationSessionId: string | null, agentRef: AgentRef, name: string, enabled: boolean, providerKind: AgentProviderKind, definitionRevision: number, system: boolean, metadata: AgentMetadata | null, available: boolean, teamId?: string, role?: AgentRole, };
+
+export type AgentInfo = { inheritedSessionIds?: Array<string> | null, summary: AgentSummary, definition: AgentDefinitionInfo, };
 
 export type AgentListRequest = {
 /**
  * Exact Agent lookup requires its Computer identity.
  */
-agentId?: string | null, nodeId?: string | null, query?: string | null, cursor?: string | null, limit?: number | null, };
+agentId?: string | null, nodeId?: string | null, teamId?: string | null, query?: string | null, cursor?: string | null, limit?: number | null, };
 
 export type AgentListResponse = { data: Array<AgentSummary>, nextCursor: string | null, };
 
 export type AgentReadRequest = { agentRef: AgentRef, };
 
-export type AgentCreateRequest = { agentRef: AgentRef, name: string, enabled: boolean, description: string, providerKind: AgentProviderKind, avatar: AgentAvatar, modelSelection: ModelSelection | null, };
+export type AgentCreateRequest = { agentRef: AgentRef, name: string, enabled: boolean, description: string, providerKind: AgentProviderKind, avatar: AgentAvatar, modelSelection: ModelSelection | null, teamId?: string | null, };
 
 export type AgentUpdateRequest = { agentRef: AgentRef, expectedDefinitionRevision: number, name: string, enabled: boolean, description: string, avatar: AgentAvatar, modelSelection: ModelSelection | null, expectedMetadataRevision?: number | null, };
 
 export type AgentDeleteRequest = { agentRef: AgentRef, expectedDefinitionRevision: number, };
 
 export type AgentDeleteResponse = { agentRef: AgentRef, };
+
+export type AgentSendRequest = { agentRef: AgentRef, clientRequestId: string, text: string, };
 
 export type ModelListRequest = {
 /**

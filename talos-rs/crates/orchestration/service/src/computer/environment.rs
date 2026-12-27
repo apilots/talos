@@ -37,6 +37,21 @@ macro_rules! plugin_environment_method {
 }
 use agent_protocol::managed_files::*;
 impl NodeEnvironment for Manager {
+    fn prepare_successor(
+        &self,
+        context: agent_protocol::EnvironmentContext,
+        params: agent_protocol::AgentDefinitionCreateParams,
+        session_id: String,
+        publish: bool,
+    ) -> agent_protocol::AgentFuture<'_, TalosResult<talos_types::AgentDefinitionInfo>> {
+        Box::pin(async move {
+            actor(&context)?;
+            self.agents()?
+                .create_with_primary(params, session_id, publish)
+                .await
+        })
+    }
+
     fn publish_artifact(
         &self,
         context: EnvironmentContext,
@@ -61,6 +76,7 @@ impl NodeEnvironment for Manager {
                 .await
         })
     }
+
     fn upload_file_stream(
         &self,
         context: EnvironmentContext,

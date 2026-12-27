@@ -11,6 +11,7 @@ test-support = ["dep:tempfile", "talos-harness/test-support"]
 [dependencies]
 talos-harness.workspace = true
 talos-agent.workspace = true
+talos-agents.workspace = true
 talos-memory.workspace = true
 talos-fs.workspace = true
 talos-run-control.workspace = true

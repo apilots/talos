@@ -278,6 +278,15 @@ function validateSystemNotice(notice: import("./generated/app-protocol").AgentSy
   if (!notice || !["info", "warning", "error"].includes(notice.level)) throw new Error("Invalid Talos notice level.");
   if (notice.content?.type === "error") {
     decodeApiError(notice.content.data);
+  } else if (notice.content?.type === "primaryOutcome") {
+    const data = notice.content.data;
+    if (!data || !["reply", "handoff", "activity", "failed", "stopped"].includes(data.kind)
+      || !Array.isArray(data.agentIds) || data.agentIds.some(id => typeof id !== "string")
+      || (data.requestId !== undefined && typeof data.requestId !== "string")
+      || (data.text !== undefined && typeof data.text !== "string")
+      || (data.kind === "reply" && !data.text)
+      || (data.kind === "failed" && !data.error)) throw new Error("Invalid Primary outcome.");
+    if (data.error) decodeApiError(data.error);
   } else if (notice.content?.type === "promptWarning") {
     const data = notice.content.data;
     const warning = data?.warning;

@@ -34,6 +34,11 @@ impl TurnService {
                 format!("Session {} was not found.", request.identity.session_id),
             ));
         }
+        if session.session_kind != talos_types::SessionKind::Standard
+            && !matches!(request.input, SubmitTurnInput::UserActionResponse { .. })
+        {
+            return Err(TalosError::authorization_denied());
+        }
         validate_client_request_id(request.client_request_id.as_deref())?;
         let proposed = match &request.input {
             SubmitTurnInput::Message { input } => {
@@ -81,6 +86,7 @@ impl TurnService {
                 self.admit_running_input(
                     &session,
                     AgentInputParams {
+                        agent_origin: None,
                         session_input: None,
                         command,
                         provider_kind: session.provider_kind,
@@ -153,10 +159,21 @@ impl crate::TalosService {
         request: SubmitTurnInputRequest,
     ) -> crate::ServiceResult<SubmitTurnInputResponse> {
         let identity = request.identity.clone();
-        let mut session = self
-            .access
-            .load_session(actor, &identity.session_id)
-            .await?;
+        let load = || async {
+            if matches!(request.input, SubmitTurnInput::UserActionResponse { .. }) {
+                let binding = self
+                    .access
+                    .load_root_binding(actor, &identity.session_id)
+                    .await?;
+                self.sessions
+                    .ensure_execution_supported(&binding.id)
+                    .await?;
+                self.sessions.resolve_settings(binding).await
+            } else {
+                self.access.load_session(actor, &identity.session_id).await
+            }
+        };
+        let mut session = load().await?;
         // Replay may expose the committed question before its local execution
         // releases the gate. Wait outside the admission lock, then authorize again.
         if let SubmitTurnInput::UserActionResponse { action_id, .. } = &request.input {
@@ -165,10 +182,7 @@ impl crate::TalosService {
                 .wait_for_action_handoff(&identity, action_id)
                 .await?
             {
-                session = self
-                    .access
-                    .load_session(actor, &identity.session_id)
-                    .await?;
+                session = load().await?;
             }
         }
         self.turns.submit_turn_input(session, request).await

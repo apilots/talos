@@ -72,6 +72,7 @@ impl TurnService {
         )?;
         let scope = context.session.clone();
         let params = AgentRunParams {
+            agent_origin: None,
             session_input: None,
             subagent_limit: None,
             command,

@@ -932,3 +932,57 @@ async fn acp_turn_setup_sdk_error_redacts_public_error_and_retains_private_diagn
     assert_eq!(failure.error.message, "ACP Agent operation failed");
     fixture.shutdown().await;
 }
+
+#[tokio::test]
+async fn cold_primary_compaction_restores_restrictive_mode_before_prompt() {
+    let provider = |home: &Path, log: &Path, store| {
+        make_provider(home, log, store, "agent.py")
+            .supports_compaction()
+            .with_primary_modes(&["default"])
+    };
+    let mut fixture = Fixture::with_provider(provider).await;
+    fixture.session.session_kind = talos_types::SessionKind::Primary;
+    register_agent_roots(
+        &fixture._home.path().join("execution.sqlite"),
+        "user-1",
+        TEST_AGENT_ID,
+        "session-1",
+        None,
+    )
+    .await;
+    fixture.run_ok("session-1", "t1", "fast").await;
+    fixture.shutdown().await;
+
+    // The adapter retained a more permissive mode outside the Talos process.
+    let saved = fixture.log.with_extension("native-1.json");
+    let mut native: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
+    native["mode"] = "auto".into();
+    std::fs::write(saved, serde_json::to_vec(&native).unwrap()).unwrap();
+    let harness = bind_harness_for_test(
+        fixture.session.provider_kind,
+        Some(TEST_AGENT_ID),
+        provider(fixture._home.path(), &fixture.log, fixture.journal.clone()),
+        fixture.journal.clone(),
+    );
+    let (_, settlement) =
+        run_compaction(harness.as_ref(), fixture.session.clone(), "session-1", "t2").await;
+    finished(settlement);
+    let calls = fixture.requests();
+    let resume = calls
+        .iter()
+        .position(|c| c["method"] == "session/resume")
+        .unwrap();
+    let compact = calls
+        .iter()
+        .position(|c| {
+            c["method"] == "session/prompt" && c["params"]["prompt"][0]["text"] == "/compact"
+        })
+        .unwrap();
+    assert!(calls[resume..compact]
+        .iter()
+        .any(|c| c["method"] == "session/set_config_option"
+            && c["params"]["configId"] == "mode"
+            && c["params"]["value"] == "default"));
+    shutdown_harness(harness.as_ref()).await;
+}

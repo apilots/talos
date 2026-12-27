@@ -28,7 +28,10 @@ impl AcpSession {
         }
         let connection = self
             .provider
-            .connect(self.concurrent_prompts, Some(&self.control))
+            .connect(
+                self.concurrent_prompts,
+                Some((&self.control, self.context.session_kind)),
+            )
             .await?;
         slot.insert(connection)
             .handle()

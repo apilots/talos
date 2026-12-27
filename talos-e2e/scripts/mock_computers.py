@@ -218,6 +218,8 @@ def _collaboration_handler(case_id: str) -> HandlerPair:
             if match:
                 token = match.group(1)
                 _record_done(state, f"{'a2b' if 'A2B' in token else 'b2a'}_{kind}")
+                if kind == "confirm":
+                    return {"text": json.dumps({"v": 1, "action": "reply", "text": token})}
                 return {"text": token}
         raise AssertionError(f"{case_id}: unexpected collaboration prompt (path={path!r} model={model!r})")
 

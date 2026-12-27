@@ -29,6 +29,36 @@ use talos_store::SqliteExecutionStore;
 
 type Store = Arc<SqliteExecutionStore>;
 
+pub(super) async fn register_agent_roots(
+    path: &Path,
+    user: &str,
+    agent: &str,
+    primary: &str,
+    work: Option<&str>,
+) {
+    let db = talos_storage::SqliteStorage::new(path.to_str().unwrap())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO agents(agent_id,user_id,conversation_session_id) VALUES(?,?,?)")
+        .bind(agent)
+        .bind(user)
+        .bind(primary)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    if let Some(root) = work {
+        sqlx::query("INSERT INTO agent_work(work_id,owner_id,request_id,current_root,objective,updated_at) VALUES(?,?,'req',?,'report',1)")
+            .bind(root).bind(agent).bind(root).execute(db.pool()).await.unwrap();
+        sqlx::query("INSERT INTO agent_work_roots(session_id,work_id,agent_id) VALUES(?,?,?)")
+            .bind(root)
+            .bind(root)
+            .bind(agent)
+            .execute(db.pool())
+            .await
+            .unwrap();
+    }
+}
+
 async fn drain_finished(
     mut events: AgentProgressEventReceiver,
     settlement: AgentRunSettlementReceiver,
@@ -108,11 +138,17 @@ impl Fixture {
         let db = home.path().join("execution.sqlite");
         let journal = Arc::new(SqliteExecutionStore::open(&db).await.unwrap());
         let provider = setup(home.path(), &log, journal.clone());
-        let harness = bind_harness_for_test(
+        let harness = talos_service::test_support::harness::bind_harness_with_services_for_test(
             talos_types::AgentProviderKind::Kernel,
             bound_agent_id,
             provider,
             journal.clone(),
+            talos_agent::AgentHarnessServices {
+                turn_instructions: Some(Arc::new(|_, _| {
+                    Box::pin(async { Ok("Return a single Primary decision.\n".into()) })
+                })),
+                ..Default::default()
+            },
         );
         let mut session = session_params();
         session.bound_agent_id = bound_agent_id.map(str::to_owned);

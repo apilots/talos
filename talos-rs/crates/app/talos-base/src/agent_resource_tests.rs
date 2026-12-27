@@ -29,6 +29,7 @@ async fn local_resource_scope_is_bound_to_the_persisted_session() {
     let record = session_record();
     sessions.insert_session_record(&record).await.unwrap();
     let context = agent_protocol::AgentSessionContext {
+        session_kind: record.session_kind,
         definition: None,
         provider_kind: record.provider_kind,
         bound_agent_id: record.bound_agent_id.clone(),

@@ -1,0 +1,300 @@
+//! Application orchestration for owner-scoped Agent Teams, Leader handoff, and Team moves.
+use crate::{Actor, TalosService};
+use agent_protocol::{AgentDefinitionObservation, NodeEnvironment};
+use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_store::agent::{AgentTeamRecord, SavedAgentState, Successor};
+use talos_types::*;
+
+impl TalosService {
+    async fn check_team_node(&self, actor: &Actor, node_id: Option<&str>) -> TalosResult<()> {
+        let selected_node = self.selected_metadata_node(actor).await?;
+        let target_node = match node_id {
+            Some(node) => {
+                let resolved = self.resolve_computer_metadata_node(actor, node).await?;
+                if selected_node
+                    .as_deref()
+                    .is_some_and(|selected| selected != resolved)
+                {
+                    return Err(TalosError::new(
+                        ErrorCode::ResourceNotFound,
+                        "Computer was not found.",
+                    ));
+                }
+                self.read_computer_with_metadata_node(actor, node).await?.0
+            }
+            None => selected_node.unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned()),
+        };
+        if target_node != LOCAL_COMPUTER_ID {
+            return Err(TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "An Agent catalog Computer is offline.",
+            ));
+        }
+        self.ensure_agent_definition_management(actor, &target_node)
+            .await
+    }
+
+    fn public_team(record: AgentTeamRecord, alias: Option<&str>) -> AgentTeam {
+        AgentTeam {
+            team_id: record.team_id,
+            node_id: super::catalog::public_node_id(LOCAL_COMPUTER_ID, alias).to_owned(),
+            name: record.name,
+            is_default: record.is_default,
+            created_at: record.created_at,
+            updated_at: record.updated_at,
+        }
+    }
+
+    pub async fn list_agent_teams(
+        &self,
+        actor: &Actor,
+        request: AgentTeamListRequest,
+    ) -> TalosResult<AgentTeamListResponse> {
+        self.check_team_node(actor, request.node_id.as_deref())
+            .await?;
+        let store = self.agent_metadata_store()?;
+        let records = store.list_teams(&actor.user_id).await?;
+        let alias = self.local_computer(actor).await?.node_id;
+        let data = records
+            .into_iter()
+            .map(|record| Self::public_team(record, alias.as_deref()))
+            .collect();
+        Ok(AgentTeamListResponse { data })
+    }
+
+    pub async fn create_agent_team(
+        &self,
+        actor: &Actor,
+        request: AgentTeamCreateRequest,
+    ) -> TalosResult<AgentTeam> {
+        self.check_team_node(actor, request.node_id.as_deref())
+            .await?;
+        let name = request.name.trim();
+        if name.is_empty() || name.chars().count() > 80 {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Team name must be between 1 and 80 characters.",
+            ));
+        }
+        let team_id = request
+            .team_id
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let store = self.agent_metadata_store()?;
+        let record = store.create_team(&actor.user_id, &team_id, name).await?;
+        let alias = self.local_computer(actor).await?.node_id;
+        Ok(Self::public_team(record, alias.as_deref()))
+    }
+
+    pub async fn handoff_agent_leader(
+        &self,
+        actor: &Actor,
+        request: AgentLeaderHandoffRequest,
+    ) -> TalosResult<AgentLeaderHandoffResponse> {
+        let local = self.agent_target(actor, &request.agent_ref).await?;
+        self.ensure_agent_definition_management(actor, &local.node_id)
+            .await?;
+        let catalog = self.agent_metadata_store()?;
+        let (_inventory, environment) =
+            self.active_agent_environment(actor, &local.node_id).await?;
+
+        let outcome = match (request.successor_agent_id, request.new_successor) {
+            (Some(successor_agent_id), None) => {
+                talos_config::validate_agent_id(&successor_agent_id)?;
+                let expected_successor_revision =
+                    request.expected_successor_revision.ok_or_else(|| {
+                        TalosError::new(
+                            ErrorCode::InvalidRequest,
+                            "Successor metadata revision is required.",
+                        )
+                    })?;
+                catalog
+                    .handoff_leader(
+                        &actor.user_id,
+                        &local.agent_id,
+                        request.expected_leader_revision,
+                        Successor::Existing {
+                            id: &successor_agent_id,
+                            revision: expected_successor_revision,
+                        },
+                    )
+                    .await?
+            }
+            (None, Some(new_spec)) => {
+                talos_config::validate_agent_id(&new_spec.agent_id)?;
+                Self::validate_agent_avatar(environment.as_ref(), actor, &new_spec.avatar).await?;
+                self.recover_agent_merges(environment.as_ref()).await?;
+                // Validate leader state before creating a new definition unless this is an idempotent replay.
+                let leader_membership = catalog
+                    .read_agent_membership(&local.agent_id, &actor.user_id)
+                    .await?;
+                let leader_presentation = catalog
+                    .read_agent_presentation(&local.agent_id, &actor.user_id)
+                    .await?;
+                let is_replay = leader_membership.role == Some(AgentRole::Member)
+                    && leader_presentation.as_ref().map(|p| p.revision)
+                        == Some(request.expected_leader_revision.saturating_add(1));
+                if !is_replay {
+                    if leader_membership.team_id.is_none() {
+                        return Err(TalosError::new(
+                            ErrorCode::InvalidRequest,
+                            "Leader Agent does not belong to a Team.",
+                        ));
+                    }
+                    if leader_membership.role != Some(AgentRole::Leader)
+                        || leader_presentation.as_ref().map(|p| p.revision)
+                            != Some(request.expected_leader_revision)
+                    {
+                        return Err(TalosError::new(
+                            ErrorCode::Conflict,
+                            "Team leadership changed; reload before retrying.",
+                        ));
+                    }
+                }
+                // On replay, validate against the published definition without allocating a new Primary.
+                let session_id = if is_replay {
+                    String::new()
+                } else {
+                    uuid::Uuid::new_v4().to_string()
+                };
+                let definition = environment
+                    .prepare_successor(
+                        crate::access::environment_context(actor),
+                        super::merge::successor(&new_spec),
+                        session_id,
+                        false,
+                    )
+                    .await?;
+                let change = super::facade::presentation(
+                    new_spec.avatar.clone(),
+                    new_spec.model_selection.clone(),
+                    0,
+                )?;
+                let outcome = catalog
+                    .handoff_leader(
+                        &actor.user_id,
+                        &local.agent_id,
+                        request.expected_leader_revision,
+                        Successor::New {
+                            spec: &new_spec,
+                            definition: &AgentDefinitionObservation::from(&definition),
+                            change: &change,
+                        },
+                    )
+                    .await?;
+                self.recover_agent_merges(environment.as_ref()).await?;
+                outcome
+            }
+            _ => {
+                return Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "Specify either an existing successorAgentId or a newSuccessor.",
+                ));
+            }
+        };
+
+        Ok(AgentLeaderHandoffResponse {
+            team_id: outcome.team_id,
+            previous_leader: self
+                .team_agent_summary(
+                    actor,
+                    environment.as_ref(),
+                    &local.node_id,
+                    outcome.previous_leader_id,
+                    outcome.previous_leader,
+                )
+                .await?,
+            new_leader: self
+                .team_agent_summary(
+                    actor,
+                    environment.as_ref(),
+                    &local.node_id,
+                    outcome.new_leader_id,
+                    outcome.new_leader,
+                )
+                .await?,
+        })
+    }
+
+    pub async fn move_agent_team(
+        &self,
+        actor: &Actor,
+        request: AgentMoveTeamRequest,
+    ) -> TalosResult<AgentMoveTeamResponse> {
+        let local = self.agent_target(actor, &request.agent_ref).await?;
+        self.ensure_agent_definition_management(actor, &local.node_id)
+            .await?;
+        if let Some(successor_id) = &request.successor_agent_id {
+            talos_config::validate_agent_id(successor_id)?;
+        }
+        let catalog = self.agent_metadata_store()?;
+        let (_inventory, environment) =
+            self.active_agent_environment(actor, &local.node_id).await?;
+
+        let outcome = catalog
+            .move_agent_team(
+                &actor.user_id,
+                &local.agent_id,
+                request.expected_metadata_revision,
+                &request.target_team_id,
+                request.successor_agent_id.as_deref(),
+                request.expected_successor_revision,
+            )
+            .await?;
+
+        drop(_inventory);
+        self.turns.settle_detached_requests().await?;
+        self.turns.dispatch_agent_operations().await;
+        let agent = self
+            .team_agent_summary(
+                actor,
+                environment.as_ref(),
+                &local.node_id,
+                local.agent_id,
+                outcome.agent,
+            )
+            .await?;
+        let new_source_leader = match (outcome.new_source_leader_id, outcome.new_source_leader) {
+            (Some(id), Some(state)) => Some(
+                self.team_agent_summary(actor, environment.as_ref(), &local.node_id, id, state)
+                    .await?,
+            ),
+            _ => None,
+        };
+
+        Ok(AgentMoveTeamResponse {
+            agent,
+            new_source_leader,
+        })
+    }
+
+    async fn team_agent_summary(
+        &self,
+        actor: &Actor,
+        environment: &dyn NodeEnvironment,
+        node_id: &str,
+        agent_id: String,
+        state: SavedAgentState,
+    ) -> TalosResult<AgentSummary> {
+        let definition = super::facade::read_definition(environment, actor, &agent_id).await?;
+        let public = self
+            .public_agent_ref(
+                actor,
+                &AgentRef {
+                    node_id: node_id.to_owned(),
+                    agent_id,
+                },
+            )
+            .await?;
+        let metadata = Self::decode_presentation(&public, state.presentation)?;
+        Ok(super::facade::agent_info(
+            public,
+            definition,
+            Some(metadata),
+            state.team_id,
+            state.role,
+        )
+        .summary)
+    }
+}

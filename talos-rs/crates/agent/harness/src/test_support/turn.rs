@@ -13,6 +13,7 @@ use talos_agent::{
 
 pub fn run_params(identity: AgentTurnRef, message_id: &str) -> AgentRunParams {
     AgentRunParams {
+        agent_origin: None,
         session_input: None,
         subagent_limit: None,
         command: None,
@@ -25,6 +26,7 @@ pub fn run_params(identity: AgentTurnRef, message_id: &str) -> AgentRunParams {
 
 pub fn input_params(identity: &AgentTurnRef, message_id: &str) -> AgentInputParams {
     AgentInputParams {
+        agent_origin: None,
         session_input: None,
         command: None,
         provider_kind: talos_types::AgentProviderKind::Kernel,

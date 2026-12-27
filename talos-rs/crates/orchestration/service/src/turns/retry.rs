@@ -16,6 +16,15 @@ impl TalosService {
         request: TurnRetryParams,
     ) -> ServiceResult<StartTurnResponse> {
         let session = self.access.load_session(actor, session_id).await?;
+        if let Some(agent_id) = session.bound_agent_id.as_deref() {
+            self.ensure_active_agent_conversation(
+                actor,
+                agent_id,
+                session_id,
+                session.provider_kind,
+            )
+            .await?;
+        }
         let (input, before_commit) = self
             .prepare_automation_turn_hook(&session, request.input)
             .await?;

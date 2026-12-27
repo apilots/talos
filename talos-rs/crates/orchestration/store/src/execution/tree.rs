@@ -187,6 +187,9 @@ impl SqliteExecutionStore {
         mut children: Vec<ChildSession>,
         register_child: bool,
     ) -> TalosResult<()> {
+        if root.session_kind == talos_types::SessionKind::Primary && !children.is_empty() {
+            return Err(TalosError::authorization_denied());
+        }
         if register_child && children.len() != 1 {
             return Err(conflict());
         }
@@ -295,6 +298,28 @@ impl SqliteExecutionStore {
         context: &agent_protocol::AgentContext,
         at: i64,
     ) -> TalosResult<()> {
+        if session.session_kind == talos_types::SessionKind::Work {
+            let root_id = match &context.tree_identity {
+                SessionTreeIdentity::Primary => &session.session_id,
+                SessionTreeIdentity::Subagent {
+                    tree_root_session_id,
+                    ..
+                } => tree_root_session_id,
+            };
+            let authorized: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM agent_session_roots
+                 WHERE session_id=? AND kind='work' AND writable AND agent_id=? AND project_id IS ?)",
+            )
+            .bind(root_id)
+            .bind(&session.bound_agent_id)
+            .bind(&context.project_id)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(database_error)?;
+            if !authorized {
+                return Err(TalosError::authorization_denied());
+            }
+        }
         let SessionTreeIdentity::Subagent {
             parent,
             tree_root_session_id,
@@ -330,7 +355,9 @@ impl SqliteExecutionStore {
         .map_err(database_error)?;
         let root: AgentSessionContext =
             decode(&root.ok_or_else(TalosError::authorization_denied)?)?;
-        if root.workspace.user_id != session.workspace.user_id
+        if root.session_kind == talos_types::SessionKind::Primary
+            || root.session_kind != session.session_kind
+            || root.workspace.user_id != session.workspace.user_id
             || root.workspace.workspace_id != session.workspace.workspace_id
             || root.provider_kind != session.provider_kind
             || root.bound_agent_id != session.bound_agent_id
@@ -401,6 +428,7 @@ async fn check_scope(
     if let Some((binding, retired)) = existing {
         let saved: AgentSessionContext = decode(&binding)?;
         if retired
+            || saved.session_kind != root.session_kind
             || saved.session_id != id
             || saved.provider_kind != provider_kind
             || saved.bound_agent_id.as_deref() != bound_agent_id

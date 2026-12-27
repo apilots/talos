@@ -118,6 +118,7 @@ async fn seed_orphan_active_turn_and_due_goal(fixture: &Fixture, session_id: &st
         crate::test_support::canonical_user_admission(orphan_id.clone(), input.clone(), 1, true);
     let command = AgentExecutionCommand::Run {
         params: Box::new(AgentRunParams {
+            agent_origin: None,
             session_input: None,
             context: context.clone(),
             input,

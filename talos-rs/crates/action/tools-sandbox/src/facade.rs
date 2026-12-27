@@ -130,11 +130,13 @@ impl ToolSandbox {
     ) -> Result<ToolSandboxDecision, TalosSandboxError> {
         let invocation = request.invocation.clone();
         let user_mode = request.user_mode;
+        let session_kind = request.environment.session_kind;
         let decision = match self.resolver.resolve(request) {
             ToolSandboxDecision::Allowed(permit) => {
                 let effective_policy = permit.effective_policy().clone();
                 let context = ToolSandboxContext::new(
                     permit.invocation().clone(),
+                    session_kind,
                     effective_policy.clone(),
                     user_mode,
                     self.execution.manager().platform(),

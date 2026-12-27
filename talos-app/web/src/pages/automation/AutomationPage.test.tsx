@@ -7,20 +7,20 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { setTalosClientFactory, resetTalosClientFactory, type TalosWebClient } from "@/shared/api/client";
 import type { AppProtocol } from "@talos/sdk-browser";
-const loop = (): AppProtocol.SessionLoop => ({ id: "loop-1", sessionId: "s1", prompt: "Check CI", schedule: { type: "modelDecided" }, configRevision: 3, status: "active", stopReason: null, reason: null, nextDueAt: null, latestTurnId: null, createdAt: 1, updatedAt: 2 });
-const goal = (extra: Partial<AppProtocol.SessionGoal>): AppProtocol.SessionGoal => ({ id: "goal-1", sessionId: "s1", objective: "Fix CI", objectiveRevision: 2, status: "active", pauseReason: null, reason: null, tokenBudget: 2000, tokensUsed: 100, latestTurnId: null, completionEvidence: null, createdAt: 1, updatedAt: 2, ...extra });
+import { goal, loop } from "@/features/automation/automation.test-support";
 import { AutomationPage } from "./AutomationPage";
 vi.mock("@/features/computers", () => ({ useProductScope: () => "account-scope", useComputers: () => ({ selectedId: "computer-A", selected: { displayName: "My Computer" } }) }));
 afterEach(() => { cleanup(); resetTalosClientFactory(); });
-function setup() {
+function setup(agents: AppProtocol.AgentSummary[] = []) {
   const list = vi.fn().mockResolvedValue({ data: [{ type: "loop", loopTask: loop() }], nextCursor: null });
   const execute = vi.fn().mockResolvedValue({});
   const listJobs = vi.fn().mockResolvedValue({ data: [{ id: "profileUsageRetention", computerId: "computer-A", executionInstanceId: "instance-A", name: "Usage history cleanup", schedule: "0 15 3 * * MON", timezone: "Asia/Shanghai", paused: true, running: false, nextDueAt: null, lastFinishedAt: null, lastOutcome: null, availableActions: ["resume", "runOnce"] }] });
   const control = vi.fn().mockResolvedValue({});
-  setTalosClientFactory(() => ({ automation: { list, execute }, builtinJobs: { list: listJobs, control } }) as unknown as TalosWebClient);
+  const listAgents = vi.fn().mockResolvedValue({ data: agents, nextCursor: null });
+  setTalosClientFactory(() => ({ automation: { list, execute }, builtinJobs: { list: listJobs, control }, agents: { list: listAgents } }) as unknown as TalosWebClient);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   render(<QueryClientProvider client={client}><MemoryRouter><AutomationPage /></MemoryRouter></QueryClientProvider>);
-  return { list, execute, listJobs, control };
+  return { list, execute, listJobs, control, listAgents };
 }
 it("lists real Session facts with links and no independent create entry", async () => {
   const mocks = setup();
@@ -79,4 +79,21 @@ it("returns focus to the same compact list action after closing the existing edi
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   await waitFor(() => expect(trigger).toHaveFocus());
+});
+
+it("links a Primary session automation row directly to its Agent", async () => {
+  setup([{
+    agentRef: { nodeId: "computer-A", agentId: "reviewer" },
+    conversationSessionId: "s1",
+    name: "Reviewer",
+    enabled: true,
+    available: true,
+    providerKind: "kernel",
+    definitionRevision: 1,
+    system: false,
+    activity: null,
+    metadata: null,
+  }]);
+  expect(await screen.findByText("Check CI")).toBeInTheDocument();
+  expect(await screen.findByRole("link", { name: "Open agent: Check CI" })).toHaveAttribute("href", "/agents/computer-A/reviewer");
 });

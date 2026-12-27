@@ -134,6 +134,11 @@ describe("TalosClient omitted-nodeId aggregation on relay connection planes", ()
     expect([...first.sessions, ...second.sessions].map(session => session.id)).toEqual(["s3", "s1", "s4", "s2"]);
     expect(request.mock.calls.some(([url]) => url.includes("withoutProject=true") && url.includes("pinned=false"))).toBe(true);
 
+    // A missing Computer must not turn one Agent lookup into a cross-Computer search.
+    await expect(client.sessions.list({
+      kind: "work", boundAgentId: "reviewer", projectId: null, limit: 20, offset: null,
+    })).rejects.toThrow();
+
     const allSessions = await client.sessions.list();
     expect(allSessions.sessions.map((item) => `${item.nodeId}:${item.id}`)).toEqual([
       "comp-b:s3",

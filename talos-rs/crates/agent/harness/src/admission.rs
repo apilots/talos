@@ -145,7 +145,8 @@ impl Execution {
             let mut params = prepare.await?;
             params.validate()?;
             if params.context.turn_id.is_empty()
-                || (binding.is_none() && params.session_input.is_some())
+                || (binding.is_none()
+                    && (params.session_input.is_some() || params.agent_origin.is_some()))
             {
                 return Err(invalid_request());
             }
@@ -310,6 +311,18 @@ impl Execution {
             .durable_state(&context.session)
             .await?
             .history_cursor;
+        if matches!(admission, RunAdmission::NewTurn)
+            && crate::settlement::is_primary_context(context)
+        {
+            if let Some(store) = &self.core.execution_store {
+                if store.has_unsettled_terminal(&context.session).await? {
+                    return Err(TalosError::new(
+                        ErrorCode::ActiveTurnRunning,
+                        "Primary Session has an unsettled terminal Turn.",
+                    ));
+                }
+            }
+        }
         let reservation = self.core.session_gate.reserve(
             &context.session,
             &identity,

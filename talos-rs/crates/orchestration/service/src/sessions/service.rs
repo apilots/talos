@@ -28,6 +28,7 @@ pub(crate) struct PreparedSessionPatch {
 
 #[derive(Clone)]
 pub(crate) struct SessionService {
+    agent_metadata: Arc<RwLock<Option<Arc<dyn talos_store::agent::AgentStore>>>>,
     pub(super) session_store: Arc<dyn SessionStore>,
     pub(super) project_store: Arc<dyn ProjectStore>,
     pub(super) nodes: Option<crate::NodeAccess>,
@@ -44,6 +45,20 @@ pub(crate) struct SessionService {
 }
 
 impl SessionService {
+    pub(crate) fn set_agent_metadata(&self, store: Arc<dyn talos_store::agent::AgentStore>) {
+        *self
+            .agent_metadata
+            .write()
+            .expect("session agent metadata lock") = Some(store);
+    }
+
+    pub(crate) fn agent_store(&self) -> Option<Arc<dyn talos_store::agent::AgentStore>> {
+        self.agent_metadata
+            .read()
+            .expect("session agent metadata lock")
+            .clone()
+    }
+
     pub(crate) async fn local_session_count(&self, owner: &str) -> TalosResult<usize> {
         self.session_store
             .count_session_records(&SessionQuery {
@@ -62,6 +77,7 @@ impl SessionService {
         capabilities: &crate::turns::ExecutionCapabilities,
     ) -> Self {
         Self {
+            agent_metadata: Default::default(),
             session_store,
             project_store,
             nodes,
@@ -193,7 +209,12 @@ impl SessionService {
         &self,
         params: CreateSessionParams,
     ) -> TalosResult<SessionRecord> {
-        self.create_session_with_tree_identity(params, SessionTreeIdentity::Primary)
+        let kind = if params.bound_agent_id.is_some() {
+            talos_types::SessionKind::Primary
+        } else {
+            talos_types::SessionKind::Standard
+        };
+        self.create_session_with_tree_identity(params, SessionTreeIdentity::Primary, kind)
             .await
     }
 
@@ -212,14 +233,16 @@ impl SessionService {
                 tree_root_session_id,
                 path: agent_path,
             },
+            talos_types::SessionKind::Standard,
         )
         .await
     }
 
-    async fn create_session_with_tree_identity(
+    pub(super) async fn create_session_with_tree_identity(
         &self,
         mut params: CreateSessionParams,
         tree_identity: SessionTreeIdentity,
+        kind: talos_types::SessionKind,
     ) -> TalosResult<SessionRecord> {
         if let Some(project_id) = params.project_id.as_deref() {
             self.validate_project_binding(project_id, &params.user_id)
@@ -232,7 +255,9 @@ impl SessionService {
                 params.current_directory,
             )
             .await?;
-        let record = self.build_session_record(params, tree_identity).await?;
+        let record = self
+            .build_session_record(params, tree_identity, kind)
+            .await?;
         self.session_store.insert_session_record(&record).await?;
         Ok(record)
     }
@@ -471,10 +496,11 @@ impl SessionService {
         Ok(())
     }
 
-    async fn build_session_record(
+    pub(crate) async fn build_session_record(
         &self,
         params: CreateSessionParams,
         tree_identity: SessionTreeIdentity,
+        session_kind: talos_types::SessionKind,
     ) -> TalosResult<SessionRecord> {
         let environment = self
             .local_environment(talos_types::LOCAL_COMPUTER_ID, &params.user_id)
@@ -506,9 +532,20 @@ impl SessionService {
                 model_params,
             )
             .await?;
-        let effective_selection = params
-            .model_selection
-            .unwrap_or_else(|| catalog.default_model_selection.clone());
+        let selection = match (params.model_selection, params.bound_agent_id.as_deref()) {
+            (None, Some(agent_id)) if session_kind != talos_types::SessionKind::Standard => {
+                match self.agent_store() {
+                    Some(store) => store
+                        .read_agent_presentation(agent_id, &params.user_id)
+                        .await?
+                        .and_then(|presentation| presentation.model_selection),
+                    None => None,
+                }
+            }
+            (selection, _) => selection,
+        };
+        let effective_selection =
+            selection.unwrap_or_else(|| catalog.default_model_selection.clone());
         let base_conf =
             SessionConfigOverridePolicy::single_model_selection_conf(&effective_selection);
         let mut conf = params
@@ -527,7 +564,7 @@ impl SessionService {
         let now = chrono::Utc::now().timestamp_millis();
         let source = params.source;
         let record = SessionRecord {
-            session_kind: talos_types::SessionKind::Standard,
+            session_kind,
             id: session_id,
             provider_kind: params.provider_kind,
             bound_agent_id: params.bound_agent_id,

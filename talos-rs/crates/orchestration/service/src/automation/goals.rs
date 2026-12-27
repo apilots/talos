@@ -82,6 +82,9 @@ impl SessionAutomationService {
         else {
             return Ok(());
         };
+        if self.store.routine_pending(&goal.id).await? {
+            return Ok(());
+        }
         if !explicit
             && !self
                 .can_dispatch_automation(

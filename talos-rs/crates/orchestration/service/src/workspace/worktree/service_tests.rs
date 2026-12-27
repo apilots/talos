@@ -314,6 +314,7 @@ async fn competing_sessions_cannot_bind_an_idle_sessions_checkout_and_retirement
     assert!(conflict.is_code(ErrorCode::Conflict));
     execute(&f.owner, f.request("first", bind())).await.unwrap();
     let scope = agent_protocol::AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         definition: None,
         session_id: "first".into(),
         provider_kind: talos_types::AgentProviderKind::Kernel,
@@ -362,6 +363,7 @@ async fn removal_checks_occupancy_and_dirty_state_and_preserves_the_branch() {
     f.owner
         .store
         .retire(&agent_protocol::AgentSessionContext {
+            session_kind: talos_types::SessionKind::Standard,
             definition: None,
             session_id: "first".into(),
             provider_kind: talos_types::AgentProviderKind::Kernel,
@@ -527,6 +529,7 @@ async fn current_checkout_inherits_the_missing_root_path_before_first_turn() {
         .await
         .unwrap();
     let root = agent_protocol::AgentSessionContext::from_saved_ids(
+        talos_types::SessionKind::Standard,
         talos_types::AgentProviderKind::Kernel,
         None,
         "first".into(),

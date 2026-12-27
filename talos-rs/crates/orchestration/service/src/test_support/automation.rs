@@ -54,9 +54,6 @@ impl AutomationHarness {
             turns.clone(),
             skills,
         ));
-        if let Some(store) = self.automation.agent_store() {
-            automation.set_agent_metadata(store);
-        }
         Self {
             turns,
             automation,
@@ -89,9 +86,6 @@ impl AutomationHarness {
             turns.clone(),
             skills,
         ));
-        if let Some(store) = self.automation.agent_store() {
-            automation.set_agent_metadata(store);
-        }
         Self {
             turns,
             automation,

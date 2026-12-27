@@ -84,6 +84,7 @@ impl ResourceBindings {
         resources: &SessionResources,
     ) -> Arc<dyn talos_tools::ToolExecutorPort> {
         Arc::new(ResourceTools {
+            session_kind: context.session_kind,
             registry: tools,
             images: resources.tool_image_store.clone(),
             control: Some(Arc::new(crate::turns::subagent::SubagentService {

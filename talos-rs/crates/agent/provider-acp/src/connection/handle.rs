@@ -233,7 +233,7 @@ impl Handle {
             .on_receiving_result(async move |result| {
                 let result = result.and_then(|(session, options, available_commands)| {
                     let (incoming, config_options, guard) =
-                        register(&routes, session.session_id(), options, Some(work))?;
+                        register(&routes, session.session_id(), options, Some(work), None)?;
                     Ok(NativeSession {
                         session: Session::v2(session),
                         incoming,
@@ -265,7 +265,7 @@ impl Handle {
         let replay = work.is_none();
         let work = matches!(self.peer, Peer::V2(..)).then(|| work.unwrap_or_default());
         let (incoming, options, guard) =
-            register(&self.routes, &id, vec![], work).map_err(crate::sdk_error)?;
+            register(&self.routes, &id, vec![], work, None).map_err(crate::sdk_error)?;
         let (ready_tx, ready) = oneshot::channel();
         let finish = async move |result: Result<
             (

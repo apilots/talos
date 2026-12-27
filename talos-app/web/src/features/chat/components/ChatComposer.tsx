@@ -43,7 +43,7 @@ export function ChatComposer({
   gitReadError, gitSettings, worktreeRecovery,
   compact = false,
   supportedAttachmentKinds,
-  messageQueue, automation,
+  messageQueue, automation, hideAutomationRows = false,
 }: Composer.ChatComposerProps) {
   const { t } = useTranslation(["chat", "common", "settings"]);
   const selectionCapabilities = models.find((model) => model.id === selectedModel)?.selectionCapabilities;
@@ -127,7 +127,7 @@ export function ChatComposer({
       {gitReadError ? <p role="status" className="mb-2 text-xs text-danger">{gitReadError}</p> : null}
       {worktreeRecovery ? <WorktreeWarning key={worktreeRecovery.path} {...worktreeRecovery} /> : null}
       <Panel className={cn("overflow-visible rounded-[22px] border-border bg-card p-0 shadow-none", worktreeRecovery && "rounded-t-none")}>
-        {messageQueue || automation ? <WaitingMessages controller={messageQueue} automation={automation} /> : null}
+        {messageQueue || automation ? <WaitingMessages controller={messageQueue} automation={automation} hideAutomationRows={hideAutomationRows} /> : null}
         {sendError ? <p role="alert" className="px-5 pt-3 text-xs text-danger">{apiErrorMessage(sendError)}</p> : null}
         {showProjectSelector && compact ? <ComposerCompactContext {...{ disabled, isBusy, modelTriggerRef, models, onModelChange, setModelPickerOpen, onReasoningLevelChange, reasoningLevel, selectedModel, onProjectChange, activeProjectId, projects }} /> : null}
 

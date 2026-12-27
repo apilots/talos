@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { AppProtocol } from "@talos/sdk-core";
 import { afterEach, expect, it, vi } from "vitest";
 import { AgentSidebar } from "./AgentSidebar";
@@ -38,39 +38,48 @@ const agent = (nodeId: string, agentId: string, name: string): AppProtocol.Agent
   available: true,
 });
 
-it("displays agent@computer qualified names and unavailableComputers in All Computers view", () => {
-  const page = {
-    data: [agent("comp-a", "a1", "Researcher"), agent("comp-b", "b1", "Researcher")],
-    nextCursor: null,
-    aggregated: true,
-    unavailableComputers: [
-      { computerId: "comp-off", computerName: "Offline Laptop", reason: "offline" as const },
-      { computerId: "comp-err", computerName: "Lab Mini", reason: "unreachable" as const, error: "timeout" },
-    ],
-  };
+const team = { teamId: "alpha", nodeId: "comp-a", name: "Talos", isDefault: true, createdAt: 1, updatedAt: 1 };
+const entries = [
+  { ...agent("comp-a", "a2", "Linus"), teamId: "alpha", role: "member" },
+  { ...agent("comp-b", "b1", "Other computer"), teamId: "alpha", role: "leader" },
+  { ...agent("comp-a", "a3", "Other team"), teamId: "beta", role: "leader" },
+  { ...agent("comp-a", "a1", "G1"), teamId: "alpha", role: "leader" },
+];
+const agents = { data: { pages: [{ data: entries, nextCursor: null }] } } as unknown as ReturnType<typeof useAgents>;
+vi.mock("./queries", async importOriginal => ({
+  ...await importOriginal<typeof import("./queries")>(),
+  useAgents: () => agents,
+  useAgentTeams: () => ({ data: { data: [team] } }),
+}));
 
-  render(
-    <AgentSidebar
-      agents={{ data: { pages: [page], pageParams: [undefined] }, isPending: false, error: null, hasNextPage: false, isFetchingNextPage: false, fetchNextPage: vi.fn() } as unknown as ReturnType<typeof useAgents>}
-      computers={{
-        localId: undefined,
-        runtime: undefined,
-        list: { hasNextPage: false, isFetchingNextPage: false, fetchNextPage: vi.fn() } as never,
-        nodes: [node("comp-a", "Studio Mac", true), node("comp-b", "Cloud Box", true), node("comp-off", "Offline Laptop", false)],
-      }}
-      filter="all"
-      setFilter={vi.fn()}
-      query=""
-      setQuery={vi.fn()}
-      onSelect={vi.fn()}
-      onCreate={vi.fn()}
-    />,
-  );
+function sidebar(selected?: AppProtocol.AgentTeam) {
+  const onTeam = vi.fn();
+  const onCreateTeam = vi.fn();
+  const onSelect = vi.fn();
+  render(<AgentSidebar agents={agents} computers={{ list: {} as never, nodes: [node("comp-a", "Studio Mac", true)] }}
+    query="" setQuery={vi.fn()} onSelect={onSelect} onCreate={vi.fn()} team={selected} onTeam={onTeam} onCreateTeam={onCreateTeam} />);
+  return { onTeam, onCreateTeam, onSelect };
+}
 
-  expect(screen.getByText("Researcher@Studio Mac")).toBeTruthy();
-  expect(screen.getByText("Researcher@Cloud Box")).toBeTruthy();
-  const status = screen.getByRole("status");
-  expect(status.textContent).toContain("Unavailable computers (2)");
-  expect(status.textContent).toContain("Offline Laptop (Offline)");
-  expect(status.textContent).toContain("Lab Mini (Unreachable)");
+it("lists only Teams, scoped leader and member count before selection", () => {
+  const { onTeam, onCreateTeam } = sidebar();
+  expect(screen.getByText("My teams")).toBeTruthy();
+  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(screen.queryByRole("button", { name: "New agent" })).toBeNull();
+  expect(screen.queryByText("Linus")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Talos.*G1 Leader.*2 members/ }));
+  expect(onTeam).toHaveBeenCalledWith(team);
+  fireEvent.click(screen.getByRole("button", { name: "New team" }));
+  expect(onCreateTeam).toHaveBeenCalledWith("comp-a");
+});
+
+it("shows only members of the addressed Team and Computer with the Leader first", () => {
+  const { onTeam, onSelect } = sidebar(team);
+  expect(screen.getAllByRole("heading").map(item => item.textContent)).toEqual(["Talos", "Leader", "Team members"]);
+  expect(screen.queryByText(/Other/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "New team" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Linus/ }));
+  expect(onSelect).toHaveBeenCalledWith(entries[0].agentRef);
+  fireEvent.click(screen.getByRole("button", { name: "Back to teams" }));
+  expect(onTeam).toHaveBeenCalledWith();
 });

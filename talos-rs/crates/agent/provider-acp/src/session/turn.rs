@@ -289,6 +289,9 @@ impl AcpSession {
                     .await
             }
             Event::Update(update) => {
+                if self.is_primary() {
+                    validate_primary_update(&update)?;
+                }
                 foreground.boundary.observe(&update);
                 foreground
                     .output
@@ -300,6 +303,13 @@ impl AcpSession {
                 if self.is_cancelled(&turn.control) || interaction.cancelled() {
                     interaction.cancel().map_err(crate::sdk_error)?;
                     return Ok(None);
+                }
+                if self.is_primary() && matches!(interaction, Interaction::Permission { .. }) {
+                    let _ = interaction.deny_permission();
+                    return Err(TalosError::new(
+                        ErrorCode::PermissionDenied,
+                        "Primary ACP Session denied execution permission request",
+                    ));
                 }
                 let (id, call_id, params) = match &interaction {
                     Interaction::Permission { request, responder } => {
@@ -380,3 +390,21 @@ impl Foreground {
         }
     }
 }
+
+pub(super) fn validate_primary_update(update: &schema::SessionUpdate) -> AgentResult<()> {
+    use schema::SessionUpdate::*;
+    match update {
+        ToolCallUpdate(_)
+        | ToolCallContentChunk(_)
+        | TerminalUpdate(_)
+        | TerminalOutputChunk(_) => Err(TalosError::new(
+            ErrorCode::PermissionDenied,
+            "Primary ACP Session rejected native tool execution",
+        )),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+#[path = "turn_tests.rs"]
+mod tests;

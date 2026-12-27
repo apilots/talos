@@ -117,6 +117,7 @@ impl Fixture {
                 .await
                 .unwrap();
             context.session = AgentSessionContext::from_saved_ids(
+                record.session_kind,
                 record.provider_kind,
                 record.bound_agent_id.clone(),
                 record.id.clone(),
@@ -149,6 +150,7 @@ impl Fixture {
             crate::test_support::canonical_user_admission(identity.clone(), input.clone(), 1, true);
         let command = AgentExecutionCommand::Run {
             params: Box::new(AgentRunParams {
+                agent_origin: None,
                 session_input: None,
                 context,
                 input,

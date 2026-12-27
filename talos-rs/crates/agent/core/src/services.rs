@@ -12,6 +12,12 @@ pub type AgentWorkspaceLock =
     dyn Fn() -> AgentFuture<'static, TalosResult<talos_fs::FileLock>> + Send + Sync;
 pub type AgentWorkspacePreparation =
     dyn Fn(AgentContext) -> AgentFuture<'static, TalosResult<()>> + Send + Sync;
+pub type TurnInstructions = dyn Fn(
+        AgentContext,
+        Option<agent_protocol::AgentInputOrigin>,
+    ) -> AgentFuture<'static, TalosResult<String>>
+    + Send
+    + Sync;
 pub type AgentTurnFinalizer = dyn Fn(AgentTurnRef) + Send + Sync;
 
 /// Trusted definition and configuration shared with the management publisher.
@@ -31,5 +37,6 @@ pub struct AgentHarnessServices {
     pub workspace_lock: Option<Arc<AgentWorkspaceLock>>,
     pub prepare_workspace: Option<Arc<AgentWorkspacePreparation>>,
     pub finish_turn: Option<Arc<AgentTurnFinalizer>>,
+    pub turn_instructions: Option<Arc<TurnInstructions>>,
     pub terminal_observer: Option<Arc<LocalTerminalObserver>>,
 }

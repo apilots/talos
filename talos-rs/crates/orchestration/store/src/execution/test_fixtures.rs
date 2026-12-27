@@ -8,6 +8,7 @@ use talos_agent_api::{
 
 pub fn session() -> AgentSessionContext {
     AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         definition: None,
         provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: None,
@@ -32,6 +33,7 @@ pub fn event(sequence: u64, payload: AgentEventPayload) -> AgentEvent {
 pub fn command() -> AgentExecutionCommand {
     AgentExecutionCommand::Input {
         params: Box::new(AgentInputParams {
+            agent_origin: None,
             session_input: None,
             command: None,
             provider_kind: talos_types::AgentProviderKind::Kernel,
@@ -226,6 +228,7 @@ fn admission(
     };
     AgentExecutionCommand::Run {
         params: Box::new(AgentRunParams {
+            agent_origin: None,
             session_input: None,
             subagent_limit: None,
             command: first.command.clone(),
@@ -273,6 +276,41 @@ pub async fn truncate_event_log(store: &SqliteExecutionStore, id: &str) {
         .unwrap()
         .set_len(offset as u64)
         .unwrap();
+}
+
+pub fn run_command(
+    binding: &AgentSessionContext,
+    project: Option<&str>,
+    input: AgentMessage,
+) -> AgentExecutionCommand {
+    use agent_protocol::{AgentContext, AgentRunIntent, AgentRunParams};
+    use talos_types::{ModelSelection, SessionTreeIdentity};
+    AgentExecutionCommand::Run {
+        params: Box::new(AgentRunParams {
+            agent_origin: None,
+            session_input: None,
+            subagent_limit: None,
+            command: None,
+            automation_origin: None,
+            context: AgentContext {
+                tree_identity: SessionTreeIdentity::Primary,
+                history_cursor: None,
+                session: binding.clone(),
+                turn_id: input.turn_id.clone(),
+                project_id: project.map(str::to_owned),
+                working_directory: None,
+                environment: None,
+                model: None,
+                model_selection: ModelSelection::without_reasoning(talos_types::ModelRef {
+                    provider: "test".into(),
+                    id: "test".into(),
+                }),
+                permission_mode: None,
+            },
+            input,
+            intent: AgentRunIntent::Start,
+        }),
+    }
 }
 
 pub async fn start(
@@ -326,39 +364,13 @@ pub async fn admit_named_turn(
     turn: &str,
 ) -> TalosResult<()> {
     let name = &binding.session_id;
-    use agent_protocol::{AgentContext, AgentRunIntent, AgentRunParams};
     use talos_agent_api::AgentTurnStarted;
-    use talos_types::{ModelSelection, SessionTreeIdentity};
     let AgentExecutionCommand::Input { mut params } = command() else {
         unreachable!()
     };
     params.input.created_at = at;
     params.input.turn_id = turn.into();
-    let run = AgentExecutionCommand::Run {
-        params: Box::new(AgentRunParams {
-            session_input: None,
-            subagent_limit: None,
-            command: None,
-            automation_origin: None,
-            context: AgentContext {
-                tree_identity: SessionTreeIdentity::Primary,
-                history_cursor: None,
-                session: binding.clone(),
-                turn_id: turn.into(),
-                project_id: project.map(str::to_owned),
-                working_directory: None,
-                environment: None,
-                model: None,
-                model_selection: ModelSelection::without_reasoning(talos_types::ModelRef {
-                    provider: "test".into(),
-                    id: "test".into(),
-                }),
-                permission_mode: None,
-            },
-            input: params.input,
-            intent: AgentRunIntent::Start,
-        }),
-    };
+    let run = run_command(binding, project, params.input);
     let mut started = event(1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
     started.identity = AgentTurnRef::new(name, turn);
     started.occurred_at = at;

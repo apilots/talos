@@ -1,6 +1,8 @@
 //! The owning SQLite database is the single visibility boundary for a publication.
 mod list;
 mod target;
+#[cfg(test)]
+mod tests;
 
 use super::{database_error, SqliteExecutionStore};
 use crate::{

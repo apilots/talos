@@ -24,6 +24,8 @@ pub enum PositionFilter {
         sequence: u64,
     },
     Notices(Vec<String>),
+    /// Visible execution events (e.g. direct user messages) for specific Turns.
+    TurnVisibleEvents(Vec<String>),
     UnadmittedNotices {
         high_water: i64,
     },
@@ -51,10 +53,17 @@ pub struct DeliveryState {
     pub delivered_offset: i64,
     pub pending: Vec<PendingEffect>,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingEffectKind {
+    WaitingForInput,
+    Terminal,
+}
 pub struct PendingEffect {
     pub cursor: AgentSessionEventCursor,
     pub identity: talos_agent_api::AgentTurnRef,
+    pub sequence: u64,
     pub occurred_at: i64,
+    pub kind: PendingEffectKind,
     pub completed: bool,
     pub registration_warning: Option<talos_types::AutomationMode>,
 }
@@ -95,13 +104,15 @@ impl SqliteExecutionStore {
         }
         let (valid, retired): (bool, bool) = sqlx::query_as(
             "SELECT CASE WHEN binding_json IS NOT NULL THEN
-                        generation=?5 AND json_extract(binding_json,'$.workspace.user_id')=?2
+                        generation=?5 AND kind=?7
+                        AND json_extract(binding_json,'$.session_kind')=?7
+                        AND json_extract(binding_json,'$.workspace.user_id')=?2
                         AND json_extract(binding_json,'$.workspace.workspace_id')=?6
                         AND json_extract(binding_json,'$.provider_kind')=?3
                         AND COALESCE(json_extract(binding_json,'$.bound_agent_id'),'')=COALESCE(?4,'')
                     ELSE
                         (settings IS NOT NULL OR initial_statistics IS NOT NULL OR NULLIF(title,'') IS NOT NULL OR pinned<>0)
-                        AND generation=?5 AND COALESCE(workspace_user_id,user_id)=?2 AND provider_kind=?3 AND workspace_id=?6
+                        AND generation=?5 AND kind=?7 AND COALESCE(workspace_user_id,user_id)=?2 AND provider_kind=?3 AND workspace_id=?6
                     END, retired
              FROM sessions WHERE session_key=?1",
         )
@@ -111,6 +122,7 @@ impl SqliteExecutionStore {
         .bind(scope.bound_agent_id.as_deref())
         .bind(generation)
         .bind(&scope.workspace.workspace_id)
+        .bind(scope.session_kind.as_str())
         .fetch_optional(&mut *tx)
         .await
         .map_err(database_error)?
@@ -203,6 +215,40 @@ impl SqliteExecutionStore {
             inserted,
         ))
     }
+    /// A finished Primary clears its execution slot before settlement publishes
+    /// the public terminal. Include unacknowledged facts, but not compact operations
+    /// or a notice already appended just before its settlement receipt.
+    pub async fn primary_outcome_pending(
+        &self,
+        scope: &AgentSessionContext,
+        generation: u64,
+        turn: Option<&str>,
+    ) -> TalosResult<bool> {
+        let (mut tx, _) = self
+            .timeline_transaction(scope, generation, Access::Read)
+            .await?;
+        let pending = sqlx::query_scalar(
+            "SELECT EXISTS(
+               SELECT 1 FROM execution_events e JOIN sessions s
+                 ON s.session_key=e.session_id AND s.generation=e.generation
+               WHERE e.session_id=?1 AND e.generation=?2 AND (?3 IS NULL OR e.turn_id=?3)
+                 AND s.kind='primary' AND s.tree_root_session_id IS NULL
+                 AND e.event_offset>s.primary_legacy_offset AND e.settled=0
+                 AND e.settlement_json IS NOT NULL AND json_extract(e.settlement_json,'$.type')='finished'
+                 AND NOT EXISTS(SELECT 1 FROM turn_admissions a WHERE a.session_id=e.session_id
+                     AND a.generation=e.generation AND a.turn_id=e.turn_id
+                     AND json_extract(a.request_json,'$.type')='compaction')
+                 AND NOT EXISTS(SELECT 1 FROM timeline t WHERE t.session_id=e.session_id
+                     AND t.generation=e.generation AND t.turn_id=e.turn_id
+                     AND t.notice_key='settled:'||e.event_offset)
+             )",
+        )
+        .bind(&scope.session_id).bind(generation as i64).bind(turn)
+        .fetch_one(&mut *tx).await.map_err(database_error)?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(pending)
+    }
+
     pub async fn timeline_active_turn(
         &self,
         scope: &AgentSessionContext,
@@ -215,6 +261,55 @@ impl SqliteExecutionStore {
         tx.commit().await.map_err(database_error)?;
         Ok(result)
     }
+    /// Only direct attachments and explicitly delivered replies enter a Primary Library.
+    /// Read public sources in one generation without opening private journal bodies.
+    pub async fn primary_file_ids(
+        &self,
+        scope: &AgentSessionContext,
+    ) -> TalosResult<std::collections::BTreeSet<String>> {
+        if scope.session_kind != talos_types::SessionKind::Primary {
+            return Err(TalosError::authorization_denied());
+        }
+        let generation = self.history_generation(scope).await?.ok_or_else(expired)?;
+        let (mut tx, _) = self
+            .timeline_transaction(scope, generation, Access::Read)
+            .await?;
+        let ids: Vec<String> = sqlx::query_scalar(
+            "WITH roots(id,generation) AS (
+                SELECT ?1, ?2 UNION ALL
+                SELECT s.session_key,s.generation FROM agents a
+                JOIN inherited_agent_sessions i ON i.owner=a.agent_id AND i.user_id=a.user_id
+                JOIN sessions s ON s.session_key=i.session_id AND s.user_id=a.user_id
+                WHERE a.conversation_session_id=?1 AND s.kind='primary'
+             )
+             SELECT json_extract(b.value,'$.content.data.fileId')
+             FROM primary_user_inputs u JOIN turn_admissions a
+               ON a.session_id=u.session_id AND a.generation=u.generation AND a.turn_id=u.turn_id
+              AND u.event_offset BETWEEN a.first_offset AND a.last_offset
+             JOIN json_each(a.request_json,'$.params.input.blocks') b
+             WHERE (u.session_id,u.generation) IN (SELECT * FROM roots)
+               AND json_extract(b.value,'$.content.type')='userContent'
+               AND json_extract(b.value,'$.content.data.type')='file'
+               AND json_type(b.value,'$.content.data.fileId')='text'
+             UNION
+             SELECT f.value FROM timeline t
+             JOIN json_each(t.notice_json,'$.notice.content.data.fileIds') f
+             WHERE (t.session_id,t.generation) IN (SELECT * FROM roots) AND f.type='text'
+               AND json_extract(t.notice_json,'$.identity.sessionId')=t.session_id
+               AND json_extract(t.notice_json,'$.identity.turnId')=t.turn_id
+               AND json_extract(t.notice_json,'$.notice.content.type')='primaryOutcome'
+               AND json_extract(t.notice_json,'$.notice.content.data.kind')='reply'
+               AND json_type(t.notice_json,'$.notice.content.data.fileIds')='array'",
+        )
+        .bind(&scope.session_id)
+        .bind(generation as i64)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(ids.into_iter().collect())
+    }
+
     pub async fn timeline_positions(
         &self,
         scope: &AgentSessionContext,
@@ -234,12 +329,17 @@ impl SqliteExecutionStore {
             .and_then(|n| n.checked_add(1))
             .filter(|seq| Some(*seq) == request.through);
         if let Some(seq) = exact.filter(|_| positions.is_empty() && request.limit == Some(1)) {
-            let foreign: bool = sqlx::query_scalar(
-                    "SELECT EXISTS(SELECT 1 FROM timeline t JOIN sessions s ON s.session_key=t.session_id
-                     WHERE t.event_seq=? AND t.session_id<>? AND t.generation=s.generation
-                       AND s.binding_json IS NOT NULL AND s.retired=0
-                       AND json_extract(s.binding_json,'$.workspace.user_id')=?)",
-                )
+            let foreign_sql = format!(
+                "SELECT EXISTS(SELECT 1 FROM timeline t
+                 JOIN sessions s ON s.session_key=t.session_id AND s.generation=t.generation
+                 LEFT JOIN execution_events e ON e.event_offset=t.execution_event_offset
+                 WHERE t.event_seq=? AND t.session_id<>?
+                   AND s.binding_json IS NOT NULL AND s.retired=0
+                   AND json_extract(s.binding_json,'$.workspace.user_id')=?
+                   AND {})",
+                read::PRIMARY_VISIBLE_TIMELINE_SQL
+            );
+            let foreign: bool = sqlx::query_scalar(&foreign_sql)
                 .bind(seq)
                 .bind(id)
                 .bind(user)

@@ -471,6 +471,71 @@ async fn owner_startup_reconciliation_settles_once_without_reads_and_skips_held_
 }
 
 #[tokio::test]
+async fn startup_dispatches_pending_return_even_without_session_backlog() {
+    use talos_error::SessionOwnerKind;
+    let locks = tempfile::tempdir().unwrap();
+    let storage = Arc::new(
+        SqliteStorage::new_with_max_connections(":memory:", 1)
+            .await
+            .unwrap(),
+    );
+    let first = TitleFixture::open(storage.clone(), locks.path(), SessionOwnerKind::Desktop).await;
+    first.seed_completed_unsettled("source", "t1", true).await;
+    first
+        .service
+        .reconcile_interrupted_deliveries()
+        .await
+        .unwrap();
+    first.assert_reconciled("source").await;
+    // A missing destination exercises dispatch without a live Provider.
+    sqlx::query(
+        "INSERT INTO agent_decisions(source_offset, request_id)
+         SELECT event_offset, 't1' FROM execution_events
+         WHERE session_id='source' AND settlement_json IS NOT NULL AND settled=1
+         ORDER BY event_offset DESC LIMIT 1",
+    )
+    .execute(storage.pool())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO agent_operations(operation_id, source_offset, sender, recipient,
+            purpose, request_id, target_session, target_generation, revision, brief, created_at)
+         SELECT 'return', source_offset, 'worker', 'owner', 'return', request_id,
+            'retired', 0, 0, 'done', 1 FROM agent_decisions WHERE request_id='t1'",
+    )
+    .execute(storage.pool())
+    .await
+    .unwrap();
+    drop(first);
+
+    let restarted =
+        TitleFixture::open(storage.clone(), locks.path(), SessionOwnerKind::Desktop).await;
+    assert_eq!(
+        restarted
+            .journal
+            .pending_agent_deliveries(None)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        restarted
+            .service
+            .reconcile_interrupted_deliveries()
+            .await
+            .unwrap(),
+        0
+    );
+    let state: String =
+        sqlx::query_scalar("SELECT state FROM agent_operations WHERE operation_id='return'")
+            .fetch_one(storage.pool())
+            .await
+            .unwrap();
+    assert_eq!(state, "failed");
+}
+
+#[tokio::test]
 async fn ownership_handoff_reconciles_after_peer_crash_via_background_and_acquisition() {
     use talos_error::SessionOwnerKind;
     let storage = Arc::new(

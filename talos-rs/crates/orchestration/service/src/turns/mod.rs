@@ -5,6 +5,8 @@ mod automation;
 pub mod builtin_model;
 mod compact;
 mod completion;
+mod work;
+pub(crate) use work::decision_context;
 mod context;
 mod delivery;
 mod destruction;

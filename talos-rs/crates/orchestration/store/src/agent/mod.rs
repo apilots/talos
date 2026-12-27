@@ -6,6 +6,8 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::{Storage, StorageTransaction};
 use talos_types::AgentRef;
 
+mod merge;
+pub use merge::{MergeCleanup, MergeCommit, MergePlan};
 mod catalog;
 pub use catalog::{AgentCatalogParams, AgentCatalogRecord};
 #[cfg(test)]
@@ -13,26 +15,100 @@ pub use catalog::{AgentCatalogParams, AgentCatalogRecord};
 mod name_tests;
 mod names;
 pub use names::AgentNameClaim;
+pub mod teams;
+pub use teams::{
+    AgentMembership, AgentTeamRecord, SavedAgentState, Successor, TeamHandoffOutcome,
+    TeamMoveOutcome, DEFAULT_TEAM_NAME,
+};
 
 use crate::sqlite_helpers::{StorageQueryExt, StorageRowExt};
 
 const ERR_METADATA: &str = "Stored Agent metadata is invalid.";
 
+// Catalog checks and the final deletion check under the admission gate must
+// agree, even after a terminal journal write releases the active Turn.
+pub(crate) const UNRESOLVED_OPERATIONS: &str =
+    "SELECT 1 FROM agent_operations WHERE state IN ('pending','admitted','detached')
+     AND (sender=?1 OR recipient=?1)";
+pub(crate) const OUTSTANDING_EVENTS: &str = "EXISTS(SELECT 1 FROM execution_events e
+     WHERE e.session_id=s.session_key AND e.generation=s.generation
+       AND (e.event_offset>s.delivered_offset OR e.automation_pending OR e.usage_pending
+            OR (e.settlement_json IS NOT NULL AND e.settled=0)))";
+
 #[async_trait]
 pub trait AgentStore: Send + Sync {
+    async fn inherited_sessions(&self, user: &str, owner: &str) -> TalosResult<Vec<String>>;
+    async fn merge_receipt(
+        &self,
+        user: &str,
+        source: &str,
+    ) -> TalosResult<Option<talos_types::AgentMergeResponse>>;
+    async fn merge_cleanup(&self) -> TalosResult<Vec<MergeCleanup>>;
+    async fn finish_merge_cleanup(&self, source: &str) -> TalosResult<()>;
+    async fn plan_merge(
+        &self,
+        user: &str,
+        request: &talos_types::AgentMergeRequest,
+        target_session: &str,
+    ) -> TalosResult<MergePlan>;
+    async fn commit_merge(
+        &self,
+        user: &str,
+        request: &talos_types::AgentMergeRequest,
+        commit: MergeCommit,
+    ) -> TalosResult<()>;
+
     async fn save_binding(
         &self,
         target: &AgentRef,
         definition: &AgentDefinitionObservation,
     ) -> TalosResult<()>;
 
-    async fn save_agent(
+    async fn save_agent_with_team(
         &self,
         target: &AgentRef,
         user_id: &str,
         definition: &AgentDefinitionObservation,
         change: &AgentPresentation,
-    ) -> TalosResult<AgentPresentation>;
+        team_id: Option<&str>,
+    ) -> TalosResult<SavedAgentState>;
+
+    async fn ensure_default_team(&self, user_id: &str) -> TalosResult<AgentTeamRecord>;
+
+    async fn list_teams(&self, user_id: &str) -> TalosResult<Vec<AgentTeamRecord>>;
+
+    async fn create_team(
+        &self,
+        user_id: &str,
+        team_id: &str,
+        name: &str,
+    ) -> TalosResult<AgentTeamRecord>;
+
+    async fn read_agent_membership(
+        &self,
+        agent_id: &str,
+        user_id: &str,
+    ) -> TalosResult<AgentMembership>;
+
+    async fn check_deletable(&self, agent_id: &str, user_id: &str) -> TalosResult<()>;
+
+    async fn handoff_leader(
+        &self,
+        user_id: &str,
+        leader_id: &str,
+        revision: u64,
+        successor: Successor<'_>,
+    ) -> TalosResult<TeamHandoffOutcome>;
+
+    async fn move_agent_team(
+        &self,
+        user_id: &str,
+        agent_id: &str,
+        expected_metadata_revision: u64,
+        target_team_id: &str,
+        successor_agent_id: Option<&str>,
+        expected_successor_revision: Option<u64>,
+    ) -> TalosResult<TeamMoveOutcome>;
 
     async fn read_agent_presentation(
         &self,
@@ -77,8 +153,69 @@ impl SqliteAgentStore {
     }
 }
 
+async fn finish_write<T>(
+    tx: Box<dyn StorageTransaction>,
+    result: TalosResult<T>,
+) -> TalosResult<T> {
+    if result.is_ok() {
+        tx.commit().await?;
+    } else {
+        tx.rollback().await?;
+    }
+    result
+}
+
 #[async_trait]
 impl AgentStore for SqliteAgentStore {
+    async fn inherited_sessions(&self, user: &str, owner: &str) -> TalosResult<Vec<String>> {
+        self.storage.query("SELECT s.session_key FROM inherited_agent_sessions h
+            JOIN sessions s ON s.session_key=h.session_id AND s.user_id=h.user_id
+            WHERE h.user_id=? AND h.owner=? AND s.kind='primary' AND s.read_only=1 AND s.settings IS NOT NULL
+            AND (s.project_id IS NULL OR EXISTS(SELECT 1 FROM projects p WHERE p.project_id=s.project_id AND p.user_id=h.user_id))
+            ORDER BY s.created_at DESC, s.session_key", &[user,owner]).await?.iter()
+            .map(|row|row.req_str("session_key",ERR_METADATA)).collect()
+    }
+    async fn merge_receipt(
+        &self,
+        user: &str,
+        source: &str,
+    ) -> TalosResult<Option<talos_types::AgentMergeResponse>> {
+        self.read_merge_receipt(user, source).await
+    }
+    async fn merge_cleanup(&self) -> TalosResult<Vec<MergeCleanup>> {
+        self.pending_merge_cleanup().await
+    }
+    async fn finish_merge_cleanup(&self, source: &str) -> TalosResult<()> {
+        self.storage
+            .execute(
+                "UPDATE agents SET merge_cleanup=NULL WHERE agent_id=? AND pending=0 AND merge_cleanup IS NOT NULL",
+                &[source],
+            )
+            .await?;
+        Ok(())
+    }
+    async fn plan_merge(
+        &self,
+        user: &str,
+        request: &talos_types::AgentMergeRequest,
+        target_session: &str,
+    ) -> TalosResult<MergePlan> {
+        let mut tx = self.storage.begin_transaction().await?;
+        let result = merge::plan(tx.as_mut(), user, request, target_session).await;
+        tx.rollback().await?;
+        result
+    }
+    async fn commit_merge(
+        &self,
+        user: &str,
+        request: &talos_types::AgentMergeRequest,
+        commit: MergeCommit,
+    ) -> TalosResult<()> {
+        let mut tx = self.storage.begin_transaction().await?;
+        let result = merge::commit(tx.as_mut(), user, request, commit).await;
+        finish_write(tx, result).await
+    }
+
     async fn save_binding(
         &self,
         target: &AgentRef,
@@ -99,14 +236,15 @@ impl AgentStore for SqliteAgentStore {
         transaction.commit().await
     }
 
-    /// Persist both the confirmed definition binding and user presentation on the unified row in one transaction.
-    async fn save_agent(
+    /// Persist both the confirmed definition binding, user presentation, and Team membership in one transaction.
+    async fn save_agent_with_team(
         &self,
         target: &AgentRef,
         user_id: &str,
         definition: &AgentDefinitionObservation,
         change: &AgentPresentation,
-    ) -> TalosResult<AgentPresentation> {
+        team_id: Option<&str>,
+    ) -> TalosResult<SavedAgentState> {
         if definition.agent_id != target.agent_id {
             return Err(TalosError::internal(
                 "Execution runtime returned an unexpected Agent identity.",
@@ -117,28 +255,94 @@ impl AgentStore for SqliteAgentStore {
         }
         let now = chrono::Utc::now().timestamp().to_string();
         let mut transaction = self.storage.begin_transaction().await?;
-        let saved = match async {
+        let result = async {
             upsert_observation(transaction.as_mut(), definition, &now).await?;
             Self::clear_name_reservation(transaction.as_mut(), target, &definition.name).await?;
-            save_presentation_in(
+            let presentation = save_presentation_in(
                 transaction.as_mut(),
                 &target.agent_id,
                 user_id,
                 change,
                 &now,
             )
-            .await
+            .await?;
+            let membership = teams::assign_team_on_save_in(
+                transaction.as_mut(),
+                &target.agent_id,
+                user_id,
+                definition.system,
+                team_id,
+                &now,
+            )
+            .await?;
+            Ok(SavedAgentState {
+                presentation,
+                team_id: membership.team_id,
+                role: membership.role,
+            })
         }
+        .await;
+        finish_write(transaction, result).await
+    }
+
+    async fn ensure_default_team(&self, user_id: &str) -> TalosResult<AgentTeamRecord> {
+        self.ensure_default_team_rows(user_id).await
+    }
+
+    async fn list_teams(&self, user_id: &str) -> TalosResult<Vec<AgentTeamRecord>> {
+        self.list_teams_rows(user_id).await
+    }
+
+    async fn create_team(
+        &self,
+        user_id: &str,
+        team_id: &str,
+        name: &str,
+    ) -> TalosResult<AgentTeamRecord> {
+        self.create_team_row(user_id, team_id, name).await
+    }
+
+    async fn read_agent_membership(
+        &self,
+        agent_id: &str,
+        user_id: &str,
+    ) -> TalosResult<AgentMembership> {
+        self.read_agent_membership_row(agent_id, user_id).await
+    }
+
+    async fn check_deletable(&self, agent_id: &str, user_id: &str) -> TalosResult<()> {
+        self.check_deletable_row(agent_id, user_id).await
+    }
+
+    async fn handoff_leader(
+        &self,
+        user_id: &str,
+        leader_id: &str,
+        revision: u64,
+        successor: Successor<'_>,
+    ) -> TalosResult<TeamHandoffOutcome> {
+        self.handoff_leader_row(user_id, leader_id, revision, successor)
+            .await
+    }
+
+    async fn move_agent_team(
+        &self,
+        user_id: &str,
+        agent_id: &str,
+        expected_metadata_revision: u64,
+        target_team_id: &str,
+        successor_agent_id: Option<&str>,
+        expected_successor_revision: Option<u64>,
+    ) -> TalosResult<TeamMoveOutcome> {
+        self.move_agent_team_row(
+            user_id,
+            agent_id,
+            expected_metadata_revision,
+            target_team_id,
+            successor_agent_id,
+            expected_successor_revision,
+        )
         .await
-        {
-            Ok(saved) => saved,
-            Err(error) => {
-                transaction.rollback().await?;
-                return Err(error);
-            }
-        };
-        transaction.commit().await?;
-        Ok(saved)
     }
 
     /// Read active user presentation metadata from the unified `agents` row.
@@ -175,17 +379,9 @@ impl AgentStore for SqliteAgentStore {
         }
         let now = chrono::Utc::now().timestamp().to_string();
         let mut transaction = self.storage.begin_transaction().await?;
-        let saved =
-            match save_presentation_in(transaction.as_mut(), agent_id, user_id, change, &now).await
-            {
-                Ok(saved) => saved,
-                Err(error) => {
-                    transaction.rollback().await?;
-                    return Err(error);
-                }
-            };
-        transaction.commit().await?;
-        Ok(saved)
+        let result =
+            save_presentation_in(transaction.as_mut(), agent_id, user_id, change, &now).await;
+        finish_write(transaction, result).await
     }
 
     /// Retire one confirmed Agent deletion, clearing user presentation while
@@ -198,6 +394,8 @@ impl AgentStore for SqliteAgentStore {
                  SET retired=1,
                      name_key='',
                      user_id='',
+                     team_id=NULL,
+                     role=NULL,
                      shape=NULL,
                      color=NULL,
                      file_id=NULL,
@@ -231,6 +429,9 @@ impl AgentStore for SqliteAgentStore {
             .execute("UPDATE agents SET name_key='' WHERE pending=0", &[])
             .await?;
         for value in definitions {
+            if merge::is_merged(transaction.as_mut(), &value.agent_id).await? {
+                continue;
+            }
             if let Err(error) = upsert_observation(transaction.as_mut(), value, &now).await {
                 transaction.rollback().await?;
                 return Err(error);
@@ -288,7 +489,7 @@ async fn upsert_observation(
                conversation_session_id=excluded.conversation_session_id,
                name_key=excluded.name_key,
                system=excluded.system,
-               retired=0",
+               retired=0 WHERE agents.merged_into_agent_id IS NULL",
             &[
                 &value.agent_id,
                 value.conversation_session_id.as_deref().unwrap_or(""),
@@ -345,7 +546,7 @@ async fn save_presentation_in(
                    revision=CASE WHEN agents.retired=1 THEN 1 ELSE agents.revision+1 END,
                    created_at=CASE WHEN agents.created_at=0 OR agents.retired=1 THEN excluded.created_at ELSE agents.created_at END,
                    updated_at=excluded.updated_at
-                 WHERE (agents.retired=1 OR (agents.revision=0 AND agents.user_id IN ('', excluded.user_id)))",
+                 WHERE agents.merged_into_agent_id IS NULL AND (agents.retired=1 OR (agents.revision=0 AND agents.user_id IN ('', excluded.user_id)))",
                 &[
                     agent_id,
                     user_id,

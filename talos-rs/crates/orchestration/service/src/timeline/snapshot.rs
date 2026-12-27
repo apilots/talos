@@ -73,36 +73,95 @@ impl TimelineEventService {
         last_completed_event_seq: i64,
     ) -> TalosResult<ActiveTurnSnapshot> {
         let through = TimelineEventId::from(active_turn.last_event_id.clone()).event_seq()?;
-        let (checkpoint, mut pending_input) = self
-            .turn_checkpoint_with_pending(&active_turn.identity, through)
+        let scope = self
+            .history_source(&active_turn.identity.session_id)
             .await?;
-        if active_turn.state != ActiveTurnState::WaitingForInput {
-            pending_input = None;
+        // The owner can answer the exact pending action without reading the
+        // private brief, checkpoint, or tool events.
+        if scope.session_kind == talos_types::SessionKind::Work {
+            let pending_input = if active_turn.state == ActiveTurnState::WaitingForInput {
+                self.active_waiting_input(&scope, &active_turn.identity)
+                    .await?
+            } else {
+                None
+            };
+            return Ok(ActiveTurnSnapshot {
+                active_turn,
+                last_sequence: 0,
+                last_event_seq: through,
+                messages: vec![],
+                metrics: Default::default(),
+                pending_input,
+                notices: vec![],
+            });
         }
-        let mut notices = self
-            .turn_notices(std::slice::from_ref(&active_turn.identity), through)
-            .await?;
-        // These placement notices precede the resumable cursor but have no
-        // admitted Turn of their own, so the completed page cannot carry them.
-        let preceding = self
-            .unadmitted_placement_notices(
-                &active_turn.identity.session_id,
-                last_completed_event_seq,
-                through,
-                through,
-            )
-            .await?;
-        notices.extend(preceding.into_iter().filter(|event| {
-            matches!(&event.event, TimelineEventPayload::SystemNotice(notice)
-                if matches!(notice.notice.content, SystemNoticeContent::GitPlacement(_)))
-        }));
-        notices.sort_by_key(|notice| notice.event_seq);
+        let (last_sequence, messages, metrics, pending_input) =
+            if scope.session_kind == talos_types::SessionKind::Primary {
+                // Never reduce raw execution events into a public Primary active snapshot.
+                let messages = self
+                    .turn_visible_messages(
+                        &scope,
+                        std::slice::from_ref(&active_turn.identity.turn_id),
+                        through,
+                    )
+                    .await?
+                    .remove(&active_turn.identity.turn_id)
+                    .unwrap_or_default();
+                let pending_input = if active_turn.state == ActiveTurnState::WaitingForInput {
+                    self.active_waiting_input(&scope, &active_turn.identity)
+                        .await?
+                } else {
+                    None
+                };
+                (
+                    0,
+                    messages,
+                    talos_agent_api::AgentRunMetrics::default(),
+                    pending_input,
+                )
+            } else {
+                let (checkpoint, mut pending_input) = self
+                    .turn_checkpoint_with_pending(&active_turn.identity, through)
+                    .await?;
+                if active_turn.state != ActiveTurnState::WaitingForInput {
+                    pending_input = None;
+                }
+                (
+                    checkpoint.last_sequence,
+                    checkpoint.messages,
+                    checkpoint.metrics,
+                    pending_input,
+                )
+            };
+        let notices = if through > 0 {
+            let mut notices = self
+                .turn_notices(std::slice::from_ref(&active_turn.identity), through)
+                .await?;
+            // These placement notices precede the resumable cursor but have no
+            // admitted Turn of their own, so the completed page cannot carry them.
+            let preceding = self
+                .unadmitted_placement_notices(
+                    &active_turn.identity.session_id,
+                    last_completed_event_seq,
+                    through,
+                    through,
+                )
+                .await?;
+            notices.extend(preceding.into_iter().filter(|event| {
+                matches!(&event.event, TimelineEventPayload::SystemNotice(notice)
+                    if matches!(notice.notice.content, SystemNoticeContent::GitPlacement(_)))
+            }));
+            notices.sort_by_key(|notice| notice.event_seq);
+            notices
+        } else {
+            Vec::new()
+        };
         Ok(ActiveTurnSnapshot {
             active_turn,
-            last_sequence: checkpoint.last_sequence,
+            last_sequence,
             last_event_seq: through,
-            messages: checkpoint.messages,
-            metrics: checkpoint.metrics,
+            messages,
+            metrics,
             pending_input,
             notices,
         })

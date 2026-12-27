@@ -1005,6 +1005,10 @@ async fn product_http_agent_management_uses_selected_product_scope_and_rejects_m
             "agent/delete",
             serde_json::json!({"agentRef":agent_ref,"expectedDefinitionRevision":2}),
         ),
+        (
+            "agent/send",
+            serde_json::json!({"agentRef":agent_ref,"clientRequestId":"req-1","text":"hello"}),
+        ),
     ];
     for (method, params) in &cases {
         let expected = serde_json::to_value(

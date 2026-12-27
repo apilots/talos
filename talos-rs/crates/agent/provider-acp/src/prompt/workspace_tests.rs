@@ -165,6 +165,7 @@ async fn system_prompt_preserves_delivered_instructions_revision_across_unapplie
     std::fs::write(&identity, "Act as v1.").unwrap();
 
     let session = AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         workspace: talos_config::EffectiveWorkspace {
             workspace_id: "ws-1".into(),
             user_id: "user-1".into(),

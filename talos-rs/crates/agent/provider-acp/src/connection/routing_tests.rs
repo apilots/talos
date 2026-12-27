@@ -18,7 +18,7 @@ fn assert_full(error: Error) {
 async fn update_and_reply_compete_for_one_slot_without_losing_overflow_or_idle() {
     let routes = Routes::default();
     let id = schema::SessionId::new("last-slot");
-    let (mut rx, _, _guard) = register(&routes, &id, vec![], None).unwrap();
+    let (mut rx, _, _guard) = register(&routes, &id, vec![], None, None).unwrap();
     let permits: Vec<_> = (1..SESSION_EVENT_CAPACITY)
         .map(|_| reserve_reply(&routes, &id).unwrap())
         .collect();
@@ -74,7 +74,7 @@ async fn update_and_reply_compete_for_one_slot_without_losing_overflow_or_idle()
 fn closed_receiver_is_not_queue_pressure() {
     let routes = Routes::default();
     let id = schema::SessionId::new("closed");
-    let (rx, _, _guard) = register(&routes, &id, vec![], None).unwrap();
+    let (rx, _, _guard) = register(&routes, &id, vec![], None, None).unwrap();
     drop(rx);
     let error = reserve_reply(&routes, &id).err().unwrap();
     assert_eq!(error.code, Error::invalid_request().code);

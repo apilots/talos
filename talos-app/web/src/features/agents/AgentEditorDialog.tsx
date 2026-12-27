@@ -20,12 +20,14 @@ import { AgentAvatar } from "./AgentAvatar";
 import { AgentAvatarEditor } from "./AgentAvatarEditor";
 import { AgentProviderSelect } from "./AgentProviderSelect";
 import { defaultAgentAvatar } from "./avatar-options";
-import { useAgentProviders } from "./queries";
+import { useAgentProviders, useAgentTeams } from "./queries";
 
-export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onSaved, onClose, onCopy, onDelete }: {
+export function AgentEditorDialog({ value, duplicate = false, initialNodeId, initialTeamId, teams: initialTeams, onSaved, onClose, onCopy, onDelete }: {
   value?: AppProtocol.AgentInfo;
   duplicate?: boolean;
   initialNodeId?: string;
+  initialTeamId?: string;
+  teams?: AppProtocol.AgentTeam[];
   onSaved: (agent: AppProtocol.AgentInfo) => void;
   onClose: () => void;
   onCopy?: () => void;
@@ -42,6 +44,11 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
   const [id] = useState(() => duplicate || !value ? generateSessionId() : value.summary.agentRef.agentId);
   const [chosenNode, setNodeId] = useState(value?.summary.agentRef.nodeId ?? initialNodeId);
   const nodeId = chosenNode || computers.localNode?.nodeId || (computers.nodes.length === 1 ? computers.nodes[0].nodeId : "");
+  const currentTeams = useAgentTeams(nodeId, Boolean(initialTeams && !editing && nodeId && initialTeams[0]?.nodeId !== nodeId));
+  const teams = initialTeams?.[0]?.nodeId === nodeId ? initialTeams : currentTeams.data?.data;
+  const defaultTeamId = teams?.find(team => team.isDefault)?.teamId ?? teams?.[0]?.teamId ?? "";
+  const [selectedTeam, setTeamId] = useState(value?.summary.teamId ?? initialTeamId ?? defaultTeamId);
+  const teamId = teams?.some(team => team.teamId === selectedTeam) ? selectedTeam : defaultTeamId;
   const [name, setName] = useState(value ? duplicate ? t("copyName", { name: value.summary.name }) : value.summary.name : "");
   const identityDoc = useWorkspaceDoc("identity", confirmed?.summary.agentRef ?? value?.summary.agentRef ?? { nodeId, agentId: id }, Boolean(confirmed ?? value));
   const [identity, setIdentity] = useState<string>();
@@ -69,7 +76,7 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
       const fields = { agentRef: { nodeId, agentId: id }, name: name.trim(), enabled: initial?.definition.enabled ?? true, description: initial?.definition.description ?? "", avatar, modelSelection: draftSelection ?? null };
       const saved = editing
         ? api.update({ ...fields, expectedDefinitionRevision: editing.definition.definitionRevision, expectedMetadataRevision: editing.summary.metadata?.metadataRevision ?? null })
-        : api.create({ ...fields, providerKind: provider });
+        : api.create({ ...fields, providerKind: provider, teamId: teamId || null });
       const agent = await saved;
       setIdentity(identityContent);
       setConfirmed(agent);
@@ -101,9 +108,10 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
       <label className="agent-field">{t("name")}<Input autoFocus maxLength={256} onChange={event => setName(event.target.value)} value={name} /></label>
       <div className="agent-field"><div className="flex items-center justify-between gap-3"><label htmlFor="agent-identity">{t("identity")}</label><EditorModeSwitch mode={identityMode} setMode={setIdentityMode} /></div>{identityMode === "edit" ? <Textarea id="agent-identity" className="min-h-[94px] max-h-40 sm:max-h-56 resize-y" onChange={event => setIdentity(event.target.value)} placeholder={t("instructionsPlaceholder")} value={identityContent} /> : <MarkdownPreview className="mt-0 min-h-[94px] max-h-40 sm:max-h-56 overflow-y-auto rounded-[10px] p-3 font-normal" emptyText={t("workspaceDocs:emptyPreview")} text={identityContent} />}</div>
       <div className="agents-form-grid">
-        <div className="agent-field"><label id="agent-computer-label">{t("computer")}</label><Select aria-label={t("computer")} disabled={bindingFixed} onValueChange={next => { if (next !== nodeId && avatar.type === "image") setAvatar(defaultAgentAvatar); setNodeId(next); setDraftSelection(undefined); }} options={computers.nodes.map(computer => ({ value: computer.nodeId, label: computer.displayName }))} value={nodeId} /></div>
+        <div className="agent-field"><label id="agent-computer-label">{t("computer")}</label><Select aria-label={t("computer")} disabled={bindingFixed} onValueChange={next => { if (next !== nodeId && avatar.type === "image") setAvatar(defaultAgentAvatar); setNodeId(next); setTeamId(""); setDraftSelection(undefined); }} options={computers.nodes.map(computer => ({ value: computer.nodeId, label: computer.displayName }))} value={nodeId} /></div>
         <div className="agent-field"><label>{t("provider")}</label><AgentProviderSelect disabled={bindingFixed} onChange={next => { setProvider(next); setDraftSelection(undefined); }} providers={available ? providers.data?.data : undefined} value={provider} /></div>
       </div>
+      {!bindingFixed && teams && teams.length > 0 ? <div className="agent-field"><label>{t("team")}</label><Select aria-label={t("team")} onValueChange={setTeamId} options={teams.map(team => ({ value: team.teamId, label: team.name }))} value={teamId || defaultTeamId} /></div> : null}
       <div className="agent-model-field"><span>{t("model")}</span>
         {catalog.isLoading ? <span role="status">{t("loading")}</span> : <ComposerModelPicker models={modelPickerOptions(catalog.data?.models)} selectedModel={model ? modelRefKey(model) : undefined}
           reasoningLevel={effort} disabled={!providerAvailable || (!kernel && !nativeSelection)}

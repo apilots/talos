@@ -17,6 +17,7 @@ interface MessageListProps {
   actions?: ReactNode;
   renderTurnActions?: (turnId: string, standalone: boolean) => ReactNode;
   liveUpdatesPaused?: boolean;
+  presentation?: "standard" | "agent";
 }
 
 export function MessageList({
@@ -26,6 +27,7 @@ export function MessageList({
   actions,
   renderTurnActions,
   liveUpdatesPaused,
+  presentation = "standard",
 }: MessageListProps) {
   const { t } = useTranslation("chat");
   const copyBlockLabel = t("copyBlock");
@@ -66,6 +68,7 @@ export function MessageList({
               key={block.id}
               liveUpdatesPaused={liveUpdatesPaused}
               notHelpfulLabel={notHelpfulLabel}
+              presentation={presentation}
               renderResponseActions={turnId && renderTurnActions ? (standalone) => renderTurnActions(turnId, standalone) : undefined}
               showWaitingIndicator={index >= lastUserIndex && !showingWaitStatus}
             />
@@ -89,6 +92,7 @@ export function MessageList({
         }
         const copyText = blockToMarkdown(block);
         if (block.kind === "tool") {
+          if (presentation === "agent") return null;
           return (
             <CopyableBlock copyLabel={copyBlockLabel} copyText={copyText} copiedLabel={copiedBlockLabel} key={block.id}>
               <ToolCallBlock
@@ -106,11 +110,27 @@ export function MessageList({
           );
         }
 
+        if (block.kind === "thinking" && presentation === "agent") {
+          return null;
+        }
+
         if (block.kind === "status") {
+          if (presentation === "agent" && block.variant === "thinking") {
+            return (
+              <StatusMessageBlock
+                detail={block.detail}
+                key={block.id}
+                presentation={presentation}
+                title={block.title}
+                variant={block.variant}
+              />
+            );
+          }
           return (
             <CopyableBlock copyLabel={copyBlockLabel} copyText={copyText} copiedLabel={copiedBlockLabel} key={block.id}>
               <StatusMessageBlock
                 detail={block.detail}
+                presentation={presentation}
                 title={block.title}
                 variant={block.variant}
               />

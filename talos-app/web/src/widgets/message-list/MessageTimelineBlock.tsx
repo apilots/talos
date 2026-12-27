@@ -27,6 +27,7 @@ interface MessageTimelineBlockProps {
   notHelpfulLabel: string;
   showWaitingIndicator?: boolean;
   liveUpdatesPaused?: boolean;
+  presentation?: "standard" | "agent";
 }
 
 const FINAL_ANSWER_REPLAY_CHUNK_SIZE = 24;
@@ -41,6 +42,7 @@ export function MessageTimelineBlock({
   notHelpfulLabel,
   showWaitingIndicator = true,
   liveUpdatesPaused = false,
+  presentation = "standard",
 }: MessageTimelineBlockProps) {
   const { t } = useTranslation("chat");
   const items = block.items.filter(
@@ -74,15 +76,27 @@ export function MessageTimelineBlock({
   const showEarlier = expanded && visibleRows.length < rows.length;
   const showWorkingIndicator = expanded && live && showWaitingIndicator && answers.length === 0 &&
     inputRows.length === 0 && rows.length > 0;
+  const showAgentThinking = presentation === "agent" && live && showWaitingIndicator && answers.length === 0 &&
+    inputRows.length === 0;
   const waitingForUpdate = activeItems.every((item) => item.kind === "reasoning");
 
-  if (!block.error && items.length === 0 && !responseActions) {
+  if (presentation === "agent") {
+    if (!block.error && answers.length === 0 && !responseActions && !showAgentThinking) {
+      return null;
+    }
+  } else if (!block.error && items.length === 0 && !responseActions) {
     return null;
   }
 
   return (
     <div className="space-y-2">
-      {rows.length > 0 || timing.outcome === "processInterrupted" ? (
+      {showAgentThinking ? (
+        <div className="flex items-center gap-2.5 px-1 py-2 text-sm text-muted" data-testid="agent-thinking-indicator">
+          <span aria-hidden="true" className="inline-block size-2 shrink-0 rounded-full bg-brand motion-safe:animate-pulse" />
+          <span role="status">{t("timelineThinking")}</span>
+        </div>
+      ) : null}
+      {presentation === "standard" && (rows.length > 0 || timing.outcome === "processInterrupted") ? (
         <div>
           <TimelineProcessHeader
             expanded={expanded}
@@ -172,7 +186,7 @@ export function MessageTimelineBlock({
                   className="mt-2 inline-block size-1.5 rounded-full bg-brand motion-safe:animate-pulse"
                 />
               ) : null}
-              {block.metrics && index === answers.length - 1 ? <TurnMetricsFooter metrics={block.metrics} /> : null}
+              {presentation === "standard" && block.metrics && index === answers.length - 1 ? <TurnMetricsFooter metrics={block.metrics} /> : null}
             </section>
           </CopyableBlock>
         );

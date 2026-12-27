@@ -50,6 +50,7 @@ async fn management_retries_confirm_commits_without_overwriting_stale_changes() 
             file_id: avatar.file_id,
         },
         model_selection: None,
+        team_id: None,
     };
     // A rejected create must leave the same name available to a different Agent ID.
     let providers = runtime
@@ -150,12 +151,16 @@ async fn deleted_agent_keeps_history_until_owner_deletes_the_session() {
     use talos_store::session::SessionStore;
     use talos_types::*;
 
-    let (llm, upstream) =
-        crate::tests::spawn_local_chat_llm_fixture("Review session", "Reviewed.").await;
+    let (llm, upstream) = crate::tests::spawn_local_chat_llm_fixture(
+        "Review session",
+        r#"{"v":1,"action":"reply","text":"Reviewed."}"#,
+    )
+    .await;
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "deleted-agent-history");
+    // The Agent catalog and the execution journal share the product database.
+    config.apply_derived_paths();
     config.gateway.auth = false;
-    config.storage.connection_string = ":memory:".into();
     config.agent.kernel.plugins.sources.clear();
     config.agent.kernel.plugins.roots.clear();
     config.llm = llm;
@@ -184,6 +189,7 @@ async fn deleted_agent_keeps_history_until_owner_deletes_the_session() {
                     color: AgentAvatarColor::Ink,
                 },
                 model_selection: None,
+                team_id: None,
             },
         )
         .await
@@ -233,19 +239,20 @@ async fn deleted_agent_keeps_history_until_owner_deletes_the_session() {
     })
     .await
     .expect("Execution runtime did not finish the Agent turn");
-    // Draining shuts down delivery permanently. This runtime must still admit deletion.
+    // A delivered Primary terminal still needs its durable public outcome.
+    let scope = journal.session_scope(session_id).await.unwrap().unwrap();
     tokio::time::timeout(Duration::from_secs(10), async {
         while talos_store::test_fixtures::delivery_cursor(&journal, session_id)
             .await
             .unwrap()
             .is_none_or(|cursor| cursor.offset < terminal_offset)
+            || journal.has_unsettled_terminal(&scope).await.unwrap()
         {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await
     .expect("Post-turn execution delivery did not settle");
-    let scope = journal.session_scope(session_id).await.unwrap().unwrap();
     assert_eq!(
         scope.bound_agent_id.as_deref(),
         Some(target.agent_id.as_str())
@@ -261,7 +268,15 @@ async fn deleted_agent_keeps_history_until_owner_deletes_the_session() {
         )
     };
     let before = history().await.unwrap().replay.events;
-    assert!(!before.is_empty());
+    assert!(serde_json::to_string(&before)
+        .unwrap()
+        .contains("Reviewed."));
+    assert!(runtime
+        .service
+        .delete_session(&actor, session_id)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::Conflict));
     runtime
         .service
         .delete_agent(

@@ -377,6 +377,10 @@ fn agent_management_binds_computer_target_from_alias() {
             "agent/delete",
             json!({"agentRef":agent_ref,"expectedDefinitionRevision":2}),
         ),
+        (
+            "agent/send",
+            json!({"agentRef":agent_ref,"clientRequestId":"req-1","text":"hello"}),
+        ),
     ] {
         let mut request = ClientRequest::decode(method, Some(params)).unwrap().params;
         assert_eq!(
@@ -397,6 +401,17 @@ fn agent_management_binds_computer_target_from_alias() {
             "{method}"
         );
     }
+}
+
+#[test]
+fn agent_send_rejects_unknown_attribution_fields() {
+    let params = json!({
+        "agentRef": {"nodeId": "personal-computer", "agentId": "reviewer"},
+        "clientRequestId": "req-1",
+        "text": "hello",
+        "sender": "peer-agent"
+    });
+    assert!(ClientRequest::decode("agent/send", Some(params)).is_err());
 }
 
 #[test]

@@ -373,3 +373,53 @@ async fn forced_adapter_loss_marks_missing_shells_unknown_and_disables_stop_on_r
     drop(adapter2.connection);
     adapter2.driver.abort();
 }
+
+#[tokio::test]
+async fn pi_startup_echo_is_exact_and_consumed_only_once_per_new_session() {
+    use talos_run_control::{ActiveRunControl, RunControlScope};
+
+    let dir = TempDir::new("talos-pi-startup");
+    let control = ActiveRunControl::new(RunControlScope::SessionOperation {
+        session_id: "session".into(),
+        operation_id: "startup".into(),
+    });
+    let launch = AcpAgentConfig::new("python3").args(vec![
+        fixture_script()
+            .with_file_name("agy.py")
+            .to_string_lossy()
+            .into_owned(),
+        dir.path()
+            .join("agent.jsonl")
+            .to_string_lossy()
+            .into_owned(),
+        "--pi-startup".into(),
+    ]);
+    let connection = crate::connection::Connection::start_for_test(launch, true, false, &control)
+        .await
+        .unwrap();
+    let handle = connection.handle().unwrap();
+    let startup = "pi v1.10.0\n---\n";
+    for expected in [
+        vec![startup, "answer"],
+        vec![startup.trim_end(), startup, "answer"],
+    ] {
+        let mut native = handle
+            .create(dir.path(), SessionWork::default(), None)
+            .await
+            .unwrap();
+        for text in expected {
+            let incoming = tokio::time::timeout(Duration::from_secs(3), native.incoming.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let super::super::Incoming::Update(update) = incoming else {
+                panic!("expected update")
+            };
+            let schema::SessionUpdate::AgentMessageChunk(chunk) = *update else {
+                panic!("expected text")
+            };
+            assert_eq!(chunk.content, schema::ContentBlock::from(text));
+        }
+    }
+    connection.shutdown().await.unwrap();
+}

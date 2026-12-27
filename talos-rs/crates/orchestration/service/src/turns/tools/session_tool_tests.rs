@@ -14,6 +14,7 @@ use talos_types::{AgentPath, SessionToolListResult, SessionTreeIdentity};
 
 fn session_ctx(session_id: &str, user_id: &str, workspace_id: &str) -> AgentSessionContext {
     AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         definition: None,
         provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: Some("agent-1".into()),

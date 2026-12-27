@@ -7,6 +7,11 @@ use uuid::Uuid;
 pub enum LocalInputSource<'a> {
     Queue(Option<&'a str>),
     Session(&'a agent_protocol::SessionInputOrigin),
+    Agent {
+        origin: &'a agent_protocol::AgentInputOrigin,
+        command: AgentCommandIdentity,
+        created_at: i64,
+    },
 }
 
 impl Execution {
@@ -30,6 +35,13 @@ impl Execution {
             return Ok(None);
         }
         if let Some(store) = &self.core.execution_store {
+            if crate::settlement::is_primary_context(binding.context())
+                && store
+                    .has_unsettled_terminal(&binding.context().session)
+                    .await?
+            {
+                return Ok(None);
+            }
             if store
                 .cancelled_dispatch_boundary(session_id)
                 .await?
@@ -125,27 +137,50 @@ impl Execution {
         before_commit: Option<crate::TurnBeforeCommit>,
     ) -> TalosResult<StartTurnResponse> {
         let session_id = binding.context().session.session_id.clone();
-        let request_id = format!("req_{}", Uuid::new_v4().simple());
-        let turn_id = format!("turn_{}", Uuid::new_v4().simple());
-        let (queued, session_input) = match source {
-            LocalInputSource::Queue(id) => (id, None),
-            LocalInputSource::Session(origin) => (None, Some(origin.clone())),
+        let mut request_id = format!("req_{}", Uuid::new_v4().simple());
+        let mut turn_id = format!("turn_{}", Uuid::new_v4().simple());
+        let mut timestamp = chrono::Utc::now().timestamp();
+        let mut session_input = None;
+        let mut agent_origin = None;
+        let (message_id, command) = match source {
+            LocalInputSource::Queue(id) => {
+                let command = id.map(|message_id| AgentCommandIdentity {
+                    command: talos_types::IdempotentCommand::TurnSubmission,
+                    idempotency_key: format!("queued:{message_id}"),
+                    request_id: request_id.clone(),
+                    request_hash: String::new(),
+                });
+                (
+                    id.map(str::to_owned)
+                        .unwrap_or_else(|| format!("msg_{}", Uuid::new_v4().simple())),
+                    command,
+                )
+            }
+            LocalInputSource::Session(source) => {
+                session_input = Some(source.clone());
+                (source.history.message_id.clone(), None)
+            }
+            LocalInputSource::Agent {
+                origin: source,
+                command,
+                created_at,
+            } => {
+                if origin.is_some()
+                    || command.request_hash.is_empty()
+                    || binding.context().session.session_kind == talos_types::SessionKind::Standard
+                {
+                    return Err(TalosError::authorization_denied());
+                }
+                agent_origin = Some(source.clone());
+                request_id = command.request_id.clone();
+                turn_id = format!("turn_{}", source.operation_id);
+                timestamp = created_at;
+                (format!("msg_{}", source.operation_id), Some(command))
+            }
         };
-        let message_id = queued
-            .or_else(|| {
-                session_input
-                    .as_ref()
-                    .map(|origin| origin.history.message_id.as_str())
-            })
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("msg_{}", Uuid::new_v4().simple()));
         agent_protocol::validate_user_input(&input)?;
-        let input = agent_protocol::completed_agent_user_input(
-            &turn_id,
-            &message_id,
-            input,
-            chrono::Utc::now().timestamp(),
-        )?;
+        let input =
+            agent_protocol::completed_agent_user_input(&turn_id, &message_id, input, timestamp)?;
         let context = AgentContext {
             turn_id: turn_id.clone(),
             ..binding.context().clone()
@@ -158,15 +193,11 @@ impl Execution {
                 binding,
                 AgentRunParams {
                     session_input,
+                    agent_origin,
                     context,
                     input,
                     subagent_limit,
-                    command: queued.map(|_| AgentCommandIdentity {
-                        command: talos_types::IdempotentCommand::TurnSubmission,
-                        idempotency_key: format!("queued:{message_id}"),
-                        request_id: request_id.clone(),
-                        request_hash: String::new(),
-                    }),
+                    command,
                     automation_origin: origin,
                     intent: AgentRunIntent::Start,
                 },
@@ -223,6 +254,7 @@ impl Execution {
             )?;
             self.admit_input(
                 AgentInputParams {
+                    agent_origin: None,
                     session_input: None,
                     command,
                     provider_kind: session.provider_kind,

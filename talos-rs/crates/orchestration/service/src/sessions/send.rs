@@ -24,13 +24,23 @@ impl TalosService {
             .access
             .load_session_binding(actor, &request.session_id)
             .await?;
+        if target.session_kind != talos_types::SessionKind::Standard
+            || target.tree_root_session_id.is_some()
+        {
+            return Err(TalosError::authorization_denied());
+        }
         let node = talos_types::LOCAL_COMPUTER_ID;
         self.access.ensure_local_access(actor, node).await?;
         if let talos_types::SessionSendInput::Forward { turn, .. } = &request.input {
-            let _source = self
+            let source = self
                 .access
                 .load_session_binding(actor, &turn.session_id)
                 .await?;
+            if source.session_kind != talos_types::SessionKind::Standard
+                || source.tree_root_session_id.is_some()
+            {
+                return Err(TalosError::authorization_denied());
+            }
         }
         let _ownership = self.turns.pin_session(&target.id)?;
         let _guard = self.execution_gate.for_key(node).read_owned().await;

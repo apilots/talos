@@ -29,6 +29,7 @@ pub(crate) enum LocalSandboxTarget {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ToolSandboxContext {
+    session_kind: Option<talos_types::SessionKind>,
     pub(crate) invocation: ToolInvocationIdentity,
     pub(crate) effective_policy: EffectiveToolPermissionPolicy,
     pub(crate) user_mode: UserPermissionMode,
@@ -38,6 +39,7 @@ pub(crate) struct ToolSandboxContext {
 impl ToolSandboxContext {
     pub(crate) fn new(
         invocation: ToolInvocationIdentity,
+        session_kind: Option<talos_types::SessionKind>,
         effective_policy: EffectiveToolPermissionPolicy,
         user_mode: UserPermissionMode,
         platform: Option<SandboxProviderPlatform>,
@@ -58,6 +60,7 @@ impl ToolSandboxContext {
         }
         Ok(Self {
             invocation,
+            session_kind,
             effective_policy,
             user_mode,
             target,
@@ -149,8 +152,12 @@ impl SandboxManager {
                 .env
                 .retain(|name, _| allowed_sandbox_environment(name));
         }
-        if context.invocation.tool_name.eq_ignore_ascii_case("bash") {
+        if context.session_kind == Some(talos_types::SessionKind::Standard)
+            && context.invocation.tool_name.eq_ignore_ascii_case("bash")
+        {
             self.gateway.apply(&mut command.env);
+        } else {
+            talos_types::harness_gateway::HarnessGateway::clear_overrides(&mut command.env);
         }
         match context.target {
             LocalSandboxTarget::Noop => NoopBackend::prepare(command, context),

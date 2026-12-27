@@ -70,14 +70,16 @@ impl SqliteExecutionStore {
         })?;
         let (authorized, original): (bool, Option<String>) = sqlx::query_as(
             "SELECT CASE WHEN s.binding_json IS NOT NULL THEN
-                s.retired=0 AND json_extract(s.binding_json,'$.workspace.user_id')=?2
+                s.retired=0 AND s.kind=?7
+                AND json_extract(s.binding_json,'$.session_kind')=?7
+                AND json_extract(s.binding_json,'$.workspace.user_id')=?2
                 AND json_extract(s.binding_json,'$.provider_kind')=?3
                 AND json_extract(s.binding_json,'$.workspace.workspace_id')=?6
                 AND json_extract(s.binding_json,'$.bound_agent_id') IS ?4
              WHEN s.session_key IS NOT NULL THEN
-                s.retired=0 AND COALESCE(s.workspace_user_id,s.user_id)=?2 AND s.provider_kind=?3 AND s.workspace_id=?6
-                AND (SELECT agent_id FROM agents WHERE pending=0
-                     AND conversation_session_id=COALESCE(s.tree_root_session_id,s.session_key)) IS ?4
+                s.retired=0 AND s.kind=?7 AND COALESCE(s.workspace_user_id,s.user_id)=?2 AND s.provider_kind=?3 AND s.workspace_id=?6
+                AND (SELECT agent_id FROM agent_session_roots WHERE kind=s.kind
+                     AND session_id=COALESCE(s.tree_root_session_id,s.session_key)) IS ?4
              ELSE 1 END, a.request_json
              FROM (SELECT ?1 AS session_key) b LEFT JOIN sessions s USING(session_key)
              LEFT JOIN turn_admissions a ON a.session_id=s.session_key
@@ -89,6 +91,7 @@ impl SqliteExecutionStore {
         .bind(scope.bound_agent_id.as_deref())
         .bind(&key)
         .bind(&scope.workspace.workspace_id)
+        .bind(scope.session_kind.as_str())
         .fetch_one(&self.pool)
         .await
         .map_err(database_error)?;
@@ -136,7 +139,7 @@ mod tests {
     #[tokio::test]
     async fn product_replay_resolves_only_the_original_authorized_command() {
         use agent_protocol::AgentCommandIdentity;
-        use talos_types::IdempotentCommand;
+        use talos_types::{IdempotentCommand, SessionKind};
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("execution.sqlite");
         let store = SqliteExecutionStore::open(&path).await.unwrap();
@@ -169,12 +172,24 @@ mod tests {
             .await
             .unwrap_err()
             .is_code(ErrorCode::PermissionDenied));
-        sqlx::query(
-            "INSERT INTO agents(agent_id,conversation_session_id) VALUES ('owner','unbound')",
+        sqlx::raw_sql(
+            "INSERT INTO agents(agent_id,user_id,conversation_session_id) VALUES ('owner','alice','primary');
+             INSERT INTO sessions(session_key,user_id,workspace_id,provider_kind,kind)
+             VALUES ('primary','alice','workspace','kernel','primary');",
         )
         .execute(&store.pool)
         .await
         .unwrap();
+        unbound.session_id = "primary".into();
+        for kind in [SessionKind::Standard, SessionKind::Work] {
+            unbound.session_kind = kind;
+            assert!(store
+                .command_replay(&unbound, &request)
+                .await
+                .unwrap_err()
+                .is_code(ErrorCode::PermissionDenied));
+        }
+        unbound.session_kind = SessionKind::Primary;
         assert_eq!(
             store.command_replay(&unbound, &request).await.unwrap(),
             None
