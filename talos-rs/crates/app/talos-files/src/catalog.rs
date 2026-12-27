@@ -28,12 +28,18 @@ impl FileService {
         &self,
         id: Option<&str>,
     ) -> TalosResult<Option<BTreeSet<String>>> {
-        let (Some(history), Some(id)) = (self.history.get(), id) else {
+        let Some(id) = id else {
             return Ok(None);
+        };
+        let Some(history) = self.history.get() else {
+            return Ok(Some(BTreeSet::new()));
         };
         let Some(session) = history.session_scope(id).await? else {
             return Ok(Some(BTreeSet::new()));
         };
+        if session.session_kind == talos_types::SessionKind::Primary {
+            return history.primary_file_ids(&session).await.map(Some);
+        }
         let mut ids = BTreeSet::new();
         let mut after_cursor = None;
         loop {

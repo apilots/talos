@@ -111,27 +111,59 @@ impl crate::TalosService {
                 .stop_agent_request(session_id, turn_id)
                 .await?
             {
-                if let Some(automation) = &self.session_automation {
-                    automation.emit(session_id);
-                }
-                let mut result = AgentInterruptOutcome::Cancelled;
-                for target in live {
-                    let binding = self
-                        .access
-                        .load_session_binding(actor, &target.session_id)
-                        .await?;
-                    let outcome = self
-                        .turns
-                        .interrupt_canonical_turn(&binding, &target.turn_id)
-                        .await?;
-                    if matches!(outcome, AgentInterruptOutcome::CleanupUnconfirmed { .. }) {
-                        result = outcome;
-                    }
-                }
-                return Ok(result);
+                return self.interrupt_agent_work(actor, session_id, live).await;
             }
         }
         self.turns.interrupt_canonical_turn(&session, turn_id).await
+    }
+
+    pub(crate) async fn delegation_activity(
+        &self,
+        actor: &crate::Actor,
+        session_id: &str,
+        cancel: Option<&str>,
+    ) -> TalosResult<talos_types::SessionActivityResponse> {
+        let store = self.turns.core.execution_store()?;
+        if let Some(id) = cancel {
+            let live = store.stop_agent_branch(session_id, id).await?;
+            let outcome = self.interrupt_agent_work(actor, session_id, live).await?;
+            if matches!(outcome, AgentInterruptOutcome::CleanupUnconfirmed { .. }) {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::RunCleanupUnconfirmed,
+                    "The Agent has not confirmed cancellation.",
+                ));
+            }
+            self.turns.dispatch_agent_operations().await;
+        }
+        Ok(talos_types::SessionActivityResponse::Delegations {
+            items: store.agent_delegations(session_id).await?,
+        })
+    }
+
+    async fn interrupt_agent_work(
+        &self,
+        actor: &crate::Actor,
+        session_id: &str,
+        live: Vec<AgentTurnRef>,
+    ) -> TalosResult<AgentInterruptOutcome> {
+        if let Some(automation) = &self.session_automation {
+            automation.emit(session_id);
+        }
+        let mut result = AgentInterruptOutcome::Cancelled;
+        for target in live {
+            let binding = self
+                .access
+                .load_session_binding(actor, &target.session_id)
+                .await?;
+            let outcome = self
+                .turns
+                .interrupt_canonical_turn(&binding, &target.turn_id)
+                .await?;
+            if matches!(outcome, AgentInterruptOutcome::CleanupUnconfirmed { .. }) {
+                result = outcome;
+            }
+        }
+        Ok(result)
     }
 
     pub async fn interrupt_turn(

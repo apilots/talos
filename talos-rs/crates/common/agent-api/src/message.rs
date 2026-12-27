@@ -217,6 +217,9 @@ pub struct PrimaryTurnOutcomeNotice {
     pub request_id: Option<String>,
     #[serde(default)]
     pub agent_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub file_ids: Option<Vec<String>>,
     /// Safe public text. Rendered as an assistant reply only when `kind == Reply`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

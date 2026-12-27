@@ -250,6 +250,13 @@ async fn team_lifecycle_handoff_move_and_leader_delete_guard_work_end_to_end() {
 
 #[tokio::test]
 async fn agent_merge_reserves_both_primaries_and_replays_after_cleanup() {
+    for provider in [AgentProviderKind::Kernel, AgentProviderKind::Codex] {
+        merge_through_existing_agent(provider).await;
+    }
+}
+
+async fn merge_through_existing_agent(provider: AgentProviderKind) {
+    use talos_store::agent::AgentStore;
     use talos_types::{
         AgentCreateRequest, AgentMergeRequest, AgentNewSuccessorSpec, AgentReadRequest, AgentRole,
     };
@@ -258,7 +265,8 @@ async fn agent_merge_reserves_both_primaries_and_replays_after_cleanup() {
         Arc::new(talos_store::node::SqliteNodeStore::new(&storage)),
         Default::default(),
     );
-    service = service.with_agent_management(Arc::new(SqliteAgentStore::new(storage.clone())));
+    let catalog = Arc::new(SqliteAgentStore::new(storage.clone()));
+    service = service.with_agent_management(catalog.clone());
     let actor = Actor::regular("alice").with_access_token("alice");
     let avatar = AgentAvatar::Preset {
         shape: AgentAvatarShape::Orbit,
@@ -278,7 +286,9 @@ async fn agent_merge_reserves_both_primaries_and_replays_after_cleanup() {
         team_id: None,
     };
     let source = service.create_agent(&actor, create("alpha")).await.unwrap();
-    let target = service.create_agent(&actor, create("beta")).await.unwrap();
+    let mut existing = create("beta");
+    existing.provider_kind = provider;
+    let target = service.create_agent(&actor, existing).await.unwrap();
     let mut request = AgentMergeRequest {
         agent_ref: source.summary.agent_ref.clone(),
         expected_metadata_revision: source.summary.metadata.unwrap().metadata_revision,
@@ -339,6 +349,23 @@ async fn agent_merge_reserves_both_primaries_and_replays_after_cleanup() {
         }),
         confirm: true,
     };
+    // Lose cleanup acknowledgement after publication, then retry through startup recovery.
+    sqlx::query(
+        "CREATE TRIGGER interrupt_cleanup BEFORE UPDATE OF merge_cleanup ON agents
+        WHEN OLD.merge_cleanup IS NOT NULL AND NEW.merge_cleanup IS NULL
+        BEGIN SELECT RAISE(ABORT, 'interrupted cleanup'); END",
+    )
+    .execute(storage.pool())
+    .await
+    .unwrap();
+    assert!(service.merge_agent(&actor, next.clone()).await.is_err());
+    assert_eq!(catalog.merge_cleanup().await.unwrap().len(), 1);
+    sqlx::query("DROP TRIGGER interrupt_cleanup")
+        .execute(storage.pool())
+        .await
+        .unwrap();
+    service.refresh_local_agent_inventory().await.unwrap();
+    assert!(catalog.merge_cleanup().await.unwrap().is_empty());
     let last = service.merge_agent(&actor, next.clone()).await.unwrap();
     assert!(last.committed);
     assert_eq!(last.history_session_ids, vec![target_session.clone()]);
@@ -355,6 +382,15 @@ async fn agent_merge_reserves_both_primaries_and_replays_after_cleanup() {
         gamma.inherited_session_ids,
         Some(vec![target_session.clone()])
     );
+    let archived = service
+        .sessions
+        .load_record(&target_session)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(archived.provider_kind, provider);
+    assert_eq!(archived.bound_agent_id.as_deref(), Some("beta"));
+    assert_eq!(gamma.definition.provider_kind, AgentProviderKind::Kernel);
     assert!(service
         .sessions
         .ensure_execution_supported(&target_session)

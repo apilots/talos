@@ -132,14 +132,16 @@ async fn execute_step(
         },
         request_id: Some(fact.request.into()),
         agent_ids: vec![],
+        file_ids: None,
         text: None,
         error: None,
     });
     let actions = if work {
-        vec![Action::Finish("passed".into())]
+        vec![Action::Finish("passed".into(), vec![])]
     } else if source.is_some() {
         vec![Action::Assign {
             objective: "test".into(),
+            file_ids: vec![],
             project: None,
         }]
     } else {

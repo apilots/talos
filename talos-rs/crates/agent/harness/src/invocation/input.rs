@@ -11,7 +11,7 @@ use talos_agent::{
 };
 
 pub(super) fn attribute_work(input: &mut AgentMessage, origin: &agent_protocol::AgentInputOrigin) {
-    prepend_context(input, format!("Task from {} (revision {}). Execute the following brief and return results and evidence.\n", origin.sender, origin.revision));
+    prepend_context(input, format!("Task from {} (revision {}). Execute the following brief and return results and evidence. For generated deliverables, mention their exact file IDs in the final result. Omit scratch files.\n", origin.sender, origin.revision));
 }
 
 pub(super) fn prepend_context(input: &mut AgentMessage, prefix: String) {

@@ -36,7 +36,7 @@ impl TurnService {
             }
             after = page.last().cloned();
             for (_, id) in page {
-                if let Err(e) = self.dispatch_agent_operation(&id).await {
+                if let Err(e) = Box::pin(self.dispatch_agent_operation(&id)).await {
                     if !e.is_code(ErrorCode::ActiveTurnRunning)
                         && !e.is_code(ErrorCode::SessionHeld)
                         && !e.is_code(ErrorCode::Conflict)
@@ -82,11 +82,23 @@ impl TurnService {
         if active.is_some() && d.work_id.is_none() {
             return Ok(());
         }
-        let input = AgentUserInput {
+        let mut input = AgentUserInput {
             content: vec![AgentUserContent::Text {
                 text: d.brief.clone(),
             }],
         };
+        if let Some(raw) = &d.file_ids {
+            let ids: Vec<String> = serde_json::from_str(raw).map_err(|error| {
+                talos_error::TalosError::internal_with_source(
+                    "Invalid delegated file references",
+                    error,
+                )
+            })?;
+            input.content.extend(
+                ids.into_iter()
+                    .map(|file_id| AgentUserContent::File { file_id }),
+            );
+        }
         let origin = d.origin();
         if let Some(identity) = active {
             let input = agent_protocol::completed_agent_user_input(
@@ -153,6 +165,13 @@ fn command(delivery: &Delivery, command: IdempotentCommand) -> AgentCommandIdent
         command,
         idempotency_key: format!("agent:{}", delivery.operation_id),
         request_id: delivery.operation_id.clone(),
-        request_hash: format!("{:x}", Sha256::digest(delivery.brief.as_bytes())),
+        request_hash: format!(
+            "{:x}",
+            Sha256::new()
+                .chain_update(delivery.brief.as_bytes())
+                .chain_update([0])
+                .chain_update(delivery.file_ids.as_deref().unwrap_or_default())
+                .finalize()
+        ),
     }
 }

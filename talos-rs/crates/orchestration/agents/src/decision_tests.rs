@@ -23,6 +23,11 @@ fn a_peer_can_ask_its_requester_but_cannot_delegate_back_or_invent_authority() {
         recent_work: vec![],
         confirmed_stop: None,
     };
+    let attach = context
+        .decide(r#"{"v":1,"action":"assign","tasks":[{"objective":"inspect","fileIds":["sent"]}]}"#)
+        .unwrap();
+    assert!(attach.files_allowed(&["sent".into()]));
+    assert!(!attach.files_allowed(&["private".into()]));
     let delegate = r#"{"v":1,"action":"message","requests":[{"agentId":"g1","text":"Check"}]}"#;
     assert!(context.decide(delegate).is_err());
     assert!(context.decide(&delegate.replace("g1", "turing")).is_ok());
@@ -39,4 +44,38 @@ fn a_peer_can_ask_its_requester_but_cannot_delegate_back_or_invent_authority() {
     ] {
         assert!(context.decide(invalid).is_err());
     }
+}
+
+#[test]
+fn review_requires_a_visible_completed_revision_and_never_grants_approval() {
+    let mut context = DecisionContext {
+        agent_id: "linus",
+        question_from: None,
+        requester: None,
+        peers: vec![Peer {
+            agent_id: "turing",
+            name: "Turing",
+            role: "member",
+        }],
+        ancestors: &[],
+        recent_work: vec![WorkSummary {
+            work_id: "patch".into(),
+            revision: 2,
+            objective: "Implement".into(),
+            project_id: None,
+            outcome: Some("Done".into()),
+        }],
+        confirmed_stop: None,
+    };
+    let request = r#"{"v":1,"action":"message","requests":[{"agentId":"turing","text":"Review","review":{"workId":"patch","revision":2}}]}"#;
+    assert!(context.decide(request).is_ok());
+    for invalid in [
+        request.replace("patch", "other"),
+        request.replace(":2", ":1"),
+        request.replace(":2", r#":2,"approved":true"#),
+    ] {
+        assert!(context.decide(&invalid).is_err());
+    }
+    context.recent_work[0].outcome = None;
+    assert!(context.decide(request).is_err());
 }

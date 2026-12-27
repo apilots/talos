@@ -264,7 +264,7 @@ impl TurnService {
                 continue;
             }
             if agent_root {
-                self.settle_agent_terminal(&session, &fact).await?;
+                Box::pin(self.settle_agent_terminal(&session, &fact)).await?;
                 settled_primary_terminal =
                     session.session_kind == talos_types::SessionKind::Primary;
                 continue;

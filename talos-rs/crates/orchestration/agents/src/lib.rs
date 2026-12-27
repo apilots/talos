@@ -9,6 +9,8 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 pub enum Decision {
     Reply {
         text: String,
+        #[serde(default, rename = "fileIds")]
+        file_ids: Vec<String>,
         #[serde(rename = "goalEvidence")]
         goal_evidence: Option<String>,
         #[serde(rename = "loopDecision")]
@@ -32,10 +34,20 @@ pub enum Decision {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Message {
+    #[serde(default)]
+    pub file_ids: Vec<String>,
     pub agent_id: String,
     pub text: String,
     #[serde(default)]
     pub purpose: Purpose,
+    pub review: Option<Review>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Review {
+    pub work_id: String,
+    pub revision: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -51,6 +63,8 @@ pub enum Purpose {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Brief {
+    #[serde(default)]
+    pub file_ids: Vec<String>,
     pub objective: String,
     pub project_id: Option<String>,
 }
@@ -58,6 +72,8 @@ pub struct Brief {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Revision {
+    #[serde(default)]
+    pub file_ids: Vec<String>,
     pub work_id: String,
     pub revision: u64,
     pub objective: String,
@@ -123,16 +139,21 @@ impl DecisionContext<'_> {
         let action = serde_json::from_value(value).map_err(|_| invalid())?;
         if let Some(asking) = self.question_from {
             return match action {
-                Decision::Reply { text, .. } if !text.trim().is_empty() => Ok(Decision::Message {
-                    requests: vec![Message {
-                        agent_id: asking.to_owned(),
-                        text,
-                        purpose: Purpose::Answer,
-                    }],
-                }),
+                Decision::Reply { text, file_ids, .. } if !text.trim().is_empty() => {
+                    Ok(Decision::Message {
+                        requests: vec![Message {
+                            agent_id: asking.to_owned(),
+                            file_ids,
+                            text,
+                            purpose: Purpose::Answer,
+                            review: None,
+                        }],
+                    })
+                }
                 Decision::Message { ref requests }
                     if requests.len() == 1
                         && requests[0].purpose == Purpose::Answer
+                        && requests[0].review.is_none()
                         && requests[0].agent_id == asking
                         && !requests[0].text.trim().is_empty() =>
                 {
@@ -164,6 +185,14 @@ impl DecisionContext<'_> {
                             && self.peers.iter().any(|member| member.agent_id == peer)
                             && self.agent_id != peer
                             && seen.insert(peer)
+                            && request.review.as_ref().is_none_or(|review| {
+                                request.purpose == Purpose::Request
+                                    && self.recent_work.iter().any(|work| {
+                                        work.work_id == review.work_id
+                                            && work.revision == review.revision
+                                            && work.outcome.is_some()
+                                    })
+                            })
                             && match request.purpose {
                                 Purpose::Request => {
                                     self.ancestors.len() < 8 && !self.ancestors.contains(peer)
@@ -191,6 +220,26 @@ impl DecisionContext<'_> {
             return Err(invalid());
         }
         Ok(action)
+    }
+}
+
+impl Decision {
+    /// Only references from this admission may leave the deciding Primary.
+    pub fn files_allowed(&self, available: &[String]) -> bool {
+        let allowed = |ids: &[String]| {
+            let mut seen = HashSet::new();
+            ids.iter()
+                .all(|id| available.contains(id) && seen.insert(id))
+        };
+        match self {
+            Self::Reply { file_ids, .. } => allowed(file_ids),
+            Self::Assign { tasks } => tasks.iter().all(|task| allowed(&task.file_ids)),
+            Self::Continue { tasks } => tasks.iter().all(|task| allowed(&task.file_ids)),
+            Self::Message { requests } => requests.iter().all(|m| {
+                allowed(&m.file_ids) && (m.file_ids.is_empty() || m.purpose != Purpose::Update)
+            }),
+            Self::Cancel { .. } => true,
+        }
     }
 }
 

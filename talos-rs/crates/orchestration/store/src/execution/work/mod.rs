@@ -31,6 +31,7 @@ pub struct Delivery {
     pub project_id: Option<String>,
     pub revision: i64,
     pub brief: String,
+    pub file_ids: Option<String>,
     pub created_at: i64,
 }
 
@@ -233,7 +234,7 @@ impl SqliteExecutionStore {
         turn: &str,
     ) -> TalosResult<()> {
         let changed = sqlx::query(
-            "UPDATE agent_operations AS o SET state='admitted',admitted_turn=?,brief=''
+            "UPDATE agent_operations AS o SET state='admitted',admitted_turn=?,brief='',file_ids=NULL
              WHERE operation_id=? AND request_id=? AND sender=? AND revision=? AND state='pending'
                AND target_session=? AND target_generation=? AND recipient=?
                AND EXISTS(SELECT 1 FROM eligible_agent_deliveries d WHERE d.operation_id=o.operation_id)",
@@ -248,13 +249,27 @@ impl SqliteExecutionStore {
 }
 
 impl SqliteExecutionStore {
-    pub async fn legacy_primary_event(&self, session: &str, offset: i64) -> TalosResult<bool> {
-        sqlx::query_scalar("SELECT primary_legacy_offset>=? FROM sessions WHERE session_key=?")
-            .bind(offset)
-            .bind(session)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(database_error)
+    pub async fn skip_agent_decision(
+        &self,
+        session: &str,
+        turn: &str,
+        offset: i64,
+    ) -> TalosResult<bool> {
+        // Compaction has a terminal journal event for usage accounting but no
+        // assistant decision or Work result. Never interpret its checkpoint.
+        sqlx::query_scalar(
+            "SELECT primary_legacy_offset>=? OR EXISTS(
+            SELECT 1 FROM turn_admissions a WHERE a.session_id=s.session_key
+              AND a.generation=s.generation AND a.turn_id=?
+              AND json_extract(a.request_json,'$.type')='compaction')
+            FROM sessions s WHERE s.session_key=?",
+        )
+        .bind(offset)
+        .bind(turn)
+        .bind(session)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(database_error)
     }
 }
 

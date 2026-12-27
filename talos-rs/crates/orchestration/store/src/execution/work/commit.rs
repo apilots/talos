@@ -13,20 +13,24 @@ pub struct Terminal<'a> {
 
 pub enum Action {
     Assign {
+        file_ids: Vec<String>,
         objective: String,
         project: Option<String>,
     },
     Continue {
+        file_ids: Vec<String>,
         work: String,
         revision: u64,
         objective: String,
     },
     Send {
+        file_ids: Vec<String>,
         recipient: String,
+        review: Option<(String, u64)>,
         text: String,
         purpose: &'static str,
     },
-    Finish(String),
+    Finish(String, Vec<String>),
 }
 
 impl SqliteExecutionStore {
@@ -101,6 +105,7 @@ impl SqliteExecutionStore {
             let cancelled = notice.cloned().map(|mut saved| {
                 saved.kind = talos_agent_api::PrimaryTurnOutcomeKind::Stopped;
                 saved.text = None;
+                saved.file_ids = None;
                 saved.error = None;
                 saved.agent_ids.clear();
                 saved
@@ -117,7 +122,11 @@ impl SqliteExecutionStore {
         for (index, action) in actions.into_iter().enumerate() {
             let id = format!("agent_{}_{}", fact.offset, index);
             match action {
-                Action::Assign { objective, project } => {
+                Action::Assign {
+                    objective,
+                    project,
+                    file_ids,
+                } => {
                     let root = uuid::Uuid::now_v7().to_string();
                     sqlx::query("INSERT INTO agent_work(work_id, owner_id, request_id, current_root, project_id, objective, updated_at)
                         VALUES(?,?,?,?,?,?,?)").bind(&id).bind(fact.agent).bind(fact.request).bind(&root)
@@ -131,11 +140,13 @@ impl SqliteExecutionStore {
                         "work",
                         fact.request,
                         &objective,
+                        &file_ids,
                         Some((&id, 1)),
                     )
                     .await?;
                 }
                 Action::Continue {
+                    file_ids,
                     work,
                     revision,
                     objective,
@@ -159,6 +170,25 @@ impl SqliteExecutionStore {
                             .await
                             .map_err(database_error)?;
                     }
+                    // A user correction can overtake a queued join. Refresh only unclaimed
+                    // returns and invalidate any delivery read before this transaction.
+                    let groups: Vec<i64> = sqlx::query_scalar(
+                        "SELECT DISTINCT r.source_offset FROM agent_operations r
+                         JOIN agent_operations j ON j.operation_id='return_'||r.source_offset
+                         WHERE (r.review_work_id=?1 OR (r.work_id=?1 AND r.file_ids IS NOT NULL))
+                           AND r.revision=?2 AND j.state='pending'",
+                    )
+                    .bind(&work)
+                    .bind(revision as i64)
+                    .fetch_all(&mut *tx)
+                    .await
+                    .map_err(database_error)?;
+                    for group in groups {
+                        let (summary, files) = group_summary(&mut tx, group).await?;
+                        sqlx::query("UPDATE agent_operations SET brief=?,file_ids=?,revision=revision+1 WHERE operation_id=?")
+                            .bind(summary).bind(files).bind(format!("return_{group}"))
+                            .execute(&mut *tx).await.map_err(database_error)?;
+                    }
                     sqlx::query("UPDATE agent_operations SET state='replaced' WHERE work_id=? AND state IN ('pending','admitted')")
                         .bind(&work).execute(&mut *tx).await.map_err(database_error)?;
                     enqueue(
@@ -169,15 +199,21 @@ impl SqliteExecutionStore {
                         "work",
                         fact.request,
                         &objective,
+                        &file_ids,
                         Some((&work, revision as i64 + 1)),
                     )
                     .await?;
                 }
                 Action::Send {
+                    file_ids,
                     recipient,
+                    review,
                     text,
                     purpose,
                 } => {
+                    if review.is_some() && (purpose != "request" || recipient == fact.agent) {
+                        return Err(TalosError::authorization_denied());
+                    }
                     // A question travels on the existing branch. Only its immediate
                     // requester can answer it. Updates are evidence, not new Turns.
                     let request = match purpose {
@@ -204,11 +240,24 @@ impl SqliteExecutionStore {
                         _ => return Err(TalosError::authorization_denied()),
                     };
                     enqueue(
-                        &mut tx, fact, &id, &recipient, purpose, request, &text, None,
+                        &mut tx, fact, &id, &recipient, purpose, request, &text, &file_ids, None,
                     )
                     .await?;
+                    if let Some((work, revision)) = review {
+                        let bound = sqlx::query(
+                            "UPDATE agent_operations SET review_work_id=?1,revision=?2,
+                             brief=json_object('review',json_object('workId',?1,'revision',?2),'text',brief)
+                             WHERE operation_id=?3 AND EXISTS(
+                               SELECT 1 FROM agent_work WHERE work_id=?1 AND revision=?2
+                                 AND owner_id=?4 AND outcome IS NOT NULL)",
+                        ).bind(work).bind(revision as i64).bind(id).bind(fact.agent)
+                            .execute(&mut *tx).await.map_err(database_error)?;
+                        if bound.rows_affected() != 1 {
+                            return Err(conflict());
+                        }
+                    }
                 }
-                Action::Finish(result) => {
+                Action::Finish(result, file_ids) => {
                     let branch: Option<String> = if notice.is_some() {
                         Some(fact.request.to_owned())
                     } else {
@@ -218,7 +267,7 @@ impl SqliteExecutionStore {
                             .fetch_optional(&mut *tx).await.map_err(database_error)?
                     };
                     if let Some(branch) = branch {
-                        finish_branch(&mut tx, fact, &branch, &result).await?;
+                        finish_branch(&mut tx, fact, &branch, &result, &file_ids).await?;
                     }
                 }
             }
@@ -257,20 +306,21 @@ async fn enqueue(
     purpose: &str,
     request: &str,
     text: &str,
+    file_ids: &[String],
     work: Option<(&str, i64)>,
 ) -> TalosResult<()> {
     let result=sqlx::query(
         "INSERT INTO agent_operations(operation_id, source_offset, sender, recipient, purpose, request_id,
-         target_session, target_generation, work_id, revision, brief, created_at)
+         target_session, target_generation, work_id, revision, brief, file_ids, created_at)
          SELECT ?,?,a.agent_id,b.agent_id,?,?,COALESCE(w.current_root,b.conversation_session_id),
-                COALESCE(t.generation,0),w.work_id,?,?,?
+                COALESCE(t.generation,0),w.work_id,?,?,?,?
          FROM agents a JOIN agents b ON a.user_id=b.user_id
          LEFT JOIN agent_work w ON w.work_id=? AND w.owner_id=b.agent_id
          LEFT JOIN sessions t ON t.session_key=COALESCE(w.current_root,b.conversation_session_id)
          WHERE a.agent_id=? AND b.agent_id=? AND NOT a.pending AND NOT b.pending AND NOT a.retired AND NOT b.retired
            AND (a.agent_id=b.agent_id OR (a.team_id=b.team_id AND a.user_id<>'')) AND b.conversation_session_id IS NOT NULL",
     ).bind(id).bind(fact.offset).bind(purpose).bind(request).bind(work.map_or(0,|(_,v)|v))
-        .bind(text).bind(fact.at).bind(work.map(|(id,_)|id)).bind(fact.agent).bind(recipient)
+        .bind(text).bind(encode_files(file_ids)?).bind(fact.at).bind(work.map(|(id,_)|id)).bind(fact.agent).bind(recipient)
         .execute(&mut **tx).await.map_err(database_error)?;
     if result.rows_affected() != 1 {
         return Err(TalosError::authorization_denied());
@@ -278,17 +328,32 @@ async fn enqueue(
     Ok(())
 }
 
+fn encode_files(ids: &[String]) -> TalosResult<Option<String>> {
+    (!ids.is_empty())
+        .then(|| super::super::encode(&ids))
+        .transpose()
+}
+
 async fn finish_branch(
     tx: &mut Transaction<'_, Sqlite>,
     fact: &Terminal<'_>,
     id: &str,
     result: &str,
+    file_ids: &[String],
 ) -> TalosResult<()> {
-    let row: Option<(i64,String,Option<String>,i64)> = sqlx::query_as(
-        "UPDATE agent_operations SET state='completed',result=? WHERE operation_id=? AND recipient=?
+    let row: Option<(i64, String, Option<String>, i64)> = sqlx::query_as(
+        "UPDATE agent_operations SET state='completed',result=?,
+         file_ids=CASE WHEN review_work_id IS NULL THEN ? END WHERE operation_id=? AND recipient=?
          AND state='admitted' AND purpose IN ('work','request')
          RETURNING source_offset,sender,work_id,revision",
-    ).bind(result).bind(id).bind(fact.agent).fetch_optional(&mut **tx).await.map_err(database_error)?;
+    )
+    .bind(result)
+    .bind(encode_files(file_ids)?)
+    .bind(id)
+    .bind(fact.agent)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(database_error)?;
     let Some((group, owner, work, revision)) = row else {
         return Ok(());
     };
@@ -305,7 +370,46 @@ async fn finish_branch(
     join_group(tx, group, &owner, fact.offset, fact.at).await
 }
 
-async fn join_group(
+async fn group_summary(
+    tx: &mut Transaction<'_, Sqlite>,
+    group: i64,
+) -> TalosResult<(String, Option<String>)> {
+    // Keep ordinary text quoted, even if it looks like a review object.
+    let summary = sqlx::query_scalar(
+        "SELECT json_group_array(json_array(recipient,json(payload))) FROM (
+         SELECT o.recipient, CASE
+           WHEN o.state='stopped' THEN json_quote('Cancelled.')
+           WHEN o.review_work_id IS NULL THEN json_quote(o.result)
+           ELSE json_object('review',json_object('workId',o.review_work_id,'revision',o.revision),
+             'result', CASE WHEN w.revision=o.revision AND w.owner_id=o.sender THEN o.result
+                      ELSE 'Revision changed. Fresh review required.' END)
+         END AS payload FROM agent_operations o LEFT JOIN agent_work w ON w.work_id=o.review_work_id
+         WHERE o.source_offset=? AND o.purpose IN ('work','request')
+           AND (o.state='stopped' OR (o.state IN ('completed','failed') AND o.result IS NOT NULL))
+         ORDER BY o.operation_id)",
+    )
+    .bind(group)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(database_error)?;
+    // Only selected results travel back. Pending input files and review evidence
+    // are never inherited by the requester as deliverables.
+    let files = sqlx::query_scalar(
+        "SELECT NULLIF(json_group_array(file_id),'[]') FROM (
+            SELECT DISTINCT f.value AS file_id FROM agent_operations o
+            JOIN json_each(o.file_ids) f LEFT JOIN agent_work w ON w.work_id=o.work_id
+            WHERE o.source_offset=? AND o.state='completed' AND o.review_work_id IS NULL
+              AND (o.purpose='request' OR (o.purpose='work' AND w.owner_id=o.sender AND w.revision=o.revision))
+            ORDER BY file_id)",
+    )
+    .bind(group)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(database_error)?;
+    Ok((summary, files))
+}
+
+pub(super) async fn join_group(
     tx: &mut Transaction<'_, Sqlite>,
     group: i64,
     owner: &str,
@@ -321,23 +425,15 @@ async fn join_group(
     let Some(request) = request else {
         return Ok(());
     };
-    let results: Vec<(String, String)> = sqlx::query_as(
-        "SELECT recipient,result FROM agent_operations
-        WHERE source_offset=? AND state IN ('completed','failed') AND result IS NOT NULL ORDER BY operation_id",
-    )
-    .bind(group)
-    .fetch_all(&mut **tx)
-    .await
-    .map_err(database_error)?;
-    let summary = super::super::encode(&results)?;
+    let (summary, files) = group_summary(tx, group).await?;
     // Each result retains its sender. A join is the owner's own decision input,
     // never authority for one peer to speak on behalf of its siblings.
     sqlx::query("INSERT INTO agent_operations(operation_id,source_offset,sender,recipient,purpose,request_id,
-        target_session,target_generation,revision,brief,created_at)
-        SELECT ?,?,a.agent_id,a.agent_id,'return',?,s.session_key,s.generation,0,?,?
+        target_session,target_generation,revision,brief,file_ids,created_at)
+        SELECT ?,?,a.agent_id,a.agent_id,'return',?,s.session_key,s.generation,0,?,?,?
         FROM agents a JOIN sessions s ON s.session_key=a.conversation_session_id
         WHERE a.agent_id=? AND NOT a.retired AND NOT s.retired")
-        .bind(format!("return_{group}")).bind(source).bind(request).bind(summary).bind(at).bind(owner)
+        .bind(format!("return_{group}")).bind(source).bind(request).bind(summary).bind(files).bind(at).bind(owner)
         .execute(&mut **tx).await.map_err(database_error)?;
     Ok(())
 }

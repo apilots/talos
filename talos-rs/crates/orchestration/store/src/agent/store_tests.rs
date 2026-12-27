@@ -559,6 +559,7 @@ async fn team_move_requires_a_successor_and_preserves_one_leader() {
 
 #[tokio::test]
 async fn agent_merge_preserves_work_and_routine_provenance_and_revalidates_conflicts() {
+    use crate::work::{Action, Terminal};
     use talos_types::{AgentMergeRequest, SessionKind};
     let (storage, store) = store().await;
     let target = |id: &str| AgentRef {
@@ -680,7 +681,7 @@ async fn agent_merge_preserves_work_and_routine_provenance_and_revalidates_confl
         1
     );
     assert!(storage.exists("SELECT 1 FROM agent_work w JOIN agent_work_roots r USING(work_id) WHERE owner_id='beta' AND current_root IS NULL AND r.agent_id='alpha'",&[]).await.unwrap());
-    assert!(storage.exists("SELECT 1 FROM automation_definitions WHERE session_id='b' AND json_extract(body,'$.tokensUsed')=22 AND json_extract(body,'$.latestTurnId') IS NULL AND activation_turn_id IS NULL",&[]).await.unwrap());
+    assert!(storage.exists("SELECT 1 FROM automation_definitions WHERE session_id='b' AND json_extract(body,'$.sessionId')='b' AND status='paused' AND json_extract(body,'$.tokensUsed')=22 AND json_extract(body,'$.latestTurnId') IS NULL AND activation_turn_id IS NULL",&[]).await.unwrap());
     assert!(storage.exists("SELECT 1 FROM inherited_routine_history WHERE session_id='a' AND activation_turn_id='first' AND latest_turn_id='last'",&[]).await.unwrap());
     assert_eq!(
         store.inherited_sessions("alice", "beta").await.unwrap(),
@@ -691,4 +692,59 @@ async fn agent_merge_preserves_work_and_routine_provenance_and_revalidates_confl
         .await
         .unwrap()
         .is_empty());
+
+    // Replaying the first continuation must reserve only one successor root.
+    let dir = tempfile::tempdir().unwrap();
+    let journal = crate::test_fixtures::store_from_pool(
+        &dir.path().join("execution.sqlite"),
+        storage.pool().clone(),
+    );
+    let offset = sqlx::query_scalar(
+        r#"INSERT INTO execution_events(session_id,generation,turn_id,sequence,settlement_json)
+        VALUES('b',0,'resume',1,'{"type":"finished"}') RETURNING event_offset"#,
+    )
+    .fetch_one(storage.pool())
+    .await
+    .unwrap();
+    let fact = Terminal {
+        session: "b",
+        generation: 0,
+        turn: "resume",
+        offset,
+        agent: "beta",
+        request: "resume",
+        at: 2,
+    };
+    for _ in 0..2 {
+        journal
+            .commit_agent_terminal(
+                &fact,
+                None,
+                vec![Action::Continue {
+                    file_ids: vec![],
+                    work: "job".into(),
+                    revision: 1,
+                    objective: "follow up".into(),
+                }],
+            )
+            .await
+            .unwrap();
+    }
+    storage
+        .execute(
+            "UPDATE execution_events SET settled=1 WHERE turn_id='resume'",
+            &[],
+        )
+        .await
+        .unwrap();
+    let jobs = journal.pending_agent_deliveries(None).await.unwrap();
+    assert_eq!(jobs.len(), 1);
+    let delivery = journal.agent_delivery(&jobs[0].1).await.unwrap().unwrap();
+    assert_eq!(delivery.recipient, "beta");
+    assert_eq!(delivery.work_id.as_deref(), Some("job"));
+    assert_ne!(delivery.target_session, "root");
+    assert!(storage.exists("SELECT count(*) FROM agent_session_roots WHERE kind='work'
+        HAVING count(*)=2 AND sum(writable)=1 AND max(session_id=? AND agent_id='beta' AND writable)=1
+        AND max(session_id='root' AND agent_id='alpha' AND NOT writable)=1",
+        &[&delivery.target_session]).await.unwrap());
 }

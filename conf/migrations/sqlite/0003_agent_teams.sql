@@ -46,8 +46,10 @@ CREATE TABLE agent_operations (
     target_session TEXT NOT NULL,
     target_generation INTEGER NOT NULL,
     work_id TEXT REFERENCES agent_work(work_id),
+    review_work_id TEXT REFERENCES agent_work(work_id) CHECK (review_work_id IS NULL OR purpose='request'),
     revision INTEGER NOT NULL,
     brief TEXT NOT NULL,
+    file_ids TEXT CHECK (file_ids IS NULL OR json_type(file_ids)='array'),
     state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','admitted','completed','stopped','replaced','failed')),
     admitted_turn TEXT,
     result TEXT,
@@ -58,6 +60,7 @@ CREATE INDEX agent_operations_group ON agent_operations(source_offset);
 CREATE INDEX agent_operations_turn ON agent_operations(target_session, target_generation, admitted_turn);
 CREATE INDEX agent_operations_request ON agent_operations(request_id, source_offset);
 CREATE INDEX agent_operations_work ON agent_operations(work_id, revision) WHERE work_id IS NOT NULL;
+CREATE INDEX agent_operations_review ON agent_operations(review_work_id, revision) WHERE review_work_id IS NOT NULL;
 
 -- Merged identities remain reserved, even after their definitions are removed.
 ALTER TABLE agents ADD COLUMN merged_into_agent_id TEXT;
@@ -93,18 +96,20 @@ CREATE TABLE inherited_routine_history (
 -- Dispatch and journal admission must authorize the same live target.
 CREATE VIEW eligible_agent_deliveries AS
     SELECT o.operation_id,o.request_id,o.sender,o.recipient,b.user_id,o.purpose,
-           o.target_session,o.target_generation,o.work_id,w.project_id,o.revision,o.brief,o.created_at
+           o.target_session,o.target_generation,o.work_id,w.project_id,o.revision,o.brief,o.file_ids,o.created_at
     FROM agent_operations o JOIN agent_session_roots r ON r.session_id=o.target_session
     JOIN agents b ON b.agent_id=o.recipient AND b.pending=0 AND b.retired=0
     JOIN agents a ON a.agent_id=o.sender AND a.pending=0 AND a.retired=0
     JOIN execution_events e ON e.event_offset=o.source_offset
     JOIN sessions s ON s.session_key=e.session_id AND s.generation=e.generation AND NOT s.retired
     LEFT JOIN agent_work w ON w.work_id=o.work_id
+    LEFT JOIN agent_work reviewed ON reviewed.work_id=o.review_work_id
     LEFT JOIN sessions t ON t.session_key=o.target_session
     WHERE o.state='pending' AND e.settled
       AND r.writable AND r.agent_id=b.agent_id AND a.user_id=b.user_id AND a.user_id=s.user_id
       AND (a.agent_id=b.agent_id OR a.team_id=b.team_id)
       AND COALESCE(t.generation,0)=o.target_generation AND NOT COALESCE(t.retired,0)
+      AND (o.review_work_id IS NULL OR (reviewed.owner_id=o.sender AND reviewed.revision=o.revision AND reviewed.outcome IS NOT NULL))
       AND (o.work_id IS NULL OR (w.revision=o.revision AND w.current_root=o.target_session));
 
 PRAGMA user_version = 3;

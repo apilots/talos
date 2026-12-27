@@ -84,11 +84,13 @@ async fn parallel_handoff(db: &std::path::Path) -> (AgentSessionContext, Termina
         kind: PrimaryTurnOutcomeKind::Handoff,
         request_id: Some("turn".into()),
         agent_ids: vec![],
+        file_ids: None,
         text: None,
         error: None,
     };
     for _ in 0..2 {
         let tasks = ["implement", "review"].map(|objective| Action::Assign {
+            file_ids: vec!["input".into()],
             objective: objective.to_owned(),
             project: None,
         });
@@ -163,17 +165,33 @@ async fn parallel_work_replays_once_and_returns_only_after_both_results() {
     assert_eq!(jobs.len(), 2);
     for (index, (_, id)) in jobs.iter().enumerate() {
         let d = store.agent_delivery(id).await.unwrap().unwrap();
+        assert_eq!(d.file_ids.as_deref(), Some(r#"["input"]"#));
         scope.session_id.clone_from(&d.target_session);
         scope.session_kind = SessionKind::Work;
         let done = run(&store, &scope, Some(d.origin())).await;
         assert!(store.agent_delivery(id).await.unwrap().is_none());
+        let cleared: bool = sqlx::query_scalar(
+            "SELECT file_ids IS NULL FROM agent_operations WHERE operation_id=?",
+        )
+        .bind(id)
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+        assert!(cleared);
         let work = Terminal {
             session: &scope.session_id,
             offset: done,
             ..terminal
         };
         store
-            .commit_agent_terminal(&work, None, vec![Action::Finish(format!("result{index}"))])
+            .commit_agent_terminal(
+                &work,
+                None,
+                vec![Action::Finish(
+                    format!("result{index}"),
+                    vec!["shared".into(), format!("output{index}")],
+                )],
+            )
             .await
             .unwrap();
         sqlx::query("UPDATE execution_events SET settled=1 WHERE event_offset=?")
@@ -189,6 +207,10 @@ async fn parallel_work_replays_once_and_returns_only_after_both_results() {
         .unwrap()
         .unwrap();
     assert_eq!(reply.target_session, "session");
+    assert_eq!(
+        reply.file_ids.as_deref(),
+        Some(r#"["output0","output1","shared"]"#)
+    );
     assert!(store
         .stop_agent_request("foreign", "turn")
         .await
@@ -403,4 +425,64 @@ async fn primary_recall_prioritizes_explicit_ids_and_authorized_archived_summari
         .unwrap();
     assert_eq!(internal.recent[0].work_id, "recent_300");
     assert!(!internal.recent.iter().any(|w| w.work_id == "agent_1_0"));
+}
+
+#[path = "review_tests.rs"]
+mod review;
+
+#[tokio::test]
+async fn cancelling_one_branch_keeps_the_other_result_in_either_order() {
+    for cancel_first in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("execution.sqlite");
+        let (mut scope, terminal, _) = parallel_handoff(&db).await;
+        let store = SqliteExecutionStore::open(&db).await.unwrap();
+        let branches = store.agent_delegations("session").await.unwrap();
+        assert_eq!(branches.len(), 2);
+        assert!(branches.iter().all(|b| b.request_id == "turn" && b.queued));
+        let id = &branches[0].id;
+        assert!(store.stop_agent_branch("foreign", id).await.is_err());
+        let cancel = || store.stop_agent_branch("session", id);
+        if cancel_first {
+            cancel().await.unwrap();
+            assert_eq!(
+                store.agent_delegations("session").await.unwrap(),
+                branches[1..]
+            );
+        }
+        let delivery = store
+            .agent_delivery(&branches[1].id)
+            .await
+            .unwrap()
+            .unwrap();
+        scope.session_id.clone_from(&delivery.target_session);
+        scope.session_kind = SessionKind::Work;
+        let offset = run(&store, &scope, Some(delivery.origin())).await;
+        store
+            .commit_agent_terminal(
+                &Terminal {
+                    session: &scope.session_id,
+                    offset,
+                    ..terminal
+                },
+                None,
+                vec![Action::Finish("Retained".into(), vec!["kept".into()])],
+            )
+            .await
+            .unwrap();
+        sqlx::query("UPDATE execution_events SET settled=1 WHERE event_offset=?")
+            .bind(offset)
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        cancel().await.unwrap();
+        cancel().await.unwrap();
+        assert!(store.agent_delegations("session").await.unwrap().is_empty());
+        assert!(store.agent_delivery(id).await.unwrap().is_none());
+        let pending = store.pending_agent_deliveries(None).await.unwrap();
+        assert_eq!(pending.len(), 1);
+        let reply = store.agent_delivery(&pending[0].1).await.unwrap().unwrap();
+        assert_eq!(reply.file_ids.as_deref(), Some(r#"["kept"]"#));
+        assert!(reply.brief.contains("Retained") && reply.brief.contains("Cancelled."));
+    }
 }

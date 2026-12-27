@@ -414,7 +414,20 @@ where
                     .turn_instructions
                     .as_ref()
                     .ok_or_else(TalosError::authorization_denied)?;
-                let prefix = instructions(params.context.clone(), params.agent_origin).await?;
+                let mut prefix = instructions(params.context.clone(), params.agent_origin).await?;
+                let ids: Vec<_> = input
+                    .blocks
+                    .iter()
+                    .filter_map(|b| match &b.content {
+                        talos_agent_api::AgentMessageBlockContent::UserContent(
+                            talos_agent_api::AgentUserContent::File { file_id },
+                        ) => Some(file_id),
+                        _ => None,
+                    })
+                    .collect();
+                if !ids.is_empty() {
+                    prefix.push_str(&format!("Attached file IDs: {ids:?}\n"));
+                }
                 super::input::prepend_context(&mut input, prefix);
             } else if let Some(origin) = &params.agent_origin {
                 super::input::attribute_work(&mut input, origin);

@@ -45,6 +45,16 @@ pub struct NativeHistoryMessage {
     pub text: String,
 }
 
+/// A public handoff contains no Work Session identity, execution text or peer history.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentDelegation {
+    pub id: String,
+    pub request_id: String,
+    pub agent_id: String,
+    pub queued: bool,
+}
+
 /// Public Session operations never accept a Computer, owner or Agent selector.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -59,6 +69,10 @@ pub struct SessionActivityParams {
 pub enum SessionActivityAction {
     AccountStatus,
     NativeHistory,
+    Delegations,
+    CancelDelegation {
+        id: String,
+    },
     BackgroundWork,
     CancelWork {
         kind: crate::AgentWorkKind,
@@ -84,6 +98,9 @@ pub enum SessionActivityResponse {
     },
     NativeHistory {
         messages: Vec<crate::NativeHistoryMessage>,
+    },
+    Delegations {
+        items: Vec<AgentDelegation>,
     },
     BackgroundWork {
         items: Vec<crate::AgentWorkItem>,

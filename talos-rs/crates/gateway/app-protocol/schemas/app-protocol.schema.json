@@ -590,6 +590,30 @@
       ],
       "type": "object"
     },
+    "AgentDelegation": {
+      "description": "A public handoff contains no Work Session identity, execution text or peer history.",
+      "properties": {
+        "agentId": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "queued": {
+          "type": "boolean"
+        },
+        "requestId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agentId",
+        "id",
+        "queued",
+        "requestId"
+      ],
+      "type": "object"
+    },
     "AgentDeleteRequest": {
       "additionalProperties": false,
       "properties": {
@@ -15629,6 +15653,15 @@
           ],
           "description": "Safe public error when `kind == Failed`."
         },
+        "fileIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "kind": {
           "$ref": "#/definitions/PrimaryTurnOutcomeKind"
         },
@@ -17476,6 +17509,40 @@
           "properties": {
             "type": {
               "enum": [
+                "delegations"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "cancelDelegation"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
                 "backgroundWork"
               ],
               "type": "string"
@@ -17565,6 +17632,27 @@
           },
           "required": [
             "messages",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "items": {
+              "items": {
+                "$ref": "#/definitions/AgentDelegation"
+              },
+              "type": "array"
+            },
+            "type": {
+              "enum": [
+                "delegations"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "items",
             "type"
           ],
           "type": "object"

@@ -227,6 +227,48 @@ impl SqliteExecutionStore {
         tx.commit().await.map_err(database_error)?;
         Ok(result)
     }
+    /// Only direct attachments and explicitly delivered replies enter a Primary Library.
+    /// Read public sources in one generation without opening private journal bodies.
+    pub async fn primary_file_ids(
+        &self,
+        scope: &AgentSessionContext,
+    ) -> TalosResult<std::collections::BTreeSet<String>> {
+        if scope.session_kind != talos_types::SessionKind::Primary {
+            return Err(TalosError::authorization_denied());
+        }
+        let generation = self.history_generation(scope).await?.ok_or_else(expired)?;
+        let (mut tx, _) = self
+            .timeline_transaction(scope, generation, Access::Read)
+            .await?;
+        let ids: Vec<String> = sqlx::query_scalar(
+            "SELECT json_extract(b.value,'$.content.data.fileId')
+             FROM primary_user_inputs u JOIN turn_admissions a
+               ON a.session_id=u.session_id AND a.generation=u.generation AND a.turn_id=u.turn_id
+              AND u.event_offset BETWEEN a.first_offset AND a.last_offset
+             JOIN json_each(a.request_json,'$.params.input.blocks') b
+             WHERE u.session_id=?1 AND u.generation=?2
+               AND json_extract(b.value,'$.content.type')='userContent'
+               AND json_extract(b.value,'$.content.data.type')='file'
+               AND json_type(b.value,'$.content.data.fileId')='text'
+             UNION
+             SELECT f.value FROM timeline t
+             JOIN json_each(t.notice_json,'$.notice.content.data.fileIds') f
+             WHERE t.session_id=?1 AND t.generation=?2 AND f.type='text'
+               AND json_extract(t.notice_json,'$.identity.sessionId')=t.session_id
+               AND json_extract(t.notice_json,'$.identity.turnId')=t.turn_id
+               AND json_extract(t.notice_json,'$.notice.content.type')='primaryOutcome'
+               AND json_extract(t.notice_json,'$.notice.content.data.kind')='reply'
+               AND json_type(t.notice_json,'$.notice.content.data.fileIds')='array'",
+        )
+        .bind(&scope.session_id)
+        .bind(generation as i64)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(ids.into_iter().collect())
+    }
+
     pub async fn timeline_positions(
         &self,
         scope: &AgentSessionContext,

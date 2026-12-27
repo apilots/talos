@@ -404,6 +404,13 @@ async fn normal_and_compaction_usage_replay_after_restart_is_counted_once() {
         let reopened = SqliteExecutionStore::open(&db_path).await.unwrap();
         acknowledge(&reopened, offset).await;
         settle(&reopened, offset).await;
+        assert_eq!(
+            reopened
+                .skip_agent_decision("session", "turn", offset)
+                .await
+                .unwrap(),
+            compaction
+        );
         let rows: Vec<(String, i64, String)> =
             sqlx::query_as("SELECT usage_kind, total_tokens, last_request_id FROM turn_usage")
                 .fetch_all(&reopened.pool)

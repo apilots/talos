@@ -135,6 +135,19 @@ impl crate::TalosService {
             ));
         }
         self.ensure_session_execution_ready(&session).await?;
+        use talos_types::SessionActivityAction as Action;
+        match &params.action {
+            Action::Delegations | Action::CancelDelegation { .. }
+                if session.session_kind != talos_types::SessionKind::Primary =>
+            {
+                return Err(TalosError::authorization_denied())
+            }
+            Action::Delegations => return self.delegation_activity(actor, &session.id, None).await,
+            Action::CancelDelegation { id } => {
+                return self.delegation_activity(actor, &session.id, Some(id)).await
+            }
+            _ => {}
+        }
         let workspace_user_id = self.sessions.workspace_user_id(&session).await?;
         let run = || async {
             let environment = self

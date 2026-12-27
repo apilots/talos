@@ -562,7 +562,7 @@ impl TurnService {
             })?;
             let prepared_patch = if let Some(start_patch) = submission.start_patch {
                 let patch = Self::start_turn_patch(&session, &start_patch)?;
-                self.settle_pending_if_idle(&session_id).await?;
+                Box::pin(self.settle_pending_if_idle(&session_id)).await?;
                 if patch == SessionPatch::default() {
                     None
                 } else {

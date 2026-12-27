@@ -27,6 +27,7 @@ fn declarations() -> Vec<(String, String)> {
         talos_types::AgentQuotaPool,
         talos_types::AgentQuotaPoolState,
         talos_types::AgentQuotaMeter,
+        talos_types::AgentDelegation,
         talos_types::AgentWorkKind,
         talos_types::AgentWorkItem,
         talos_types::NativeHistoryMessage,

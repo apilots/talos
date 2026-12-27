@@ -48,6 +48,7 @@ fn outcome(kind: Kind, text: Option<String>) -> Notice {
         kind,
         request_id: None,
         agent_ids: vec![],
+        file_ids: None,
         text,
         error: None,
     }
@@ -55,17 +56,23 @@ fn outcome(kind: Kind, text: Option<String>) -> Notice {
 
 fn primary_effect(decision: Option<Decision>, peer: bool) -> (Notice, Vec<Action>) {
     let actions = match decision {
-        Some(Decision::Reply { text, .. }) => {
+        Some(Decision::Reply { text, file_ids, .. }) => {
             return if peer {
-                (outcome(Kind::Activity, None), vec![Action::Finish(text)])
+                (
+                    outcome(Kind::Activity, None),
+                    vec![Action::Finish(text, file_ids)],
+                )
             } else {
-                (outcome(Kind::Reply, Some(text)), vec![])
+                let mut answer = outcome(Kind::Reply, Some(text));
+                answer.file_ids = (!file_ids.is_empty()).then_some(file_ids);
+                (answer, vec![])
             }
         }
         Some(Decision::Assign { tasks }) => tasks
             .into_iter()
             .map(|t| Action::Assign {
                 objective: t.objective,
+                file_ids: t.file_ids,
                 project: t.project_id,
             })
             .collect(),
@@ -75,6 +82,7 @@ fn primary_effect(decision: Option<Decision>, peer: bool) -> (Notice, Vec<Action
                 work: t.work_id,
                 revision: t.revision,
                 objective: t.objective,
+                file_ids: t.file_ids,
             })
             .collect(),
         Some(Decision::Message { requests }) => requests
@@ -82,6 +90,8 @@ fn primary_effect(decision: Option<Decision>, peer: bool) -> (Notice, Vec<Action
             .map(|m| Action::Send {
                 recipient: m.agent_id,
                 text: m.text,
+                file_ids: m.file_ids,
+                review: m.review.map(|r| (r.work_id, r.revision)),
                 purpose: match m.purpose {
                     Purpose::Request => "request",
                     Purpose::Clarification => "clarification",
@@ -100,12 +110,14 @@ fn primary_effect(decision: Option<Decision>, peer: bool) -> (Notice, Vec<Action
                     kind: Kind::Failed,
                     request_id: None,
                     agent_ids: vec![],
+                    file_ids: None,
                     text: None,
                     error: Some(error.to_api_error()),
                 },
                 if peer {
                     vec![Action::Finish(
                         "The requested Agent could not complete this request.".into(),
+                        vec![],
                     )]
                 } else {
                     vec![]
@@ -133,7 +145,7 @@ impl TurnService {
             .ok_or_else(TalosError::authorization_denied)?;
         let turn = &fact.identity.turn_id;
         if store
-            .legacy_primary_event(&session.id, fact.cursor.offset)
+            .skip_agent_decision(&session.id, turn, fact.cursor.offset)
             .await?
         {
             return self.complete_settlement(&fact.cursor).await;
@@ -148,13 +160,22 @@ impl TurnService {
             offset: fact.cursor.offset,
             at: fact.occurred_at,
         };
+        let mut files = vec![];
         let answer = if fact.completed {
             store
                 .checkpoint_for_generation(&fact.identity, generation)
                 .await?
                 .filter(|checkpoint| checkpoint.last_sequence == fact.sequence)
                 .map(|checkpoint| {
-                    talos_agent_api::bounded_final_answer(&checkpoint.messages, 32 * 1024)
+                    let answer =
+                        talos_agent_api::bounded_final_answer(&checkpoint.messages, 32 * 1024);
+                    files = referenced_files(
+                        &checkpoint.messages,
+                        turn,
+                        session.session_kind,
+                        &answer.0,
+                    );
+                    answer
                 })
                 .filter(|(text, _)| !text.trim().is_empty())
         } else {
@@ -171,15 +192,20 @@ impl TurnService {
                 if truncated {
                     None
                 } else {
-                    context.decide(&text).ok()
+                    context
+                        .decide(&text)
+                        .ok()
+                        .filter(|choice| choice.files_allowed(&files))
                 }
             });
             let decision = decision.or_else(|| {
                 context.question_from.map(|sender| Decision::Message {
                     requests: vec![talos_agents::Message {
                         agent_id: sender.into(),
+                        file_ids: vec![],
                         text: "Unable to clarify. Report the blocker to the requester.".into(),
                         purpose: Purpose::Answer,
+                        review: None,
                     }],
                 })
             });
@@ -198,7 +224,7 @@ impl TurnService {
                 let target = match action {
                     Action::Send { recipient, .. } => recipient.as_str(),
                     Action::Assign { .. } | Action::Continue { .. } => agent,
-                    Action::Finish(_) => context.requester.unwrap_or(agent),
+                    Action::Finish(..) => context.requester.unwrap_or(agent),
                 };
                 if !notice.agent_ids.iter().any(|id| id == target) {
                     notice.agent_ids.push(target.to_owned());
@@ -211,7 +237,7 @@ impl TurnService {
                 Some((text,false))=>text,
                 None=>"Work ended without a final answer. Report the blocker or choose a different approach.".into(),
             };
-            (None, vec![Action::Finish(evidence)])
+            (None, vec![Action::Finish(evidence, files)])
         };
         // A changed revision or membership invalidates the whole action batch.
         // Settle the original request instead of retrying a stale decision forever.
@@ -253,4 +279,45 @@ impl TurnService {
             None => self.complete_settlement(&fact.cursor).await,
         }
     }
+}
+
+// A file ID in model text is never authority. For Work only a successful typed
+// output explicitly referenced in the final answer may accompany the result.
+fn referenced_files(
+    messages: &[talos_agent_api::AgentMessage],
+    turn: &str,
+    kind: talos_types::SessionKind,
+    answer: &str,
+) -> Vec<String> {
+    use talos_agent_api::AgentMessageBlockContent as Block;
+    use talos_types::{AgentUserContent, SessionKind, TalosContentItem};
+    let mut files = vec![];
+    for block in messages
+        .iter()
+        .filter(|m| m.turn_id == turn)
+        .flat_map(|m| &m.blocks)
+    {
+        match (&block.content, kind) {
+            (Block::UserContent(AgentUserContent::File { file_id }), SessionKind::Primary) => {
+                files.push(file_id.clone())
+            }
+            (Block::ToolResult(result), SessionKind::Work) if !result.is_error => {
+                for item in &result.content {
+                    if let TalosContentItem::Image { file_id, .. } = item {
+                        if !file_id.is_empty()
+                            && answer
+                                .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
+                                .any(|token| token == file_id)
+                        {
+                            files.push(file_id.clone());
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    files.sort_unstable();
+    files.dedup();
+    files
 }
