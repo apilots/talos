@@ -92,3 +92,59 @@ describe("desktop Agent and file list IPC guards", () => {
     expect(() => assertDesktopRendererInvoke("agent/read", { agentRef: { agentId: "reviewer" } })).toThrow();
   });
 });
+
+describe("desktop Agent Work IPC", () => {
+  const agentRef = { nodeId: "local", agentId: "lead" };
+  const member = { successorAgentId: "peer", expectedSuccessorRevision: 0 };
+  const definition = {
+    name: "New", enabled: true, description: "", providerKind: "pi",
+    avatar: { type: "preset", shape: "orbit", color: "blue" }, modelSelection: null,
+  } as const;
+  const newSuccessor = { ...definition, agentId: "new" } satisfies AppProtocol.AgentNewSuccessorSpec;
+  const handoff = { agentRef, expectedLeaderRevision: 1 };
+  const merge = { agentRef, expectedMetadataRevision: 0, confirm: false };
+  const move = { agentRef, expectedMetadataRevision: 2, targetTeamId: "support" };
+  const send = { agentRef, clientRequestId: "request-1", text: "hello" };
+
+  it("accepts scoped Team operations, validated successors and direct messages", () => {
+    for (const [method, params] of [
+      ["agentTeam/list", {}], ["agentTeam/list", { nodeId: "local" }],
+      ["agentTeam/create", { nodeId: null, teamId: "support", name: "Support" }],
+      ["agent/list", { teamId: "support" }], ["agent/create", { ...definition, agentRef, teamId: "support" }],
+      ["agent/handoff", { ...handoff, ...member }], ["agent/handoff", { ...handoff, newSuccessor }],
+      ["agent/merge", { ...merge, ...member }], ["agent/merge", { ...merge, newSuccessor, confirm: true }],
+      ["agent/moveTeam", { ...move, successorAgentId: null, expectedSuccessorRevision: null }],
+      ["agent/moveTeam", { ...move, ...member }], ["agent/send", send],
+    ] as const) {
+      expect(() => assertDesktopRendererInvoke(method, params)).not.toThrow();
+    }
+  });
+
+  it("rejects invalid scope, ambiguous successors, unsafe revisions and forged authority", () => {
+    for (const [method, params] of [
+      ["agentTeam/list", { nodeId: 42 }], ["agentTeam/create", { name: " " }],
+      ["agentTeam/create", { name: "Team", userId: "other" }],
+      ["agent/list", { teamId: false }], ["agent/create", { ...definition, agentRef, teamId: [] }],
+      ["agent/handoff", handoff], ["agent/handoff", { ...handoff, ...member, newSuccessor }],
+      ["agent/handoff", { ...handoff, newSuccessor: { ...newSuccessor, providerKind: "other" } }],
+      ["agent/merge", { ...merge, ...member, confirm: "yes" }],
+      ["agent/merge", { ...merge, ...member, expectedMetadataRevision: -1 }],
+      ["agent/moveTeam", { ...move, successorAgentId: "peer" }],
+      ["agent/moveTeam", { ...move, ...member, expectedSuccessorRevision: 2 ** 53 }],
+      ["agent/send", { ...send, text: 1 }], ["agent/send", { ...send, origin: "agent" }],
+    ] as const) {
+      expect(() => assertDesktopRendererInvoke(method, params)).toThrow("Invalid desktop renderer params");
+    }
+  });
+
+  it("scopes public exchange and delegation actions to their required identifiers", () => {
+    const activity = (action: unknown) => assertDesktopRendererInvoke("session/activity", { sessionId: "primary", action });
+    for (const action of [{ type: "delegations" }, { type: "exchange", requestId: "one" }, { type: "cancelDelegation", id: "two" }]) {
+      expect(() => activity(action)).not.toThrow();
+    }
+    for (const action of [{ type: "delegations", id: "other" }, { type: "exchange", requestId: " " },
+      { type: "exchange", requestId: "one", userId: "other" }, { type: "cancelDelegation", id: 1 }]) {
+      expect(() => activity(action)).toThrow("Invalid desktop renderer params");
+    }
+  });
+});
