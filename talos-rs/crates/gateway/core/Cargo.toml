@@ -23,7 +23,7 @@ async-trait = "0.1"
 talos-service = { workspace = true, features = ["test-support"] }
 mockall = "0.12"
 agent-protocol = { workspace = true }
-talos-agent = { path = "../../agent/harness" }
+talos-agent = { path = "../../agent/core" }
 talos-agent-kernel = { workspace = true }
 talos-agent-provider-kernel = { workspace = true }
 talos-llm-provider = { path = "../../common/llm/provider" }

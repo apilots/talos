@@ -20,11 +20,13 @@
 
 ## Agent execution
 
-All crates under `crates/agent/*` are strictly stateless with zero `talos-store` or
-`sqlx` dependencies. Durable execution persistence is inverted through the
-`ExecutionEventJournal` trait, implemented privately inside `talos-service::turns::invocation`.
+The Harness owns execution state. Agent Core, Kernel and Provider adapters have
+no dependency on Store or SQL. A Provider can hold live Session handles.
 
-- `crates/agent/harness/` (`talos-agent`): strictly stateless `AgentProvider` SPI,
+- `crates/agent/harness/` (`talos-harness`) owns local admission, Subagent
+  control, invocation and recovery. It implements `ExecutionEventJournal`
+  through the existing execution Store.
+- `crates/agent/core/` (`talos-agent`): strictly stateless `AgentProvider` SPI,
   `ProviderInstanceKey`, `ExecutionEventJournal` dependency-inversion trait, and
   `AgentEventPipeline` / `AgentEventSink`.
 - `crates/agent/kernel/` (`talos-agent-kernel`): stateless model-driven reasoning
@@ -38,7 +40,7 @@ All crates under `crates/agent/*` are strictly stateless with zero `talos-store`
 
 - `crates/infra/`: errors (`error`), configuration (`config`), logging (`logging`), storage (`storage`), authentication (`auth`), automation (`automation`), and system metadata (`system-info`).
 - `crates/infra/system-info/`: bounded Linux/macOS hardware collection (`collect()` using `sysinfo` and `wgpu`). Identity, authorization, and heartbeat remain with their existing owners.
-- `crates/cognition/memory/`: typed memory documents (`MemoryRecord`, `MemoryKind`, `MemoryProducer`) and reader/writer ports; `talos-service::sessions::dream` selects eligible Sessions and acknowledges consumption, `turns::dream` coordinates formation and receipts, `turns::invocation::dream` runs bounded Provider formation when `AgentCapabilities::dream_memory` is true, and `talos-store` owns the derived SQLite FTS5 index.
+- `crates/cognition/memory/`: typed memory documents (`MemoryRecord`, `MemoryKind`, `MemoryProducer`) and reader/writer ports; `talos-service::sessions::dream` selects eligible Sessions and acknowledges consumption, the Harness coordinates receipts and runs bounded Provider formation when `AgentCapabilities::dream_memory` is true, and `talos-store` owns the derived SQLite FTS5 index.
 - `crates/action/`: tools, Skills, plugins, MCP, permission policy, sandbox execution, and browser host backends (`crates/action/browser/`, with no gateway dependency).
 
 ## Orchestration, connections, and gateways
@@ -61,7 +63,7 @@ All crates under `crates/agent/*` are strictly stateless with zero `talos-store`
   feature-gated `test_support/`, and seven core domains:
   1. `agents/` (user-defined Agents, catalog, definitions, `RetiredHarnesses` single shutdown owner, `RuntimeAgentFactory` trait and concrete `ProviderBinder`),
   2. `sessions/` (CRUD, settings, history, title retention `title.rs`, Dream maintenance `dream.rs`, `send.rs`, `fork.rs`, child tree, deletion),
-  3. `turns/` (single Turn orchestration path: typed `ExecutionCapabilities` / `ExecutionMode` (`Bare | Management | ManagementJournal | Live`), `ExecutionAttachment`, admission, `session_gate.rs` + `session_gate/marker.rs`, delivery, recovery, `dream.rs`, `reflection.rs`, `queue/`, `subagent/`, `tools/`, and private `invocation/` implementing `AgentHarness` and `ExecutionEventJournal`),
+  3. `turns/` (authorized Turn commands, resource binding, Session tools, Timeline delivery, product settlement, Dream and reflection),
   4. `timeline/` (strictly read-only Store queries, cursor, subscription, post-commit replay/broadcast, snapshot),
   5. `automation/` (goals, jobs, scheduler, actions, dispatch),
   6. `workspace/` (`fs/`, `worktree/`, `memory/`, `skills/`, `docs/`),

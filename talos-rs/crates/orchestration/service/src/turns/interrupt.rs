@@ -14,6 +14,7 @@ impl TurnService {
         let identity = AgentTurnRef::new(&session.id, turn_id);
         let terminal_waiter = self.delivery.terminal_commit_waiter(&identity);
         let cleanup = match self
+            .execution()
             .interrupt_turn(
                 AgentInterruptParams {
                     provider_kind: session.provider_kind,

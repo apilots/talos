@@ -1,0 +1,420 @@
+use std::collections::HashSet;
+use std::sync::{Arc, RwLock};
+
+use super::BoundSession;
+#[cfg(any(test, feature = "test-support"))]
+use crate::session_gate::RunAdmission;
+use crate::session_gate::SessionGate;
+use agent_protocol::{AgentContext, AgentHarness, AgentSessionContext, NodeEnvironment};
+use talos_agent::ProviderInstanceKey;
+#[cfg(any(test, feature = "test-support"))]
+use talos_agent_api::AgentTurnRef;
+use talos_config::Config;
+use talos_error::{ErrorCode, TalosError, TalosResult};
+use tokio_util::sync::CancellationToken;
+
+use super::LocalResourceBinder;
+
+pub fn session_instance_key(session: &AgentSessionContext) -> ProviderInstanceKey {
+    ProviderInstanceKey::for_session(session.provider_kind, session.bound_agent_id.as_deref())
+}
+
+pub(super) fn invalid_request() -> TalosError {
+    TalosError::new(ErrorCode::InvalidRequest, "Agent request is invalid")
+}
+
+pub fn execution_unavailable() -> TalosError {
+    TalosError::new(
+        ErrorCode::ServiceUnavailable,
+        "Execution runtime is unavailable",
+    )
+}
+
+/// Focused execution core holding only execution resources, `SessionGate`,
+/// `SessionOwner`, coordinator `peer_id`, and lifecycle cancellation.
+#[derive(Clone)]
+pub struct ExecutionCore {
+    pub session_gate: SessionGate,
+    pub ownership: Arc<RwLock<crate::SessionExecutionOwnership>>,
+    pub execution_store: Option<Arc<talos_store::SqliteExecutionStore>>,
+    pub harnesses: Option<crate::InstanceHarnesses>,
+    pub management_targets: Option<Arc<HashSet<ProviderInstanceKey>>>,
+    pub config: Option<Arc<RwLock<Config>>>,
+    pub workspace_lock: Option<Arc<talos_agent::AgentWorkspaceLock>>,
+    pub resource_binder: Option<LocalResourceBinder>,
+    pub environment: Option<Arc<dyn NodeEnvironment>>,
+    pub stopped: CancellationToken,
+    #[cfg(any(test, feature = "test-support"))]
+    pub test_faults: Option<Arc<crate::test_support::runtime::TestExecutionFaults>>,
+}
+
+impl ExecutionCore {
+    pub fn new(
+        session_gate: SessionGate,
+        ownership: Arc<RwLock<crate::SessionExecutionOwnership>>,
+    ) -> Self {
+        Self {
+            session_gate,
+            ownership,
+            execution_store: None,
+            harnesses: None,
+            management_targets: None,
+            config: None,
+            workspace_lock: None,
+            resource_binder: None,
+            environment: None,
+            stopped: CancellationToken::new(),
+            #[cfg(any(test, feature = "test-support"))]
+            test_faults: None,
+        }
+    }
+    pub fn session_owner(&self) -> Option<talos_run_control::SessionOwner> {
+        self.ownership
+            .read()
+            .expect("Session ownership lock")
+            .owner
+            .clone()
+    }
+
+    pub fn pin_session(
+        &self,
+        session_id: &str,
+    ) -> TalosResult<Option<talos_run_control::SessionLease>> {
+        self.session_owner()
+            .map(|owner| owner.pin(session_id))
+            .transpose()
+    }
+
+    pub fn peer_id(&self) -> Option<String> {
+        self.ownership
+            .read()
+            .expect("Session ownership lock")
+            .peer_id
+            .clone()
+    }
+
+    pub fn require_peer_id(&self) -> TalosResult<String> {
+        self.peer_id().ok_or_else(execution_unavailable)
+    }
+
+    pub fn supports_binding_refresh(&self) -> bool {
+        self.environment.is_some()
+            && self.execution_store.is_some()
+            && self.peer_id().is_some()
+            && (self.harnesses.is_some() || self.management_targets.is_some())
+    }
+
+    pub fn is_management_only(&self) -> bool {
+        self.management_targets.is_some()
+    }
+
+    pub fn ensure_active(&self) -> TalosResult<()> {
+        if self.stopped.is_cancelled() {
+            return Err(TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Execution entry has stopped.",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn harness(&self, key: &ProviderInstanceKey) -> TalosResult<Arc<dyn AgentHarness>> {
+        self.harnesses
+            .as_ref()
+            .ok_or_else(execution_unavailable)?
+            .harness(key)
+    }
+
+    pub fn execution_store(&self) -> TalosResult<&Arc<talos_store::SqliteExecutionStore>> {
+        self.execution_store
+            .as_ref()
+            .ok_or_else(execution_unavailable)
+    }
+
+    pub fn config(&self) -> TalosResult<&Arc<RwLock<Config>>> {
+        self.config.as_ref().ok_or_else(execution_unavailable)
+    }
+
+    pub fn default_binder(&self) -> LocalResourceBinder {
+        self.resource_binder.clone().unwrap_or_else(|| {
+            if self.is_management_only() {
+                Arc::new(|_| Box::pin(async { Err(TalosError::authorization_denied()) }))
+            } else {
+                Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }))
+            }
+        })
+    }
+
+    pub(crate) fn check_management_target(&self, key: &ProviderInstanceKey) -> TalosResult<()> {
+        if self
+            .management_targets
+            .as_ref()
+            .is_some_and(|targets| targets.contains(key))
+        {
+            return Ok(());
+        }
+        self.harness(key).map(drop)
+    }
+
+    pub fn with_queue_write<T>(
+        &self,
+        operation: impl FnOnce() -> TalosResult<T>,
+    ) -> TalosResult<T> {
+        self.session_gate.with_queue_write(|| {
+            self.ensure_active()?;
+            operation()
+        })
+    }
+
+    pub(crate) fn subagent_limit(&self, context: &AgentContext) -> Option<std::num::NonZeroU32> {
+        matches!(
+            context.tree_identity,
+            talos_types::SessionTreeIdentity::Subagent { .. }
+        )
+        .then(|| {
+            self.config()
+                .ok()
+                .map(|cfg| {
+                    cfg.read()
+                        .expect("Execution config lock")
+                        .agent
+                        .subagent_admission
+                        .max_active_turns
+                })
+                .unwrap_or_else(|| std::num::NonZeroU32::new(8).expect("nonzero"))
+        })
+    }
+
+    pub(crate) fn subagent_depth(&self) -> usize {
+        self.config()
+            .ok()
+            .map(|cfg| {
+                cfg.read()
+                    .expect("Execution config lock")
+                    .agent
+                    .subagent_admission
+                    .max_depth
+                    .get()
+            })
+            .unwrap_or(2)
+    }
+
+    pub(crate) fn subagent_store(
+        &self,
+        root: &AgentSessionContext,
+        children: &[agent_protocol::ChildSession],
+    ) -> TalosResult<Arc<talos_store::SqliteExecutionStore>> {
+        self.ensure_active()?;
+        self.session_gate.check_session_identity(root)?;
+        for child in children {
+            let session = AgentSessionContext {
+                session_id: child.subagent.session_id.clone(),
+                provider_kind: child.provider_kind,
+                bound_agent_id: child.bound_agent_id.clone(),
+                definition: None,
+                workspace: root.workspace.clone(),
+            };
+            self.session_gate.check_session_identity(&session)?;
+        }
+        self.execution_store.clone().ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Execution Session journal is unavailable.",
+            )
+        })
+    }
+
+    pub fn authorize_queue(&self, session: &AgentSessionContext) -> TalosResult<()> {
+        self.ensure_active()?;
+        self.check_management_target(&session_instance_key(session))?;
+        self.session_gate.read(session)?;
+        Ok(())
+    }
+
+    pub fn current_queue_binding(&self, binding: &Arc<BoundSession>) -> bool {
+        self.session_gate.ensure_current(binding).is_ok()
+    }
+
+    pub(crate) fn queue_binding(&self, id: &str) -> Option<Arc<BoundSession>> {
+        self.session_gate.active_binding(id).ok()
+    }
+
+    pub(crate) fn restore_queue_binding(
+        &self,
+        rejected: &Arc<BoundSession>,
+        previous: &Arc<BoundSession>,
+    ) {
+        self.session_gate.restore_binding(rejected, previous);
+    }
+
+    pub(crate) fn check_session_binding(
+        &self,
+        session: &AgentSessionContext,
+        binding: &BoundSession,
+    ) -> TalosResult<()> {
+        self.ensure_active()?;
+        let trusted = &binding.context.session;
+        if session.provider_kind != trusted.provider_kind
+            || session.bound_agent_id != trusted.bound_agent_id
+            || session.workspace.workspace_id != trusted.workspace.workspace_id
+            || session.workspace.user_id != trusted.workspace.user_id
+            || session.session_id != trusted.session_id
+        {
+            return Err(TalosError::authorization_denied());
+        }
+        Ok(())
+    }
+
+    pub fn reuse_or_bind_session(
+        &self,
+        context: AgentContext,
+        peer: &str,
+    ) -> TalosResult<Arc<BoundSession>> {
+        let session = &context.session;
+        if let Ok(current) = self.session_gate.active_binding(&session.session_id) {
+            self.check_session_binding(session, &current)?;
+            return Ok(current);
+        }
+        self.bind_session(context, peer)
+    }
+
+    pub(crate) fn resolve_session_workspace(
+        &self,
+        session: &AgentSessionContext,
+    ) -> TalosResult<talos_config::EffectiveWorkspace> {
+        let Some(cfg) = &self.config else {
+            return Ok(session.workspace.clone());
+        };
+        let config = cfg.read().expect("Execution config lock");
+        match &session.bound_agent_id {
+            None => config
+                .resolve_workspace(&session.workspace.workspace_id, &session.workspace.user_id),
+            Some(agent_id) => {
+                let scope = config
+                    .agent
+                    .agents
+                    .iter()
+                    .find(|definition| definition.id.trim() == agent_id)
+                    .map_or(talos_config::AgentWorkspaceScope::User, |definition| {
+                        definition.workspace_scope
+                    });
+                config.resolve_scoped_agent_workspace(
+                    &session.workspace.workspace_id,
+                    &session.workspace.user_id,
+                    agent_id,
+                    scope,
+                )
+            }
+        }
+    }
+
+    pub fn bind_session(
+        &self,
+        mut context: AgentContext,
+        peer: &str,
+    ) -> TalosResult<Arc<BoundSession>> {
+        self.ensure_active()?;
+        if uuid::Uuid::parse_str(peer).is_err() || context.session.session_id.is_empty() {
+            return Err(invalid_request());
+        }
+        self.check_management_target(&session_instance_key(&context.session))?;
+        context.session.workspace = self.resolve_session_workspace(&context.session)?;
+        self.bind_resolved_session(context, peer)
+    }
+
+    pub(super) fn bind_resolved_session(
+        &self,
+        mut context: AgentContext,
+        peer: &str,
+    ) -> TalosResult<Arc<BoundSession>> {
+        context.turn_id.clear();
+        context.history_cursor = None;
+        context.model = None;
+        self.session_gate.bind_session(BoundSession {
+            context,
+            peer: peer.to_owned(),
+        })
+    }
+
+    pub fn validate_local_session(
+        &self,
+        mut session: AgentSessionContext,
+        require_live_harness: bool,
+    ) -> TalosResult<AgentSessionContext> {
+        self.ensure_active()?;
+        if session.session_id.is_empty()
+            || session
+                .bound_agent_id
+                .as_deref()
+                .is_some_and(|agent_id| agent_id.trim().is_empty())
+        {
+            return Err(invalid_request());
+        }
+        let key = session_instance_key(&session);
+        if require_live_harness {
+            self.harness(&key)?;
+        } else if self.management_targets.is_some() || self.execution_store.is_none() {
+            self.check_management_target(&key)?;
+        }
+        self.session_gate.check_session_identity(&session)?;
+        session.workspace = self.resolve_session_workspace(&session)?;
+        Ok(session)
+    }
+
+    pub fn child_parent(
+        &self,
+        caller: &AgentSessionContext,
+        peer: &str,
+    ) -> TalosResult<Arc<BoundSession>> {
+        let binding = self.session_gate.active_binding(&caller.session_id)?;
+        self.check_session_binding(caller, &binding)?;
+        if binding.peer != peer {
+            return Err(TalosError::authorization_denied());
+        }
+        Ok(binding)
+    }
+
+    pub fn active_caller_peer(
+        &self,
+        session: &AgentSessionContext,
+        caller: &talos_types::AgentCaller,
+    ) -> TalosResult<String> {
+        let state = self.session_gate.read(session)?;
+        if state.active_turn.as_ref() != Some(&caller.turn_ref()) {
+            return Err(TalosError::authorization_denied());
+        }
+        state
+            .coordinator_id
+            .ok_or_else(TalosError::authorization_denied)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn seed_waiting_marker(
+        &self,
+        identity: &AgentTurnRef,
+        peer: &str,
+    ) -> TalosResult<()> {
+        let store = self.execution_store()?;
+        let scope = store
+            .session_scope(&identity.session_id)
+            .await?
+            .expect("fixture Session");
+        let state = store.execution_state(&scope).await?.expect("fixture state");
+        assert_eq!(
+            store.active_turn_state(&identity.session_id).await?,
+            Some((
+                identity.clone(),
+                talos_agent_api::ActiveTurnState::WaitingForInput
+            ))
+        );
+        let mut reservation = self.session_gate.reserve(
+            &scope,
+            identity,
+            peer,
+            &state.history_cursor,
+            RunAdmission::NewTurn,
+        )?;
+        reservation.consuming(identity, 0)?;
+        self.session_gate.cleaned(identity)
+    }
+}

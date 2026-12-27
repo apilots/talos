@@ -1,71 +1,112 @@
-use talos_agent_api::{trajectory::SessionHistorySupplement, SessionHistoryTurn};
+use std::sync::Arc;
 
-use crate::{AgentFuture, AgentResult};
+use talos_agent::{
+    AgentFuture, AgentResult, SessionHistoryReadParams, SessionHistoryReadTurn,
+    SessionHistoryReader, SessionHistoryWindow,
+};
+use talos_agent_api::SessionHistoryTurn;
+use talos_error::TalosError;
+use talos_store::SqliteExecutionStore;
 
-/// Selects one bounded canonical Session history window for internal consumers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SessionHistoryWindow {
-    Latest,
-    OldestAfter {
-        /// Exclusive execution fact position, including message creation positions
-        /// inside an already completed Turn when resuming a partial window.
-        completed_event_seq: i64,
-    },
-}
+// Local context loading is independent of the RPC page budget. The Kernel
+// applies its configured per-message/tool prompt limits after this bounded read.
+pub const MAX_LOCAL_HISTORY_BYTES: usize = 16 * 1024 * 1024;
 
-/// Parameters for reading canonical completed Turns without transport cursors.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionHistoryReadParams {
-    pub session_id: String,
-    pub window: SessionHistoryWindow,
-    pub limit: usize,
-    /// Maximum new message facts per Turn; bounded companion context is additional.
-    pub message_limit: usize,
-}
+/// The same local reader is injected into every Provider on this execution host.
+#[derive(Clone)]
+pub struct ExecutionHistory(pub Arc<SqliteExecutionStore>);
 
-/// One canonical Turn and the contiguous message coverage consumed by this read.
-/// The terminal identity and sequence remain unchanged when a Turn spans windows.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SessionHistoryReadTurn {
-    pub turn: SessionHistoryTurn,
-    pub covered_until_event_seq: i64,
-    /// Coverage before this window and each included canonical message creation fact.
-    pub read_after_event_seq: i64,
-    pub message_event_sequences: Vec<(String, i64)>,
-}
-
-/// Existing canonical history capability injected into Agent implementations.
-///
-/// Implementations must return completed Turns in chronological order and must
-/// bound every read by both limits and an implementation-owned byte budget.
-/// `OldestAfter` resumes on canonical message creation facts within a completed Turn;
-/// coverage reaches the terminal fact only after its final message is included.
-/// Consumers must further restrict coverage when their projection drops a prefix.
-/// Companion input/tool-call context may be repeated without advancing coverage.
-/// This port never exposes Store records, Timeline
-/// envelopes, Provider transcripts, or transport cursors. Optional private execution
-/// supplementation uses this same history owner without changing canonical JSON.
-pub trait SessionHistoryReader: Send + Sync {
-    /// Actual node identity when this history capability is invocation-bound.
-    fn source_node_id(&self) -> Option<String> {
-        None
-    }
-
-    /// Optional execution facts on the existing Turn history owner. Implementations
-    /// must reject late writes after terminal history and retain prior wait segments.
+impl SessionHistoryReader for ExecutionHistory {
     fn append_supplement(
         &self,
-        _supplement: SessionHistorySupplement,
+        supplement: talos_agent_api::trajectory::SessionHistorySupplement,
     ) -> AgentFuture<'_, AgentResult<()>> {
-        Box::pin(async {
-            Err(talos_error::TalosError::new(
-                talos_error::ErrorCode::ServiceUnavailable,
-                "Execution history supplementation is unavailable.",
-            ))
-        })
+        Box::pin(async move { self.0.append_supplement(supplement).await })
     }
+
     fn read(
         &self,
         params: SessionHistoryReadParams,
-    ) -> AgentFuture<'_, AgentResult<Vec<SessionHistoryReadTurn>>>;
+    ) -> AgentFuture<'_, AgentResult<Vec<SessionHistoryReadTurn>>> {
+        Box::pin(async move {
+            if params.limit == 0 || params.message_limit == 0 {
+                return Ok(Vec::new());
+            }
+            let after = match &params.window {
+                SessionHistoryWindow::Latest => None,
+                SessionHistoryWindow::OldestAfter {
+                    completed_event_seq,
+                } => Some(*completed_event_seq),
+            };
+            let latest = matches!(params.window, SessionHistoryWindow::Latest);
+            let mut terminals = self
+                .0
+                .terminal_events(&params.session_id, after, params.limit.min(256))
+                .await?;
+            if latest {
+                terminals.reverse();
+            }
+            let mut result = Vec::new();
+            let mut bytes = 0;
+            for (offset, event) in terminals {
+                let metrics = self.0.history_metrics(&event.identity).await?;
+                let automation_input = self.0.turn_automation_origin(&event.identity).await?;
+                let metadata_budget = serde_json::to_vec(&(&event, &metrics, &automation_input))
+                    .map_err(|error| {
+                        TalosError::internal_with_source(
+                            "Measure execution history metadata.",
+                            error,
+                        )
+                    })?
+                    .len()
+                    + 1024;
+                if bytes + metadata_budget + 2 * agent_protocol::MAX_EXECUTION_EVENT_BYTES
+                    >= MAX_LOCAL_HISTORY_BYTES
+                {
+                    break;
+                }
+                let page = self
+                    .0
+                    .history_messages(
+                        &event.identity,
+                        after,
+                        params.message_limit,
+                        MAX_LOCAL_HISTORY_BYTES - bytes - metadata_budget,
+                    )
+                    .await?;
+                let covered_until_event_seq = if page.has_more {
+                    page.covered_until_event_seq
+                } else {
+                    offset
+                };
+                let has_more_messages = page.has_more;
+                let turn = SessionHistoryTurn::from_terminal(
+                    event,
+                    offset,
+                    page.messages,
+                    metrics,
+                    automation_input,
+                )?;
+                bytes += page.bytes + metadata_budget;
+                result.push(SessionHistoryReadTurn {
+                    turn,
+                    covered_until_event_seq,
+                    read_after_event_seq: after.unwrap_or_default(),
+                    message_event_sequences: page.message_event_sequences,
+                });
+                // An oldest read must finish this Turn before visiting a later one.
+                if !latest && has_more_messages {
+                    break;
+                }
+            }
+            if latest {
+                result.reverse();
+            }
+            Ok(result)
+        })
+    }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "history_tests.rs"]
+pub mod tests;

@@ -1,24 +1,43 @@
 [package]
-name = "talos-agent"
+name = "talos-harness"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Talos Agent Harness and Provider SPI"
+
+[features]
+test-support = ["dep:tempfile"]
 
 [dependencies]
-async-trait.workspace = true
-talos-fs = { workspace = true }
+talos-agent.workspace = true
+talos-agent-api.workspace = true
+talos-fs.workspace = true
+talos-run-control.workspace = true
+dashmap = "5.4"
+talos-logging = { workspace = true }
+async-trait = { workspace = true }
 chrono = { workspace = true }
+tempfile = { version = "3", optional = true }
+serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-talos-agent-api = { workspace = true }
+sha2 = { workspace = true }
 agent-protocol = { workspace = true }
-talos-error = { workspace = true }
 talos-config = { workspace = true }
+talos-error = { workspace = true }
+talos-store = { workspace = true }
 talos-types = { workspace = true }
-talos-run-control = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
-uuid = { workspace = true, features = ["v4"] }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4", "v7"] }
+talos-tools = { workspace = true }
+
+[dev-dependencies]
+futures-util.workspace = true
+sqlx.workspace = true
+talos-store = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util", "process"] }
+tempfile = "3"
 
 [lints]
 workspace = true

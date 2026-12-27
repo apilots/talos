@@ -503,7 +503,7 @@ async fn automation_settlement_warning_preserves_usage_cleanup_and_queued_work()
     .await;
     // Register work on the running Turn. Execution settlement and product usage
     // cleanup must retry independently when the execution receipt write fails.
-    let slot = execution.runtime.lock().unwrap().upgrade().unwrap();
+    let slot = &service.test_runtime;
     let harness = slot.get().unwrap();
     harness
         .store()

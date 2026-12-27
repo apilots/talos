@@ -364,6 +364,7 @@ async fn exercise_local() {
     fixture
         .service
         .turns()
+        .test_execution()
         .maintain_session(
             changed.session,
             Default::default(),
@@ -493,6 +494,7 @@ async fn failed_binding_updates_keep_queued_dispatch_and_automation() {
 
     // A rejected queue command must leave both the gate and the pending dispatch untouched.
     assert!(executor
+        .test_execution()
         .message_queue_command(initial.clone(), QueueCommand::Delete("missing".into()))
         .await
         .unwrap_err()
@@ -522,6 +524,7 @@ async fn failed_binding_updates_keep_queued_dispatch_and_automation() {
     // An automation can retain a live binding when the user queue is empty.
     let queued = executor.queue.messages.list("patch").unwrap();
     let reply = executor
+        .test_execution()
         .message_queue_command(
             binding.context().clone(),
             QueueCommand::Delete(queued.messages[0].id.clone()),

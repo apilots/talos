@@ -7,6 +7,7 @@ from pathlib import Path
 
 WORKSPACE = Path(__file__).resolve().parents[1] / "talos-rs"
 SERVICE = Path("crates/orchestration/service/src")
+HARNESS = Path("crates/agent/harness/src")
 STORE = Path("crates/orchestration/store/src")
 HOST = Path("crates/app/talos-base/src")
 RELAY_HOST = HOST / "relay_host.rs"
@@ -45,6 +46,8 @@ RULES = {
         (r'\brouter\s*\.\s*oneshot\s*\(', "dispatch relayed HTTP through Gateway HTTP"),
     ),
     "domain": (
+        (r'\btalos_harness\s*::\s*(?:\{[^};]*?\b)?(?:queue|subagent|session_gate|Execution|ExecutionCore)\b',
+         "use TurnService operations for execution"),
         (r'\bturns\s*::\s*(?:\{[^};]*?\b)?(?:invocation|queue)\b', "private Turns module"),
     ),
     "timeline_storage": (
@@ -62,7 +65,7 @@ RULES = {
         (r'\btalos_store\s*::\s*(?:\{[^};]*?\b)?automation\b', "Automation owns its Store"),
     ),
     "transport": (
-        (r'\b(?:talos_service|talos_store|agent_protocol|talos_agent|sqlx)\s*::',
+        (r'\b(?:talos_service|talos_store|agent_protocol|talos_agent|talos_harness|sqlx)\s*::',
          "use Gateway contracts"),
         (r'\b(?:state|runtime|self)\s*\.\s*(?:app|service|event_service)\s*\.', "enter through Gateway"),
         (r'\.\s*(?:publish_committed|publish_active_turn|publish_automation_changed|publish_message_queue_changed)\s*\(',
@@ -136,7 +139,7 @@ def violations(source, layer):
             r"\blet\s+(?:mut\s+)?(\w+)\s*=\s*&?\s*(?:\w+\s*\.\s*)*" + access
             + r"(?:\s*\.\s*(?:clone|as_ref)\s*\(\s*\))?\s*;", code,
         )
-        field = r"\s*\.\s*(?:core|queue)\b"
+        field = r"\s*\.\s*(?:core|queue|execution)\b"
         for match in re.finditer(access + field, code):
             yield code.count("\n", 0, match.start()) + 1, "use Turns operations instead of private fields"
         for binding in bindings:
@@ -168,7 +171,7 @@ def main():
         for layer in ("transport", "desktop_host" if adapter in desktop else "relay_host"):
             for line, message in violations(source, layer):
                 errors.append(f"{adapter.relative_to(WORKSPACE)}:{line}: {message}")
-    for directory in (SERVICE, STORE, *TRANSPORTS):
+    for directory in (SERVICE, HARNESS, STORE, *TRANSPORTS):
         root = WORKSPACE / directory
         if not root.is_dir():
             raise SystemExit(f"Missing Rust source root: {root}")
@@ -178,7 +181,9 @@ def main():
                     or path.stem == "tests" or path.stem.endswith("_tests")):
                 continue
             layer = "store" if directory == STORE else "transport"
-            if directory == SERVICE:
+            if directory == HARNESS:
+                layer = "turns"
+            elif directory == SERVICE:
                 layer = "turns" if relative.parts[0] == "turns" else "domain"
                 # TalosService authorizes and wires the subscription in access.rs.
                 if relative.parts[0] == "timeline":
@@ -187,7 +192,7 @@ def main():
                 errors.append(f"{path.relative_to(WORKSPACE)}:{line}: {message}")
     if errors:
         raise SystemExit("\n".join(errors))
-    print("PASS Service, Store and transport source boundaries")
+    print("PASS Service, Harness, Store and transport source boundaries")
 
 
 if __name__ == "__main__":

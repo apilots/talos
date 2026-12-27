@@ -24,7 +24,7 @@ Trusted User + configured WorkspaceDefinition
              ProviderInstanceKey)                                 +-------+--------+
                        |                                                  |
                        v                                                  |
-         turns/ + private invocation/                                     |
+         turns/ -> talos-harness                                          |
           +------------+------------+                                     |
           | AgentContext for Turn   |<-- LLM Provider (ModelSelection)    |
           | + optional Project/cwd  |                                     |
@@ -105,14 +105,13 @@ target does not itself create a new memory scope.
   `Agent(agent_id)`) at Session creation; dispatch later work with the Session's
   exact binding. Do not silently re-route each Turn.
 - All product gateways (HTTP, App Server, embedded SDK) enter through concrete
-  `Gateway` into `TalosService`. Single-node Turn orchestration lives under
-  `turns/`, with `turns/session_gate.rs` as the sole local admission boundary and
-  private `turns/invocation/` owning Provider harness composition.
+  `Gateway` into `TalosService`. Service submits authorized operations to
+  `talos-harness`, which owns the local Session gate and Provider invocation.
 - Service supplies the saved Agent, Session, Workspace and user IDs in
   [AgentSessionContext](../../talos-rs/crates/common/agent-protocol/src/context.rs).
   It adds the Turn, model selection, permissions, Project and directory inputs.
   The [Turn execution context](../../talos-rs/crates/orchestration/service/src/turns/context.rs)
-  and [private invocation context](../../talos-rs/crates/orchestration/service/src/turns/invocation/context.rs)
+  and [private invocation context](../../talos-rs/crates/agent/harness/src/invocation/context.rs)
   resolve the effective Workspace and model before admission. Journal reads use
   the saved identity even after an Agent is retired.
 - A logical Turn can release its live invocation while waiting for input and
@@ -134,4 +133,4 @@ target does not itself create a new memory scope.
 - [Workspace resolution](../../talos-rs/crates/infra/config/src/workspace.rs)
 - [Session context construction](../../talos-rs/crates/orchestration/service/src/sessions/service.rs)
 - [Execution context types](../../talos-rs/crates/common/agent-protocol/src/context.rs)
-- [Provider lifecycle contract](../../talos-rs/crates/agent/harness/src/provider.rs)
+- [Provider lifecycle contract](../../talos-rs/crates/agent/core/src/provider.rs)

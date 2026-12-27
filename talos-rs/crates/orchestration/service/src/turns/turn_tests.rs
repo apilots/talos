@@ -150,7 +150,7 @@ async fn test_service_with_storage(
     let config = test_config();
     let message_queue =
         SessionMessageQueueService::new(10).expect("queue service should initialize");
-    let (capabilities, journal, faults) =
+    let (capabilities, journal, _faults) =
         crate::test_support::runtime::execution_capabilities_with_provider(
             storage.pool().clone(),
             RecordingProvider::new(agent_execution.clone()),
@@ -177,7 +177,7 @@ async fn test_service_with_storage(
         TimelineEventService::new(store.clone()).with_readers(store.clone(), &capabilities);
     sessions.set_coordinator_id(peer.clone());
     let event_service = Arc::new(events);
-    let service = TurnService::new(
+    let mut service = TurnService::new(
         capabilities,
         event_service.clone(),
         sessions.clone(),
@@ -196,8 +196,7 @@ async fn test_service_with_storage(
     let runtime: crate::test_support::runtime::TestRuntimeSlot = Default::default();
     let _ = runtime.set(runtime_handle);
     *agent_execution.execution_store.lock().unwrap() = Some(journal);
-    *agent_execution.runtime.lock().unwrap() = Arc::downgrade(&runtime);
-    let _ = faults._runtime.set(runtime);
+    service.test_runtime = runtime;
     let timeline = crate::TimelineSubscriptionService::new(event_service).for_session(scope);
     (
         service,

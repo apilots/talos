@@ -1,124 +1,22 @@
 //! Test composition reuses the production execution journal and `TurnService` directly.
+#[cfg(test)]
 use agent_protocol::*;
+#[cfg(test)]
 use std::sync::{Arc, Mutex};
 #[cfg(test)]
 use talos_agent::ProviderInstanceKey;
+#[cfg(test)]
 use talos_error::{TalosError, TalosResult};
+pub(crate) use talos_harness::test_support::runtime::*;
 
 #[cfg(test)]
 use crate::turns::queue::SessionMessageQueueService;
-
-/// Select one admission or title-delivery fault; consuming it restores healthy delivery.
-#[derive(Default)]
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) enum AdmissionFault {
-    #[default]
-    None,
-    BeforeCommit,
-    AfterCommit,
-    TitleDeliveryBusy(talos_error::ErrorCode),
-}
 
 #[cfg(test)]
 pub(crate) type TestRuntimeHandle =
     std::sync::OnceLock<crate::test_support::automation::AutomationHarness>;
 #[cfg(test)]
 pub(crate) type TestRuntimeSlot = Arc<TestRuntimeHandle>;
-
-pub(crate) type QueueDeliveryFault = Arc<dyn Fn(bool) -> TalosResult<()> + Send + Sync>;
-pub(crate) type ReadStateFault = Arc<
-    dyn Fn(&AgentSessionContext) -> AgentFuture<'static, TalosResult<Option<SessionExecutionState>>>
-        + Send
-        + Sync,
->;
-pub(crate) type ClearFault =
-    Arc<dyn Fn(&str) -> AgentFuture<'static, TalosResult<()>> + Send + Sync>;
-pub(crate) type SessionContextPause =
-    Arc<dyn Fn(&AgentSessionContext) -> AgentFuture<'static, ()> + Send + Sync>;
-pub(crate) type EventsPagePause =
-    Arc<dyn Fn(&AgentSessionEventsResult) -> AgentFuture<'static, ()> + Send + Sync>;
-pub(crate) type SessionIdPause = Arc<dyn Fn(&str) -> AgentFuture<'static, ()> + Send + Sync>;
-
-#[derive(Default)]
-pub(crate) struct TestExecutionFaults {
-    pub(crate) admission_fault: Arc<Mutex<AdmissionFault>>,
-    pub(crate) queue_delivery: Option<QueueDeliveryFault>,
-    pub(crate) before_gate_release: Option<crate::turns::BeforeGateReleaseHook>,
-    pub(crate) read_state_fault: Option<ReadStateFault>,
-    pub(crate) clear_fault: Option<ClearFault>,
-    pub(crate) pause_read_state: Option<SessionContextPause>,
-    pub(crate) pause_delivery: Option<EventsPagePause>,
-    pub(crate) pause_fork: Option<SessionIdPause>,
-    pub(crate) _directory: Option<Arc<tempfile::TempDir>>,
-    #[cfg(test)]
-    pub(crate) _runtime: std::sync::OnceLock<TestRuntimeSlot>,
-}
-
-impl TestExecutionFaults {
-    pub(crate) fn take_title_fault(&self) -> Option<TalosError> {
-        let mut fault = self.admission_fault.lock().unwrap();
-        match &*fault {
-            AdmissionFault::TitleDeliveryBusy(code) => {
-                let code = *code;
-                *fault = AdmissionFault::None;
-                Some(TalosError::new(
-                    code,
-                    "Execution Session maintenance is busy.",
-                ))
-            }
-            _ => None,
-        }
-    }
-
-    pub(crate) fn apply_start_fault(&self, execution: &mut AgentRunExecution) {
-        let fault = std::mem::take(&mut *self.admission_fault.lock().unwrap());
-        match fault {
-            AdmissionFault::None => {}
-            fault @ AdmissionFault::TitleDeliveryBusy(_) => {
-                *self.admission_fault.lock().unwrap() = fault;
-            }
-            AdmissionFault::BeforeCommit => {
-                execution.admission.permit = AgentAdmissionPermit::new(async {
-                    Err(AgentAdmissionUnconfirmed::wrap(TalosError::new(
-                        talos_error::ErrorCode::ServiceUnavailable,
-                        "Commit delivery disconnected.",
-                    )))
-                });
-            }
-            AdmissionFault::AfterCommit => {
-                let permit = std::mem::replace(
-                    &mut execution.admission.permit,
-                    AgentAdmissionPermit::new(async { Ok(()) }),
-                );
-                execution.admission.permit = AgentAdmissionPermit::new(async move {
-                    permit.consume().await?;
-                    Err(AgentAdmissionUnconfirmed::wrap(TalosError::new(
-                        talos_error::ErrorCode::ServiceUnavailable,
-                        "Execution admission confirmation disconnected.",
-                    )))
-                });
-            }
-        }
-    }
-
-    pub(crate) async fn maybe_pause_read_state(&self, session: &AgentSessionContext) {
-        if let Some(pause) = &self.pause_read_state {
-            pause(session).await;
-        }
-    }
-
-    pub(crate) async fn maybe_pause_delivery(&self, page: &AgentSessionEventsResult) {
-        if let Some(pause) = &self.pause_delivery {
-            pause(page).await;
-        }
-    }
-
-    pub(crate) async fn maybe_pause_fork(&self, target_session_id: &str) {
-        if let Some(pause) = &self.pause_fork {
-            pause(target_session_id).await;
-        }
-    }
-}
 
 #[cfg(test)]
 pub(crate) fn make_test_harness<P: talos_agent::AgentProvider>(
@@ -196,8 +94,6 @@ pub(crate) async fn execution_capabilities_with_provider<P: talos_agent::AgentPr
         pause_delivery: None,
         pause_fork: None,
         _directory: Some(directory.clone()),
-        #[cfg(test)]
-        _runtime: Default::default(),
     });
     let kinds = [
         talos_types::AgentProviderKind::Kernel,

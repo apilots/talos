@@ -12,20 +12,9 @@ use crate::{
     AccountService, FileGateway, ManagementHost, TimelineEventService, TimelineSubscriptionService,
 };
 
-pub type ServiceResult<T> = talos_error::TalosResult<T>;
+pub(crate) use talos_harness::while_running;
 
-/// Local journal queries stop with their execution host. Committed writes use
-/// their existing transaction and settlement rules instead.
-pub(crate) async fn while_running<T>(
-    stopped: &tokio_util::sync::CancellationToken,
-    operation: impl std::future::Future<Output = ServiceResult<T>>,
-) -> ServiceResult<T> {
-    tokio::select! {
-        biased;
-        _=stopped.cancelled()=>Err(talos_error::TalosError::new(talos_error::ErrorCode::ServiceUnavailable,"Execution entry has stopped.")),
-        result=operation=>result,
-    }
-}
+pub type ServiceResult<T> = talos_error::TalosResult<T>;
 
 #[derive(Clone)]
 pub struct TalosService {

@@ -9,7 +9,7 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio_util::sync::CancellationToken;
 
 use super::session_gate::SessionGate;
-use super::TurnService;
+use super::{ExecutionCore, LocalResourceBinder, TurnService};
 
 /// Transport identities proposed to the execution runtime.
 pub(crate) struct PreparedTurnSubmission {
@@ -31,25 +31,6 @@ pub(crate) enum SettingsRefreshOutcome {
     Refreshed,
     Unsupported,
 }
-
-pub type ResourceGuardFuture = agent_protocol::AgentFuture<'static, TalosResult<Box<dyn Send>>>;
-pub type LocalResourceBinder =
-    Arc<dyn Fn(&agent_protocol::AgentSessionContext) -> ResourceGuardFuture + Send + Sync>;
-pub(crate) type QueueResourceBinder =
-    Arc<dyn Fn(&agent_protocol::AgentSessionContext, &str) -> ResourceGuardFuture + Send + Sync>;
-pub(crate) type TurnBeforeCommit = Box<
-    dyn FnOnce(
-            &agent_protocol::AgentContext,
-            &str,
-        ) -> agent_protocol::AgentFuture<'static, TalosResult<Box<dyn Send>>>
-        + Send,
->;
-pub(crate) type MaintenanceBeforeCommit = agent_protocol::AgentFuture<'static, TalosResult<()>>;
-
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) type BeforeGateReleaseHook = Arc<
-    dyn Fn(&talos_types::AgentTurnRef) -> agent_protocol::AgentFuture<'static, ()> + Send + Sync,
->;
 
 pub trait LocalExecutionPort: Send + Sync {
     fn is_finished(&self) -> bool;
@@ -304,7 +285,7 @@ impl ExecutionCapabilities {
         peer_id: impl Into<String>,
     ) -> Self {
         let key = ProviderInstanceKey::for_session(provider_kind, bound_agent_id);
-        let harness = super::invocation::create_agent_harness(
+        let harness = talos_harness::create_agent_harness(
             provider_kind,
             bound_agent_id,
             provider,
@@ -615,4 +596,104 @@ pub(crate) fn start_turn_hash(
     })?;
     let digest = Sha256::digest(bytes);
     Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+impl ExecutionCapabilities {
+    pub(super) fn into_runtime(
+        self,
+        ownership: Arc<RwLock<crate::sessions::SessionExecutionOwnership>>,
+    ) -> (
+        ExecutionCore,
+        crate::turns::queue::SessionMessageQueueService,
+        Option<Arc<dyn talos_llm_provider::LlmProviderRouter>>,
+    ) {
+        let queue_limit = self.config().map_or(10, |cfg| {
+            cfg.read()
+                .expect("Execution config lock")
+                .agent
+                .message_queue
+                .max_messages_per_session
+        });
+        let session_gate = self.session_gate();
+        #[cfg(any(test, feature = "test-support"))]
+        let message_queue = self
+            .test_fixture()
+            .and_then(|fixture| fixture.message_queue.clone())
+            .unwrap_or_else(|| {
+                crate::turns::queue::SessionMessageQueueService::new(queue_limit)
+                    .expect("validated queue capacity")
+            });
+        #[cfg(not(any(test, feature = "test-support")))]
+        let message_queue = crate::turns::queue::SessionMessageQueueService::new(queue_limit)
+            .expect("validated queue capacity");
+        let mut core = ExecutionCore::new(session_gate, ownership);
+        let mut router = None;
+        let workspace_lock = |worktrees: Arc<crate::workspace::WorktreeService>| -> Arc<talos_agent::AgentWorkspaceLock> {
+            Arc::new(move || {
+                let worktrees = worktrees.clone();
+                Box::pin(async move { worktrees.execution_guard().await })
+            })
+        };
+        let apply_journal = |core: &mut ExecutionCore, j: JournalCapabilities| {
+            core.execution_store = Some(j.execution_store);
+            core.config = Some(j.config);
+            core.workspace_lock = Some(workspace_lock(j.worktrees));
+            core.environment = Some(j.environment);
+        };
+        match self.mode {
+            ExecutionMode::Bare => {}
+            ExecutionMode::Management { environment } => core.environment = Some(environment),
+            ExecutionMode::ManagementJournal {
+                journal,
+                management_targets,
+            } => {
+                apply_journal(&mut core, journal);
+                core.management_targets = Some(management_targets);
+            }
+            ExecutionMode::Live {
+                journal,
+                harnesses,
+                resource_binder,
+                llm_provider_router,
+                stopped,
+                ..
+            } => {
+                apply_journal(&mut core, journal);
+                core.harnesses = Some(harnesses);
+                core.resource_binder = Some(resource_binder);
+                router = Some(llm_provider_router);
+                core.stopped = stopped;
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            ExecutionMode::TestFixture(fixture) => {
+                core.execution_store = fixture.execution_store;
+                core.harnesses = fixture.harnesses;
+                core.management_targets = fixture.management_targets;
+                core.config = fixture.config;
+                core.workspace_lock = fixture.worktrees.map(workspace_lock);
+                core.environment = fixture.environment;
+                router = fixture.llm_provider_router;
+                core.test_faults = fixture.test_faults;
+            }
+        }
+        (core, message_queue, router)
+    }
+}
+
+impl talos_harness::subagent::ChildExecution for ExecutionAttachment {
+    fn active(
+        &self,
+        parent: &agent_protocol::AgentSessionContext,
+    ) -> TalosResult<(talos_harness::Execution, super::LocalResourceBinder)> {
+        let (host, turns) = self.active_execution()?;
+        let execution = turns.execution();
+        let parent = parent.clone();
+        // Nested control calls upgrade both weak references again during admission.
+        // Keep the original attachment alive only for this child operation.
+        let bind: LocalResourceBinder = Arc::new(move |session| {
+            let _turns = &turns;
+            host.child_resources(parent.clone())(session)
+        });
+        Ok((execution, bind))
+    }
 }

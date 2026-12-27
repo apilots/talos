@@ -7,6 +7,12 @@ use talos_error::TalosResult;
 use talos_store::session::SessionRecord;
 
 impl TurnService {
+    pub(crate) fn subscribe_queue_changes(
+        &self,
+    ) -> tokio::sync::broadcast::Receiver<talos_types::MessageQueueChangedNotification> {
+        self.queue.subscribe()
+    }
+
     pub(crate) async fn queue_command(
         &self,
         session: &SessionRecord,
@@ -30,6 +36,7 @@ impl TurnService {
             .await?;
         let scope = context.session.clone();
         let reply = self
+            .execution()
             .message_queue_command_with_hook(context, command, before_commit)
             .await?;
         if listing {
@@ -117,6 +124,7 @@ impl TurnService {
         let mut idle_with_pending = false;
         loop {
             let reply = self
+                .execution()
                 .message_queue_command(context.clone(), QueueCommand::Watch(revision))
                 .await?;
             self.queue.publish(id, reply.queue.revision);

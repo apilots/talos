@@ -48,6 +48,7 @@ impl TurnService {
         self.reconcile_session_on_acquisition(&session_id).await?;
         let sessions = &self.sessions;
         let outcome = self
+            .execution()
             .compact(identity.clone(), async move {
                 sessions.build_agent_context(&session, identity).await
             })

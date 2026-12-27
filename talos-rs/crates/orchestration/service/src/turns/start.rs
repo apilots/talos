@@ -617,16 +617,19 @@ impl TurnService {
                 intent: submission.intent,
             })
         };
-        let execution_result =
-            Box::pin(self.start_with_hook(identity.clone(), prepare, before_commit))
-                .await
-                .map_err(|error| {
-                    if placement_completed {
-                        PlacementAccepted::mark(error)
-                    } else {
-                        error
-                    }
-                });
+        let execution_result = Box::pin(self.execution().start_with_hook(
+            identity.clone(),
+            prepare,
+            before_commit,
+        ))
+        .await
+        .map_err(|error| {
+            if placement_completed {
+                PlacementAccepted::mark(error)
+            } else {
+                error
+            }
+        });
         if let (Err(error), Some(command)) = (&execution_result, replay) {
             if admission_conflict(error) {
                 self.core.session_gate.wait_for_admission(&session_id).await;

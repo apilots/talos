@@ -41,10 +41,10 @@ boundaries; `[planned]` identifies an explicit evolution target.
                                           v
 +--------------------------------------------------------------------------------+
 | Turn orchestration and Agent Provider integration [current]                    |
-| turns/ (SessionGate + private turns/invocation/) -> AgentHarness               |
+| Service turns/ -> talos-harness (SessionGate) -> AgentHarness                  |
 |   -> AgentProvider (Kernel -> LLM Provider; ACP: Codex/Claude/Pi/Antigravity)  |
 |   -> AgentSession (in-memory Provider handle)                                  |
-| Admission & commit via Service/Store | read-only timeline/ (+ post-commit bcast)|
+| Execution via Harness and Store      | read-only timeline/ (+ post-commit bcast)|
 +--------------------------+--------------------------+--------------------------+
 | Capability domains [current]                                                   |
 | Cognition                | Memory, prompts, context and LLM                     |
@@ -77,7 +77,7 @@ local router and carries responses and media back to the connection.
 | Gateways | Transport, authentication, validation, protocol projection | Agent execution policy |
 | Application service | Product lifecycle, Session/Agent authorization, and domain orchestration | Protocol envelopes, rendering, or concrete Provider crates |
 | Host assembly | Runtime wiring in `talos-base/src/assembly/` (`RuntimeAgentFactory` + `&mut ProviderBinder`) | Business orchestration or Store domain rules |
-| Turn orchestration and harness | `turns/` (`SessionGate` + private `turns/invocation/`) and `AgentHarness` live execution lifecycle | Client-specific behavior |
+| Turn orchestration and harness | Service authorizes each Turn. `talos-harness` controls admission and Provider execution | Client-specific behavior |
 | User Agent | Configured `AgentDefinition` (`bound_agent_id`) and optional `agents.conversation_session_id` | Provider-private handles, Agent Provider kind, or LLM Provider |
 | Agent Provider SPI | `AgentProvider` (`AgentProviderKind` / `ProviderInstanceKey`): Kernel or ACP (`Codex`, `Claude`, `Pi`, `Antigravity`) | Session ownership or durable product lifecycle |
 | LLM Provider | `LlmProviderRouter` model API routing consumed inside Kernel and built-in model ops | Agent identity or Agent Provider lifecycle |
@@ -102,7 +102,7 @@ TalosService creates or resumes an ordinary Provider Session or an
 Agent-dedicated primary Session (bound via agents.conversation_session_id)
      |
      v
-turns/ (SessionGate -> durable admission -> private turns/invocation/)
+talos-harness (SessionGate -> durable admission -> Provider invocation)
      |
      v
 AgentHarness obtains an AgentSession from the selected AgentProvider
@@ -131,7 +131,7 @@ not define different Session, Turn, Timeline, Tool, or Agent semantics.
 | `Turn` | One logical interaction inside a Session, potentially spanning waiting and multiple invocations |
 | `Timeline` | Session-addressed ordered event stream read by `timeline/` (read-only + post-commit broadcast); events identify their owning Turn |
 | `AgentDefinition` | User Agent identity (`bound_agent_id`), prompts, permissions, and typed Provider config (`agents.conversation_session_id` binds its fixed primary Session) |
-| `AgentHarness` | Private per-instance execution facade in `turns/invocation/` keyed by `ProviderInstanceKey` |
+| `AgentHarness` | Private per-instance execution facade in `talos-harness` keyed by `ProviderInstanceKey` |
 | `AgentProvider` | Process-level SPI (`AgentProviderKind`: `Kernel`, `Codex`, `Claude`, `Pi`, `Antigravity`) that creates Provider-owned in-memory `AgentSession` handles |
 | `LlmProviderRouter` | Upstream LLM model transport router consumed inside Kernel and built-in model operations |
 | `AgentSession` | Provider-owned in-memory handle for Turn execution and Session management; it is not durable product state |

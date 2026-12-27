@@ -18,6 +18,10 @@ pub(crate) struct TurnService {
     pub(super) core: ExecutionCore,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) core: ExecutionCore,
+    #[cfg(test)]
+    pub(crate) test_runtime: crate::test_support::runtime::TestRuntimeSlot,
+    pub(super) llm_provider_router: Option<Arc<dyn talos_llm_provider::LlmProviderRouter>>,
+    pub(super) title_locks: Arc<KeyedLocks>,
     pub(crate) delivery: DeliveryTracker,
     #[cfg(not(any(test, feature = "test-support")))]
     pub(super) queue: TurnQueue,
@@ -45,10 +49,14 @@ impl TurnService {
         sessions: Arc<SessionService>,
         execution_gate: Arc<KeyedLocks>,
     ) -> Self {
-        let (core, message_queue) =
-            ExecutionCore::from_capabilities(capabilities, sessions.ownership.clone());
+        let (core, message_queue, llm_provider_router) =
+            capabilities.into_runtime(sessions.ownership.clone());
         Self {
             core,
+            #[cfg(test)]
+            test_runtime: Default::default(),
+            llm_provider_router,
+            title_locks: Default::default(),
             delivery: DeliveryTracker::new(event_service),
             queue: TurnQueue::new(message_queue),
             sessions,
@@ -65,6 +73,9 @@ impl TurnService {
         core.stopped = tokio_util::sync::CancellationToken::new();
         Self {
             core,
+            test_runtime: self.test_runtime.clone(),
+            llm_provider_router: self.llm_provider_router.clone(),
+            title_locks: self.title_locks.clone(),
             delivery: self.delivery.restarted(event_service),
             queue: self.queue.clone(),
             sessions: self.sessions.clone(),
@@ -123,6 +134,7 @@ impl TurnService {
                     service.reconcile_session_if_needed(id).await?;
                     let (context, cursor) = service.ensure_session_idle(&session).await?;
                     service
+                        .execution()
                         .maintain_session(context, cursor, super::SessionMaintenance::Close, None)
                         .await
                 })
@@ -138,13 +150,14 @@ impl TurnService {
         before_clear: Option<super::MaintenanceBeforeCommit>,
     ) -> TalosResult<SessionInfo> {
         let context = self.sessions.build_agent_session_context(&session).await?;
-        self.maintain_session(
-            context,
-            expected,
-            super::SessionMaintenance::Clear,
-            before_clear,
-        )
-        .await?;
+        self.execution()
+            .maintain_session(
+                context,
+                expected,
+                super::SessionMaintenance::Clear,
+                before_clear,
+            )
+            .await?;
         let record = self.sessions.resolve_settings(session).await?;
         self.sessions.session_info(&record).await
     }
@@ -155,7 +168,8 @@ impl TurnService {
         expected: talos_types::SessionHistoryCursor,
     ) -> TalosResult<()> {
         let context = self.sessions.build_agent_session_context(session).await?;
-        self.maintain_session(context, expected, super::SessionMaintenance::Retire, None)
+        self.execution()
+            .maintain_session(context, expected, super::SessionMaintenance::Retire, None)
             .await
     }
 
@@ -212,7 +226,8 @@ impl TurnService {
             .build_agent_session_context(&session.binding())
             .await?;
         let identity = params.identity.clone();
-        self.admit_input(params, self.core.peer_id().as_deref())
+        self.execution()
+            .admit_input(params, self.core.peer_id().as_deref())
             .await??
             .permit
             .consume()
@@ -237,7 +252,9 @@ impl TurnService {
         params: AgentInputParams,
     ) -> TalosResult<agent_protocol::AgentAdmission> {
         let peer = self.core.peer_id();
-        self.admit_input(params, peer.as_deref()).await?
+        self.execution()
+            .admit_input(params, peer.as_deref())
+            .await?
     }
 
     #[cfg(test)]
@@ -246,7 +263,7 @@ impl TurnService {
         params: agent_protocol::AgentInterruptParams,
     ) -> TalosResult<talos_agent_api::AgentInterruptOutcome> {
         let peer = self.core.require_peer_id()?;
-        self.interrupt_turn(params, &peer).await
+        self.execution().interrupt_turn(params, &peer).await
     }
 
     #[cfg(test)]
@@ -289,7 +306,7 @@ impl TurnService {
                 ));
             }
             if self.core.harnesses.is_none() && self.core.management_targets.is_none() {
-                return Err(super::driver::execution_unavailable());
+                return Err(talos_harness::execution_unavailable());
             }
             return Ok(());
         }
@@ -406,6 +423,6 @@ impl TalosService {
         &self,
         params: agent_protocol::AgentSessionTitleParams,
     ) -> ServiceResult<Option<agent_protocol::AgentSessionTitleResult>> {
-        self.turns.core.generate_session_title(params).await
+        self.turns.generate_session_title(params).await
     }
 }

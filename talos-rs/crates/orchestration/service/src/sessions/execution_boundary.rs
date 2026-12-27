@@ -1,13 +1,8 @@
 use talos_error::{ErrorCode, TalosError, TalosResult};
+pub(crate) use talos_harness::SessionExecutionOwnership;
 use talos_store::session::SessionRecord;
 
 use super::SessionService;
-
-/// Sessions and Turns must observe the same local lease owner and peer identity.
-pub(crate) struct SessionExecutionOwnership {
-    pub(crate) owner: Option<talos_run_control::SessionOwner>,
-    pub(crate) peer_id: Option<String>,
-}
 
 impl SessionService {
     pub(crate) async fn supports_execution(&self, session_id: &str) -> TalosResult<bool> {
@@ -38,27 +33,19 @@ impl SessionService {
     ) -> TalosResult<Option<agent_protocol::SessionExecutionState>> {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(faults) = &self.test_faults {
-            faults.maybe_pause_read_state(&session).await;
-            if let Some(fault) = &faults.read_state_fault {
-                return fault(&session).await;
+            if let Some(result) = faults.read_override(&session).await {
+                return result;
             }
         }
-        if self.execution_store.is_none() && self.environment.is_none() {
-            return Ok(None);
-        }
-        // Reading committed facts must never acquire a lease or repair an orphan.
-        crate::service::while_running(
-            &self.stopped,
-            crate::turns::durable_state_with(
-                &self.session_gate,
-                None,
+        self.session_gate
+            .inspect_session(
                 self.execution_store.as_ref(),
+                self.environment.is_some(),
                 self.management_targets.is_some(),
+                &self.stopped,
                 &session,
-            ),
-        )
-        .await
-        .map(Some)
+            )
+            .await
     }
 
     pub(crate) async fn product_history_generation(&self, session_id: &str) -> TalosResult<u64> {

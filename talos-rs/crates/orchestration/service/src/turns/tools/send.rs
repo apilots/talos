@@ -387,6 +387,7 @@ impl TurnService {
                         chrono::Utc::now().timestamp(),
                     )?;
                     execution
+                        .execution()
                         .admit_input(
                             AgentInputParams {
                                 session_input: Some(origin),
@@ -416,6 +417,7 @@ impl TurnService {
                     Ok(identity)
                 } else {
                     let started = execution
+                        .execution()
                         .submit_local_input(
                             &binding,
                             &bind,

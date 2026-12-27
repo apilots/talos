@@ -1,12 +1,11 @@
 #![cfg_attr(any(test, feature = "test-support"), allow(dead_code))]
 #[cfg(test)]
 pub(crate) mod automation;
-pub mod config;
+pub use talos_harness::test_support::{config, harness};
 #[cfg(test)]
 pub(crate) mod counting_storage;
-pub mod harness;
 #[cfg(test)]
-pub(crate) mod recording_provider;
+pub(crate) use talos_harness::test_support::recording_provider;
 pub(crate) mod runtime;
 #[cfg(test)]
 pub(crate) mod service_fixture;

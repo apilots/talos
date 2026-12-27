@@ -1,68 +1,57 @@
-//! Strictly stateless Agent Provider SPI, event pipeline, and routing contracts.
-//!
-//! This crate has zero persistence (`store` / `sqlx`) dependencies. Durable Turn
-//! admission, event recording, checkpoints, settlement, and crash recovery live
-//! in `talos-service` (`agent_harness`).
+//! Stateful local execution over the shared Store and stateless Provider SPI.
+mod admission;
+mod bound;
+mod context;
+mod dream;
+mod driver;
+pub mod history;
+mod instances;
+mod invocation;
+pub mod queue;
+mod recovery;
+pub mod session_gate;
+mod settlement;
+pub mod subagent;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
-mod definition;
-mod event_admission;
-mod event_handle;
-mod event_sink;
-mod history;
-mod provider;
-mod services;
-
-pub use agent_protocol::AgentEventReducer;
-pub use agent_protocol::{
-    AgentAdmission, AgentAdmissionPermit, AgentCapabilities, AgentContext, AgentFuture,
-    AgentHarness, AgentInputParams, AgentInterruptParams, AgentProgressEventReceiver, AgentResult,
-    AgentRunCheckpoint, AgentRunExecution, AgentRunIntent, AgentRunParams, AgentRunSettlement,
-    AgentRunSettlementReceiver, AgentSessionContext, AgentUserActionKind, AgentUserContentKind,
-    MemoryUsageObserver,
+pub use admission::{AdmittedRun, Completion};
+pub use bound::BoundSession;
+pub use context::{
+    LocalResourceBinder, MaintenanceBeforeCommit, QueueResourceBinder, SessionExecutionOwnership,
+    TurnBeforeCommit,
 };
-pub use definition::{AgentDefinition, AgentDefinitionLoader};
-pub use event_handle::{AgentMessageBlockHandle, AgentMessageHandle};
-pub use event_sink::{
-    AgentEventPipeline, AgentEventReservation, AgentEventSink, ExecutionEventJournal,
-    AGENT_PROGRESS_EVENT_CAPACITY,
-};
-pub use history::{
-    SessionHistoryReadParams, SessionHistoryReadTurn, SessionHistoryReader, SessionHistoryWindow,
-};
-pub use provider::{
-    AgentOperationControl, AgentProvider, AgentSession, SessionCompactionParams,
-    SessionCompactionResult, SessionTurnInputDelivery, SessionTurnInputReceiver,
-    SessionTurnInputSender, SessionTurnParams, SessionTurnResult,
-};
-pub use services::{
-    AgentHarnessBinding, AgentHarnessServices, AgentTurnFinalizer, AgentWorkspaceLock,
-    AgentWorkspacePreparation, LocalTerminalObserver,
+pub use driver::{execution_unavailable, session_instance_key, ExecutionCore};
+pub use instances::InstanceHarnesses;
+pub use invocation::create_agent_harness;
+pub use recovery::{durable_state_with, while_running, SessionMaintenance};
+pub use session_gate::SessionGate;
+pub use settlement::TurnCleanupState;
+use std::sync::Arc;
+#[cfg(any(test, feature = "test-support"))]
+pub use {
+    admission::replay_admitted_run,
+    context::BeforeGateReleaseHook,
+    recovery::{fork_execution_history, read_events_from},
 };
 
-/// Internal runtime lookup key separating shared Provider instances from dedicated Agent instances.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum ProviderInstanceKey {
-    Shared(talos_types::AgentProviderKind),
-    Agent(String),
+type RunConsumer =
+    dyn Fn(AdmittedRun) -> agent_protocol::AgentFuture<'static, Completion> + Send + Sync;
+
+/// Scoped handle over the shared gate, journal and queue. No consumer is
+/// retained by a Provider, the registry or the queue between invocations.
+#[derive(Clone)]
+pub struct Execution {
+    core: ExecutionCore,
+    queue: queue::TurnQueue,
+    consume: Arc<RunConsumer>,
 }
-
-impl ProviderInstanceKey {
-    pub fn for_session(
-        provider_kind: talos_types::AgentProviderKind,
-        bound_agent_id: Option<&str>,
-    ) -> Self {
-        match bound_agent_id {
-            Some(agent_id) => Self::Agent(agent_id.to_owned()),
-            None => Self::Shared(provider_kind),
-        }
-    }
-}
-
-impl std::fmt::Display for ProviderInstanceKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Shared(provider) => write!(f, "shared:{provider}"),
-            Self::Agent(agent_id) => write!(f, "agent:{agent_id}"),
+impl Execution {
+    pub fn new(core: ExecutionCore, queue: queue::TurnQueue, consume: Arc<RunConsumer>) -> Self {
+        Self {
+            core,
+            queue,
+            consume,
         }
     }
 }

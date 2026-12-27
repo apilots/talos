@@ -117,10 +117,10 @@ impl ResourceBindings {
             control: Some(Arc::new(crate::turns::subagent::SubagentService {
                 store: self.history.0.clone(),
                 session: context.clone(),
-                execution: self
-                    .attachment
-                    .is_host_bound()
-                    .then(|| self.attachment.clone()),
+                execution: self.attachment.is_host_bound().then(|| {
+                    Arc::new(self.attachment.clone())
+                        as Arc<dyn talos_harness::subagent::ChildExecution>
+                }),
             }) as Arc<dyn talos_tools::AgentControl>),
             automation: self.attachment.is_host_bound().then(|| {
                 Arc::new(crate::automation::tool::ModelControl {

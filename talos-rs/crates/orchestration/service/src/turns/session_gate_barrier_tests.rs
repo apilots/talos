@@ -710,6 +710,7 @@ async fn native_history_and_native_fork_source_exclude_via_session_gate() {
     wait_notify(&barriers.fork.entered).await;
     assert!(service
         .turns()
+        .execution()
         .start(AgentTurnRef::new("s1", "blocked-by-native-fork"), async {
             unreachable!()
         })
