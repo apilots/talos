@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1568" width="1200" height="1568" role="img" aria-labelledby="title desc" lang="en">
+<title id="title">Agent Work on a Talos Computer</title>
+<desc id="desc">Direct clients and remote clients through Connections enter Gateway. Service submits authorized Turns to Harness and receives the event stream and settlement. Agents validates decisions. Service publishes a safe outcome and dispatches the committed actions after release. Subagents enter the same Turn path and inherit the parent Provider. Kernel and ACP are alternative Providers. Store is shared. Swarm is a separate optional consumer of child control.</desc>
+<defs>
+  <marker id="call" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#334e67"/></marker>
+  <marker id="reply" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#08796e"/></marker>
+  <style>
+    text{font-family:Inter,Arial,sans-serif;fill:#162f48;text-anchor:middle}
+    .left{text-anchor:start}.tag{font-size:17px;letter-spacing:2px;font-weight:bold;fill:#08796e}
+    .title{font-size:36px;font-weight:bold}.name{font-size:26px;font-weight:bold}
+    .sub{font-size:21px;fill:#405972}.small{font-size:18px;fill:#405972}
+    .teal{fill:#08796e}.white{fill:#fff}.light{fill:#daedf6}
+    .card{fill:#fff;stroke:#becfdf;stroke-width:2}
+    .call,.reply{stroke:#334e67;stroke-width:2.6;fill:none;marker-end:url(#call)}
+    .reply{stroke:#08796e;stroke-dasharray:7 6;marker-end:url(#reply)}
+  </style>
+</defs>
+<rect width="1200" height="1568" rx="20" fill="white"/>
+<text x="44" y="39" class="left tag">FEAT-067   /   #295   ·   RUNTIME CALLS</text>
+<text x="44" y="87" class="left title">Agent Work on a Talos Computer</text>
+<path d="M847 43h55" class="call"/><text x="921" y="49" class="left small">Call</text>
+<path d="M847 76h55" class="reply"/><text x="921" y="82" class="left small teal">Result or event</text>
+<g id="ingress">
+  <rect class="card" x="44" y="119" width="520" height="94" rx="15"/>
+  <text class="name" x="304" y="157">Local or direct access</text>
+  <text class="sub" x="304" y="189">Desktop · CLI · Direct HTTP</text>
+  <rect class="card" x="636" y="119" width="520" height="94" rx="15"/>
+  <text class="name" x="896" y="157">Talos Connections</text>
+  <text class="sub" x="896" y="189">Remote access · Directory · Relay</text>
+</g>
+<rect x="24" y="260" width="1152" height="1284" rx="25" fill="#f4f7fb" stroke="#a9bed3" stroke-width="2"/>
+<text x="57" y="299" class="left name">Talos Computer</text>
+<text x="600" y="297" class="small">Talos Server · Desktop · TUI</text>
+<path class="call" d="M304 213V327"/><path class="call" d="M896 213V327"/>
+<rect x="65" y="328" width="1070" height="68" rx="13" fill="#193852"/>
+<text x="600" y="371" class="name white">Gateway   ·   HTTP / SSE   ·   RPC   ·   Embedded</text>
+<g id="orchestration">
+  <path class="call" d="M246 396V448"/>
+  <text x="1134" y="431" class="tag" style="text-anchor:end">PRODUCT ORCHESTRATION</text>
+  <rect x="65" y="449" width="360" height="120" rx="15" class="card"/>
+  <text x="245" y="486" class="name">talos-service</text>
+  <text x="245" y="520" class="sub">Access · Dispatch · Settlement</text>
+  <text x="245" y="549" class="small">Public replies and progress</text>
+  <rect x="565" y="449" width="292" height="120" rx="15" fill="#e2f5f1" stroke="#299788" stroke-width="2"/>
+  <text x="711" y="486" class="name">talos-agents</text>
+  <text x="711" y="520" class="sub">Agent · Team · Work</text>
+  <text x="711" y="549" class="small">#295 · Rules and routing</text>
+  <text class="small" x="495" y="475">Validate</text>
+  <path class="call" d="M425 488H563"/>
+  <text class="small teal" x="495" y="526">Action</text>
+  <path class="reply" d="M565 539H427"/>
+  <rect x="881" y="449" width="254" height="120" rx="15" class="card" stroke-dasharray="7 5"/>
+  <text x="1008" y="486" class="name">talos-swarm</text>
+  <text x="1008" y="520" class="sub">Team · Board</text>
+  <text x="1008" y="549" class="small">Separate feature</text>
+</g>
+<g id="harness">
+  <rect x="65" y="638" width="1040" height="361" rx="20" fill="#e2f5f1" stroke="#60b3a8" stroke-width="2"/>
+  <text class="name teal" x="740" y="682">talos-harness</text>
+  <text class="small teal" x="740" y="712">Shared execution · #367</text>
+  <path class="call" d="M124 569V736"/>
+  <path class="reply" d="M400 737V571"/>
+  <text class="small" x="141" y="602" style="text-anchor:start">Admit Turn</text>
+  <text class="small teal" x="386" y="602" style="text-anchor:end">Admitted run</text>
+  <text class="sub" x="262" y="678">Standard · Primary · Work</text>
+  <text class="small" x="262" y="709">Events · Settlement · Cleanup</text>
+  <path class="call" d="M1008 569V736"/>
+  <text class="small" x="994" y="602" style="text-anchor:end">Scoped child control</text>
+  <rect x="92" y="738" width="430" height="94" rx="12" fill="white" stroke="#9bcfc6" stroke-width="2"/>
+  <text class="name" x="307" y="775">Session &amp; Turn control</text>
+  <text class="sub" x="307" y="809">Admission · Queue · Steer · Stop</text>
+  <rect x="674" y="738" width="404" height="94" rx="12" fill="white" stroke="#9bcfc6" stroke-width="2"/>
+  <text class="name" x="876" y="775">Subagent control</text>
+  <text class="sub" x="876" y="809">Parent / child · Follow-up · Wait</text>
+  <path class="call" d="M674 799H524"/>
+  <text class="small" x="598" y="778">Child Turn</text>
+  <path class="call" d="M307 832V872"/>
+  <rect x="92" y="874" width="986" height="96" rx="12" fill="#096e66"/>
+  <text class="name white" x="585" y="912">Provider invocation</text>
+  <text class="sub white" x="585" y="947">Context · Native Session handles · Compaction · Events · Recovery</text>
+</g>
+<g id="provider-contract">
+  <path class="call" d="M585 999V1021"/>
+  <rect x="65" y="1023" width="1040" height="61" rx="11" class="card"/>
+  <text x="292" y="1062" class="name">talos-agent</text>
+  <text x="724" y="1061" class="sub">Provider SPI · AgentSession · Event pipeline</text>
+</g>
+<g id="providers" transform="translate(0 80)">
+  <path class="call" d="M307 1004V1057"/>
+  <path class="call" d="M865 1004V1057"/>
+  <text class="tag" x="585" y="1036">SELECTED PROVIDER</text>
+  <rect class="card" x="65" y="1059" width="493" height="105" rx="14"/>
+  <text class="name" x="311" y="1101">ACP Providers</text>
+  <text class="sub" x="311" y="1137">Claude · Codex · Pi · Antigravity</text>
+  <rect class="card" x="612" y="1059" width="493" height="105" rx="14"/>
+  <text class="name" x="859" y="1101">Kernel Provider</text>
+  <text class="sub" x="859" y="1137">Agent Kernel · Talos tools</text>
+  <path class="call" d="M1105 1110H1137V706H1080"/>
+  <text transform="translate(1127 886) rotate(-90)" class="small">Subagent tool</text>
+</g>
+<g transform="translate(0 80)">
+<text x="600" y="1200" class="sub">Standard and Work can use child control. Only a Primary can delegate to a peer.</text>
+<rect x="65" y="1224" width="1070" height="76" rx="13" fill="#193852"/>
+<text x="255" y="1271" class="name white">talos-store</text>
+<text x="719" y="1270" class="sub light">One journal · Session bindings · Agent operations</text>
+</g>
+<g id="primary-outcome">
+<text class="left tag" x="65" y="1425">PRIMARY DECISION ORDER</text>
+<text class="name" x="196" y="1471">Commit</text>
+<text class="small" x="196" y="1503">Action and pending work</text>
+<path d="M346 1464H425" class="call"/>
+<text class="name" x="590" y="1471">Publish</text>
+<text class="small" x="590" y="1503">One safe Timeline outcome</text>
+<path d="M756 1464H835" class="call"/>
+<text class="name" x="980" y="1471">Dispatch</text>
+<text class="small" x="980" y="1503">After release · User input first</text>
+</g>
+</svg>
