@@ -139,7 +139,7 @@ mod tests {
     #[tokio::test]
     async fn product_replay_resolves_only_the_original_authorized_command() {
         use agent_protocol::AgentCommandIdentity;
-        use talos_types::IdempotentCommand;
+        use talos_types::{IdempotentCommand, SessionKind};
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("execution.sqlite");
         let store = SqliteExecutionStore::open(&path).await.unwrap();
@@ -172,12 +172,24 @@ mod tests {
             .await
             .unwrap_err()
             .is_code(ErrorCode::PermissionDenied));
-        sqlx::query(
-            "INSERT INTO agents(agent_id,conversation_session_id) VALUES ('owner','unbound')",
+        sqlx::raw_sql(
+            "INSERT INTO agents(agent_id,user_id,conversation_session_id) VALUES ('owner','alice','primary');
+             INSERT INTO sessions(session_key,user_id,workspace_id,provider_kind,kind)
+             VALUES ('primary','alice','workspace','kernel','primary');",
         )
         .execute(&store.pool)
         .await
         .unwrap();
+        unbound.session_id = "primary".into();
+        for kind in [SessionKind::Standard, SessionKind::Work] {
+            unbound.session_kind = kind;
+            assert!(store
+                .command_replay(&unbound, &request)
+                .await
+                .unwrap_err()
+                .is_code(ErrorCode::PermissionDenied));
+        }
+        unbound.session_kind = SessionKind::Primary;
         assert_eq!(
             store.command_replay(&unbound, &request).await.unwrap(),
             None

@@ -32,6 +32,8 @@ fn sha256_file(path: &Path) -> [u8; 32] {
 #[tokio::test]
 async fn fresh_startup_initializes_cleanly_and_is_idempotent_in_either_order() {
     let migrations = migrations_dir();
+    let latest = talos_store::migration::max_embedded_version();
+    let expected_versions: Vec<_> = (1..=latest).collect();
 
     for worker_first in [false, true] {
         let temp = tempfile::tempdir().expect("temp Talos home");
@@ -63,9 +65,9 @@ async fn fresh_startup_initializes_cleanly_and_is_idempotent_in_either_order() {
         if worker_first {
             assert!(first.database.applied_versions.is_empty());
         } else {
-            assert_eq!(first.database.applied_versions, vec![1, 2]);
+            assert_eq!(first.database.applied_versions, expected_versions);
         }
-        assert_eq!(first.database.total_applied_count, 2);
+        assert_eq!(first.database.total_applied_count, expected_versions.len());
         assert!(first.product.fresh_install);
         assert_eq!(first.workspace_prefix, paths.workspace_prefix());
         assert!(first.workspace_prefix.join("anonymous").is_dir());
@@ -87,7 +89,7 @@ async fn fresh_startup_initializes_cleanly_and_is_idempotent_in_either_order() {
         .expect("idempotent run_startup_upgrades");
 
         assert!(second.database.applied_versions.is_empty());
-        assert_eq!(second.database.total_applied_count, 2);
+        assert_eq!(second.database.total_applied_count, expected_versions.len());
         assert!(!second.product.fresh_install);
 
         prepare_execution_database(&paths.sqlite_db)
@@ -98,7 +100,7 @@ async fn fresh_startup_initializes_cleanly_and_is_idempotent_in_either_order() {
             .fetch_one(storage.pool())
             .await
             .expect("read user_version");
-        assert_eq!(user_version, 2);
+        assert_eq!(user_version, latest);
 
         let table_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM sqlite_master
