@@ -591,7 +591,7 @@
       "type": "object"
     },
     "AgentDelegation": {
-      "description": "A public handoff contains no Work Session identity, execution text or peer history.",
+      "description": "A public handoff contains no execution text or peer history.",
       "properties": {
         "agentId": {
           "type": "string"
@@ -604,6 +604,16 @@
         },
         "requestId": {
           "type": "string"
+        },
+        "waitingSessionIds": {
+          "description": "Original responders only while a delegated Work is waiting for user input.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [

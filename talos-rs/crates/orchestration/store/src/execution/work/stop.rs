@@ -66,23 +66,120 @@ impl SqliteExecutionStore {
     }
 
     pub async fn agent_delegations(&self, primary: &str) -> TalosResult<Vec<AgentDelegation>> {
-        let rows: Vec<(String, String, String, bool)> = sqlx::query_as(&format!(
-            "SELECT o.operation_id,d.request_id,o.recipient,o.state='pending' {PUBLIC_BRANCHES}
-             AND o.state IN ('pending','admitted') ORDER BY o.source_offset,o.operation_id"
-        ))
-        .bind(primary)
-        .fetch_all(&self.pool)
+        // A peer may issue several decisions for the same incoming request. Follow
+        // only live edges from its current Primary, never siblings of a local Work.
+        type BranchRow = (String, String, String, bool, Option<String>, Option<i64>);
+        let rows: Vec<BranchRow> =
+            sqlx::query_as(&format!(
+                "WITH RECURSIVE branches AS (
+                    SELECT o.operation_id,d.request_id,o.recipient,o.state='pending' AS queued,
+                           o.source_offset,s.user_id {PUBLIC_BRANCHES}
+                     AND o.state IN ('pending','admitted')
+                 ), live AS NOT MATERIALIZED (
+                    SELECT o.*,a.user_id,t.active_turn_id,t.kind FROM agent_operations o
+                    JOIN agents a ON a.agent_id=o.sender AND NOT a.pending AND NOT a.retired
+                    JOIN agents b ON b.agent_id=o.recipient AND b.user_id=a.user_id
+                      AND NOT b.pending AND NOT b.retired AND (a.agent_id=b.agent_id OR a.team_id=b.team_id)
+                    JOIN sessions t ON t.session_key=o.target_session AND t.generation=o.target_generation
+                      AND t.user_id=a.user_id AND NOT t.retired AND t.binding_json IS NOT NULL
+                    JOIN agent_session_roots r ON r.session_id=t.session_key AND r.agent_id=b.agent_id
+                      AND r.kind=t.kind AND r.writable
+                    WHERE o.state='admitted' AND o.purpose IN ('request','work')
+                 ), scope(branch,id) AS (
+                    SELECT operation_id,operation_id FROM branches WHERE NOT queued
+                    UNION
+                    SELECT q.branch,o.operation_id FROM scope q
+                    JOIN live p ON p.operation_id=q.id AND p.purpose='request'
+                    JOIN agent_decisions d ON d.request_id=p.operation_id
+                    JOIN execution_events e ON e.event_offset=d.source_offset
+                      AND e.session_id=p.target_session AND e.generation=p.target_generation
+                    JOIN agent_operations o ON o.source_offset=d.source_offset AND o.sender=p.recipient
+                      AND o.state='admitted' AND o.purpose IN ('request','work')
+                 ), waiting AS (
+                    SELECT q.branch,o.target_session,e.event_offset FROM scope q
+                    JOIN live o ON o.operation_id=q.id AND o.purpose='work'
+                    JOIN agent_work w ON w.work_id=o.work_id AND w.current_root=o.target_session
+                      AND w.revision=o.revision AND w.request_id=o.request_id
+                    JOIN turn_checkpoints c ON c.session_id=o.target_session AND c.generation=o.target_generation
+                      AND c.turn_id=o.admitted_turn AND c.waiting_sequence=c.last_sequence
+                      AND NOT c.cancellation_requested
+                    JOIN execution_events e ON e.session_id=c.session_id AND e.generation=c.generation
+                      AND e.turn_id=c.turn_id AND e.sequence=c.waiting_sequence
+                    JOIN branches b ON b.operation_id=q.branch AND b.user_id=o.user_id
+                    WHERE o.kind='work' AND o.active_turn_id=o.admitted_turn
+                 )
+                 SELECT b.operation_id,b.request_id,b.recipient,b.queued,w.target_session,w.event_offset
+                 FROM branches b LEFT JOIN waiting w ON w.branch=b.operation_id
+                 ORDER BY b.source_offset,b.operation_id,w.target_session"
+            ))
+            .bind(primary)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(database_error)?;
+        let mut branches = Vec::<AgentDelegation>::new();
+        for (id, request_id, agent_id, queued, session, offset) in rows {
+            if branches.last().is_none_or(|b| b.id != id) {
+                branches.push(AgentDelegation {
+                    id,
+                    request_id,
+                    agent_id,
+                    queued,
+                    waiting_session_ids: None,
+                });
+            }
+            if let (Some(branch), Some(session), Some(offset)) =
+                (branches.last_mut(), session, offset)
+            {
+                if self.waiting_user_action(&session, offset).await? {
+                    branch
+                        .waiting_session_ids
+                        .get_or_insert_default()
+                        .push(session);
+                }
+            }
+        }
+        Ok(branches)
+    }
+
+    async fn waiting_user_action(&self, session: &str, event_offset: i64) -> TalosResult<bool> {
+        use super::super::turn::RecordRange;
+        use talos_agent_api::{AgentEventPayload, AgentPendingInput};
+        use talos_types::{UserActionParams, UserActionState};
+
+        let _reader = self.session_gate(session)?.read_owned().await;
+        let row: Option<(i64, i64, i64)> = sqlx::query_as(
+            "SELECT e.generation,e.body_offset,e.body_bytes FROM sessions s
+             JOIN execution_events e ON e.session_id=s.session_key AND e.generation=s.generation
+               AND e.turn_id=s.active_turn_id AND e.event_offset=?
+             JOIN turn_checkpoints c ON c.session_id=e.session_id AND c.generation=e.generation
+               AND c.turn_id=e.turn_id AND c.waiting_sequence=e.sequence AND c.last_sequence=e.sequence
+             WHERE s.session_key=? AND NOT s.retired AND NOT c.cancellation_requested
+               AND json_extract(e.settlement_json,'$.type')='waitingForInput'",
+        )
+        .bind(event_offset)
+        .bind(session)
+        .fetch_optional(&self.pool)
         .await
         .map_err(database_error)?;
-        Ok(rows
-            .into_iter()
-            .map(|(id, request_id, agent_id, queued)| AgentDelegation {
-                id,
-                request_id,
-                agent_id,
-                queued,
-            })
-            .collect())
+        let Some((generation, offset, bytes)) = row else {
+            return Ok(false);
+        };
+        let event = self
+            .read_turn_event(session, generation as u64, RecordRange { offset, bytes })
+            .await?;
+        let AgentEventPayload::WaitingForInput(AgentPendingInput::UserAction { action }) =
+            event.payload
+        else {
+            return Ok(false);
+        };
+        Ok(action.state == UserActionState::Pending
+            && matches!(
+                action.params,
+                UserActionParams::Question(_)
+                    | UserActionParams::Form(_)
+                    | UserActionParams::SandboxApproval(_)
+                    | UserActionParams::ExternalPermission(_)
+            ))
     }
 
     pub async fn stop_agent_branch(

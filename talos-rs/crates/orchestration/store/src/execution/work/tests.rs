@@ -6,11 +6,11 @@ use talos_agent_api::{
 };
 use talos_types::SessionKind;
 
-async fn run(
+async fn start(
     store: &SqliteExecutionStore,
     scope: &AgentSessionContext,
     origin: Option<AgentInputOrigin>,
-) -> i64 {
+) {
     let mut cmd = command();
     let AgentExecutionCommand::Input { params } = &mut cmd else {
         unreachable!()
@@ -22,17 +22,25 @@ async fn run(
     start.identity = params.identity.clone();
     let mut input = event(2, AgentEventPayload::MessageCompleted(params.input.clone()));
     input.identity = params.identity.clone();
+    store
+        .admit(scope, &cmd, vec![start, input], &checkpoint(2))
+        .await
+        .unwrap();
+}
+
+async fn run(
+    store: &SqliteExecutionStore,
+    scope: &AgentSessionContext,
+    origin: Option<AgentInputOrigin>,
+) -> i64 {
+    start(store, scope, origin).await;
     let mut end = event(
         3,
         AgentEventPayload::TurnCompleted(talos_agent_api::AgentTurnCompleted {
             stop_reason: talos_agent_api::AgentStopReason::EndTurn,
         }),
     );
-    end.identity = params.identity.clone();
-    store
-        .admit(scope, &cmd, vec![start, input], &checkpoint(2))
-        .await
-        .unwrap();
+    end.identity.session_id.clone_from(&scope.session_id);
     store
         .append(
             scope,
@@ -486,3 +494,6 @@ async fn cancelling_one_branch_keeps_the_other_result_in_either_order() {
         assert!(reply.brief.contains("Retained") && reply.brief.contains("Cancelled."));
     }
 }
+
+#[path = "waiting_tests.rs"]
+mod waiting;

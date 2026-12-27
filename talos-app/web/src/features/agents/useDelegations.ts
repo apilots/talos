@@ -25,7 +25,7 @@ export function useDelegations(nodeId: string, sessionId: string, handoffs: stri
     },
   });
   const branches = useQuery({
-    queryKey, enabled: handoffs.length > 0, retry: false,
+    queryKey, enabled: Boolean(sessionId), retry: false,
     queryFn: () => activity({ type: "delegations" }),
     refetchInterval: query => !stop.isPending && !query.state.error && query.state.data?.length ? 2_000 : false,
   });

@@ -209,7 +209,7 @@ export function useUpdateSessionPermissionModeMutation(sessionId: string) {
   });
 }
 
-export function useSubmitUserActionMutation(sessionId: string) {
+export function useSubmitUserActionMutation(sessionId: string, nodeId?: string) {
   const connectionKey = useConnectionKey();
   const queryClient = useQueryClient();
   return useMutation({
@@ -222,7 +222,7 @@ export function useSubmitUserActionMutation(sessionId: string) {
           response: request.response,
         },
         clientRequestId: null,
-      }),
+      }, nodeId),
     onSuccess: async (_, request) => {
       const state = useAppStore.getState();
       const pending = state.streams[sessionId]?.pendingUserAction;
@@ -233,7 +233,7 @@ export function useSubmitUserActionMutation(sessionId: string) {
         });
       }
       await queryClient.invalidateQueries({
-        queryKey: chatKeys.activeTurn(connectionKey, sessionId),
+        queryKey: chatKeys.activeTurn(connectionKey, sessionId, nodeId),
       });
     },
   });

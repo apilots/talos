@@ -62,7 +62,11 @@ usedPercent: number | null,
  */
 disabled?: boolean, };
 
-export type AgentDelegation = { id: string, requestId: string, agentId: string, queued: boolean, };
+export type AgentDelegation = { id: string, requestId: string, agentId: string, queued: boolean,
+/**
+ * Original responders only while a delegated Work is waiting for user input.
+ */
+waitingSessionIds?: Array<string>, };
 
 export type AgentExchangeMessage = { sender: string, recipient: string, text: string, };
 

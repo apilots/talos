@@ -1,4 +1,5 @@
 export { AgentAvatar } from "./AgentAvatar";
+export { DelegatedActions } from "./DelegatedActions";
 export { AgentDetails } from "./AgentDetails";
 export { AgentEditorDialog } from "./AgentEditorDialog";
 export { AgentSidebar } from "./AgentSidebar";

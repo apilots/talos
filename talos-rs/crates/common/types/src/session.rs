@@ -45,7 +45,7 @@ pub struct NativeHistoryMessage {
     pub text: String,
 }
 
-/// A public handoff contains no Work Session identity, execution text or peer history.
+/// A public handoff contains no execution text or peer history.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentDelegation {
@@ -53,6 +53,10 @@ pub struct AgentDelegation {
     pub request_id: String,
     pub agent_id: String,
     pub queued: bool,
+    /// Original responders only while a delegated Work is waiting for user input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waiting_session_ids: Option<Vec<String>>,
 }
 
 /// A message intentionally shared between peers. Internal decisions stay private.

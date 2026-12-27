@@ -36,8 +36,9 @@ export function ChatSessionPage() {
   return <ChatSessionContent key={JSON.stringify([sessionId, search.get("computerId")])} sessionId={sessionId} />;
 }
 
-export function ChatSessionContent({ sessionId, agentRef, executionAvailable = true, composerPlaceholder }: {
+export function ChatSessionContent({ sessionId, agentRef, delegatedActions, executionAvailable = true, composerPlaceholder }: {
   agentRef?: AppProtocol.AgentRef;
+  delegatedActions?: React.ReactNode;
   composerPlaceholder?: string;
   executionAvailable?: boolean;
   sessionId: string;
@@ -239,6 +240,7 @@ export function ChatSessionContent({ sessionId, agentRef, executionAvailable = t
       <div className={isAgentConversation || view === "conversation" ? `mt-4 shrink-0 ${conversationInsets}` : "hidden"}>
         <div className={composerColumn}>
           {!agentRef && session?.sessionKind === "standard" ? <SessionSwarmTodoBar sessionId={sessionId} /> : null}
+          {delegatedActions}
           <UserActionDock
             action={pendingUserAction}
             disabled={submitUserAction.isPending || pendingUserAction?.state !== "pending"}
