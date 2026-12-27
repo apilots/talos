@@ -98,6 +98,7 @@ pub fn create(mut params: AcpProviderParams) -> TalosResult<AcpProvider> {
     // shell. Give it time to drain before the SDK reaps the adapter group.
     Ok(AcpProvider::new(params, permissions)?
         .supports_compaction()
+        .with_primary_modes(&["plan", "default"])
         .with_terminal_stop_grace(std::time::Duration::from_millis(250))
         .with_inspector(Arc::new(ClaudeInspector)))
 }

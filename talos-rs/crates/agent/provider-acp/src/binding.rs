@@ -141,6 +141,18 @@ impl AcpBindingStore for InMemoryAcpBindingStore {
     }
 }
 
+/// Persisted execution policy for a native ACP binding.
+/// Standard and Work bindings omit this field (`None`) to preserve compatibility.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum SessionPolicy {
+    Primary {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<String>,
+        isolated_process: bool,
+    },
+}
+
 /// Native identity, permission baseline and exact fork coordinates. Message content stays in the Agent.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -151,6 +163,8 @@ pub(crate) struct Binding {
     pub(crate) session_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) restore_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) policy: Option<SessionPolicy>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) turn_ends: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -164,9 +178,67 @@ impl Binding {
             cwd,
             session_id,
             restore_mode: None,
+            policy: None,
             turn_ends: BTreeMap::new(),
             forked_from: None,
         }
+    }
+
+    pub(crate) fn with_policy(mut self, policy: Option<SessionPolicy>) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    pub(crate) fn primary_mode(&self) -> Option<&str> {
+        match &self.policy {
+            Some(SessionPolicy::Primary { mode, .. }) => mode.as_deref(),
+            None => None,
+        }
+    }
+
+    /// Guard native resume so a missing or incompatible policy can never
+    /// authorize a Primary resume, and a non-Primary Session cannot resume a
+    /// Primary binding.
+    pub(crate) fn require_policy(
+        &self,
+        is_primary: bool,
+        isolated_process: bool,
+        preferred_modes: &[&str],
+    ) -> AgentResult<Option<String>> {
+        if !is_primary {
+            if self.policy.is_some() {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "Cannot resume a non-Primary ACP Session from a Primary binding",
+                ));
+            }
+            return Ok(None);
+        }
+        let Some(SessionPolicy::Primary {
+            mode,
+            isolated_process: saved_isolated,
+        }) = &self.policy
+        else {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Cannot resume Primary ACP Session without a matching Primary policy",
+            ));
+        };
+        if *saved_isolated != isolated_process {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Primary ACP Session binding has an incompatible process isolation policy",
+            ));
+        }
+        if let Some(saved_mode) = mode.as_deref() {
+            if !preferred_modes.contains(&saved_mode) {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "Primary ACP Session binding has an incompatible restrictive mode policy",
+                ));
+            }
+        }
+        Ok(mode.clone())
     }
 
     pub(crate) fn decode(contents: &str) -> AgentResult<Self> {
@@ -410,6 +482,58 @@ mod tests {
                 .session_id,
             "native-base"
         );
+    }
+
+    #[tokio::test]
+    async fn primary_policy_binding_guards_resume_and_preserves_standard() {
+        let store = InMemoryAcpBindingStore::new();
+        let ctx = session_ctx(AgentProviderKind::Codex, None, "s-pol", "ws-1", "alice");
+        let key = AcpBindingKey::from_context("codex", &ctx);
+
+        // Legacy/Standard binding (no policy field) remains valid for Standard/Work
+        // but cannot authorize a Primary resume.
+        let standard = Binding::new(PathBuf::from("/work/s"), "native-std".into());
+        let encoded = standard.encode().unwrap();
+        assert!(!encoded.contains("policy"));
+        standard.save(&store, &key).await.unwrap();
+        let loaded = Binding::load(&store, &key).await.unwrap().unwrap();
+        assert!(loaded.require_policy(false, false, &["read-only"]).is_ok());
+        assert!(loaded
+            .require_policy(true, false, &["read-only"])
+            .unwrap_err()
+            .is_code(ErrorCode::Conflict));
+
+        // Primary binding persists its applied policy and guards against mismatches.
+        let primary = Binding::new(PathBuf::from("/work/s"), "native-pri".into()).with_policy(
+            Some(SessionPolicy::Primary {
+                mode: Some("read-only".into()),
+                isolated_process: false,
+            }),
+        );
+        primary.save(&store, &key).await.unwrap();
+        let loaded = Binding::load(&store, &key).await.unwrap().unwrap();
+        assert_eq!(
+            loaded
+                .require_policy(true, false, &["read-only", "workspace-write"])
+                .unwrap()
+                .as_deref(),
+            Some("read-only")
+        );
+        // Process isolation mismatch rejected.
+        assert!(loaded
+            .require_policy(true, true, &["read-only", "workspace-write"])
+            .unwrap_err()
+            .is_code(ErrorCode::Conflict));
+        // Incompatible restrictive mode rejected.
+        assert!(loaded
+            .require_policy(true, false, &["plan", "default"])
+            .unwrap_err()
+            .is_code(ErrorCode::Conflict));
+        // Non-Primary session cannot resume a Primary binding.
+        assert!(loaded
+            .require_policy(false, false, &["read-only"])
+            .unwrap_err()
+            .is_code(ErrorCode::Conflict));
     }
 
     #[tokio::test]

@@ -66,12 +66,18 @@ pub struct AcpProvider {
     inner: Arc<ProviderInner>,
 }
 
+pub(crate) fn is_primary_session(context: &AgentSessionContext) -> bool {
+    context.session_kind == talos_types::SessionKind::Primary
+}
+
 struct ProviderInner {
     provider_id: String,
     command: PathBuf,
     args: Vec<String>,
     env: BTreeMap<String, String>,
     launch: AcpAgentConfig,
+    primary_launch: Option<AcpAgentConfig>,
+    primary_preferred_modes: &'static [&'static str],
     allow_compatibility: bool,
     permissions: PermissionMapping,
     state_root: PathBuf,
@@ -86,20 +92,38 @@ struct ProviderInner {
 struct StartedProvider {
     control: AgentOperationControl,
     connection: Option<connection::Connection>,
+    primary_connection: Option<connection::Connection>,
 }
 
 impl ProviderInner {
+    pub(crate) fn has_isolated_primary_process(&self) -> bool {
+        self.primary_launch.is_some()
+    }
+
     async fn existing_handle(&self) -> Option<connection::Handle> {
-        self.started
-            .lock()
-            .await
-            .as_ref()?
-            .connection
-            .as_ref()
-            .and_then(connection::Connection::handle)
+        self.existing_handle_for(false).await
+    }
+
+    pub(crate) async fn existing_handle_for(&self, primary: bool) -> Option<connection::Handle> {
+        let started = self.started.lock().await;
+        let provider = started.as_ref()?;
+        let slot = if primary && self.primary_launch.is_some() {
+            &provider.primary_connection
+        } else {
+            &provider.connection
+        };
+        slot.as_ref().and_then(connection::Connection::handle)
     }
 
     async fn handle(&self, concurrent_prompts: bool) -> AgentResult<connection::Handle> {
+        self.handle_for(false, concurrent_prompts).await
+    }
+
+    pub(crate) async fn handle_for(
+        &self,
+        primary: bool,
+        concurrent_prompts: bool,
+    ) -> AgentResult<connection::Handle> {
         let mut started = self.started.lock().await;
         let provider = started.as_mut().ok_or_else(|| {
             TalosError::new(
@@ -107,23 +131,26 @@ impl ProviderInner {
                 "ACP Provider has not started",
             )
         })?;
-        if let Some(handle) = provider
-            .connection
-            .as_ref()
-            .and_then(connection::Connection::handle)
-        {
+        let (slot, launch) = if primary {
+            if let Some(primary_launch) = &self.primary_launch {
+                (&mut provider.primary_connection, primary_launch.clone())
+            } else {
+                (&mut provider.connection, self.launch.clone())
+            }
+        } else {
+            (&mut provider.connection, self.launch.clone())
+        };
+        if let Some(handle) = slot.as_ref().and_then(connection::Connection::handle) {
             return Ok(handle);
         }
         let connection = connection::Connection::start(
-            self.launch.clone(),
+            launch,
             self.allow_compatibility,
             concurrent_prompts,
             provider.control.clone(),
         )
         .await?;
-        provider
-            .connection
-            .insert(connection)
+        slot.insert(connection)
             .handle()
             .ok_or_else(connection::disconnected)
     }
@@ -173,6 +200,34 @@ impl AcpProvider {
         self
     }
 
+    /// Configure ordered restrictive session mode IDs preferred for Primary Sessions.
+    pub fn with_primary_modes(mut self, modes: &'static [&'static str]) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("AcpProvider is not shared during construction")
+            .primary_preferred_modes = modes;
+        self
+    }
+
+    /// Configure a separate restrictive launch profile for Primary Sessions when
+    /// process-wide settings prevent sharing the execution connection.
+    pub fn with_primary_launch(
+        mut self,
+        command: PathBuf,
+        args: Vec<String>,
+        env: BTreeMap<String, String>,
+    ) -> AgentResult<Self> {
+        if command.as_os_str().is_empty() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "ACP Primary launch command must not be empty",
+            ));
+        }
+        Arc::get_mut(&mut self.inner)
+            .expect("AcpProvider is not shared during construction")
+            .primary_launch = Some(AcpAgentConfig::new(command).args(args).envs(env));
+        Ok(self)
+    }
+
     fn prepare(
         params: AcpProviderParams,
         allow_compatibility: bool,
@@ -217,6 +272,8 @@ impl AcpProvider {
                 launch: AcpAgentConfig::new(params.command)
                     .args(params.args)
                     .envs(params.env),
+                primary_launch: None,
+                primary_preferred_modes: &[],
                 state_root: params.state_root,
                 bindings: params.binding_store,
                 attachment_reader: params.attachment_reader,
@@ -240,7 +297,11 @@ impl AgentProvider for AcpProvider {
         &self,
         session: &AgentSessionContext,
     ) -> AgentResult<Option<String>> {
-        let Some(connection) = self.inner.existing_handle().await else {
+        let Some(connection) = self
+            .inner
+            .existing_handle_for(is_primary_session(session))
+            .await
+        else {
             return Ok(None);
         };
         let key = binding::AcpBindingKey::from_context(&self.inner.provider_id, session);
@@ -268,6 +329,7 @@ impl AgentProvider for AcpProvider {
             .get_or_insert(StartedProvider {
                 control,
                 connection: None,
+                primary_connection: None,
             });
         Ok(())
     }
@@ -429,8 +491,21 @@ impl AgentProvider for AcpProvider {
 
     async fn shutdown(&self, _control: AgentOperationControl) -> AgentResult<()> {
         let started = self.inner.started.lock().await.take();
-        if let Some(connection) = started.and_then(|provider| provider.connection) {
-            connection.shutdown().await?;
+        if let Some(provider) = started {
+            let mut first_error = None;
+            if let Some(connection) = provider.primary_connection {
+                if let Err(error) = connection.shutdown().await {
+                    first_error = Some(error);
+                }
+            }
+            if let Some(connection) = provider.connection {
+                if let Err(error) = connection.shutdown().await {
+                    first_error.get_or_insert(error);
+                }
+            }
+            if let Some(error) = first_error {
+                return Err(error);
+            }
         }
         Ok(())
     }

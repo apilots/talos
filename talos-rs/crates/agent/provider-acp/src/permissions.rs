@@ -103,3 +103,43 @@ impl PermissionMapping {
         Ok(())
     }
 }
+
+/// Select the most restrictive advertised session mode for a Primary Session.
+pub(crate) fn select_primary_mode(
+    native: &NativeSession,
+    preferred_modes: &[&str],
+) -> Option<String> {
+    if preferred_modes.is_empty() {
+        return None;
+    }
+    let options = native.config_options.lock().unwrap();
+    let projected = configuration::project(&options).ok()?;
+    let mode_option = projected
+        .into_iter()
+        .find(|o| o.id == "mode" && o.category.as_deref() == Some("mode"))?;
+    preferred_modes.iter().find_map(|candidate| {
+        mode_option
+            .choices
+            .iter()
+            .any(|choice| choice.value == *candidate)
+            .then(|| (*candidate).to_owned())
+    })
+}
+
+/// Apply model/reasoning selection and the fixed Primary restrictive mode
+/// without honoring permissive user overrides or mutating `restore_mode`.
+pub(crate) async fn apply_primary(
+    native: &NativeSession,
+    context: &agent_protocol::AgentContext,
+    provider: &crate::ProviderInner,
+    target_mode: Option<&str>,
+) -> AgentResult<()> {
+    configuration::apply(
+        native,
+        &context.model_selection,
+        provider,
+        &context.session.workspace,
+        target_mode,
+    )
+    .await
+}

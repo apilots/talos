@@ -370,3 +370,29 @@ async fn ordinary_and_dedicated_kernel_sessions_keep_provider_kind_separate_from
     assert!(dedicated_provider.validate_session(&dedicated_ctx).is_ok());
     assert!(dedicated_provider.validate_session(&ordinary_ctx).is_err());
 }
+
+#[tokio::test]
+async fn primary_disabled_tools_rejects_definitions_and_execution() {
+    let disabled = PrimaryDisabledTools;
+    assert!(disabled.get_tool_definitions().is_empty());
+    assert!(disabled
+        .get_tool_definitions_for_request(&ToolSelectionRequest::default())
+        .is_empty());
+    let catalog = disabled.prompt_tools(&ToolSelectionRequest::default());
+    assert!(catalog.active.is_empty() && catalog.deferred.is_empty());
+
+    let invoke_err = disabled
+        .build_function_invocation("call-1".into(), "bash".into(), serde_json::json!({}))
+        .unwrap_err();
+    assert!(invoke_err.is_code(ErrorCode::PermissionDenied));
+
+    let invocation = ToolInvocation::function("call-1", "bash", serde_json::json!({}));
+    let exec_err = disabled
+        .execute_invocation_with_context(
+            invocation,
+            disabled.build_context("s1".into(), "u1".into(), None),
+        )
+        .await
+        .unwrap_err();
+    assert!(exec_err.error().is_code(ErrorCode::PermissionDenied));
+}

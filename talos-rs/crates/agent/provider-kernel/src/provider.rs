@@ -11,15 +11,104 @@ use talos_agent_kernel::{
     AgentKernel, AgentKernelDependencies, KernelMemoryProgressStore, KernelSessionArtifactStore,
 };
 use talos_config::{AgentKernelConfig, ToolUserPermissionModeConfig};
-use talos_error::TalosError;
-use talos_llm_provider::LlmProviderRouter;
+use talos_error::{ErrorCode, TalosError};
+use talos_llm_provider::{LlmProviderRouter, ToolDefinition};
 use talos_memory::{DreamMemoryFormationStore, UserWorkspaceMemoryReader};
-use talos_tools::{ToolExecutorPort, ToolRegistry};
+use talos_tools::{
+    TalosToolErrorKind, ToolContext, ToolDefinitionProvider, ToolDispatchFailure,
+    ToolDispatchOutcome, ToolDispatchResult, ToolExecutorPort, ToolInvocation, ToolRegistry,
+    ToolSelection,
+};
+use talos_types::tool_prompt::{ToolPromptCatalog, ToolPromptProvider, ToolSelectionRequest};
 
 use crate::{
     normalize_kernel_config, KernelSessionPromptContextSource, KernelTranscriptStore,
     SkillRootsResolver,
 };
+
+pub(crate) fn is_primary_session(context: &AgentSessionContext) -> bool {
+    context.session_kind == talos_types::SessionKind::Primary
+}
+
+/// Zero-tool boundary for Primary Sessions: hides all tool definitions and fails
+/// closed if a model attempts to invoke or execute any tool.
+struct PrimaryDisabledTools;
+
+impl ToolPromptProvider for PrimaryDisabledTools {
+    fn prompt_tools(&self, _request: &ToolSelectionRequest) -> ToolPromptCatalog {
+        ToolPromptCatalog {
+            active: Vec::new(),
+            deferred: Vec::new(),
+        }
+    }
+}
+
+impl ToolDefinitionProvider for PrimaryDisabledTools {
+    fn get_tool_definitions(&self) -> Vec<ToolDefinition> {
+        Vec::new()
+    }
+
+    fn get_tool_selection(&self, _request: &ToolSelectionRequest) -> ToolSelection {
+        ToolSelection::new(Vec::new(), Vec::new(), Vec::new())
+    }
+
+    fn get_tool_definitions_for_request(
+        &self,
+        _request: &ToolSelectionRequest,
+    ) -> Vec<ToolDefinition> {
+        Vec::new()
+    }
+}
+
+#[async_trait::async_trait]
+impl ToolExecutorPort for PrimaryDisabledTools {
+    fn build_function_invocation(
+        &self,
+        _call_id: String,
+        tool_name: String,
+        _arguments: serde_json::Value,
+    ) -> talos_error::TalosResult<ToolInvocation> {
+        Err(TalosError::new(
+            ErrorCode::PermissionDenied,
+            format!("Primary Sessions cannot invoke tool `{tool_name}`"),
+        ))
+    }
+
+    async fn execute_invocation_with_context(
+        &self,
+        invocation: ToolInvocation,
+        _context: ToolContext,
+    ) -> ToolDispatchResult<ToolDispatchOutcome> {
+        Err(ToolDispatchFailure::classified(
+            TalosError::new(
+                ErrorCode::PermissionDenied,
+                format!(
+                    "Primary Sessions cannot execute tool `{}`",
+                    invocation.tool_name
+                ),
+            ),
+            TalosToolErrorKind::PermissionRejection,
+            Some("primary_session_policy"),
+        ))
+    }
+
+    fn tool_supports_parallel(&self, _name: &str, _workspace_roots: &[&std::path::Path]) -> bool {
+        false
+    }
+
+    fn tool_is_mutating(&self, _name: &str) -> bool {
+        false
+    }
+
+    fn build_context(
+        &self,
+        session_id: String,
+        user_id: String,
+        kernel_config: Option<Arc<AgentKernelConfig>>,
+    ) -> ToolContext {
+        ToolContext::new_with_kernel_config(session_id, user_id, kernel_config)
+    }
+}
 
 /// Construction inputs for one configured built-in Kernel Agent Provider.
 pub struct KernelAgentProviderParams {
@@ -207,12 +296,21 @@ impl KernelAgentProvider {
                 name = current_name.clone();
             }
         }
+        let (tool_definition_provider, tool_executor): (
+            Arc<dyn ToolDefinitionProvider>,
+            Arc<dyn ToolExecutorPort>,
+        ) = if is_primary_session(context) {
+            let disabled = Arc::new(PrimaryDisabledTools);
+            (disabled.clone(), disabled)
+        } else {
+            (self.tool_registry.clone(), self.tool_executor.clone())
+        };
         AgentKernel::new(AgentKernelDependencies {
             agent_name: name,
             agent_description: description,
             llm_provider_router: self.llm_provider_router.clone(),
-            tool_definition_provider: self.tool_registry.clone(),
-            tool_executor: self.tool_executor.clone(),
+            tool_definition_provider,
+            tool_executor,
             dream_memory_store: self.dream_memory_store.clone(),
             transcript,
             artifacts: self.session_artifact_store.clone(),
@@ -245,7 +343,10 @@ impl KernelAgentProvider {
             .root
             .to_string_lossy()
             .into_owned();
-        if let Some(mode) = context.permission_mode {
+        if is_primary_session(&context.session) {
+            config.tools.sandbox_policy.user_permission_mode =
+                ToolUserPermissionModeConfig::AskForApproval;
+        } else if let Some(mode) = context.permission_mode {
             config.tools.sandbox_policy.user_permission_mode = match mode {
                 talos_types::UserPermissionMode::AskForApproval => {
                     ToolUserPermissionModeConfig::AskForApproval

@@ -12,7 +12,7 @@ use talos_agent_api::{AgentContinuationRef, AgentMessageStatus};
 use talos_error::{ErrorCode, TalosError};
 use tokio::sync::Mutex;
 
-use crate::binding::{AcpBindingKey, Binding};
+use crate::binding::{AcpBindingKey, Binding, SessionPolicy};
 use crate::connection::{prompt::Prompt, Handle, NativeSession, Session};
 use crate::interaction::Interaction;
 use crate::output::TurnOutput;
@@ -112,8 +112,14 @@ impl AcpSession {
         }
     }
 
+    fn is_primary(&self) -> bool {
+        crate::is_primary_session(&self.context)
+    }
+
     async fn handle(&self) -> AgentResult<Handle> {
-        self.provider.handle(self.concurrent_prompts).await
+        self.provider
+            .handle_for(self.is_primary(), self.concurrent_prompts)
+            .await
     }
 
     /// Native replay requires an exclusive attachment. Never detach a live
@@ -156,6 +162,11 @@ impl AcpSession {
         }
         if let Some(binding) = &prior {
             binding.require_cwd(&cwd)?;
+            binding.require_policy(
+                self.is_primary(),
+                self.provider.has_isolated_primary_process(),
+                self.provider.primary_preferred_modes,
+            )?;
         }
         let cancellation = turn.control.cancellation();
         let connection = tokio::select! {
@@ -174,16 +185,45 @@ impl AcpSession {
             .map(prompt::instructions_fingerprint);
         let (binding, native) = match prior {
             Some(binding) => {
+                let saved_mode = binding.require_policy(
+                    self.is_primary(),
+                    self.provider.has_isolated_primary_process(),
+                    self.provider.primary_preferred_modes,
+                )?;
                 let native = connection
                     .resume(&binding.session_id, &cwd, self.work.clone(), instructions)
                     .await?;
+                if self.is_primary()
+                    && saved_mode.is_none()
+                    && crate::permissions::select_primary_mode(
+                        &native,
+                        self.provider.primary_preferred_modes,
+                    )
+                    .is_some()
+                {
+                    let _ = native.session.close().await;
+                    return Err(TalosError::new(
+                        ErrorCode::Conflict,
+                        "Primary ACP Session binding is missing the required restrictive mode policy",
+                    ));
+                }
                 (binding, native)
             }
             None => {
                 let native = connection
                     .create(&cwd, self.work.clone(), instructions)
                     .await?;
-                let binding = Binding::new(cwd, native.session.session_id().to_string());
+                let mut binding = Binding::new(cwd, native.session.session_id().to_string());
+                if self.is_primary() {
+                    let selected_mode = crate::permissions::select_primary_mode(
+                        &native,
+                        self.provider.primary_preferred_modes,
+                    );
+                    binding = binding.with_policy(Some(SessionPolicy::Primary {
+                        mode: selected_mode,
+                        isolated_process: self.provider.has_isolated_primary_process(),
+                    }));
+                }
                 if let Err(error) = binding
                     .save(self.provider.bindings.as_ref(), &self.binding_key)
                     .await
@@ -205,7 +245,7 @@ impl AcpSession {
     // Only a read can restore observation. Never replay a prompt, approval or
     // cancellation on a replacement attachment.
     async fn work_connection(&self, binding: &Binding, restore: bool) -> AgentResult<Handle> {
-        if let Some(connection) = self.provider.existing_handle().await {
+        if let Some(connection) = self.provider.existing_handle_for(self.is_primary()).await {
             if connection.owns_work(&binding.session_id, &self.work) {
                 return Ok(connection);
             }
@@ -510,18 +550,29 @@ impl AgentSession for AcpSession {
                 }
             }
             let live = state.as_mut().expect("native Session");
-            self.provider
-                .permissions
-                .apply(
+            if self.is_primary() {
+                crate::permissions::apply_primary(
                     &live.native,
                     &turn.context,
                     &self.provider,
-                    &mut live.binding,
-                    self.provider.bindings.as_ref(),
-                    &self.binding_key,
+                    live.binding.primary_mode(),
                 )
                 .await
                 .map_err(crate::output::turn_setup_error)?;
+            } else {
+                self.provider
+                    .permissions
+                    .apply(
+                        &live.native,
+                        &turn.context,
+                        &self.provider,
+                        &mut live.binding,
+                        self.provider.bindings.as_ref(),
+                        &self.binding_key,
+                    )
+                    .await
+                    .map_err(crate::output::turn_setup_error)?;
+            }
             let (blocks, context) = prompt::build_turn(
                 &turn,
                 &self.provider.attachment_reader,
@@ -571,7 +622,8 @@ impl AgentSession for AcpSession {
                 cancel_guard.armed = false;
             }
             Ok(SessionTurnResult::Completed { .. }) => {
-                if turn.context.project_id.is_none()
+                if !self.is_primary()
+                    && turn.context.project_id.is_none()
                     && live.binding.cwd == self.context.workspace.root
                 {
                     foreground

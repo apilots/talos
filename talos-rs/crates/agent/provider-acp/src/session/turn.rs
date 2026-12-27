@@ -273,6 +273,14 @@ impl AcpSession {
                     .await
             }
             Event::Update(update) => {
+                if self.is_primary()
+                    && matches!(update.as_ref(), schema::SessionUpdate::ToolCallUpdate(_))
+                {
+                    return Err(TalosError::new(
+                        ErrorCode::PermissionDenied,
+                        "Primary ACP Session rejected native tool execution",
+                    ));
+                }
                 foreground.boundary.observe(&update);
                 foreground
                     .output
@@ -284,6 +292,13 @@ impl AcpSession {
                 if self.is_cancelled(&turn.control) || interaction.cancelled() {
                     interaction.cancel().map_err(crate::sdk_error)?;
                     return Ok(None);
+                }
+                if self.is_primary() && matches!(interaction, Interaction::Permission { .. }) {
+                    let _ = interaction.deny_permission();
+                    return Err(TalosError::new(
+                        ErrorCode::PermissionDenied,
+                        "Primary ACP Session denied execution permission request",
+                    ));
                 }
                 let (id, call_id, params) = match &interaction {
                     Interaction::Permission { request, responder } => {
