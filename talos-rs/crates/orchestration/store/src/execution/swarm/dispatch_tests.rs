@@ -50,6 +50,28 @@ async fn start_on_unbound_source_is_scoped_and_retries_the_review_receipt() {
         .await
         .unwrap();
     assert!(create().await.is_err());
+
+    // A reserved Work root is private even before its first execution binding.
+    sqlx::raw_sql(
+        "INSERT INTO sessions(session_key,user_id,provider_kind,workspace_id,kind)
+             VALUES('work-root','alice','kernel','workspace','work');
+         INSERT INTO agent_work(work_id,owner_id,request_id,current_root,objective,updated_at)
+             VALUES('work','agent','request','work-root','Inspect',1);
+         INSERT INTO agent_work_roots(session_id,work_id,agent_id)
+             VALUES('work-root','work','agent');",
+    )
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    let private = SwarmOwner {
+        session_id: "work-root".into(),
+        ..owner()
+    };
+    assert!(store
+        .start_swarm(&private, "private", "review", &plan)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
 }
 
 async fn automatic(store: &SqliteExecutionStore, request_id: &str) -> TaskSnapshot {

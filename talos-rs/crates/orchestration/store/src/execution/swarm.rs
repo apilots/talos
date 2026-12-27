@@ -47,10 +47,10 @@ async fn check_owner(tx: &mut Tx<'_>, owner: &SwarmOwner, maintenance: bool) -> 
         "UPDATE sessions SET generation = generation
          WHERE session_key = ? AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key)
            AND user_id = ? AND COALESCE(workspace_user_id, user_id) = ?
-           AND retired = 0 AND read_only = 0
+           AND kind = 'standard' AND retired = 0 AND read_only = 0
            AND tree_root_session_id IS NULL AND (binding_json IS NOT NULL OR active_turn_id IS NULL)
            AND NOT EXISTS (SELECT 1 FROM child_sessions WHERE session_id = sessions.session_key)
-           AND NOT EXISTS (SELECT 1 FROM agents WHERE pending = 0 AND conversation_session_id = sessions.session_key)
+           AND NOT EXISTS (SELECT 1 FROM agent_session_roots WHERE session_id = sessions.session_key)
            AND (? OR (NOT EXISTS (SELECT 1 FROM automation_definitions
                            WHERE session_id = sessions.session_key AND cleared = 0 AND status IN ('active', 'paused'))
            AND (active_turn_id IS NULL OR EXISTS (
@@ -63,6 +63,7 @@ async fn check_owner(tx: &mut Tx<'_>, owner: &SwarmOwner, maintenance: bool) -> 
                  AND json_extract(a.request_json, '$.params.context.tree_identity.type') = 'primary'
                  AND json_extract(a.request_json, '$.params.context.turn_id') = a.turn_id
                  AND json_extract(a.request_json, '$.params.context.session.session_id') = a.session_id
+                 AND json_extract(a.request_json, '$.params.agent_origin') IS NULL
                  AND json_extract(a.request_json, '$.params.automation_origin') IS NULL
                  AND json_extract(a.request_json, '$.params.session_input') IS NULL))))
          RETURNING generation, provider_kind, binding_json",
@@ -83,6 +84,7 @@ async fn check_owner(tx: &mut Tx<'_>, owner: &SwarmOwner, maintenance: bool) -> 
     let session: agent_protocol::AgentSessionContext = super::decode(&binding)?;
     require(
         session.session_id == *id
+            && session.session_kind == talos_types::SessionKind::Standard
             && session.workspace.user_id == account
             && session.provider_kind.as_str() == provider
             && session.bound_agent_id.is_none()
