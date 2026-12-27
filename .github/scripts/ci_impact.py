@@ -406,7 +406,7 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
             elif path in ('talos-e2e/scenarios/07_memory/workspace_docs_api.sh',
                           'talos-e2e/scenarios/07_memory/requirements.json'):
                 result.targets['server'].add(SERVER_TARGETS['memory'])
-            elif path == 'talos-e2e/scripts/agent_team.py' or rel_case.startswith('26_agent_team/'):
+            elif path.startswith('talos-e2e/scripts/agent_team') or rel_case.startswith('26_agent_team/'):
                 result.targets['server'].add(SERVER_TARGETS['agent-team'])
             elif path in ('talos-e2e/scripts/session_ownership.py', 'talos-e2e/scripts/app_server_client.py'):
                 result.targets['server'].add(SERVER_TARGETS['app-server'])

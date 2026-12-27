@@ -79,8 +79,8 @@ class ChangeScopeTests(unittest.TestCase):
             self.assertEqual(sum(map(len, selected.targets.values())), 1)
         selected = plan(['talos-e2e/scripts/automation_model_fixture.py'])
         expected = {'server': {'24_automation/01_session_automation.sh',
-                               '26_agent_team/01_lifecycle.sh', '26_agent_team/02_collaboration.sh',
-                               '26_agent_team/03_topics.sh'},
+                               *(f'26_agent_team/{p.name}' for p in
+                                 (ROOT / 'talos-e2e/scenarios/26_agent_team').glob('*.sh'))},
                     'webui': {'24_automation/02_web_entry.sh'}, 'tui': {'24_automation/03_tui_entry.sh'}}
         for category, cases in expected.items():
             tasks = selected['categories'][category]['scenarios']['include']

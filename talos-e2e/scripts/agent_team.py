@@ -1,6 +1,7 @@
 """Exercise Agent coordination through the real app-server. Only model responses are scripted."""
 import asyncio
 import base64
+import importlib
 import json
 import os
 from pathlib import Path
@@ -15,8 +16,6 @@ from e2e_net import require
 from mock_common import _role_texts
 
 ROOT = Path(__file__).resolve().parents[2]
-
-
 IMAGE = base64.b64encode((ROOT / "talos-e2e/fixtures/file-attachment.png").read_bytes()).decode()
 
 
@@ -24,12 +23,13 @@ def agent_ref(name):
     return {"nodeId": "local", "agentId": name}
 
 
+def definition(name):
+    return {"name": name, "enabled": True, "providerKind": "kernel", "description": name,
+            "avatar": {"type": "preset", "shape": "orbit", "color": "blue"}}
+
+
 async def create(rpc, name, team=None):
-    info = await rpc("agent/create", {
-        "agentRef": agent_ref(name), "name": name, "enabled": True,
-        "providerKind": "kernel", "teamId": team, "description": name,
-        "avatar": {"type": "preset", "shape": "orbit", "color": "blue"},
-    })
+    info = await rpc("agent/create", {"agentRef": agent_ref(name), "teamId": team, **definition(name)})
     return info["summary"]
 
 
@@ -47,16 +47,41 @@ async def work(rpc, agent):
     return page["sessions"]
 
 
-async def finished(rpc, session, answer):
-    async with asyncio.timeout(TIMEOUT):
+def context(text):
+    return json.loads(text.rsplit("Verified context: ", 1)[1].splitlines()[0])
+
+
+async def wait_history(rpc, session, select):
+    async def poll():
         while True:
-            history = await rpc("session/history", {"sessionId": session, "limit": 20})
-            replies = [m for turn in history["data"] for m in turn["result"]["result"]["messages"]
-                       if m["role"] == "agent" and answer in json.dumps(m)]
-            if replies:
-                require(len(replies) == 1, "Duplicate final reply")
-                return history
+            history = await rpc("session/history", {"sessionId": session, "limit": 50})
+            result = select(history)
+            if result is not None:
+                return result
             await asyncio.sleep(.1)
+
+    return await asyncio.wait_for(poll(), TIMEOUT)
+
+
+async def outcome(rpc, session, turn, kind):
+    def select(history):
+        notices = [n["event"]["data"]["notice"]["content"] for t in history["data"] for n in t.get("notices", [])]
+        matches = [n["data"] for n in notices if n["type"] == "primaryOutcome"
+                   and n["data"].get("requestId") == turn and n["data"]["kind"] == kind]
+        require(len(matches) <= 1, "Duplicate outcome")
+        return matches[0] if matches else None
+
+    return await wait_history(rpc, session, select)
+
+
+async def finished(rpc, session, answer):
+    def select(history):
+        replies = [m for turn in history["data"] for m in turn["result"]["result"]["messages"]
+                   if m["role"] == "agent" and answer in json.dumps(m)]
+        require(len(replies) <= 1, "Duplicate final reply")
+        return history if replies else None
+
+    return await wait_history(rpc, session, select)
 
 
 async def lifecycle(rpc, steps):
@@ -84,14 +109,15 @@ async def lifecycle(rpc, steps):
     require((await rpc("agent/send", send))["turnId"] == started["turnId"], "Retry started another Turn")
     require(not await work(rpc, "lead"), "Direct answer created Work")
     await refused(rpc, "agent/send", dict(send, text="changed"), {"idempotencyConflict"})
-    transfer = {"agentRef": leader["agentRef"], "successorAgentId": "maker",
+    transfer = {"agentRef": leader["agentRef"],
                 "expectedMetadataRevision": result["previousLeader"]["metadata"]["metadataRevision"],
-                "expectedSuccessorRevision": result["newLeader"]["metadata"]["metadataRevision"]}
+                "newSuccessor": {"agentId": "heir", **definition("heir")}}
     preview = await rpc("agent/merge", dict(transfer, confirm=False))
     require(not preview["committed"] and session in preview["historySessionIds"], "Invalid transfer preview")
+    await refused(rpc, "agent/read", {"agentRef": agent_ref("heir")}, {"resourceNotFound"})
     merged = await rpc("agent/merge", dict(transfer, confirm=True))
-    require(merged["committed"] and merged["leaderAgentId"] == "maker", "Transfer did not commit")
-    info = await rpc("agent/read", {"agentRef": member["agentRef"]})
+    require(merged["committed"] and merged["leaderAgentId"] == "maker", "Transfer changed the Leader")
+    info = await rpc("agent/read", {"agentRef": agent_ref("heir")})
     require(session in info["inheritedSessionIds"], "Missing inherited Primary")
     await finished(rpc, session, "simple-answer")
 
@@ -133,10 +159,7 @@ async def collaboration(rpc, steps):
         ("image-returned", {"action": "reply", "text": "image-delivered", "fileIds": [file_id]}),
     ])
     returned = await send_image("return-image")
-    history = await finished(rpc, session, "image-delivered")
-    notices = [n["event"]["data"]["notice"]["content"] for t in history["data"] for n in t.get("notices", [])]
-    [reply] = [n["data"] for n in notices if n["type"] == "primaryOutcome"
-               and n["data"]["requestId"] == returned["turnId"] and n["data"]["kind"] == "reply"]
+    reply = await outcome(rpc, session, returned["turnId"], "reply")
     require(reply["fileIds"] == [file_id], "Reply lost the returned attachment")
     return session, action, exchange
 
@@ -145,8 +168,7 @@ async def topics(rpc, steps):
     lead = await create(rpc, "lead")
 
     def resume(text):
-        context = json.loads(text.rsplit("Verified context: ", 1)[1].splitlines()[0])
-        [previous] = context["recentWork"]
+        [previous] = context(text)["recentWork"]
         require(previous["revision"] == 1, "Unexpected revision")
         return {"action": "continue", "tasks": [{"workId": previous["workId"], "revision": 1,
                                                  "objective": "private-followup"}]}
@@ -169,7 +191,10 @@ async def topics(rpc, steps):
 
 async def run(case, binary, env, steps):
     async with client(binary, env, case) as (rpc, _):
-        replay = await {"lifecycle": lifecycle, "collaboration": collaboration, "topics": topics}[case](rpc, steps)
+        scenario = {"lifecycle": lifecycle, "collaboration": collaboration, "topics": topics}.get(case)
+        if scenario is None:
+            scenario = getattr(importlib.import_module(f"agent_team_{case}"), case)
+        replay = await scenario(rpc, steps)
     if replay:
         session, action, exchange = replay
         async with client(binary, env, "reopen") as (rpc, _):
@@ -185,11 +210,12 @@ def main(case):
         body = req["body"]
         if not body.get("stream"):
             return {"text": '{"operation":"noop"}'}
-        marker, answer = steps.pop(0)
         text = _role_texts(body, "user")[-1]
+        index = next((i for i, (key, _) in enumerate(steps) if key in text), None)
+        require(index is not None, f"Unexpected input while waiting for {[key for key, _ in steps]}")
+        marker, answer = steps.pop(index)
         if callable(answer):
             answer = answer(text)
-        require(marker in text, f"Expected {marker} in latest input")
         if marker in {"delegate-image", "inspect-image", "private-image-task", "return-image", "send-back", "image-returned"}:
             if isinstance(answer, dict):
                 item = (answer.get("requests") or answer.get("tasks") or [answer])[0]

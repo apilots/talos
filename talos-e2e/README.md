@@ -324,6 +324,10 @@ homes. Scripted MockLLM responses require no Provider credentials.
 - `01_lifecycle` checks Team boundaries, leader handoff, retries and inherited history.
 - `02_collaboration` checks delegated image content, private Work, final replies and exchange history after restart.
 - `03_topics` checks that follow-ups reuse Work and independent topics get separate Sessions.
+- `04_management` checks updates, stale revisions, moves, deletion and transfer of Work and Routines to an existing Agent.
+- `05_coordination` checks clarification, review revisions, Team boundaries and attachment authorization.
+- `06_execution` checks parallel Work admission, cancellation and partial failures.
+- `07_routines` checks Goal settlement through Work and Loop control on the Primary Session.
 
 Live ACP interoperability requires separate acceptance.
 
