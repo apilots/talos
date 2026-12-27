@@ -13,6 +13,19 @@ const PUBLIC_BRANCHES: &str = "
     WHERE s.session_key=? AND s.kind='primary' AND NOT s.retired AND r.writable
       AND o.purpose IN ('work','request') AND json_extract(d.public_outcome,'$.kind')='handoff'";
 
+// Continue supersedes the operation before it can steer a waiting Turn. Until
+// admission, only the current revision can still answer or stop that same Turn.
+const OPERATION_TURN: &str = "COALESCE(o.admitted_turn, (
+    SELECT prev.admitted_turn FROM agent_operations prev
+    JOIN agent_work w ON w.work_id=o.work_id AND w.current_root=o.target_session
+      AND w.revision=o.revision AND w.request_id=o.request_id
+    WHERE o.purpose='work' AND o.state IN ('pending','stopped')
+      AND prev.purpose='work' AND prev.work_id=o.work_id AND prev.revision<o.revision AND prev.state='replaced'
+      AND prev.target_session=o.target_session AND prev.target_generation=o.target_generation
+      AND prev.admitted_turn IS NOT NULL
+    ORDER BY prev.revision DESC LIMIT 1
+))";
+
 impl SqliteExecutionStore {
     /// A crash between a Team move or Session clear and execution cleanup leaves the same
     /// durable marker for the normal recovery sweep.
@@ -84,9 +97,9 @@ impl SqliteExecutionStore {
                       AND t.user_id=a.user_id AND NOT t.retired AND t.binding_json IS NOT NULL
                     JOIN agent_session_roots r ON r.session_id=t.session_key AND r.agent_id=b.agent_id
                       AND r.kind=t.kind AND r.writable
-                    WHERE o.state='admitted' AND o.purpose IN ('request','work')
+                    WHERE o.state='admitted' OR (o.purpose='work' AND o.state='pending')
                  ), scope(branch,id) AS (
-                    SELECT operation_id,operation_id FROM branches WHERE NOT queued
+                    SELECT operation_id,operation_id FROM branches
                     UNION
                     SELECT q.branch,o.operation_id FROM scope q
                     JOIN live p ON p.operation_id=q.id AND p.purpose='request'
@@ -94,19 +107,19 @@ impl SqliteExecutionStore {
                     JOIN execution_events e ON e.event_offset=d.source_offset
                       AND e.session_id=p.target_session AND e.generation=p.target_generation
                     JOIN agent_operations o ON o.source_offset=d.source_offset AND o.sender=p.recipient
-                      AND o.state='admitted' AND o.purpose IN ('request','work')
+                      AND o.state IN ('admitted','pending') AND o.purpose IN ('request','work')
                  ), waiting AS (
                     SELECT q.branch,o.target_session,e.event_offset FROM scope q
                     JOIN live o ON o.operation_id=q.id AND o.purpose='work'
                     JOIN agent_work w ON w.work_id=o.work_id AND w.current_root=o.target_session
                       AND w.revision=o.revision AND w.request_id=o.request_id
                     JOIN turn_checkpoints c ON c.session_id=o.target_session AND c.generation=o.target_generation
-                      AND c.turn_id=o.admitted_turn AND c.waiting_sequence=c.last_sequence
+                      AND c.turn_id=o.active_turn_id AND c.waiting_sequence=c.last_sequence
                       AND NOT c.cancellation_requested
                     JOIN execution_events e ON e.session_id=c.session_id AND e.generation=c.generation
                       AND e.turn_id=c.turn_id AND e.sequence=c.waiting_sequence
                     JOIN branches b ON b.operation_id=q.branch AND b.user_id=o.user_id
-                    WHERE o.kind='work' AND o.active_turn_id=o.admitted_turn
+                    WHERE o.kind='work' AND o.active_turn_id={OPERATION_TURN}
                  )
                  SELECT b.operation_id,b.request_id,b.recipient,b.queued,w.target_session,w.event_offset
                  FROM branches b LEFT JOIN waiting w ON w.branch=b.operation_id
@@ -141,7 +154,11 @@ impl SqliteExecutionStore {
         Ok(branches)
     }
 
-    async fn waiting_user_action(&self, session: &str, event_offset: i64) -> TalosResult<bool> {
+    pub(super) async fn waiting_user_action(
+        &self,
+        session: &str,
+        event_offset: i64,
+    ) -> TalosResult<bool> {
         use super::super::turn::RecordRange;
         use talos_agent_api::{AgentEventPayload, AgentPendingInput};
         use talos_types::{UserActionParams, UserActionState};
@@ -255,7 +272,7 @@ async fn stop_descendants(
     root: &str,
     branch: Option<&str>,
 ) -> TalosResult<Option<Vec<AgentTurnRef>>> {
-    let stopped: Vec<(String, Option<String>)> = sqlx::query_as(
+    let stopped: Vec<String> = sqlx::query_scalar(
         "WITH RECURSIVE scope(id) AS (
             SELECT ?
             UNION
@@ -268,7 +285,7 @@ async fn stop_descendants(
          WHERE state IN ('pending','admitted','stopped','detached')
            AND (operation_id=? OR request_id IN (SELECT id FROM scope) OR source_offset IN
              (SELECT source_offset FROM agent_decisions WHERE request_id IN (SELECT id FROM scope)))
-        RETURNING target_session, admitted_turn",
+        RETURNING operation_id",
     )
     .bind(root)
     .bind(branch)
@@ -279,15 +296,23 @@ async fn stop_descendants(
         return Ok(None);
     }
     let mut live = vec![];
-    for (session, turn) in stopped {
-        let Some(turn) = turn else { continue };
-        let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sessions s
-            WHERE s.session_key=? AND s.active_turn_id=?
-              AND NOT EXISTS(SELECT 1 FROM agent_operations o WHERE o.target_session=s.session_key
-                AND o.target_generation=s.generation AND o.admitted_turn=s.active_turn_id AND o.state='admitted'))")
-            .bind(&session).bind(&turn).fetch_one(&mut **tx).await.map_err(database_error)?;
+    for id in stopped {
+        let active: Option<(String, String)> = sqlx::query_as(&format!(
+            "SELECT s.session_key,s.active_turn_id FROM agent_operations o
+             JOIN sessions s ON s.session_key=o.target_session AND s.generation=o.target_generation
+             WHERE o.operation_id=? AND s.active_turn_id={OPERATION_TURN}
+               AND NOT EXISTS(SELECT 1 FROM agent_operations a WHERE a.target_session=s.session_key
+                 AND a.target_generation=s.generation AND a.admitted_turn=s.active_turn_id AND a.state='admitted')"
+        ))
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(database_error)?;
+        let Some((session, turn)) = active else {
+            continue;
+        };
         let identity = AgentTurnRef::new(session, turn);
-        if active && !live.contains(&identity) {
+        if !live.contains(&identity) {
             live.push(identity);
         }
     }

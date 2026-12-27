@@ -49,7 +49,7 @@ async fn wait(
 async fn only_current_user_actions_link_to_their_original_work() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("execution.sqlite");
-    let (mut scope, _, _) = parallel_handoff(&db).await;
+    let (mut scope, fact, _) = parallel_handoff(&db).await;
     let store = SqliteExecutionStore::open(&db).await.unwrap();
     let branches = || store.agent_delegations("session");
     let branch = branches().await.unwrap().remove(0);
@@ -65,6 +65,13 @@ async fn only_current_user_actions_link_to_their_original_work() {
         UserActionParams::Question(Default::default()),
     )
     .await;
+    let question: i64 = sqlx::query_scalar(
+        "SELECT event_offset FROM execution_events WHERE session_id=? AND sequence=3",
+    )
+    .bind(&scope.session_id)
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
     let visible = branches().await.unwrap();
     assert_eq!(
         visible[0].waiting_session_ids,
@@ -94,11 +101,34 @@ async fn only_current_user_actions_link_to_their_original_work() {
         }),
     )
     .await;
+    // The first query raced a resume: the old event still belongs to this Turn.
+    assert!(!store
+        .waiting_user_action(&scope.session_id, question)
+        .await
+        .unwrap());
     assert_eq!(branches().await.unwrap(), visible);
+    let edit = review::correction(&store, &fact).await;
+    let update = Action::Continue {
+        file_ids: vec![],
+        work: branch.id,
+        revision: 1,
+        objective: "Also check the fix".into(),
+    };
     store
-        .stop_agent_branch("session", &branch.id)
+        .commit_agent_terminal(&edit, Some(&handoff(edit.request)), vec![update])
         .await
         .unwrap();
+    let queued = branches().await.unwrap().pop().unwrap();
+    assert!(queued.queued);
+    assert_eq!(queued.waiting_session_ids, visible[0].waiting_session_ids);
+    let live = store
+        .stop_agent_branch("session", &queued.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        live,
+        [talos_agent_api::AgentTurnRef::new(scope.session_id, "turn")]
+    );
     assert_eq!(branches().await.unwrap(), visible[1..]);
 }
 

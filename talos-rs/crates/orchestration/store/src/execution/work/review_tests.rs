@@ -1,6 +1,9 @@
 use super::*;
 
-async fn correction<'a>(store: &SqliteExecutionStore, fact: &Terminal<'a>) -> Terminal<'a> {
+pub(super) async fn correction<'a>(
+    store: &SqliteExecutionStore,
+    fact: &Terminal<'a>,
+) -> Terminal<'a> {
     let offset = sqlx::query_scalar(
             "INSERT INTO execution_events(session_id,generation,turn_id,sequence,settlement_json)
              SELECT session_id,generation,'edit',1,settlement_json FROM execution_events WHERE event_offset=?
@@ -46,14 +49,7 @@ async fn review_is_bound_to_the_completed_revision_even_when_changes_overtake_th
             request: "turn",
             at: 1,
         };
-        let notice = PrimaryTurnOutcomeNotice {
-            kind: PrimaryTurnOutcomeKind::Handoff,
-            request_id: Some("turn".into()),
-            agent_ids: vec![],
-            file_ids: None,
-            text: None,
-            error: None,
-        };
+        let notice = handoff(fact.request);
         let review = |version| Action::Send {
             file_ids: vec!["evidence".into()],
             recipient: "turing".into(),

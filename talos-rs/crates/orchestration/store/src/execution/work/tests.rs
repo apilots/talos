@@ -61,6 +61,17 @@ async fn run(
         .unwrap()
 }
 
+fn handoff(request: &str) -> PrimaryTurnOutcomeNotice {
+    PrimaryTurnOutcomeNotice {
+        kind: PrimaryTurnOutcomeKind::Handoff,
+        request_id: Some(request.into()),
+        agent_ids: vec![],
+        file_ids: None,
+        text: None,
+        error: None,
+    }
+}
+
 async fn parallel_handoff(db: &std::path::Path) -> (AgentSessionContext, Terminal<'static>, i64) {
     let store = SqliteExecutionStore::open(db).await.unwrap();
     sqlx::query("INSERT INTO agents(agent_id,user_id,conversation_session_id) VALUES('g1','alice','session')")
@@ -88,14 +99,7 @@ async fn parallel_handoff(db: &std::path::Path) -> (AgentSessionContext, Termina
         request: "turn",
         at: 1,
     };
-    let notice = PrimaryTurnOutcomeNotice {
-        kind: PrimaryTurnOutcomeKind::Handoff,
-        request_id: Some("turn".into()),
-        agent_ids: vec![],
-        file_ids: None,
-        text: None,
-        error: None,
-    };
+    let notice = handoff(terminal.request);
     for _ in 0..2 {
         let tasks = ["implement", "review"].map(|objective| Action::Assign {
             file_ids: vec!["input".into()],
