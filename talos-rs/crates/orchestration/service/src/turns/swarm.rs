@@ -72,7 +72,7 @@ impl TurnService {
             // unreachable prompt waiting inside a private Session.
             match self
                 .interrupt(AgentInterruptParams {
-                    identity,
+                    identity: identity.clone(),
                     provider_kind: session.provider_kind,
                     bound_agent_id: None,
                 })
@@ -85,7 +85,12 @@ impl TurnService {
                     ));
                 }
                 // A concurrent owner cancellation may already have settled the Turn.
-                Err(error) if error.is_code(ErrorCode::ResourceNotFound) => {
+                Err(error)
+                    if matches!(
+                        error.error_code(),
+                        ErrorCode::Conflict | ErrorCode::ResourceNotFound
+                    ) =>
+                {
                     missing_turn = Some(error)
                 }
                 Err(error) => return Err(error),
@@ -94,12 +99,13 @@ impl TurnService {
         }
         // Each private assignment is single-use. Release its cached Harness
         // session and external process without clearing the persisted history.
-        let cursor = self
-            .core
-            .durable_state(&session)
-            .await?
-            .into_idle_cursor()
-            .map_err(|error| missing_turn.unwrap_or(error))?;
+        let state = self.core.durable_state(&session).await?;
+        if let Some(error) = missing_turn {
+            if !super::interrupt::settled_after_interrupt(&state, &identity.turn_id) {
+                return Err(error);
+            }
+        }
+        let cursor = state.into_idle_cursor()?;
         execution
             .maintain_session(session, cursor, super::SessionMaintenance::Close, None)
             .await
