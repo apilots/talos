@@ -45,7 +45,11 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
 async fn run(
     log_guard: &mut Option<talos_logging::LogGuard>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    if std::env::args().nth(1).as_deref() == Some("--browser-mcp") {
+    if !talos_sdk::in_swarm_role()
+        && std::env::args_os()
+            .nth(1)
+            .is_some_and(|arg| arg == "--browser-mcp")
+    {
         if let Err(error) = talos_base::run_browser_mcp().await {
             talos_base::exit_with_error("Browser MCP failed", error);
         }
@@ -57,6 +61,9 @@ async fn run(
     };
     let (kind, exec) = match mode {
         talos_cli::Mode::Gateway(command) => {
+            if let Some(board) = command.swarm_board() {
+                return Ok(board.execute(&mut std::io::stdout()).await?);
+            }
             let config = match &command.gateway {
                 Some(endpoint) => {
                     use std::io::{IsTerminal, Read};

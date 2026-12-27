@@ -2,6 +2,7 @@
 mod automation;
 mod model;
 mod plugin;
+mod swarm;
 mod types;
 
 use clap::{CommandFactory, Parser};
@@ -10,6 +11,7 @@ use talos_sdk::{GatewayClient, SessionConf, SessionGetRequest, SessionPatchReque
 use types::{Cli, Commands, ModelsCmd, SessionCommands};
 
 pub use model::{model_key, selection_for_key};
+pub use swarm::BoardCommand;
 pub use types::ExecCmd;
 
 pub enum Mode {
@@ -26,7 +28,17 @@ pub struct ApiCommand {
 pub fn parse(
     args: impl IntoIterator<Item = impl Into<std::ffi::OsString> + Clone>,
 ) -> Result<Mode, clap::Error> {
-    let cli = Cli::try_parse_from(args)?;
+    select_mode(Cli::try_parse_from(args)?, talos_sdk::in_swarm_role())
+}
+
+fn select_mode(cli: Cli, role: bool) -> Result<Mode, clap::Error> {
+    let board = matches!(cli.command, Some(Commands::Swarm(_)));
+    if role != board || (role && cli.gateway.is_some()) {
+        return Err(Cli::command().error(
+            clap::error::ErrorKind::ArgumentConflict,
+            "Board commands require an active Swarm role and only its private channel.",
+        ));
+    }
     if let Some(url) = &cli.gateway {
         talos_sdk::GatewayClientConfig::parse_origin(url).map_err(|_| {
             Cli::command().error(
@@ -57,6 +69,7 @@ pub async fn run_api(
     out: &mut impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let result = match api.command {
+        Commands::Swarm(_) => return Err("Board commands require the private role channel.".into()),
         Commands::Plugin(command) => plugin::execute(client, command).await?,
         Commands::Models(cmd) => return execute_models_command(client, out, cmd).await,
         Commands::Session(cmd) => return execute_session_command(client, out, cmd).await,

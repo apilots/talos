@@ -9,6 +9,7 @@ pub(crate) use talos_harness::test_support::recording_provider;
 pub(crate) mod runtime;
 #[cfg(test)]
 pub(crate) mod service_fixture;
+pub mod swarm;
 pub mod turn;
 
 pub async fn retain_session_title<F, Fut>(

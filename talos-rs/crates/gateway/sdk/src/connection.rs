@@ -85,6 +85,12 @@ fn invalid_address() -> TalosError {
 }
 
 pub async fn connect_gateway(config: GatewayClientConfig) -> TalosResult<AppServerClient> {
+    if crate::in_swarm_role() {
+        return Err(TalosError::new(
+            ErrorCode::PermissionDenied,
+            "A Swarm role cannot connect to a user Gateway.",
+        ));
+    }
     match (config.gateway, config.token) {
         (Some(url), Some(token)) => {
             AppServerClient::connect_http(url.as_str(), token.0, None, None)

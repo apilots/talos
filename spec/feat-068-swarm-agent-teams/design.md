@@ -4,7 +4,7 @@
 
 Run `/swarm <objective>` in a conversation to coordinate one task across named participants. Stay in that Session to review the split, steer work, answer questions and see one verified result. Keep the current Provider. Completing a task leaves the conversation usable for ordinary Turns.
 
-This revision retains the [Web UI](../../talos-app/web/src/features/swarm/index.ts) from [PR 322](https://github.com/apilots/talos/pull/322) behind an unbound data source. Commands, runtime operations, storage and the built-in Skill below are proposed. The old Worker engine, its database, protocol, client prompts and Kernel-specific controls are retired from the change. No migration from unpublished draft databases is assumed.
+This revision retains the [Web UI](../../talos-app/web/src/features/swarm/index.ts) from [PR 322](https://github.com/apilots/talos/pull/322) behind an unbound data source. The [first backend exercise](plan.md#1--prove-the-shared-execution-boundary) covers private board calls only. User commands, dispatch, durable storage and Skill activation remain proposed. The old Worker engine, its database, protocol, client prompts and Kernel-specific controls are retired from the change. No migration from unpublished draft databases is assumed.
 
 ## Who owns what
 
@@ -47,9 +47,9 @@ The [single-node runtime](../refactor-056-server-worker-boundary/design.md) owns
 
 ## One Skill for Kernel and ACP
 
-Bundle a versioned `swarm` Skill for decomposition, briefs, routing, review and reporting. Propose an opt-in installer flag `--swarm-skill` for `~/.agents/skills/swarm/SKILL.md` on the executing Computer. Follow the [Talos Client](../feat-070-talos-client/commands.md#talos-skill) upgrade policy. Preserve unknown or edited copies. Enable each Skill independently. Disabling `talos` leaves an enabled `swarm` usable with its own command instructions. Neither can restore the other.
+Swarm supplies one built-in `swarm/SKILL.md` for decomposition, briefs, routing, review and reporting, plus the explicit Session activation condition. Reuse [PluginManager](../../talos-rs/crates/action/plugin/src/manager/system_skills.rs) for System resources and [talos-skills](../../talos-rs/crates/action/skills/src/lib.rs) for discovery, selection, enablement and limits. The existing Goal and Loop entries are specific to automation. Extend the shared resource list for workflow documents without giving Swarm an automation mode, installer flag, filesystem root or separate loader.
 
-Reuse planned discovery and bounded injection. Kernel loads the configured Skill. ACP uses verified native discovery or receives one copy only on verified absence of native discovery. [ACP input](../../talos-rs/crates/agent/provider-acp/src/prompt/input.rs) rejects Kernel Skill selections. Disable the route on disabled, shadowed, missing or uncertain Skill delivery. Supply current role context only on authorized Turns. Treat all model input as untrusted.
+Kernel uses [LocalSkillProvider](../../talos-rs/crates/action/skills/src/prompt.rs). Follow the shared [Talos Client](../feat-070-talos-client/commands.md#talos-skill) delivery decision for ACP. Use verified native loading or a single bounded injection on verified absence of native discovery. [ACP input](../../talos-rs/crates/agent/provider-acp/src/prompt/input.rs) rejects Kernel Skill selections. Disable the route on disabled, shadowed, missing or uncertain Skill delivery. Each Skill remains independently selectable. A document conveys instructions only. The host binds a role to an admitted Turn separately.
 
 Use the existing [talos binary](../../talos-rs/apps/tui/src/main.rs) and [talos-cli library](../../talos-rs/apps/cli/src/lib.rs). Add `swarm` under `Mode::Gateway`. The CLI makes typed SDK calls, prints structured receipts and exits. No Home lease or local database. UI clients call the same Gateway operations through their SDK. They never launch a shell or compose a coordinator Turn. See [command and state contracts](contracts.md).
 

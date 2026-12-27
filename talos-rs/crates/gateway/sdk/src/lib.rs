@@ -26,9 +26,11 @@ pub mod app_server;
 mod connection;
 mod contract;
 mod login;
+mod swarm;
 pub use connection::{
     connect_gateway, GatewayClientConfig, GatewayToken, LocalGatewayRegistration,
 };
+pub use swarm::{in_swarm_role, SwarmBoardClient};
 
 pub use app_server::{AppServerClient, AppServerClientConfig, AppServerOwnership};
 pub use contract::{

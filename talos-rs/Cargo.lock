@@ -5863,7 +5863,9 @@ dependencies = [
  "agent-protocol",
  "async-trait",
  "base64 0.22.1",
+ "futures-util",
  "mockall",
+ "rustix 1.1.4",
  "serde_json",
  "talos-agent",
  "talos-agent-api",
@@ -5883,6 +5885,7 @@ dependencies = [
  "talos-types",
  "tempfile",
  "tokio",
+ "tokio-util",
  "tracing",
 ]
 
@@ -6278,6 +6281,7 @@ dependencies = [
  "talos-types",
  "tempfile",
  "tokio",
+ "tokio-util",
  "uuid",
 ]
 
@@ -6345,6 +6349,7 @@ dependencies = [
  "talos-skills",
  "talos-storage",
  "talos-store",
+ "talos-swarm",
  "talos-tools",
  "talos-types",
  "tempfile",
@@ -6408,6 +6413,14 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "talos-swarm"
+version = "0.1.25-SNAPSHOT"
+dependencies = [
+ "talos-error",
+ "talos-types",
 ]
 
 [[package]]
@@ -6501,9 +6514,13 @@ dependencies = [
  "talos-base",
  "talos-cli",
  "talos-error",
+ "talos-gateway",
  "talos-logging",
  "talos-sdk",
  "talos-sdk-embedded",
+ "talos-service",
+ "talos-tools",
+ "talos-tools-policy",
  "talos-types",
  "tempfile",
  "tokio",

@@ -55,6 +55,7 @@ members = [
     # Orchestration
     "crates/orchestration/store",
     "crates/orchestration/service",
+    "crates/orchestration/swarm",
     # Gateway
     "crates/gateway/core",
     "crates/gateway/sdk",
@@ -189,6 +190,7 @@ talos-agent-provider-claude = { path = "crates/agent/provider-claude" }
 talos-run-control = { path = "crates/common/run-control" }
 talos-store = { path = "crates/orchestration/store", default-features = false }
 talos-service = { path = "crates/orchestration/service" }
+talos-swarm = { path = "crates/orchestration/swarm" }
 talos-relay-server = { path = "crates/gateway/relay-server" }
 talos-connections = { path = "crates/connections/talos-connections" }
 talos-llm-mock = { path = "crates/common/llm/mock" }

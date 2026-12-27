@@ -7,8 +7,9 @@ license.workspace = true
 description = "Talos SDK library for connecting to App Server and gateway APIs"
 
 [dependencies]
+futures-util = { workspace = true, features = ["sink"] }
+tokio-util = { workspace = true, features = ["codec"] }
 reqwest = { workspace = true, features = ["stream", "rustls-tls"] }
-futures-util.workspace = true
 uuid.workspace = true
 talos-logging.workspace = true
 talos-config.workspace = true

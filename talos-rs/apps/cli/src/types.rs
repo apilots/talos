@@ -23,6 +23,9 @@ pub(crate) struct Cli {
 /// Terminal command mode commands.
 #[derive(Subcommand)]
 pub(crate) enum Commands {
+    #[command(subcommand, hide = true)]
+    Swarm(crate::swarm::SwarmCommand),
+
     /// Launch interactive TUI mode.
     Tui,
 

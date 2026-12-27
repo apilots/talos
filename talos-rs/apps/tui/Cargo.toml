@@ -41,6 +41,10 @@ talos-cli = { path = "../cli" }
 unicode-width = "0.1"
 
 [dev-dependencies]
+talos-tools.workspace = true
+talos-tools-policy.workspace = true
+talos-gateway.workspace = true
+talos-service = { workspace = true, features = ["test-support"] }
 tempfile = "3"
 tokio = { workspace = true, features = ["io-util", "process"] }
 

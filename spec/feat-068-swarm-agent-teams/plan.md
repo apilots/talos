@@ -8,7 +8,7 @@ Each stage is independently reviewable. Keep unavailable actions hidden and pres
 | --- | --- |
 | 1 | #366 single CLI and #367 shared Harness are on main. [Talos Client](../feat-070-talos-client/design.md) stages 1–3 alone lack launching Gateway discovery and sandbox delivery. Supply verified host routing at Kernel and ACP launch before testing role calls |
 | 2 | Demonstrated isolated role channel on each eligible host and Provider |
-| 3 | [Shared installer, discovery and ACP injection](../feat-070-talos-client/commands.md#talos-skill) available for supported adapters |
+| 3 | [Shared Skill discovery and ACP delivery](../feat-070-talos-client/commands.md#talos-skill) available for supported adapters |
 | 4 | Private member root isolation and Workspace bindings from stage 2. Only the optional Personal Agent route requires [#295](../feat-067-agent-work/design.md) authorization, Work admission, attributed delivery and one-shot returns |
 | 5 | Verified SDK projections, admission, recovery and scoped controls |
 
@@ -24,6 +24,14 @@ Each stage is independently reviewable. Keep unavailable actions hidden and pres
 - Reject system tokens on Swarm and role credentials on artifact publication and management commands. Verify agent attempts to confirm, cancel, message or read the user's Home login fail even when the agent launches a fresh CLI.
 - Agree on eligible Standard Session targets, concurrency and budget defaults, workspace isolation, replacement policy and verifier independence with the maintainer before enabling fan-out. Four in the retained form is a draft suggestion. Keep the verifier independent of all authors. No fixed ratio.
 
+### Controlled exercise
+
+Use `just test -p talos-tui --test swarm_role`. The hidden `swarm board read` and `swarm board post` commands use the ordinary binary and SDK. Only the host spawns the pinned CLI. It authenticates the direct process on a one-use socket before passing the request to Service. `TALOS_SWARM_SOCKET` is a locator. It cannot authenticate another process. The host keeps the grant off the wire. Reads and informational posts are the entire authority of this exercise.
+
+On macOS the [launch tests](../../talos-rs/apps/tui/tests/swarm_role/isolated.rs) use Seatbelt, a restricted Kernel tool registry and a dedicated stdio test adapter. Its private fixture messages are test inputs only. No production Provider extension is required by this contract. The [board fixture](../../talos-rs/crates/orchestration/service/src/test_support/swarm.rs) is available only in tests. Replace its state with Store transactions in stage 2.
+
+Keep production roles disabled. The test adapter does not qualify a third-party Provider. Still required are Server and embedded host admission, current Session and Turn lookup, a verified non-pooled adapter path and fail-closed launch checks for each supported sandbox. Verify artifact rejection against the integrated FEAT-070 command. Allocate migration numbers after the Agent Work and artifact schemas settle. Swarm owns neither Work rooms nor shared Skill loading.
+
 ## 2 · Persist and expose the product contract
 
 - Add Swarm rules, Store transactions and Service operations. Assign a new migration using the then-current schema. Define task revisions, members, posts and effect replay. Enforce visibility and scope on reads, writes and restored links. Keep dependencies one way.
@@ -35,7 +43,7 @@ Each stage is independently reviewable. Keep unavailable actions hidden and pres
 ## 3 · One CLI and one workflow Skill
 
 - Add the [Gateway command family](contracts.md) to `apps/cli`, retain `apps/tui` as binary owner and reuse a running Gateway. Test local JSON stdin, separate remote payload files and token stdin, stable request IDs, receipts and actionable errors. Wire the TUI slash entry, board rendering and controls to the shared operations. No duplicate terminal coordinator prompt.
-- Package the dedicated built-in Skill, bind it to the current task and role and test native discovery versus one-time injection. Test independent enablement of both Skills, edited upgrades, disabled and shadowed copies. Prove a nested CLI acquires no Home lease, starts no runtime, leaves the host alive and cannot bypass confirmation. Run `just test -p talos-cli` and the TUI and adapter suites.
+- Register one workflow document through PluginManager and talos-skills. Use their catalog, state, prompt budget and selection tests. Verify independent enablement, disabled and shadowed copies, native discovery versus one-time delivery and the separate role check. Prove a nested CLI acquires no Home lease, starts no runtime, leaves the host alive and cannot bypass confirmation. Run `just test -p talos-cli` and the TUI and adapter suites.
 - Test TUI raw Enter on collision, explicit Talos versus native dispatch, empty objective and cancellation. Ensure Exec input, quoted history, model output and another Skill never activate Talos Swarm.
 - Demonstrate one coordinator planning Turn, no member before confirmation and one reservation per assignment after duplicate confirmation or a disconnected client. Keep production dispatch disabled until stage 4.
 
