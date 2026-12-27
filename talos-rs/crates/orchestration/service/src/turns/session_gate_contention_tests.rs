@@ -230,7 +230,6 @@ async fn build_contention_harness_for(
     let runtime: crate::test_support::runtime::TestRuntimeSlot = Default::default();
     let _ = runtime.set(runtime_handle);
     *execution.execution_store.lock().unwrap() = Some(journal.clone());
-    *execution.runtime.lock().unwrap() = Arc::downgrade(&runtime);
 
     ContentionHarness {
         service,
@@ -273,6 +272,7 @@ async fn start_reserves_session_gate_before_preparation_and_excludes_start_queue
         let identity = first_identity.clone();
         async move {
             turns
+                .execution()
                 .start(identity, async move {
                     entered.notify_one();
                     release.notified().await;
@@ -303,6 +303,7 @@ async fn start_reserves_session_gate_before_preparation_and_excludes_start_queue
     let competing_err = harness
         .service
         .turns()
+        .execution()
         .start(second_identity, {
             let calls = competing_prep_calls.clone();
             async move {
@@ -420,6 +421,7 @@ async fn preparation_failure_and_aborted_task_release_session_gate_cleanly() {
     let first_err = harness
         .service
         .turns()
+        .execution()
         .start(AgentTurnRef::new("s1", "fail-prep"), async {
             Err(TalosError::new(
                 ErrorCode::InvalidRequest,
@@ -437,6 +439,7 @@ async fn preparation_failure_and_aborted_task_release_session_gate_cleanly() {
         let entered = entered.clone();
         async move {
             turns
+                .execution()
                 .start(AgentTurnRef::new("s1", "aborted-prep"), async move {
                     entered.notify_one();
                     std::future::pending::<TalosResult<AgentRunParams>>().await

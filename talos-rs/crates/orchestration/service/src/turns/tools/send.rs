@@ -212,12 +212,12 @@ impl super::SessionToolControl {
             }
             _ => {}
         }
-        let (host, execution) = self.attachment.active_execution()?;
+        let (_lifetime, execution) = self.attachment.active_execution()?;
         let caller = caller.binding;
         let peer = execution
             .core
             .active_caller_peer(&caller, &request.caller)?;
-        let bind = host.local_resources();
+        let bind = execution.core.default_binder();
         execution
             .send_direct(None, &peer, send, Arc::new(move |session, _| bind(session)))
             .await
@@ -387,6 +387,7 @@ impl TurnService {
                         chrono::Utc::now().timestamp(),
                     )?;
                     execution
+                        .execution()
                         .admit_input(
                             AgentInputParams {
                                 session_input: Some(origin),
@@ -416,6 +417,7 @@ impl TurnService {
                     Ok(identity)
                 } else {
                     let started = execution
+                        .execution()
                         .submit_local_input(
                             &binding,
                             &bind,

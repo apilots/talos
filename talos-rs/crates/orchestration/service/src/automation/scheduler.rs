@@ -3,6 +3,93 @@ use super::*;
 use crate::turns::BoundSession;
 use crate::turns::{LocalResourceBinder, QueueResourceBinder};
 
+pub(crate) struct SessionScheduler {
+    stop: tokio_util::sync::CancellationToken,
+    task: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+impl SessionScheduler {
+    pub(crate) fn new(stop: tokio_util::sync::CancellationToken) -> Self {
+        Self {
+            stop,
+            task: Default::default(),
+        }
+    }
+
+    pub(crate) fn is_running(&self) -> bool {
+        !self.stop.is_cancelled()
+            && self
+                .task
+                .lock()
+                .expect("automation scheduler lock")
+                .as_ref()
+                .is_some_and(|handle| !handle.is_finished())
+    }
+
+    /// Stop the single Session automation scheduler and await any in-flight scan tick.
+    pub(crate) async fn stop(&self) -> TalosResult<()> {
+        self.stop.cancel();
+        let handle = self.task.lock().expect("automation scheduler lock").take();
+        if let Some(handle) = handle {
+            if let Err(error) = handle.await {
+                if error.is_panic() {
+                    return Err(TalosError::internal_with_source(
+                        "Session automation scheduler task panicked.",
+                        error,
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+impl SessionAutomationService {
+    pub(crate) fn has_automation_scheduler(&self) -> bool {
+        self.live
+            .as_ref()
+            .is_some_and(|(_, scheduler)| scheduler.is_running())
+    }
+
+    pub(crate) fn start_scheduler(self: &Arc<Self>) {
+        let Some((_, scheduler)) = &self.live else {
+            return;
+        };
+        let mut slot = scheduler.task.lock().expect("automation scheduler lock");
+        if self.turns.live_resource_binder().is_err()
+            || scheduler.stop.is_cancelled()
+            || slot.is_some()
+        {
+            return;
+        }
+        let weak_automation = Arc::downgrade(self);
+        let stopped = scheduler.stop.clone();
+        let handle = tokio::spawn(async move {
+            let mut timer = tokio::time::interval(std::time::Duration::from_secs(1));
+            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            timer.tick().await;
+            loop {
+                tokio::select! {
+                    _ = stopped.cancelled() => return,
+                    _ = timer.tick() => {}
+                }
+                let Some(automation) = weak_automation.upgrade() else {
+                    return;
+                };
+                let Ok(binder) = automation.turns.live_resource_binder() else {
+                    return;
+                };
+                if let Err(error) = automation
+                    .scan_automation_at(&binder, chrono::Utc::now().timestamp())
+                    .await
+                {
+                    talos_logging::report_error(&error);
+                }
+            }
+        });
+        *slot = Some(handle);
+    }
+}
+
 impl SessionAutomationService {
     pub async fn scan_automation_at(
         &self,

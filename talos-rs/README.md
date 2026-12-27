@@ -67,7 +67,7 @@ shape changes also require `just gen-app-protocol`.
 - Gateways enter through concrete `Gateway`; `TalosService` owns single-node product lifecycle semantics across its seven core domains (`agents/`, `sessions/`, `turns/`, `timeline/`, `automation/`, `workspace/`, `plugins/`) plus root domain modules.
 - Store records (`talos-store`) do not cross service, protocol, SDK, or UI boundaries.
 - Ownership is single-direction: `Session -> Provider` (via immutable `provider_kind` and `ProviderInstanceKey`) and `Agent -> Session` (via `agents.conversation_session_id`). Agent identity (`AgentDefinition`), Agent Provider (`AgentProviderKind`), and LLM Provider (`LlmProvider`) remain distinct concepts.
-- Local Turn orchestration flows along the single `turns/` path, with `turns/session_gate.rs` gating local admission and private `turns/invocation/` owning `AgentHarness` lifecycle and `ExecutionEventJournal`.
+- Service authorizes Turns and projects results. The stateful `talos-harness` owns `SessionGate`, Provider execution and the Store-backed `ExecutionEventJournal`. The `talos-agent` contracts remain independent of Store.
 - Host assembly lives in `talos-base/src/assembly/` (`RuntimeAgentFactory` + `&mut ProviderBinder`), wiring `Kernel` and ACP Providers (`Codex`, `Claude`, `Pi`, `Antigravity`) through the `AgentProvider` SPI without adding concrete Provider/LLM dependencies to `talos-service` or changing `TalosService` / `Gateway` semantics.
 - Rust `AppServerClient` and `EmbeddedServerClient` implement the same `GatewayClient` capability contract; remote Computer connectivity configures `connectionsEndpoint` / `connections_endpoint` over `RELAY_VERSION = 1`.
 - Tools, Skills, MCP, permissions, and sandbox failures remain explicit.

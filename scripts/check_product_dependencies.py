@@ -32,8 +32,9 @@ SERVICE_DIRECT_FORBIDDEN = SERVICE_TRANSITIVE_FORBIDDEN | {"talos-tools-sandbox"
 
 
 TRANSPORT_IMPLEMENTATIONS = {"talos-gateway-http", "talos-app-server", "talos-sdk-embedded"}
-EXECUTION_IMPLEMENTATIONS = {"talos-agent", "talos-agent-kernel", "talos-agent-provider-kernel"} | ACP_PROVIDERS
-GATEWAY_FORBIDDEN = EXECUTION_IMPLEMENTATIONS | {"talos-store", "agent-protocol", "sqlx"}
+STATELESS_AGENTS = {"talos-agent", "talos-agent-kernel", "talos-agent-provider-kernel"} | ACP_PROVIDERS
+EXECUTION_LAYERS = STATELESS_AGENTS | {"talos-harness"}
+GATEWAY_FORBIDDEN = EXECUTION_LAYERS | {"talos-store", "agent-protocol", "sqlx"}
 PRODUCT_LAYERS = TRANSPORT_IMPLEMENTATIONS | {
     "talos-service", "talos-gateway", "talos-base", "talos-sdk", "talos-app-protocol",
     "talos-connections", "talos-relay-server", "talos-tui",
@@ -43,11 +44,13 @@ EVENT_CONTRACTS = {"talos-agent-api", "agent-protocol", "talos-types"}
 DIRECT_FORBIDDEN = {
     **{package: GATEWAY_FORBIDDEN | {"talos-service"} for package in TRANSPORT_IMPLEMENTATIONS},
     "talos-gateway": GATEWAY_FORBIDDEN,
-    "talos-store": PRODUCT_LAYERS | EXECUTION_IMPLEMENTATIONS | MODEL_LAYERS,
-    **{package: PRODUCT_LAYERS | {"talos-store", "sqlx"} for package in EXECUTION_IMPLEMENTATIONS},
-    **{package: PRODUCT_LAYERS | EXECUTION_IMPLEMENTATIONS | {"talos-store", "sqlx"}
+    "talos-store": PRODUCT_LAYERS | EXECUTION_LAYERS | MODEL_LAYERS,
+    "talos-harness": PRODUCT_LAYERS | MODEL_LAYERS | (STATELESS_AGENTS - {"talos-agent"})
+    | {"sqlx", "talos-files", "talos-memory"},
+    **{package: PRODUCT_LAYERS | {"talos-harness", "talos-store", "sqlx"} for package in STATELESS_AGENTS},
+    **{package: PRODUCT_LAYERS | EXECUTION_LAYERS | {"talos-store", "sqlx"}
        for package in MODEL_LAYERS},
-    **{package: PRODUCT_LAYERS | EXECUTION_IMPLEMENTATIONS | MODEL_LAYERS | {"talos-store", "sqlx"}
+    **{package: PRODUCT_LAYERS | EXECUTION_LAYERS | MODEL_LAYERS | {"talos-store", "sqlx"}
        for package in EVENT_CONTRACTS},
 }
 

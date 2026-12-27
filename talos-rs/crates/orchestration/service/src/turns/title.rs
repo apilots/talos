@@ -4,29 +4,32 @@ use agent_protocol::{AgentSessionTitleOutcome, AgentSessionTitleParams, AgentSes
 use talos_error::{ErrorCode, TalosResult};
 use talos_store::session::SessionBinding;
 
-use super::driver::execution_unavailable;
-use super::{session_instance_key, ExecutionCore, TurnService};
+use super::{session_instance_key, TurnService};
+use talos_harness::execution_unavailable;
 
-impl ExecutionCore {
+impl TurnService {
     pub(crate) async fn generate_session_title(
         &self,
         mut params: AgentSessionTitleParams,
     ) -> TalosResult<Option<AgentSessionTitleResult>> {
-        params.session = self.validate_local_session(params.session, false)?;
-        self.ensure_active()?;
-        self.session_gate.check_session_identity(&params.session)?;
+        params.session = self.core.validate_local_session(params.session, false)?;
+        self.core.ensure_active()?;
+        self.core
+            .session_gate
+            .check_session_identity(&params.session)?;
         let request = async {
             #[cfg(any(test, feature = "test-support"))]
-            if let Some(faults) = &self.test_faults {
+            if let Some(faults) = &self.core.test_faults {
                 if let Some(error) = faults.take_title_fault() {
                     return Err(error);
                 }
             }
             let store = self
+                .core
                 .execution_store
                 .as_ref()
                 .ok_or_else(execution_unavailable)?;
-            let harness = self.harness(&session_instance_key(&params.session));
+            let harness = self.core.harness(&session_instance_key(&params.session));
             if let Err(error) = &harness {
                 if error.is_code(ErrorCode::ResourceNotFound)
                     || error.is_code(ErrorCode::ServiceUnavailable)
@@ -62,7 +65,7 @@ impl ExecutionCore {
                             }));
                     }
                     let (Some(config), Some(router)) =
-                        (self.config.as_ref(), self.llm_provider_router.as_ref())
+                        (self.core.config.as_ref(), self.llm_provider_router.as_ref())
                     else {
                         return Ok(None);
                     };
@@ -73,7 +76,7 @@ impl ExecutionCore {
         };
         tokio::select! {
             biased;
-            _ = self.stopped.cancelled() => Err(execution_unavailable()),
+            _ = self.core.stopped.cancelled() => Err(execution_unavailable()),
             result = request => result,
         }
     }
@@ -90,7 +93,6 @@ impl TurnService {
         }
         let context = self.sessions.build_agent_session_context(session).await?;
         let result = self
-            .core
             .generate_session_title(AgentSessionTitleParams {
                 // Execution store deduplicates live completion and recovery after an interrupted call.
                 mode: agent_protocol::AgentSessionTitleMode::Generate,

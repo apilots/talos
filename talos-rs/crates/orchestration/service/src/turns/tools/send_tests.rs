@@ -3,8 +3,7 @@ use crate::test_support::service_fixture::{
     configured_test_config, create_session_params, request_source, test_application_with_execution,
     Actor, SessionStore, TestAgentExecution, TestAgentExecutionMode,
 };
-use crate::test_support::turn::TestExecutionPort;
-use crate::turns::{ExecutionAttachment, LocalExecutionPort};
+use crate::turns::ExecutionAttachment;
 use talos_types::AgentCaller;
 
 #[tokio::test]
@@ -71,10 +70,8 @@ async fn check_kernel_send(namespace: &str) {
         }
     }
     let caller = caller.unwrap();
-    let home = tempfile::tempdir().unwrap();
-    let host: Arc<dyn LocalExecutionPort> = Arc::new(TestExecutionPort::new(home.path()));
     let attachment = ExecutionAttachment::default();
-    attachment.attach_host(&host).unwrap();
+    let _lifetime = attachment.attach_host().unwrap();
     attachment.attach_turns(service.turns()).unwrap();
     let control = super::super::SessionToolControl {
         store: journal.clone(),

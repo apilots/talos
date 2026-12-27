@@ -530,6 +530,7 @@ async fn definition_publication_updates_an_existing_execution_entry() {
     let mut session = run(&execution, None, "publication-check").context.session;
     session.bound_agent_id = Some("agent-id".into());
     assert!(turns
+        .test_execution()
         .maintain_session(
             session.clone(),
             Default::default(),
@@ -543,6 +544,7 @@ async fn definition_publication_updates_an_existing_execution_entry() {
     let definitions = execution.agent_definitions();
     let created = definitions.create(context(), create()).await.unwrap();
     turns
+        .test_execution()
         .maintain_session(
             session.clone(),
             Default::default(),
@@ -562,6 +564,7 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         .await
         .unwrap();
     assert!(turns
+        .test_execution()
         .maintain_session(
             session,
             Default::default(),

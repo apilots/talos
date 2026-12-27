@@ -50,6 +50,7 @@ members = [
     "crates/agent/provider-claude",
     "crates/agent/kernel",
     "crates/agent/provider-kernel",
+    "crates/agent/core",
     "crates/agent/harness",
     # Orchestration
     "crates/orchestration/store",
@@ -178,7 +179,8 @@ talos-agent-kernel = { path = "crates/agent/kernel" }
 talos-agent-provider-kernel = { path = "crates/agent/provider-kernel" }
 talos-agent-api = { path = "crates/common/agent-api" }
 agent-protocol = { path = "crates/common/agent-protocol" }
-talos-agent = { path = "crates/agent/harness" }
+talos-agent = { path = "crates/agent/core" }
+talos-harness = { path = "crates/agent/harness" }
 talos-agent-provider-acp = { path = "crates/agent/provider-acp" }
 talos-agent-provider-codex = { path = "crates/agent/provider-codex" }
 talos-agent-provider-antigravity = { path = "crates/agent/provider-antigravity" }

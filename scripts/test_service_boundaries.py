@@ -23,6 +23,8 @@ class Boundaries(unittest.TestCase):
             ("domain", "let owner = self.turns(); owner . queue . dispatch()"),
             ("domain", "use crate::turns :: { Run, invocation::Harness as Client };"),
             ("domain", "use crate::turns :: queue::Service;"),
+            ("timeline_access", "self.turns.execution().subscribe_queue_changes()"),
+            ("domain", "use talos_harness::{InstanceHarnesses, ExecutionCore};"),
             ("timeline", "use crate /* boundary */ :: automation :: {Loop, Goal};"),
             ("timeline", "use crate::{Actor,\n automation::SessionAutomation};"),
             ("timeline", "super::super::automation::read_metadata()"),
@@ -94,6 +96,7 @@ class Boundaries(unittest.TestCase):
 
         '''
         self.assertFalse(list(violations(source, "domain")))
+        self.assertFalse(list(violations("use talos_harness::InstanceHarnesses;", "domain")))
         self.assertFalse(list(violations("self.execution.browser().reset_account(user);", "desktop_host")))
         self.assertFalse(list(violations("relay.dispatch(frame).await; gateway::desktop_media_handler(gateway);", "relay_host")))
         self.assertFalse(list(violations("use talos_agent_api::AgentEvent; gateway.browser(actor, req).await", "transport")))
@@ -110,6 +113,12 @@ class Boundaries(unittest.TestCase):
             ("talos-gateway-http", "agent-protocol"),
             ("talos-sdk-embedded", "talos-store"),
             ("talos-gateway", "talos-agent"),
+            ("talos-gateway", "talos-harness"),
+            ("talos-agent", "talos-harness"),
+            ("talos-harness", "talos-service"),
+            ("talos-harness", "talos-agent-provider-kernel"),
+            ("talos-harness", "sqlx"),
+            ("talos-store", "talos-harness"),
             ("talos-agent-provider-acp", "talos-service"),
             ("talos-store", "talos-gateway"),
             ("talos-store", "talos-base"),
@@ -131,6 +140,8 @@ class Boundaries(unittest.TestCase):
                     graph.check_direct_boundaries()
         with self.assertRaisesRegex(SystemExit, "talos-channel"):
             graph.check_no_retired("talos-base", {"talos-channel"})
+        self.assertNotIn("talos-store", graph.DIRECT_FORBIDDEN["talos-harness"])
+        self.assertNotIn("talos-agent", graph.DIRECT_FORBIDDEN["talos-harness"])
         self.assertNotIn("talos-service", graph.DIRECT_FORBIDDEN["talos-gateway"])
         self.assertNotIn("talos-agent-api", graph.DIRECT_FORBIDDEN["talos-store"])
         self.assertNotIn("talos-types", graph.DIRECT_FORBIDDEN["talos-llm-provider"])

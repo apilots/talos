@@ -30,7 +30,7 @@ impl TurnService {
         // Release only signals that normal admission can be attempted. The
         // Gate and Harness still verify cleanup, binding, checkpoint and action.
         tokio::select! {
-            _ = self.core.stopped.cancelled() => Err(super::driver::execution_unavailable()),
+            _ = self.core.stopped.cancelled() => Err(talos_harness::execution_unavailable()),
             _ = release.changed() => Ok(true),
         }
     }
@@ -81,6 +81,7 @@ impl TurnService {
             intent: AgentRunIntent::RespondUserAction,
         };
         let completion = match self
+            .execution()
             .start_with_admission(
                 identity.clone(),
                 crate::turns::session_gate::RunAdmission::Continuation,

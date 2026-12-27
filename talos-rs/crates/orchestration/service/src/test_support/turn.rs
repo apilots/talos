@@ -1,208 +1,16 @@
-use std::sync::atomic::Ordering;
+pub use talos_harness::test_support::turn::*;
 
-use talos_agent_api::{AgentMessageBlockContent, AgentTurnRef};
-
-use super::harness::user_message;
-pub use super::harness::{
-    context, open_journal, session_params, FakeMode, FakeProvider, TEST_AGENT_ID,
-};
-use talos_agent::{
-    AgentHarness, AgentInputParams, AgentInterruptParams, AgentProgressEventReceiver,
-    AgentRunExecution, AgentRunParams, AgentRunSettlementReceiver,
-};
-
-pub fn run_params(identity: AgentTurnRef, message_id: &str) -> AgentRunParams {
-    AgentRunParams {
-        session_input: None,
-        subagent_limit: None,
-        command: None,
-        automation_origin: None,
-        context: context(identity.clone()),
-        input: user_message(&identity, message_id),
-        intent: agent_protocol::AgentRunIntent::Start,
-    }
-}
-
-pub fn input_params(identity: &AgentTurnRef, message_id: &str) -> AgentInputParams {
-    AgentInputParams {
-        session_input: None,
-        command: None,
-        provider_kind: talos_types::AgentProviderKind::Kernel,
-        bound_agent_id: Some(TEST_AGENT_ID.into()),
-        identity: identity.clone(),
-        input: user_message(identity, message_id),
-    }
-}
-
-pub fn interrupt_params(identity: AgentTurnRef) -> AgentInterruptParams {
-    AgentInterruptParams {
-        provider_kind: talos_types::AgentProviderKind::Kernel,
-        bound_agent_id: Some(TEST_AGENT_ID.into()),
-        identity,
-    }
-}
-
-pub(crate) async fn commit(
-    run: AgentRunExecution,
-) -> (AgentProgressEventReceiver, AgentRunSettlementReceiver) {
-    run.admission
-        .permit
-        .consume()
-        .await
-        .expect("start Provider");
-    (run.events, run.settlement)
-}
-
-/// Drive the same admission boundary over the library, TLS and reverse Connect.
-pub async fn start_live(
-    client: &dyn AgentHarness,
-    provider: &FakeProvider,
-    params: AgentRunParams,
-) -> (AgentProgressEventReceiver, AgentRunSettlementReceiver) {
-    let run = client.start(params).await.expect("admit run");
-    assert!(!provider.started.load(Ordering::Acquire));
-    let streams = commit(run).await;
-    provider.wait_started().await;
-    streams
-}
-
-pub async fn deliver_input(
-    client: &dyn AgentHarness,
-    provider: &FakeProvider,
-    params: AgentInputParams,
-) {
-    let input = client.submit_input(params).await.expect("admit input");
-    assert!(!provider.input_received.load(Ordering::Acquire));
-    input
-        .permit
-        .consume()
-        .await
-        .expect("commit input admission");
-}
-
-pub fn response_params(
-    identity: AgentTurnRef,
-    message_id: &str,
-    action_id: &str,
-) -> AgentRunParams {
-    let mut params = run_params(identity, message_id);
-    params.intent = agent_protocol::AgentRunIntent::RespondUserAction;
-    params
-        .input
-        .blocks
-        .push(talos_agent_api::AgentMessageBlock {
-            block_id: format!("{message_id}-response"),
-            status: talos_agent_api::AgentMessageBlockStatus::Completed,
-            started_at: 1,
-            completed_at: Some(1),
-            content: AgentMessageBlockContent::UserContent(
-                talos_agent_api::AgentUserContent::UserActionResponse {
-                    action_id: action_id.into(),
-                    response: talos_types::UserActionResponse::Question(
-                        talos_types::QuestionAnswer::FreeForm {
-                            text: "Continue".into(),
-                        },
-                    ),
-                },
-            ),
-        });
-    params
+#[cfg(test)]
+pub(crate) fn session_owner(home: &std::path::Path) -> talos_run_control::SessionOwner {
+    talos_run_control::SessionOwner::new(
+        home.join("session-locks"),
+        talos_error::SessionOwnerKind::Server,
+    )
 }
 
 #[cfg(test)]
-pub(crate) struct TestExecutionPort {
-    pub(crate) session_owner: talos_run_control::SessionOwner,
-    pub(crate) session_gate: crate::turns::SessionGate,
-    pub(crate) binder: crate::turns::LocalResourceBinder,
-    pub(crate) finished: tokio_util::sync::CancellationToken,
-    pub(crate) scheduler_stop: tokio_util::sync::CancellationToken,
-    pub(crate) scheduler: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
-}
-
-#[cfg(test)]
-impl TestExecutionPort {
-    pub(crate) fn new(home: &std::path::Path) -> Self {
-        Self {
-            session_owner: talos_run_control::SessionOwner::new(
-                home.join("session-locks"),
-                talos_error::SessionOwnerKind::Server,
-            ),
-            session_gate: crate::turns::SessionGate::new(home.join("execution-admission")),
-            binder: std::sync::Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
-            finished: tokio_util::sync::CancellationToken::new(),
-            scheduler_stop: tokio_util::sync::CancellationToken::new(),
-            scheduler: std::sync::Mutex::new(None),
-        }
-    }
-
-    pub(crate) fn has_automation_scheduler(&self) -> bool {
-        self.scheduler
-            .lock()
-            .expect("scheduler lock")
-            .as_ref()
-            .is_some_and(|handle| !handle.is_finished())
-    }
-
-    pub(crate) async fn shutdown(&self) -> talos_error::TalosResult<()> {
-        self.finished.cancel();
-        self.scheduler_stop.cancel();
-        let handle = self.scheduler.lock().expect("scheduler lock").take();
-        if let Some(handle) = handle {
-            let _ = handle.await;
-        }
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-impl crate::turns::LocalExecutionPort for TestExecutionPort {
-    fn is_finished(&self) -> bool {
-        self.finished.is_cancelled()
-    }
-    fn local_resources(&self) -> crate::turns::LocalResourceBinder {
-        self.binder.clone()
-    }
-    fn child_resources(
-        &self,
-        _parent: agent_protocol::AgentSessionContext,
-    ) -> crate::turns::LocalResourceBinder {
-        self.binder.clone()
-    }
-    fn has_automation_scheduler(&self) -> bool {
-        self.has_automation_scheduler()
-    }
-
-    fn start_automation(
-        self: std::sync::Arc<Self>,
-        automation: std::sync::Arc<crate::automation::SessionAutomationService>,
-    ) {
-        let mut slot = self.scheduler.lock().expect("scheduler lock");
-        if self.finished.is_cancelled() || self.scheduler_stop.is_cancelled() || slot.is_some() {
-            return;
-        }
-        let weak_self = std::sync::Arc::downgrade(&self);
-        let weak_automation = std::sync::Arc::downgrade(&automation);
-        let stopped = self.scheduler_stop.clone();
-        *slot = Some(tokio::spawn(async move {
-            let mut timer = tokio::time::interval(std::time::Duration::from_secs(1));
-            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            timer.tick().await;
-            loop {
-                tokio::select! {
-                    _ = stopped.cancelled() => return,
-                    _ = timer.tick() => {}
-                }
-                let (Some(host), Some(automation)) =
-                    (weak_self.upgrade(), weak_automation.upgrade())
-                else {
-                    return;
-                };
-                let _ = automation
-                    .scan_automation_at(&host.binder, chrono::Utc::now().timestamp())
-                    .await;
-            }
-        }));
-    }
+pub(crate) fn noop_binder() -> crate::turns::LocalResourceBinder {
+    std::sync::Arc::new(|_| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }))
 }
 
 #[cfg(test)]
@@ -264,7 +72,9 @@ pub(crate) struct TestDefinitionsRuntime {
     pub(crate) definitions: crate::agents::AgentDefinitions,
     pub(crate) harnesses: crate::agents::InstanceHarnesses,
     pub(crate) manager: std::sync::Arc<crate::computer::Manager>,
-    pub(crate) port: std::sync::Arc<TestExecutionPort>,
+    session_owner: talos_run_control::SessionOwner,
+    session_gate: crate::turns::SessionGate,
+    lifetime: std::sync::Arc<tokio_util::sync::DropGuard>,
     pub(crate) attachment: crate::turns::ExecutionAttachment,
     pub(crate) worktrees: std::sync::Arc<crate::workspace::WorktreeService>,
 }
@@ -308,10 +118,9 @@ impl TestDefinitionsRuntime {
             store.clone(),
             config.talos_paths().talos_home.clone(),
         ));
-        let port = std::sync::Arc::new(TestExecutionPort::new(home));
+        let session_owner = session_owner(home);
         let attachment = crate::turns::ExecutionAttachment::default();
-        let host_port: std::sync::Arc<dyn crate::turns::LocalExecutionPort> = port.clone();
-        attachment.attach_host(&host_port).unwrap();
+        let lifetime = attachment.attach_host().unwrap();
         let config_store = std::sync::Arc::new(talos_config::YamlConfigStore::with_env_path(
             config.source_path(),
             config.talos_paths().env_file,
@@ -333,7 +142,7 @@ impl TestDefinitionsRuntime {
         );
         let manager = std::sync::Arc::new(
             crate::computer::Manager::new(config_lock.clone(), Some(home.to_path_buf()))
-                .with_session_owner(Some(port.session_owner.clone()))
+                .with_session_owner(Some(session_owner.clone()))
                 .with_agent_definitions(definitions.clone())
                 .with_worktrees(worktrees.clone())
                 .with_plugin_manager(plugins)
@@ -345,7 +154,9 @@ impl TestDefinitionsRuntime {
             definitions,
             harnesses,
             manager,
-            port,
+            session_owner,
+            session_gate: crate::turns::SessionGate::new(home.join("execution-admission")),
+            lifetime,
             attachment,
             worktrees,
         }
@@ -356,7 +167,7 @@ impl TestDefinitionsRuntime {
         self.manager = std::sync::Arc::new(
             crate::computer::Manager::new(self.config.clone(), None)
                 .with_files(Some(files))
-                .with_session_owner(Some(self.port.session_owner.clone()))
+                .with_session_owner(Some(self.session_owner.clone()))
                 .with_agent_definitions(self.definitions.clone())
                 .with_worktrees(self.worktrees.clone()),
         );
@@ -375,7 +186,7 @@ impl TestDefinitionsRuntime {
         &self,
     ) -> Vec<(
         talos_agent::ProviderInstanceKey,
-        std::sync::Arc<dyn AgentHarness>,
+        std::sync::Arc<dyn agent_protocol::AgentHarness>,
     )> {
         self.definitions.harnesses()
     }
@@ -387,10 +198,10 @@ impl TestDefinitionsRuntime {
     pub(crate) fn environment(&self) -> std::sync::Arc<dyn agent_protocol::NodeEnvironment> {
         crate::computer::LocalEnvironment::build(
             self.manager.clone(),
-            self.port.session_gate.clone(),
+            self.session_gate.clone(),
             Some(self.store.clone()),
-            self.port.session_owner.clone(),
-            self.port.finished.clone(),
+            self.session_owner.clone(),
+            self.attachment.stop_token(),
             false,
         )
     }
@@ -401,26 +212,25 @@ impl TestDefinitionsRuntime {
                 execution_store: self.store.clone(),
                 config: self.config.clone(),
                 worktrees: self.worktrees.clone(),
-                session_gate: self.port.session_gate.clone(),
-                session_owner: self.port.session_owner.clone(),
+                session_gate: self.session_gate.clone(),
+                session_owner: self.session_owner.clone(),
                 environment: self.environment(),
                 peer_id: peer_id.to_owned(),
             },
             self.harnesses.clone(),
-            self.port.binder.clone(),
+            noop_binder(),
             std::sync::Arc::new(talos_llm_provider::ReloadableLlmProviderRouter::new(
                 std::sync::Arc::new(|_| {
                     Err(talos_error::TalosError::internal("unused test llm router"))
                 }),
             )),
-            self.port.finished.clone(),
-            self.port.clone(),
+            self.lifetime.clone(),
             self.attachment.clone(),
         )
     }
 
     pub(crate) async fn shutdown(&self) -> talos_error::TalosResult<()> {
-        self.port.shutdown().await?;
+        self.attachment.shutdown().await?;
         let _ = self
             .definitions
             .drain_retired(std::time::Duration::from_secs(5))

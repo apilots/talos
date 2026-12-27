@@ -116,6 +116,16 @@ impl TurnService {
         Ok(())
     }
 
+    pub(crate) async fn dispatch_user_queue_if_head(
+        &self,
+        binding: &Arc<BoundSession>,
+        bind: &QueueResourceBinder,
+    ) -> TalosResult<bool> {
+        self.execution()
+            .dispatch_user_queue_if_head(binding, bind)
+            .await
+    }
+
     pub(crate) async fn submit_goal(
         &self,
         binding: &Arc<BoundSession>,
@@ -124,15 +134,16 @@ impl TurnService {
         origin: AutomationTurnOrigin,
         before_commit: TurnBeforeCommit,
     ) -> TalosResult<StartTurnResponse> {
-        self.submit_local_input(
-            binding,
-            bind,
-            input,
-            Some(origin),
-            LocalInputSource::Queue(None),
-            Some(before_commit),
-        )
-        .await
+        self.execution()
+            .submit_local_input(
+                binding,
+                bind,
+                input,
+                Some(origin),
+                LocalInputSource::Queue(None),
+                Some(before_commit),
+            )
+            .await
     }
 
     /// Check the exact occurrence under the dispatch lock. Skill lookup runs unlocked.
@@ -163,15 +174,16 @@ impl TurnService {
         let mut pending = self.queue.lock_dispatch(id).await;
         let result = match prepared {
             Ok(Some((input, origin, before_commit))) => {
-                self.submit_local_input(
-                    binding,
-                    bind,
-                    input,
-                    Some(origin),
-                    LocalInputSource::Queue(Some(reserved.message_id())),
-                    Some(before_commit),
-                )
-                .await
+                self.execution()
+                    .submit_local_input(
+                        binding,
+                        bind,
+                        input,
+                        Some(origin),
+                        LocalInputSource::Queue(Some(reserved.message_id())),
+                        Some(before_commit),
+                    )
+                    .await
             }
             Ok(None) => {
                 self.queue.messages.discard(reserved)?;

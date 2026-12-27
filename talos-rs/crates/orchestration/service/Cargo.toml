@@ -6,13 +6,13 @@ authors.workspace = true
 license.workspace = true
 
 [features]
-test-support = ["dep:tempfile"]
+test-support = ["dep:tempfile", "talos-harness/test-support"]
 
 [dependencies]
+talos-harness.workspace = true
 talos-agent.workspace = true
 talos-memory.workspace = true
 talos-fs.workspace = true
-dashmap = "5.4"
 talos-run-control.workspace = true
 talos-agent-api.workspace = true
 talos-file-preview.workspace = true
@@ -50,6 +50,7 @@ talos-skills = { workspace = true }
 talos-tools = { workspace = true }
 
 [dev-dependencies]
+talos-harness = { workspace = true, features = ["test-support"] }
 flate2 = "1"
 talos-store = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }

@@ -144,22 +144,12 @@ async fn seed_orphan_active_turn_and_due_goal(fixture: &Fixture, session_id: &st
         .unwrap()
         .unwrap();
     let peer = fixture.service.turns().core.require_peer_id().unwrap();
-    let mut reservation = fixture
+    fixture
         .service
         .turns()
         .session_gate()
-        .reserve(
-            &scope,
-            &orphan_id,
-            &peer,
-            &state.history_cursor,
-            crate::turns::session_gate::RunAdmission::NewTurn,
-        )
+        .seed_interrupted_turn(&scope, &orphan_id, &peer, &state.history_cursor)
         .unwrap();
-
-    // A dropped unconsumed reservation would remove the very marker we need to protect.
-    reservation.consuming(&orphan_id, 0).unwrap();
-    drop(reservation);
     let automation = talos_store::SqliteExecutionAutomationStore::new(fixture.journal.clone());
     automation
         .register_session(&fixture.actor.user_id, &context, &peer)

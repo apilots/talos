@@ -5,7 +5,7 @@
 Talos 的产品层定义 Session、Turn、Computer 和 Workspace 的生命周期及权限。
 HTTP、Desktop 和 TUI 通过 SDK 使用相同的产品语义。`Gateway` 负责协议映射，
 `TalosService` 负责业务边界（区分普通 Provider Session 与通过 `agents.conversation_session_id`
-绑定的 Agent 主会话），`turns/`（`SessionGate` 与私有 `turns/invocation/`）统一推进 Turn 准入与执行，
+绑定的 Agent 主会话），`talos-harness` 通过 `SessionGate` 统一推进 Turn 准入与执行，
 `talos-store` 负责持久状态，并明确区分用户 Agent（`AgentDefinition` / `bound_agent_id`）、
 Agent Provider（`AgentProviderKind` / `ProviderInstanceKey`：`Kernel` 与 ACP `Codex` / `Claude` / `Pi` / `Antigravity`）与 LLM Provider（`LlmProviderRouter`）。
 

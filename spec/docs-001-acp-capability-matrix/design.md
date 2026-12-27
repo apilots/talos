@@ -236,7 +236,7 @@ logs out of this document.
 [session]: ../../talos-rs/crates/agent/provider-acp/src/session.rs
 [account]: ../../talos-rs/crates/agent/provider-acp/src/account.rs
 [work]: ../../talos-rs/crates/agent/provider-acp/src/work.rs
-[fork]: ../../talos-rs/crates/agent/harness/src/harness/port.rs
+[fork]: ../../talos-rs/crates/agent/harness/src/invocation/port.rs
 [factory]: ../../talos-rs/crates/app/talos-worker/src/definition_factory.rs
 [picker]: ../../talos-app/web/src/features/chat/model-selection.ts
 [queue]: ../../talos-app/web/src/features/chat/hooks/useChatSession.ts

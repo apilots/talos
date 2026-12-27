@@ -276,7 +276,7 @@ This stage is **100% inside `provider-acp`**, aligning to Talos's existing `IDEN
 [settlement]: ../../talos-rs/crates/orchestration/store/src/session/agent_execution/settlement.rs
 [agent-store-exec]: ../../talos-rs/crates/agent/store/src/execution/mod.rs
 [turn-completion]: ../../talos-rs/crates/orchestration/service/src/turn/service/completion.rs
-[harness-input]: ../../talos-rs/crates/agent/harness/src/harness/input.rs
+[harness-input]: ../../talos-rs/crates/agent/harness/src/invocation/input.rs
 [ts-sdk-types]: ../../talos-app/ts-sdk/packages/core/src/types.ts
 [desktop-ipc-guard]: ../../talos-app/desktop/src/ipc-guard.ts
 [stream-events]: ../../talos-app/web/src/features/chat/stream-events.ts

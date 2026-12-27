@@ -34,7 +34,7 @@ async fn bound_driver(
         ..talos_config::ProviderModelConfig::new("model-a")
     }];
     let queue = SessionMessageQueueService::new(10).unwrap();
-    let (capabilities, journal, faults) =
+    let (capabilities, journal, _faults) =
         crate::test_support::runtime::execution_capabilities_with_provider(
             storage.pool().clone(),
             RecordingProvider::new(recording.clone()),
@@ -76,8 +76,9 @@ async fn bound_driver(
         peer.clone(),
     ));
     *recording.execution_store.lock().unwrap() = Some(journal);
-    *recording.runtime.lock().unwrap() = Arc::downgrade(&runtime);
-    let _ = faults._runtime.set(runtime);
+    let mut turns = (*turns).clone();
+    turns.test_runtime = runtime;
+    let turns = Arc::new(turns);
     (turns, store, peer)
 }
 
@@ -162,6 +163,7 @@ async fn start_bound_rejects_mismatched_session_empty_turn_and_non_start_intent(
         ),
     ] {
         let err = driver
+            .execution()
             .start_bound(&binding, run_params(ctx, intent), noop_binder(), None)
             .await
             .unwrap_err();
@@ -187,6 +189,7 @@ async fn start_bound_overwrites_caller_context_and_refreshes_history_cursor_from
         .unwrap();
 
     let completion = driver
+        .execution()
         .start_bound(
             &binding,
             run_params(
@@ -215,6 +218,7 @@ async fn start_bound_overwrites_caller_context_and_refreshes_history_cursor_from
     caller_ctx.working_directory = Some(std::path::PathBuf::from("/tmp/spoofed"));
     caller_ctx.history_cursor = Some(SessionHistoryCursor::default());
     let completion = driver
+        .execution()
         .start_bound(
             &binding,
             run_params(caller_ctx, AgentRunIntent::Start),

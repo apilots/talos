@@ -2,8 +2,8 @@
 
 [完整运行时架构](RUNTIME_ARCHITECTURE.md)
 
-`Gateway` 将请求交由 `TalosService` 校验 Session 与目标 Computer 权限，再进入统一的 `turns/` 路径
-（`SessionGate` 独占本地并发准入，私有 `turns/invocation/` 承载 `AgentHarness` 与 `ExecutionEventJournal`）。
+`Gateway` 将请求交由 `TalosService` 校验 Session 与目标 Computer 权限，再调用 `talos-harness`。
+Harness 通过 `SessionGate` 控制本地准入，持有执行状态并通过 Store 写入执行日志。Service 负责 Timeline 投递和业务结算。
 `talos-base/src/assembly/` 通过 `RuntimeAgentFactory` 与 `&mut ProviderBinder` 装配 `Kernel` 及 ACP（`Codex` / `Claude` / `Pi` / `Antigravity`）Provider。
 `assembly/hooks.rs` 注入工作树与浏览器钩子，只有 Kernel 使用记忆反思。宿主调度 Dream，由 Service 的 `sessions/dream.rs` 判断会话资格并确认消费进度。
 

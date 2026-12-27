@@ -14,12 +14,13 @@ Gateway -> TalosService
     +-- Agent-dedicated primary Session (bound via agents.conversation_session_id)
     |
     v
-turns/ (TurnService + ExecutionCore)
-    |
-    +-- SessionGate (sole local busy decision) + DeliveryTracker + TurnQueue
+Service turns/ (product commands, resource policy and DeliveryTracker)
     |
     v
-Private turns/invocation/ (DefaultAgentHarness<P> + StoreEventJournal)
+talos-harness (SessionGate, queue and Subagent control)
+    |
+    v
+Private invocation/ (DefaultAgentHarness<P> + StoreEventJournal)
     |
     v
 AgentProvider SPI (wired in talos-base/src/assembly/ via RuntimeAgentFactory + ProviderBinder)
@@ -62,6 +63,19 @@ so non-live hosts never start Providers or create execution journal files, and
 (`ErrorCode::Conflict` on duplicate attach). Local and relayed paths share the
 same `talos-store` catalog and execution journal (`SqliteExecutionStore`).
 
+Harness and Service share that Store in one process. Harness commits execution
+facts. Timeline positions reference those events by offset. Service refreshes
+child discovery, verifies positions and acknowledges delivery against the same
+Session generation. Only product notices have their own Timeline payload.
+
+Service authorizes Session resources. Harness binds them to an invocation and
+releases them with its guard. A child can inherit authorized file handles within
+the same workspace without receiving the parent’s automation authority.
+
+Base enables the Session scheduler on Server and Desktop. Service owns its
+timer, running state and shutdown. It waits for an in-flight scan before
+execution drains. Foreground commands can still advance their own automation.
+
 ## Multiple Agents and Agent Provider SPI
 
 User Agents, Agent Providers, and LLM Providers are separate concepts:
@@ -83,7 +97,7 @@ Agent Provider (AgentProviderKind + ProviderInstanceKey: Shared(kind) | Agent(ag
 talos-base/src/assembly/ (RuntimeAgentFactory + &mut ProviderBinder)
     |
     v
-AgentDefinitions / InstanceHarnesses -> DefaultAgentHarness<P> (private in turns/invocation/)
+AgentDefinitions / InstanceHarnesses -> DefaultAgentHarness<P> (private in talos-harness)
     |
     +-- Ordinary Session         -> ProviderInstanceKey::Shared(provider_kind)
     `-- Agent-dedicated Session  -> ProviderInstanceKey::Agent(bound_agent_id)
@@ -134,12 +148,11 @@ cancellation behavior, and continuation behavior.
 Client               Product Service              Execution / Harness / Provider
   |                         |                                  |
   |-- Turn request -------->| validate product policy           |
-  |                         |-- domain command --------------->|
-  |                         |<-- paused execution -------------|
-  |                         |-- commit original admission ---->|
-  |                         |                  Execution journal commits first
-  |                         |                  then releases Provider execution
-  |                         |<-- admitted facts / receipt ------|
+  |                         |-- authorized Turn -------------->|
+  |                         |                  Harness reserves the Session
+  |                         |                  and commits admission to Store
+  |                         |                  before releasing the Provider
+  |                         |<-- admitted run and cleanup -----|
   |<-- accepted ACK --------|                                  |
   |                         |                  bounded local history / context
   |                         |                  model -> tools -> bounded result
@@ -206,8 +219,9 @@ Turn checkpoint for title and memory effects. A disconnect can use a ready
 receipt from that exact invocation to confirm cleanup after Harness removal.
 Report the original failure at its handling boundary; never reconstruct
 diagnostics from a persisted `ApiError`.
-Service consumes the execution permit once. It keeps the last admitted sequence
-so recovery cannot take an earlier waiting receipt from the same Turn.
+Harness consumes the admission permit once and passes the admitted sequence,
+event stream, settlement and cleanup guard to Service. Service uses that sequence
+to exclude earlier waiting receipts from the same Turn during recovery.
 An interrupt without a live writer waits for confirmed cleanup and a durable
 terminal fact. Live completion, interruption and restart apply product effects
 through the same receipt keyed by Session, history generation and execution offset.
@@ -300,9 +314,9 @@ generation, and Pi input-derived titles in `sessions/title.rs`, invoking
 `AgentHarness::native_session_title` only when `capabilities().native_sessions`
 is true. Host schedules Dream maintenance. Service `sessions/dream.rs` selects
 eligible Kernel Sessions and holds the idle lease across receipt lookup,
-formation and acknowledgement. `turns/dream.rs` coordinates formation with
+formation and acknowledgement. `agent/harness/src/dream.rs` coordinates formation with
 `SqliteExecutionStore`, which persists progress and usage. Bounded Provider
-execution (`AgentHarness::form_session_memory`) runs in `turns/invocation/dream.rs`
+execution (`AgentHarness::form_session_memory`) runs in `agent/harness/src/invocation/dream.rs`
 only when `AgentCapabilities::dream_memory` is true. Auxiliary failures produce
 warnings without replacing the main execution result; product accounting retries
 read the same execution result without another model call.
@@ -325,7 +339,7 @@ Subagent collaboration is orthogonal to Agent Provider registration.
 Parent Session / Turn / provider_kind (+ tree_root_session_id)
                  |
                  v
-Collaboration tool validates the parent context (turns/subagent/)
+Harness validates the parent context for the collaboration tool
                  |
                  v
 Create Child Session and Child Turn
@@ -334,7 +348,7 @@ Create Child Session and Child Turn
 Inherit provider_kind and tree_root_session_id (deriving bound_agent_id from root)
                  |
                  v
-Re-enter TurnService via ExecutionAttachment -> same AgentHarness -> same AgentProvider
+Use the bound Turn path -> same AgentHarness -> same AgentProvider
                  |
                  v
 Child Timeline and result projection
@@ -447,7 +461,7 @@ These constraints govern context injected by Talos runtime code, not the develop
 
 ## Implementation and upgrade references
 
-- [Turn admission](../../talos-rs/crates/orchestration/service/src/turns/admission.rs)
+- [Turn admission](../../talos-rs/crates/agent/harness/src/admission.rs) and [Service handoff](../../talos-rs/crates/orchestration/service/src/turns/admission.rs)
 - [Timeline writer](../../talos-rs/crates/orchestration/service/src/turns/timeline_writer.rs)
 - [Execution Store](../../talos-rs/crates/orchestration/store/src/execution/mod.rs)
 - [SQLite schema](../../conf/migrations/sqlite/0001_init.sql) and [Startup schema inspection](../../talos-rs/crates/orchestration/store/src/migration.rs):
