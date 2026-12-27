@@ -527,7 +527,11 @@ impl SessionService {
         let now = chrono::Utc::now().timestamp_millis();
         let source = params.source;
         let record = SessionRecord {
-            session_kind: talos_types::SessionKind::Standard,
+            session_kind: if params.bound_agent_id.is_some() {
+                talos_types::SessionKind::Primary
+            } else {
+                talos_types::SessionKind::Standard
+            },
             id: session_id,
             provider_kind: params.provider_kind,
             bound_agent_id: params.bound_agent_id,

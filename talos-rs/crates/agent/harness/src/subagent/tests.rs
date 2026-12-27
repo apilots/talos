@@ -27,6 +27,7 @@ async fn admit(
     let mut config = talos_config::Config::default();
     configure_model(&mut config);
     let session = AgentSessionContext::from_saved_ids(
+        talos_types::SessionKind::Standard,
         talos_types::AgentProviderKind::Kernel,
         Some("agent".into()),
         id.into(),

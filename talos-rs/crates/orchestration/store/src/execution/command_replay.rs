@@ -70,12 +70,14 @@ impl SqliteExecutionStore {
         })?;
         let (authorized, original): (bool, Option<String>) = sqlx::query_as(
             "SELECT CASE WHEN s.binding_json IS NOT NULL THEN
-                s.retired=0 AND json_extract(s.binding_json,'$.workspace.user_id')=?2
+                s.retired=0 AND s.kind=?7
+                AND json_extract(s.binding_json,'$.session_kind')=?7
+                AND json_extract(s.binding_json,'$.workspace.user_id')=?2
                 AND json_extract(s.binding_json,'$.provider_kind')=?3
                 AND json_extract(s.binding_json,'$.workspace.workspace_id')=?6
                 AND json_extract(s.binding_json,'$.bound_agent_id') IS ?4
              WHEN s.session_key IS NOT NULL THEN
-                s.retired=0 AND COALESCE(s.workspace_user_id,s.user_id)=?2 AND s.provider_kind=?3 AND s.workspace_id=?6
+                s.retired=0 AND s.kind=?7 AND COALESCE(s.workspace_user_id,s.user_id)=?2 AND s.provider_kind=?3 AND s.workspace_id=?6
                 AND (SELECT agent_id FROM agents WHERE pending=0
                      AND conversation_session_id=COALESCE(s.tree_root_session_id,s.session_key)) IS ?4
              ELSE 1 END, a.request_json
@@ -89,6 +91,7 @@ impl SqliteExecutionStore {
         .bind(scope.bound_agent_id.as_deref())
         .bind(&key)
         .bind(&scope.workspace.workspace_id)
+        .bind(scope.session_kind.as_str())
         .fetch_one(&self.pool)
         .await
         .map_err(database_error)?;

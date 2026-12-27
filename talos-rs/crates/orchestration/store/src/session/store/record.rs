@@ -15,11 +15,11 @@ use talos_types::{
     DEFAULT_SESSION_TITLE,
 };
 
-pub(super) const SESSION_COLUMNS: &str = "sessions.session_key, sessions.provider_kind, agents.agent_id AS bound_agent_id, sessions.tree_root_session_id, sessions.user_id, sessions.source_type, sessions.source_provider, sessions.created_at, sessions.workspace_id, sessions.project_id";
+pub(super) const SESSION_COLUMNS: &str = "sessions.session_key, sessions.kind, sessions.provider_kind, agents.agent_id AS bound_agent_id, sessions.tree_root_session_id, sessions.user_id, sessions.source_type, sessions.source_provider, sessions.created_at, sessions.workspace_id, sessions.project_id";
 
 pub(super) const SESSION_AGENT_JOIN: &str = "LEFT JOIN agents ON agents.pending = 0 AND agents.conversation_session_id = COALESCE(sessions.tree_root_session_id, sessions.session_key)";
 
-pub(super) const HYDRATED_SESSION_SELECT: &str = "sessions.session_key, sessions.provider_kind, agents.agent_id AS bound_agent_id, sessions.tree_root_session_id, sessions.user_id, sessions.source_type, sessions.source_provider, sessions.created_at, sessions.workspace_id, sessions.project_id,
+pub(super) const HYDRATED_SESSION_SELECT: &str = "sessions.session_key, sessions.kind, sessions.provider_kind, agents.agent_id AS bound_agent_id, sessions.tree_root_session_id, sessions.user_id, sessions.source_type, sessions.source_provider, sessions.created_at, sessions.workspace_id, sessions.project_id,
     COALESCE(sessions.workspace_user_id, sessions.user_id) AS namespace,
     COALESCE(
         NULLIF(sessions.title, ''),
@@ -132,6 +132,11 @@ impl SqliteSessionStore {
         if tree_root_session_id.as_deref() == Some(id.as_str()) {
             return Err(TalosError::internal("Session cannot be its own tree root."));
         }
+        let kind_raw = row.opt_trimmed("kind").ok_or_else(|| {
+            TalosError::internal("Session is missing its kind.")
+                .context(format!("session '{id}' is missing its kind"))
+        })?;
+        let session_kind = SessionKind::parse(&kind_raw)?;
         let provider_raw = row.opt_trimmed("provider_kind").ok_or_else(|| {
             TalosError::internal("Session is missing its provider kind.")
                 .context(format!("session '{id}' is missing its provider kind"))
@@ -145,7 +150,7 @@ impl SqliteSessionStore {
         let created_at = non_negative_i64_as(row, "created_at");
         Ok(SessionBinding {
             id,
-            session_kind: SessionKind::Standard,
+            session_kind,
             provider_kind,
             bound_agent_id,
             tree_root_session_id,

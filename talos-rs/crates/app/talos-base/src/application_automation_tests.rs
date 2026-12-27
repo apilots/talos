@@ -707,6 +707,7 @@ async fn desktop_background_reconciliation_settles_orphaned_session_after_tui_lo
 
     let exec_store = desktop.execution.as_ref().unwrap().execution_store();
     let scope = agent_protocol::AgentSessionContext::from_saved_ids(
+        talos_types::SessionKind::Standard,
         AgentProviderKind::Kernel,
         None,
         session_id.into(),

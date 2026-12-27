@@ -61,6 +61,7 @@ impl SqliteExecutionAutomationStore {
               AND NOT EXISTS(SELECT 1 FROM child_sessions WHERE session_id=?)
             ON CONFLICT(session_id) DO UPDATE SET context_json=excluded.context_json,coordinator_id=excluded.coordinator_id
             WHERE owner=excluded.owner
+            AND json_extract(context_json,'$.session.session_kind')=json_extract(excluded.context_json,'$.session.session_kind')
             AND json_extract(context_json,'$.session.provider_kind')=json_extract(excluded.context_json,'$.session.provider_kind')
             AND COALESCE(json_extract(context_json,'$.session.bound_agent_id'),'')=COALESCE(json_extract(excluded.context_json,'$.session.bound_agent_id'),'')
             AND json_extract(context_json,'$.session.workspace.workspace_id')=json_extract(excluded.context_json,'$.session.workspace.workspace_id')

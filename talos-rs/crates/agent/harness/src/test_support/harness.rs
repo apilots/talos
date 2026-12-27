@@ -470,6 +470,7 @@ pub fn context(identity: AgentTurnRef) -> AgentContext {
         tree_identity: talos_types::SessionTreeIdentity::Primary,
         history_cursor: None,
         session: AgentSessionContext {
+            session_kind: talos_types::SessionKind::Standard,
             definition: None,
             provider_kind: talos_types::AgentProviderKind::Kernel,
             bound_agent_id: Some("agent-1".into()),
@@ -491,6 +492,7 @@ pub fn context(identity: AgentTurnRef) -> AgentContext {
 
 pub fn session_params() -> AgentSessionContext {
     AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         definition: None,
         provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: Some("agent-1".into()),

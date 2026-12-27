@@ -265,6 +265,7 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
             tree_identity: talos_types::SessionTreeIdentity::Primary,
             history_cursor: None,
             session: AgentSessionContext::from_saved_ids(
+                talos_types::SessionKind::Standard,
                 talos_types::AgentProviderKind::Kernel,
                 Some(agent_id.to_string()),
                 session_id.clone(),

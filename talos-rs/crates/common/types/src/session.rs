@@ -69,6 +69,7 @@ pub enum SessionActivityAction {
 /// Execution request bound to the Provider and optional owning Agent of the authorized Session record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionActivityRequest {
+    pub session_kind: SessionKind,
     pub provider_kind: crate::AgentProviderKind,
     pub bound_agent_id: Option<String>,
     pub session_id: String,
@@ -285,17 +286,31 @@ pub struct SessionListEntry {
 }
 
 /// Product purpose assigned when a Session is created.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub enum SessionKind {
+    #[default]
     Standard,
+    Primary,
+    Work,
 }
 
 impl SessionKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Standard => "standard",
+            Self::Primary => "primary",
+            Self::Work => "work",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, TalosError> {
+        match raw.trim() {
+            "standard" => Ok(Self::Standard),
+            "primary" => Ok(Self::Primary),
+            "work" => Ok(Self::Work),
+            _ => Err(TalosError::internal("Unsupported Session kind.")),
         }
     }
 }

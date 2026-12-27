@@ -278,6 +278,7 @@ mod tests {
         user_id: &str,
     ) -> AgentSessionContext {
         AgentSessionContext::from_saved_ids(
+            talos_types::SessionKind::Standard,
             provider_kind,
             bound_agent_id.map(str::to_owned),
             session_id.into(),

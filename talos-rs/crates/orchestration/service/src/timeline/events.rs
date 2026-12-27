@@ -171,6 +171,7 @@ impl TimelineEventService {
                 .await?
                 .unwrap_or_else(|| binding.user_id.clone());
             return Ok(agent_protocol::AgentSessionContext::from_saved_ids(
+                binding.session_kind,
                 binding.provider_kind,
                 binding.bound_agent_id,
                 binding.id,

@@ -95,13 +95,15 @@ impl SqliteExecutionStore {
         }
         let (valid, retired): (bool, bool) = sqlx::query_as(
             "SELECT CASE WHEN binding_json IS NOT NULL THEN
-                        generation=?5 AND json_extract(binding_json,'$.workspace.user_id')=?2
+                        generation=?5 AND kind=?7
+                        AND json_extract(binding_json,'$.session_kind')=?7
+                        AND json_extract(binding_json,'$.workspace.user_id')=?2
                         AND json_extract(binding_json,'$.workspace.workspace_id')=?6
                         AND json_extract(binding_json,'$.provider_kind')=?3
                         AND COALESCE(json_extract(binding_json,'$.bound_agent_id'),'')=COALESCE(?4,'')
                     ELSE
                         (settings IS NOT NULL OR initial_statistics IS NOT NULL OR NULLIF(title,'') IS NOT NULL OR pinned<>0)
-                        AND generation=?5 AND COALESCE(workspace_user_id,user_id)=?2 AND provider_kind=?3 AND workspace_id=?6
+                        AND generation=?5 AND kind=?7 AND COALESCE(workspace_user_id,user_id)=?2 AND provider_kind=?3 AND workspace_id=?6
                     END, retired
              FROM sessions WHERE session_key=?1",
         )
@@ -111,6 +113,7 @@ impl SqliteExecutionStore {
         .bind(scope.bound_agent_id.as_deref())
         .bind(generation)
         .bind(&scope.workspace.workspace_id)
+        .bind(scope.session_kind.as_str())
         .fetch_optional(&mut *tx)
         .await
         .map_err(database_error)?

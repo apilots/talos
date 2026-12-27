@@ -211,9 +211,9 @@ impl PreparedSessionFork<'_> {
 
         let mut tx = store.pool.begin().await.map_err(database_error)?;
         ensure_forkable_source(&mut tx, &source.session_id).await?;
-        sqlx::query(
-            "INSERT INTO sessions(session_key,user_id,provider_kind,workspace_id,binding_json,forked_from_session_id,forked_at_turn_id,log_end)
-             VALUES (?,?,?,?,?,?,?,?)
+        let inserted = sqlx::query(
+            "INSERT INTO sessions(session_key,user_id,provider_kind,workspace_id,kind,binding_json,forked_from_session_id,forked_at_turn_id,log_end)
+             VALUES (?,?,?,?,?,?,?,?,?)
              ON CONFLICT(session_key) DO UPDATE SET
                  binding_json=excluded.binding_json,
                  workspace_id=CASE WHEN sessions.settings IS NULL THEN excluded.workspace_id ELSE sessions.workspace_id END,
@@ -222,12 +222,14 @@ impl PreparedSessionFork<'_> {
                  log_end=excluded.log_end
              WHERE sessions.binding_json IS NULL
                AND COALESCE(sessions.workspace_user_id,sessions.user_id)=excluded.user_id
-               AND sessions.provider_kind=excluded.provider_kind",
+               AND sessions.provider_kind=excluded.provider_kind
+               AND sessions.kind=excluded.kind",
         )
         .bind(&target.session_id)
         .bind(&target.workspace.user_id)
         .bind(target.provider_kind.as_str())
         .bind(&target.workspace.workspace_id)
+        .bind(target.session_kind.as_str())
         .bind(target_binding)
         .bind(&source.session_id)
         .bind(turn)
@@ -235,6 +237,12 @@ impl PreparedSessionFork<'_> {
         .execute(&mut *tx)
         .await
         .map_err(database_error)?;
+        if inserted.rows_affected() != 1 {
+            return Err(TalosError::new(
+                ErrorCode::PermissionDenied,
+                "Execution Session binding does not match the authorized scope.",
+            ));
+        }
 
         let mut offsets = HashMap::with_capacity(ranges.len());
         for ((original, _, _), RecordRange { offset, bytes }) in

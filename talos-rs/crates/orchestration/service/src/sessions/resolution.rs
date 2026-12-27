@@ -80,6 +80,7 @@ impl SessionService {
         }
         let namespace = self.workspace_user_id(record).await?;
         Ok(AgentSessionContext::from_saved_ids(
+            record.session_kind,
             record.provider_kind,
             record.bound_agent_id.clone(),
             record.id.clone(),

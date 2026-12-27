@@ -116,6 +116,7 @@ impl SqliteSessionStore {
     fn session_row(record: &SessionRecord, workspace_owner: &str) -> TalosResult<RowBuilder> {
         let mut row = RowBuilder::new();
         row.str("session_key", &record.id)
+            .str("kind", record.session_kind.as_str())
             .str("user_id", &record.user_id)
             .str("source_type", record.source_type.as_str())
             .str("source_provider", record.source_provider.as_str())
@@ -329,8 +330,14 @@ impl SessionStore for SqliteSessionStore {
             .query(
                 "SELECT 1 FROM sessions WHERE session_key=? AND user_id=?
              AND workspace_id=? AND COALESCE(workspace_user_id, user_id)=?
-             AND tree_root_session_id IS NULL AND settings IS NOT NULL",
-                &[&root.id, &root.user_id, &root.workspace_id, workspace_owner],
+             AND kind=? AND tree_root_session_id IS NULL AND settings IS NOT NULL",
+                &[
+                    &root.id,
+                    &root.user_id,
+                    &root.workspace_id,
+                    workspace_owner,
+                    root.session_kind.as_str(),
+                ],
             )
             .await?;
         if bound.is_empty() {
@@ -354,6 +361,7 @@ impl SessionStore for SqliteSessionStore {
         for child in children {
             if child.tree_root_session_id.as_deref() != Some(root.id.as_str())
                 || child.id == root.id
+                || child.session_kind != root.session_kind
                 || child.user_id != root.user_id
                 || child.workspace_id != root.workspace_id
                 || child.project_id != root.project_id
@@ -362,6 +370,7 @@ impl SessionStore for SqliteSessionStore {
             }
             if let Some(existing) = saved.get(&child.id) {
                 if existing.tree_root_session_id != child.tree_root_session_id
+                    || existing.session_kind != child.session_kind
                     || existing.provider_kind != child.provider_kind
                     || existing.bound_agent_id != child.bound_agent_id
                     || existing.user_id != root.user_id
@@ -672,7 +681,8 @@ const SESSION_UPSERT_SUFFIX: &str = " ON CONFLICT(session_key) DO UPDATE SET
     WHERE sessions.settings IS NULL
       AND sessions.retired = 0
       AND COALESCE(sessions.workspace_user_id, sessions.user_id) = COALESCE(excluded.workspace_user_id, excluded.user_id)
-      AND sessions.provider_kind = excluded.provider_kind";
+      AND sessions.provider_kind = excluded.provider_kind
+      AND sessions.kind = excluded.kind";
 
 fn update_cleared_context_binding(
     raw: &str,

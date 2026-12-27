@@ -541,7 +541,7 @@ async fn native_history_and_native_fork_source_exclude_via_session_gate() {
                     let workspace = self.config.read().unwrap().resolve_workspace(context.workspace_id.as_deref().unwrap_or("default"), &context.user_id)?;
                     let _owner = (params.action == SessionActivityAction::NativeHistory).then(|| self.session_owner.pin(&params.session_id)).transpose()?;
                     self.harnesses.harness(&key)?.session_activity(AgentSessionContext {
-                        provider_kind: params.provider_kind, bound_agent_id: params.bound_agent_id, session_id: params.session_id, workspace, definition: None,
+                        session_kind: params.session_kind, provider_kind: params.provider_kind, bound_agent_id: params.bound_agent_id, session_id: params.session_id, workspace, definition: None,
                     }, params.action).await
                 })
             }

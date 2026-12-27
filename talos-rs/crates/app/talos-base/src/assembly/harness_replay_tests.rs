@@ -33,6 +33,7 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
         }
     };
     let scope = AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         definition: None,
         provider_kind,
         bound_agent_id,

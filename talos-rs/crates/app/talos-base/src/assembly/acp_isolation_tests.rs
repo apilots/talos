@@ -13,6 +13,7 @@ fn shared_session_ctx(
     session_id: &str,
 ) -> AgentSessionContext {
     AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         workspace: talos_config::EffectiveWorkspace {
             workspace_id: workspace_id.into(),
             user_id: user_id.into(),
@@ -356,6 +357,7 @@ async fn worktree_directory_check_enforces_original_bound_directory_offline_and_
     .with_terminal_stop_grace(Duration::ZERO);
     let harness = bind_harness_for_test(AgentProviderKind::Codex, None, acp, journal.clone());
     let mut ctx = AgentSessionContext::from_saved_ids(
+        talos_types::SessionKind::Standard,
         AgentProviderKind::Codex,
         None,
         "bound-codex".into(),
@@ -475,6 +477,7 @@ async fn durable_sqlite_bindings_enforce_isolation_fail_closed_cleanup_and_snaps
     let ws_root = root.join("ws");
     std::fs::create_dir_all(&ws_root).unwrap();
     let mut ctx = AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         workspace: talos_config::EffectiveWorkspace {
             workspace_id: "workspace-1".into(),
             user_id: "user-1".into(),

@@ -422,6 +422,7 @@ async fn r01_runtime_and_management_enforce_worktree_and_directory_immutability_
     );
 
     let mut k_ctx = agent_protocol::AgentSessionContext::from_saved_ids(
+        talos_types::SessionKind::Standard,
         AgentProviderKind::Kernel,
         None,
         "kernel-in-turn".into(),

@@ -59,14 +59,14 @@ async fn fresh_database_applies_init_migration_and_is_idempotent() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(user_version, 1);
+    assert_eq!(user_version, 2);
 
     let ledger: Vec<(i64, bool)> =
         sqlx::query_as("SELECT version, success FROM _sqlx_migrations ORDER BY version")
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(ledger, vec![(1, true)]);
+    assert_eq!(ledger, vec![(1, true), (2, true)]);
 
     pool.close().await;
     let hash_after_first = sha256_file(&db_path);
@@ -78,7 +78,7 @@ async fn fresh_database_applies_init_migration_and_is_idempotent() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(ledger_after_second, vec![(1, true)]);
+    assert_eq!(ledger_after_second, vec![(1, true), (2, true)]);
     pool.close().await;
 
     assert_eq!(sha256_file(&db_path), hash_after_first);
@@ -220,4 +220,32 @@ async fn run_migrations_validates_checksums_and_applies_pending_migrations() {
     .unwrap();
     assert!(run_migrations(&pool, &mig_dir).await.is_err());
     pool.close().await;
+}
+
+#[tokio::test]
+async fn existing_fixed_conversations_and_execution_only_children_upgrade_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = open_raw_pool(&dir.path().join("talos.db"), true).await;
+    let migrations = test_migrations_dir();
+    let original = migrations.join("0001_init.sql");
+    std::fs::copy(&original, dir.path().join("0001_init.sql")).unwrap();
+    run_migrations(&pool, dir.path()).await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO agents(agent_id,conversation_session_id,retired) VALUES('linus','home',1);
+         INSERT INTO sessions(session_key,provider_kind,binding_json)
+            VALUES('home','kernel','{}'),('child','kernel','{}'),('home-2','kernel',NULL);
+         INSERT INTO child_sessions VALUES('child','home','/child','kernel','u','w','{}',NULL,1,1);",
+    ).execute(&pool).await.unwrap();
+    run_migrations(&pool, &migrations).await.unwrap();
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT session_key,kind,json_extract(binding_json,'$.session_kind') FROM sessions ORDER BY session_key",
+    ).fetch_all(&pool).await.unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            ("child".into(), "primary".into(), Some("primary".into())),
+            ("home".into(), "primary".into(), Some("primary".into())),
+            ("home-2".into(), "standard".into(), None),
+        ]
+    );
 }

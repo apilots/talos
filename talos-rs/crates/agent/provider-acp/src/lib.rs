@@ -302,6 +302,7 @@ impl AgentProvider for AcpProvider {
             let binding_key = binding::AcpBindingKey::from_context(
                 &self.inner.provider_id,
                 &AgentSessionContext {
+                    session_kind: talos_types::SessionKind::Standard,
                     workspace: workspace.clone(),
                     provider_kind,
                     bound_agent_id: bound_agent_id.map(str::to_owned),

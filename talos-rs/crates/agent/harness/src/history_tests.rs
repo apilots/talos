@@ -183,6 +183,7 @@ pub async fn admit_turn_with_input(
 }
 pub fn scope() -> AgentSessionContext {
     AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         definition: None,
         provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: Some("agent-1".into()),

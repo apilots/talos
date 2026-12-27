@@ -17597,7 +17597,9 @@
     "SessionKind": {
       "description": "Product purpose assigned when a Session is created.",
       "enum": [
-        "standard"
+        "standard",
+        "primary",
+        "work"
       ],
       "type": "string"
     },

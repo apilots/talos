@@ -141,6 +141,7 @@ impl crate::TalosService {
                         workspace_id: Some(session.workspace_id.clone()),
                     },
                     talos_types::SessionActivityRequest {
+                        session_kind: session.session_kind,
                         session_id: session.id.clone(),
                         provider_kind: session.provider_kind,
                         bound_agent_id: session.bound_agent_id.clone(),

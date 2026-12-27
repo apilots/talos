@@ -76,6 +76,7 @@ impl super::AgentDefinitions {
         harness
             .session_activity(
                 agent_protocol::AgentSessionContext {
+                    session_kind: params.session_kind,
                     provider_kind: params.provider_kind,
                     bound_agent_id: params.bound_agent_id,
                     session_id: params.session_id,

@@ -304,6 +304,7 @@ fn context(identity: AgentTurnRef, workspace_root: &Path) -> AgentContext {
         tree_identity: talos_types::SessionTreeIdentity::Primary,
         history_cursor: None,
         session: AgentSessionContext {
+            session_kind: talos_types::SessionKind::Standard,
             definition: None,
             provider_kind: talos_types::AgentProviderKind::Kernel,
             bound_agent_id: Some("agent-1".into()),
@@ -348,6 +349,7 @@ async fn ordinary_and_dedicated_kernel_sessions_keep_provider_kind_separate_from
     let dedicated_provider = provider(temp_dir.path());
 
     let ordinary_ctx = AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         definition: None,
         provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: None,
@@ -355,6 +357,7 @@ async fn ordinary_and_dedicated_kernel_sessions_keep_provider_kind_separate_from
         workspace: workspace(temp_dir.path()),
     };
     let dedicated_ctx = AgentSessionContext {
+        session_kind: talos_types::SessionKind::Primary,
         definition: None,
         provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: Some("agent-1".into()),

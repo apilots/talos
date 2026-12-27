@@ -134,6 +134,7 @@ fn test_harness(
     )
     .unwrap();
     let context = AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         workspace: talos_config::EffectiveWorkspace {
             workspace_id: "ws-1".into(),
             user_id: "user-1".into(),

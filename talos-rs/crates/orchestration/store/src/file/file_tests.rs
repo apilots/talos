@@ -16,8 +16,7 @@ async fn catalog() -> (SqliteFileStore, talos_storage::SqliteStorage) {
         .await
         .unwrap();
     let pool = storage.pool().clone();
-    sqlx::raw_sql(crate::EXECUTION_SCHEMA)
-        .execute(&pool)
+    crate::migration::run_embedded_migrations(&pool)
         .await
         .unwrap();
     sqlx::query("INSERT INTO projects(project_id,user_id,name,directory,created_at,updated_at) VALUES ('project-1','user-1','Project','/project',1,1)")

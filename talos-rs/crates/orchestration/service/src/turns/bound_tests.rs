@@ -85,6 +85,7 @@ async fn bound_driver(
 fn bound_context(session_id: &str, turn_id: &str, model_id: &str) -> AgentContext {
     AgentContext {
         session: agent_protocol::AgentSessionContext {
+            session_kind: talos_types::SessionKind::Standard,
             session_id: session_id.to_owned(),
             provider_kind: AgentProviderKind::Kernel,
             bound_agent_id: None,

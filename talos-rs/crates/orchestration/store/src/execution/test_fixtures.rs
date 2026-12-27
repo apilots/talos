@@ -8,6 +8,7 @@ use talos_agent_api::{
 
 pub fn session() -> AgentSessionContext {
     AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         definition: None,
         provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: None,

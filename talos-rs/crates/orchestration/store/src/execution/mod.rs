@@ -12,6 +12,7 @@ mod automation;
 mod command_replay;
 mod profile;
 pub use automation::SqliteExecutionAutomationStore;
+mod binding;
 mod catalog;
 mod dream;
 mod history;
@@ -96,6 +97,7 @@ impl BindingCheck {
             Self::Exact => saved == requested,
             Self::History => {
                 saved.session_id == requested.session_id
+                    && saved.session_kind == requested.session_kind
                     && saved.provider_kind == requested.provider_kind
                     && saved.bound_agent_id == requested.bound_agent_id
                     && saved.workspace.workspace_id == requested.workspace.workspace_id
@@ -174,17 +176,19 @@ impl SqliteExecutionStore {
         session: &AgentSessionContext,
         check: BindingCheck,
     ) -> TalosResult<Option<(u64, Option<String>)>> {
-        let row: Option<(String, i64, Option<String>)> = sqlx::query_as(
-            "SELECT binding_json, generation, active_turn_id FROM sessions WHERE session_key = ? AND binding_json IS NOT NULL",
+        let row: Option<(String, String, i64, Option<String>)> = sqlx::query_as(
+            "SELECT kind, binding_json, generation, active_turn_id FROM sessions WHERE session_key = ? AND binding_json IS NOT NULL",
         )
         .bind(&session.session_id)
         .fetch_optional(&mut **tx)
         .await
         .map_err(database_error)?;
-        let Some((binding, generation, active)) = row else {
+        let Some((kind, binding, generation, active)) = row else {
             return Ok(None);
         };
-        if !check.matches(&decode(&binding)?, session) {
+        if talos_types::SessionKind::parse(&kind)? != session.session_kind
+            || !check.matches(&decode(&binding)?, session)
+        {
             return Err(TalosError::new(
                 ErrorCode::PermissionDenied,
                 "Execution Session binding does not match the authorized scope.",

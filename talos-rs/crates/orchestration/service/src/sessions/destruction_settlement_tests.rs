@@ -117,6 +117,7 @@ impl Fixture {
                 .await
                 .unwrap();
             context.session = AgentSessionContext::from_saved_ids(
+                record.session_kind,
                 record.provider_kind,
                 record.bound_agent_id.clone(),
                 record.id.clone(),

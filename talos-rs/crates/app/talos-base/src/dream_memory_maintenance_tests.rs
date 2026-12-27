@@ -596,6 +596,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     assert_eq!(model_server.requests().len(), calls);
     // Reuse the same real execution/model fixture for the migrated title path.
     let context = agent_protocol::AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         definition: None,
         provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: None,
@@ -647,6 +648,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     // The successful title already settled s1. Exercise malformed paid title
     // replay on the other completed Session, which still needs its first title.
     let failed_context = agent_protocol::AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         definition: None,
         provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: None,
@@ -914,6 +916,7 @@ async fn seed_execution_turn(
         })
         .unwrap();
     let context = agent_protocol::AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         definition: None,
         provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: None,
@@ -982,6 +985,7 @@ async fn dream_state(
     user_id: &str,
 ) -> (Option<agent_protocol::DreamMemoryCursor>, bool) {
     let context = agent_protocol::AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         definition: None,
         provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: None,

@@ -174,6 +174,7 @@ pub(crate) async fn build_execution_runtime_with_path(
 
 pub(crate) fn scope() -> AgentSessionContext {
     AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         definition: None,
         provider_kind: AgentProviderKind::Kernel,
         bound_agent_id: None,

@@ -91,7 +91,7 @@ export type SessionListEntry = {
  * Includes running, waiting-for-input and cancelling Turns.
  * False does not assert a successful terminal outcome.
  */
-hasActiveTurn: boolean, providerKind: AgentProviderKind, boundAgentId?: string | null, nodeId: string, id: string, sessionKind: "standard", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode?: UserPermissionMode | null, effectiveMode: UserPermissionMode | null, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
+hasActiveTurn: boolean, providerKind: AgentProviderKind, boundAgentId?: string | null, nodeId: string, id: string, sessionKind: "standard" | "primary" | "work", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode?: UserPermissionMode | null, effectiveMode: UserPermissionMode | null, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
 
 export type SessionListResponse = { nextCursor?: string, sessions: Array<SessionListEntry>, };
 
@@ -139,7 +139,7 @@ export type SessionRebuildViewRequest = { sessionId: string, };
 
 export type SessionRebuildViewResponse = { session: SessionInfo, };
 
-export type SessionInfo = { providerKind: AgentProviderKind, boundAgentId?: string | null, nodeId: string, id: string, sessionKind: "standard", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode?: UserPermissionMode | null, effectiveMode: UserPermissionMode | null, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
+export type SessionInfo = { providerKind: AgentProviderKind, boundAgentId?: string | null, nodeId: string, id: string, sessionKind: "standard" | "primary" | "work", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode?: UserPermissionMode | null, effectiveMode: UserPermissionMode | null, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
 
 export type SessionUsage = { tokens: TokenUsage, context: ContextUsage | null, };
 

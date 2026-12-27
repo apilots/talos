@@ -525,6 +525,7 @@ async fn compaction_checks_the_workspace_before_admission() {
 async fn session_cache_isolates_owner_and_workspace_root() {
     let (_dir, harness) = harness_fixture(FakeProvider::new(FakeMode::Release)).await;
     let ctx = |user: &str, workspace: &str| agent_protocol::AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         provider_kind: talos_types::AgentProviderKind::Codex,
         bound_agent_id: None,
         session_id: "colliding-sid".into(),

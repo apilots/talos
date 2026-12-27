@@ -32,23 +32,10 @@ use talos_types::AgentProviderUnavailableReason as Reason;
     feature = "acp-antigravity",
     feature = "acp-pi"
 ))]
-use crate::assembly::factory::default_provider_command;
-use crate::assembly::runtime_tests::build_execution_runtime_with_path;
-#[cfg(any(
-    feature = "acp-codex",
-    feature = "acp-claude",
-    feature = "acp-antigravity",
-    feature = "acp-pi"
-))]
-use crate::assembly::runtime_tests::UnusedFiles;
-use crate::assembly::ExecutionRuntime;
-#[cfg(any(
-    feature = "acp-codex",
-    feature = "acp-claude",
-    feature = "acp-antigravity",
-    feature = "acp-pi"
-))]
-use crate::assembly::SessionResources;
+use crate::assembly::{
+    factory::default_provider_command, runtime_tests::UnusedFiles, SessionResources,
+};
+use crate::assembly::{runtime_tests::build_execution_runtime_with_path, ExecutionRuntime};
 
 fn context() -> EnvironmentContext {
     EnvironmentContext {
@@ -106,6 +93,11 @@ fn run(
         None => (session_id.to_owned(), false, AgentProviderKind::Kernel),
     };
     let scope = AgentSessionContext {
+        session_kind: if personal {
+            talos_types::SessionKind::Primary
+        } else {
+            talos_types::SessionKind::Standard
+        },
         provider_kind,
         bound_agent_id: bound_agent_id.map(str::to_owned),
         session_id,
@@ -590,6 +582,7 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
                     environment.session_activity(
                         context(),
                         talos_types::SessionActivityRequest {
+                            session_kind: talos_types::SessionKind::Primary,
                             provider_kind: kind,
                             bound_agent_id: Some(id.into()),
                             session_id: params.context.session.session_id.clone(),
@@ -711,6 +704,7 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             .session_activity(
                 context(),
                 talos_types::SessionActivityRequest {
+                    session_kind: source.session_kind,
                     provider_kind: kind,
                     bound_agent_id: Some(id.into()),
                     session_id: source.session_id.clone(),

@@ -13,7 +13,7 @@ use std::{
     },
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_types::{AgentProviderKind, AgentTurnRef};
+use talos_types::{AgentProviderKind, AgentTurnRef, SessionKind};
 use tokio::sync::watch;
 
 mod marker;
@@ -93,6 +93,8 @@ pub(crate) enum CleanupOperation {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Binding {
+    #[serde(default)]
+    session_kind: SessionKind,
     provider_kind: AgentProviderKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bound_agent_id: Option<String>,
@@ -103,6 +105,7 @@ struct Binding {
 impl From<&AgentSessionContext> for Binding {
     fn from(context: &AgentSessionContext) -> Self {
         Self {
+            session_kind: context.session_kind,
             provider_kind: context.provider_kind,
             bound_agent_id: context.bound_agent_id.clone(),
             workspace_id: context.workspace.workspace_id.clone(),

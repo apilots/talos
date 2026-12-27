@@ -228,6 +228,11 @@ fn run(
         None => (session_id.to_owned(), false, AgentProviderKind::Kernel),
     };
     let scope = AgentSessionContext {
+        session_kind: if personal {
+            talos_types::SessionKind::Primary
+        } else {
+            talos_types::SessionKind::Standard
+        },
         provider_kind,
         bound_agent_id: bound_agent_id.map(str::to_owned),
         session_id,

@@ -585,6 +585,7 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
         .unwrap()
         .unwrap_or_else(|| session_record.user_id.clone());
     let session_context = agent_protocol::AgentSessionContext::from_saved_ids(
+        session_record.session_kind,
         session_record.provider_kind,
         session_record.bound_agent_id.clone(),
         session_record.id.clone(),

@@ -159,6 +159,7 @@ async fn disabled_reflection_does_not_call_the_model() {
             .unwrap(),
     );
     let scope = agent_protocol::AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         definition: None,
         provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: Some("agent-1".into()),
@@ -222,6 +223,7 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
             .unwrap(),
     );
     let scope = agent_protocol::AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         definition: None,
         provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: Some("agent-1".into()),
