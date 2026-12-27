@@ -50,6 +50,19 @@ describe("desktop Agent and file list IPC guards", () => {
         dataBase64: "iVBORw==",
       }),
     ).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("artifact/publish", {
+      request: {
+        target: { kind: "talos", sessionId: "s1" },
+        filename: "diagram.png",
+        clientRequestId: "publish-1",
+        title: null,
+        deliveryGroup: null,
+      },
+      dataBase64: "iVBORw==",
+    })).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("artifact/list", {
+      sessionId: "s1", projectId: "p1", withoutProject: false, limit: 20,
+    })).not.toThrow();
     expect(() => assertDesktopRendererInvoke("file/list", {})).not.toThrow();
     const serializedListRequest: unknown = JSON.parse(JSON.stringify({
       sessionId: null,

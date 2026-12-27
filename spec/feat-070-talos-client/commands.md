@@ -140,6 +140,32 @@ and shared across Kernel, Claude Code, Codex and Agy.
 | Artifacts | Provide `artifacts/SKILL.md` and delivery criteria. Use `talos artifacts publish`, `talos artifacts list` and `talos files download`. |
 | Swarm | Own `swarm/SKILL.md`, orchestration criteria, commands and domain APIs. Dispatch restricted role calls to the SDK's private one-use local channel before Gateway discovery. Never fall back to ordinary Gateway credentials for roles. |
 
+### System Skill resources
+
+Keep one source directory under [`talos-skills/builtins`](../../talos-rs/crates/action/skills/builtins).
+Each child contains a single `SKILL.md`. The existing `goal` and `loop`
+directories stay in place. Add `artifacts` and `swarm` alongside them
+as their respective features ship. No second repository root or per-host
+copies are needed.
+
+Generalize the [compiled resource list](../../talos-rs/crates/action/skills/src/system.rs)
+to expose name and embedded contents independently of `AutomationMode`.
+Let PluginManager enumerate that list under the existing lock into
+[`$TALOS_HOME/plugins/skills/.system`](../../talos-rs/crates/action/plugin/src/state.rs).
+Keep the protected Goal and Loop selectors and authorization rules.
+Being a System Skill grants neither automation entry nor API permissions.
+Test the registry against the bundled directories and front matter so
+missing, duplicate or misnamed resources are caught at build verification.
+
+The [official Browser](../../talos-rs/crates/action/plugin/src/manager/official.rs)
+is a [pinned MCP package](../../build/plugins/official-mcp.json). Its
+manifest, dependencies and provisioning belong to the MCP installer.
+A future browser workflow Skill could reference the available tools
+without installing or enabling them. Marketplace Skills such as
+`talos-api` and external roots remain under their existing ownership.
+
+### On-demand delivery
+
 Bundle one resource per feature in the managed read-only system root.
 Use existing enablement and discovery rules. Leave Project, user and
 provider files untouched. No per-feature installer, switch or loader is

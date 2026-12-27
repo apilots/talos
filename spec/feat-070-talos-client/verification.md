@@ -12,6 +12,8 @@ of management commands. Keep the baseline and checks below.
    Server credential. Verify SDK parity before exposing a Skill.
 5. Ship the [TUI bundle](../../build.sh#L320) with the built-in `artifacts`
    Skill, shared host environment and activation-scoped Session example.
+   Check [System resource registration](commands.md#system-skill-resources),
+   existing Goal and Loop selection and independent feature activation.
 6. Verify real providers and sandbox policy at the [live gate](#live-provider-gate).
    Disabling publication preserves existing Files, saved revisions and
    management commands.

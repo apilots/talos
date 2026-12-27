@@ -37,9 +37,13 @@ const fsDirectoryCreateParams = (params: unknown) =>
 const fileUploadParams = (params: unknown) =>
   isRecord(params) && isRecord(params.request) && typeof params.dataBase64 === "string";
 const fileIdParams = (params: unknown) => hasString(params, "fileId");
-const fileListParams = (params: unknown) => isRecord(params) &&
+const listPageParams = (params: Record<string, unknown>) =>
   [params.sessionId, params.cursor].every((value) => value == null || typeof value === "string") &&
-  (params.limit == null || (typeof params.limit === "number" && Number.isInteger(params.limit) && params.limit >= 0 && params.limit <= 0xffffffff)) &&
+  (params.limit == null || (typeof params.limit === "number" && Number.isInteger(params.limit) && params.limit >= 0 && params.limit <= 0xffffffff));
+const artifactListParams = (params: unknown) => isRecord(params) && listPageParams(params) &&
+  (params.projectId == null || typeof params.projectId === "string") &&
+  (params.withoutProject === undefined || typeof params.withoutProject === "boolean");
+const fileListParams = (params: unknown) => isRecord(params) && listPageParams(params) &&
   (params.scope == null || (isRecord(params.scope) && (params.scope.type === "personal" || (params.scope.type === "project" && hasString(params.scope, "projectId"))))) &&
   (params.tags == null || stringArray(params.tags));
 const configGetParams = (params: unknown) =>
@@ -217,6 +221,8 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
   "config/reload": emptyParams,
   "event/subscribe": sessionParams,
   "event/unsubscribe": (params) => hasString(params, "subscriptionId"),
+  "artifact/publish": fileUploadParams,
+  "artifact/list": artifactListParams,
   "file/upload": fileUploadParams,
   "file/list": fileListParams,
   "file/read": fileIdParams,

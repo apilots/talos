@@ -58,11 +58,13 @@ export async function getDesktopServerInfo(
     throw new Error("Desktop runtime connect bridge is not available.");
   }
   const response = unwrapTalosApiResponse<AppProtocol.InitializeResponse>(await bridge.connect());
+  const capabilities = response.server_info.capabilities;
   return {
     ...response.server_info,
     capabilities: {
-      ...response.server_info.capabilities,
-      sessionArtifacts: response.server_info.capabilities.sessionArtifacts === true,
+      ...capabilities,
+      relay: capabilities?.relay === true,
+      sessionArtifacts: capabilities?.sessionArtifacts === true,
     },
   };
 }
