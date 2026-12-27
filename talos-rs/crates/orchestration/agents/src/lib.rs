@@ -59,6 +59,7 @@ pub enum Purpose {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Brief {
+    pub title: Option<String>,
     #[serde(default)]
     pub file_ids: Vec<String>,
     pub objective: String,

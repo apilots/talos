@@ -114,14 +114,47 @@ async fn reserved_work_root_keeps_its_executor_and_project_out_of_ordinary_pages
         .await
         .unwrap()
         .is_empty());
-    sessions
-        .storage
-        .execute(
-            "UPDATE agent_work SET current_root=NULL, owner_id='g1'",
-            &[],
-        )
+    let mut query = SessionQuery {
+        tree_scope: SessionTreeScope::Work,
+        user_id: Some(work.user_id.clone()),
+        bound_agent_id: work.bound_agent_id.clone(),
+        limit: Some(1),
+        ..Default::default()
+    };
+    let original = sessions.list_hydrated_sessions(&query).await.unwrap();
+    assert_eq!(original[0].0.title, talos_types::DEFAULT_SESSION_TITLE);
+    for sql in [
+        "INSERT INTO agents(agent_id,user_id,conversation_session_id) VALUES('g1','user-1','next')",
+        "UPDATE agent_work SET current_root=NULL,owner_id='g1',title='Review'",
+        "UPDATE sessions SET read_only=1 WHERE session_key='work-root'",
+        "INSERT INTO agent_work(work_id,owner_id,request_id,current_root,objective,updated_at)
+          VALUES('new','g1','next','new-root','Private',1)",
+        "INSERT INTO agent_work_roots VALUES('new-root','new','g1')",
+    ] {
+        sessions.storage.execute(sql, &[]).await.unwrap();
+    }
+    assert!(sessions
+        .list_hydrated_sessions(&query)
         .await
-        .unwrap();
+        .unwrap()
+        .is_empty());
+    let mut next = work.clone();
+    next.id = "new-root".into();
+    next.title = "New".into();
+    next.project_id = None;
+    next.bound_agent_id = Some("g1".into());
+    sessions.insert_session_record(&next).await.unwrap();
+    query.bound_agent_id = next.bound_agent_id.clone();
+    let first = sessions.list_hydrated_sessions(&query).await.unwrap();
+    assert_eq!(first[0].0.id, next.id);
+    query.after = Some(SessionPageCursor {
+        timestamp: first[0].0.last_activity,
+        session_id: next.id,
+    });
+    let inherited = sessions.list_hydrated_sessions(&query).await.unwrap();
+    assert_eq!(inherited[0].0.id, work.id);
+    assert_eq!(inherited[0].0.title, "Review");
+    assert_eq!(inherited[0].0.bound_agent_id, query.bound_agent_id);
     assert_eq!(
         sessions
             .get_session_record(&work.id)

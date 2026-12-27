@@ -70,6 +70,10 @@ fn primary_effect(decision: Option<Decision>, peer: bool) -> (Notice, Vec<Action
         Some(Decision::Assign { tasks }) => tasks
             .into_iter()
             .map(|t| Action::Assign {
+                title: t
+                    .title
+                    .as_deref()
+                    .and_then(talos_types::normalize_session_title),
                 objective: t.objective,
                 file_ids: t.file_ids,
                 project: t.project_id,
@@ -159,24 +163,22 @@ impl TurnService {
             offset: fact.cursor.offset,
             at: fact.occurred_at,
         };
+        let incomplete = || {
+            TalosError::new(
+                talos_error::ErrorCode::Conflict,
+                "The Agent terminal record is incomplete.",
+            )
+        };
         let mut files = vec![];
         let answer = if fact.completed {
-            store
+            let checkpoint = store
                 .checkpoint_for_generation(&fact.identity, generation)
                 .await?
                 .filter(|checkpoint| checkpoint.last_sequence == fact.sequence)
-                .map(|checkpoint| {
-                    let answer =
-                        talos_agent_api::bounded_final_answer(&checkpoint.messages, 32 * 1024);
-                    files = referenced_files(
-                        &checkpoint.messages,
-                        turn,
-                        session.session_kind,
-                        &answer.0,
-                    );
-                    answer
-                })
-                .filter(|(text, _)| !text.trim().is_empty())
+                .ok_or_else(incomplete)?;
+            let answer = talos_agent_api::bounded_final_answer(&checkpoint.messages, 32 * 1024);
+            files = referenced_files(&checkpoint.messages, turn, session.session_kind, &answer.0);
+            (!answer.0.trim().is_empty()).then_some(answer)
         } else {
             None
         };
@@ -217,7 +219,28 @@ impl TurnService {
                 routine = (goal_evidence.clone(), loop_decision.clone());
             }
             peer = context.requester.is_some() || context.question_from.is_some();
-            let (mut notice, actions) = primary_effect(decision, peer);
+            // A direct Primary can be interrupted before any operation exists.
+            let stopped = if !fact.completed && request.is_none() {
+                let (_, event) = store
+                    .terminal_events(&session.id, Some(fact.cursor.offset - 1), 1)
+                    .await?
+                    .pop()
+                    .filter(|(offset, event)| {
+                        *offset == fact.cursor.offset
+                            && event.identity == fact.identity
+                            && event.sequence == fact.sequence
+                    })
+                    .ok_or_else(incomplete)?;
+                matches!(event.payload, talos_agent_api::AgentEventPayload::TurnFailed(failed)
+                    if failed.error.code == talos_error::ErrorCode::Cancelled)
+            } else {
+                false
+            };
+            let (mut notice, actions) = if stopped {
+                (outcome(Kind::Stopped, None), vec![])
+            } else {
+                primary_effect(decision, peer)
+            };
             notice.request_id = Some(terminal.request.into());
             for action in &actions {
                 let target = match action {

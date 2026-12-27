@@ -72,14 +72,83 @@ fn handoff(request: &str) -> PrimaryTurnOutcomeNotice {
     }
 }
 
-async fn parallel_handoff(db: &std::path::Path) -> (AgentSessionContext, Terminal<'static>, i64) {
-    let store = SqliteExecutionStore::open(db).await.unwrap();
+async fn open_store(dir: &tempfile::TempDir) -> SqliteExecutionStore {
+    SqliteExecutionStore::open(&dir.path().join("execution.sqlite"))
+        .await
+        .unwrap()
+}
+
+async fn run_primary(
+    store: &SqliteExecutionStore,
+    agent: &'static str,
+) -> (AgentSessionContext, Terminal<'static>) {
+    let owner = AgentSessionContext {
+        session_kind: SessionKind::Primary,
+        bound_agent_id: Some(agent.into()),
+        ..session()
+    };
+    let offset = run(store, &owner, None).await;
+    let fact = Terminal {
+        session: "session",
+        generation: 0,
+        turn: "turn",
+        offset,
+        agent,
+        request: "turn",
+        at: 1,
+    };
+    (owner, fact)
+}
+
+async fn settle(store: &SqliteExecutionStore, offset: i64) {
+    sqlx::query("UPDATE execution_events SET settled=1 WHERE event_offset=?")
+        .bind(offset)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+}
+
+async fn finish_work(
+    store: &SqliteExecutionStore,
+    primary: &AgentSessionContext,
+    fact: &Terminal<'_>,
+    delivery: &Delivery,
+    result: Action,
+) -> i64 {
+    let scope = AgentSessionContext {
+        session_id: delivery.target_session.clone(),
+        session_kind: SessionKind::Work,
+        ..primary.clone()
+    };
+    let offset = run(store, &scope, Some(delivery.origin())).await;
+    let id = &delivery.operation_id;
+    assert!(store.agent_delivery(id).await.unwrap().is_none());
+    let cleared: bool =
+        sqlx::query_scalar("SELECT file_ids IS NULL FROM agent_operations WHERE operation_id=?")
+            .bind(id)
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+    assert!(cleared);
+    let work = Terminal {
+        session: &scope.session_id,
+        offset,
+        ..*fact
+    };
+    store
+        .commit_agent_terminal(&work, None, vec![result])
+        .await
+        .unwrap();
+    offset
+}
+
+async fn parallel_handoff(
+    store: &SqliteExecutionStore,
+) -> (AgentSessionContext, Terminal<'static>, i64) {
     sqlx::query("INSERT INTO agents(agent_id,user_id,conversation_session_id) VALUES('g1','alice','session')")
         .execute(&store.pool).await.unwrap();
-    let mut scope = session();
-    scope.session_kind = SessionKind::Primary;
-    scope.bound_agent_id = Some("g1".into());
-    let offset = run(&store, &scope, None).await;
+    let (scope, terminal) = run_primary(store, "g1").await;
+    let offset = terminal.offset;
     use crate::timeline::{DeliveryWrite, PositionQuery};
     assert!(store.has_unsettled_terminal(&scope).await.unwrap());
     let public = store
@@ -90,18 +159,10 @@ async fn parallel_handoff(db: &std::path::Path) -> (AgentSessionContext, Termina
     assert_eq!(public.len(), 1);
     assert_eq!(public[0].sequence, Some(2));
     assert!(!public[0].terminal);
-    let terminal = Terminal {
-        session: "session",
-        generation: 0,
-        turn: "turn",
-        offset,
-        agent: "g1",
-        request: "turn",
-        at: 1,
-    };
     let notice = handoff(terminal.request);
     for _ in 0..2 {
         let tasks = ["implement", "review"].map(|objective| Action::Assign {
+            title: None,
             file_ids: vec!["input".into()],
             objective: objective.to_owned(),
             project: None,
@@ -167,50 +228,23 @@ async fn parallel_handoff(db: &std::path::Path) -> (AgentSessionContext, Termina
 #[tokio::test]
 async fn parallel_work_replays_once_and_returns_only_after_both_results() {
     let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("execution.sqlite");
+    let store = open_store(&dir).await;
     use crate::timeline::PositionQuery;
-    let (mut scope, terminal, handoff_seq) = parallel_handoff(&db).await;
+    let (primary, terminal, handoff_seq) = parallel_handoff(&store).await;
     let offset = terminal.offset;
-    let store = SqliteExecutionStore::open(&db).await.unwrap();
-    let primary = scope.clone();
+    drop(store);
+    let store = open_store(&dir).await;
     let jobs = store.pending_agent_deliveries(None).await.unwrap();
     assert_eq!(jobs.len(), 2);
     for (index, (_, id, _)) in jobs.iter().enumerate() {
         let d = store.agent_delivery(id).await.unwrap().unwrap();
         assert_eq!(d.file_ids.as_deref(), Some(r#"["input"]"#));
-        scope.session_id.clone_from(&d.target_session);
-        scope.session_kind = SessionKind::Work;
-        let done = run(&store, &scope, Some(d.origin())).await;
-        assert!(store.agent_delivery(id).await.unwrap().is_none());
-        let cleared: bool = sqlx::query_scalar(
-            "SELECT file_ids IS NULL FROM agent_operations WHERE operation_id=?",
-        )
-        .bind(id)
-        .fetch_one(&store.pool)
-        .await
-        .unwrap();
-        assert!(cleared);
-        let work = Terminal {
-            session: &scope.session_id,
-            offset: done,
-            ..terminal
-        };
-        store
-            .commit_agent_terminal(
-                &work,
-                None,
-                vec![Action::Finish(
-                    format!("result{index}"),
-                    vec!["shared".into(), format!("output{index}")],
-                )],
-            )
-            .await
-            .unwrap();
-        sqlx::query("UPDATE execution_events SET settled=1 WHERE event_offset=?")
-            .bind(done)
-            .execute(&store.pool)
-            .await
-            .unwrap();
+        let result = Action::Finish(
+            format!("result{index}"),
+            vec!["shared".into(), format!("output{index}")],
+        );
+        let done = finish_work(&store, &primary, &terminal, &d, result).await;
+        settle(&store, done).await;
         assert_eq!(store.pending_agent_deliveries(None).await.unwrap().len(), 1);
     }
     let reply = store
@@ -242,7 +276,7 @@ async fn parallel_work_replays_once_and_returns_only_after_both_results() {
             .is_none());
     }
     drop(store);
-    let store = SqliteExecutionStore::open(&db).await.unwrap();
+    let store = open_store(&dir).await;
     let projected = store
         .timeline_positions(&primary, 0, &PositionQuery::default())
         .await
@@ -274,10 +308,9 @@ async fn replaced_handoff_becomes_activity_only_after_last_live_branch() {
     use crate::timeline::{PositionFilter, PositionQuery};
     use talos_agent_api::TimelineEventPayload;
     let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("execution.sqlite");
-    let (scope, terminal, _) = parallel_handoff(&db).await;
+    let store = open_store(&dir).await;
+    let (scope, terminal, _) = parallel_handoff(&store).await;
     let offset = terminal.offset;
-    let store = SqliteExecutionStore::open(&db).await.unwrap();
     for (index, expected) in [
         PrimaryTurnOutcomeKind::Handoff,
         PrimaryTurnOutcomeKind::Activity,
@@ -314,9 +347,7 @@ async fn replaced_handoff_becomes_activity_only_after_last_live_branch() {
 #[tokio::test]
 async fn clarification_never_includes_the_delegators_private_work() {
     let dir = tempfile::tempdir().unwrap();
-    let store = SqliteExecutionStore::open(&dir.path().join("execution.sqlite"))
-        .await
-        .unwrap();
+    let store = open_store(&dir).await;
     sqlx::query(
         "INSERT INTO agent_work(work_id,owner_id,request_id,objective,outcome,updated_at)
          VALUES('private','alice','user-turn','private brief','private result',1)",
@@ -377,9 +408,7 @@ async fn clarification_never_includes_the_delegators_private_work() {
 async fn primary_recall_prioritizes_explicit_ids_and_authorized_archived_summaries() {
     use talos_types::{AgentTurnRef, AgentUserContent, AgentUserInput};
     let dir = tempfile::tempdir().unwrap();
-    let store = SqliteExecutionStore::open(&dir.path().join("execution.sqlite"))
-        .await
-        .unwrap();
+    let store = open_store(&dir).await;
     for statement in [
         "INSERT INTO agents(agent_id,user_id,conversation_session_id) VALUES('g1','alice','session')",
         "INSERT INTO agent_decisions(source_offset,request_id) VALUES(1,'parent')",
@@ -446,9 +475,8 @@ mod review;
 async fn cancelling_one_branch_keeps_the_other_result_in_either_order() {
     for cancel_first in [true, false] {
         let dir = tempfile::tempdir().unwrap();
-        let db = dir.path().join("execution.sqlite");
-        let (mut scope, terminal, _) = parallel_handoff(&db).await;
-        let store = SqliteExecutionStore::open(&db).await.unwrap();
+        let store = open_store(&dir).await;
+        let (scope, terminal, _) = parallel_handoff(&store).await;
         let branches = store.agent_delegations("session").await.unwrap();
         assert_eq!(branches.len(), 2);
         assert!(branches.iter().all(|b| b.request_id == "turn" && b.queued));
@@ -467,26 +495,9 @@ async fn cancelling_one_branch_keeps_the_other_result_in_either_order() {
             .await
             .unwrap()
             .unwrap();
-        scope.session_id.clone_from(&delivery.target_session);
-        scope.session_kind = SessionKind::Work;
-        let offset = run(&store, &scope, Some(delivery.origin())).await;
-        store
-            .commit_agent_terminal(
-                &Terminal {
-                    session: &scope.session_id,
-                    offset,
-                    ..terminal
-                },
-                None,
-                vec![Action::Finish("Retained".into(), vec!["kept".into()])],
-            )
-            .await
-            .unwrap();
-        sqlx::query("UPDATE execution_events SET settled=1 WHERE event_offset=?")
-            .bind(offset)
-            .execute(&store.pool)
-            .await
-            .unwrap();
+        let result = Action::Finish("Retained".into(), vec!["kept".into()]);
+        let offset = finish_work(&store, &scope, &terminal, &delivery, result).await;
+        settle(&store, offset).await;
         cancel().await.unwrap();
         cancel().await.unwrap();
         assert!(store.agent_delegations("session").await.unwrap().is_empty());

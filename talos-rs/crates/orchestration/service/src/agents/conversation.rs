@@ -162,14 +162,8 @@ impl TalosService {
             .access
             .local_environment(actor, talos_types::LOCAL_COMPUTER_ID)
             .await?;
-        let definition = environment
-            .read_agent_definition(
-                crate::access::environment_context(actor),
-                agent_protocol::AgentDefinitionReadParams {
-                    agent_id: agent_id.to_owned(),
-                },
-            )
-            .await?;
+        let definition =
+            super::facade::read_definition(environment.as_ref(), actor, agent_id).await?;
         if definition.conversation_session_id.as_deref() != Some(session_id) {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
@@ -205,14 +199,8 @@ impl TalosService {
             .access
             .local_environment(actor, talos_types::LOCAL_COMPUTER_ID)
             .await?;
-        let definition = environment
-            .read_agent_definition(
-                crate::access::environment_context(actor),
-                agent_protocol::AgentDefinitionReadParams {
-                    agent_id: agent_id.to_owned(),
-                },
-            )
-            .await?;
+        let definition =
+            super::facade::read_definition(environment.as_ref(), actor, agent_id).await?;
         if !definition.enabled {
             return Err(TalosError::new(
                 talos_error::ErrorCode::Conflict,
@@ -240,14 +228,7 @@ impl TalosService {
             .access
             .local_environment(actor, talos_types::LOCAL_COMPUTER_ID)
             .await?;
-        let info = environment
-            .read_agent_definition(
-                crate::access::environment_context(actor),
-                agent_protocol::AgentDefinitionReadParams {
-                    agent_id: agent_id.to_owned(),
-                },
-            )
-            .await?;
+        let info = super::facade::read_definition(environment.as_ref(), actor, agent_id).await?;
         if info.provider_kind != provider_kind {
             return Err(TalosError::new(
                 talos_error::ErrorCode::PermissionDenied,

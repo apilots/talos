@@ -574,7 +574,7 @@ impl SessionStore for SqliteSessionStore {
         let mut sql = format!(
             "SELECT {},COALESCE(sessions.workspace_user_id,sessions.user_id) AS namespace FROM sessions {}",
             record::SESSION_COLUMNS,
-            record::SESSION_AGENT_JOIN
+            page::agent_join(query)
         );
         let mut params = Vec::new();
         page::append_session_filters(query, &mut sql, &mut params);
@@ -619,7 +619,7 @@ impl SessionStore for SqliteSessionStore {
 
         let mut sql = format!(
             "SELECT COUNT(*) as total FROM sessions {}",
-            record::SESSION_AGENT_JOIN
+            page::agent_join(query)
         );
         let mut params = Vec::new();
         page::append_session_filters(query, &mut sql, &mut params);

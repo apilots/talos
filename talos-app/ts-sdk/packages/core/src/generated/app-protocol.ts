@@ -82,7 +82,11 @@ export type SessionCountRequest = Record<string, never>;
 
 export type SessionCountResponse = { count: number, };
 
-export type SessionListRequest = { after?: string, pinned?: boolean,
+export type SessionListRequest = {
+/**
+ * Omitted preserves the standard or bound Primary list. Work requires an Agent binding.
+ */
+kind?: "standard" | "primary" | "work", after?: string, pinned?: boolean,
 /**
  * Sessions without a visible Project, including orphaned Project references.
  */

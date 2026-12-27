@@ -235,10 +235,6 @@ impl PrimaryTurnOutcomeNotice {
         self.text.as_deref().filter(|text| !text.is_empty())
     }
 
-    pub fn has_assistant_reply(&self) -> bool {
-        self.kind == PrimaryTurnOutcomeKind::Reply && self.public_text().is_some()
-    }
-
     /// Build the single public assistant message for a `Reply` outcome.
     pub fn assistant_message(
         &self,

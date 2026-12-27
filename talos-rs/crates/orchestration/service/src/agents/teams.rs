@@ -1,8 +1,8 @@
 //! Application orchestration for owner-scoped Agent Teams, Leader handoff, and Team moves.
 use crate::{Actor, TalosService};
-use agent_protocol::{AgentDefinitionObservation, AgentDefinitionReadParams, NodeEnvironment};
+use agent_protocol::{AgentDefinitionObservation, NodeEnvironment};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::agent::{AgentTeamRecord, SavedAgentState};
+use talos_store::agent::{AgentTeamRecord, SavedAgentState, Successor};
 use talos_types::*;
 
 impl TalosService {
@@ -110,12 +110,14 @@ impl TalosService {
                         )
                     })?;
                 catalog
-                    .handoff_leader_to_existing(
+                    .handoff_leader(
                         &actor.user_id,
                         &local.agent_id,
                         request.expected_leader_revision,
-                        &successor_agent_id,
-                        expected_successor_revision,
+                        Successor::Existing {
+                            id: &successor_agent_id,
+                            revision: expected_successor_revision,
+                        },
                     )
                     .await?
             }
@@ -170,13 +172,15 @@ impl TalosService {
                     0,
                 )?;
                 let outcome = catalog
-                    .handoff_leader_to_new(
+                    .handoff_leader(
                         &actor.user_id,
                         &local.agent_id,
                         request.expected_leader_revision,
-                        &new_spec,
-                        &AgentDefinitionObservation::from(&definition),
-                        &change,
+                        Successor::New {
+                            spec: &new_spec,
+                            definition: &AgentDefinitionObservation::from(&definition),
+                            change: &change,
+                        },
                     )
                     .await?;
                 self.recover_agent_merges(environment.as_ref()).await?;
@@ -273,14 +277,7 @@ impl TalosService {
         agent_id: String,
         state: SavedAgentState,
     ) -> TalosResult<AgentSummary> {
-        let definition = environment
-            .read_agent_definition(
-                crate::access::environment_context(actor),
-                AgentDefinitionReadParams {
-                    agent_id: agent_id.clone(),
-                },
-            )
-            .await?;
+        let definition = super::facade::read_definition(environment, actor, &agent_id).await?;
         let public = self
             .public_agent_ref(
                 actor,

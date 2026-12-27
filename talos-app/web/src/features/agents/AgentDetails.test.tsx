@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   files: { list: vi.fn() },
   automation: { list: vi.fn(), execute: vi.fn() },
   sessions: {
+    list: vi.fn(),
     get: vi.fn(({ sessionId }: { sessionId: string }) => ({ session: { id: sessionId, title: "Review", nodeId: "local", boundAgentId: "reviewer", providerKind: "kernel" } })),
     activity: vi.fn(),
     history: vi.fn(),
@@ -21,17 +22,21 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("@/shared/api/client", () => ({ getTalosClient: () => api }));
 
-it("stops the displayed turn even when its successor is already running", async () => {
-  const turn = (turnId: string) => ({ activeTurn: { identity: { sessionId: "s1", turnId }, messages: [] } });
-  api.sessions.activeTurn.mockResolvedValueOnce(turn("first")).mockResolvedValue(turn("next"));
-  const cache = new QueryClient();
-  const view = render(<QueryClientProvider client={cache}>
-    <AgentDetails active computer={{ displayName: "Local", available: true }} agent={{
-      agentRef: { agentId: "reviewer", nodeId: "local" }, conversationSessionId: "s1",
+function renderKernelDetails(cache: QueryClient, nodeId = "local", inheritedSessionIds?: string[]) {
+  return render(<QueryClientProvider client={cache}>
+    <AgentDetails active inheritedSessionIds={inheritedSessionIds} computer={{ displayName: "Local", available: true }} agent={{
+      agentRef: { agentId: "reviewer", nodeId }, conversationSessionId: "s1",
       name: "Reviewer", providerKind: "kernel", enabled: true, available: true,
       definitionRevision: 1, system: false, activity: null, metadata: null,
     }} />
   </QueryClientProvider>);
+}
+
+it("stops the displayed turn even when its successor is already running", async () => {
+  const turn = (turnId: string) => ({ activeTurn: { identity: { sessionId: "s1", turnId }, messages: [] } });
+  api.sessions.activeTurn.mockResolvedValueOnce(turn("first")).mockResolvedValue(turn("next"));
+  const cache = new QueryClient();
+  const view = renderKernelDetails(cache);
   try {
     fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
     await waitFor(() => expect(api.sessions.cancel).toHaveBeenCalledWith({
@@ -47,12 +52,7 @@ it("previews the selected Agent memory without editing controls", async () => {
   api.sessions.activeTurn.mockResolvedValue({ activeTurn: null });
   const cache = new QueryClient();
   const agentRef = { nodeId: "computer-b", agentId: "reviewer" };
-  const view = render(<QueryClientProvider client={cache}>
-    <AgentDetails active computer={{ displayName: "Local", available: true }} agent={{
-      agentRef, conversationSessionId: "s1", name: "Reviewer", providerKind: "kernel",
-      enabled: true, available: true, definitionRevision: 1, system: false, activity: null, metadata: null,
-    }} />
-  </QueryClientProvider>);
+  const view = renderKernelDetails(cache, agentRef.nodeId);
   try {
     const toggle = screen.getByText("Memory").closest("details")!;
     toggle.open = true;
@@ -67,10 +67,10 @@ it("previews the selected Agent memory without editing controls", async () => {
   } finally { view.unmount(); cache.clear(); }
 });
 
-function nativeDetails(cache: QueryClient, sessionId = "s1", active = true) {
+function nativeDetails(cache: QueryClient, sessionId: string | null = "s1", active = true, agentId = "reviewer") {
   return <QueryClientProvider client={cache}>
     <AgentDetails active={active} computer={{ displayName: "Local", available: true }} agent={{
-      agentRef: { agentId: "reviewer", nodeId: "local" }, conversationSessionId: sessionId,
+      agentRef: { agentId, nodeId: "local" }, conversationSessionId: sessionId,
       name: "Reviewer", providerKind: "codex", enabled: true, available: true,
       definitionRevision: 1, system: false, activity: null, metadata: null,
     }} />
@@ -208,6 +208,38 @@ it("keeps a denied Agent conversation visible as a Library error", async () => {
   } finally { view.unmount(); cache.clear(); }
 });
 
+it("pages Work summaries on demand without opening private sessions or retaining another Agent's rows", async () => {
+  const cache = new QueryClient();
+  const item = { id: "work-123456", title: "Check tests", lastActivity: 1_700_000_000_000, hasActiveTurn: true };
+  api.sessions.list.mockReset()
+    .mockResolvedValueOnce({ sessions: [item], nextCursor: "older" })
+    .mockResolvedValueOnce({ sessions: [item, { ...item, id: "private-abcdef", title: "Untitled Session", hasActiveTurn: false }] })
+    .mockResolvedValueOnce({ sessions: [] });
+  api.sessions.history.mockClear();
+  const view = render(nativeDetails(cache, null, false));
+  try {
+    fireEvent.click(screen.getByRole("tab", { name: "Work" }));
+    expect(api.sessions.list).not.toHaveBeenCalled();
+    view.rerender(nativeDetails(cache, null));
+    await screen.findByText(item.title);
+    const query = { nodeId: "local", kind: "work", boundAgentId: "reviewer", projectId: null, offset: null, limit: 20 };
+    expect(api.sessions.list).toHaveBeenCalledWith(query, expect.any(AbortSignal));
+    expect(screen.getByText("Running")).toBeTruthy();
+    expect(view.container.querySelector("time")?.dateTime).toBe(new Date(item.lastActivity).toISOString());
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await screen.findByText("Work session · abcdef");
+    expect(screen.getAllByText(item.title)).toHaveLength(1);
+    expect(screen.getByText("Idle")).toBeTruthy();
+    expect(api.sessions.list).toHaveBeenLastCalledWith({ ...query, after: "older" }, expect.any(AbortSignal));
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(api.sessions.history).not.toHaveBeenCalled();
+    view.rerender(nativeDetails(cache, "s2", true, "planner"));
+    expect(screen.queryByText(item.title)).toBeNull();
+    await screen.findByText("No work sessions yet");
+    expect(api.sessions.list).toHaveBeenLastCalledWith({ ...query, boundAgentId: "planner" }, expect.any(AbortSignal));
+  } finally { view.unmount(); cache.clear(); }
+});
+
 it("scopes Routines to the verified conversation, supports ended items and shared invalidation", async () => {
   api.sessions.activeTurn.mockResolvedValue({ activeTurn: null });
   api.automation.list.mockReset().mockImplementation(({ scope }: { scope: string }) => Promise.resolve({
@@ -267,13 +299,7 @@ it("shows an empty Routines state before first contact without falling back to t
 it("opens inherited history on demand without enabling execution on the archived session", async () => {
   api.sessions.history.mockResolvedValue({ data: [], nextCursor: null, lastStableEventId: null });
   const cache = new QueryClient();
-  const view = render(<QueryClientProvider client={cache}>
-    <AgentDetails active inheritedSessionIds={["old-session"]} computer={{ displayName: "Local", available: true }} agent={{
-      agentRef: { agentId: "reviewer", nodeId: "local" }, conversationSessionId: "s1",
-      name: "Reviewer", providerKind: "kernel", enabled: true, available: true,
-      definitionRevision: 1, system: false, activity: null, metadata: null,
-    }} />
-  </QueryClientProvider>);
+  const view = renderKernelDetails(cache, "local", ["old-session"]);
   try {
     expect(api.sessions.history).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText("Inherited sessions · Read only"));

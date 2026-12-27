@@ -9,6 +9,21 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::agent::{AgentNameClaim, AgentStore};
 use talos_types::*;
 
+pub(super) async fn read_definition(
+    environment: &dyn agent_protocol::NodeEnvironment,
+    actor: &Actor,
+    agent_id: &str,
+) -> TalosResult<AgentDefinitionInfo> {
+    environment
+        .read_agent_definition(
+            crate::access::environment_context(actor),
+            AgentDefinitionReadParams {
+                agent_id: agent_id.to_owned(),
+            },
+        )
+        .await
+}
+
 impl TalosService {
     pub async fn list_agent_providers(
         &self,
@@ -163,14 +178,7 @@ impl TalosService {
             .await?;
         let catalog = self.agent_metadata_store()?;
         let environment = self.access.local_environment(actor, &local.node_id).await?;
-        let definition = environment
-            .read_agent_definition(
-                crate::access::environment_context(actor),
-                AgentDefinitionReadParams {
-                    agent_id: local.agent_id.clone(),
-                },
-            )
-            .await?;
+        let definition = read_definition(environment.as_ref(), actor, &local.agent_id).await?;
         let metadata = catalog
             .read_agent_presentation(&local.agent_id, &actor.user_id)
             .await?
@@ -215,14 +223,7 @@ impl TalosService {
             let membership = catalog
                 .read_agent_membership(&local.agent_id, &actor.user_id)
                 .await?;
-            let definition = environment
-                .read_agent_definition(
-                    crate::access::environment_context(actor),
-                    AgentDefinitionReadParams {
-                        agent_id: local.agent_id.clone(),
-                    },
-                )
-                .await?;
+            let definition = read_definition(environment.as_ref(), actor, &local.agent_id).await?;
             if definition.name == request.name.trim()
                 && definition.enabled == request.enabled
                 && definition.description == request.description
@@ -321,14 +322,8 @@ impl TalosService {
                     && record.avatar == request.avatar
                     && record.model_selection == request.model_selection
             }) {
-                let definition = environment
-                    .read_agent_definition(
-                        crate::access::environment_context(actor),
-                        AgentDefinitionReadParams {
-                            agent_id: local.agent_id.clone(),
-                        },
-                    )
-                    .await?;
+                let definition =
+                    read_definition(environment.as_ref(), actor, &local.agent_id).await?;
                 if definition.name == request.name.trim()
                     && definition.enabled == request.enabled
                     && definition.description == request.description
@@ -472,14 +467,7 @@ impl TalosService {
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
         let environment = self.access.local_environment(actor, &local.node_id).await?;
-        let definition = environment
-            .read_agent_definition(
-                crate::access::environment_context(actor),
-                AgentDefinitionReadParams {
-                    agent_id: local.agent_id.clone(),
-                },
-            )
-            .await?;
+        let definition = read_definition(environment.as_ref(), actor, &local.agent_id).await?;
         let session_id = definition.conversation_session_id.ok_or_else(|| {
             TalosError::new(
                 ErrorCode::Conflict,

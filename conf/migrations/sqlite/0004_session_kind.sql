@@ -82,6 +82,7 @@ CREATE TABLE agent_work (
     request_id TEXT NOT NULL,
     current_root TEXT UNIQUE,
     project_id TEXT,
+    title TEXT,
     objective TEXT NOT NULL,
     revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
     outcome TEXT,

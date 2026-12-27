@@ -1,6 +1,18 @@
 use super::{record, SessionQuery};
 use crate::session::SessionTreeScope;
 
+// A merge transfers the Work but preserves its original executor on every root.
+pub(super) fn agent_join(query: &SessionQuery) -> &'static str {
+    if query.tree_scope == SessionTreeScope::Work {
+        "JOIN agent_work_roots r ON r.session_id=sessions.session_key
+         JOIN agent_work w ON w.work_id=r.work_id
+         JOIN agents ON agents.agent_id=w.owner_id AND agents.user_id=sessions.user_id
+           AND NOT agents.pending AND NOT agents.retired AND NOT agents.system"
+    } else {
+        record::SESSION_AGENT_JOIN
+    }
+}
+
 pub(super) fn activity_page(query: &SessionQuery) -> (String, Vec<String>) {
     // Select the page before evaluating per-Session usage and execution subqueries.
     let mut sql = String::from(
@@ -12,7 +24,7 @@ pub(super) fn activity_page(query: &SessionQuery) -> (String, Vec<String>) {
                 sessions.created_at) AS activity FROM sessions ",
         );
     if query.bound_agent_id.is_some() {
-        sql.push_str(record::SESSION_AGENT_JOIN);
+        sql.push_str(agent_join(query));
     }
     let mut params = Vec::new();
     let mut filters = query.clone();
@@ -51,7 +63,7 @@ pub(super) fn activity_page(query: &SessionQuery) -> (String, Vec<String>) {
         " SELECT {} FROM page JOIN sessions ON sessions.session_key=page.session_key {}
               ORDER BY page.activity DESC, page.session_key ASC",
         record::HYDRATED_SESSION_SELECT,
-        record::SESSION_AGENT_JOIN
+        agent_join(query)
     ));
     (sql, params)
 }
@@ -73,6 +85,15 @@ pub(super) fn append_session_filters(
             } else {
                 "sessions.kind = 'standard'"
             });
+        }
+        SessionTreeScope::Work => {
+            if query.user_id.is_none() || query.bound_agent_id.is_none() {
+                clauses.push("0");
+            }
+            clauses.push("sessions.kind = 'work' AND sessions.tree_root_session_id IS NULL");
+            clauses.push(
+                "NOT EXISTS (SELECT 1 FROM child_sessions WHERE session_id=sessions.session_key)",
+            );
         }
         SessionTreeScope::SubagentTree {
             tree_root_session_id,

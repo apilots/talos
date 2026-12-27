@@ -116,12 +116,8 @@ impl TurnService {
             }
             self.reconcile_session_owned(session_id).await?
         };
-        if settled_primary {
-            if let Err(error) = self.advance_primary_user_queue(session_id).await {
-                talos_logging::report_error(&error);
-            }
-        }
-        self.dispatch_agent_operations().await;
+        self.advance_after_settlement(session_id, settled_primary)
+            .await;
         Ok(reconciled)
     }
 
@@ -150,11 +146,8 @@ impl TurnService {
             }
             self.reconcile_session_owned(session_id).await?
         };
-        if settled_primary {
-            if let Err(error) = self.advance_primary_user_queue(session_id).await {
-                talos_logging::report_error(&error);
-            }
-        }
+        self.advance_after_settlement(session_id, settled_primary)
+            .await;
         Ok(reconciled)
     }
 

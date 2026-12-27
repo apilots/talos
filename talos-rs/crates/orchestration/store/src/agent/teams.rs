@@ -2,7 +2,7 @@
 use super::*;
 use crate::sqlite_helpers::StorageTxQueryExt;
 mod leadership;
-pub(super) use leadership::Successor;
+pub use leadership::Successor;
 use talos_types::AgentRole;
 
 pub const DEFAULT_TEAM_NAME: &str = "Talos";
@@ -71,18 +71,6 @@ pub(super) async fn has_unresolved_operations(
     agent_id: &str,
 ) -> TalosResult<bool> {
     tx.exists(UNRESOLVED_OPERATIONS, &[agent_id]).await
-}
-
-async fn finish_team_write<T>(
-    tx: Box<dyn StorageTransaction>,
-    result: TalosResult<T>,
-) -> TalosResult<T> {
-    if result.is_ok() {
-        tx.commit().await?;
-    } else {
-        tx.rollback().await?;
-    }
-    result
 }
 
 const MEMBERSHIP: &str = "SELECT team_id, role FROM agents
@@ -323,7 +311,7 @@ impl SqliteAgentStore {
         let now = chrono::Utc::now().timestamp().to_string();
         let mut transaction = self.storage.begin_transaction().await?;
         let result = ensure_default_team_in(transaction.as_mut(), user_id, &now).await;
-        finish_team_write(transaction, result).await
+        finish_write(transaction, result).await
     }
 
     pub(super) async fn list_teams_rows(&self, user_id: &str) -> TalosResult<Vec<AgentTeamRecord>> {
@@ -348,7 +336,7 @@ impl SqliteAgentStore {
                 .collect::<TalosResult<Vec<_>>>()
         }
         .await;
-        finish_team_write(transaction, result).await
+        finish_write(transaction, result).await
     }
 
     pub(super) async fn create_team_row(
@@ -413,7 +401,7 @@ impl SqliteAgentStore {
             require_owned_team(transaction.as_mut(), user_id, trimmed_id).await
         }
         .await;
-        finish_team_write(transaction, result).await
+        finish_write(transaction, result).await
     }
 
     pub(super) async fn read_agent_membership_row(

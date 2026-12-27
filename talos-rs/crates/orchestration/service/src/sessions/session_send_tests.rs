@@ -149,7 +149,7 @@ async fn agent_send_replays_in_the_scoped_workspace_and_denies_session_send() {
             } else if has_input("review-passed") {
                 r#"{"v":1,"action":"reply","text":"Finished"}"#.into()
             } else if turn.context.session.bound_agent_id.as_deref() == Some("peer-reviewer") {
-                r#"{"v":1,"action":"assign","tasks":[{"objective":"Inspect"}]}"#.into()
+                r#"{"v":1,"action":"assign","tasks":[{"title":"Peer check","objective":"Inspect"}]}"#.into()
             } else if has_input("hello") {
                 r#"{"v":1,"action":"message","requests":[{"agentId":"peer-reviewer","text":"Review"}]}"#.into()
             } else {
@@ -296,6 +296,42 @@ async fn agent_send_replays_in_the_scoped_workspace_and_denies_session_send() {
             .fetch_one(talos_store::test_fixtures::pool(&runtime.store))
             .await
             .unwrap();
+    let work_list = |agent: Option<&str>| talos_types::SessionListRequest {
+        kind: Some(talos_types::SessionKind::Work),
+        node_id: Some(talos_types::LOCAL_COMPUTER_ID.into()),
+        bound_agent_id: agent.map(str::to_owned),
+        ..Default::default()
+    };
+    let peer_work = work_list(Some("peer-reviewer"));
+    let page = service
+        .list_sessions(&alice, peer_work.clone())
+        .await
+        .unwrap();
+    let [entry] = page.sessions.as_slice() else {
+        panic!("Expected only the peer's Work")
+    };
+    assert_eq!(entry.session.id, work);
+    assert_eq!(entry.session.title, "Peer check");
+    assert!(!entry.has_active_turn && entry.session.current_directory.is_none());
+    let wire = serde_json::to_string(&page).unwrap();
+    assert!(!wire.contains("Inspect") && !wire.contains("private-evidence"));
+    assert!(service
+        .list_sessions(&bob, peer_work)
+        .await
+        .unwrap()
+        .sessions
+        .is_empty());
+    assert!(service
+        .list_sessions(&alice, work_list(Some(agent_id)))
+        .await
+        .unwrap()
+        .sessions
+        .is_empty());
+    assert!(service
+        .list_sessions(&alice, work_list(None))
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::InvalidRequest));
     assert!(service
         .delete_session(&alice, &session_id)
         .await

@@ -13,6 +13,7 @@ pub struct Terminal<'a> {
 
 pub enum Action {
     Assign {
+        title: Option<String>,
         file_ids: Vec<String>,
         objective: String,
         project: Option<String>,
@@ -123,14 +124,15 @@ impl SqliteExecutionStore {
             let id = format!("agent_{}_{}", fact.offset, index);
             match action {
                 Action::Assign {
+                    title,
                     objective,
                     project,
                     file_ids,
                 } => {
                     let root = uuid::Uuid::now_v7().to_string();
-                    sqlx::query("INSERT INTO agent_work(work_id, owner_id, request_id, current_root, project_id, objective, updated_at)
-                        VALUES(?,?,?,?,?,?,?)").bind(&id).bind(fact.agent).bind(fact.request).bind(&root)
-                        .bind(&project).bind(&objective).bind(fact.at).execute(&mut *tx).await.map_err(database_error)?;
+                    sqlx::query("INSERT INTO agent_work(work_id, owner_id, request_id, current_root, project_id, title, objective, updated_at)
+                        VALUES(?,?,?,?,?,?,?,?)").bind(&id).bind(fact.agent).bind(fact.request).bind(&root)
+                        .bind(&project).bind(title).bind(&objective).bind(fact.at).execute(&mut *tx).await.map_err(database_error)?;
                     reserve_root(&mut tx, &root, &id, fact.agent).await?;
                     enqueue(
                         &mut tx,

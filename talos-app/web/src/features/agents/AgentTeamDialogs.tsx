@@ -15,11 +15,26 @@ import { useAgents, useAgentProviders } from "./queries";
 import { AgentProviderSelect } from "./AgentProviderSelect";
 import { Select } from "@/shared/ui/Select";
 
-function invalidateTeamQueries(cache: ReturnType<typeof useQueryClient>, scope: string) {
-  void cache.invalidateQueries({ queryKey: ["talos", scope, "agent-teams"] });
-  void cache.invalidateQueries({ queryKey: ["talos", scope, "agents"] });
-  void cache.invalidateQueries({ queryKey: ["talos", scope, "agent"] });
-  void cache.invalidateQueries({ queryKey: ["talos", scope, "agent-summary"] });
+function useInvalidateTeams() {
+  const scope = useProductScope();
+  const cache = useQueryClient();
+  return (includeAutomation = false) => {
+    for (const resource of ["agent-teams", "agents", "agent", "agent-summary"]) {
+      void cache.invalidateQueries({ queryKey: ["talos", scope, resource] });
+    }
+    if (includeAutomation) void cache.invalidateQueries({ queryKey: ["talos", scope, "automation"] });
+  };
+}
+
+function useSuccessor(agent: AppProtocol.AgentSummary, enabled: boolean, fallbackId = "") {
+  const members = useAgents(agent.agentRef.nodeId, "", enabled, undefined, agent.teamId);
+  const candidates = members.data?.pages.flatMap(page => page.data).filter(member =>
+    member.agentRef.agentId !== agent.agentRef.agentId && member.teamId === agent.teamId) ?? [];
+  const [chosen, setSuccessorId] = useState<string>();
+  const selectedId = chosen ?? candidates[0]?.agentRef.agentId ?? fallbackId;
+  const successor = candidates.find(member => member.agentRef.agentId === selectedId);
+  const options = candidates.map(member => ({ value: member.agentRef.agentId, label: member.name }));
+  return { members, options, selectedId, setSuccessorId, successor };
 }
 
 export function TeamCreateDialog({ nodeId, onCreated, onClose }: {
@@ -28,8 +43,7 @@ export function TeamCreateDialog({ nodeId, onCreated, onClose }: {
   onClose: () => void;
 }) {
   const { t } = useTranslation("agents");
-  const scope = useProductScope();
-  const cache = useQueryClient();
+  const invalidateTeams = useInvalidateTeams();
   const [name, setName] = useState("");
   const create = useMutation({
     mutationFn: async () => {
@@ -37,7 +51,7 @@ export function TeamCreateDialog({ nodeId, onCreated, onClose }: {
       return client.agentTeams.create({ nodeId: nodeId ?? null, name: name.trim() });
     },
     onSuccess: team => {
-      invalidateTeamQueries(cache, scope);
+      invalidateTeams();
       onCreated(team);
     },
   });
@@ -71,21 +85,15 @@ export function AgentTransferDialog({ source, mode, onDone, onClose }: {
   onClose: () => void;
 }) {
   const { t } = useTranslation("agents");
-  const scope = useProductScope();
-  const cache = useQueryClient();
+  const invalidateTeams = useInvalidateTeams();
   const { agentRef } = source;
   const merge = mode === "merge";
-  const members = useAgents(agentRef.nodeId, "", true, undefined, source.teamId);
-  const candidates = members.data?.pages.flatMap(page => page.data).filter(member =>
-    member.agentRef.agentId !== agentRef.agentId && member.teamId === source.teamId) ?? [];
-  const [successorId, setSuccessorId] = useState<string>();
   const [newId] = useState(generateSessionId);
+  const { members, options, selectedId, setSuccessorId, successor } = useSuccessor(source, true, newId);
   const [name, setName] = useState("");
   const [provider, setProvider] = useState(source.providerKind);
-  const selectedId = successorId ?? candidates[0]?.agentRef.agentId ?? newId;
   const creating = selectedId === newId;
   const providers = useAgentProviders(agentRef.nodeId, creating);
-  const successor = candidates.find(member => member.agentRef.agentId === selectedId);
   const ready = creating
     ? name.trim() && providers.data?.data.some(entry => entry.providerKind === provider && entry.available)
     : successor;
@@ -119,8 +127,7 @@ export function AgentTransferDialog({ source, mode, onDone, onClose }: {
     },
     onSuccess: target => {
       if (!target) return;
-      invalidateTeamQueries(cache, scope);
-      if (merge) void cache.invalidateQueries({ queryKey: ["talos", scope, "automation"] });
+      invalidateTeams(merge);
       onDone(target);
     },
   });
@@ -132,7 +139,7 @@ export function AgentTransferDialog({ source, mode, onDone, onClose }: {
   function displayName(id: string) {
     if (id === newId) return name.trim();
     if (id === agentRef.agentId) return source.name;
-    return candidates.find(member => member.agentRef.agentId === id)?.name ?? id;
+    return options.find(option => option.value === id)?.label ?? id;
   }
   return <Dialog open onOpenChange={open => { if (!open && !transfer.isPending) onClose(); }}>
     <DialogContent aria-describedby={undefined} className="max-h-[90vh] max-w-sm overflow-auto">
@@ -153,7 +160,7 @@ export function AgentTransferDialog({ source, mode, onDone, onClose }: {
           <div className="agent-field">
             <label>{t(merge ? "mergeTarget" : "successor")}</label>
             <Select aria-label={t(merge ? "mergeTarget" : "chooseSuccessor")} onValueChange={setSuccessorId}
-              options={[...candidates.map(member => ({ value: member.agentRef.agentId, label: member.name })), { value: newId, label: t("newAgent") }]} value={selectedId} />
+              options={[...options, { value: newId, label: t("newAgent") }]} value={selectedId} />
             {members.hasNextPage ? <Button disabled={members.isFetchingNextPage} onClick={() => void members.fetchNextPage()} type="button" variant="ghost">{t("loadMore")}</Button> : null}
           </div>
           {creating ? <>
@@ -182,18 +189,13 @@ export function MoveTeamDialog({ agent, teams, onDone, onClose }: {
   onClose: () => void;
 }) {
   const { t } = useTranslation("agents");
-  const scope = useProductScope();
-  const cache = useQueryClient();
+  const invalidateTeams = useInvalidateTeams();
   const targetOptions = teams.filter(team => team.teamId !== agent.teamId);
   const [targetTeamId, setTargetTeamId] = useState(targetOptions[0]?.teamId ?? "");
-  const members = useAgents(agent.agentRef.nodeId, "", agent.role === "leader", undefined, agent.teamId);
-  const sameTeamMembers = members.data?.pages.flatMap(page => page.data)
-    .filter(entry => entry.agentRef.agentId !== agent.agentRef.agentId && entry.teamId === agent.teamId) ?? [];
-  const needsSuccessor = agent.role === "leader" && sameTeamMembers.length > 0;
-  const [chosen, setSuccessorId] = useState<string>();
-  const successorId = chosen ?? sameTeamMembers[0]?.agentRef.agentId ?? "";
-  const successor = sameTeamMembers.find(member => member.agentRef.agentId === successorId);
-  const missingMembers = agent.role === "leader" && !members.isSuccess;
+  const leader = agent.role === "leader";
+  const { members, options, selectedId, setSuccessorId, successor } = useSuccessor(agent, leader);
+  const needsSuccessor = leader && options.length > 0;
+  const blocked = (leader && !members.isSuccess) || !targetTeamId || (needsSuccessor && !successor);
   const move = useMutation({
     mutationFn: async () => {
       const client = await getTalosClient({ nodeId: agent.agentRef.nodeId });
@@ -206,14 +208,13 @@ export function MoveTeamDialog({ agent, teams, onDone, onClose }: {
       });
     },
     onSuccess: () => {
-      invalidateTeamQueries(cache, scope);
+      invalidateTeams();
       onDone();
     },
   });
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (missingMembers || !targetTeamId || (needsSuccessor && !successor)) return;
-    move.mutate();
+    if (!blocked) move.mutate();
   }
   return <Dialog open onOpenChange={open => { if (!open && !move.isPending) onClose(); }}>
     <DialogContent aria-describedby={undefined} className="max-w-sm">
@@ -229,14 +230,14 @@ export function MoveTeamDialog({ agent, teams, onDone, onClose }: {
         {needsSuccessor ? <div className="agent-field">
           <label>{t("successor")}</label>
           <p className="text-[11px] text-muted">{t("moveLeaderHint")}</p>
-          <Select aria-label={t("chooseSuccessor")} onValueChange={setSuccessorId} options={sameTeamMembers.map(member => ({ value: member.agentRef.agentId, label: member.name }))} value={successorId} />
+          <Select aria-label={t("chooseSuccessor")} onValueChange={setSuccessorId} options={options} value={selectedId} />
         </div> : null}
         {members.hasNextPage ? <Button disabled={members.isFetchingNextPage} onClick={() => void members.fetchNextPage()} type="button" variant="ghost">{t("loadMore")}</Button> : null}
         {members.error ? <p className="text-xs text-danger" role="alert">{userVisibleErrorMessage(members.error, t("loadFailed"))}</p> : null}
         {move.error ? <p className="text-xs text-danger" role="alert">{userVisibleErrorMessage(move.error, t("moveFailed"))}</p> : null}
         <div className="flex justify-end gap-2">
           <Button disabled={move.isPending} onClick={onClose} type="button" variant="ghost">{t("cancel")}</Button>
-          <Button disabled={missingMembers || move.isPending || !targetTeamId || (needsSuccessor && !successor)} type="submit">{t(move.isPending ? "loading" : "moveConfirm")}</Button>
+          <Button disabled={blocked || move.isPending} type="submit">{t(move.isPending ? "loading" : "moveConfirm")}</Button>
         </div>
       </form>
     </DialogContent>

@@ -48,9 +48,8 @@ async fn wait(
 #[tokio::test]
 async fn only_current_user_actions_link_to_their_original_work() {
     let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("execution.sqlite");
-    let (mut scope, fact, _) = parallel_handoff(&db).await;
-    let store = SqliteExecutionStore::open(&db).await.unwrap();
+    let store = open_store(&dir).await;
+    let (mut scope, fact, _) = parallel_handoff(&store).await;
     let branches = || store.agent_delegations("session");
     let branch = branches().await.unwrap().remove(0);
     let delivery = store.agent_delivery(&branch.id).await.unwrap().unwrap();
@@ -135,9 +134,8 @@ async fn only_current_user_actions_link_to_their_original_work() {
 #[tokio::test]
 async fn peer_request_links_parallel_responders_only_while_authorized() {
     let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("execution.sqlite");
-    let (mut scope, _, _) = parallel_handoff(&db).await;
-    let store = SqliteExecutionStore::open(&db).await.unwrap();
+    let store = open_store(&dir).await;
+    let (mut scope, _, _) = parallel_handoff(&store).await;
     // Make the fixture's handoff the private response to an admitted peer request.
     for sql in [
         "INSERT INTO agent_teams(team_id,user_id,name,name_key) VALUES('team','alice','Team','team')",

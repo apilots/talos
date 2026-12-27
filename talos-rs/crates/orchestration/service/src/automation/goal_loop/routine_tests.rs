@@ -140,6 +140,7 @@ async fn execute_step(
         vec![Action::Finish("passed".into(), vec![])]
     } else if source.is_some() {
         vec![Action::Assign {
+            title: None,
             objective: "test".into(),
             file_ids: vec![],
             project: None,
@@ -199,18 +200,11 @@ async fn routine_delegation_survives_restart_and_counts_only_linked_turns() {
             .unwrap();
         let origin = if let Some(schedule) = schedule.clone() {
             let task = SessionLoop {
-                id: "l".into(),
                 session_id: "session".into(),
                 prompt: "probe".into(),
-                schedule,
-                config_revision: 1,
-                status: LoopStatus::Active,
-                stop_reason: None,
-                reason: None,
-                next_due_at: None,
-                latest_turn_id: None,
                 created_at: 1,
                 updated_at: 1,
+                ..task("l", schedule)
             };
             service.store.create_loop(&task).await.unwrap();
             AutomationTurnOrigin::Loop {
@@ -273,21 +267,15 @@ async fn routine_delegation_survives_restart_and_counts_only_linked_turns() {
                 .await
                 .unwrap()
                 .unwrap();
-            if stop && turn == "reply" {
+            let stop_reply = stop && turn == "reply";
+            if stop_reply {
                 let task = service.store.loop_task(key).await.unwrap();
                 service
                     .stop(&task, LoopStopReason::UserStopped, None, 15)
                     .await
                     .unwrap();
             }
-            execute_step(
-                &service,
-                turn,
-                None,
-                Some(delivery),
-                stop && turn == "reply",
-            )
-            .await;
+            execute_step(&service, turn, None, Some(delivery), stop_reply).await;
         }
         assert!(!service.store.routine_pending(key).await.unwrap());
         if let Some(schedule) = schedule {

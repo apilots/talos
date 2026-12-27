@@ -270,6 +270,10 @@ pub struct SessionCountResponse {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct SessionListRequest {
+    /// Omitted preserves the standard or bound Primary list. Work requires an Agent binding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, inline)]
+    pub kind: Option<SessionKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub after: Option<String>,

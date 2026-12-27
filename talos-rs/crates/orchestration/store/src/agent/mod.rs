@@ -17,8 +17,8 @@ mod names;
 pub use names::AgentNameClaim;
 pub mod teams;
 pub use teams::{
-    AgentMembership, AgentTeamRecord, SavedAgentState, TeamHandoffOutcome, TeamMoveOutcome,
-    DEFAULT_TEAM_NAME,
+    AgentMembership, AgentTeamRecord, SavedAgentState, Successor, TeamHandoffOutcome,
+    TeamMoveOutcome, DEFAULT_TEAM_NAME,
 };
 
 use crate::sqlite_helpers::{StorageQueryExt, StorageRowExt};
@@ -64,19 +64,6 @@ pub trait AgentStore: Send + Sync {
         definition: &AgentDefinitionObservation,
     ) -> TalosResult<()>;
 
-    async fn save_agent(
-        &self,
-        target: &AgentRef,
-        user_id: &str,
-        definition: &AgentDefinitionObservation,
-        change: &AgentPresentation,
-    ) -> TalosResult<AgentPresentation> {
-        Ok(self
-            .save_agent_with_team(target, user_id, definition, change, None)
-            .await?
-            .presentation)
-    }
-
     async fn save_agent_with_team(
         &self,
         target: &AgentRef,
@@ -105,23 +92,12 @@ pub trait AgentStore: Send + Sync {
 
     async fn check_deletable(&self, agent_id: &str, user_id: &str) -> TalosResult<()>;
 
-    async fn handoff_leader_to_existing(
+    async fn handoff_leader(
         &self,
         user_id: &str,
-        leader_agent_id: &str,
-        expected_leader_revision: u64,
-        successor_agent_id: &str,
-        expected_successor_revision: u64,
-    ) -> TalosResult<TeamHandoffOutcome>;
-
-    async fn handoff_leader_to_new(
-        &self,
-        user_id: &str,
-        leader_agent_id: &str,
-        expected_leader_revision: u64,
-        successor_spec: &talos_types::AgentNewSuccessorSpec,
-        successor_definition: &AgentDefinitionObservation,
-        successor_change: &AgentPresentation,
+        leader_id: &str,
+        revision: u64,
+        successor: Successor<'_>,
     ) -> TalosResult<TeamHandoffOutcome>;
 
     async fn move_agent_team(
@@ -177,6 +153,18 @@ impl SqliteAgentStore {
     }
 }
 
+async fn finish_write<T>(
+    tx: Box<dyn StorageTransaction>,
+    result: TalosResult<T>,
+) -> TalosResult<T> {
+    if result.is_ok() {
+        tx.commit().await?;
+    } else {
+        tx.rollback().await?;
+    }
+    result
+}
+
 #[async_trait]
 impl AgentStore for SqliteAgentStore {
     async fn inherited_sessions(&self, user: &str, owner: &str) -> TalosResult<Vec<String>> {
@@ -224,11 +212,8 @@ impl AgentStore for SqliteAgentStore {
         commit: MergeCommit,
     ) -> TalosResult<()> {
         let mut tx = self.storage.begin_transaction().await?;
-        if let Err(error) = merge::commit(tx.as_mut(), user, request, commit).await {
-            tx.rollback().await?;
-            return Err(error);
-        }
-        tx.commit().await
+        let result = merge::commit(tx.as_mut(), user, request, commit).await;
+        finish_write(tx, result).await
     }
 
     async fn save_binding(
@@ -270,7 +255,7 @@ impl AgentStore for SqliteAgentStore {
         }
         let now = chrono::Utc::now().timestamp().to_string();
         let mut transaction = self.storage.begin_transaction().await?;
-        let saved = match async {
+        let result = async {
             upsert_observation(transaction.as_mut(), definition, &now).await?;
             Self::clear_name_reservation(transaction.as_mut(), target, &definition.name).await?;
             let presentation = save_presentation_in(
@@ -296,16 +281,8 @@ impl AgentStore for SqliteAgentStore {
                 role: membership.role,
             })
         }
-        .await
-        {
-            Ok(saved) => saved,
-            Err(error) => {
-                transaction.rollback().await?;
-                return Err(error);
-            }
-        };
-        transaction.commit().await?;
-        Ok(saved)
+        .await;
+        finish_write(transaction, result).await
     }
 
     async fn ensure_default_team(&self, user_id: &str) -> TalosResult<AgentTeamRecord> {
@@ -337,46 +314,15 @@ impl AgentStore for SqliteAgentStore {
         self.check_deletable_row(agent_id, user_id).await
     }
 
-    async fn handoff_leader_to_existing(
+    async fn handoff_leader(
         &self,
         user_id: &str,
-        leader_agent_id: &str,
-        expected_leader_revision: u64,
-        successor_agent_id: &str,
-        expected_successor_revision: u64,
+        leader_id: &str,
+        revision: u64,
+        successor: Successor<'_>,
     ) -> TalosResult<TeamHandoffOutcome> {
-        self.handoff_leader(
-            user_id,
-            leader_agent_id,
-            expected_leader_revision,
-            teams::Successor::Existing {
-                id: successor_agent_id,
-                revision: expected_successor_revision,
-            },
-        )
-        .await
-    }
-
-    async fn handoff_leader_to_new(
-        &self,
-        user_id: &str,
-        leader_agent_id: &str,
-        expected_leader_revision: u64,
-        successor_spec: &talos_types::AgentNewSuccessorSpec,
-        successor_definition: &AgentDefinitionObservation,
-        successor_change: &AgentPresentation,
-    ) -> TalosResult<TeamHandoffOutcome> {
-        self.handoff_leader(
-            user_id,
-            leader_agent_id,
-            expected_leader_revision,
-            teams::Successor::New {
-                spec: successor_spec,
-                definition: successor_definition,
-                change: successor_change,
-            },
-        )
-        .await
+        self.handoff_leader_row(user_id, leader_id, revision, successor)
+            .await
     }
 
     async fn move_agent_team(
@@ -433,17 +379,9 @@ impl AgentStore for SqliteAgentStore {
         }
         let now = chrono::Utc::now().timestamp().to_string();
         let mut transaction = self.storage.begin_transaction().await?;
-        let saved =
-            match save_presentation_in(transaction.as_mut(), agent_id, user_id, change, &now).await
-            {
-                Ok(saved) => saved,
-                Err(error) => {
-                    transaction.rollback().await?;
-                    return Err(error);
-                }
-            };
-        transaction.commit().await?;
-        Ok(saved)
+        let result =
+            save_presentation_in(transaction.as_mut(), agent_id, user_id, change, &now).await;
+        finish_write(transaction, result).await
     }
 
     /// Retire one confirmed Agent deletion, clearing user presentation while

@@ -122,11 +122,8 @@ impl TurnService {
             drop(lease);
             match settled {
                 Ok(advance_primary) => {
-                    if advance_primary {
-                        if let Err(error) = self.advance_primary_user_queue(session_id).await {
-                            talos_logging::report_error(&error);
-                        }
-                    }
+                    self.advance_after_settlement(session_id, advance_primary)
+                        .await;
                     match self
                         .delivery
                         .event_service
@@ -164,11 +161,8 @@ impl TurnService {
             self.settle_pending_if_idle_locked(session_id).await?
         };
         drop(ownership);
-        if advance_primary {
-            if let Err(error) = self.advance_primary_user_queue(session_id).await {
-                talos_logging::report_error(&error);
-            }
-        }
+        self.advance_after_settlement(session_id, advance_primary)
+            .await;
         Ok(())
     }
 
@@ -196,11 +190,8 @@ impl TurnService {
             let _reconcile_guard = self.reconcile_locks.for_key(session_id).write_owned().await;
             self.settle_pending_if_idle_locked(session_id).await?
         };
-        if advance_primary {
-            if let Err(error) = self.advance_primary_user_queue(session_id).await {
-                talos_logging::report_error(&error);
-            }
-        }
+        self.advance_after_settlement(session_id, advance_primary)
+            .await;
         Ok(())
     }
 
@@ -210,11 +201,8 @@ impl TurnService {
             let _reconcile_guard = self.reconcile_locks.for_key(session_id).write_owned().await;
             self.recover_pending_settlements_locked(session_id).await?
         };
-        if advance_primary {
-            if let Err(error) = self.advance_primary_user_queue(session_id).await {
-                talos_logging::report_error(&error);
-            }
-        }
+        self.advance_after_settlement(session_id, advance_primary)
+            .await;
         Ok(())
     }
 
@@ -300,9 +288,17 @@ impl TurnService {
         Ok(settled_primary_terminal)
     }
 
+    pub(super) async fn advance_after_settlement(&self, session_id: &str, settled_primary: bool) {
+        if settled_primary {
+            if let Err(error) = self.advance_primary_user_queue(session_id).await {
+                talos_logging::report_error(&error);
+            }
+        }
+    }
+
     /// Rebuild Primary context after terminal settlement and advance any queued
     /// user message ahead of internal sends or automation.
-    pub(super) async fn advance_primary_user_queue(&self, session_id: &str) -> TalosResult<bool> {
+    async fn advance_primary_user_queue(&self, session_id: &str) -> TalosResult<bool> {
         if self.core.is_management_only()
             || self.queue.messages.list(session_id)?.messages.is_empty()
         {

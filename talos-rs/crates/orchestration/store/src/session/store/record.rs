@@ -23,12 +23,15 @@ pub(super) const HYDRATED_SESSION_SELECT: &str = "sessions.session_key, sessions
     COALESCE(sessions.workspace_user_id, sessions.user_id) AS namespace,
     COALESCE(
         NULLIF(sessions.title, ''),
-        (SELECT json_extract(t.result_json, '$.outcome.title')
+        CASE WHEN sessions.kind='work' THEN
+            (SELECT w.title FROM agent_work_roots r JOIN agent_work w USING(work_id)
+             WHERE r.session_id=sessions.session_key)
+        ELSE (SELECT json_extract(t.result_json, '$.outcome.title')
          FROM session_title_results t
          WHERE t.session_id = sessions.session_key
            AND t.generation = sessions.generation
            AND json_extract(t.result_json, '$.outcome.type') = 'generated'
-         ORDER BY t.rowid LIMIT 1),
+         ORDER BY t.rowid LIMIT 1) END,
         ''
     ) AS resolved_title,
     COALESCE(sessions.pinned, 0) AS pinned,

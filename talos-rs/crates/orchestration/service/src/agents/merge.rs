@@ -1,9 +1,6 @@
 //! Guard both execution trees until the merge receipt and definition cleanup are durable.
 use crate::{Actor, TalosService};
-use agent_protocol::{
-    AgentDefinitionCreateParams, AgentDefinitionDeleteParams, AgentDefinitionReadParams,
-    NodeEnvironment,
-};
+use agent_protocol::{AgentDefinitionCreateParams, AgentDefinitionDeleteParams, NodeEnvironment};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::agent::{MergeCommit, MergePlan};
 use talos_types::*;
@@ -88,34 +85,20 @@ impl TalosService {
             }
             return Ok(receipt);
         }
-        let context = crate::access::environment_context(actor);
-        let definition = environment
-            .read_agent_definition(
-                context.clone(),
-                AgentDefinitionReadParams {
-                    agent_id: source.agent_id.clone(),
-                },
-            )
-            .await?;
+        let definition =
+            super::facade::read_definition(environment.as_ref(), actor, &source.agent_id).await?;
         let next = if let Some(spec) = &request.new_successor {
             Self::validate_agent_avatar(environment.as_ref(), actor, &spec.avatar).await?;
             environment
                 .prepare_successor(
-                    context,
+                    crate::access::environment_context(actor),
                     successor(spec),
                     uuid::Uuid::new_v4().to_string(),
                     false,
                 )
                 .await?
         } else {
-            environment
-                .read_agent_definition(
-                    context,
-                    AgentDefinitionReadParams {
-                        agent_id: target.clone(),
-                    },
-                )
-                .await?
+            super::facade::read_definition(environment.as_ref(), actor, target).await?
         };
         let session = next.conversation_session_id.as_deref().ok_or_else(|| {
             TalosError::new(

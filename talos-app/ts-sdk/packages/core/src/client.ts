@@ -295,13 +295,14 @@ export class TalosClient {
   sessions = {
     ...this.sessionRpc,
     list: async (query?: AppProtocol.SessionListRequest, signal?: AbortSignal): Promise<AppProtocol.SessionListResponse> => {
-      if (!query?.nodeId && !this.computerId && await this.isRelayPlane()) {
+      // Agent identities are local to one Computer. Only aggregate ordinary Sessions.
+      const ordinary = query?.boundAgentId == null && (query?.kind ?? "standard") === "standard";
+      if (ordinary && !query?.nodeId && !this.computerId && await this.isRelayPlane()) {
         const result = await this.sessions.listAllComputers({
           pinned: query?.pinned,
           withoutProject: query?.withoutProject,
           cursor: query?.after,
           providerKind: query?.providerKind ?? null,
-          boundAgentId: query?.boundAgentId ?? null,
           projectId: query?.projectId ?? null,
           limit: query?.limit ?? null,
           offset: query?.offset ?? null,

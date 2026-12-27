@@ -23,7 +23,7 @@ fn a_peer_can_ask_its_requester_but_cannot_delegate_back_or_invent_authority() {
         recent_work: vec![],
     };
     let attach = context
-        .decide(r#"{"v":1,"action":"assign","tasks":[{"objective":"inspect","fileIds":["sent"]}]}"#)
+        .decide(r#"{"v":1,"action":"assign","tasks":[{"title":"Inspection","objective":"inspect","fileIds":["sent"]}]}"#)
         .unwrap();
     assert!(attach.files_allowed(&["sent".into()]));
     assert!(!attach.files_allowed(&["private".into()]));

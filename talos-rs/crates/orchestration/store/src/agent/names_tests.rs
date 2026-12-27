@@ -190,11 +190,12 @@ async fn unified_row_with_user_presentation_enforces_and_releases_unique_name() 
         updated_at: 0,
     };
     store
-        .save_agent(
+        .save_agent_with_team(
             &owner,
             "owner",
             &definition(&owner, "Reviewer", 1),
             &presentation,
+            None,
         )
         .await
         .unwrap();

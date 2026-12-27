@@ -31,7 +31,11 @@ impl SessionService {
         let mut sessions = Vec::with_capacity(rows.len());
         for (record, has_active_turn) in rows {
             SessionConfigOverridePolicy::validate_conf(&record.conf)?;
-            let info = self.session_info(&record).await?;
+            let mut info = self.session_info(&record).await?;
+            if info.session_kind == talos_types::SessionKind::Work {
+                info.current_directory = None;
+                info.model_selection.agent_options = None;
+            }
             sessions.push(talos_types::SessionListEntry {
                 session: info,
                 has_active_turn,

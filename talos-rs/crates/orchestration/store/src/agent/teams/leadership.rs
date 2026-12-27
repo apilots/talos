@@ -1,7 +1,7 @@
 //! Atomic Leader handoff and membership changes.
 use super::*;
 
-pub(in crate::agent) enum Successor<'a> {
+pub enum Successor<'a> {
     Existing {
         id: &'a str,
         revision: u64,
@@ -58,7 +58,7 @@ async fn change_role(
 }
 
 impl SqliteAgentStore {
-    pub(in crate::agent) async fn handoff_leader(
+    pub(in crate::agent) async fn handoff_leader_row(
         &self,
         user_id: &str,
         leader_id: &str,
@@ -191,6 +191,7 @@ impl SqliteAgentStore {
                     definition,
                     change,
                 } => {
+                    merge::require_unused_successor(tx, successor_id).await?;
                     upsert_observation(tx, definition, &now).await?;
                     let publication = MergeCleanup {
                         source: spec.agent_id.clone(),
@@ -225,7 +226,7 @@ impl SqliteAgentStore {
             Ok(receipt(previous, next))
         }
         .await;
-        finish_team_write(transaction, result).await
+        finish_write(transaction, result).await
     }
 
     pub(in crate::agent) async fn move_agent_team_row(
@@ -391,6 +392,6 @@ impl SqliteAgentStore {
             })
         }
         .await;
-        finish_team_write(transaction, result).await
+        finish_write(transaction, result).await
     }
 }

@@ -19077,6 +19077,17 @@
             "null"
           ]
         },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SessionKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Omitted preserves the standard or bound Primary list. Work requires an Agent binding."
+        },
         "limit": {
           "default": null,
           "format": "uint",

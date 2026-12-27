@@ -21,9 +21,7 @@ pub(super) async fn correction<'a>(
 async fn review_is_bound_to_the_completed_revision_even_when_changes_overtake_the_return() {
     for edit_first in [Some(false), Some(true), None] {
         let dir = tempfile::tempdir().unwrap();
-        let store = SqliteExecutionStore::open(&dir.path().join("execution.sqlite"))
-            .await
-            .unwrap();
+        let store = open_store(&dir).await;
         for statement in [
             "INSERT INTO agent_teams(team_id,user_id,name,name_key) VALUES('team','alice','Team','team')",
             "INSERT INTO agents(agent_id,user_id,conversation_session_id,name_key,team_id,role) VALUES
@@ -34,21 +32,8 @@ async fn review_is_bound_to_the_completed_revision_even_when_changes_overtake_th
         ] {
             sqlx::query(statement).execute(&store.pool).await.unwrap();
         }
-        let owner = AgentSessionContext {
-            session_kind: SessionKind::Primary,
-            bound_agent_id: Some("linus".into()),
-            ..session()
-        };
-        let offset = run(&store, &owner, None).await;
-        let fact = Terminal {
-            session: "session",
-            generation: 0,
-            turn: "turn",
-            offset,
-            agent: "linus",
-            request: "turn",
-            at: 1,
-        };
+        let (owner, fact) = run_primary(&store, "linus").await;
+        let offset = fact.offset;
         let notice = handoff(fact.request);
         let review = |version| Action::Send {
             file_ids: vec!["evidence".into()],
@@ -65,11 +50,7 @@ async fn review_is_bound_to_the_completed_revision_even_when_changes_overtake_th
             .commit_agent_terminal(&fact, Some(&notice), vec![review(1)])
             .await
             .unwrap();
-        sqlx::query("UPDATE execution_events SET settled=1 WHERE event_offset=?")
-            .bind(offset)
-            .execute(&store.pool)
-            .await
-            .unwrap();
+        settle(&store, offset).await;
         let request = store
             .agent_delivery(&format!("agent_{offset}_0"))
             .await
@@ -163,11 +144,7 @@ async fn review_is_bound_to_the_completed_revision_even_when_changes_overtake_th
                     )
                     .await
                     .unwrap();
-                sqlx::query("UPDATE execution_events SET settled=1 WHERE event_offset=?")
-                    .bind(done)
-                    .execute(&store.pool)
-                    .await
-                    .unwrap();
+                settle(&store, done).await;
                 let history = store.agent_exchange("session", "turn").await.unwrap();
                 assert_eq!(history[1].sender, "turing");
                 assert_eq!(history[1].text, "Looks good");
@@ -203,28 +180,13 @@ async fn review_is_bound_to_the_completed_revision_even_when_changes_overtake_th
 async fn corrections_remove_only_superseded_results_and_fence_stale_rejections() {
     for (late_sibling, replace_both) in [(false, false), (false, true), (true, false)] {
         let dir = tempfile::tempdir().unwrap();
-        let db = dir.path().join("execution.sqlite");
-        let (primary, fact, _) = parallel_handoff(&db).await;
-        let store = SqliteExecutionStore::open(&db).await.unwrap();
+        let store = open_store(&dir).await;
+        let (primary, fact, _) = parallel_handoff(&store).await;
         let jobs = store.pending_agent_deliveries(None).await.unwrap();
         let joined = format!("return_{}", fact.offset);
         let finish = async |index: usize, result: Action| {
             let d = store.agent_delivery(&jobs[index].1).await.unwrap().unwrap();
-            let scope = AgentSessionContext {
-                session_id: d.target_session.clone(),
-                session_kind: SessionKind::Work,
-                ..primary.clone()
-            };
-            let offset = run(&store, &scope, Some(d.origin())).await;
-            let work = Terminal {
-                session: &scope.session_id,
-                offset,
-                ..fact
-            };
-            store
-                .commit_agent_terminal(&work, None, vec![result])
-                .await
-                .unwrap();
+            finish_work(&store, &primary, &fact, &d, result).await;
         };
         let sibling = || finish(1, Action::Finish("valid".into(), vec!["kept".into()]));
         finish(0, Action::Finish("stale".into(), vec![])).await;

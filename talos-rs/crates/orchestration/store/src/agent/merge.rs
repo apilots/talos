@@ -37,6 +37,22 @@ fn conflict() -> TalosError {
     )
 }
 
+pub(super) async fn require_unused_successor(
+    tx: &mut dyn StorageTransaction,
+    id: &str,
+) -> TalosResult<()> {
+    if tx
+        .exists("SELECT 1 FROM agents WHERE agent_id=? AND pending=0", &[id])
+        .await?
+    {
+        return Err(TalosError::new(
+            ErrorCode::Conflict,
+            "Successor Agent already exists.",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) async fn is_merged(tx: &mut dyn StorageTransaction, id: &str) -> TalosResult<bool> {
     tx.exists(
         "SELECT 1 FROM agents WHERE agent_id=? AND pending=0 AND merged_into_agent_id IS NOT NULL",
@@ -99,15 +115,7 @@ pub(super) async fn plan(
         .ok_or_else(conflict)?;
     let leader = agent.req_str("leader", ERR_METADATA)?;
     if let Some(new) = &request.new_successor {
-        if tx
-            .exists(
-                "SELECT 1 FROM agents WHERE agent_id=? AND pending=0",
-                &[target],
-            )
-            .await?
-        {
-            return Err(conflict());
-        }
+        require_unused_successor(tx, target).await?;
         SqliteAgentStore::check_name(tx, target, &new.name).await?;
     } else if !tx
         .exists(

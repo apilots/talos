@@ -93,9 +93,10 @@ async fn unified_single_row_preserves_presentation_across_observations_and_compu
         updated_at: 0,
     };
     let created = store
-        .save_agent(&target, "alice", &obs, &initial)
+        .save_agent_with_team(&target, "alice", &obs, &initial, None)
         .await
-        .unwrap();
+        .unwrap()
+        .presentation;
     assert_eq!(created.revision, 1);
 
     let updated_presentation = agent_protocol::AgentPresentation {
@@ -175,9 +176,10 @@ async fn unified_single_row_preserves_presentation_across_observations_and_compu
         .unwrap()
         .is_none());
     let recreated = store
-        .save_agent(&target, "bob", &obs, &initial)
+        .save_agent_with_team(&target, "bob", &obs, &initial, None)
         .await
-        .unwrap();
+        .unwrap()
+        .presentation;
     assert_eq!(recreated.revision, 1);
     let row_count_after: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM agents WHERE agent_id='reviewer' AND pending=0")
@@ -213,9 +215,10 @@ async fn reobserving_retired_agent_preserves_presentation_while_explicit_delete_
         updated_at: 0,
     };
     let created = store
-        .save_agent(&target, "alice", &obs, &initial)
+        .save_agent_with_team(&target, "alice", &obs, &initial, None)
         .await
-        .unwrap();
+        .unwrap()
+        .presentation;
     assert_eq!(created.revision, 1);
 
     // An older snapshot omitting the agent retires it without deleting presentation.
@@ -369,18 +372,28 @@ async fn handoff_replays_original_revisions_and_rejects_competing_updates() {
     let (leader, member) = team_pair(&store).await;
     store.check_deletable("beta", "alice").await.unwrap();
     let handoff = || {
-        store.handoff_leader_to_existing(
+        store.handoff_leader(
             "alice",
             "alpha",
             leader.presentation.revision,
-            "beta",
-            member.presentation.revision,
+            Successor::Existing {
+                id: "beta",
+                revision: member.presentation.revision,
+            },
         )
     };
     let committed = handoff().await.unwrap();
     assert_eq!(handoff().await.unwrap(), committed);
     assert!(store
-        .handoff_leader_to_existing("alice", "beta", 0, "alpha", 0)
+        .handoff_leader(
+            "alice",
+            "beta",
+            0,
+            Successor::Existing {
+                id: "alpha",
+                revision: 0
+            }
+        )
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
@@ -464,11 +477,12 @@ async fn agent_merge_preserves_work_and_routine_provenance_and_revalidates_confl
     next.provider_kind = AgentProviderKind::Codex;
     for row in [&source, &next] {
         store
-            .save_agent(
+            .save_agent_with_team(
                 &target(&row.agent_id),
                 "alice",
                 row,
                 &preset_presentation(0),
+                None,
             )
             .await
             .unwrap();

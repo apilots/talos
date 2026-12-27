@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use talos_error::{TalosError, TalosResult};
 use talos_store::project::{ProjectRecord, ProjectStore};
-use talos_store::session::{SessionBinding, SessionQuery, SessionRecord};
-use talos_types::SessionListRequest;
+use talos_store::session::{SessionBinding, SessionQuery, SessionRecord, SessionTreeScope};
+use talos_types::{SessionKind, SessionListRequest};
 
 use super::types::Actor;
 use crate::sessions::SessionService;
@@ -110,6 +110,23 @@ impl ResourceAccessService {
                 "Node ID cannot be empty",
             ));
         }
+        match (request.kind, request.bound_agent_id.as_deref()) {
+            (Some(SessionKind::Standard), Some(_)) => {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Standard Sessions have no Agent binding.",
+                ))
+            }
+            (Some(SessionKind::Primary | SessionKind::Work), id)
+                if id.is_none_or(|id| id.trim().is_empty()) =>
+            {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Primary and Work lists require an Agent binding.",
+                ))
+            }
+            _ => {}
+        }
         if request.bound_agent_id.is_some() && request.node_id.is_none() {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
@@ -130,9 +147,14 @@ impl ResourceAccessService {
         {
             return Ok(Vec::new());
         }
+        let work = request.kind == Some(SessionKind::Work);
         let query = SessionQuery {
-            exclude_read_only: actor.request_origin.is_remote(),
-            tree_scope: talos_store::session::SessionTreeScope::Primary,
+            exclude_read_only: actor.request_origin.is_remote() && !work,
+            tree_scope: if work {
+                SessionTreeScope::Work
+            } else {
+                SessionTreeScope::Primary
+            },
             user_id: Some(actor.user_id.clone()),
             provider_kind: request.provider_kind,
             bound_agent_id: request.bound_agent_id,
@@ -170,7 +192,7 @@ impl ResourceAccessService {
         session_id: &str,
     ) -> TalosResult<SessionBinding> {
         let record = self.load_root_binding(actor, session_id).await?;
-        if record.session_kind == talos_types::SessionKind::Work {
+        if record.session_kind == SessionKind::Work {
             return Err(TalosError::authorization_denied());
         }
         Ok(record)
@@ -199,7 +221,7 @@ impl ResourceAccessService {
         session_id: &str,
     ) -> TalosResult<SessionBinding> {
         let record = self.load_observation_binding(actor, session_id).await?;
-        if record.session_kind == talos_types::SessionKind::Work {
+        if record.session_kind == SessionKind::Work {
             return Err(TalosError::authorization_denied());
         }
         Ok(record)

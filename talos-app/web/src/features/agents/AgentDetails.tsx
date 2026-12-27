@@ -9,18 +9,19 @@ import { FileLibrary } from "@/features/files/FileLibrary";
 import { AgentSessionActivity } from "./AgentSessionActivity";
 import { AgentNames, systemNoticeMessage } from "@/shared/i18n/systemNoticeMessage";
 import { AgentArchive } from "./AgentArchive";
+import { AgentWorkSessions } from "./AgentWorkSessions";
 import { AgentRoutines } from "./AgentRoutines";
 import { AgentAvatar } from "./AgentAvatar";
-import { useAgentActivityStatus, type useAgentProgress } from "./agent-status";
+import type { useAgentProgress } from "./agent-status";
 import { AgentProviderLogo, agentProviderName } from "./AgentProviderLogo";
 import { defaultAgentAvatar } from "./avatar-options";
 import { isSessionNotFound, useSessionActions, useSessionQuery } from "@/features/chat";
 import { useActiveTurnQuery } from "@/features/chat/hooks/useChatQueries";
 
-const detailTabs = ["activity", "routines", "library"] as const;
+const allDetailTabs = ["activity", "routines", "workSessions", "library"] as const;
 
 export function AgentDetails({ agent, initialTab = "activity", inheritedSessionIds, progress, active, computer, teams, onMerge, onHandoff, onMoveTeam }: {
-  initialTab?: (typeof detailTabs)[number];
+  initialTab?: (typeof allDetailTabs)[number];
   inheritedSessionIds?: string[];
   progress?: ReturnType<typeof useAgentProgress>;
   active: boolean;
@@ -33,19 +34,20 @@ export function AgentDetails({ agent, initialTab = "activity", inheritedSessionI
 }) {
   const agentNames = useContext(AgentNames);
   const { t } = useTranslation("agents");
-  const [tab, setTab] = useState<(typeof detailTabs)[number]>(initialTab);
+  const [selectedTab, setTab] = useState<(typeof allDetailTabs)[number]>(initialTab);
+  const detailTabs = agent.system ? allDetailTabs.filter(item => item !== "workSessions") : allDetailTabs;
+  const tab = detailTabs.some(item => item === selectedTab) ? selectedTab : "activity";
   const [memoryOpen, setMemoryOpen] = useState(false);
   const reachable = Boolean(computer?.available);
   const identity = useWorkspaceDoc("identity", agent.agentRef, active && reachable);
   const memory = useWorkspaceDoc("memory", agent.agentRef, active && reachable && memoryOpen);
   const native = agent.providerKind !== "kernel";
-  const session = useSessionQuery(agent.conversationSessionId ?? "", active && Boolean(agent.conversationSessionId));
+  const session = useSessionQuery(agent.conversationSessionId ?? "", active && tab !== "workSessions");
   const boundSession = session.data && session.data.id === agent.conversationSessionId &&
     session.data.boundAgentId === agent.agentRef.agentId && session.data.nodeId === agent.agentRef.nodeId
     ? session.data : undefined;
   const activeTurn = useActiveTurnQuery(agent.conversationSessionId ?? "", active && tab === "activity" && Boolean(boundSession));
   const running = boundSession && activeTurn.data?.activeTurn;
-  const avatarStatus = useAgentActivityStatus(agent.conversationSessionId, { activeTurn: running || undefined, hasActiveWork: Boolean(progress?.work.size) });
   const input = running?.messages.find(message => message.messageId === running.initialMessageId);
   const task = input?.blocks.flatMap(({ content }) => content.type === "userContent" && content.data.type === "text" ? [content.data.text] : []).join(" ");
   const { cancelTurn: stop } = useSessionActions(boundSession?.id ?? "");
@@ -55,7 +57,7 @@ export function AgentDetails({ agent, initialTab = "activity", inheritedSessionI
   const canHandoff = Boolean(onHandoff && agent.role === "leader");
   const beforeFirstContact = !agent.activity && !session.data && isSessionNotFound(session.error);
   return <>
-    <div className="flex flex-col items-center gap-4 pb-6 pt-5"><AgentAvatar avatar={agent.metadata?.avatar ?? defaultAgentAvatar} className="!size-16" nodeId={agent.agentRef.nodeId} status={avatarStatus} /><h2 className="max-w-full truncate text-sm font-medium">{agent.name}</h2></div>
+    <div className="flex flex-col items-center gap-4 pb-6 pt-5"><AgentAvatar avatar={agent.metadata?.avatar ?? defaultAgentAvatar} className="!size-16" nodeId={agent.agentRef.nodeId} status={progress?.status} /><h2 className="max-w-full truncate text-sm font-medium">{agent.name}</h2></div>
     <div className="agent-detail-tabs" role="tablist" aria-label={t("details")}>{detailTabs.map((item, index) => <button aria-controls={`agent-panel-${item}`} aria-selected={tab === item} id={`agent-tab-${item}`} key={item} onClick={() => setTab(item)} role="tab" tabIndex={tab === item ? 0 : -1} type="button" onKeyDown={event => {
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight" && event.key !== "Home" && event.key !== "End") return;
       event.preventDefault();
@@ -124,22 +126,25 @@ export function AgentDetails({ agent, initialTab = "activity", inheritedSessionI
       <details className="border-t border-divider pt-4 text-xs"><summary className="cursor-pointer text-muted">{t("identity")}</summary>{identity.error ? <p role="alert" className="mt-3 text-danger">{userVisibleErrorMessage(identity.error, t("loadFailed"))}</p> : <div className="mt-3"><MarkdownRenderer hideMetadata text={identity.data?.content ?? ""} className="markdown-body prose prose-sm max-w-none break-words text-xs [&_h1]:text-sm [&_h2]:text-xs [&_h3]:text-xs" /></div>}</details>
       <details open={memoryOpen} className="border-t border-divider pt-4 text-xs" onToggle={event => setMemoryOpen(event.currentTarget.open)}><summary className="cursor-pointer text-muted">{t("memory")}</summary><div className="mt-3 max-h-80 overflow-y-auto">{memory.error ? <p role="alert" className="text-danger">{userVisibleErrorMessage(memory.error, t("loadFailed"))}</p> : memory.isLoading ? <p className="text-muted">{t("loading")}</p> : memory.data?.content ? <MarkdownRenderer hideMetadata text={memory.data.content} className="markdown-body prose prose-sm max-w-none break-words text-xs [&_h1]:text-sm [&_h2]:text-xs [&_h3]:text-xs" /> : <p className="text-muted">{t("noMemory")}</p>}</div></details>
 
-    </section> : tab === "routines" ? <section aria-labelledby="agent-tab-routines" id="agent-panel-routines" role="tabpanel">
+    </section> : <section aria-labelledby={`agent-tab-${tab}`} id={`agent-panel-${tab}`} role="tabpanel">
       {!reachable ? <p className="py-4 text-center text-xs text-muted">{t("offline")}</p>
-        : !agent.conversationSessionId ? <p role="status" className="py-4 text-center text-xs text-muted">{t("noRoutines")}</p>
-        : beforeFirstContact ? <AgentRoutines key={JSON.stringify([agent.agentRef, agent.conversationSessionId])} active={active} agent={agent} beforeFirstContact reachable={reachable} onCreatedBeforeFirstContact={() => { void session.refetch(); }} />
-        : session.error ? <p role="alert" className="text-xs text-danger">{userVisibleErrorMessage(session.error, t("sessionsFailed"))}</p>
+        : tab === "workSessions" ? <AgentWorkSessions active={active} nodeId={agent.agentRef.nodeId} agentId={agent.agentRef.agentId} />
+        : !agent.conversationSessionId || (beforeFirstContact && tab === "library")
+          ? <p role="status" className="py-4 text-center text-xs text-muted">{t(tab === "routines" ? "noRoutines" : "noFiles")}</p>
+        : session.error && !beforeFirstContact ? <p role="alert" className="text-xs text-danger">{userVisibleErrorMessage(session.error, t("sessionsFailed"))}</p>
         : session.isPending ? <p role="status" className="text-xs text-muted">{t("loading")}</p>
-        : !boundSession ? <p role="alert" className="text-xs text-danger">{t("bindingMismatch")}</p>
-        : <AgentRoutines key={JSON.stringify([agent.agentRef, boundSession.id])} active={active} agent={agent} boundSessionId={boundSession.id} beforeFirstContact={false} reachable={reachable} />}
-    </section> : <section aria-labelledby="agent-tab-library" id="agent-panel-library" role="tabpanel">
-      {!reachable ? <p className="py-4 text-center text-xs text-muted">{t("offline")}</p>
-        : !agent.conversationSessionId || beforeFirstContact
-          ? <p role="status" className="py-4 text-center text-xs text-muted">{t("noFiles")}</p>
-        : session.error ? <p role="alert" className="text-xs text-danger">{userVisibleErrorMessage(session.error, t("sessionsFailed"))}</p>
-        : session.isPending ? <p role="status" className="text-xs text-muted">{t("loading")}</p>
-        : !boundSession ? <p role="alert" className="text-xs text-danger">{t("bindingMismatch")}</p>
-        : <FileLibrary active={active} nodeId={agent.agentRef.nodeId} sessionId={boundSession.id} available={reachable} />}
+        : !boundSession && !beforeFirstContact ? <p role="alert" className="text-xs text-danger">{t("bindingMismatch")}</p>
+        : tab === "routines" ? (
+          <AgentRoutines
+            key={JSON.stringify([agent.agentRef, agent.conversationSessionId])}
+            active={active}
+            agent={agent}
+            boundSessionId={boundSession?.id}
+            beforeFirstContact={beforeFirstContact}
+            reachable={reachable}
+            onCreatedBeforeFirstContact={() => { void session.refetch(); }}
+          />
+        ) : <FileLibrary active={active} nodeId={agent.agentRef.nodeId} sessionId={agent.conversationSessionId} available={reachable} />}
     </section>}
   </>;
 }
