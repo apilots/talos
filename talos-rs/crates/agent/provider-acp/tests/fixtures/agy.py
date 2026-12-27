@@ -1,5 +1,6 @@
 """V1-only stdio peer. No credentials, external commands or model requests."""
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -20,6 +21,10 @@ def send(**fields):
     try:
         print(json.dumps({"jsonrpc": "2.0", **fields}), flush=True)
     except BrokenPipeError:
+        # The reader closed after the response. Avoid flushing pending updates
+        # to the same broken pipe again during interpreter shutdown.
+        with open(os.devnull, "w") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
         sys.exit(0)
 
 

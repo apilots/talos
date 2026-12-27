@@ -31,6 +31,10 @@ def _sanitize_default_mock_env(env):
         env.pop(key, None)
 
 
+class CaseInterrupted(Exception):
+    """Keep cancellation distinct from recoverable filesystem errors."""
+
+
 def run(script, result_file=None):
     started = time.monotonic()
     case = os.environ['TALOS_E2E_CASE_ID']
@@ -56,14 +60,16 @@ def run(script, result_file=None):
         env.pop("TALOS_E2E_CASE_MODEL_MODE", None)
     os.environ.update(TALOS_E2E_TMP_ROOT=str(directory))
     interrupted_signal = None
+    registering_child = False
 
     def on_signal(signum, _frame):
         nonlocal interrupted_signal
-        if interrupted_signal is None:
-            interrupted_signal = signum
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            signal.signal(sig, signal.SIG_IGN)
-        raise InterruptedError(signum)
+        if interrupted_signal is not None:
+            return
+        interrupted_signal = signum
+        # Keep the handler installed so a newly spawned shell inherits no SIG_IGN.
+        if not registering_child:
+            raise CaseInterrupted(signum)
 
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, on_signal)
@@ -85,7 +91,15 @@ def run(script, result_file=None):
         with fixture_cm as server:
             if server is not None:
                 env["TALOS_E2E_MOCK_LLM_URL"] = server.url
-            child = own_process(subprocess.Popen(['bash', script], env=env, cwd=directory, start_new_session=True))
+            # Finish recording the detached group before handling a pending signal.
+            registering_child = True
+            try:
+                child = own_process(subprocess.Popen(
+                    ['bash', script], env=env, cwd=directory, start_new_session=True))
+            finally:
+                registering_child = False
+            if interrupted_signal is not None:
+                raise CaseInterrupted(interrupted_signal)
             status = child.wait()
         if verify_mock is not None:
             mock_errors.extend(verify_mock())
