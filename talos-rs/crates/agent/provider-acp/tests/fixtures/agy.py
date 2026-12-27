@@ -95,7 +95,15 @@ for line in sys.stdin:
     elif method == "session/new":
         sid = str(len(sessions) + 1)
         sessions[sid] = {"model": "default", "mode": "default"}
-        send(id=rid, result={"sessionId": sid, "configOptions": options(sessions[sid])})
+        result = {"sessionId": sid, "configOptions": options(sessions[sid])}
+        if "--pi-startup" in sys.argv:
+            result["_meta"] = {"piAcp": {"startupInfo": "pi v1.10.0\n---\n"}}
+        send(id=rid, result=result)
+        if "--pi-startup" in sys.argv:
+            startup = result["_meta"]["piAcp"]["startupInfo"]
+            text(sid, startup if sid == "1" else startup.rstrip())
+            text(sid, startup)
+            text(sid, "answer")
         if "--no-compact" not in sys.argv:
             update(sid, "available_commands_update", availableCommands=[
                 {"name": "compact", "description": "Compact context"}

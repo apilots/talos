@@ -69,7 +69,7 @@ async fn overflow_preserves_every_admitted_reply() {
     use super::super::routing::{register, reserve_reply, route, Routes};
     let routes = Routes::default();
     let id = schema::SessionId::new("concurrent");
-    let (mut rx, _, _guard) = register(&routes, &id, vec![], None).unwrap();
+    let (mut rx, _, _guard) = register(&routes, &id, vec![], None, None).unwrap();
     let first = reserve_reply(&routes, &id).unwrap();
     let second = reserve_reply(&routes, &id).unwrap();
     let mut prompt = Prompt {

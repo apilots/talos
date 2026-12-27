@@ -359,7 +359,18 @@ impl Peer {
                 let result = result.and_then(|response| {
                     let id = schema::SessionId::from(response.session_id.0);
                     let config = options(response.config_options.unwrap_or_default())?;
-                    let (incoming, config_options, guard) = register(&routes, &id, config, None)?;
+                    // pi-acp echoes this session/new metadata as an anonymous
+                    // message. It can arrive after the first prompt has started.
+                    let startup = response
+                        .meta
+                        .as_ref()
+                        .and_then(|meta| meta.get("piAcp"))
+                        .and_then(|pi| pi.get("startupInfo"))
+                        .and_then(|value| value.as_str())
+                        .filter(|text| !text.is_empty())
+                        .map(Arc::from);
+                    let (incoming, config_options, guard) =
+                        register(&routes, &id, config, None, startup)?;
                     Ok(NativeSession {
                         incoming,
                         config_options,
