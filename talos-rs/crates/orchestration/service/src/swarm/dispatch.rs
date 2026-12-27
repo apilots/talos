@@ -132,9 +132,16 @@ impl crate::TalosService {
                     && !crate::turns::admission_conflict(&error)
                     && !error.is_code(ErrorCode::SessionHeld)
                 {
-                    store
+                    if let Err(cleanup) = store
                         .fail_swarm_reservation(owner, task, &next.reservation)
-                        .await?;
+                        .await
+                    {
+                        // A committed admission supersedes the pending reservation.
+                        // Preserve the original Turn/cleanup error for the host.
+                        if !cleanup.is_code(ErrorCode::Conflict) {
+                            talos_logging::report_error(&cleanup);
+                        }
+                    }
                 }
                 return Err(error);
             }

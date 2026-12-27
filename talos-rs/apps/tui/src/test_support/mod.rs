@@ -129,6 +129,23 @@ impl GatewayClient for MockGatewayClient {
             tasks: state.swarm.clone().into_iter().collect(),
         })
     }
+    async fn list_swarm_board(
+        &self,
+        request: talos_sdk::SwarmBoardListRequest,
+    ) -> TalosResult<talos_types::swarm::BoardPage> {
+        assert_eq!(request.session_id, "sess-test");
+        assert_eq!(request.task_id, "team-1");
+        Ok(talos_types::swarm::BoardPage {
+            latest_seq: 1,
+            has_more: false,
+            posts: vec![talos_types::swarm::BoardPost {
+                seq: 1,
+                sender: "reviewer".into(),
+                body: "Checks passed".into(),
+            }],
+        })
+    }
+
     async fn start_swarm(
         &self,
         request: talos_sdk::SwarmStartRequest,

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import type { SessionInfo } from "@talos/sdk-browser";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -55,7 +56,7 @@ it("refreshes an externally created bound Project into the shared header cache w
   ]);
   const content = () => <QueryClientProvider client={queryClient}>
     <MemoryRouter initialEntries={["/sessions/session-1"]}>
-      <header><AppSessionContext /></header>
+      <header><AppSessionContext session={mocks.session as SessionInfo} /></header>
       <Routes><Route path="/sessions/:sessionId" element={<ChatSessionPage />} /></Routes>
     </MemoryRouter>
   </QueryClientProvider>;

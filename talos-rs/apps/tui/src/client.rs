@@ -89,6 +89,10 @@ pub trait GatewayClient: Send + Sync {
         &self,
         request: talos_sdk::SwarmListRequest,
     ) -> TalosResult<talos_types::swarm::SwarmListResponse>;
+    async fn list_swarm_board(
+        &self,
+        request: talos_sdk::SwarmBoardListRequest,
+    ) -> TalosResult<talos_types::swarm::BoardPage>;
     async fn start_swarm(
         &self,
         request: talos_sdk::SwarmStartRequest,
@@ -305,6 +309,13 @@ impl<C: SdkRequestSource> GatewayClient for C {
     ) -> TalosResult<talos_types::swarm::SwarmListResponse> {
         let mut client = self.request().await;
         SdkGatewayClient::list_swarms(client.client(), request).await
+    }
+    async fn list_swarm_board(
+        &self,
+        request: talos_sdk::SwarmBoardListRequest,
+    ) -> TalosResult<talos_types::swarm::BoardPage> {
+        let mut client = self.request().await;
+        SdkGatewayClient::list_swarm_board(client.client(), request).await
     }
     async fn start_swarm(
         &self,

@@ -79,7 +79,27 @@ impl TuiApp {
                 }));
                 self.push_system_notice(lines.join("\n"));
             } else if let Some(task) = catalog.tasks.iter().find(|t| t.task_id == args) {
-                self.preview_swarm(session_id, task);
+                if task.latest_seq > 0 {
+                    let page = client
+                        .list_swarm_board(talos_sdk::SwarmBoardListRequest {
+                            session_id: session_id.clone(),
+                            task_id: task.task_id.clone(),
+                            page: talos_types::swarm::BoardPageRequest {
+                                limit: Some(5),
+                                ..Default::default()
+                            },
+                        })
+                        .await?;
+                    for post in page.posts {
+                        self.push_system_notice(format!(
+                            "Board #{} · {} · {}",
+                            post.seq,
+                            post.sender,
+                            post.body.replace(char::is_control, " ")
+                        ));
+                    }
+                }
+                self.preview_swarm(session_id, task, true);
             } else {
                 self.push_system_notice("Unknown task. Run /swarms to list this Session's tasks.");
             }
@@ -141,11 +161,11 @@ impl TuiApp {
         self.status_hint = None;
         let task = client.start_swarm(request).await?;
         self.reset_input();
-        self.preview_swarm(session_id, &task);
+        self.preview_swarm(session_id, &task, false);
         Ok(())
     }
 
-    fn preview_swarm(&mut self, session_id: String, task: &TaskSnapshot) {
+    fn preview_swarm(&mut self, session_id: String, task: &TaskSnapshot, reopened: bool) {
         self.swarm.review = None;
         let mut lines = vec![format!(
             "Swarm {} · {:?} · objective {} · plan {}\n{}",
@@ -178,15 +198,25 @@ impl TuiApp {
             plan.success_criteria.join(" · ")
         ));
         lines.push(plan.cost_warning.clone());
-        if task.status == TaskStatus::PendingConfirmation {
-            lines.push("Ctrl+Y confirm this plan · Ctrl+N reject · Esc dismiss".into());
+        let action = match task.status {
+            TaskStatus::PendingConfirmation => {
+                lines.push("Ctrl+Y confirm this plan · Ctrl+N reject · Esc dismiss".into());
+                Some(OwnerAction::Confirm)
+            }
+            TaskStatus::Active | TaskStatus::Cancelling if reopened => {
+                lines.push("Ctrl+N cancel this Swarm · Esc dismiss".into());
+                Some(OwnerAction::Cancel)
+            }
+            _ => None,
+        };
+        if let Some(action) = action {
             self.swarm.review = Some(SwarmDecideRequest {
                 session_id,
                 decision: PlanDecision {
                     task_id: task.task_id.clone(),
                     expected_revision: task.revision.clone(),
                     client_request_id: Uuid::new_v4().to_string(),
-                    action: OwnerAction::Confirm,
+                    action,
                 },
             });
         }
@@ -250,7 +280,12 @@ impl TuiApp {
             return Ok(false);
         }
         let action = match key.code {
-            KeyCode::Char('y') => OwnerAction::Confirm,
+            KeyCode::Char('n') if review.decision.action == OwnerAction::Cancel => {
+                OwnerAction::Cancel
+            }
+            KeyCode::Char('y') if review.decision.action != OwnerAction::Cancel => {
+                OwnerAction::Confirm
+            }
             KeyCode::Char('n') => OwnerAction::Reject,
             _ => return Ok(false),
         };
@@ -265,7 +300,7 @@ impl TuiApp {
             .clone()
             .ok_or_else(|| TalosError::new(ErrorCode::ServiceUnavailable, "Gateway unavailable"))?;
         let result = client.decide_swarm(request).await?;
-        self.preview_swarm(session_id, &result);
+        self.preview_swarm(session_id, &result, false);
         Ok(true)
     }
 }

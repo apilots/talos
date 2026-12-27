@@ -21,7 +21,7 @@ vi.mock("@/features/computers", () => ({
 vi.mock("@/pages/home/ComputerHomePage", () => ({ ComputerHomePage: () => <h1>Choose a computer</h1> }));
 vi.mock("@/features/chat", () => ({
   SidebarContainer: () => <aside>Project and session sidebar<button>Sidebar action</button></aside>,
-  useSessionQuery: (id: string) => ({ data: id ? { title: "Bound session", projectId: "bound-project", nodeId: "session-computer" } : undefined }),
+  useSessionQuery: (id: string) => ({ data: id ? { id, title: "Bound session", projectId: "bound-project", nodeId: "session-computer" } : undefined }),
   useProjectsQuery: () => ({ data: [{ id: "bound-project", name: "Bound project", origin: "remote", updatedAt: 1 }] }),
 }));
 vi.mock("@/features/files", () => ({ useFileMetadata: () => ({ data: { originalFilename: "review.md" } }), FilePreview: () => <section aria-label="Markdown preview">Actual file</section> }));

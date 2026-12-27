@@ -42,8 +42,7 @@ async fn check_owner(tx: &mut Tx<'_>, owner: &SwarmOwner, maintenance: bool) -> 
         account,
         "" | "anonymous" | talos_types::LOCAL_COMPUTER_ID
     ))?;
-    // Older bindings predate session_kind. A registered automation context alone
-    // is normal for interactive Sessions, so inspect definitions and the original Run.
+    // Check the persisted tree, Agent and automation bindings and the original Run.
     let (generation, provider, binding): (i64, String, Option<String>) = sqlx::query_as(
         "UPDATE sessions SET generation = generation
          WHERE session_key = ? AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key)
@@ -52,7 +51,6 @@ async fn check_owner(tx: &mut Tx<'_>, owner: &SwarmOwner, maintenance: bool) -> 
            AND tree_root_session_id IS NULL AND (binding_json IS NOT NULL OR active_turn_id IS NULL)
            AND NOT EXISTS (SELECT 1 FROM child_sessions WHERE session_id = sessions.session_key)
            AND NOT EXISTS (SELECT 1 FROM agents WHERE pending = 0 AND conversation_session_id = sessions.session_key)
-           AND COALESCE(json_extract(binding_json, '$.session_kind'), 'standard') = 'standard'
            AND (? OR (NOT EXISTS (SELECT 1 FROM automation_definitions
                            WHERE session_id = sessions.session_key AND cleared = 0 AND status IN ('active', 'paused'))
            AND (active_turn_id IS NULL OR EXISTS (

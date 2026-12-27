@@ -66,8 +66,12 @@ fn confirm(snapshot: &TaskSnapshot) -> PlanDecision {
 #[tokio::test]
 async fn confirmed_swarm_uses_real_harness_and_delivers_each_result_once() {
     let inputs = Arc::new(Mutex::new(vec![]));
-    let (_dir, service, actor) =
-        fixture(TestAgentExecutionMode::CompleteWithEvidence(inputs.clone())).await;
+    let closed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (_dir, service, actor) = fixture(TestAgentExecutionMode::CompleteWithEvidence(
+        inputs.clone(),
+        closed.clone(),
+    ))
+    .await;
     let list = service.list_swarms(&actor, "source").await.unwrap();
     assert!(list.enabled && list.tasks.is_empty());
     let preview = service.start_swarm(&actor, start()).await.unwrap();
@@ -108,6 +112,7 @@ async fn confirmed_swarm_uses_real_harness_and_delivers_each_result_once() {
             .collect::<Vec<_>>(),
         ["Evidence 1", "Evidence 2", "Evidence 3"]
     );
+    assert_eq!(closed.load(std::sync::atomic::Ordering::SeqCst), 3);
     let inputs = inputs.lock().unwrap();
     assert_eq!(inputs.len(), 3);
     for (index, message) in inputs.iter().enumerate() {

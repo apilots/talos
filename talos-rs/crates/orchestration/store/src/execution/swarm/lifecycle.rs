@@ -101,11 +101,43 @@ impl SqliteExecutionStore {
         Ok(())
     }
 
+    /// Check before provider maintenance and again under the Store writer lock.
+    pub async fn ensure_swarm_source_idle(&self, id: &str, generation: u64) -> TalosResult<()> {
+        let mut connection = self.pool.acquire().await.map_err(database_error)?;
+        Self::check_source_members(&mut connection, id, generation).await
+    }
+
+    async fn check_source_members(
+        connection: &mut sqlx::SqliteConnection,
+        id: &str,
+        generation: u64,
+    ) -> TalosResult<()> {
+        // A terminal task can still have private descendants draining.
+        let busy: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM swarm_tasks t JOIN swarm_private_sessions p USING(task_id)
+             JOIN sessions s ON s.session_key=p.session_id WHERE t.source_id=? AND t.source_generation=?
+             AND s.active_turn_id IS NOT NULL)",
+        )
+        .bind(id)
+        .bind(number(generation)?)
+        .fetch_one(connection)
+        .await
+        .map_err(database_error)?;
+        if busy {
+            return Err(TalosError::new(
+                ErrorCode::ActiveTurnRunning,
+                "Cancel the running Swarm or wait for its members to finish first.",
+            ));
+        }
+        Ok(())
+    }
+
     pub(in crate::execution) async fn close_source_swarms(
         tx: &mut Tx<'_>,
         id: &str,
         generation: u64,
     ) -> TalosResult<()> {
+        Self::check_source_members(tx, id, generation).await?;
         let tasks: Vec<String> = sqlx::query_scalar(
             "SELECT task_id FROM swarm_tasks WHERE source_id=? AND source_generation=? AND status NOT IN ('cancelled','completed','failed')",
         )

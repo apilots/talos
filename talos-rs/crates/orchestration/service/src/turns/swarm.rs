@@ -30,7 +30,7 @@ impl TurnService {
     pub(crate) async fn run_swarm_member(&self, params: AgentRunParams) -> TalosResult<()> {
         let admission = self.delivery.track_admission()?;
         let identity = params.context.identity();
-        let provider_kind = params.context.session.provider_kind;
+        let session = params.context.session.clone();
         let _ownership = self.pin_session(&identity.session_id)?;
         let tracker = self.delivery.clone();
         let execution = Execution::new(
@@ -66,26 +66,42 @@ impl TurnService {
         let outcome = completion
             .await
             .map_err(|_| TalosError::internal("Lost Swarm member settlement."))??;
+        let mut missing_turn = None;
         if matches!(outcome, AgentRunSettlement::WaitingForInput { .. }) {
             // Never grant an approval through the coordinator or leave an
             // unreachable prompt waiting inside a private Session.
-            let outcome = self
+            match self
                 .interrupt(AgentInterruptParams {
                     identity,
-                    provider_kind,
+                    provider_kind: session.provider_kind,
                     bound_agent_id: None,
                 })
-                .await?;
-            if matches!(
-                outcome,
-                talos_agent_api::AgentInterruptOutcome::CleanupUnconfirmed { .. }
-            ) {
-                return Err(TalosError::new(
-                    ErrorCode::RunCleanupUnconfirmed,
-                    "Swarm member is still stopping.",
-                ));
+                .await
+            {
+                Ok(talos_agent_api::AgentInterruptOutcome::CleanupUnconfirmed { .. }) => {
+                    return Err(TalosError::new(
+                        ErrorCode::RunCleanupUnconfirmed,
+                        "Swarm member is still stopping.",
+                    ));
+                }
+                // A concurrent owner cancellation may already have settled the Turn.
+                Err(error) if error.is_code(ErrorCode::ResourceNotFound) => {
+                    missing_turn = Some(error)
+                }
+                Err(error) => return Err(error),
+                Ok(_) => {}
             }
         }
-        Ok(())
+        // Each private assignment is single-use. Release its cached Harness
+        // session and external process without clearing the persisted history.
+        let cursor = self
+            .core
+            .durable_state(&session)
+            .await?
+            .into_idle_cursor()
+            .map_err(|error| missing_turn.unwrap_or(error))?;
+        execution
+            .maintain_session(session, cursor, super::SessionMaintenance::Close, None)
+            .await
     }
 }

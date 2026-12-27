@@ -102,7 +102,8 @@ receives its command directly. `talos exec` always sends literal text.
 Review the responsibilities, dependencies and cost warning. With the composer
 empty, press **Ctrl+Y** to confirm the displayed revision, **Ctrl+N** to reject
 it, or **Esc** to leave it pending. Use `/swarms` to list tasks and
-`/swarms <task ID>` to reopen a plan and check member progress.
+`/swarms <task ID>` to reopen a plan and check member progress and the latest five board posts.
+Press **Ctrl+N** on a reopened active task to cancel it.
 
 The CLI uses the same Gateway. Reuse a request ID only for retries of the
 same action. Replace the revision numbers below with those you reviewed.

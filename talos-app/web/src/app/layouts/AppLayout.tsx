@@ -18,9 +18,10 @@ import { useDesktopBrowserWorkspace } from "@/features/web-preview";
 export function AppLayout() {
   const location = useLocation();
   const sessionId = location.pathname.startsWith("/sessions/") ? location.pathname.slice("/sessions/".length) : "";
-  const session = useSessionQuery(sessionId, false);
-  const swarmNode = !session.error && session.data?.sessionKind === "standard" && session.data.id === sessionId
-    ? session.data.nodeId : undefined;
+  // The Session page owns loading and admission. Navigation observes its cache.
+  const { data, error } = useSessionQuery(sessionId, false);
+  const session = !error && data?.id === sessionId ? data : undefined;
+  const swarmNode = session?.sessionKind === "standard" ? session.nodeId : undefined;
   const { selected: computer } = useComputers();
   const computerId = useSelectedComputerId();
   const scope = useProductScope();
@@ -73,7 +74,7 @@ export function AppLayout() {
     if (workspaceVisible && !workspaceModal && workspaceWidth !== Math.round(sizes.workspace)) setWorkspaceWidth(sizes.workspace);
   }, [workspaceVisible, workspaceModal, workspaceWidth, sizes.workspace, setWorkspaceWidth]);
   const navigation = <AppNavigation sidebarVisible={sidebarVisible} sidebarAvailable={sidebarAvailable} sidebarToggleRef={sidebarToggle} onToggleSidebar={() => wide ? setSidebarOpen(!sidebarOpen) : setSidebarDrawerOpen(open => !open)} />;
-  const context = <AppSessionContext />;
+  const context = <AppSessionContext session={session} />;
   const sidebarExpanded = wide && sidebarVisible;
   const mainHeader = <AppTopBar className="h-full border-b-0 px-6 sm:px-6">{context}{!workspaceVisible ? <WorkspaceControls toggleRef={workspaceToggle} /> : null}</AppTopBar>;
   const modalHeader = <AppTopBar>{navigation}{context}{!workspaceVisible ? <WorkspaceControls toggleRef={workspaceToggle} /> : null}</AppTopBar>;

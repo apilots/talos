@@ -166,6 +166,31 @@ async fn review_existing_plan_can_reject_without_starting_another_task() {
 }
 
 #[tokio::test]
+async fn reopening_active_task_reads_board_and_only_allows_cancel() {
+    let (mut app, client) = connected(false);
+    {
+        let mut state = client.state.lock().unwrap();
+        let task = state.swarm.as_mut().unwrap();
+        task.status = TaskStatus::Active;
+        task.latest_seq = 1;
+    }
+    enter(&mut app, "/swarms team-1").await;
+    assert!(app
+        .render_runtime
+        .interactive_projection_lines()
+        .iter()
+        .any(|line| line.plain_text().contains("Checks passed")));
+    press_with(&mut app, KeyCode::Char('y'), KeyModifiers::CONTROL).await;
+    press_with(&mut app, KeyCode::Char('n'), KeyModifiers::CONTROL).await;
+    let state = client.state.lock().unwrap();
+    assert_eq!(state.swarm_decisions.len(), 1);
+    assert_eq!(
+        state.swarm_decisions[0].decision.action,
+        OwnerAction::Cancel
+    );
+}
+
+#[tokio::test]
 async fn talos_retry_preserves_request_id_without_native_fallback() {
     let (mut app, client) = connected(true);
     client.state.lock().unwrap().next_swarm_start_error = Some(talos_error::TalosError::new(

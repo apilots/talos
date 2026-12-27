@@ -34,7 +34,10 @@ pub(crate) use talos_types::{
 
 #[derive(Clone)]
 pub(crate) enum TestAgentExecutionMode {
-    CompleteWithEvidence(Arc<Mutex<Vec<talos_agent_api::AgentMessage>>>),
+    CompleteWithEvidence(
+        Arc<Mutex<Vec<talos_agent_api::AgentMessage>>>,
+        Arc<std::sync::atomic::AtomicUsize>,
+    ),
     Accepted,
     LostAcceptedConfirmation,
     AdmissionBlocked {
@@ -114,7 +117,7 @@ impl talos_agent::AgentSession for TestAgentSession {
             reached.notify_one();
             release.notified().await;
         }
-        if let TestAgentExecutionMode::CompleteWithEvidence(inputs) = &self.execution.mode {
+        if let TestAgentExecutionMode::CompleteWithEvidence(inputs, _) = &self.execution.mode {
             let index = {
                 let mut inputs = inputs.lock().unwrap();
                 inputs.push(turn.initial_input.clone());
@@ -233,6 +236,9 @@ impl talos_agent::AgentSession for TestAgentSession {
     }
 
     async fn close(&self, _control: talos_agent::AgentOperationControl) -> TalosResult<()> {
+        if let TestAgentExecutionMode::CompleteWithEvidence(_, closed) = &self.execution.mode {
+            closed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         Ok(())
     }
 }

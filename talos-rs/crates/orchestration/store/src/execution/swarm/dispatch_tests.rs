@@ -244,6 +244,46 @@ async fn admission_rechecks_dependencies_and_terminal_commit_releases_the_next_m
 }
 
 #[tokio::test]
+async fn source_maintenance_waits_for_running_members_even_when_source_is_idle() {
+    let (_dir, store) = admitted_store().await;
+    let task = automatic(&store, "start").await;
+    assert!(store
+        .recover_interrupted_turn(&session(), &AgentTurnRef::new("session", "turn"), 0)
+        .await
+        .unwrap());
+    let target = store
+        .next_swarm_dispatch(&owner(), &task.task_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .reservation;
+    let binding = admit(&store, &task, &target).await.unwrap();
+    for result in [
+        store.ensure_swarm_source_idle("session", 0).await,
+        store.clear(&session(), 0).await,
+        store.retire(&session()).await,
+    ] {
+        assert!(result.unwrap_err().is_code(ErrorCode::ActiveTurnRunning));
+    }
+    // A terminal status alone does not guarantee every private Turn has stopped.
+    sqlx::query("UPDATE swarm_tasks SET status='failed' WHERE task_id=?")
+        .bind(&task.task_id)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    assert!(store
+        .retire(&session())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::ActiveTurnRunning));
+    complete(&store, &binding, &target.assignment_id)
+        .await
+        .unwrap();
+    store.ensure_swarm_source_idle("session", 0).await.unwrap();
+    store.retire(&session()).await.unwrap();
+}
+
+#[tokio::test]
 async fn cancellation_fences_late_admission_even_after_restarting_with_the_same_members() {
     let (_dir, store) = admitted_store().await;
     let task = automatic(&store, "first").await;
