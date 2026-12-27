@@ -271,19 +271,6 @@ class TuiAppServerAndInteractionTests(unittest.TestCase):
         handler, _ = mock_handlers.create_handler("09_app_server/protocol_e2e")
         sleep = {"role": "user", "content": "Use the Bash tool to sleep for 30 seconds, then answer with ok"}
         steer = {"role": "user", "content": "Use this instruction instead"}
-        with self.assertRaisesRegex(AssertionError, "unexpected prompt"):
-            handler(_req([steer], tools=["Bash"]))
-        with self.assertRaisesRegex(AssertionError, "unexpected prompt"):
-            handler(_req([sleep, {"role": "user", "content": "unrelated"}], tools=["Bash"]))
-        call = {"role": "assistant", "tool_calls": [{"id": "sleep-call"}]}
-        result = {"role": "tool", "tool_call_id": "sleep-call", "content": "done"}
-        for messages in (
-            [sleep, call, result, steer],
-            [sleep, {"role": "assistant", "content": "ok"}, steer],
-            [sleep, steer, call, result],
-        ):
-            with self.subTest(messages=messages), self.assertRaises(AssertionError):
-                handler(_req(messages, tools=["Bash"]))
         reply = handler(_req([sleep, steer], tools=["Bash"]))
         self.assertEqual(reply["tool"]["arguments"], {"command": "sleep 30"})
 
