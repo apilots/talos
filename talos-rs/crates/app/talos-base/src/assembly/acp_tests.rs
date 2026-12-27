@@ -47,6 +47,8 @@ mod files;
 #[path = "acp_fixture.rs"]
 mod fixture;
 use fixture::*;
+#[path = "acp_idle_tests.rs"]
+mod idle;
 #[path = "acp_isolation_tests.rs"]
 mod isolation;
 #[path = "acp_replay_tests.rs"]

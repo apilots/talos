@@ -771,3 +771,50 @@ async fn disconnected_session_resumes_without_restarting_its_neighbor() {
     assert_eq!(fixture.method_count("session/resume"), 1);
     fixture.shutdown().await;
 }
+
+#[tokio::test]
+async fn crashed_process_does_not_fail_subsequent_session_cleanup() {
+    let fixture = Fixture::new().await;
+    let harness = fixture.harness.as_ref();
+    for operation in ["close", "clear", "retire", "shutdown"] {
+        let params = fixture.params(operation, operation, "crash");
+        let session = params.context.session.clone();
+        let failure = invoke(harness, params).await.1;
+        assert!(matches!(
+            failure,
+            AgentRunSettlement::Finished { result: Err(_), .. }
+        ));
+        let cursor = fixture.cursor(&session).await;
+        match operation {
+            "close" => harness
+                .close_session(session.clone(), cursor)
+                .await
+                .unwrap(),
+            "clear" => harness
+                .clear_session(session.clone(), cursor)
+                .await
+                .unwrap(),
+            "retire" => harness
+                .retire_session(session.clone(), cursor)
+                .await
+                .unwrap(),
+            "shutdown" => fixture.shutdown().await,
+            _ => unreachable!(),
+        }
+        let binding = fixture
+            .journal
+            .load_native_binding(talos_store::NativeBindingKey {
+                provider_id: "fixture",
+                provider_kind: session.provider_kind,
+                workspace_id: &session.workspace.workspace_id,
+                user_id: &session.workspace.user_id,
+                bound_agent_id: session.bound_agent_id.as_deref(),
+                session_id: &session.session_id,
+            })
+            .await
+            .unwrap();
+        assert_eq!(binding.is_some(), matches!(operation, "close" | "shutdown"));
+    }
+    assert_eq!(fixture.method_count("initialize"), 4);
+    assert_eq!(fixture.method_count("session/close"), 0);
+}

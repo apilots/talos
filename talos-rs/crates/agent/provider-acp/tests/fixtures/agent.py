@@ -13,6 +13,7 @@ late_echo_prompts = {}
 failed_imports = set()
 held_replay = None
 held_close = None
+close_policy = {}
 probe_count = log_path.with_suffix(".probes")
 
 
@@ -266,6 +267,8 @@ for line in sys.stdin:
         prompt = params["prompt"]
         value = next((block["text"] for block in reversed(prompt) if block["type"] == "text"), "rich-input")
         persist()
+        if value == "crash":
+            sys.exit(17)
         if value == "disconnect":
             break
         if value == "reject":
@@ -310,6 +313,8 @@ for line in sys.stdin:
             update(session_id, {"sessionUpdate": "state_update", "state": "idle", "stopReason": "error", "background": [],
                                 "error": {"code": -32603, "message": "SECRET_MARKER", "data": {"d": "SECRET_MARKER"}}})
             continue
+        if value in ("reject-close", "defer-close"):
+            close_policy[session_id] = value
         if value == "hold-replay":
             session["holdReplay"] = True
         if value == "cancel":
@@ -391,6 +396,10 @@ for line in sys.stdin:
                               {"optionId": "allow-opaque", "name": "Allow once", "kind": "allow_once"}]}})
             update(session_id, {"sessionUpdate": "state_update", "state": "requires_action", "background": []})
             continue
+        if value == "unknown-work":
+            text(session_id, message_id, "Unknown")
+            update(session_id, {"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn"})
+            continue
         if value == "watch":
             session["watch"] = True
             session["history"].append([message_id, "Watching"])
@@ -455,7 +464,7 @@ for line in sys.stdin:
         session_id = params["sessionId"]
         assert session_id in active, request
         if session_id in failed_imports:
-            # Defer cancellation until the other Session explicitly releases it.
+            # Defer cancellation until the fixture explicitly releases it.
             continue
         for request_id, (pending_session, _) in list(pending_permissions.items()):
             if pending_session == session_id:
@@ -467,6 +476,14 @@ for line in sys.stdin:
             update(session_id, {"sessionUpdate": "user_message", "messageId": user_id, "content": prompt})
             respond(prompt_request, {"messageId": user_id})
     elif method == "session/close":
+        policy = close_policy.pop(params["sessionId"], None)
+        if policy:
+            report_watch(params["sessionId"])
+            if policy == "defer-close":
+                held_close = request
+            else:
+                send({"id": request["id"], "error": {"code": -32603, "message": "Cannot close"}})
+            continue
         if held_replay and held_replay["params"]["sessionId"] == params["sessionId"]:
             held_close = request
             continue

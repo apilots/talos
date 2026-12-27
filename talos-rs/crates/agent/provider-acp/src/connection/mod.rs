@@ -126,6 +126,7 @@ impl Handle {
 }
 
 pub(crate) struct Connection {
+    unattached_since: Option<tokio::time::Instant>,
     handle: Handle,
     stop: oneshot::Sender<()>,
     client: mpsc::Receiver<Peer>,
@@ -227,6 +228,7 @@ impl Connection {
         tokio::select! {
             result = ready.recv() => match result {
                 Some(peer) => Ok(Self {
+                    unattached_since: Some(tokio::time::Instant::now()),
                     handle: Handle { peer, routes, auth_update },
                     stop,
                     client: ready,
@@ -248,6 +250,19 @@ impl Connection {
                 Err(crate::cancelled())
             }
         }
+    }
+
+    // A replay route can outlive its reader until setup and close both finish.
+    pub(crate) fn unattached_since(&mut self) -> Option<tokio::time::Instant> {
+        if !self.handle.routes.lock().unwrap().is_empty() || self.handle.disconnected() {
+            self.unattached_since = None;
+            return None;
+        }
+        Some(
+            *self
+                .unattached_since
+                .get_or_insert_with(tokio::time::Instant::now),
+        )
     }
 
     pub(crate) fn handle(&self) -> Option<Handle> {

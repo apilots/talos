@@ -25,6 +25,31 @@ impl Handle {
 }
 
 impl Session {
+    pub(crate) fn begin_idle_close(
+        &self,
+        work: &SessionWork,
+        since: tokio::time::Instant,
+    ) -> AgentResult<Option<tokio::sync::oneshot::Receiver<AgentResult<()>>>> {
+        let super::SessionBackend::V2(session) = &self.0 else {
+            return Ok(None);
+        };
+        let request = {
+            let work = work.lock().unwrap();
+            if work.idle_since != Some(since) || work.has_active() {
+                return Ok(None);
+            }
+            session.close()
+        };
+        let (done, response) = tokio::sync::oneshot::channel();
+        request
+            .on_receiving_result(move |result| {
+                let _ = done.send(result.map(|_| ()).map_err(crate::sdk_error));
+                std::future::ready(Ok(()))
+            })
+            .map_err(crate::sdk_error)?;
+        Ok(Some(response))
+    }
+
     pub(crate) async fn close_with_work(
         &self,
         work: &SessionWork,

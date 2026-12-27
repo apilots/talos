@@ -214,6 +214,11 @@ pub trait AgentProvider: Clone + Send + Sync + 'static {
         Ok(())
     }
 
+    /// Optional idle timeout and maximum idle process count per Harness.
+    fn idle_process_limits(&self) -> Option<(std::time::Duration, usize)> {
+        None
+    }
+
     /// Start resources shared by this Provider's Sessions under Harness ownership.
     /// In-process Providers without shared background resources need no startup work.
     fn start(
@@ -261,6 +266,12 @@ pub trait AgentProvider: Clone + Send + Sync + 'static {
         async { Ok(None) }
     }
 
+    /// Independent child processes must be torn down even when native close fails.
+    /// Other Providers retain their handles for a retry.
+    fn force_session_cleanup_on_shutdown(&self) -> bool {
+        false
+    }
+
     /// Release all idle process-wide Provider resources during shutdown.
     fn shutdown(
         &self,
@@ -282,6 +293,19 @@ pub trait AgentSession: Send + Sync + 'static {
     /// Refine the Provider capability using this Session's negotiated connection.
     fn supports_dynamic_input(&self) -> impl Future<Output = bool> + Send {
         async { true }
+    }
+
+    /// Start of uninterrupted safe process idleness. Unknown or non-resumable means None.
+    fn idle_since(&self) -> Option<tokio::time::Instant> {
+        None
+    }
+
+    /// Revalidate the observed idle period before releasing transient resources.
+    fn release_idle(
+        &self,
+        _since: tokio::time::Instant,
+    ) -> impl Future<Output = AgentResult<()>> + Send {
+        async { Ok(()) }
     }
 
     /// Execute or continue one logical Turn invocation.

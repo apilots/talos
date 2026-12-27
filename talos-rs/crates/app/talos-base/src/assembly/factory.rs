@@ -307,7 +307,7 @@ impl DefinitionFactory {
             }),
             memory_reader: self.user_workspace_memory.clone(),
         };
-        create(params).map(Some)
+        create(params).map(|provider| Some(provider.with_idle_limits(config.agent.acp)))
     }
 
     fn build_kernel_provider(

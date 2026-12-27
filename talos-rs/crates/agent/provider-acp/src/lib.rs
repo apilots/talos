@@ -67,6 +67,7 @@ pub struct AcpProviderParams {
 /// Shared ACP implementation used by external Agent launch profiles.
 #[derive(Clone)]
 pub struct AcpProvider {
+    idle: talos_config::AcpConfig,
     discover_on_new: bool,
     terminal_stop_grace: Option<std::time::Duration>,
     concurrent_prompts: bool,
@@ -150,6 +151,11 @@ impl AcpProvider {
         Self::prepare(params, true, permissions)
     }
 
+    pub fn with_idle_limits(mut self, config: talos_config::AcpConfig) -> Self {
+        self.idle = config;
+        self
+    }
+
     /// Allow cached discovery via a short-lived session when session/options is unavailable.
     pub fn discover_on_new(mut self) -> Self {
         self.discover_on_new = true;
@@ -212,6 +218,7 @@ impl AcpProvider {
             }
         }
         Ok(Self {
+            idle: Default::default(),
             discover_on_new: false,
             terminal_stop_grace: None,
             concurrent_prompts: false,
@@ -269,6 +276,13 @@ impl AgentProvider for AcpProvider {
         talos_skills::validate_portable_selection(&(host.skill_roots)()?, name.trim(), path.trim())
     }
 
+    fn idle_process_limits(&self) -> Option<(std::time::Duration, usize)> {
+        Some((
+            std::time::Duration::from_secs(self.idle.idle_timeout_secs),
+            self.idle.max_idle_processes,
+        ))
+    }
+
     async fn start(&self, control: AgentOperationControl) -> AgentResult<()> {
         // Cold Session maintenance needs local bindings only. Keep the Provider
         // task scope for the first operation that needs the SDK connection.
@@ -309,7 +323,7 @@ impl AgentProvider for AcpProvider {
                 }
             }
         }
-        let binding = if let Some(session_id) = session_id {
+        let (binding, cached) = if let Some(session_id) = session_id {
             let binding_key = binding::AcpBindingKey::from_context(
                 &self.inner.provider_id,
                 &AgentSessionContext {
@@ -320,9 +334,18 @@ impl AgentProvider for AcpProvider {
                     definition: None,
                 },
             );
-            binding::Binding::load(self.inner.bindings.as_ref(), &binding_key).await?
+            let binding =
+                binding::Binding::load(self.inner.bindings.as_ref(), &binding_key).await?;
+            let cached = cached.filter(|session| {
+                session.matches_binding(&self.inner, &binding_key, &workspace.root)
+            });
+            (binding, cached)
         } else {
-            None
+            (None, None)
+        };
+        let _inspection = match cached {
+            Some(session) => Some(session.inspection.read().await),
+            None => None,
         };
         let attached = match cached {
             Some(session) => session.existing_handle().await,
@@ -370,6 +393,10 @@ impl AgentProvider for AcpProvider {
             self.terminal_stop_grace,
             self.concurrent_prompts,
         ))
+    }
+
+    fn force_session_cleanup_on_shutdown(&self) -> bool {
+        true
     }
 
     async fn shutdown(&self, _control: AgentOperationControl) -> AgentResult<()> {

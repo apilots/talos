@@ -1,4 +1,5 @@
 mod compact;
+mod process;
 mod turn;
 
 use std::sync::Arc;
@@ -27,6 +28,7 @@ pub struct AcpSession {
     binding_key: AcpBindingKey,
     terminal_stop_grace: Option<std::time::Duration>,
     concurrent_prompts: bool,
+    pub(crate) inspection: tokio::sync::RwLock<()>,
     connection: Mutex<Option<crate::connection::Connection>>,
     live: Mutex<Option<LiveSession>>,
     work: crate::connection::SessionWork,
@@ -36,6 +38,7 @@ struct LiveSession {
     connection: Handle,
     binding: Binding,
     native: NativeSession,
+    idle_close: Option<tokio::sync::oneshot::Receiver<AgentResult<()>>>,
     foreground: Option<Foreground>,
     pending: Option<PendingInteraction>,
     prompt: Prompt,
@@ -108,39 +111,11 @@ impl AcpSession {
             binding_key,
             terminal_stop_grace,
             concurrent_prompts,
+            inspection: Default::default(),
             connection: Mutex::new(None),
             live: Mutex::new(None),
             work: Default::default(),
         }
-    }
-
-    async fn handle(&self) -> AgentResult<Handle> {
-        let mut slot = self.connection.lock().await;
-        if let Some(handle) = slot
-            .as_ref()
-            .and_then(crate::connection::Connection::handle)
-        {
-            return Ok(handle);
-        }
-        if let Some(previous) = slot.take() {
-            // The failed operation already surfaced the transport failure.
-            let _ = previous.shutdown().await;
-        }
-        let connection = self
-            .provider
-            .connect(self.concurrent_prompts, Some(&self.control))
-            .await?;
-        slot.insert(connection)
-            .handle()
-            .ok_or_else(crate::connection::disconnected)
-    }
-
-    pub(crate) async fn existing_handle(&self) -> Option<Handle> {
-        self.connection
-            .lock()
-            .await
-            .as_ref()
-            .and_then(crate::connection::Connection::handle)
     }
 
     /// Native replay requires an exclusive attachment. Never detach a live
@@ -232,6 +207,11 @@ impl AcpSession {
     // Only a read can restore observation. Never replay a prompt, approval or
     // cancellation on a replacement attachment.
     async fn work_connection(&self, binding: &Binding, restore: bool) -> AgentResult<Handle> {
+        // Consume a late successful close before considering the route. An
+        // active foreground still owns the lock and permits concurrent reads.
+        if let Ok(mut state) = self.live.try_lock() {
+            LiveSession::discard_disconnected(&mut state);
+        }
         if let Some(connection) = self.existing_handle().await {
             if connection.owns_work(&binding.session_id, &self.work) {
                 return Ok(connection);
@@ -293,6 +273,7 @@ impl LiveSession {
             connection,
             binding,
             native,
+            idle_close: None,
             foreground: None,
             pending: None,
             prompt: Prompt::default(),
@@ -322,7 +303,16 @@ impl LiveSession {
 }
 
 impl AgentSession for AcpSession {
+    fn idle_since(&self) -> Option<tokio::time::Instant> {
+        self.process_idle_since()
+    }
+
+    async fn release_idle(&self, since: tokio::time::Instant) -> AgentResult<()> {
+        self.release_idle_process(since).await
+    }
+
     async fn native_session_title(&self) -> AgentResult<Option<String>> {
+        let _inspection = self.inspection.read().await;
         let Some(connection) = self.existing_handle().await else {
             return Ok(None);
         };
@@ -366,6 +356,7 @@ impl AgentSession for AcpSession {
         action: talos_types::SessionActivityAction,
     ) -> AgentResult<Option<talos_types::SessionActivityResponse>> {
         use talos_types::{SessionActivityAction as Action, SessionActivityResponse as Response};
+        let _inspection = self.inspection.read().await;
         if action == Action::AccountStatus {
             let handle = self.handle().await?;
             talos_fs::create_directory(&self.context.workspace.root, true)?;
@@ -436,6 +427,7 @@ impl AgentSession for AcpSession {
     }
 
     async fn fork(&self, target: &AgentSessionContext, at_turn_id: &str) -> AgentResult<bool> {
+        let _inspection = self.inspection.read().await;
         let connection = self.handle().await?;
         if !connection.can_fork() {
             return Err(TalosError::new(
@@ -660,6 +652,7 @@ impl AgentSession for AcpSession {
         &self,
         params: SessionCompactionParams,
     ) -> AgentResult<SessionCompactionResult> {
+        let _inspection = self.inspection.read().await;
         self.compact_session(params).await
     }
 
@@ -693,6 +686,7 @@ impl AgentSession for AcpSession {
     }
 
     async fn close(&self, control: AgentOperationControl) -> AgentResult<()> {
+        let _exclusive = self.inspection.write().await;
         let mut state = self.live.lock().await;
         LiveSession::discard_disconnected(&mut state);
         if let Some(live) = state.as_mut() {
@@ -712,7 +706,12 @@ impl AgentSession for AcpSession {
         }
         let mut slot = self.connection.lock().await;
         if let Some(connection) = slot.take() {
-            connection.shutdown().await?;
+            // Always reap the driver, but do not replay a prior transport failure.
+            let connected = connection.handle().is_some();
+            let result = connection.shutdown().await;
+            if connected {
+                result?;
+            }
         }
         Ok(())
     }
