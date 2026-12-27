@@ -723,3 +723,40 @@ async fn workspace_documents_share_io_with_isolated_agent_roots() {
     assert!(!root.join("MEMORY.md").exists());
     execution.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn delete_rechecks_unsettled_turns_and_deliveries_under_the_admission_gate() {
+    let home = tempfile::tempdir().unwrap();
+    let execution = build_execution_runtime(home.path()).await;
+    let definitions = execution.agent_definitions();
+    let agent = definitions.create(context(), create()).await.unwrap();
+    let params = AgentDefinitionDeleteParams {
+        agent_id: agent.agent_id,
+        expected_definition_revision: agent.definition_revision,
+    };
+    let journal = execution.execution_store();
+    let pool = talos_store::test_fixtures::pool(&journal);
+    sqlx::raw_sql(
+        "INSERT INTO agents(agent_id,conversation_session_id) VALUES('agent-id','home');
+         INSERT INTO sessions(session_key,provider_kind,kind,delivered_offset) VALUES('home','kernel','primary',1);
+         INSERT INTO execution_events(event_offset,session_id,generation,turn_id,sequence,settlement_json)
+         VALUES(1,'home',0,'turn',1,'{}');",
+    ).execute(pool).await.unwrap();
+    // Terminal committed, no active Turn and no operation yet.
+    let delete = || definitions.delete(context(), params.clone());
+    assert!(delete().await.unwrap_err().is_code(ErrorCode::Conflict));
+    sqlx::raw_sql(
+        "UPDATE execution_events SET settled=1;
+         INSERT INTO agent_decisions(source_offset,request_id) VALUES(1,'turn');
+         INSERT INTO agent_operations(operation_id,source_offset,sender,recipient,purpose,request_id,
+           target_session,target_generation,revision,brief,state,created_at)
+         VALUES('op',1,'agent-id','peer','request','turn','peer-home',0,0,'review','pending',1);",
+    ).execute(pool).await.unwrap();
+    assert!(delete().await.unwrap_err().is_code(ErrorCode::Conflict));
+    sqlx::query("UPDATE agent_operations SET state='completed' WHERE operation_id='op'")
+        .execute(pool)
+        .await
+        .unwrap();
+    delete().await.unwrap();
+    execution.shutdown().await.unwrap();
+}

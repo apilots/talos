@@ -25,6 +25,16 @@ use crate::sqlite_helpers::{StorageQueryExt, StorageRowExt};
 
 const ERR_METADATA: &str = "Stored Agent metadata is invalid.";
 
+// Catalog checks and the final deletion check under the admission gate must
+// agree, even after a terminal journal write releases the active Turn.
+pub(crate) const UNRESOLVED_OPERATIONS: &str =
+    "SELECT 1 FROM agent_operations WHERE state IN ('pending','admitted','detached')
+     AND (sender=?1 OR recipient=?1)";
+pub(crate) const OUTSTANDING_EVENTS: &str = "EXISTS(SELECT 1 FROM execution_events e
+     WHERE e.session_id=s.session_key AND e.generation=s.generation
+       AND (e.event_offset>s.delivered_offset OR e.automation_pending OR e.usage_pending
+            OR (e.settlement_json IS NOT NULL AND e.settled=0)))";
+
 #[async_trait]
 pub trait AgentStore: Send + Sync {
     async fn inherited_sessions(&self, user: &str, owner: &str) -> TalosResult<Vec<String>>;
@@ -172,7 +182,7 @@ impl AgentStore for SqliteAgentStore {
     async fn inherited_sessions(&self, user: &str, owner: &str) -> TalosResult<Vec<String>> {
         self.storage.query("SELECT s.session_key FROM inherited_agent_sessions h
             JOIN sessions s ON s.session_key=h.session_id AND s.user_id=h.user_id
-            WHERE h.user_id=? AND h.owner=? AND s.read_only=1 AND s.settings IS NOT NULL
+            WHERE h.user_id=? AND h.owner=? AND s.kind='primary' AND s.read_only=1 AND s.settings IS NOT NULL
             AND (s.project_id IS NULL OR EXISTS(SELECT 1 FROM projects p WHERE p.project_id=s.project_id AND p.user_id=h.user_id))
             ORDER BY s.created_at DESC, s.session_key", &[user,owner]).await?.iter()
             .map(|row|row.req_str("session_key",ERR_METADATA)).collect()

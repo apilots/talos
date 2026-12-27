@@ -60,7 +60,7 @@ Only the authorized user can change roles or merge Agents. Offer an existing mem
 | Hand off leadership | Swap the two saved roles. Each Agent keeps its own conversations, assignments, memory, Provider and schedules |
 | Merge into an Agent | Transfer all retained history, Work and Routines to the target. Retire the source from active membership and routing. The target becomes Leader if either was Leader |
 
-The target keeps one writable Primary, its identity, model and permissions. Show inherited conversations, memory, Work history, files and linked results as attributed read-only history. Continue inherited Work in the target's own execution context. Existing links remain readable after authorization. Address new messages to the target explicitly. See [merge consistency](recovery.md#agent-merge).
+The target keeps one writable Primary, its identity, model and permissions. Show inherited Primary conversations, memory, Work summaries, files and linked results as attributed read-only history. Keep raw Work timelines private after a merge. Continue inherited Work in the target's own execution context. Existing links remain readable after authorization. Address new messages to the target explicitly. See [merge consistency](recovery.md#agent-merge).
 
 ## What the user sees
 

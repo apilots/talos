@@ -131,7 +131,7 @@ pub(super) async fn plan(
 
     let rows = tx
         .query(
-            "WITH roots(id,owner) AS (
+            &format!("WITH roots(id,owner) AS (
             SELECT session_id,agent_id FROM agent_session_roots WHERE agent_id IN (?,?)
             UNION SELECT session_id,owner FROM inherited_agent_sessions WHERE owner IN (?,?)
             UNION SELECT ?,?
@@ -140,14 +140,11 @@ pub(super) async fn plan(
             UNION SELECT session_key,owner FROM sessions JOIN roots ON tree_root_session_id=roots.id
             UNION SELECT session_id,owner FROM child_sessions JOIN roots ON root_id=roots.id
         )
-        SELECT a.id AS sid,a.owner,s.user_id,s.active_turn_id,s.settings IS NOT NULL AS published,
+        SELECT a.id AS sid,a.owner,s.user_id,s.active_turn_id,(s.kind='primary' AND s.settings IS NOT NULL) AS published,
                s.project_id,p.user_id AS project_owner,
-               EXISTS(SELECT 1 FROM execution_events e
-                 WHERE e.session_id=s.session_key AND e.generation=s.generation
-                 AND (e.event_offset>s.delivered_offset OR e.automation_pending OR e.usage_pending
-                       OR (e.settlement_json IS NOT NULL AND e.settled=0))) AS outstanding
+               {OUTSTANDING_EVENTS} AS outstanding
         FROM affected a LEFT JOIN sessions s ON s.session_key=a.id
-        LEFT JOIN projects p ON p.project_id=s.project_id ORDER BY a.id",
+        LEFT JOIN projects p ON p.project_id=s.project_id ORDER BY a.id"),
             &[source, target, source, target, target_session, target],
         )
         .await?;

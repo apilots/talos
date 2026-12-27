@@ -606,7 +606,7 @@ async fn agent_merge_preserves_work_and_routine_provenance_and_revalidates_confl
         confirm: true,
     };
     let plan = store.plan_merge("alice", &request, "b").await.unwrap();
-    assert_eq!(plan.preview.history_session_ids, vec!["a", "root"]);
+    assert_eq!(plan.preview.history_session_ids, vec!["a"]);
     assert_eq!(plan.preview.work_count, 1);
     assert_eq!(plan.preview.routine_count, 1);
     let mut primary = crate::test_support::test_session_record("b");
@@ -711,13 +711,18 @@ async fn agent_merge_preserves_work_and_routine_provenance_and_revalidates_confl
     assert!(storage.exists("SELECT 1 FROM inherited_routine_history WHERE session_id='a' AND activation_turn_id='first' AND latest_turn_id='last'",&[]).await.unwrap());
     assert_eq!(
         store.inherited_sessions("alice", "beta").await.unwrap(),
-        vec!["a", "root"]
+        vec!["a"]
     );
     assert!(store
         .inherited_sessions("bob", "beta")
         .await
         .unwrap()
         .is_empty());
+
+    use crate::session::{SessionStore, SqliteSessionStore};
+    let sessions = SqliteSessionStore::new(storage.clone()).await.unwrap();
+    assert!(sessions.is_inherited_history("a").await.unwrap());
+    assert!(!sessions.is_inherited_history("root").await.unwrap());
 
     // Replaying the first continuation must reserve only one successor root.
     let dir = tempfile::tempdir().unwrap();

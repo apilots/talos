@@ -16,7 +16,37 @@ async fn personal_subagents_inherit_the_admitted_parent_scope_and_resume() {
             definition.agent_id.clone(),
         ))
         .unwrap();
-    let root = run(&execution, Some(&definition.agent_id), "ignored");
+    let mut root = run(&execution, Some(&definition.agent_id), "ignored");
+    admit(harness.as_ref(), root.clone()).await;
+    let mut denied = root.clone();
+    denied.context.session.session_id = "primary-child".into();
+    denied.context.tree_identity = SessionTreeIdentity::Subagent {
+        parent: root.context.identity(),
+        tree_root_session_id: root.context.session.session_id.clone(),
+        path: AgentPath::root().join("child").unwrap(),
+    };
+    assert!(
+        matches!(harness.start(denied).await, Err(e) if e.is_code(ErrorCode::PermissionDenied))
+    );
+
+    let journal = execution.execution_store();
+    let pool = talos_store::test_fixtures::pool(&journal);
+    sqlx::query("INSERT INTO agents(agent_id,user_id,conversation_session_id) VALUES(?,'owner',?)")
+        .bind(&definition.agent_id)
+        .bind(&root.context.session.session_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO agent_work(work_id,owner_id,request_id,current_root,objective,updated_at)
+             VALUES('job','agent-id','turn','work-root','Review',1);
+         INSERT INTO agent_work_roots VALUES('work-root','job','agent-id');",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    root.context.session.session_kind = talos_types::SessionKind::Work;
+    root.context.session.session_id = "work-root".into();
     let root_id = root.context.session.session_id.clone();
     admit(harness.as_ref(), root.clone()).await;
     let parent = execution

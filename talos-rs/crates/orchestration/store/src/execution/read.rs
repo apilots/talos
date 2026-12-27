@@ -39,21 +39,26 @@ impl SqliteExecutionStore {
         self.event_page(params, BindingCheck::History).await
     }
 
-    /// Includes waiting Turns: removing their definition would strand a live interaction.
+    /// Recheck under the Agent admission gate. A terminal Turn can have released
+    /// its active slot before settlement has committed its delivery operations.
     pub async fn has_unfinished_agent_turns(&self, agent_id: &str) -> TalosResult<bool> {
-        let exists: i64 = sqlx::query_scalar(
-            "SELECT EXISTS(
+        use crate::agent::{OUTSTANDING_EVENTS, UNRESOLVED_OPERATIONS};
+        sqlx::query_scalar(&format!(
+            "SELECT EXISTS({UNRESOLVED_OPERATIONS}) OR EXISTS(
                 SELECT 1 FROM sessions
-                WHERE binding_json IS NOT NULL
-                  AND active_turn_id IS NOT NULL
-                  AND json_extract(binding_json, '$.bound_agent_id') = ?
-            )",
-        )
+                WHERE binding_json IS NOT NULL AND active_turn_id IS NOT NULL
+                  AND json_extract(binding_json, '$.bound_agent_id') = ?1
+            ) OR EXISTS(
+                SELECT 1 FROM sessions s
+                LEFT JOIN child_sessions c ON c.session_id=s.session_key
+                JOIN agent_session_roots r ON r.session_id=COALESCE(s.tree_root_session_id,c.root_id,s.session_key)
+                WHERE r.agent_id=?1 AND (s.active_turn_id IS NOT NULL OR {OUTSTANDING_EVENTS})
+            )"
+        ))
         .bind(agent_id)
         .fetch_one(&self.pool)
         .await
-        .map_err(database_error)?;
-        Ok(exists != 0)
+        .map_err(database_error)
     }
 
     pub async fn history_generation(

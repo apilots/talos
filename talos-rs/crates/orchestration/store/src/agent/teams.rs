@@ -70,12 +70,7 @@ pub(super) async fn has_unresolved_operations(
     tx: &mut dyn StorageTransaction,
     agent_id: &str,
 ) -> TalosResult<bool> {
-    tx.exists(
-        "SELECT 1 FROM agent_operations WHERE state IN ('pending','admitted','detached')
-         AND (sender=? OR recipient=?)",
-        &[agent_id, agent_id],
-    )
-    .await
+    tx.exists(UNRESOLVED_OPERATIONS, &[agent_id]).await
 }
 
 async fn team_has_leader(

@@ -216,7 +216,7 @@ impl SessionStore for SqliteSessionStore {
             .exists(
                 "SELECT 1 FROM sessions s JOIN inherited_agent_sessions h
           ON h.session_id=coalesce(s.tree_root_session_id,s.session_key) AND h.user_id=s.user_id
-          WHERE s.session_key=? AND s.read_only=1 AND s.settings IS NOT NULL
+          WHERE s.session_key=? AND s.kind='primary' AND s.read_only=1 AND s.settings IS NOT NULL
             AND (s.project_id IS NULL OR EXISTS(SELECT 1 FROM projects p WHERE p.project_id=s.project_id AND p.user_id=h.user_id))",
                 &[session_id],
             )
