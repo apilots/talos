@@ -227,7 +227,8 @@ def main(case):
             tool = answer["tool"]
             require(tool["name"] in {t.get("function", {}).get("name") for t in body.get("tools", [])},
                     "Requested tool was not offered")
-            pending_tools[tool["id"]] = answer["complete"]
+            if answer["complete"]:
+                pending_tools[tool["id"]] = answer["complete"]
             return {"tool": tool}
         if marker in {"delegate-image", "inspect-image", "private-image-task", "return-image", "send-back", "image-returned"}:
             if isinstance(answer, dict):

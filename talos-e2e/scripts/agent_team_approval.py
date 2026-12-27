@@ -17,7 +17,7 @@ async def approval(rpc, steps):
     async def delegations():
         return (await rpc("session/activity", {"sessionId": session, "action": {"type": "delegations"}}))["items"]
 
-    for decision in ("allowOnce", "deny"):
+    for decision in ("allowOnce", "deny", "cancel"):
         start = f"approval-start-{decision}"
         private = f"approval-private-{decision}"
         result = f"approval-result-{decision}"
@@ -37,9 +37,10 @@ async def approval(rpc, steps):
         steps.extend([
             (start, {"action": "assign", "tasks": [{"title": "Approval check", "objective": private}]}),
             (private, {"tool": {"id": f"call-work-{decision}", "name": "Bash", "arguments": {"command": command}},
-                       "complete": complete}),
-            (result, {"action": "reply", "text": public}),
+                       "complete": complete if decision != "cancel" else None}),
         ])
+        if decision != "cancel":
+            steps.append((result, {"action": "reply", "text": public}))
         await rpc("agent/send", {"agentRef": lead["agentRef"], "text": start, "clientRequestId": start})
         deadline = time.monotonic() + TIMEOUT
         while True:
@@ -69,13 +70,20 @@ async def approval(rpc, steps):
                 "Private Work leaked to Primary")
         identity = snapshot["identity"]
         response = {"type": "userActionResponse", "actionId": action["actionId"],
-                    "response": {"type": "sandboxApproval", "response": decision}}
+                    "response": {"type": "sandboxApproval", "response": "deny" if decision == "deny" else "allowOnce"}}
         await refused(rpc, "turn/input", {"identity": identity, "input": dict(response, actionId="invalid-action"),
                                          "clientRequestId": None}, {"conflict"})
         require(not output.exists(), "Invalid action executed the command")
         current = (await rpc("session/active_turn", {"sessionId": work_id}))["activeTurn"]
         require(current and current["pendingInput"]["action"]["actionId"] == action["actionId"],
                 "Invalid action changed the pending request")
+        if decision == "cancel":
+            await rpc("session/activity", {"sessionId": session, "action": {
+                "type": "cancelDelegation", "id": branches[0]["id"]}})
+            await refused(rpc, "turn/input", {"identity": identity, "input": response,
+                                              "clientRequestId": None}, {"conflict", "resourceNotFound"})
+            require(not await delegations() and not output.exists(), "Late approval revived cancelled Work")
+            continue
         await rpc("turn/input", {"identity": identity, "input": response, "clientRequestId": None})
         history = await finished(rpc, session, public)
         require(private not in json.dumps(history) and command not in json.dumps(history), "Private history leaked")

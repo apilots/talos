@@ -172,7 +172,7 @@ Playwright 和已安装的 Chrome（`TALOS_E2E_CHROME_BIN`）。该场景不代�
 - `05_coordination` 验证多方澄清、审查版本、团队边界和附件授权。
 - `06_execution` 验证并行 Work、取消和部分失败。
 - `07_routines` 验证 Goal 通过 Work 完成，以及主会话的 Loop 控制。
-- `08_approval` 验证委派任务的 Bash 审批、无效操作 ID、单次允许与拒绝的实际效果，以及 Work 隐私。
+- `08_approval` 验证委派任务的 Bash 审批、无效操作 ID、取消后迟到的授权、单次允许与拒绝的实际效果，以及 Work 隐私。
 
 真实 ACP 互通需单独验收。
 
