@@ -83,7 +83,7 @@ export function SwarmComposerTodoBar({ sessionId, onOpenSwarm }: SwarmComposerTo
   const confirmMutation = useConfirmSwarmMutation(sessionId);
   const [toggleState, setToggleState] = useState<{ swarmId: string; open: boolean } | null>(null);
 
-  if (!swarm) return null;
+  if (!swarm || detailQuery.error || listQuery.error) return null;
 
   const summary = deriveCompletionSummary(swarm, members, boardPosts);
 
@@ -143,7 +143,7 @@ export function SwarmComposerTodoBar({ sessionId, onOpenSwarm }: SwarmComposerTo
               variant="primary"
               className="h-7 px-2.5 py-0 text-[11px]"
               disabled={confirmMutation.isPending}
-              onClick={() => confirmMutation.mutate({ swarmId: swarm.swarmId, revision: swarm.revision })}
+              onClick={() => confirmMutation.mutate({ swarmId: swarm.swarmId, revision: swarm.revision, expectedRevision: swarm.expectedRevision })}
             >
               <Check aria-hidden="true" size={12} />
               {confirmMutation.isPending ? t("card.confirming") : t("overview.confirmPlan")}

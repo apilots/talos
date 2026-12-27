@@ -158,3 +158,43 @@ fn plan_input_leaves_stdin_for_authentication() {
         );
     }
 }
+
+#[test]
+fn session_start_and_list_require_owner_access_and_leave_exec_literal() {
+    let start = [
+        "swarm",
+        "start",
+        "--session",
+        "s",
+        "--request-id",
+        "r",
+        "verify",
+        "release",
+    ];
+    let list = ["swarm", "list", "--session", "s"];
+    for args in [&start[..], &list[..]] {
+        assert!(mode(args, true).is_err());
+        assert!(matches!(mode(args, false), Ok(Mode::Gateway(_))));
+    }
+    let Mode::Gateway(api) = mode(&start, false).unwrap() else {
+        panic!()
+    };
+    let Commands::Swarm(SwarmCommand::Start {
+        session,
+        request_id,
+        objective,
+    }) = api.command
+    else {
+        panic!()
+    };
+    assert_eq!(session, "s");
+    assert_eq!(request_id.as_deref(), Some("r"));
+    assert_eq!(objective.join(" "), "verify release");
+    assert!(mode(&start[..6], false).is_err());
+    assert!(mode(&["swarm", "start", "--session", "s", "  "], false).is_err());
+    assert!(mode(&list[..2], false).is_err());
+    assert!(matches!(
+        mode(&["exec", "/swarm verify"], false),
+        Ok(Mode::Exec(_))
+    ));
+}

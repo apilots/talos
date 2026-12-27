@@ -107,7 +107,7 @@ impl SqliteExecutionStore {
         generation: u64,
     ) -> TalosResult<()> {
         let tasks: Vec<String> = sqlx::query_scalar(
-            "SELECT task_id FROM swarm_tasks WHERE source_id=? AND source_generation=? AND status!='cancelled'",
+            "SELECT task_id FROM swarm_tasks WHERE source_id=? AND source_generation=? AND status NOT IN ('cancelled','completed','failed')",
         )
         .bind(id)
         .bind(number(generation)?)

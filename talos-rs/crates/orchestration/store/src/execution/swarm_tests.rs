@@ -696,3 +696,6 @@ async fn source_maintenance_does_not_lock_the_owner_out_of_cancellation() {
         1
     );
 }
+
+#[path = "swarm/dispatch_tests.rs"]
+mod dispatch;

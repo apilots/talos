@@ -36,6 +36,19 @@ export function SwarmMemberCard({
   const landedChip = shortRev(member.landedRev);
   const modelId = member.modelSelection?.modelRef.id;
 
+  if (member.progress) {
+    return (
+      <article data-swarm-member={member.memberName}
+        className={cn("flex flex-wrap items-center gap-2 rounded-xl border bg-card p-3", focused ? "border-brand" : "border-border")}>
+        <span className="font-mono font-semibold">@{member.memberName}</span>
+        <Badge>{t(`role.${member.role}`)}</Badge>
+        <Badge tone={member.progress === "failed" ? "danger" : member.completed ? "success" : "default"}>
+          {t(`progress.${member.progress}`)}
+        </Badge>
+      </article>
+    );
+  }
+
   return (
     <article
       data-swarm-member={member.memberName}
@@ -63,7 +76,7 @@ export function SwarmMemberCard({
           @{member.memberName}
         </button>
         <Badge className="px-1.5 py-0 text-[10px]">{t(`role.${member.role}`)}</Badge>
-        <Badge className="px-1.5 py-0 text-[10px]">{t(`workspace.${member.workspaceMode}`)}</Badge>
+        {member.workspaceMode && <Badge className="px-1.5 py-0 text-[10px]">{t(`workspace.${member.workspaceMode}`)}</Badge>}
         <Badge tone={memberActivityTone(member.activityState)} className="px-1.5 py-0 text-[10px]">
           {t(`activity.${member.activityState}`)}
         </Badge>

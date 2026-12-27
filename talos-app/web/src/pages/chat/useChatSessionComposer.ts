@@ -1,3 +1,5 @@
+import { useCheckingSwarm, useStartSwarmMutation, useSwarmAvailable } from "@/features/swarm";
+import { useAppStore } from "@/shared/store/app-store";
 import { useSessionAutomation } from "@/features/automation";
 import { automationRequestError, prepareAutomationMessage } from "@/features/automation";
 import { useEffect, useRef, useState } from "react";
@@ -113,7 +115,22 @@ export function useChatSessionComposer({
     queryFn: async () => (await getTalosClient({ nodeId })).automation.commandCatalog({}),
     enabled: !session && Boolean(nodeId), staleTime: Infinity });
 
+  const canSwarm = useSwarmAvailable() && session?.sessionKind === "standard" && !agentConversation;
+  const startSwarm = useStartSwarmMutation(sessionId);
+  const openWindow = useAppStore(state => state.openWorkspaceWindow);
+  const checkingSwarm = useCheckingSwarm();
+  const draftRef = useRef(chat.draft);
+  draftRef.current = chat.draft;
   const props: ChatComposerProps = {
+    checkingSwarm,
+    onSwarm: canSwarm ? async objective => {
+      if (ownerRef.current !== owner) return;
+      const draft = chat.draft;
+      const result = objective ? await startSwarm.mutateAsync({ objective }) : undefined;
+      if (ownerRef.current !== owner) return;
+      openWindow({ kind: "swarm", sessionId, ...(result ? { swarmId: result.swarm.swarmId } : { create: true }) });
+      if (draftRef.current === draft) chat.setDraft("");
+    } : undefined,
     nodeId,
     disabled: !canSend,
     attachmentsDisabled: !canSend && !stageOfflineAttachments,

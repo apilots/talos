@@ -36,7 +36,7 @@ function ConnectedSwarmMenu({ sessionId }: { sessionId: string }) {
   const members = detailQuery.data?.members ?? [];
   const activeMemberCount = countActiveRosterMembers(members);
   const workingCount = members.filter((member) => member.activityState === "working").length;
-  const waitingCount = members.filter((member) => member.activityState === "waiting").length;
+  const waitingCount = members.filter((member) => member.progress ? member.progress === "pending" : member.activityState === "waiting").length;
   const hasLiveSwarm = Boolean(activeSwarm && isLiveSwarmStatus(activeSwarm.status));
 
   return (

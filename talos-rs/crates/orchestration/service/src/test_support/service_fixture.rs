@@ -34,6 +34,7 @@ pub(crate) use talos_types::{
 
 #[derive(Clone)]
 pub(crate) enum TestAgentExecutionMode {
+    CompleteWithEvidence(Arc<Mutex<Vec<talos_agent_api::AgentMessage>>>),
     Accepted,
     LostAcceptedConfirmation,
     AdmissionBlocked {
@@ -112,6 +113,33 @@ impl talos_agent::AgentSession for TestAgentSession {
         {
             reached.notify_one();
             release.notified().await;
+        }
+        if let TestAgentExecutionMode::CompleteWithEvidence(inputs) = &self.execution.mode {
+            let index = {
+                let mut inputs = inputs.lock().unwrap();
+                inputs.push(turn.initial_input.clone());
+                inputs.len()
+            };
+            let message = turn.events.start_message(AgentMessageRole::Agent).await?;
+            let block = turn
+                .events
+                .start_block(
+                    &message,
+                    AgentMessageBlockContent::AssistantText(talos_agent_api::AgentAssistantText {
+                        text: serde_json::json!({"completed":true,"evidence":format!("Evidence {index}")}).to_string(),
+                        phase: talos_agent_api::AgentAssistantTextPhase::FinalAnswer,
+                    }),
+                )
+                .await?;
+            turn.events
+                .complete_block(&block, AgentMessageBlockStatus::Completed)
+                .await?;
+            turn.events
+                .complete_message(&message, AgentMessageStatus::Completed)
+                .await?;
+            return Ok(talos_agent::SessionTurnResult::Completed {
+                stop_reason: talos_agent_api::AgentStopReason::EndTurn,
+            });
         }
         if matches!(self.execution.mode, TestAgentExecutionMode::ExecutionFailed) {
             return Err(TalosError::internal("injected Agent execution failure"));

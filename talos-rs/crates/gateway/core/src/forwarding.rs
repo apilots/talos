@@ -11,7 +11,7 @@ talos_app_protocol::gateway_method_policy! {
         DesktopComputerIdentity, DesktopComputerEnroll, ComputerLocal, EventUnsubscribe,
         TrajectoryCapabilities,
         TurnStart, ArtifactPublish, FileUpload, AuthLoginStart,
-        SwarmGet, SwarmBoardList, SwarmDecide,
+        SwarmStart, SwarmList, SwarmGet, SwarmBoardList, SwarmDecide,
         AutomationRead, AutomationCommandCatalog, AutomationResolveCommand, ComputerCreate,
         ComputerRename, ComputerDelete, ComputerSetStatus, ComputerRotateCredential,
         ProfileRead, SessionGet, SessionPatch, SessionDelete,

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/shared/ui/Button";
 import { Input } from "@/shared/ui/Input";
 import { Select } from "@/shared/ui/Select";
+import { useSwarmSource } from "../source";
 import { BOARD_POST_KINDS } from "../swarmBoardHelpers";
 
 interface SwarmBoardFiltersProps {
@@ -38,6 +39,7 @@ export function SwarmBoardFilters({
 }: SwarmBoardFiltersProps) {
   const { t } = useTranslation("swarm");
 
+  const extendedFilters = !useSwarmSource().plainBoard;
   const kindOptions = [
     { value: ALL_OPTION, label: t("board.allKinds") },
     ...BOARD_POST_KINDS.map((kind) => ({ value: kind, label: t(`kind.${kind}`) })),
@@ -64,29 +66,29 @@ export function SwarmBoardFilters({
             onChange={(event) => onSearchChange(event.target.value)}
           />
         </div>
-        <Select
+        {extendedFilters && <Select
           aria-label={t("board.filterKind")}
           className="h-8 w-auto min-w-[112px] rounded-lg px-2 text-xs"
           options={kindOptions}
           value={kindFilter || ALL_OPTION}
           onValueChange={(value) => onKindChange(value === ALL_OPTION ? "" : value)}
-        />
+        />}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Select
+        {extendedFilters && <Select
           aria-label={t("board.filterSender")}
           className="h-8 w-auto min-w-[120px] rounded-lg px-2 text-xs"
           options={senderItems}
           value={sender || ALL_OPTION}
           onValueChange={(value) => onSenderChange(value === ALL_OPTION ? "" : value)}
-        />
-        <Select
+        />}
+        {extendedFilters && <Select
           aria-label={t("board.filterRecipient")}
           className="h-8 w-auto min-w-[128px] rounded-lg px-2 text-xs"
           options={recipientItems}
           value={recipient || ALL_OPTION}
           onValueChange={(value) => onRecipientChange(value === ALL_OPTION ? "" : value)}
-        />
+        />}
         <Button
           type="button"
           variant={follow ? "primary" : "secondary"}

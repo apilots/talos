@@ -22,6 +22,8 @@ fn json_schema_fixture_is_current() {
         assert!(results.contains_key(method), "missing result for {method}");
     }
     for (method, name) in [
+        ("swarm/start", "SwarmTaskSnapshot"),
+        ("swarm/list", "SwarmListResponse"),
         ("swarm/get", "SwarmTaskSnapshot"),
         ("swarm/board/list", "SwarmBoardPage"),
         ("swarm/decide", "SwarmTaskSnapshot"),

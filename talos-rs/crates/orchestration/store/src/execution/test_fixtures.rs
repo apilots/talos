@@ -312,6 +312,19 @@ pub async fn start_with_binding(
     project: Option<&str>,
     at: i64,
 ) -> AgentSessionContext {
+    admit_named_turn(store, &binding, project, at, "turn")
+        .await
+        .unwrap();
+    binding
+}
+
+pub async fn admit_named_turn(
+    store: &super::SqliteExecutionStore,
+    binding: &AgentSessionContext,
+    project: Option<&str>,
+    at: i64,
+    turn: &str,
+) -> TalosResult<()> {
     let name = &binding.session_id;
     use agent_protocol::{AgentContext, AgentRunIntent, AgentRunParams};
     use talos_agent_api::AgentTurnStarted;
@@ -320,6 +333,7 @@ pub async fn start_with_binding(
         unreachable!()
     };
     params.input.created_at = at;
+    params.input.turn_id = turn.into();
     let run = AgentExecutionCommand::Run {
         params: Box::new(AgentRunParams {
             session_input: None,
@@ -330,7 +344,7 @@ pub async fn start_with_binding(
                 tree_identity: SessionTreeIdentity::Primary,
                 history_cursor: None,
                 session: binding.clone(),
-                turn_id: "turn".into(),
+                turn_id: turn.into(),
                 project_id: project.map(str::to_owned),
                 working_directory: None,
                 environment: None,
@@ -346,13 +360,11 @@ pub async fn start_with_binding(
         }),
     };
     let mut started = event(1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
-    started.identity = AgentTurnRef::new(name, "turn");
+    started.identity = AgentTurnRef::new(name, turn);
     started.occurred_at = at;
     store
-        .admit(&binding, &run, vec![started], &checkpoint(1))
+        .admit(binding, &run, vec![started], &checkpoint(1))
         .await
-        .unwrap();
-    binding
 }
 
 pub async fn delivery_cursor(

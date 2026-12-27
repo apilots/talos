@@ -96,7 +96,7 @@ export function SwarmBoardPostRow({
             })}
           </span>
         ) : null}
-        <Badge className="px-1.5 py-0 text-[10px]">{t(`kind.${post.kind}`)}</Badge>
+        {post.kind && <Badge className="px-1.5 py-0 text-[10px]">{t(`kind.${post.kind}`)}</Badge>}
         {post.outcome ? (
           <Badge tone={postOutcomeTone(post.outcome)} className="px-1.5 py-0 text-[10px]">
             {t(`outcome.${post.outcome}`)}
@@ -111,7 +111,7 @@ export function SwarmBoardPostRow({
             {t("board.replyTo", { seq: post.replyToSeq })}
           </button>
         ) : null}
-        <time className="ml-auto tabular-nums text-[11px] text-muted">{formatSwarmTimestamp(post.createdAt)}</time>
+        {post.createdAt != null && <time className="ml-auto tabular-nums text-[11px] text-muted">{formatSwarmTimestamp(post.createdAt)}</time>}
       </div>
       <MarkdownRenderer
         className={cn(

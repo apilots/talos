@@ -3,11 +3,11 @@ use crate::file::{FileService, InvocationFiles};
 use crate::turns::SessionResources;
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::session::{SessionBinding, SessionStore};
+use talos_store::session::{SessionBinding, SessionStore, SqliteSessionStore};
 
 /// Bind both file capabilities to the persisted owner before exposing either one.
 pub fn local_session_resources(
-    sessions: Arc<dyn SessionStore>,
+    sessions: Arc<SqliteSessionStore>,
     files: Arc<FileService>,
 ) -> impl Fn(
     agent_protocol::AgentSessionContext,
@@ -23,23 +23,27 @@ pub fn local_session_resources(
             Ok(SessionResources {
                 attachment_reader: files.clone(),
                 tool_image_store: files,
-                session_owner: Some(record.user_id),
+                session_owner: (record.id == context.session_id).then_some(record.user_id),
             })
         })
     }
 }
 
 async fn authorize_local_session(
-    sessions: &dyn SessionStore,
+    sessions: &SqliteSessionStore,
     context: &agent_protocol::AgentSessionContext,
 ) -> TalosResult<SessionBinding> {
     let session_id = &context.session_id;
-    let session = sessions
-        .get_session_record(session_id)
-        .await?
-        .ok_or_else(|| TalosError::new(ErrorCode::SessionNotFound, "Session was not found"))?;
+    let session = match sessions.get_session_record(session_id).await? {
+        Some(session) => session,
+        None if context.definition.is_none() && context.bound_agent_id.is_none() => sessions
+            .swarm_resource_source(session_id)
+            .await?
+            .ok_or_else(|| TalosError::new(ErrorCode::SessionNotFound, "Session was not found"))?,
+        None => return Err(denied()),
+    };
     let namespace = sessions
-        .get_workspace_user_id(session_id)
+        .get_workspace_user_id(&session.id)
         .await?
         .unwrap_or_else(|| session.user_id.clone());
     if context.provider_kind != session.provider_kind

@@ -88,6 +88,14 @@ const COMMANDS: &[CommandSpec] = {
             "Manage owner-scoped Jobs: /jobs <computer> list|pause|resume|run-once [id]",
             Local,
         ),
+        CommandSpec {
+            args: " [objective]",
+            ..CommandSpec::new("swarm", "Preview a coordinated plan", Passthrough)
+        },
+        CommandSpec {
+            args: " [task ID]",
+            ..CommandSpec::new("swarms", "List tasks or review one plan", Local)
+        },
     ]
 };
 

@@ -5,7 +5,6 @@ type ParamGuard = (params: unknown) => boolean;
 export type DesktopRendererMethod = Exclude<
   AppProtocol.ClientMethod,
   "initialize" | "computer/local" | "computer/create" | "computer/rotateCredential"
-  | "swarm/get" | "swarm/board/list" | "swarm/decide"
 >;
 
 const mcpDefinitionRef = (value: unknown) => isRecord(value) && value.type === "plugin" && typeof value.installId === "string";
@@ -283,6 +282,18 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
   },
   "session/history": sessionParams,
   "session/subagents": sessionParams,
+  "swarm/list": sessionParams,
+  "swarm/get": (value) => sessionParams(value) && hasString(value, "taskId"),
+  "swarm/start": (value) => sessionParams(value) && hasString(value, "objective") && hasString(value, "clientRequestId"),
+  "swarm/board/list": (value) => isRecord(value) && sessionParams(value) && hasString(value, "taskId") && isRecord(value.page),
+  "swarm/decide": (value) => {
+    if (!isRecord(value) || !sessionParams(value) || !isRecord(value.decision)) return false;
+    const { action, expectedRevision } = value.decision;
+    return hasString(value.decision, "taskId") && hasString(value.decision, "clientRequestId")
+      && isRecord(expectedRevision) && Number.isSafeInteger(expectedRevision.objectiveRevision)
+      && Number.isSafeInteger(expectedRevision.planRevision)
+      && (action === "confirm" || action === "reject" || action === "cancel" || (isRecord(action) && isRecord(action.edit)));
+  },
   "session/list": emptyParams,
   "session/count": (params) => isRecord(params) && Object.keys(params).length === 0,
   "session/patch": sessionParams,

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { Button } from "@/shared/ui/Button";
+import { useSwarmSource } from "../source";
 import { Input, Textarea } from "@/shared/ui/Input";
 import { useStartSwarmMutation } from "../hooks/useSwarmQueries";
 
@@ -16,6 +17,7 @@ interface SwarmStartFormProps {
 
 export function SwarmStartForm({ sessionId, loadError, onStarted, onCancel }: SwarmStartFormProps) {
   const { t } = useTranslation("swarm");
+  const configurable = !useSwarmSource().objectiveOnly;
   const startMutation = useStartSwarmMutation(sessionId);
   const [objective, setObjective] = useState("");
   const [maxConcurrency, setMaxConcurrency] = useState("4");
@@ -40,7 +42,7 @@ export function SwarmStartForm({ sessionId, loadError, onStarted, onCancel }: Sw
           if (!text || startMutation.isPending) return;
           const parsed = Number.parseInt(maxConcurrency, 10);
           startMutation.mutate(
-            { objective: text, maxConcurrency: Number.isFinite(parsed) && parsed > 0 ? parsed : 4 },
+            { objective: text, maxConcurrency: configurable ? (Number.isFinite(parsed) && parsed > 0 ? parsed : 4) : null },
             {
               onSuccess: (response) => {
                 setObjective("");
@@ -60,7 +62,7 @@ export function SwarmStartForm({ sessionId, loadError, onStarted, onCancel }: Sw
             onChange={(event) => setObjective(event.target.value)}
           />
         </label>
-        <label className="block space-y-1 text-xs">
+        {configurable && <label className="block space-y-1 text-xs">
           <span className="font-medium text-ink">{t("start.maxConcurrencyLabel")}</span>
           <Input
             type="number"
@@ -70,7 +72,7 @@ export function SwarmStartForm({ sessionId, loadError, onStarted, onCancel }: Sw
             value={maxConcurrency}
             onChange={(event) => setMaxConcurrency(event.target.value)}
           />
-        </label>
+        </label>}
         {startMutation.error ? (
           <p role="alert" className="text-xs text-danger">
             {userVisibleErrorMessage(startMutation.error, t("errors.actionFailed"))}

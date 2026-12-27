@@ -172,7 +172,7 @@ describe("TalosClient omitted-nodeId aggregation on relay connection planes", ()
       return Promise.reject(new Error(`Unexpected ${url}`));
     });
 
-    const client = createClient(request as HttpAdapter["request"], { relay: true, sessionArtifacts: false });
+    const client = createClient(request as HttpAdapter["request"], { relay: true, sessionArtifacts: false, swarm: false });
     const projects = await client.projects.listAllComputers();
     expect(projects.items.map((entry) => entry.item.project_id)).toEqual(["p1"]);
     expect(projects.unavailableComputers).toEqual([
@@ -210,7 +210,7 @@ describe("TalosClient omitted-nodeId aggregation on relay connection planes", ()
     await expect(localClient.projects.list({})).resolves.toMatchObject({ projects: [{ project_id: "p1" }] });
     await expect(localClient.sessions.list()).resolves.toMatchObject({ sessions: [{ id: "s1" }] });
 
-    const relayClient = createClient(request as HttpAdapter["request"], { relay: true, sessionArtifacts: false });
+    const relayClient = createClient(request as HttpAdapter["request"], { relay: true, sessionArtifacts: false, swarm: false });
     await relayClient.agents.list({ nodeId: "comp-a" });
     await relayClient.projects.list({ nodeId: "comp-a" });
     await relayClient.forComputer("comp-a").sessions.list();

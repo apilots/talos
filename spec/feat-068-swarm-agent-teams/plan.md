@@ -18,10 +18,17 @@ Each stage is independently reviewable. Keep unavailable actions hidden and pres
 2. Enable the [Swarm Skill](../../talos-rs/crates/action/skills/builtins/swarm/SKILL.md) and Session entry only after FEAT-070 stage 5 supplies shared resource registration and on-demand delivery. Core persistence and controls can ship independently. Verify both Kernel and ACP delivery through the shared catalog.
 3. Keep [Agent Work #295](../feat-067-agent-work/design.md) independent. Only future Personal Agent delegation needs its admission and authorization. Recheck Primary and Work exclusions when those Session kinds become available.
 
+## Session activation and serial dispatch checkpoint
+
+- Register only the Swarm document in FEAT-070’s shared portable list after stage 5 lands. Exercise selection through PluginManager, Kernel and ACP. Verify zero deliveries in surrounding ordinary Turns and one in a selected Turn.
+- Verify the Web menu next to Subagents, the empty form, slash collision handling, CLI and TUI review, cancellation, retry and stale revision checks. The owner adapter exposes only the implemented overview, board and member views.
+- Check isolated file binding, per-source serialization, duplicate admission, dependency ordering, interruption, missing wakes, terminal result validation and private recovery. Repeat against the merged main before updating #322.
+- Keep parallel worktrees, cross-provider assignment, automatic role sockets, quota handling, enforced verifier isolation and a single final report in the source timeline on the remaining acceptance list below.
+
 ## 0 · UI and spec baseline
 
 - Replace the Worker-era design and remove the old backend, SQL migrations, generated protocol, SDK extensions, Rust command handlers and prompt-based dispatch from the PR diff. Retain the Web views used by Desktop and the browser. Rebuild terminal commands against the shared CLI in stage 3.
-- Adapt the views to a typed, injectable source. Production has no adapter yet. Tests cover both languages, menu, tabs, board paging, graph, member inspection, approvals, reuse and confirmation without a second Turn. Restore a persisted Swarm workspace with no adapter and verify that no blank tab or action appears.
+- Adapt the views to a typed, injectable source. The owner adapter binds only when the source is eligible. Tests cover both languages, menu, tabs, board paging, graph, member inspection, approvals, reuse and confirmation without a second Turn. Restore a persisted Swarm workspace with no adapter and verify that no blank tab or action appears.
 - Run `python3 scripts/check_spec_registry.py`, `pnpm --dir talos-app check:repo`, Web type checking, lint and `pnpm --dir talos-app/web test Swarm`. The diff against main must contain no Rust, generated bindings or migrations.
 
 ## 1 · Prove the shared execution boundary
@@ -51,7 +58,7 @@ Production activation remains disabled. Qualify Server and embedded host admissi
 - Add the [Gateway command family](contracts.md) to `apps/cli`, retain `apps/tui` as binary owner and reuse a running Gateway. Test local JSON stdin, separate remote payload files and token stdin, stable request IDs, receipts and actionable errors. Wire the TUI slash entry, board rendering and controls to the shared operations. No duplicate terminal coordinator prompt.
 - Register one workflow document through PluginManager and talos-skills. Use their catalog, state, prompt budget and selection tests. Verify independent enablement, disabled and shadowed copies, native discovery versus one-time delivery and the separate role check. Prove a nested CLI acquires no Home lease, starts no runtime, leaves the host alive and cannot bypass confirmation. Run `just test -p talos-cli` and the TUI and adapter suites.
 - Test TUI raw Enter on collision, explicit Talos versus native dispatch, empty objective and cancellation. Ensure Exec input, quoted history, model output and another Skill never activate Talos Swarm.
-- Demonstrate one coordinator planning Turn, no member before confirmation and one reservation per assignment after duplicate confirmation or a disconnected client. Keep production dispatch disabled until stage 4.
+- Verify one persisted preview, no member before confirmation and one reservation per assignment after duplicate confirmation or a disconnected client. Do not require a model call for the bounded preview.
 
 ## 4 · Dispatch, settle and recover
 

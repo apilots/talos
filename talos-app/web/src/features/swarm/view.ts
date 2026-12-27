@@ -16,7 +16,7 @@ export interface SwarmDraft {
 
 interface Assignment {
   role: SwarmMemberRole;
-  workspaceMode: "inherit" | "worktree";
+  workspaceMode?: "inherit" | "worktree";
   ownedPaths: string[];
   exclusions: string[];
   modelSelection?: AppProtocol.ModelSelection | null;
@@ -25,6 +25,8 @@ interface Assignment {
 export interface SwarmPlanMemberSpec extends Assignment {
   name: string;
   responsibility: string;
+  dependsOn?: string[];
+  memberId?: string;
 }
 
 interface Milestone {
@@ -38,6 +40,8 @@ interface Milestone {
 
 export interface SwarmSummary extends Milestone {
   revision: number;
+  expectedRevision?: AppProtocol.SwarmRevision;
+  projection?: "task" | "full";
   coordinatorSessionId: string;
   planPreview: (SwarmDraft & {
     members: SwarmPlanMemberSpec[];
@@ -45,11 +49,11 @@ export interface SwarmSummary extends Milestone {
     costWarning?: string | null;
     rationale?: string | null;
   }) | null;
-  maxConcurrency: number;
+  maxConcurrency?: number;
   budget: SwarmDraft["budget"];
   coordinatorLastReadSeq: number;
   lastBoardAt: number | null;
-  createdAt: number;
+  createdAt?: number;
   closedAt: number | null;
 }
 
@@ -67,6 +71,8 @@ export interface SwarmMemberInfo extends Assignment {
   memberName: string;
   revision: number;
   completed: boolean;
+  progress?: "pending" | "running" | "completed" | "failed";
+  assignmentId?: string;
   availableModels?: { label: string; selection: AppProtocol.ModelSelection }[];
   sessionId: string | null;
   worktreeCheckoutRoot: string | null;
@@ -78,7 +84,7 @@ export interface SwarmMemberInfo extends Assignment {
   pendingActionId: string | null;
   lastReadSeq: number;
   lastPostSeq: number;
-  createdAt: number;
+  createdAt?: number;
   removedAt: number | null;
 }
 
@@ -104,10 +110,10 @@ export interface SwarmBoardPost {
   seq: number;
   sender: string;
   recipients: string[];
-  kind: SwarmBoardPostKind;
+  kind?: SwarmBoardPostKind;
   outcome: SwarmBoardPostOutcome | null;
   replyToSeq: number | null;
   body: string;
   evidence: SwarmEvidence | null;
-  createdAt: number;
+  createdAt?: number;
 }

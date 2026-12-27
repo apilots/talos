@@ -8,8 +8,11 @@ CREATE TABLE swarm_tasks (
     objective_revision INTEGER NOT NULL,
     plan_revision INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'planning'
-        CHECK (status IN ('planning', 'pendingConfirmation', 'active', 'cancelling', 'cancelled')),
-    plan_json TEXT
+        CHECK (status IN ('planning', 'pendingConfirmation', 'active', 'cancelling', 'cancelled', 'completed', 'failed')),
+    plan_json TEXT,
+    -- Only owner starts opt in to automatic, single-Turn dispatch.
+    start_request_id TEXT,
+    UNIQUE(source_id, source_generation, account_id, computer_id, start_request_id)
 );
 
 CREATE INDEX swarm_source ON swarm_tasks(source_id);
@@ -19,6 +22,7 @@ CREATE TABLE swarm_assignments (
     member_id TEXT NOT NULL,
     assignment_id TEXT NOT NULL,
     session_id TEXT UNIQUE REFERENCES sessions(session_key) ON DELETE SET NULL,
+    state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','running','completed','failed')),
     provisioned INTEGER NOT NULL DEFAULT 0 CHECK (provisioned IN (0, 1)),
     generation INTEGER NOT NULL,
     objective_revision INTEGER NOT NULL,

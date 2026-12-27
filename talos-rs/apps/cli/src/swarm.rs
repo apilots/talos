@@ -6,7 +6,22 @@ use talos_types::swarm::{BoardPageRequest, BoardRequest, MAX_FRAME_BYTES};
 
 #[derive(Subcommand)]
 pub(crate) enum SwarmCommand {
-    #[command(subcommand)]
+    /// Preview a plan for an existing Session. Confirmation is a separate action.
+    Start {
+        #[arg(long)]
+        session: String,
+        /// Supply the same ID when retrying a request after a lost response.
+        #[arg(long)]
+        request_id: Option<String>,
+        #[arg(required = true, num_args = 1.., value_parser = nonblank)]
+        objective: Vec<String>,
+    },
+    /// List this Session's tasks and their current plans.
+    List {
+        #[arg(long)]
+        session: String,
+    },
+    #[command(subcommand, hide = true)]
     Board(BoardCommand),
     /// Display the current plan and assignment reservations.
     Status(Target),
@@ -23,6 +38,13 @@ pub(crate) enum SwarmCommand {
         #[arg(long)]
         input_file: std::path::PathBuf,
     },
+}
+
+fn nonblank(value: &str) -> Result<String, &'static str> {
+    if value.trim().is_empty() {
+        return Err("Provide a non-empty objective.");
+    }
+    Ok(value.to_owned())
 }
 
 #[derive(clap::Args)]
@@ -96,6 +118,31 @@ pub(super) async fn execute_owner(
     let request = match command {
         SwarmCommand::Board(_) => {
             return Err("Board commands require the private role channel.".into())
+        }
+        SwarmCommand::Start {
+            session,
+            objective,
+            request_id,
+        } => {
+            let result = client
+                .start_swarm(talos_sdk::SwarmStartRequest {
+                    session_id: session,
+                    objective: objective.join(" ").trim().to_owned(),
+                    client_request_id: request_id
+                        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+                })
+                .await?;
+            writeln!(out, "{}", serde_json::to_string(&result)?)?;
+            return Ok(());
+        }
+        SwarmCommand::List { session } => {
+            let result = client
+                .list_swarms(talos_sdk::SwarmListRequest {
+                    session_id: session,
+                })
+                .await?;
+            writeln!(out, "{}", serde_json::to_string(&result)?)?;
+            return Ok(());
         }
         SwarmCommand::Status(target) => {
             let result = client

@@ -1,5 +1,6 @@
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render } from "@testing-library/react";
+import { renderWithQueryClient as render } from "@/shared/test/query-wrapper";
+import { act, cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { MemoryRouter, Routes, Route, Link } from "react-router-dom";
 import { StrictMode, useEffect } from "react";

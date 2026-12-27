@@ -52,6 +52,8 @@ interface GatewayRpcResults {
   "session/send": AppProtocol.SessionSendResponse;
   "session/rebuildView": AppProtocol.SessionRebuildViewResponse;
   "session/activity": AppProtocol.SessionActivityResponse;
+  "swarm/start": AppProtocol.SwarmTaskSnapshot;
+  "swarm/list": AppProtocol.SwarmListResponse;
   "swarm/get": AppProtocol.SwarmTaskSnapshot;
   "swarm/board/list": AppProtocol.SwarmBoardPage;
   "swarm/decide": AppProtocol.SwarmTaskSnapshot;
@@ -471,6 +473,14 @@ export abstract class GeneratedGatewayClient {
 
   sessionActivity(request: GatewayRpcMethodMap["session/activity"]["params"]) {
     return this.call("session/activity", request);
+  }
+
+  startSwarm(request: GatewayRpcMethodMap["swarm/start"]["params"]) {
+    return this.call("swarm/start", request);
+  }
+
+  listSwarms(request: GatewayRpcMethodMap["swarm/list"]["params"]) {
+    return this.call("swarm/list", request);
   }
 
   getSwarm(request: GatewayRpcMethodMap["swarm/get"]["params"]) {

@@ -170,7 +170,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         nodes: node_store.clone(),
     });
     execution.use_local_resources(talos_service::local_session_resources(
-        session_store.clone(),
+        session_store_impl.clone(),
         file_service,
     ));
     service.reconcile_interrupted_deliveries().await?;

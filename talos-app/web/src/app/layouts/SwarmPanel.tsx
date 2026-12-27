@@ -73,7 +73,7 @@ function ConnectedSwarmPanel({
   } | null>(null);
 
   const selectedId = swarmWindow ? swarmWindow.swarmId : (fallbackSwarmId ?? initialSwarmId);
-  const creatingNew = creatingFromRevision !== null && creatingFromRevision === workspaceFocusRevision;
+  const creatingNew = swarmWindow?.create || creatingFromRevision === workspaceFocusRevision;
 
   const selectSwarm = (swarmId: string) => {
     if (swarmWindow) {
@@ -96,7 +96,7 @@ function ConnectedSwarmPanel({
       : null;
 
   const detailQuery = useSwarmDetailQuery(sessionId, activeSwarmId, visible && Boolean(activeSwarmId));
-  const detail = detailQuery.data;
+  const detail = detailQuery.error ? undefined : detailQuery.data;
   const activeSummary = detail?.swarm ?? swarms.find((entry) => entry.swarmId === activeSwarmId);
   const live = isLiveSwarmStatus(activeSummary?.status);
   const hasAnyLiveSwarm = live || swarms.some((entry) => isLiveSwarmStatus(entry.status));
@@ -104,7 +104,7 @@ function ConnectedSwarmPanel({
   const summaryBoard = useSwarmBoardQuery(
     sessionId,
     activeSwarmId,
-    { afterSeq: null, beforeSeq: latestSeq > 0 ? latestSeq + 1 : null, limit: 100 },
+    { afterSeq: null, beforeSeq: latestSeq > 0 ? latestSeq + 1 : null, limit: activeSummary?.projection === "task" ? 50 : 100 },
     { enabled: visible && Boolean(activeSwarmId && detail) && (tab === "overview" || tab === "graph"), live },
   );
 
@@ -117,7 +117,10 @@ function ConnectedSwarmPanel({
     return (
       <SwarmStartForm
         loadError={listQuery.error}
-        onCancel={swarms.length > 0 ? () => setCreatingFromRevision(null) : undefined}
+        onCancel={swarms.length > 0 ? () => {
+          setCreatingFromRevision(null);
+          if (swarmWindow?.create && activeSwarmId) selectSwarm(activeSwarmId);
+        } : undefined}
         onStarted={(swarm) => {
           setCreatingFromRevision(null);
           selectSwarm(swarm.swarmId);
@@ -128,7 +131,8 @@ function ConnectedSwarmPanel({
     );
   }
 
-  const tabs: ReadonlyArray<SwarmTab> = ["overview", "board", "members", "graph"];
+  const tabs: ReadonlyArray<SwarmTab> = activeSummary?.projection === "task"
+    ? ["overview", "board", "members"] : ["overview", "board", "members", "graph"];
   const tabCount = (item: SwarmTab): number | null => {
     if (!detail) return null;
     if (item === "board") return detail.swarm.latestSeq;
@@ -247,7 +251,7 @@ function ConnectedSwarmPanel({
         })}
       </div>
 
-      <div key={JSON.stringify([activeSwarmId, detail?.swarm.revision])} className="min-h-0 flex-1 overflow-y-auto">
+      <div key={JSON.stringify([activeSwarmId, detail?.swarm.expectedRevision ?? detail?.swarm.revision])} className="min-h-0 flex-1 overflow-y-auto">
         {detailQuery.error ? (
           <div className="p-4 text-xs text-danger" role="alert">
             {userVisibleErrorMessage(detailQuery.error, t("errors.loadFailed"))}
@@ -261,12 +265,12 @@ function ConnectedSwarmPanel({
             cancelling={cancelMutation.isPending}
             confirming={confirmMutation.isPending}
             members={detail.members}
-            onCancel={() => cancelMutation.mutate({ swarmId: detail.swarm.swarmId, revision: detail.swarm.revision })}
-            onConfirm={() => confirmMutation.mutate({ swarmId: detail.swarm.swarmId, revision: detail.swarm.revision })}
+            onCancel={() => cancelMutation.mutate({ swarmId: detail.swarm.swarmId, revision: detail.swarm.revision, expectedRevision: detail.swarm.expectedRevision })}
+            onConfirm={() => confirmMutation.mutate({ swarmId: detail.swarm.swarmId, revision: detail.swarm.revision, expectedRevision: detail.swarm.expectedRevision })}
             onJumpToBoard={jumpToBoard}
             onJumpToMember={jumpToMember}
             onOpenAllMembers={openAllMembers}
-            onOpenMemberDetail={openMemberDetail}
+            onOpenMemberDetail={detail.swarm.projection === "task" ? jumpToMember : openMemberDetail}
             rootSession={rootSession}
             sessionId={sessionId}
             swarm={detail.swarm}

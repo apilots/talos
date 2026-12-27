@@ -85,6 +85,18 @@ impl Drop for SessionSubscription {
 
 #[async_trait]
 pub trait GatewayClient: Send + Sync {
+    async fn list_swarms(
+        &self,
+        request: talos_sdk::SwarmListRequest,
+    ) -> TalosResult<talos_types::swarm::SwarmListResponse>;
+    async fn start_swarm(
+        &self,
+        request: talos_sdk::SwarmStartRequest,
+    ) -> TalosResult<talos_types::swarm::TaskSnapshot>;
+    async fn decide_swarm(
+        &self,
+        request: talos_sdk::SwarmDecideRequest,
+    ) -> TalosResult<talos_types::swarm::TaskSnapshot>;
     fn owns_foreground_automation(&self) -> bool;
     async fn advance_foreground_automation(
         &self,
@@ -287,6 +299,27 @@ impl SdkRequestSource for EmbeddedServerClient {
 
 #[async_trait]
 impl<C: SdkRequestSource> GatewayClient for C {
+    async fn list_swarms(
+        &self,
+        request: talos_sdk::SwarmListRequest,
+    ) -> TalosResult<talos_types::swarm::SwarmListResponse> {
+        let mut client = self.request().await;
+        SdkGatewayClient::list_swarms(client.client(), request).await
+    }
+    async fn start_swarm(
+        &self,
+        request: talos_sdk::SwarmStartRequest,
+    ) -> TalosResult<talos_types::swarm::TaskSnapshot> {
+        let mut client = self.request().await;
+        SdkGatewayClient::start_swarm(client.client(), request).await
+    }
+    async fn decide_swarm(
+        &self,
+        request: talos_sdk::SwarmDecideRequest,
+    ) -> TalosResult<talos_types::swarm::TaskSnapshot> {
+        let mut client = self.request().await;
+        SdkGatewayClient::decide_swarm(client.client(), request).await
+    }
     fn owns_foreground_automation(&self) -> bool {
         self.foreground_owner()
             .is_some_and(EmbeddedServerClient::owns_foreground_automation)

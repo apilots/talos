@@ -131,6 +131,7 @@ pub struct AppProtocolSchemaRoot {
     pub trajectory_readpayload_response: talos_agent_api::trajectory::TrajectoryReadPayloadResponse,
     pub trajectory_payload: talos_agent_api::trajectory::TrajectoryPayload,
     pub session_activity_response: talos_types::SessionActivityResponse,
+    pub swarm_list_response: talos_types::swarm::SwarmListResponse,
     pub swarm_task_snapshot: talos_types::swarm::TaskSnapshot,
     pub swarm_board_page: talos_types::swarm::BoardPage,
     pub session_subagents_response: talos_types::SessionSubagentsResponse,

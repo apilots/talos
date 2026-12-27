@@ -9,7 +9,9 @@ use talos_types::swarm::{
 use talos_types::AgentProviderKind;
 
 mod control;
+mod dispatch;
 mod lifecycle;
+mod start;
 
 type Tx<'a> = Transaction<'a, Sqlite>;
 
@@ -37,12 +39,12 @@ async fn root(
 ) -> TalosResult<AgentProviderKind> {
     // Older bindings predate session_kind. A registered automation context alone
     // is normal for interactive Sessions, so inspect definitions and the original Run.
-    let (provider, binding): (String, String) = sqlx::query_as(
+    let (provider, binding): (String, Option<String>) = sqlx::query_as(
         "UPDATE sessions SET generation = generation
          WHERE session_key = ? AND generation = ? AND (? IS NULL OR active_turn_id = ?)
            AND user_id = ? AND COALESCE(workspace_user_id, user_id) = ?
-           AND binding_json IS NOT NULL AND retired = 0 AND read_only = 0
-           AND tree_root_session_id IS NULL
+           AND retired = 0 AND read_only = 0
+           AND tree_root_session_id IS NULL AND (binding_json IS NOT NULL OR active_turn_id IS NULL)
            AND NOT EXISTS (SELECT 1 FROM child_sessions WHERE session_id = sessions.session_key)
            AND NOT EXISTS (SELECT 1 FROM agents WHERE pending = 0 AND conversation_session_id = sessions.session_key)
            AND COALESCE(json_extract(binding_json, '$.session_kind'), 'standard') = 'standard'
@@ -73,6 +75,12 @@ async fn root(
     .await
     .map_err(database_error)?
     .ok_or_else(TalosError::authorization_denied)?;
+    // An existing, idle source can be reviewed before its first Harness admission.
+    // An executing role always needs a matching durable binding.
+    let Some(binding) = binding else {
+        require(turn.is_none())?;
+        return AgentProviderKind::parse(&provider);
+    };
     let session: agent_protocol::AgentSessionContext = super::decode(&binding)?;
     require(
         session.session_id == id

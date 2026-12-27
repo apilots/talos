@@ -67,7 +67,7 @@ export function SwarmOverviewTeamStrip({
         </button>
         {standingMembers.map((member) => (
           <button
-            key={member.memberName}
+            key={member.memberId}
             type="button"
             data-team-chip={member.memberName}
             onClick={() => onOpenMemberDetail?.(member.memberName)}

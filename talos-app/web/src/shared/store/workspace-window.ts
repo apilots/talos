@@ -8,7 +8,7 @@ export type WorkspaceWindow =
   | { kind: "computer"; nodeId: string }
   | { kind: "file"; fileId: string; nodeId?: string; position?: FilePreviewPosition }
   | { kind: "subagents"; sessionId: string; listRevision?: number }
-  | { kind: "swarm"; sessionId: string; swarmId?: string }
+  | { kind: "swarm"; sessionId: string; swarmId?: string; create?: boolean }
   | { kind: "sessionFile"; sessionId: string; path: string; position?: FilePreviewPosition }
   | { kind: "webpage"; id: string; url: string; title?: string };
 

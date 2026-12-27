@@ -4,11 +4,22 @@ use super::*;
 use crate::execution::{decode, encode};
 use sha2::{Digest, Sha256};
 use talos_types::swarm::{
-    OwnerAction, PlanDecision, Reservation, SwarmOwner, SwarmPlan, TaskSnapshot, TaskStatus,
+    MemberProgress, OwnerAction, PlanDecision, Reservation, SwarmOwner, SwarmPlan, TaskSnapshot,
+    TaskStatus,
 };
 use uuid::Uuid;
 
-fn conflict() -> TalosError {
+pub(super) fn validate_request_id(id: &str) -> TalosResult<()> {
+    if id.is_empty() || id.len() > 128 || id.trim() != id || id.contains(char::is_control) {
+        return Err(TalosError::new(
+            ErrorCode::InvalidRequest,
+            "Invalid Swarm request ID.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn conflict() -> TalosError {
     TalosError::new(
         ErrorCode::Conflict,
         "Swarm state changed. Refresh the task before continuing.",
@@ -16,7 +27,11 @@ fn conflict() -> TalosError {
 }
 
 // Reserve the writer and check the live source before returning even an old receipt.
-async fn check_owner(tx: &mut Tx<'_>, owner: &SwarmOwner, maintenance: bool) -> TalosResult<i64> {
+pub(super) async fn check_owner(
+    tx: &mut Tx<'_>,
+    owner: &SwarmOwner,
+    maintenance: bool,
+) -> TalosResult<i64> {
     require(!matches!(
         owner.account_id.as_str(),
         "" | "anonymous" | talos_types::LOCAL_COMPUTER_ID
@@ -44,7 +59,7 @@ async fn check_owner(tx: &mut Tx<'_>, owner: &SwarmOwner, maintenance: bool) -> 
     Ok(generation)
 }
 
-async fn snapshot(
+pub(super) async fn snapshot(
     tx: &mut Tx<'_>,
     owner: &SwarmOwner,
     generation: i64,
@@ -66,9 +81,10 @@ async fn snapshot(
     .map_err(database_error)?
     .ok_or_else(TalosError::authorization_denied)?;
     let (objective, objective_revision, plan_revision, status, plan, latest) = row;
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT member_id, assignment_id FROM swarm_assignments WHERE task_id=? AND revoked=0
-         AND objective_revision=? AND plan_revision=? ORDER BY member_id",
+    let rows: Vec<(String, String, String, bool)> = sqlx::query_as(
+        "SELECT member_id, assignment_id, json_quote(state), revoked FROM swarm_assignments WHERE task_id=?
+         AND objective_revision=? AND plan_revision=?
+         AND (revoked=0 OR state IN ('completed','failed')) ORDER BY member_id",
     )
     .bind(task)
     .bind(objective_revision)
@@ -85,9 +101,20 @@ async fn snapshot(
         },
         status: decode(&status)?,
         plan: plan.as_deref().map(decode).transpose()?,
+        // A revoked, unfinished reservation has no active execution to project.
+        progress: rows
+            .iter()
+            .map(|(id, _, state, _)| {
+                Ok(MemberProgress {
+                    member_id: id.clone(),
+                    state: decode(state)?,
+                })
+            })
+            .collect::<TalosResult<_>>()?,
         reservations: rows
             .into_iter()
-            .map(|(member_id, assignment_id)| Reservation {
+            .filter(|row| !row.3)
+            .map(|(member_id, assignment_id, _, _)| Reservation {
                 member_id,
                 assignment_id,
             })
@@ -121,6 +148,17 @@ async fn apply(tx: &mut Tx<'_>, current: &TaskSnapshot, action: &OwnerAction) ->
             .map_err(database_error)?;
         }
         (PendingConfirmation, OwnerAction::Confirm) => {
+            // A second owner-started plan must not write the same source
+            // while another assignment is running or draining cancellation.
+            let busy: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM swarm_tasks t JOIN swarm_tasks other
+                 ON t.source_id=other.source_id AND t.source_generation=other.source_generation
+                 WHERE t.task_id=? AND t.start_request_id IS NOT NULL
+                 AND other.status IN ('active','cancelling') AND other.start_request_id IS NOT NULL)"
+            ).bind(task).fetch_one(&mut **tx).await.map_err(database_error)?;
+            if busy {
+                return Err(conflict());
+            }
             let plan = current.plan.as_ref().ok_or_else(conflict)?;
             for member in &plan.members {
                 sqlx::query(
@@ -217,12 +255,7 @@ impl SqliteExecutionStore {
         coordinator: Option<&RoleScope>,
     ) -> TalosResult<TaskSnapshot> {
         let id = &decision.client_request_id;
-        if id.is_empty() || id.len() > 128 || id.trim() != id || id.contains(char::is_control) {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Invalid Swarm request ID.",
-            ));
-        }
+        validate_request_id(id)?;
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         let generation = check_owner(
             &mut tx,

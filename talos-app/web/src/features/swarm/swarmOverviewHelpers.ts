@@ -128,7 +128,7 @@ export function deriveCompletionSummary(
       (member?.activityState === "pausedAuth" ||
         latest?.outcome === "failed" ||
         latest?.outcome === "blocked" ||
-        swarm.status === "failed");
+        (member?.progress ? member.progress === "failed" : swarm.status === "failed"));
     return {
       name,
       role: member?.role ?? spec?.role ?? "worker",

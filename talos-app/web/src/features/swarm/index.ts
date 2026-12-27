@@ -17,3 +17,5 @@ export {
 export { SwarmSource, useSwarmAvailable } from "./source";
 export type { SwarmSummary, SwarmMemberInfo, SwarmMemberActivityState, SwarmBoardPost } from "./view";
 export { countActiveRosterMembers, swarmStatusTone } from "./swarmPresentation";
+export { SwarmProvider, useCheckingSwarm } from "./SwarmProvider";
+export { useStartSwarmMutation } from "./hooks/useSwarmQueries";

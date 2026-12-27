@@ -1,4 +1,5 @@
 //! Swarm operations for the trusted host. Role callers receive only board access.
+mod dispatch;
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::SqliteExecutionStore;
@@ -101,6 +102,11 @@ impl crate::TalosService {
                     "Swarm cancellation is pending. Retry this request.",
                 ));
             }
+        }
+        if matches!(decision.action, OwnerAction::Confirm)
+            && receipt.status == talos_types::swarm::TaskStatus::Active
+        {
+            self.wake_swarm(owner, receipt.task_id.clone());
         }
         Ok(receipt)
     }
@@ -207,3 +213,6 @@ impl SwarmTurn {
 #[cfg(test)]
 #[path = "swarm_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod dispatch_tests;

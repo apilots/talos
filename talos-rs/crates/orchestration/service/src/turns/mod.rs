@@ -20,6 +20,7 @@ mod retry;
 mod service;
 mod settlement;
 mod start;
+mod swarm;
 mod timeline_writer;
 mod title;
 pub mod tools;

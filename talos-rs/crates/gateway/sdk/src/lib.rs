@@ -32,7 +32,10 @@ pub use connection::{
     connect_gateway, GatewayClientConfig, GatewayToken, LocalGatewayRegistration,
 };
 pub use swarm::{in_swarm_role, SwarmBoardClient};
-pub use talos_types::swarm::{SwarmBoardListRequest, SwarmDecideRequest, SwarmGetRequest};
+pub use talos_types::swarm::{
+    SwarmBoardListRequest, SwarmDecideRequest, SwarmGetRequest, SwarmListRequest,
+    SwarmListResponse, SwarmStartRequest,
+};
 
 pub use app_server::{AppServerClient, AppServerClientConfig, AppServerOwnership};
 pub use contract::{

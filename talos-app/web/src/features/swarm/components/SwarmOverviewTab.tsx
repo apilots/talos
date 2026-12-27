@@ -56,7 +56,7 @@ export function SwarmOverviewTab({
   const { t } = useTranslation("swarm");
   const plan = swarm.planPreview;
   const needsConfirmation = swarm.status === "pendingConfirmation" && !swarm.planConfirmed;
-  const canCancel = isLiveSwarmStatus(swarm.status);
+  const canCancel = isLiveSwarmStatus(swarm.status) && swarm.status !== "cancelling";
   const costWarning = plan?.costWarning?.trim() || (needsConfirmation ? t("overview.costWarningDefault") : null);
   const terminal = swarm.status === "completed" || swarm.status === "failed" || swarm.status === "cancelled";
   const summaryPost = terminal
@@ -85,9 +85,9 @@ export function SwarmOverviewTab({
         </div>
         <p className="mt-1.5 whitespace-pre-wrap text-sm leading-6 text-ink">{plan?.objective || swarm.objective}</p>
         <div className="mt-3 flex flex-wrap gap-2 text-xs text-muted">
-          <span className="rounded-md bg-surface px-2 py-0.5 tabular-nums">
+          {swarm.maxConcurrency && <span className="rounded-md bg-surface px-2 py-0.5 tabular-nums">
             {t("overview.maxConcurrency", { count: plan?.maxConcurrency ?? swarm.maxConcurrency })}
-          </span>
+          </span>}
           {swarm.budget?.maxTotalTokens ? (
             <span className="rounded-md bg-surface px-2 py-0.5 tabular-nums">
               {t("overview.budgetTokens", { count: swarm.budget.maxTotalTokens })}
@@ -113,13 +113,13 @@ export function SwarmOverviewTab({
         {needsConfirmation || canCancel ? (
           <div className="mt-3 flex flex-wrap gap-2">
             {needsConfirmation ? (
-              <Button type="button" variant="primary" className="h-8 px-3 py-1 text-xs" disabled={confirming || !plan} onClick={onConfirm}>
+              <Button type="button" variant="primary" className="h-8 px-3 py-1 text-xs" disabled={confirming || cancelling || !plan} onClick={onConfirm}>
                 <Check aria-hidden="true" size={13} />
                 {confirming ? t("card.confirming") : t("overview.confirmPlan")}
               </Button>
             ) : null}
             {canCancel ? (
-              <Button type="button" variant="danger" className="h-8 px-3 py-1 text-xs" disabled={cancelling} onClick={onCancel}>
+              <Button type="button" variant="danger" className="h-8 px-3 py-1 text-xs" disabled={confirming || cancelling} onClick={onCancel}>
                 <CircleSlash aria-hidden="true" size={13} />
                 {cancelling ? t("overview.cancelling") : t("overview.cancelSwarm")}
               </Button>
@@ -128,13 +128,15 @@ export function SwarmOverviewTab({
         ) : null}
       </section>
 
-      {sessionId && terminal ? (
+      {sessionId && terminal && swarm.projection !== "task" ? (
         <SwarmResumeForm members={members} sessionId={sessionId} swarm={swarm} />
       ) : null}
 
-      <SwarmOverviewRunning items={runningItems} onJumpToBoard={onJumpToBoard} onJumpToMember={onJumpToMember} />
+      {(runningItems.length > 0 || swarm.projection !== "task") && (
+        <SwarmOverviewRunning items={runningItems} onJumpToBoard={onJumpToBoard} onJumpToMember={onJumpToMember} />
+      )}
       <SwarmOverviewCompletion onJumpToMember={onJumpToMember} summary={completionSummary} />
-      <SwarmOverviewThreads groups={threadGroups} onJumpToBoard={onJumpToBoard} onJumpToMember={onJumpToMember} />
+      {swarm.projection !== "task" && <SwarmOverviewThreads groups={threadGroups} onJumpToBoard={onJumpToBoard} onJumpToMember={onJumpToMember} />}
 
       <section className="rounded-xl border border-border bg-card p-3.5">
         <h3 className="text-xs font-medium uppercase tracking-wide text-muted">{t("overview.planSplit")}</h3>
@@ -155,13 +157,16 @@ export function SwarmOverviewTab({
             ) : null}
             <div className="space-y-2">
               {plan.members.map((member) => (
-                <div key={member.name} className="rounded-lg border border-divider bg-surface/60 p-2.5 text-xs">
+                <div key={member.memberId ?? member.name} className="rounded-lg border border-divider bg-surface/60 p-2.5 text-xs">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-mono font-medium text-ink">@{member.name}</span>
                     <Badge className="px-1.5 py-0 text-[10px]">{t(`role.${member.role}`)}</Badge>
-                    <Badge className="px-1.5 py-0 text-[10px]">{t(`workspace.${member.workspaceMode}`)}</Badge>
+                    {member.workspaceMode && <Badge className="px-1.5 py-0 text-[10px]">{t(`workspace.${member.workspaceMode}`)}</Badge>}
                   </div>
                   <p className="mt-1 text-muted">{member.responsibility}</p>
+                  {member.dependsOn?.length ? <p className="mt-1 text-muted">
+                    {t("dependsOn")}: {member.dependsOn.map(id => plan.members.find(item => item.memberId === id)?.name ?? id).join(", ")}
+                  </p> : null}
                   {member.ownedPaths.length > 0 ? (
                     <p className="mt-1 font-mono text-[11px] text-muted">
                       {t("overview.ownedPaths")}: {member.ownedPaths.join(", ")}

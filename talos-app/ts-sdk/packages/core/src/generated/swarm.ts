@@ -14,11 +14,21 @@ export type SwarmBoardPost = { seq: number, sender: string, body: string, };
 
 export type SwarmBoardPage = { posts: Array<SwarmBoardPost>, latestSeq: number, hasMore: boolean, };
 
-export type SwarmTaskStatus = "planning" | "pendingConfirmation" | "active" | "cancelling" | "cancelled";
+export type SwarmTaskStatus = "planning" | "pendingConfirmation" | "active" | "cancelling" | "cancelled" | "completed" | "failed";
 
 export type SwarmReservation = { memberId: string, assignmentId: string, };
 
-export type SwarmTaskSnapshot = { taskId: string, revision: SwarmRevision, objective: string, status: SwarmTaskStatus, plan: SwarmPlan | null, reservations: Array<SwarmReservation>, latestSeq: number, };
+export type SwarmTaskSnapshot = { taskId: string, revision: SwarmRevision, objective: string, status: SwarmTaskStatus, plan: SwarmPlan | null, reservations: Array<SwarmReservation>, progress: Array<SwarmMemberProgress>, latestSeq: number, };
+
+export type SwarmMemberProgress = { memberId: string, state: SwarmMemberState, };
+
+export type SwarmMemberState = "pending" | "running" | "completed" | "failed";
+
+export type SwarmListRequest = { sessionId: string, };
+
+export type SwarmListResponse = { tasks: Array<SwarmTaskSnapshot>, enabled: boolean, };
+
+export type SwarmStartRequest = { sessionId: string, objective: string, clientRequestId: string, };
 
 export type SwarmOwnerAction = { "edit": SwarmPlan } | "confirm" | "reject" | "cancel";
 

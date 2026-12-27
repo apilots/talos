@@ -3,10 +3,27 @@ use crate::Gateway;
 use talos_error::TalosResult;
 use talos_service::Actor;
 use talos_types::swarm::{
-    BoardPage, SwarmBoardListRequest, SwarmDecideRequest, SwarmGetRequest, TaskSnapshot,
+    BoardPage, SwarmBoardListRequest, SwarmDecideRequest, SwarmGetRequest, SwarmListRequest,
+    SwarmListResponse, SwarmStartRequest, TaskSnapshot,
 };
 
 impl Gateway {
+    pub async fn start_swarm(
+        &self,
+        actor: &Actor,
+        request: SwarmStartRequest,
+    ) -> TalosResult<TaskSnapshot> {
+        self.service.start_swarm(actor, request).await
+    }
+
+    pub async fn list_swarms(
+        &self,
+        actor: &Actor,
+        request: SwarmListRequest,
+    ) -> TalosResult<SwarmListResponse> {
+        self.service.list_swarms(actor, &request.session_id).await
+    }
+
     pub async fn get_swarm(
         &self,
         actor: &Actor,

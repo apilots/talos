@@ -171,7 +171,7 @@ export function createUiSlice(set: UiSliceSetter): UiSlice {
       const windows = existing ? state.workspaceWindows.map(entry => {
         if (workspaceWindowKey(entry) !== key) return entry;
         if (window.kind === "subagents") return { ...window, listRevision: state.workspaceFocusRevision + 1 };
-        if (window.kind === "swarm") return window.swarmId ? { ...entry, swarmId: window.swarmId } : entry;
+        if (window.kind === "swarm") return window.create || window.swarmId ? window : entry;
         return "position" in window && window.position ? { ...entry, position: window.position } : entry;
       }) : [...state.workspaceWindows, window];
       return {

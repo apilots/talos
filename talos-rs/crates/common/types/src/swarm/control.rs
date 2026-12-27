@@ -21,6 +21,8 @@ pub enum TaskStatus {
     Active,
     Cancelling,
     Cancelled,
+    Completed,
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
@@ -43,6 +45,8 @@ pub struct TaskSnapshot {
     pub status: TaskStatus,
     pub plan: Option<SwarmPlan>,
     pub reservations: Vec<Reservation>,
+    #[serde(default)]
+    pub progress: Vec<MemberProgress>,
     #[ts(type = "number")]
     pub latest_seq: u64,
 }
@@ -106,5 +110,60 @@ fn decode_decision<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<PlanD
 impl std::fmt::Debug for SwarmDecideRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SwarmDecideRequest").finish_non_exhaustive()
+    }
+}
+
+#[derive(
+    Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS,
+)]
+#[serde(rename_all = "camelCase")]
+#[schemars(rename = "SwarmMemberState")]
+#[ts(rename = "SwarmMemberState", rename_all = "camelCase")]
+pub enum MemberState {
+    Pending,
+    Running,
+    Completed,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(rename = "SwarmMemberProgress")]
+#[ts(rename = "SwarmMemberProgress", rename_all = "camelCase")]
+pub struct MemberProgress {
+    pub member_id: String,
+    pub state: MemberState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(rename = "SwarmListRequest")]
+#[ts(rename = "SwarmListRequest", rename_all = "camelCase")]
+pub struct SwarmListRequest {
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(rename = "SwarmListResponse")]
+#[ts(rename = "SwarmListResponse", rename_all = "camelCase")]
+pub struct SwarmListResponse {
+    pub tasks: Vec<TaskSnapshot>,
+    pub enabled: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(rename = "SwarmStartRequest")]
+#[ts(rename = "SwarmStartRequest", rename_all = "camelCase")]
+pub struct SwarmStartRequest {
+    pub session_id: String,
+    pub objective: String,
+    pub client_request_id: String,
+}
+
+impl std::fmt::Debug for SwarmStartRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SwarmStartRequest").finish_non_exhaustive()
     }
 }

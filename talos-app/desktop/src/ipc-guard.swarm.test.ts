@@ -1,11 +1,30 @@
 import { expect, it } from "vitest";
 
-import { assertDesktopRendererInvoke, isDesktopRendererMethod } from "./ipc-guard";
+import { assertDesktopRendererInvoke } from "./ipc-guard";
 
-it.each(["swarm/get", "swarm/board/list", "swarm/decide"])(
-  "keeps %s unavailable until the renderer supports Swarm owner controls",
-  (method) => {
-    expect(isDesktopRendererMethod(method)).toBe(false);
-    expect(() => assertDesktopRendererInvoke(method, {})).toThrow("not allowed");
-  },
-);
+const session = { sessionId: "source" };
+const task = { ...session, taskId: "task" };
+const decision = {
+  taskId: "task",
+  action: "confirm",
+  expectedRevision: { objectiveRevision: 1, planRevision: 2 },
+  clientRequestId: "confirm-once",
+};
+
+it.each([
+  ["swarm/list", session],
+  ["swarm/start", { ...session, objective: "Review", clientRequestId: "start-once" }],
+  ["swarm/get", task],
+  ["swarm/board/list", { ...task, page: {} }],
+  ["swarm/decide", { ...session, decision }],
+] as const)("accepts scoped %s requests", (method, params) => {
+  expect(() => assertDesktopRendererInvoke(method, params)).not.toThrow();
+  expect(() => assertDesktopRendererInvoke(method, {})).toThrow();
+});
+
+it("requires a reviewed revision and keeps role-only calls private", () => {
+  expect(() => assertDesktopRendererInvoke("swarm/decide", {
+    ...session, decision: { ...decision, expectedRevision: {} },
+  })).toThrow();
+  expect(() => assertDesktopRendererInvoke("swarm/board/post", task)).toThrow();
+});

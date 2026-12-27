@@ -6,6 +6,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+serde_json.workspace = true
 talos-error.workspace = true
 talos-types.workspace = true
 

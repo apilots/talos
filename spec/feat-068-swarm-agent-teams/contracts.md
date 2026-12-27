@@ -18,15 +18,25 @@ The source Session owner uses the selected Computer and the normal authenticated
 
 | RPC | Result |
 | --- | --- |
-| `swarm/get` | Objective, revisions, review state, proposed plan, reservations and latest board sequence |
+| `swarm/list` | Session eligibility and owner tasks on this Computer, newest first |
+| `swarm/start` | Idempotent plan preview for an objective and client request ID, with no member Turn |
+| `swarm/get` | Objective, revisions, review state, plan, reservations, member progress and latest board sequence |
 | `swarm/board/list` | One ordered page with exclusive sequence cursors |
 | `swarm/decide` | A durable receipt for edit, confirm, reject or cancel |
 
-The hidden CLI exposes `talos swarm status --session S --task T`. For a decision, replace `status` with `confirm`, `reject`, `cancel` or `edit` and add `--objective-revision O --plan-revision P --request-id R`. An edit also takes `--input-file plan.json`. Keep remote authentication on token stdin. Inspect status again after a replay to see the latest state.
+Use `talos swarm start --session S --request-id R <objective>` and `talos swarm list --session S`. Inspect one task with `talos swarm status --session S --task T`. For a decision, replace `status` with `confirm`, `reject`, `cancel` or `edit` and add `--objective-revision O --plan-revision P --request-id R`. An edit also takes `--input-file plan.json`. Keep remote authentication on token stdin. Inspect status again after a replay to see the latest state.
 
-Task creation and coordinator proposal are host operations. Service validates success criteria, a cost warning, unique member IDs and names, acyclic dependencies, one integrator and at least one verifier. A plan edit advances the plan revision and requires new confirmation. Confirmation reserves one assignment per member without dispatch. Provisioning creates an isolated Session identity with a durable private marker before first admission. The source Workspace binding is checked again on admission. A separate writable checkout still requires authorization.
+An explicit start creates a bounded default plan without calling a model. Service validates success criteria, a cost warning, unique member IDs and names, acyclic dependencies, one integrator and at least one verifier. A plan edit advances the plan revision and requires new confirmation. Confirmation reserves one assignment per member. For owner-started plans, Service wakes the dispatcher after commit. A second plan for the same source generation waits for the active plan to close. A host-created role-channel exercise remains reservation-only. Provisioning creates an isolated Session identity with a durable private marker before first admission. The source Workspace binding is checked again on admission. A separate writable checkout still requires authorization.
 
 Decisions compare both revisions and bind the request ID to the submitted content. A matching retry returns the original receipt after checking current ownership. Cancellation revokes assignments transactionally and requests Harness interruption after commit. A retry can reattempt pending interruption. The receipt can still say `cancelling` after the last Turn settles. Read the latest snapshot to observe `cancelled`. Revoked roots and descendants remain private.
+
+### Host-published assignments
+
+The host uses a private Session root per assignment. It binds the source Provider and Workspace, checks file authority without inheriting automation ownership and selects the managed Swarm Skill once for the admitted Turn. It passes only the current revision's terminal evidence to the next member. This path grants no private CLI role. The socket contract above applies only to isolated, host-issued role executions.
+
+The assignment ID identifies the Turn across retries. Admit a ready member and move it from `pending` to `running` in the same transaction. Accept a terminal result only from that Turn's completed final answer. Require a JSON object with a boolean `completed` and nonempty `evidence` up to 4096 bytes. An interruption, unresolved approval, malformed result or negative result stops the plan. Append evidence and settle member progress atomically. Never publish reasoning or raw tool events. `completed` describes the members' reported results. It does not prove an independently enforced read-only checkout or a verified Git revision.
+
+A reconciliation sweep repairs lost wakes and orphaned private executions through the existing Session ownership and Harness recovery paths. Cancellation revokes first. A late result cannot advance a cancelled revision.
 
 ## Proposed operations
 

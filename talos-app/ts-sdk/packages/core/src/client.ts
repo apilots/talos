@@ -1,3 +1,4 @@
+import { createSwarmClient } from "./swarm";
 import {
   GATEWAY_HTTP_ROUTES,
   createAgentHttpRpc,
@@ -492,6 +493,8 @@ export class TalosClient {
     content: (request: AppProtocol.FileReadRequest): Promise<FileDownloadResponse> =>
       this.getJson<AppProtocol.FileContentResponse>(`/v1/files/${encodeURIComponent(request.fileId)}/content`).then(decodeFileContent),
   };
+
+  swarm = createSwarmClient((method, params) => this.jsonRequest("POST", "/v1/app/request", { method, params }));
 
   artifacts = {
     publish: (

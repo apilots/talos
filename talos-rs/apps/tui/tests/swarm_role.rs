@@ -37,6 +37,8 @@ async fn no_control_or_credential_fallback() {
             true,
         ),
         (&["session", "list"], true),
+        (&["swarm", "start", "--session", "s", "verify"], true),
+        (&["swarm", "list", "--session", "s"], true),
         (&["swarm", "confirm"], true),
         (
             &[
@@ -93,15 +95,21 @@ async fn no_control_or_credential_fallback() {
         assert!(error.contains("private Swarm role channel"), "{error}");
         assert!(!error.contains("never-print-this"));
     }
-    let owner = invoke(&["swarm", "status", "--session", "source", "--task", "task"])
-        .env("TALOS_SYSTEM_TOKEN", "never-print-this")
-        .output()
-        .await
-        .unwrap();
-    assert!(!owner.status.success());
-    let diagnostic = String::from_utf8_lossy(&owner.stderr);
-    assert!(diagnostic.contains("Swarm cannot use system credentials."));
-    assert!(!diagnostic.contains("never-print-this"));
+    for args in [
+        &["swarm", "status", "--session", "source", "--task", "task"][..],
+        &["swarm", "start", "--session", "source", "verify"],
+        &["swarm", "list", "--session", "source"],
+    ] {
+        let owner = invoke(args)
+            .env("TALOS_SYSTEM_TOKEN", "never-print-this")
+            .output()
+            .await
+            .unwrap();
+        assert!(!owner.status.success());
+        let diagnostic = String::from_utf8_lossy(&owner.stderr);
+        assert!(diagnostic.contains("Swarm cannot use system credentials."));
+        assert!(!diagnostic.contains("never-print-this"));
+    }
     assert_eq!(home.path().read_dir().unwrap().count(), 0);
 }
 

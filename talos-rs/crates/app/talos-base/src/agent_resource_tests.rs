@@ -50,9 +50,74 @@ async fn local_resource_scope_is_bound_to_the_persisted_session() {
     for forged in [wrong_user, wrong_workspace, wrong_provider, wrong_agent] {
         assert!(matches!(bind(forged).await, Err(e) if e.is_code(ErrorCode::PermissionDenied)));
     }
-    let mut unrelated = context;
+    let mut unrelated = context.clone();
     unrelated.session_id = "unrelated-session".into();
     assert!(matches!(bind(unrelated).await, Err(e) if e.is_code(ErrorCode::SessionNotFound)));
+
+    // Private assignments inherit only scoped file handles. They cannot use
+    // the source's automation control or appear as a public Session.
+    let store = talos_store::test_fixtures::store_from_pool(
+        &home.path().join("private.sqlite"),
+        storage.pool().clone(),
+    );
+    use talos_types::swarm::{
+        MemberRole, OwnerAction, PlanDecision, PlanMember, SwarmOwner, SwarmPlan,
+    };
+    let owner = SwarmOwner {
+        account_id: record.user_id.clone(),
+        session_id: record.id.clone(),
+        computer_id: talos_types::LOCAL_COMPUTER_ID.into(),
+    };
+    let plan = SwarmPlan {
+        members: vec![PlanMember {
+            member_id: "one".into(),
+            name: "One".into(),
+            role: MemberRole::Worker,
+            responsibility: "Test".into(),
+            depends_on: vec![],
+        }],
+        success_criteria: vec!["Checked".into()],
+        cost_warning: "One turn".into(),
+    };
+    let task = store
+        .start_swarm(&owner, "start", "Test", &plan)
+        .await
+        .unwrap();
+    let decision = |action, id: &str| PlanDecision {
+        task_id: task.task_id.clone(),
+        expected_revision: task.revision.clone(),
+        client_request_id: id.into(),
+        action,
+    };
+    let ready = store
+        .decide_swarm_plan(&owner, &decision(OwnerAction::Confirm, "confirm"))
+        .await
+        .unwrap();
+    let mut member = context;
+    member.session_id = store
+        .provision_swarm_member(
+            &owner,
+            &task.task_id,
+            &task.revision,
+            &ready.reservations[0],
+            record.provider_kind,
+        )
+        .await
+        .unwrap();
+    assert!(sessions
+        .get_session_record(&member.session_id)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(bind(member.clone()).await.unwrap().session_owner.is_none());
+    let mut wrong = member.clone();
+    wrong.workspace.workspace_id = "other".into();
+    assert!(bind(wrong).await.is_err());
+    store
+        .decide_swarm_plan(&owner, &decision(OwnerAction::Cancel, "cancel"))
+        .await
+        .unwrap();
+    assert!(bind(member).await.is_err());
 }
 
 pub(crate) fn session_record() -> SessionRecord {

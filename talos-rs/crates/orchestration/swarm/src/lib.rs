@@ -1,5 +1,7 @@
 //! Swarm plan validation and board authority for a single, host-admitted execution.
 mod plan;
+mod workflow;
+pub use workflow::{member_brief, preview};
 
 pub use plan::validate_plan;
 use talos_error::{TalosError, TalosResult};

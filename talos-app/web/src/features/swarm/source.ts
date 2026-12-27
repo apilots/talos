@@ -5,7 +5,8 @@ import type { SwarmBoardPost, SwarmDraft, SwarmMemberInfo, SwarmSummary } from "
 type Session = { coordinatorSessionId: string };
 type Target = Session & { swarmId: string };
 type Write = { clientRequestId: string };
-type Revision = Write & Target & { revision: number };
+export type SwarmDecision = { swarmId: string; revision: number; expectedRevision?: AppProtocol.SwarmRevision };
+type Revision = Write & Session & SwarmDecision;
 type Member = Revision & { memberId: string };
 type Summary = { swarm: SwarmSummary };
 export type BoardFilters = {
@@ -18,15 +19,18 @@ export type BoardFilters = {
 
 // Inject a scoped adapter only when the selected Computer supports Swarm.
 export interface SwarmDataSource {
-  list(input: Session): Promise<{ swarms: SwarmSummary[] }>;
+  nodeId?: string;
+  objectiveOnly?: boolean;
+  plainBoard?: boolean;
+  list(input: Session): Promise<{ swarms: SwarmSummary[]; enabled?: boolean }>;
   get(input: Target): Promise<Summary & { members: SwarmMemberInfo[]; pendingApprovalCount: number }>;
   listBoard(input: Target & BoardFilters): Promise<{ posts: SwarmBoardPost[]; latestSeq: number; hasMore: boolean }>;
   start(input: Session & SwarmDraft & Write): Promise<Summary>;
-  resume(input: Revision & SwarmDraft): Promise<Summary>;
+  resume?(input: Revision & SwarmDraft): Promise<Summary>;
   confirm(input: Revision): Promise<Summary>;
   cancel(input: Revision & { reason?: string | null }): Promise<Summary>;
-  messageMember(input: Member & { message: string }): Promise<{ swarmId: string }>;
-  switchMemberModel(input: Member & { modelSelection: AppProtocol.ModelSelection }): Promise<{ member: SwarmMemberInfo }>;
+  messageMember?(input: Member & { message: string }): Promise<{ swarmId: string }>;
+  switchMemberModel?(input: Member & { modelSelection: AppProtocol.ModelSelection }): Promise<{ member: SwarmMemberInfo }>;
 }
 
 export const SwarmSource = createContext<SwarmDataSource | null>(null);

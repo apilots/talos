@@ -58,7 +58,7 @@ and direct turn submission.
 
 ## Swarm owner controls
 
-Route `swarm/get`, `swarm/board/list` and `swarm/decide` through the selected Computer. Require the authenticated owner of the source Session. Pass both displayed revisions and a stable request ID for each decision. A confirmation reserves assignments without starting Turns. Read `swarm/get` for current state after replaying a decision. [Swarm contracts](../../spec/feat-068-swarm-agent-teams/contracts.md#implemented-controls) describe the request lifecycle and the separate private role channel. Never expose role grants or use artifact publication credentials for owner actions.
+Route `swarm/start`, `swarm/list`, `swarm/get`, `swarm/board/list` and `swarm/decide` through the selected Computer. Require the authenticated owner of the source Session. Pass both displayed revisions and a stable request ID for each decision. An owner start saves a reviewable plan. Confirmation reserves assignments atomically and wakes the host after commit. The host admits ready members one at a time through Harness. Read `swarm/get` for current state after replaying a decision. [Swarm contracts](../../spec/feat-068-swarm-agent-teams/contracts.md#implemented-controls) describe the request lifecycle and the separate private role channel. Never expose role grants or use artifact publication credentials for owner actions.
 
 ## Session list pagination
 

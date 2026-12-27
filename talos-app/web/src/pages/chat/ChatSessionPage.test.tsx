@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import "@/shared/i18n/setup";
 import { renderWithQueryClient as render } from "@/shared/test/query-wrapper";
+import { SwarmProvider } from "@/features/swarm";
 import { ChatSessionPage } from "./ChatSessionPage";
 import { getChatSessionPageMocks, resetChatSessionPageMocks } from "./ChatSessionPage.test-support";
 
@@ -23,9 +24,11 @@ vi.mock("@/shared/store/app-store", async () => {
 });
 
 const mocks = getChatSessionPageMocks();
+const swarm = vi.hoisted(() => ({ start: vi.fn(), list: vi.fn() }));
 const apiMocks = vi.hoisted(() => ({ node: "local", gitWorktree: vi.fn(), list: vi.fn(), files: vi.fn(), draftFiles: vi.fn() }));
 
 vi.mock("@/shared/api/client", () => ({ getTalosClient: (owner?: { sessionId?: string }) => ({
+  capabilities: { read: () => Promise.resolve({ swarm: true }) }, swarm,
   automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [] }) },
   fs: { gitWorktree: apiMocks.gitWorktree },
   skills: { list: apiMocks.list },
@@ -55,6 +58,31 @@ describe("ChatSessionPage", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it.each(["", "Audit dependencies"])("routes explicit /swarm %s to the Session workspace without a Turn", async objective => {
+    mocks.realComposer = true;
+    mocks.draft = (`/swarm ${objective}`).trim();
+    mocks.session = { ...mocks.session as object, sessionKind: "standard" };
+    swarm.list.mockReset().mockResolvedValue({ tasks: [], enabled: true });
+    swarm.start.mockReset().mockResolvedValue({
+      taskId: "task", objective, revision: { objectiveRevision: 1, planRevision: 0 },
+      reservations: [], progress: [], status: "planning", plan: null, latestSeq: 0,
+    });
+    apiMocks.gitWorktree.mockResolvedValue({ checkout: null, unavailable: false, worktrees: [] });
+    apiMocks.files.mockResolvedValue({ data: [], nextCursor: null });
+    render(<SwarmProvider sessionId="sess-1" nodeId="local">{sessionPage()}</SwarmProvider>);
+    await waitFor(() => expect(typeof (mocks.composerProps as { onSwarm?: unknown }).onSwarm).toBe("function"));
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    await waitFor(() => expect(mocks.openWindow).toHaveBeenCalledWith({
+      kind: "swarm", sessionId: "sess-1", ...(objective ? { swarmId: "task" } : { create: true }),
+    }));
+    expect(swarm.start).toHaveBeenCalledTimes(objective ? 1 : 0);
+    if (objective) expect(swarm.start).toHaveBeenCalledWith({
+      sessionId: "sess-1", objective, clientRequestId: expect.any(String) as unknown,
+    });
+    expect(mocks.sendTurn).not.toHaveBeenCalled();
+    expect(mocks.setDraft).toHaveBeenCalledWith("");
   });
 
   it("checks worktree status for standard sessions", async () => {

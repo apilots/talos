@@ -5950,6 +5950,42 @@
           "properties": {
             "method": {
               "enum": [
+                "swarm/start"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SwarmStartRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "swarm/list"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SwarmListRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "swarm/get"
               ],
               "type": "string"
@@ -10223,6 +10259,12 @@
         "swarm/get": {
           "$ref": "#/definitions/SwarmTaskSnapshot"
         },
+        "swarm/list": {
+          "$ref": "#/definitions/SwarmListResponse"
+        },
+        "swarm/start": {
+          "$ref": "#/definitions/SwarmTaskSnapshot"
+        },
         "timeline/recover": {
           "$ref": "#/definitions/RecoverTimelineResponse"
         },
@@ -10385,6 +10427,8 @@
         "swarm/board/list",
         "swarm/decide",
         "swarm/get",
+        "swarm/list",
+        "swarm/start",
         "timeline/recover",
         "trajectory/capabilities",
         "trajectory/readPayload",
@@ -16777,6 +16821,10 @@
         "sessionArtifacts": {
           "default": false,
           "type": "boolean"
+        },
+        "swarm": {
+          "default": false,
+          "type": "boolean"
         }
       },
       "required": [
@@ -20346,11 +20394,67 @@
       ],
       "type": "object"
     },
+    "SwarmListRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SwarmListResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/definitions/SwarmTaskSnapshot"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "enabled",
+        "tasks"
+      ],
+      "type": "object"
+    },
+    "SwarmMemberProgress": {
+      "additionalProperties": false,
+      "properties": {
+        "memberId": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/definitions/SwarmMemberState"
+        }
+      },
+      "required": [
+        "memberId",
+        "state"
+      ],
+      "type": "object"
+    },
     "SwarmMemberRole": {
       "enum": [
         "worker",
         "verifier",
         "integrator"
+      ],
+      "type": "string"
+    },
+    "SwarmMemberState": {
+      "enum": [
+        "pending",
+        "running",
+        "completed",
+        "failed"
       ],
       "type": "string"
     },
@@ -20496,6 +20600,26 @@
       ],
       "type": "object"
     },
+    "SwarmStartRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "clientRequestId": {
+          "type": "string"
+        },
+        "objective": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "clientRequestId",
+        "objective",
+        "sessionId"
+      ],
+      "type": "object"
+    },
     "SwarmTaskSnapshot": {
       "additionalProperties": false,
       "properties": {
@@ -20516,6 +20640,13 @@
               "type": "null"
             }
           ]
+        },
+        "progress": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/SwarmMemberProgress"
+          },
+          "type": "array"
         },
         "reservations": {
           "items": {
@@ -20549,7 +20680,9 @@
         "pendingConfirmation",
         "active",
         "cancelling",
-        "cancelled"
+        "cancelled",
+        "completed",
+        "failed"
       ],
       "type": "string"
     },
@@ -23551,6 +23684,9 @@
     "swarm_board_page": {
       "$ref": "#/definitions/SwarmBoardPage"
     },
+    "swarm_list_response": {
+      "$ref": "#/definitions/SwarmListResponse"
+    },
     "swarm_task_snapshot": {
       "$ref": "#/definitions/SwarmTaskSnapshot"
     },
@@ -23748,6 +23884,7 @@
     "subscribe_timeline_request",
     "subscribe_timeline_response",
     "swarm_board_page",
+    "swarm_list_response",
     "swarm_task_snapshot",
     "timeline_event",
     "timeline_recovery_response",

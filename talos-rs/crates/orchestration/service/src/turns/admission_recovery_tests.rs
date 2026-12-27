@@ -751,3 +751,125 @@ async fn reopened_store_requires_matching_cleanup_and_replays_committed_clear_on
         assert!(state.history_cursor.is_cleared_successor_of(0));
     }
 }
+
+#[tokio::test]
+async fn swarm_orphan_recovery_waits_for_the_owner_and_skips_public_delivery() {
+    use talos_error::SessionOwnerKind;
+    use talos_store::test_fixtures::{admit_named_turn, session, start, swarm_plan};
+    use talos_types::swarm::{OwnerAction, PlanDecision, SwarmOwner, TaskStatus};
+    let locks = tempfile::tempdir().unwrap();
+    let storage = Arc::new(
+        SqliteStorage::new_with_max_connections(":memory:", 1)
+            .await
+            .unwrap(),
+    );
+    let fixture =
+        TitleFixture::open(storage.clone(), locks.path(), SessionOwnerKind::Desktop).await;
+    let store = &fixture.journal;
+    start(store, "source", None, 1).await;
+    let owner = SwarmOwner {
+        account_id: "alice".into(),
+        computer_id: "computer".into(),
+        session_id: "source".into(),
+    };
+    let task = store
+        .start_swarm(&owner, "start", "review", &swarm_plan())
+        .await
+        .unwrap();
+    store
+        .decide_swarm_plan(
+            &owner,
+            &PlanDecision {
+                task_id: task.task_id.clone(),
+                expected_revision: task.revision.clone(),
+                action: OwnerAction::Confirm,
+                client_request_id: "confirm".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let target = store
+        .pending_swarm_reservations(&owner, &task.task_id)
+        .await
+        .unwrap()
+        .remove(0);
+    let id = store
+        .provision_swarm_member(
+            &owner,
+            &task.task_id,
+            &task.revision,
+            &target,
+            talos_types::AgentProviderKind::Kernel,
+        )
+        .await
+        .unwrap();
+    let binding = agent_protocol::AgentSessionContext {
+        session_id: id.clone(),
+        ..session()
+    };
+    admit_named_turn(store, &binding, None, 1, &target.assignment_id)
+        .await
+        .unwrap();
+    let turns = fixture.service.turns();
+    let state = store.execution_state(&binding).await.unwrap().unwrap();
+    turns
+        .session_gate()
+        .seed_interrupted_turn(
+            &binding,
+            &state.active_turn.unwrap(),
+            &turns.core.require_peer_id().unwrap(),
+            &state.history_cursor,
+        )
+        .unwrap();
+    let peer = talos_run_control::SessionOwner::new(locks.path(), SessionOwnerKind::Tui);
+    let lease = peer.pin(&id).unwrap();
+    assert!(!turns
+        .reconcile_session_delivery_if_owned(&id)
+        .await
+        .unwrap());
+    assert_eq!(
+        store
+            .swarm_snapshot(&owner, &task.task_id)
+            .await
+            .unwrap()
+            .status,
+        TaskStatus::Active
+    );
+    drop(lease);
+    assert!(turns
+        .reconcile_session_delivery_if_owned(&id)
+        .await
+        .unwrap());
+    assert!(!turns
+        .reconcile_session_delivery_if_owned(&id)
+        .await
+        .unwrap());
+    let failed = store.swarm_snapshot(&owner, &task.task_id).await.unwrap();
+    assert_eq!(failed.status, TaskStatus::Failed);
+    assert_eq!(failed.latest_seq, 1);
+    assert_eq!(
+        fixture
+            .title_calls
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0
+    );
+    sqlx::query("UPDATE sessions SET delivered_offset=0 WHERE session_key=?")
+        .bind(&id)
+        .execute(storage.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE execution_events SET settled=0 WHERE session_id=?")
+        .bind(&id)
+        .execute(storage.pool())
+        .await
+        .unwrap();
+    assert!(turns
+        .reconcile_session_delivery_if_owned(&id)
+        .await
+        .unwrap());
+    assert!(!store.session_needs_reconciliation(&id).await.unwrap());
+    assert_eq!(
+        store.swarm_snapshot(&owner, &task.task_id).await.unwrap(),
+        failed
+    );
+}

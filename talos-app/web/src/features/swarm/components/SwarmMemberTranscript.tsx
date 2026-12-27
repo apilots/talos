@@ -72,7 +72,7 @@ function ChildTranscript({
         </Button>
         <span className="truncate font-mono text-sm font-medium text-ink">@{member.memberName}</span>
         <Badge className="px-1.5 py-0 text-[10px]">{t(`role.${member.role}`)}</Badge>
-        <Badge className="px-1.5 py-0 text-[10px]">{t(`workspace.${member.workspaceMode}`)}</Badge>
+        {member.workspaceMode && <Badge className="px-1.5 py-0 text-[10px]">{t(`workspace.${member.workspaceMode}`)}</Badge>}
         <Badge tone={memberActivityTone(member.activityState)} className="ml-auto px-1.5 py-0 text-[10px]">
           {t(`activity.${member.activityState}`)}
         </Badge>
