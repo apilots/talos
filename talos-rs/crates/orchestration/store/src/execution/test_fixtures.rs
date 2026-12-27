@@ -33,6 +33,7 @@ pub fn event(sequence: u64, payload: AgentEventPayload) -> AgentEvent {
 pub fn command() -> AgentExecutionCommand {
     AgentExecutionCommand::Input {
         params: Box::new(AgentInputParams {
+            agent_origin: None,
             session_input: None,
             command: None,
             provider_kind: talos_types::AgentProviderKind::Kernel,
@@ -227,6 +228,7 @@ fn admission(
     };
     AgentExecutionCommand::Run {
         params: Box::new(AgentRunParams {
+            agent_origin: None,
             session_input: None,
             subagent_limit: None,
             command: first.command.clone(),
@@ -295,6 +297,7 @@ pub async fn start(
     params.input.created_at = at;
     let run = AgentExecutionCommand::Run {
         params: Box::new(AgentRunParams {
+            agent_origin: None,
             session_input: None,
             subagent_limit: None,
             command: None,

@@ -125,6 +125,7 @@ fn run_params(context: AgentContext, intent: AgentRunIntent) -> AgentRunParams {
     )
     .unwrap();
     AgentRunParams {
+        agent_origin: None,
         session_input: None,
         subagent_limit: None,
         command: None,

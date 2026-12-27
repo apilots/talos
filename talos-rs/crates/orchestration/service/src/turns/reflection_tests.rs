@@ -301,6 +301,7 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
             &scope,
             &agent_protocol::AgentExecutionCommand::Input {
                 params: Box::new(agent_protocol::AgentInputParams {
+                    agent_origin: None,
                     session_input: None,
                     provider_kind: scope.provider_kind,
                     bound_agent_id: scope.bound_agent_id.clone(),

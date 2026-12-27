@@ -230,6 +230,7 @@ async fn compaction_preserves_measured_context_and_accumulates_existing_usage() 
                     params: Box::new(AgentRunParams {
                         context,
                         input,
+                        agent_origin: None,
                         session_input: None,
                         subagent_limit: None,
                         command: None,

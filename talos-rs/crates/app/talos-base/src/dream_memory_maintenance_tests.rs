@@ -931,6 +931,7 @@ async fn seed_execution_turn(
             &context,
             &agent_protocol::AgentExecutionCommand::Input {
                 params: Box::new(agent_protocol::AgentInputParams {
+                    agent_origin: None,
                     session_input: None,
                     command: None,
                     provider_kind: talos_types::AgentProviderKind::Kernel,

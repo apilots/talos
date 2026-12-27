@@ -59,6 +59,7 @@ impl SubagentService {
         turns
             .admit_input(
                 AgentInputParams {
+                    agent_origin: None,
                     session_input: None,
                     command: None,
                     provider_kind: child.provider_kind,

@@ -99,6 +99,7 @@ pub async fn admit_turn_with_input(
     };
     let command = AgentExecutionCommand::Input {
         params: Box::new(AgentInputParams {
+            agent_origin: None,
             session_input: None,
             provider_kind: scope.provider_kind,
             bound_agent_id: scope.bound_agent_id.clone(),

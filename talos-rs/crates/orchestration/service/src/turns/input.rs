@@ -86,6 +86,7 @@ impl TurnService {
                 self.admit_running_input(
                     &session,
                     AgentInputParams {
+                        agent_origin: None,
                         session_input: None,
                         command,
                         provider_kind: session.provider_kind,

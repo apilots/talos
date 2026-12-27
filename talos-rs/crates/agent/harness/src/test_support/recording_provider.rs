@@ -135,6 +135,7 @@ impl AgentProvider for RecordingProvider {
 impl AgentSession for RecordingProvider {
     async fn turn(&self, mut turn: SessionTurnParams) -> TalosResult<SessionTurnResult> {
         let request = AgentRunParams {
+            agent_origin: None,
             session_input: None,
             subagent_limit: None,
             command: None,
@@ -239,6 +240,7 @@ impl AgentSession for RecordingProvider {
                     delivery = turn.input.receive() => {
                         let Some(delivery) = delivery else { break; };
                         let params = AgentInputParams {
+                            agent_origin: None,
                             session_input: None,
                             command: None,
                             provider_kind: turn.context.session.provider_kind,

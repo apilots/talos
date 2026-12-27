@@ -145,7 +145,8 @@ impl Execution {
             let mut params = prepare.await?;
             params.validate()?;
             if params.context.turn_id.is_empty()
-                || (binding.is_none() && params.session_input.is_some())
+                || (binding.is_none()
+                    && (params.session_input.is_some() || params.agent_origin.is_some()))
             {
                 return Err(invalid_request());
             }

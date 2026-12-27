@@ -693,6 +693,7 @@ pub(crate) async fn seed_completed_unsettled_turn(
     let events = crate::test_support::canonical_user_admission(id.clone(), input.clone(), 1, true);
     let command = agent_protocol::AgentExecutionCommand::Run {
         params: Box::new(agent_protocol::AgentRunParams {
+            agent_origin: None,
             session_input: None,
             context,
             input,

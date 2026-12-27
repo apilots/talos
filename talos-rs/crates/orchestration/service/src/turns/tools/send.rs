@@ -391,6 +391,7 @@ impl TurnService {
                         .execution()
                         .admit_input(
                             AgentInputParams {
+                                agent_origin: None,
                                 session_input: Some(origin),
                                 command: None,
                                 provider_kind: target_provider,

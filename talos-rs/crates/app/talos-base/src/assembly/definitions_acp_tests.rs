@@ -618,6 +618,7 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
                 input.blocks = vec![file];
                 let admission = harness
                     .submit_input(agent_protocol::AgentInputParams {
+                        agent_origin: None,
                         session_input: None,
                         command: None,
                         provider_kind: kind,

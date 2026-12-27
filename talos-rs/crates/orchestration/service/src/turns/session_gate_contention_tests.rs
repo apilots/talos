@@ -277,6 +277,7 @@ async fn start_reserves_session_gate_before_preparation_and_excludes_start_queue
                     entered.notify_one();
                     release.notified().await;
                     Ok(AgentRunParams {
+                        agent_origin: None,
                         session_input: None,
                         subagent_limit: None,
                         command: None,

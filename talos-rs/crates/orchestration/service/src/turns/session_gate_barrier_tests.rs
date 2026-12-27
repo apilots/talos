@@ -150,6 +150,7 @@ async fn failed_and_dropped_admission_permit_immediately_allow_next_start_retry_
         let mut c = ctx.clone();
         c.turn_id = tid.into();
         AgentRunParams {
+            agent_origin: None,
             session_input: None,
             subagent_limit: None,
             command: None,

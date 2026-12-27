@@ -10,6 +10,29 @@ use talos_agent::{
     AgentUserActionKind, AgentUserContentKind, SessionTurnResult,
 };
 
+pub(super) fn attribute_work(input: &mut AgentMessage, origin: &agent_protocol::AgentInputOrigin) {
+    prepend_context(input, format!("Task from {} (revision {}). Execute the following brief and return results and evidence.\n", origin.sender, origin.revision));
+}
+
+pub(super) fn prepend_context(input: &mut AgentMessage, prefix: String) {
+    if let Some(AgentMessageBlockContent::UserContent(AgentUserContent::Text { text })) =
+        input.blocks.first_mut().map(|b| &mut b.content)
+    {
+        text.insert_str(0, &prefix);
+        return;
+    }
+    input.blocks.insert(
+        0,
+        talos_agent_api::AgentMessageBlock {
+            block_id: format!("{}_context", input.message_id),
+            status: talos_agent_api::AgentMessageBlockStatus::Completed,
+            content: AgentMessageBlockContent::UserContent(AgentUserContent::Text { text: prefix }),
+            started_at: input.created_at,
+            completed_at: input.completed_at,
+        },
+    );
+}
+
 impl<P> DefaultAgentHarness<P>
 where
     P: AgentProvider,
@@ -61,6 +84,12 @@ where
             .pipeline
             .reserve_user_message(input.clone())
             .await?;
+        let mut input = input;
+        if let agent_protocol::AgentExecutionCommand::Input { params } = &command {
+            if let Some(origin) = &params.agent_origin {
+                attribute_work(&mut input, origin);
+            }
+        }
         let input_sender = invocation.input;
         let input_failure = invocation.input_failure.clone();
         let (delivery_tx, delivery_rx) = tokio::sync::oneshot::channel();

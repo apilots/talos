@@ -402,9 +402,26 @@ where
                 .session(session_context.clone(), &control, Some(invocation_id))
                 .await?
                 .session;
+            // Only the Provider copy receives private instructions. The admitted
+            // message and the public transcript preserve the original content.
+            let mut input = params.input;
+            if params.context.session.session_kind == talos_types::SessionKind::Primary
+                && params.intent != agent_protocol::AgentRunIntent::RespondUserAction
+            {
+                let instructions = self
+                    .inner
+                    .services
+                    .turn_instructions
+                    .as_ref()
+                    .ok_or_else(TalosError::authorization_denied)?;
+                let prefix = instructions(params.context.clone(), params.agent_origin).await?;
+                super::input::prepend_context(&mut input, prefix);
+            } else if let Some(origin) = &params.agent_origin {
+                super::input::attribute_work(&mut input, origin);
+            }
             let turn = SessionTurnParams {
                 context: params.context,
-                initial_input: params.input,
+                initial_input: input,
                 continuation: continuation.clone(),
                 input: input_receiver,
                 events: provider_sink,

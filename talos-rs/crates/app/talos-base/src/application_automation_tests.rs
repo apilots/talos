@@ -753,6 +753,7 @@ async fn desktop_background_reconciliation_settles_orphaned_session_after_tui_lo
     reducer.apply(start_ev.clone()).unwrap();
     let cmd = agent_protocol::AgentExecutionCommand::Run {
         params: Box::new(agent_protocol::AgentRunParams {
+            agent_origin: None,
             session_input: None,
             context: ctx.clone(),
             input,

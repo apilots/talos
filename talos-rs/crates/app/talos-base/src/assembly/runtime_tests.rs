@@ -277,6 +277,7 @@ pub(crate) async fn admit_turn(
         completed_at: Some(1),
     };
     let mut params = agent_protocol::AgentInputParams {
+        agent_origin: None,
         session_input: None,
         command: None,
         provider_kind: scope.provider_kind,

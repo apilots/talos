@@ -35,6 +35,16 @@ pub struct SessionInputOrigin {
     pub source: Option<(AgentTurnRef, u64)>,
 }
 
+/// Trusted local delivery identity, supplied by the product after a committed decision.
+/// A message from the public protocol can never set this field.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AgentInputOrigin {
+    pub operation_id: String,
+    pub request_id: String,
+    pub sender: String,
+    pub revision: u64,
+}
+
 /// Domain input for one logical Agent Turn.
 /// The execution runtime resolves waiting state, checkpoints and Provider continuation locally.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -43,6 +53,8 @@ pub struct AgentRunParams {
     pub subagent_limit: Option<std::num::NonZeroU32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_input: Option<SessionInputOrigin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_origin: Option<AgentInputOrigin>,
     pub command: Option<AgentCommandIdentity>,
     pub automation_origin: Option<talos_types::AutomationTurnOrigin>,
     pub context: AgentContext,
@@ -132,6 +144,8 @@ impl AgentRunParams {
 pub struct AgentInputParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_input: Option<SessionInputOrigin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_origin: Option<AgentInputOrigin>,
     pub command: Option<AgentCommandIdentity>,
     pub provider_kind: talos_types::AgentProviderKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
