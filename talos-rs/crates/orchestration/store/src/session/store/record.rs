@@ -17,7 +17,7 @@ use talos_types::{
 
 pub(super) const SESSION_COLUMNS: &str = "sessions.session_key, sessions.kind, sessions.provider_kind, agents.agent_id AS bound_agent_id, sessions.tree_root_session_id, sessions.user_id, sessions.source_type, sessions.source_provider, sessions.created_at, sessions.workspace_id, sessions.project_id";
 
-pub(super) const SESSION_AGENT_JOIN: &str = "LEFT JOIN agents ON agents.pending = 0 AND agents.conversation_session_id = COALESCE(sessions.tree_root_session_id, sessions.session_key)";
+pub(super) const SESSION_AGENT_JOIN: &str = "LEFT JOIN agent_session_roots agents ON agents.session_id = COALESCE(sessions.tree_root_session_id, sessions.session_key) AND agents.kind = sessions.kind";
 
 pub(super) const HYDRATED_SESSION_SELECT: &str = "sessions.session_key, sessions.kind, sessions.provider_kind, agents.agent_id AS bound_agent_id, sessions.tree_root_session_id, sessions.user_id, sessions.source_type, sessions.source_provider, sessions.created_at, sessions.workspace_id, sessions.project_id,
     COALESCE(sessions.workspace_user_id, sessions.user_id) AS namespace,

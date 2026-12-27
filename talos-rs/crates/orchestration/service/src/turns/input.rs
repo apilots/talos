@@ -34,6 +34,11 @@ impl TurnService {
                 format!("Session {} was not found.", request.identity.session_id),
             ));
         }
+        if session.session_kind != talos_types::SessionKind::Standard
+            && !matches!(request.input, SubmitTurnInput::UserActionResponse { .. })
+        {
+            return Err(TalosError::authorization_denied());
+        }
         validate_client_request_id(request.client_request_id.as_deref())?;
         let proposed = match &request.input {
             SubmitTurnInput::Message { input } => {

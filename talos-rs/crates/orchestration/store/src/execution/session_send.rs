@@ -141,6 +141,21 @@ impl SqliteExecutionStore {
         {
             return Err(TalosError::authorization_denied());
         }
+        // Recheck all participants under the same writer that admits the input.
+        let invalid: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sessions s WHERE s.session_key IN (?, ?, ?)
+             AND (s.kind <> 'standard' OR s.tree_root_session_id IS NOT NULL OR
+                  EXISTS(SELECT 1 FROM child_sessions WHERE session_id=s.session_key)))",
+        )
+        .bind(target)
+        .bind(origin.source.as_ref().map(|(turn, _)| &turn.session_id))
+        .bind(origin.caller.as_ref().map(|(turn, _)| &turn.session_id))
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(database_error)?;
+        if invalid {
+            return Err(TalosError::authorization_denied());
+        }
         if let Some((turn, generation)) = &origin.source {
             let live: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM sessions

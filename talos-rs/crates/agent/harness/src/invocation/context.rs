@@ -60,10 +60,11 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
                         "This Agent is disabled for new Sessions.",
                     ));
                 }
-                if definition
-                    .conversation_session_id
-                    .as_deref()
-                    .is_some_and(|id| id != session.session_id)
+                if session.session_kind != talos_types::SessionKind::Work
+                    && definition
+                        .conversation_session_id
+                        .as_deref()
+                        .is_some_and(|id| id != session.session_id)
                 {
                     return Err(talos_error::TalosError::new(
                         talos_error::ErrorCode::InvalidRequest,
@@ -113,21 +114,17 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
         &self,
         context: &mut AgentContext,
     ) -> talos_error::TalosResult<()> {
-        let bound_agent = self.inner.services.binding.as_ref().is_some_and(|binding| {
-            binding.definition.as_ref().is_some_and(|definition| {
-                definition
-                    .read()
-                    .expect("Agent definition lock")
-                    .conversation_session_id
-                    .is_some()
-            })
-        });
         context.session = match &context.tree_identity {
+            talos_types::SessionTreeIdentity::Subagent { .. }
+                if context.session.session_kind == talos_types::SessionKind::Primary =>
+            {
+                return Err(talos_error::TalosError::authorization_denied());
+            }
             talos_types::SessionTreeIdentity::Subagent {
                 parent,
                 tree_root_session_id,
                 ..
-            } if bound_agent => {
+            } if context.session.session_kind == talos_types::SessionKind::Work => {
                 // Service owns tree identity; children inherit the admitted parent's binding.
                 if context.session.session_id == *tree_root_session_id
                     || context.session.session_id == parent.session_id
@@ -145,12 +142,15 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
                         .await?
                         .ok_or_else(talos_error::TalosError::authorization_denied)?
                 };
-                if scope
-                    .definition
-                    .as_ref()
-                    .and_then(|definition| definition.conversation_session_id.as_ref())
-                    != Some(tree_root_session_id)
-                {
+                let root = AgentSessionContext {
+                    session_id: tree_root_session_id.clone(),
+                    ..scope.clone()
+                };
+                let saved_root = self
+                    .saved_session(&root)
+                    .await?
+                    .ok_or_else(talos_error::TalosError::authorization_denied)?;
+                if saved_root != root {
                     return Err(talos_error::TalosError::authorization_denied());
                 }
                 AgentSessionContext {
@@ -160,12 +160,7 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
             }
             _ => self.resolve_session(context.session.clone()).await?,
         };
-        if context
-            .session
-            .definition
-            .as_ref()
-            .and_then(|definition| definition.conversation_session_id.as_ref())
-            .is_some()
+        if context.session.session_kind == talos_types::SessionKind::Primary
             && (context.project_id.is_some() || context.working_directory.is_some())
         {
             return Err(talos_error::TalosError::new(

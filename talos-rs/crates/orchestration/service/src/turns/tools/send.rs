@@ -272,7 +272,8 @@ impl TurnService {
             // Execution-only Sessions have no separate product identity.
             return Ok(namespace.to_owned());
         };
-        if record.tree_root_session_id.is_some()
+        if record.session_kind != talos_types::SessionKind::Standard
+            || record.tree_root_session_id.is_some()
             || self.sessions.workspace_user_id(&record).await? != namespace
         {
             return Err(TalosError::authorization_denied());

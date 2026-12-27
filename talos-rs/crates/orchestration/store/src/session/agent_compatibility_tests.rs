@@ -71,3 +71,63 @@ async fn custom_static_route_keeps_ordinary_session_identity() {
         .unwrap();
     assert!(!sessions.is_agent_conversation(&session).await.unwrap());
 }
+
+#[tokio::test]
+async fn reserved_work_root_keeps_its_executor_and_project_out_of_ordinary_pages() {
+    use talos_types::SessionKind;
+    let sessions = with_projects().await;
+    let mut work = record("work-root", "user-1", Some("project-1".into()), None);
+    work.session_kind = SessionKind::Work;
+    work.bound_agent_id = Some("linus".into());
+    assert!(sessions.insert_session_record(&work).await.is_err());
+    for statement in [
+        "INSERT INTO agents(agent_id,user_id,conversation_session_id) VALUES('linus','user-1','primary')",
+        "INSERT INTO agent_work(work_id,owner_id,request_id,current_root,project_id,objective,updated_at)
+         VALUES('task','linus','request','work-root','project-1','Implement',1)",
+        "INSERT INTO agent_work_roots VALUES('work-root','task','linus')",
+    ] {
+        sessions.storage.execute(statement, &[]).await.unwrap();
+    }
+    let mut mismatch = work.clone();
+    mismatch.project_id = None;
+    assert!(sessions.insert_session_record(&mismatch).await.is_err());
+    sessions.insert_session_record(&work).await.unwrap();
+    let binding = sessions
+        .get_session_record(&work.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(binding, work.binding());
+    let hydrated = sessions
+        .load_hydrated_session(&work.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(hydrated.binding(), binding);
+    let page = SessionQuery {
+        tree_scope: SessionTreeScope::Primary,
+        ..Default::default()
+    };
+    assert_eq!(sessions.count_session_records(&page).await.unwrap(), 0);
+    assert!(sessions
+        .list_hydrated_sessions(&page)
+        .await
+        .unwrap()
+        .is_empty());
+    sessions
+        .storage
+        .execute(
+            "UPDATE agent_work SET current_root=NULL, owner_id='g1'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        sessions
+            .get_session_record(&work.id)
+            .await
+            .unwrap()
+            .unwrap(),
+        binding
+    );
+}

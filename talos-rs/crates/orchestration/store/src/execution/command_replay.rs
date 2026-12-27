@@ -78,8 +78,8 @@ impl SqliteExecutionStore {
                 AND json_extract(s.binding_json,'$.bound_agent_id') IS ?4
              WHEN s.session_key IS NOT NULL THEN
                 s.retired=0 AND s.kind=?7 AND COALESCE(s.workspace_user_id,s.user_id)=?2 AND s.provider_kind=?3 AND s.workspace_id=?6
-                AND (SELECT agent_id FROM agents WHERE pending=0
-                     AND conversation_session_id=COALESCE(s.tree_root_session_id,s.session_key)) IS ?4
+                AND (SELECT agent_id FROM agent_session_roots WHERE kind=s.kind
+                     AND session_id=COALESCE(s.tree_root_session_id,s.session_key)) IS ?4
              ELSE 1 END, a.request_json
              FROM (SELECT ?1 AS session_key) b LEFT JOIN sessions s USING(session_key)
              LEFT JOIN turn_admissions a ON a.session_id=s.session_key

@@ -186,7 +186,7 @@ impl SqliteExecutionStore {
         // SQLite short-circuits CASE so only reads compute the history boundary.
         type SessionRow = (String, i64, bool, Option<String>, Option<bool>, i64);
         let row: Option<SessionRow> = sqlx::query_as(
-            "SELECT s.binding_json, s.generation, s.retired, s.active_turn_id,
+            "SELECT s.binding_json, s.generation, (s.retired OR s.kind <> 'standard'), s.active_turn_id,
                 CASE WHEN c.turn_id IS NOT NULL THEN c.waiting_sequence IS NOT NULL AND c.waiting_sequence = c.last_sequence END,
                 CASE WHEN ? THEN COALESCE((
                     SELECT MAX(event_offset) FROM execution_events e
@@ -303,7 +303,7 @@ impl SqliteExecutionStore {
                        )) AS scope
                 FROM sessions s
                 WHERE s.binding_json IS NOT NULL
-                  AND s.retired = 0
+                  AND s.kind = 'standard' AND s.retired = 0
                   AND json_extract(s.binding_json, '$.session_id') = s.session_key
                   AND json_extract(s.binding_json, '$.workspace.user_id') = ?1
                   AND (?2 IS NULL OR s.session_key = ?2)

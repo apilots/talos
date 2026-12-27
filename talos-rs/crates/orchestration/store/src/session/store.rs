@@ -249,7 +249,7 @@ impl SessionStore for SqliteSessionStore {
                 None => {
                     if transaction
                         .exists(
-                            "SELECT 1 FROM agents WHERE pending=0 AND conversation_session_id=?",
+                            "SELECT 1 FROM agent_session_roots WHERE session_id=?",
                             &[&record.id],
                         )
                         .await?
@@ -266,16 +266,16 @@ impl SessionStore for SqliteSessionStore {
                     // this identity from the same published row, including after restart.
                     if !transaction
                         .exists(
-                            "SELECT 1 FROM agents WHERE pending=0 AND retired=0
-                             AND agent_id=? AND conversation_session_id=?",
-                            &[agent_id, &record.id],
+                            "SELECT 1 FROM agent_session_roots WHERE writable
+                             AND agent_id=? AND session_id=? AND kind=? AND project_id IS NULLIF(?, '')",
+                            &[agent_id, &record.id, record.session_kind.as_str(), record.project_id.as_deref().unwrap_or_default()],
                         )
                         .await?
                     {
                         transaction.rollback().await?;
                         return Err(TalosError::new(
                             talos_error::ErrorCode::InvalidRequest,
-                            "Agent requires its fixed conversation session ID.",
+                            "Agent requires an authorized Session root.",
                         ));
                     }
                 }
@@ -724,7 +724,14 @@ fn update_cleared_context_binding(
 fn append_session_filters(query: &SessionQuery, sql: &mut String, params: &mut Vec<String>) {
     let mut clauses = vec!["sessions.settings IS NOT NULL"];
     match &query.tree_scope {
-        SessionTreeScope::Primary => clauses.push("sessions.tree_root_session_id IS NULL"),
+        SessionTreeScope::Primary => {
+            clauses.push("sessions.tree_root_session_id IS NULL");
+            clauses.push(if query.bound_agent_id.is_some() {
+                "sessions.kind = 'primary'"
+            } else {
+                "sessions.kind = 'standard'"
+            });
+        }
         SessionTreeScope::SubagentTree {
             tree_root_session_id,
         } => {

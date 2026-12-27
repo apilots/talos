@@ -73,4 +73,39 @@ SET context_json = json_set(
     )
 );
 
+
+-- Each delivery may continue on a new root after a merge. Retain the executor
+-- on the original root so that archive access never changes its provenance.
+CREATE TABLE agent_work (
+    work_id TEXT PRIMARY KEY NOT NULL,
+    owner_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    current_root TEXT UNIQUE,
+    project_id TEXT,
+    objective TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+    outcome TEXT,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX agent_work_owner ON agent_work(owner_id, updated_at DESC, work_id);
+
+CREATE TABLE agent_work_roots (
+    session_id TEXT PRIMARY KEY NOT NULL,
+    work_id TEXT NOT NULL REFERENCES agent_work(work_id),
+    agent_id TEXT NOT NULL
+);
+CREATE INDEX agent_work_history ON agent_work_roots(work_id);
+
+-- One lookup for first admission, catalog hydration and command replay.
+CREATE VIEW agent_session_roots AS
+    SELECT conversation_session_id AS session_id, agent_id, 'primary' AS kind,
+           retired = 0 AS writable, NULL AS project_id
+      FROM agents WHERE pending = 0 AND conversation_session_id IS NOT NULL
+    UNION ALL
+    SELECT r.session_id, r.agent_id, 'work',
+           w.current_root = r.session_id AND w.owner_id = r.agent_id AND a.retired = 0,
+           w.project_id
+      FROM agent_work_roots r JOIN agent_work w USING (work_id)
+      JOIN agents a ON a.agent_id = r.agent_id AND a.pending = 0;
+
 PRAGMA user_version = 2;
