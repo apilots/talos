@@ -230,6 +230,8 @@ export type {
   MemoryImportance,
   MemoryInfo,
   MemoryKind,
+  MemoryEntryListRequest,
+  MemoryEntryListResponse,
   MemorySearchRequest,
   MemorySearchHit,
   MemorySourceInfo,

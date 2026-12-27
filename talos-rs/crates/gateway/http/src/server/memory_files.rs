@@ -6,7 +6,10 @@ use serde::Deserialize;
 
 use super::access::SelectedActor;
 use talos_error::TalosError;
-use talos_types::{MemoryKind, MemorySearchRequest, MemorySearchResponse};
+use talos_types::{
+    MemoryEntryListRequest, MemoryEntryListResponse, MemoryImportance, MemoryKind,
+    MemorySearchRequest, MemorySearchResponse,
+};
 
 use super::errors::{ApiError, JsonResponse};
 use super::state::HttpApiState;
@@ -20,10 +23,12 @@ gateway_http_handlers! {
 
 #[derive(Debug, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct MemorySearchHttpQuery {
+pub(super) struct MemoryHttpQuery {
     #[serde(default)]
     node_id: Option<String>,
-    query: String,
+    query: Option<String>,
+    cursor: Option<String>,
+    importance: Option<MemoryImportance>,
     #[serde(default)]
     limit: Option<u32>,
     #[serde(default)]
@@ -34,7 +39,7 @@ pub(super) struct MemorySearchHttpQuery {
     until_at: Option<i64>,
 }
 
-impl super::request_scope::ScopedRequest for MemorySearchHttpQuery {
+impl super::request_scope::ScopedRequest for MemoryHttpQuery {
     fn bind(
         mut self,
         scope: &super::computer_routing::SelectedComputer,
@@ -48,14 +53,35 @@ impl super::request_scope::ScopedRequest for MemorySearchHttpQuery {
     }
 }
 
+pub(super) async fn list_memory_entries_handler(
+    State(state): State<Arc<HttpApiState>>,
+    auth: SelectedActor,
+    ProductQuery(query): ProductQuery<MemoryHttpQuery>,
+) -> Result<JsonResponse<MemoryEntryListResponse>, ApiError> {
+    let request = MemoryEntryListRequest {
+        node_id: query.node_id,
+        query: query.query,
+        limit: query.limit,
+        cursor: query.cursor,
+        importance: query.importance,
+        kinds: query
+            .kinds
+            .map(|value| parse_memory_kinds(&value))
+            .transpose()?,
+        since_at: query.since_at,
+        until_at: query.until_at,
+    };
+    gateway_http_handler!(@respond state, auth, list_memory_entries, request)
+}
+
 pub(super) async fn search_memory_files_handler(
     State(state): State<Arc<HttpApiState>>,
     auth: SelectedActor,
-    ProductQuery(query): ProductQuery<MemorySearchHttpQuery>,
+    ProductQuery(query): ProductQuery<MemoryHttpQuery>,
 ) -> Result<JsonResponse<MemorySearchResponse>, ApiError> {
     let request = MemorySearchRequest {
         node_id: query.node_id,
-        query: query.query,
+        query: query.query.unwrap_or_default(),
         limit: query.limit,
         kinds: query
             .kinds

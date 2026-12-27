@@ -782,6 +782,25 @@ async fn test_search_memory_files_handler_returns_matching_data() {
     )
     .await;
     assert_eq!(search_data.data[0].source.date, "2026-04-04");
+    let page: talos_types::MemoryEntryListResponse = shared_get(
+        &state,
+        "/v1/memory/entries?kinds=fact,task&importance=normal&limit=1",
+        rpc_test_params!(
+            list_memory_entries,
+            talos_types::MemoryEntryListRequest {
+                kinds: Some(vec![
+                    talos_types::MemoryKind::Fact,
+                    talos_types::MemoryKind::Task
+                ]),
+                importance: Some(talos_types::MemoryImportance::Normal),
+                limit: Some(1),
+                ..Default::default()
+            }
+        ),
+    )
+    .await;
+    assert_eq!(page.data, search_data.data);
+    assert_eq!(page.next_cursor, None);
     let memory_id = search_data.data[0].memory_id.clone();
     let detail: talos_types::MemoryGetResponse = shared_get(
         &state,

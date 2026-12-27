@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { useConnectionSettings } from "@/features/connection";
 import { Panel } from "@/shared/ui/Panel";
 import { AgentWorkspaceInstructionsPanel } from "./agent-workspace/AgentWorkspaceInstructionsPanel";
-import { AgentWorkspaceMemoryPanel } from "./agent-workspace/AgentWorkspaceMemoryPanel";
+import { MemoryViews } from "@/features/memory";
 import { AgentWorkspaceGeneralPanel } from "./agent-workspace/AgentWorkspaceGeneralPanel";
 import { SectionHeader } from "./SectionPrimitives";
 
@@ -48,7 +48,7 @@ export function SettingsPersonalizationSection() {
 
       {mode === "workspace" ? <AgentWorkspaceGeneralPanel /> : null}
       {mode === "instructions" ? <AgentWorkspaceInstructionsPanel canEdit={canEdit} /> : null}
-      {mode === "memory" ? <AgentWorkspaceMemoryPanel canEdit={canEdit} /> : null}
+      {mode === "memory" ? <MemoryViews canEdit={canEdit} /> : null}
     </div>
   );
 }

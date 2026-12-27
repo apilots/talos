@@ -109,6 +109,7 @@ export function createDesktopTalosClient(
       },
     },
     memory: {
+      listEntries: (query = {}) => client.listMemoryEntries(query),
       list: (query) => client.listMemoryFiles(query ?? {}),
       get: (request) => client.readMemoryFile(request),
       put: (request) =>

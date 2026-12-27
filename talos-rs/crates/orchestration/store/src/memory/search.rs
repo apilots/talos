@@ -5,11 +5,12 @@ use talos_memory::{
     DreamMemoryDate, DreamMemoryMetadata, DreamMemoryProvenance, DreamMemorySourceRange,
     MemoryDurability, MemoryId, MemoryProjectId, MemoryScope, MemorySessionId,
 };
+use talos_types::{MemoryEntryListRequest, MemoryKind};
 
 use super::store::MemoryStore;
 use super::types::{
-    memory_kind_as_str, parse_memory_importance, parse_memory_kind, MemoryIndexScope, MemoryRecord,
-    MemorySearchQuery, MemorySearchRecord,
+    memory_importance_as_str, memory_kind_as_str, parse_memory_importance, parse_memory_kind,
+    MemoryIndexScope, MemoryRecord, MemorySearchQuery, MemorySearchRecord,
 };
 use crate::sqlite_helpers::{storage_error, SqliteRowExt};
 
@@ -25,24 +26,82 @@ impl MemoryStore {
         query: &MemorySearchQuery,
     ) -> TalosResult<Vec<MemorySearchRecord>> {
         let index_scope = MemoryIndexScope::from_scope(scope)?;
-        validate_search_query(query)?;
         let text = query.text.trim();
-        let rows = if text.chars().count() < 3 {
-            self.search_short(&index_scope, query).await?
+        let mut sql = matching_entries(
+            &index_scope,
+            Some(text),
+            query.kinds.as_deref(),
+            query.since_at,
+            query.until_at,
+            query.limit,
+            20,
+        )?;
+        push_project_order(&mut sql, query);
+        if text.chars().count() < 3 {
+            push_short_order(&mut sql, text);
         } else {
-            self.search_fts(&index_scope, query).await?
-        };
-        rows.into_iter()
-            .enumerate()
-            .map(|(index, row)| {
-                let memory = record_from_row(&row)?;
-                Ok(MemorySearchRecord {
-                    preview: build_preview(&memory.body, text),
-                    memory,
-                    rank: u32::try_from(index.saturating_add(1)).unwrap_or(u32::MAX),
-                })
-            })
-            .collect()
+            sql.push(
+                "bm25(memory_entries_fts, 2.0, 1.0) * CASE e.importance WHEN 'high' THEN 1.2 WHEN 'low' THEN 0.8 ELSE 1.0 END ASC, e.occurred_at DESC, e.memory_id ASC LIMIT ",
+            );
+        }
+        sql.push_bind(i64::from(query.limit));
+        let rows = sql
+            .build()
+            .fetch_all(&self.pool)
+            .await
+            .map_err(storage_error("search memory"))?;
+        search_records(rows, text)
+    }
+
+    pub(super) async fn list_entries(
+        &self,
+        scope: &MemoryScope,
+        request: &MemoryEntryListRequest,
+    ) -> TalosResult<(Vec<MemorySearchRecord>, Option<String>)> {
+        let scope = MemoryIndexScope::from_scope(scope)?;
+        let limit = request.limit.unwrap_or(30);
+        let text = request.query.as_deref().map(str::trim);
+        let mut sql = matching_entries(
+            &scope,
+            text,
+            request.kinds.as_deref(),
+            request.since_at,
+            request.until_at,
+            limit,
+            100,
+        )?;
+        if let Some(importance) = request.importance {
+            sql.push(" AND e.importance = ")
+                .push_bind(memory_importance_as_str(importance));
+        }
+        if let Some(cursor) = &request.cursor {
+            let (at, id) = parse_cursor(cursor)?;
+            sql.push(" AND (e.occurred_at < ")
+                .push_bind(at)
+                .push(" OR (e.occurred_at = ")
+                .push_bind(at)
+                .push(" AND e.memory_id > ")
+                .push_bind(id)
+                .push("))");
+        }
+        sql.push(" ORDER BY e.occurred_at DESC, e.memory_id ASC LIMIT ")
+            .push_bind(i64::from(limit) + 1);
+        let mut rows = sql
+            .build()
+            .fetch_all(&self.pool)
+            .await
+            .map_err(storage_error("list memory entries"))?;
+        let more = rows.len() > limit as usize;
+        rows.truncate(limit as usize);
+        let records = search_records(rows, text.unwrap_or_default())?;
+        let next = records.last().filter(|_| more).map(|record| {
+            format!(
+                "{}:{}",
+                record.memory.occurred_at,
+                record.memory.memory_id.as_str()
+            )
+        });
+        Ok((records, next))
     }
 
     /// Read one stable memory ID from a user scope.
@@ -72,59 +131,109 @@ impl MemoryStore {
         .map(|row| record_from_row(&row))
         .transpose()
     }
+}
 
-    async fn search_fts(
-        &self,
-        scope: &MemoryIndexScope,
-        query: &MemorySearchQuery,
-    ) -> TalosResult<Vec<SqliteRow>> {
-        let mut sql = QueryBuilder::<Sqlite>::new(format!(
-            "SELECT {} FROM memory_entries_fts JOIN memory_entries e ON e.row_id = memory_entries_fts.rowid WHERE memory_entries_fts MATCH ",
-            record_columns_with_alias("e")
-        ));
-        sql.push_bind(fts_literal(query.text.trim()));
-        push_search_filters(&mut sql, scope, query);
-        push_project_order(&mut sql, query);
-        sql.push(
-            "bm25(memory_entries_fts, 2.0, 1.0) * CASE e.importance WHEN 'high' THEN 1.2 WHEN 'low' THEN 0.8 ELSE 1.0 END ASC, e.occurred_at DESC, e.memory_id ASC LIMIT ",
-        );
-        sql.push_bind(i64::from(query.limit));
-        sql.build()
-            .fetch_all(&self.pool)
-            .await
-            .map_err(storage_error("search memory FTS"))
-    }
+fn push_short_order<'a>(sql: &mut QueryBuilder<'a, Sqlite>, text: &'a str) {
+    sql.push("CASE WHEN instr(lower(e.title), lower(");
+    sql.push_bind(text);
+    sql.push(")) > 0 THEN 0 ELSE 1 END ASC, CASE WHEN instr(lower(e.title), lower(");
+    sql.push_bind(text);
+    sql.push(")) > 0 THEN instr(lower(e.title), lower(");
+    sql.push_bind(text);
+    sql.push(")) ELSE instr(lower(e.body), lower(");
+    sql.push_bind(text);
+    sql.push(")) END ASC, CASE e.importance WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END ASC, e.occurred_at DESC, e.memory_id ASC LIMIT ");
+}
 
-    async fn search_short(
-        &self,
-        scope: &MemoryIndexScope,
-        query: &MemorySearchQuery,
-    ) -> TalosResult<Vec<SqliteRow>> {
-        let mut sql = QueryBuilder::<Sqlite>::new(format!(
-            "SELECT {} FROM memory_entries e WHERE (instr(lower(e.title), lower(",
-            record_columns_with_alias("e")
+fn parse_cursor(cursor: &str) -> TalosResult<(i64, &str)> {
+    let invalid = || {
+        TalosError::new(
+            talos_error::ErrorCode::InvalidRequest,
+            "invalid memory entry cursor".to_string(),
+        )
+    };
+    let (at, id) = cursor.split_once(':').ok_or_else(invalid)?;
+    MemoryId::parse(id).map_err(|_| invalid())?;
+    Ok((at.parse().map_err(|_| invalid())?, id))
+}
+
+fn matching_entries<'a>(
+    scope: &'a MemoryIndexScope,
+    text: Option<&'a str>,
+    kinds: Option<&[MemoryKind]>,
+    since_at: Option<i64>,
+    until_at: Option<i64>,
+    limit: u32,
+    max_limit: u32,
+) -> TalosResult<QueryBuilder<'a, Sqlite>> {
+    if !(1..=max_limit).contains(&limit)
+        || text.is_some_and(|q| {
+            q.is_empty() || q.chars().count() > 512 || q.chars().any(char::is_control)
+        })
+        || kinds.is_some_and(<[_]>::is_empty)
+        || since_at
+            .zip(until_at)
+            .is_some_and(|(since, until)| since > until)
+    {
+        return Err(TalosError::new(
+            talos_error::ErrorCode::InvalidRequest,
+            "invalid memory search request".to_string(),
         ));
-        sql.push_bind(query.text.trim());
-        sql.push(")) > 0 OR instr(lower(e.body), lower(");
-        sql.push_bind(query.text.trim());
-        sql.push(")) > 0)");
-        push_search_filters(&mut sql, scope, query);
-        push_project_order(&mut sql, query);
-        sql.push("CASE WHEN instr(lower(e.title), lower(");
-        sql.push_bind(query.text.trim());
-        sql.push(")) > 0 THEN 0 ELSE 1 END ASC, CASE WHEN instr(lower(e.title), lower(");
-        sql.push_bind(query.text.trim());
-        sql.push(")) > 0 THEN instr(lower(e.title), lower(");
-        sql.push_bind(query.text.trim());
-        sql.push(")) ELSE instr(lower(e.body), lower(");
-        sql.push_bind(query.text.trim());
-        sql.push(")) END ASC, CASE e.importance WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END ASC, e.occurred_at DESC, e.memory_id ASC LIMIT ");
-        sql.push_bind(i64::from(query.limit));
-        sql.build()
-            .fetch_all(&self.pool)
-            .await
-            .map_err(storage_error("search short memory query"))
     }
+    let mut sql = QueryBuilder::new(format!("SELECT {} FROM ", record_columns_with_alias("e")));
+    match text {
+        Some(text) if text.chars().count() >= 3 => {
+            sql.push("memory_entries_fts JOIN memory_entries e ON e.row_id = memory_entries_fts.rowid WHERE memory_entries_fts MATCH ")
+                .push_bind(fts_literal(text));
+        }
+        Some(text) => {
+            sql.push("memory_entries e WHERE (instr(lower(e.title), lower(")
+                .push_bind(text)
+                .push(")) > 0 OR instr(lower(e.body), lower(")
+                .push_bind(text)
+                .push(")) > 0)");
+        }
+        None => {
+            sql.push("memory_entries e WHERE 1");
+        }
+    }
+    sql.push(" AND ")
+        .push(ACTIVE_ENTRY)
+        .push(" AND e.workspace_id = ")
+        .push_bind(scope.workspace_id())
+        .push(" AND e.user_id = ")
+        .push_bind(scope.user_id())
+        .push(" AND e.workspace_root = ")
+        .push_bind(scope.workspace_root());
+    if let Some(kinds) = kinds {
+        sql.push(" AND e.kind IN (");
+        let mut separated = sql.separated(", ");
+        for kind in kinds {
+            separated.push_bind(memory_kind_as_str(*kind));
+        }
+        separated.push_unseparated(")");
+    }
+    if let Some(since_at) = since_at {
+        sql.push(" AND e.occurred_at >= ").push_bind(since_at);
+    }
+    if let Some(until_at) = until_at {
+        sql.push(" AND e.occurred_at <= ").push_bind(until_at);
+    }
+    Ok(sql)
+}
+
+fn search_records(rows: Vec<SqliteRow>, text: &str) -> TalosResult<Vec<MemorySearchRecord>> {
+    rows.into_iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let memory = record_from_row(&row)?;
+            Ok(MemorySearchRecord {
+                preview: build_preview(&memory.body, text),
+                memory,
+                rank: u32::try_from(index.saturating_add(1)).unwrap_or(u32::MAX),
+            })
+        })
+        .collect()
 }
 
 fn push_project_order<'a>(sql: &mut QueryBuilder<'a, Sqlite>, query: &'a MemorySearchQuery) {
@@ -136,69 +245,22 @@ fn push_project_order<'a>(sql: &mut QueryBuilder<'a, Sqlite>, query: &'a MemoryS
     }
 }
 
-fn push_search_filters<'a>(
-    sql: &mut QueryBuilder<'a, Sqlite>,
-    scope: &'a MemoryIndexScope,
-    query: &MemorySearchQuery,
-) {
-    sql.push(" AND ")
-        .push(ACTIVE_ENTRY)
-        .push(" AND e.workspace_id = ")
-        .push_bind(scope.workspace_id())
-        .push(" AND e.user_id = ")
-        .push_bind(scope.user_id())
-        .push(" AND e.workspace_root = ")
-        .push_bind(scope.workspace_root());
-    if let Some(kinds) = &query.kinds {
-        sql.push(" AND e.kind IN (");
-        let mut separated = sql.separated(", ");
-        for kind in kinds {
-            separated.push_bind(memory_kind_as_str(*kind));
-        }
-        separated.push_unseparated(")");
-    }
-    if let Some(since_at) = query.since_at {
-        sql.push(" AND e.occurred_at >= ").push_bind(since_at);
-    }
-    if let Some(until_at) = query.until_at {
-        sql.push(" AND e.occurred_at <= ").push_bind(until_at);
-    }
-}
-
-fn validate_search_query(query: &MemorySearchQuery) -> TalosResult<()> {
-    let text = query.text.trim();
-    if text.is_empty()
-        || text.chars().count() > 512
-        || text.chars().any(char::is_control)
-        || !(1..=20).contains(&query.limit)
-        || query.kinds.as_ref().is_some_and(Vec::is_empty)
-        || query
-            .since_at
-            .zip(query.until_at)
-            .is_some_and(|(since, until)| since > until)
-    {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "invalid memory search request".to_string(),
-        ));
-    }
-    Ok(())
-}
-
 fn fts_literal(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "\"\""))
 }
 
 fn build_preview(body: &str, query: &str) -> String {
-    let body_chars = body.chars().collect::<Vec<_>>();
-    let folded_body = body.to_lowercase();
-    let folded_query = query.to_lowercase();
-    let match_start = folded_body
-        .find(&folded_query)
-        .map(|byte_index| folded_body[..byte_index].chars().count());
-    let start = match_start.unwrap_or(0).saturating_sub(80);
-    body_chars
-        .into_iter()
+    let start = if query.is_empty() {
+        0
+    } else {
+        let folded_body = body.to_lowercase();
+        let folded_query = query.to_lowercase();
+        let match_start = folded_body
+            .find(&folded_query)
+            .map(|byte_index| folded_body[..byte_index].chars().count());
+        match_start.unwrap_or(0).saturating_sub(80)
+    };
+    body.chars()
         .skip(start)
         .take(300)
         .collect::<String>()

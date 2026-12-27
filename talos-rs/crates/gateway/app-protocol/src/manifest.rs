@@ -127,6 +127,7 @@ macro_rules! gateway_api_manifest {
             (AuthSessionRead, "auth/session/read", read_auth_session, $crate::__reexports::talos_types::AuthSessionReadRequest, $crate::__reexports::talos_types::AuthSessionReadResponse, [], obj, normal, none);
             (AuthSessionClear, "auth/session/clear", clear_auth_session, $crate::__reexports::talos_types::AuthSessionClearRequest, $crate::__reexports::talos_types::AuthSessionClearResponse, [], obj, normal, none);
             (UserCurrent, "user/current", current_user, $crate::__reexports::talos_types::UserCurrentRequest, $crate::__reexports::talos_types::UserCurrentResponse, [], obj, normal, none);
+            (MemoryEntryList, "memory/entry/list", list_memory_entries, $crate::__reexports::talos_types::MemoryEntryListRequest, $crate::__reexports::talos_types::MemoryEntryListResponse, [], obj, normal, opt_node_id);
             (MemorySearch, "memory/search", search_memory, $crate::__reexports::talos_types::MemorySearchRequest, $crate::__reexports::talos_types::MemorySearchResponse, [], obj, normal, opt_node_id);
             (MemoryGet, "memory/get", get_memory, $crate::__reexports::talos_types::MemoryGetRequest, $crate::__reexports::talos_types::MemoryGetResponse, [], obj, normal, opt_node_id);
         }

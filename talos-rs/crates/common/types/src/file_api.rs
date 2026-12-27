@@ -79,6 +79,44 @@ pub struct MemoryFileWriteResponse {
     pub file: MemoryFileDetail,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryEntryListRequest {
+    /// Omitted or null selects the local Computer.
+    #[serde(default, rename = "nodeId")]
+    #[ts(rename = "nodeId", optional)]
+    pub node_id: Option<String>,
+
+    #[ts(optional)]
+    pub query: Option<String>,
+    #[ts(optional)]
+    pub importance: Option<MemoryImportance>,
+    #[ts(optional)]
+    pub cursor: Option<String>,
+    /// Page size, from 1 to 100. Defaults to 30.
+    #[serde(default)]
+    #[ts(optional)]
+    pub limit: Option<u32>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub kinds: Option<Vec<MemoryKind>>,
+    #[serde(default)]
+    #[ts(optional)]
+    #[ts(type = "number | null")]
+    pub since_at: Option<i64>,
+    #[serde(default)]
+    #[ts(optional)]
+    #[ts(type = "number | null")]
+    pub until_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryEntryListResponse {
+    pub data: Vec<MemorySearchHit>,
+    pub next_cursor: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct MemorySearchRequest {

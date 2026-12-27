@@ -128,6 +128,7 @@ interface GatewayRpcResults {
   "auth/session/read": AppProtocol.AuthSessionReadResponse;
   "auth/session/clear": AppProtocol.AuthSessionClearResponse;
   "user/current": AppProtocol.UserCurrentResponse;
+  "memory/entry/list": AppProtocol.MemoryEntryListResponse;
   "memory/search": AppProtocol.MemorySearchResponse;
   "memory/get": AppProtocol.MemoryGetResponse;
 }
@@ -275,6 +276,7 @@ export const GATEWAY_HTTP_ROUTES = {
   "plugin/disable": ["POST", "/v1/plugin/disable", "json", "computer"],
   "auth/logout": ["POST", "/v1/auth/logout", "none"],
   "user/current": ["GET", "/v1/user", "none"],
+  "memory/entry/list": ["GET", "/v1/memory/entries", "query", "computer"],
   "memory/search": ["GET", "/v1/memory/search", "query", "computer"],
   "memory/get": ["GET", "/v1/memory/entries/{memoryId}", "queryRest", "computer"],
 } as const satisfies Partial<Record<GatewayRpcMethod, GatewayHttpRoute>>;
@@ -766,6 +768,10 @@ export abstract class GeneratedGatewayClient {
 
   currentUser(request: GatewayRpcMethodMap["user/current"]["params"] = {}) {
     return this.call("user/current", request);
+  }
+
+  listMemoryEntries(request: GatewayRpcMethodMap["memory/entry/list"]["params"] = {}) {
+    return this.call("memory/entry/list", request);
   }
 
   searchMemory(request: GatewayRpcMethodMap["memory/search"]["params"]) {

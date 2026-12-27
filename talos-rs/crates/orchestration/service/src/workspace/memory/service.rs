@@ -15,10 +15,10 @@ use talos_store::memory::{
     DreamMemorySourceReplace, MemoryRecord, MemorySearchQuery, MemorySearchRecord, MemoryStore,
 };
 use talos_types::{
-    DocUpdateRequest, ExpectedFileVersion, MemoryFileDetail, MemoryFileListRequest,
-    MemoryFileListResponse, MemoryFileReadRequest, MemoryFileSummary, MemoryFileWriteRequest,
-    MemoryGetRequest, MemoryGetResponse, MemoryInfo, MemorySearchHit, MemorySearchRequest,
-    MemorySearchResponse, MemorySourceInfo, TalosConfig,
+    DocUpdateRequest, ExpectedFileVersion, MemoryEntryListRequest, MemoryEntryListResponse,
+    MemoryFileDetail, MemoryFileListRequest, MemoryFileListResponse, MemoryFileReadRequest,
+    MemoryFileSummary, MemoryFileWriteRequest, MemoryGetRequest, MemoryGetResponse, MemoryInfo,
+    MemorySearchHit, MemorySearchRequest, MemorySearchResponse, MemorySourceInfo, TalosConfig,
 };
 
 use super::types::MemoryDate;
@@ -257,6 +257,25 @@ impl MemoryService {
             },
         )
         .await
+    }
+
+    pub async fn list_entries(
+        &self,
+        actor: &Actor,
+        request: MemoryEntryListRequest,
+    ) -> TalosResult<MemoryEntryListResponse> {
+        let service = self.snapshot()?;
+        let workspace = service.resolver.resolve_for_actor(actor)?;
+        let scope = memory_scope(&workspace);
+        let timezone = service.timezone_for_scope(&scope)?;
+        let (records, next_cursor) = service
+            .store
+            .list_entries_scope(&scope, &service.memory_dirname, timezone, &request)
+            .await?;
+        Ok(MemoryEntryListResponse {
+            data: records.into_iter().map(memory_search_hit).collect(),
+            next_cursor,
+        })
     }
 
     pub async fn search(
