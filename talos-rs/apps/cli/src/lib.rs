@@ -1,4 +1,5 @@
 //! Parse the installed terminal entry point and run API commands on an injected SDK client.
+mod artifacts;
 mod automation;
 mod model;
 mod plugin;
@@ -46,10 +47,22 @@ pub fn parse(
         }
         None | Some(Commands::Tui) => Ok(Mode::Tui),
         Some(Commands::Exec(cmd)) => Ok(Mode::Exec(cmd)),
-        Some(command) => Ok(Mode::Gateway(ApiCommand {
-            gateway: cli.gateway,
-            command,
-        })),
+        Some(command) => {
+            if let Commands::Artifacts(cmd) = &command {
+                artifacts::validate_artifacts_command(cmd).map_err(|message| {
+                    Cli::command().error(clap::error::ErrorKind::InvalidValue, message)
+                })?;
+            }
+            if let Commands::Files(cmd) = &command {
+                artifacts::validate_files_command(cmd).map_err(|message| {
+                    Cli::command().error(clap::error::ErrorKind::InvalidValue, message)
+                })?;
+            }
+            Ok(Mode::Gateway(ApiCommand {
+                gateway: cli.gateway,
+                command,
+            }))
+        }
     }
 }
 
@@ -73,6 +86,8 @@ pub async fn run_api(
             return print_and_observe(client, out, output).await;
         }
         Commands::Automation(cmd) => automation::management(client, cmd).await?,
+        Commands::Artifacts(cmd) => return artifacts::execute_artifacts(client, out, cmd).await,
+        Commands::Files(cmd) => return artifacts::execute_files(client, out, cmd).await,
         Commands::Exec(_) | Commands::Tui => unreachable!("host command"),
     };
     writeln!(out, "{}", serde_json::to_string_pretty(&result)?)?;

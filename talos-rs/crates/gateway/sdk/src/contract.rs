@@ -8,6 +8,7 @@ use talos_app_protocol::events::{SubscriptionTerminatedEvent, SubscriptionTermin
 use talos_auth::{CloudLoginStatusRequest, CloudLoginStatusResponse};
 use talos_error::{TalosError, TalosResult};
 use talos_types::{
+    ArtifactListRequest, ArtifactListResponse, ArtifactPublishRequest, ArtifactPublishResponse,
     AuthLogoutRequest, AuthLogoutResponse, AuthSessionClearRequest, AuthSessionClearResponse,
     EventUnsubscribeRequest, EventUnsubscribeResponse, FileReadRequest, FileUploadRequest,
     FileUploadResponse, SubscribeTimelineRequest, SubscribeTimelineResponse,
@@ -225,6 +226,23 @@ macro_rules! define_gateway_client {
                 &mut self,
                 _request: FileReadRequest,
             ) -> TalosResult<crate::FileDownloadResponse> {
+                Err(file_client_unavailable())
+            }
+
+            /// Publishes an immutable Session artifact revision from bounded bytes.
+            async fn publish_artifact(
+                &mut self,
+                _request: ArtifactPublishRequest,
+                _data: Bytes,
+            ) -> TalosResult<ArtifactPublishResponse> {
+                Err(file_client_unavailable())
+            }
+
+            /// Lists authorized Session artifacts or the caller's saved artifact library.
+            async fn list_artifacts(
+                &mut self,
+                _request: ArtifactListRequest,
+            ) -> TalosResult<ArtifactListResponse> {
                 Err(file_client_unavailable())
             }
 

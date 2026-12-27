@@ -205,6 +205,30 @@ impl NodeEnvironment for LocalEnvironment {
 
     agent_protocol::for_each_environment_method!(expand_local_environment_method);
 
+    fn publish_artifact(
+        &self,
+        context: EnvironmentContext,
+        submission: agent_protocol::managed_files::ArtifactSubmission,
+        body: agent_protocol::managed_files::FileByteStream,
+    ) -> AgentFuture<'_, TalosResult<talos_types::ArtifactPublishResponse>> {
+        Box::pin(async move {
+            let env = self.authorized_environment(&context)?;
+            self.invoke_environment(false, || env.publish_artifact(context, submission, body))
+                .await
+        })
+    }
+
+    fn list_artifacts(
+        &self,
+        context: EnvironmentContext,
+        request: talos_types::ArtifactListRequest,
+    ) -> AgentFuture<'_, TalosResult<talos_types::ArtifactListResponse>> {
+        Box::pin(async move {
+            let env = self.authorized_environment(&context)?;
+            self.invoke_environment(false, || env.list_artifacts(context, request))
+                .await
+        })
+    }
     fn upload_file_stream(
         &self,
         context: EnvironmentContext,

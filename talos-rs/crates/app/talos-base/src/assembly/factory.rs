@@ -264,6 +264,7 @@ impl DefinitionFactory {
             env
         };
         let params = AcpProviderParams {
+            session_artifacts: crate::SESSION_ARTIFACTS,
             provider_id: provider_id.into(),
             command: launch.command.clone().unwrap_or_default(),
             args: launch.args.clone(),

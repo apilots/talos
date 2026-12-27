@@ -157,6 +157,23 @@ pub trait NodeEnvironment: Send + Sync {
     // including writes whose replies were lost.
     for_each_environment_method!(environment_method_signatures);
 
+    fn publish_artifact(
+        &self,
+        _context: EnvironmentContext,
+        _submission: crate::managed_files::ArtifactSubmission,
+        _body: crate::managed_files::FileByteStream,
+    ) -> AgentFuture<'_, AgentResult<talos_types::ArtifactPublishResponse>> {
+        Box::pin(async { Err(talos_error::TalosError::authorization_denied()) })
+    }
+
+    fn list_artifacts(
+        &self,
+        _context: EnvironmentContext,
+        _request: talos_types::ArtifactListRequest,
+    ) -> AgentFuture<'_, AgentResult<talos_types::ArtifactListResponse>> {
+        Box::pin(async { Err(talos_error::TalosError::authorization_denied()) })
+    }
+
     /// Direct Managers consume the caller's stream.
     fn upload_file_stream(
         &self,

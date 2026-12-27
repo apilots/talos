@@ -32,6 +32,27 @@ pub struct ManagedFileQuery {
     pub request: talos_types::FileListRequest,
 }
 
+/// Resolved by Service on the owning Computer, never accepted on the wire.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ArtifactDestination {
+    pub owner: String,
+    pub session_id: String,
+    pub generation: i64,
+    pub project_id: Option<String>,
+    pub agent_id: Option<String>,
+    pub workspace_id: String,
+    pub namespace: String,
+    pub provider_kind: String,
+    pub native_provider: Option<String>,
+    pub root_id: Option<String>,
+}
+
+pub struct ArtifactSubmission {
+    pub caller: String,
+    pub destination: ArtifactDestination,
+    pub request: talos_types::ArtifactPublishRequest,
+}
+
 fn unavailable() -> TalosError {
     TalosError::new(
         ErrorCode::ServiceUnavailable,

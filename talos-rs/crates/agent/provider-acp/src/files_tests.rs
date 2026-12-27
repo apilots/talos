@@ -117,6 +117,7 @@ fn test_harness(
     });
     let provider = crate::AcpProvider::new(
         crate::AcpProviderParams {
+            session_artifacts: false,
             provider_id: "fixture".into(),
             command: PathBuf::from("/bin/echo"),
             args: vec![],

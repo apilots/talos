@@ -3,27 +3,72 @@ use crate::TalosApplicationRuntime;
 use hyper_util::{rt::TokioIo, service::TowerToHyperService};
 use std::sync::Arc;
 use talos_error::{TalosError, TalosResult};
+use talos_gateway_http::SystemToken;
 use talos_sdk::LocalGatewayRegistration;
 use tokio::net::TcpListener;
 use tokio::task::JoinSet;
 use tokio_rustls::TlsAcceptor;
 use tokio_util::sync::CancellationToken;
 
+#[derive(Default)]
+pub(crate) struct LocalGatewaySlot {
+    system_token: tokio::sync::OnceCell<SystemToken>,
+    task: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+impl LocalGatewaySlot {
+    /// A single credential for this Server lifetime, never written to the registration.
+    pub(crate) async fn system_token(&self) -> TalosResult<&SystemToken> {
+        self.system_token
+            .get_or_try_init(|| async { SystemToken::generate() })
+            .await
+    }
+
+    pub(crate) async fn install(&self, task: tokio::task::JoinHandle<()>) {
+        *self.task.lock().await = Some(task);
+    }
+
+    pub(crate) async fn stop(&self) {
+        if let Some(mut listener) = self.task.lock().await.take() {
+            // Allow admitted requests to finish before tearing down their services.
+            if tokio::time::timeout(std::time::Duration::from_secs(5), &mut listener)
+                .await
+                .is_err()
+            {
+                listener.abort();
+                let _ = listener.await;
+            }
+        }
+    }
+}
+
 pub(super) async fn attach(
     runtime: &TalosApplicationRuntime,
     http: &talos_gateway_http::HttpServer,
     server: bool,
 ) {
+    let router = if server {
+        let token = match runtime.host.local_gateway.system_token().await {
+            Ok(token) => token,
+            Err(error) => {
+                talos_logging::report_error(&error);
+                return;
+            }
+        };
+        http.local_server_router(runtime.host_id(), token.clone())
+    } else {
+        http.local_router()
+    };
     let result = listen(
         &runtime.config.talos_paths().talos_home,
         server,
-        http.local_router(),
+        router,
         runtime.host.drain_started.clone(),
         runtime.resource_stop.clone(),
     )
     .await;
     match result {
-        Ok(task) => *runtime.host.local_gateway.lock().await = Some(task),
+        Ok(task) => runtime.host.local_gateway.install(task).await,
         Err(error) => talos_logging::report_error(&error),
     }
 }

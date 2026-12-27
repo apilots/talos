@@ -34,13 +34,15 @@ impl FileService {
         let Some(history) = self.history.get() else {
             return Ok(Some(BTreeSet::new()));
         };
+        let mut ids = history.session_artifact_files(id).await?;
         let Some(session) = history.session_scope(id).await? else {
-            return Ok(Some(BTreeSet::new()));
+            return Ok(Some(ids));
         };
         if session.session_kind == talos_types::SessionKind::Primary {
-            return history.primary_file_ids(&session).await.map(Some);
+            // Only explicit publications, user attachments and public replies are visible.
+            ids.extend(history.primary_file_ids(&session).await?);
+            return Ok(Some(ids));
         }
-        let mut ids = BTreeSet::new();
         let mut after_cursor = None;
         loop {
             let page = history

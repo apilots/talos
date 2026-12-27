@@ -17,7 +17,8 @@ talos_app_protocol::gateway_method_policy! {
         DesktopComputerIdentity, DesktopComputerEnroll,
         FilePreviewPrepare, FilePreviewRead, FilePreviewClose, ComputerLocal,
         TrajectoryCapabilities,
-        EventUnsubscribe, FileUpload, FileContent, AuthLogout, AuthLoginStatus, AuthSessionClear;
+        EventUnsubscribe, FileUpload, FileContent, ArtifactPublish, ArtifactList,
+        AuthLogout, AuthLoginStatus, AuthSessionClear;
     file: FileList, FileRead, FileUpdate, FileDelete;
     trajectory: TrajectoryReadTurn, TrajectoryReadRequest, TrajectoryReadTool, TrajectoryReadPayload;
 }
@@ -68,7 +69,10 @@ pub use talos_types::talos::{
 pub use talos_types::RecoverTimelineRequest;
 pub use talos_types::{
     AgentPath, AgentProviderKind, AgentRef, AgentSendRequest, AgentTreeNode, AgentTreeSnapshot,
-    AgentTurnRef, AuthLogoutRequest, AuthLogoutResponse, AuthSessionClearRequest,
+    AgentTurnRef, ArtifactEntry, ArtifactListRequest, ArtifactListResponse, ArtifactMedia,
+    ArtifactOccurrence, ArtifactOrigin, ArtifactProducer, ArtifactProjectState,
+    ArtifactPublishRequest, ArtifactPublishResponse, ArtifactPublishStatus, ArtifactStatus,
+    ArtifactTarget, AuthLogoutRequest, AuthLogoutResponse, AuthSessionClearRequest,
     AuthSessionClearResponse, AuthSessionReadRequest, AuthSessionReadResponse, AuthSessionSnapshot,
     AuthSessionUserSnapshot, CloudLoginCancelResponse, CollaborationToolResult,
     ConfigDeleteRequest, ConfigDeleteResponse, ConfigGetRequest, ConfigReloadRequest,

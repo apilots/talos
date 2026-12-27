@@ -156,13 +156,7 @@ impl FileGateway {
     ) -> TalosResult<FileContent> {
         self.environment(actor, Self::selected(actor))
             .await?
-            .read_file_content(
-                context(actor),
-                request,
-                self.limits
-                    .max_turn_file_bytes
-                    .min(self.limits.max_upload_bytes),
-            )
+            .read_file_content(context(actor), request, self.limits.max_upload_bytes)
             .await
     }
 }

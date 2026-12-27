@@ -22,7 +22,7 @@ impl AttachmentReader for FileService {
 }
 
 impl FileService {
-    /// Reads one ready actor-owned file using the same byte limits as Turn input.
+    /// Reads one ready actor-owned file up to the configured download ceiling.
     pub async fn read_content(
         &self,
         actor: &talos_auth::Actor,
@@ -31,13 +31,12 @@ impl FileService {
     ) -> TalosResult<super::FileContent> {
         let record = self.ready_file(actor, &request.file_id).await?;
         let file = super::service::file_info(record.clone())?;
-        Self::validate_attachment_ids(&self.limits, std::slice::from_ref(&file.file_id))?;
-        if file.size_bytes > max_bytes {
+        if file.size_bytes > max_bytes.min(self.limits.max_upload_bytes) {
             return Err(attachment_limit_error(
-                "File exceeds the attachment byte limit.".into(),
+                "File exceeds the download byte limit.".into(),
             ));
         }
-        let size = self.check_attachment_size(&record, &mut 0).await?;
+        let size = self.stored_size(&record).await?;
         let resolved = self.read_attachment(record, size).await?;
         Ok(super::FileContent {
             file,
@@ -120,6 +119,12 @@ impl FileService {
         record: &FileRecord,
         total_bytes: &mut u64,
     ) -> TalosResult<u64> {
+        let actual_size = self.stored_size(record).await?;
+        self.count_bytes(actual_size, total_bytes)?;
+        Ok(actual_size)
+    }
+
+    async fn stored_size(&self, record: &FileRecord) -> TalosResult<u64> {
         let file_id = &record.file_id;
         let expected_size = record.size_bytes.ok_or_else(|| file_not_found(file_id))?;
         let actual_size = self
@@ -128,7 +133,11 @@ impl FileService {
             .await
             .map_err(|error| opendal_error("stat file object", error))?
             .content_length();
-        self.count_bytes(file_id, actual_size, total_bytes)?;
+        if actual_size > self.limits.max_upload_bytes {
+            return Err(attachment_limit_error(format!(
+                "file {file_id} exceeds the per-file byte limit"
+            )));
+        }
         if actual_size != expected_size {
             return Err(TalosError::internal(
                 "stored file size does not match file metadata",
@@ -137,17 +146,7 @@ impl FileService {
         Ok(actual_size)
     }
 
-    fn count_bytes(
-        &self,
-        file_id: &str,
-        actual_size: u64,
-        total_bytes: &mut u64,
-    ) -> TalosResult<()> {
-        if actual_size > self.limits.max_upload_bytes {
-            return Err(attachment_limit_error(format!(
-                "file {file_id} exceeds the per-file byte limit"
-            )));
-        }
+    fn count_bytes(&self, actual_size: u64, total_bytes: &mut u64) -> TalosResult<()> {
         *total_bytes = total_bytes
             .checked_add(actual_size)
             .ok_or_else(|| attachment_limit_error("file byte count overflow".to_string()))?;

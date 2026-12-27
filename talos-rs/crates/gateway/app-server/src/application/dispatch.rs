@@ -28,13 +28,17 @@ macro_rules! dispatch_arm {
         dispatch_arm!(@respond $self.gateway.$fn($actor, request))
     }};
     (@policy standard $self:ident, $actor:ident, FileUpload, $fn:ident, $params:ident) => {{
-        let FileUploadParams {
-            request,
-            data_base64,
-        } = $params;
+        dispatch_arm!(@bytes $self, $actor, $fn, $params)
+    }};
+    (@policy standard $self:ident, $actor:ident, ArtifactPublish, $fn:ident, $params:ident) => {{
+        dispatch_arm!(@bytes $self, $actor, $fn, $params)
+    }};
+    (@bytes $self:ident, $actor:ident, $fn:ident, $params:ident) => {{
+        let request = $params.request;
+        let data_base64 = $params.data_base64;
         let data = decode_file_upload_data(&data_base64, $self.gateway.max_upload_bytes())?;
         let body = Box::pin(futures_util::stream::iter([Ok(data)]));
-        dispatch_arm!(@respond $self.gateway.upload_file($actor, request, body))
+        dispatch_arm!(@respond $self.gateway.$fn($actor, request, body))
     }};
     (@policy standard $self:ident, $actor:ident, AuthLoginStart, $fn:ident, $params:ident) => {
         dispatch_arm!(@respond $self.gateway.start_cloud_login(

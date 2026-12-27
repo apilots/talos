@@ -3043,6 +3043,388 @@
       ],
       "type": "integer"
     },
+    "ArtifactEntry": {
+      "properties": {
+        "artifactId": {
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "file": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FileInfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "media": {
+          "items": {
+            "$ref": "#/definitions/ArtifactMedia"
+          },
+          "type": "array"
+        },
+        "notice": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "occurrence": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ArtifactOccurrence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "origin": {
+          "$ref": "#/definitions/ArtifactOrigin"
+        },
+        "producer": {
+          "$ref": "#/definitions/ArtifactProducer"
+        },
+        "projectState": {
+          "$ref": "#/definitions/ArtifactProjectState"
+        },
+        "revision": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/definitions/ArtifactStatus"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "artifactId",
+        "createdAt",
+        "media",
+        "origin",
+        "producer",
+        "projectState",
+        "revision",
+        "status"
+      ],
+      "type": "object"
+    },
+    "ArtifactListRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "default": null,
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "projectId": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "withoutProject": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "ArtifactListResponse": {
+      "properties": {
+        "data": {
+          "items": {
+            "$ref": "#/definitions/ArtifactEntry"
+          },
+          "type": "array"
+        },
+        "nextCursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "type": "object"
+    },
+    "ArtifactMedia": {
+      "properties": {
+        "fileId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "fileId",
+        "name"
+      ],
+      "type": "object"
+    },
+    "ArtifactOccurrence": {
+      "properties": {
+        "generation": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "turnId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "generation",
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "ArtifactOrigin": {
+      "properties": {
+        "agentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generation": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "toolCallId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "turnId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ArtifactProducer": {
+      "enum": [
+        "sessionPublish"
+      ],
+      "type": "string"
+    },
+    "ArtifactProjectState": {
+      "enum": [
+        "linked",
+        "none",
+        "unavailable"
+      ],
+      "type": "string"
+    },
+    "ArtifactPublishParams": {
+      "additionalProperties": false,
+      "properties": {
+        "dataBase64": {
+          "type": "string"
+        },
+        "request": {
+          "$ref": "#/definitions/ArtifactPublishRequest"
+        }
+      },
+      "required": [
+        "dataBase64",
+        "request"
+      ],
+      "type": "object"
+    },
+    "ArtifactPublishRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "clientRequestId": {
+          "type": "string"
+        },
+        "deliveryGroup": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "filename": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/definitions/ArtifactTarget"
+        },
+        "title": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "clientRequestId",
+        "filename",
+        "target"
+      ],
+      "type": "object"
+    },
+    "ArtifactPublishResponse": {
+      "properties": {
+        "artifactId": {
+          "type": "string"
+        },
+        "clientRequestId": {
+          "type": "string"
+        },
+        "fileId": {
+          "type": "string"
+        },
+        "revision": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/ArtifactPublishStatus"
+        }
+      },
+      "required": [
+        "artifactId",
+        "clientRequestId",
+        "fileId",
+        "revision",
+        "sessionId",
+        "status"
+      ],
+      "type": "object"
+    },
+    "ArtifactPublishStatus": {
+      "enum": [
+        "published"
+      ],
+      "type": "string"
+    },
+    "ArtifactStatus": {
+      "enum": [
+        "saved",
+        "deleted"
+      ],
+      "type": "string"
+    },
+    "ArtifactTarget": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "talos"
+              ],
+              "type": "string"
+            },
+            "sessionId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "sessionId"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "acp"
+              ],
+              "type": "string"
+            },
+            "nativeSessionId": {
+              "type": "string"
+            },
+            "providerId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "nativeSessionId"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "AuthLogoutRequest": {
       "type": "object"
     },
@@ -6672,6 +7054,42 @@
           "properties": {
             "method": {
               "enum": [
+                "artifact/publish"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/ArtifactPublishParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "artifact/list"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/ArtifactListRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "file/upload"
               ],
               "type": "string"
@@ -10006,6 +10424,12 @@
         "agentTeam/list": {
           "$ref": "#/definitions/AgentTeamListResponse"
         },
+        "artifact/list": {
+          "$ref": "#/definitions/ArtifactListResponse"
+        },
+        "artifact/publish": {
+          "$ref": "#/definitions/ArtifactPublishResponse"
+        },
         "auth/login/cancel": {
           "$ref": "#/definitions/CloudLoginCancelResponse"
         },
@@ -10377,6 +10801,8 @@
         "agentProvider/list",
         "agentTeam/create",
         "agentTeam/list",
+        "artifact/list",
+        "artifact/publish",
         "auth/login/cancel",
         "auth/login/start",
         "auth/login/status",
@@ -16962,6 +17388,10 @@
       "properties": {
         "relay": {
           "type": "boolean"
+        },
+        "sessionArtifacts": {
+          "default": false,
+          "type": "boolean"
         }
       },
       "required": [
@@ -23083,6 +23513,12 @@
     "agent_team_list_response": {
       "$ref": "#/definitions/AgentTeamListResponse"
     },
+    "artifact_list_response": {
+      "$ref": "#/definitions/ArtifactListResponse"
+    },
+    "artifact_publish_response": {
+      "$ref": "#/definitions/ArtifactPublishResponse"
+    },
     "auth_logout_response": {
       "$ref": "#/definitions/AuthLogoutResponse"
     },
@@ -23571,6 +24007,8 @@
     "agent_provider_list_response",
     "agent_team",
     "agent_team_list_response",
+    "artifact_list_response",
+    "artifact_publish_response",
     "auth_logout_response",
     "auth_session_clear_response",
     "auth_session_read_response",

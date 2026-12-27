@@ -62,3 +62,14 @@ async fn draining_unpublishes_before_an_admitted_request_finishes() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn local_gateway_slot_retains_server_system_token_for_host_access() {
+    let slot = LocalGatewaySlot::default();
+    let first = slot.system_token().await.unwrap();
+    let retained = slot.system_token().await.unwrap();
+    assert!(std::ptr::eq(first, retained));
+    let restarted = LocalGatewaySlot::default();
+    let rotated = restarted.system_token().await.unwrap();
+    assert_ne!(first.expose_secret(), rotated.expose_secret());
+}

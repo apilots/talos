@@ -5693,7 +5693,9 @@ dependencies = [
 name = "talos-cli"
 version = "0.1.25-SNAPSHOT"
 dependencies = [
+ "bytes",
  "clap",
+ "libc",
  "serde",
  "serde_json",
  "talos-error",
@@ -5908,6 +5910,7 @@ dependencies = [
  "bytes",
  "chrono",
  "futures-util",
+ "getrandom 0.2.17",
  "http-range-header",
  "opendal",
  "percent-encoding",
@@ -5915,6 +5918,7 @@ dependencies = [
  "serde_html_form",
  "serde_json",
  "sqlx",
+ "subtle",
  "talos-agent",
  "talos-agent-api",
  "talos-app-protocol",
@@ -6405,6 +6409,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "chrono-tz",
+ "futures-util",
  "serde",
  "serde_json",
  "sha2 0.10.9",

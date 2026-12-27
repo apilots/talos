@@ -7,6 +7,7 @@ license.workspace = true
 description = "Talos terminal command parsing and Gateway operations"
 
 [dependencies]
+bytes.workspace = true
 clap = { version = "4.0", features = ["derive"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -15,6 +16,9 @@ talos-sdk.workspace = true
 talos-types.workspace = true
 tokio.workspace = true
 uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 [lints]
 workspace = true

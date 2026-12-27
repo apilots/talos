@@ -8,6 +8,8 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
+mod artifact;
+pub use artifact::PublicationStart;
 mod automation;
 mod command_replay;
 mod profile;
@@ -54,9 +56,13 @@ fn complete_identity(scope: &AgentSessionContext) -> bool {
             .is_none_or(|id| !id.trim().is_empty())
 }
 
-pub const EXECUTION_ACTIVATION: &str = "PRAGMA user_version = 1;";
-pub const EXECUTION_SCHEMA: &str =
-    include_str!("../../../../../../conf/migrations/sqlite/0001_init.sql");
+pub const EXECUTION_ACTIVATION: &str = "PRAGMA user_version = 4;";
+pub const EXECUTION_SCHEMA: &str = concat!(
+    include_str!("../../../../../../conf/migrations/sqlite/0001_init.sql"),
+    include_str!("../../../../../../conf/migrations/sqlite/0002_session_artifacts.sql"),
+    include_str!("../../../../../../conf/migrations/sqlite/0003_session_kind.sql"),
+    include_str!("../../../../../../conf/migrations/sqlite/0004_agent_teams.sql"),
+);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OpenMode {

@@ -87,6 +87,8 @@ macro_rules! gateway_api_manifest {
             (ConfigUpdate, "config/update", update_config, $crate::__reexports::talos_types::ConfigUpdateRequest, $crate::__reexports::talos_types::ConfigResponse, [], obj, normal, opt_node_id);
             (ConfigDelete, "config/delete", delete_config, $crate::__reexports::talos_types::ConfigDeleteRequest, $crate::__reexports::talos_types::ConfigDeleteResponse, [], obj, normal, opt_node_id);
             (ConfigReload, "config/reload", reload_config, $crate::__reexports::talos_types::ConfigReloadRequest, $crate::__reexports::talos_types::ConfigReloadResponse, [], obj, normal, opt_node_id);
+            (ArtifactPublish, "artifact/publish", publish_artifact, $crate::__reexports::ArtifactPublishParams, $crate::__reexports::talos_types::ArtifactPublishResponse, [], obj, file, none);
+            (ArtifactList, "artifact/list", list_artifacts, $crate::__reexports::talos_types::ArtifactListRequest, $crate::__reexports::talos_types::ArtifactListResponse, [], obj, normal, none);
             (FileUpload, "file/upload", upload_file, $crate::__reexports::FileUploadParams, $crate::__reexports::talos_types::FileUploadResponse, [], obj, file, none);
             (FileList, "file/list", list_files, $crate::__reexports::talos_types::FileListRequest, $crate::__reexports::talos_types::FileListResponse, [], obj, normal, none);
             (FileRead, "file/read", read_file, $crate::__reexports::talos_types::FileReadRequest, $crate::__reexports::talos_types::FileReadResponse, [], obj, normal, none);

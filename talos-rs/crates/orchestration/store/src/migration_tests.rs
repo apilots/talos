@@ -43,6 +43,9 @@ async fn fresh_database_applies_init_migration_and_is_idempotent() {
     for expected in [
         "_sqlx_migrations",
         "agents",
+        "agent_teams",
+        "agent_work",
+        "artifacts",
         "agent_nodes",
         "execution_events",
         "file_tags",
@@ -59,14 +62,15 @@ async fn fresh_database_applies_init_migration_and_is_idempotent() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(user_version, 3);
+    let latest = super::max_embedded_version();
+    assert_eq!(user_version, latest);
 
     let ledger: Vec<(i64, bool)> =
         sqlx::query_as("SELECT version, success FROM _sqlx_migrations ORDER BY version")
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(ledger, vec![(1, true), (2, true), (3, true)]);
+    assert_eq!(ledger, (1..=latest).map(|v| (v, true)).collect::<Vec<_>>());
 
     pool.close().await;
     let hash_after_first = sha256_file(&db_path);
@@ -78,7 +82,7 @@ async fn fresh_database_applies_init_migration_and_is_idempotent() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(ledger_after_second, vec![(1, true), (2, true), (3, true)]);
+    assert_eq!(ledger_after_second, ledger);
     pool.close().await;
 
     assert_eq!(sha256_file(&db_path), hash_after_first);
@@ -247,5 +251,46 @@ async fn existing_fixed_conversations_and_execution_only_children_upgrade_togeth
             ("home".into(), "primary".into(), Some("primary".into())),
             ("home-2".into(), "standard".into(), None),
         ]
+    );
+}
+
+#[tokio::test]
+async fn artifact_database_upgrade_preserves_primary_outputs_across_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("talos.db");
+    let pool = open_raw_pool(&path, true).await;
+    let migrations = test_migrations_dir();
+    for file in ["0001_init.sql", "0002_session_artifacts.sql"] {
+        std::fs::copy(migrations.join(file), dir.path().join(file)).unwrap();
+    }
+    run_migrations(&pool, dir.path()).await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO agents(agent_id,user_id,conversation_session_id) VALUES('a','u','home');
+         INSERT INTO sessions(session_key,user_id,provider_kind) VALUES('home','u','pi');
+         INSERT INTO artifacts(artifact_id,owner_user_id,session_id,generation,agent_id)
+             VALUES('doc','u','home',0,'a');
+         INSERT INTO artifact_revisions(artifact_id,revision,owner_user_id,file_id,created_at)
+             VALUES('doc',1,'u','file',1);
+         INSERT INTO artifact_outputs VALUES('u','home',0,1);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    super::run_embedded_migrations(&pool).await.unwrap();
+    pool.close().await;
+
+    let pool = open_raw_pool(&path, false).await;
+    run_migrations(&pool, &migrations).await.unwrap();
+    let outputs: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT s.kind, r.artifact_id, r.file_id FROM sessions s
+         JOIN artifact_outputs o ON o.session_id=s.session_key AND o.generation=s.generation
+         JOIN artifact_revisions r USING(publication)",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        outputs,
+        vec![("primary".into(), "doc".into(), "file".into())]
     );
 }

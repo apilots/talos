@@ -1,4 +1,7 @@
 //! Durable file resources owned by the local execution Manager.
+mod artifact;
+#[cfg(test)]
+mod artifact_tests;
 mod catalog;
 mod cursor;
 

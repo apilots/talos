@@ -532,7 +532,10 @@ async fn health_handler(State(server): State<ConnectionsServer>) -> Json<serde_j
 }
 
 async fn capabilities_handler() -> Json<ApiResponse<ServerCapabilities>> {
-    api_success(ServerCapabilities { relay: true })
+    api_success(ServerCapabilities {
+        relay: true,
+        session_artifacts: false,
+    })
 }
 
 async fn current_user_handler(

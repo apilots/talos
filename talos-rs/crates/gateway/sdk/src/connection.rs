@@ -84,31 +84,86 @@ fn invalid_address() -> TalosError {
     )
 }
 
+const SYSTEM_TOKEN_PREFIX: &str = "talos_sys_";
+
+fn validate_system_token(raw: std::ffi::OsString) -> TalosResult<String> {
+    let token = raw.into_string().map_err(|_| {
+        TalosError::new(ErrorCode::Unauthenticated, "Invalid system Gateway token.")
+    })?;
+    let valid_secret = token
+        .strip_prefix(SYSTEM_TOKEN_PREFIX)
+        .is_some_and(|secret| !secret.is_empty() && !secret.chars().any(char::is_whitespace));
+    if !valid_secret || reqwest::header::HeaderValue::from_str(&token).is_err() {
+        return Err(TalosError::new(
+            ErrorCode::Unauthenticated,
+            "Invalid system Gateway token.",
+        ));
+    }
+    Ok(token)
+}
+
 pub async fn connect_gateway(config: GatewayClientConfig) -> TalosResult<AppServerClient> {
     match (config.gateway, config.token) {
         (Some(url), Some(token)) => {
-            AppServerClient::connect_http(url.as_str(), token.0, None, None)
-        }
-        (None, None) => {
-            if std::env::var_os("TALOS_SYSTEM_TOKEN").is_some() {
-                // Management commands have no system permission. Never fall back to the operator.
+            if token.0.starts_with(SYSTEM_TOKEN_PREFIX) {
                 return Err(TalosError::new(
                     ErrorCode::PermissionDenied,
-                    "This operation requires a user access token.",
+                    "System credentials cannot be used with an explicit Gateway URL.",
                 ));
             }
+            AppServerClient::connect_http(
+                url.as_str(),
+                token.0,
+                None,
+                None,
+                crate::app_server::HttpAuthMode::ExplicitUser,
+            )
+        }
+        (None, None) => {
+            let system_token = std::env::var_os("TALOS_SYSTEM_TOKEN")
+                .map(validate_system_token)
+                .transpose()?;
             let origin = std::env::var_os("TALOS_GATEWAY_URL")
                 .map(|s| s.into_string().map_err(|_| invalid_address()))
                 .transpose()?;
+            if system_token.is_some() && origin.is_none() {
+                return Err(TalosError::new(
+                    ErrorCode::Unauthenticated,
+                    "TALOS_SYSTEM_TOKEN requires TALOS_GATEWAY_URL.",
+                ));
+            }
             let home = talos_config::resolve_talos_home();
-            tokio::task::spawn_blocking(move || connect_local(&home, origin.as_deref()))
-                .await
-                .map_err(|e| {
-                    TalosError::internal_with_source("Local Gateway discovery failed.", e)
-                })?
+            tokio::task::spawn_blocking(move || match (system_token, origin) {
+                (Some(token), Some(origin)) => connect_local_system(&home, &origin, token),
+                (None, origin) => connect_local(&home, origin.as_deref()),
+                (Some(_), None) => unreachable!("checked above"),
+            })
+            .await
+            .map_err(|e| TalosError::internal_with_source("Local Gateway discovery failed.", e))?
         }
         _ => Err(invalid_address()),
     }
+}
+
+fn connect_local_system(
+    home: &Path,
+    origin: &str,
+    system_token: String,
+) -> TalosResult<AppServerClient> {
+    let host = discover(home, Some(origin))?;
+    if !host.server {
+        return Err(TalosError::new(
+            ErrorCode::PermissionDenied,
+            "System credentials require a verified local Talos Server.",
+        ));
+    }
+    AppServerClient::connect_http(
+        &host.origin(),
+        system_token,
+        None,
+        Some(host.certificate.as_bytes()),
+        crate::app_server::HttpAuthMode::LocalSystem,
+    )
 }
 
 fn connect_local(home: &Path, origin: Option<&str>) -> TalosResult<AppServerClient> {
@@ -132,6 +187,7 @@ fn connect_local(home: &Path, origin: Option<&str>) -> TalosResult<AppServerClie
         login.access_token,
         None,
         Some(host.certificate.as_bytes()),
+        crate::app_server::HttpAuthMode::LocalUser,
     )
 }
 

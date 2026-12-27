@@ -69,6 +69,20 @@ pub(super) async fn route_computer_request(
     if request.headers().contains_key("x-talos-source-peer") {
         return ApiError::new(ErrorCode::InvalidRequest).into_response();
     }
+    if request
+        .extensions()
+        .get::<super::auth::SystemArtifactPrincipal>()
+        .is_some()
+    {
+        if request.headers().contains_key("x-talos-computer") {
+            return ApiError::from_talos_error(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "System requests cannot select a Computer.",
+            ))
+            .into_response();
+        }
+        return next.run(request).await;
+    }
     let Some(header) = request.headers_mut().remove("x-talos-computer") else {
         return next.run(request).await;
     };

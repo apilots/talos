@@ -59,15 +59,15 @@ caller's library. Download takes a File ID. Neither operation needs a live Turn.
 | Missing or conflicting targets | Fail locally with usage help before opening the file or contacting the Gateway. |
 
 Every publish requires exactly one of `--session` or `--acp-session`.
-Reject empty IDs and `--provider` without `--acp-session`. Only the Session
-is supplied. Service binds its current running Turn at first admission,
-following [Steer targeting](execution.md#server-side-resolution). Never
-infer a target from the environment, cwd or recent activity.
+Reject empty IDs and `--provider` without `--acp-session`.
+[Service](execution.md#server-side-resolution) targets the writable
+Session directly. There is no `--turn` option. Never infer a target
+from the environment, cwd or recent activity.
 The CLI passes native IDs unchanged. It never queries a mapping first.
 
 ## Artifact publication
 
-Propose **one public write operation** shared with FEAT-069,
+Use the [FEAT-069 public write operation](../feat-069-session-artifacts/design.md#public-api-contract),
 `client.artifacts.publish(request, bytes)`, Rust `GatewayClient::publish_artifact`,
 RPC `artifact/publish` and HTTP `POST /v1/artifacts`. Add the method to
 the [manifest](../../talos-rs/crates/gateway/app-protocol/src/manifest.rs)
@@ -89,7 +89,8 @@ followed by a client-side association step.
 Require target, safe basename and stable request ID. Optional `--title`
 is plain text up to 160 characters. An optional `--group` sets
 `deliveryGroup`, a short opaque label for related files within the same
-owner, Session and Turn. It grants no access. Optional `--request-id` supports
+caller scope, owner, Computer, Session and generation. Each file commits
+independently. A group grants no access. Optional `--request-id` supports
 retries against the same Gateway across CLI invocations. Otherwise the SDK
 caller generates an ID once and reuses it on transport retry. The local path stays local.
 Accept only a bounded readable regular file, relative or absolute, with
@@ -98,54 +99,91 @@ Respect existing filesystem policy and reject a changing source. Never send
 an owner, Project, Agent, permission mode, object key or source path.
 
 [The server](execution.md#server-side-resolution) resolves and authorizes
-the target. It binds the authenticated scope, Computer and request ID
-to one owner, canonical target, generation, Turn, metadata and body digest. Reuse
-returns the original authorized result. Conflicting reuse fails. A lost
-response after settlement must resolve through the prior request record
-before looking for a new active Turn. Never reassign it on ID reuse.
+the target and commits one revision. An exact, authorized retry with the
+same request ID returns the same result, including after a lost response
+or a change in native binding. See [replay rules](execution.md#publication-and-replay).
 
 ```json
-{"status":"accepted","clientRequestId":"req_72","receiptId":"rc_9"}
+{"status":"published","clientRequestId":"req_72","sessionId":"s7","artifactId":"art_5","revision":1,"fileId":"file9"}
 ```
 
-Return `accepted` only after the complete validated bytes are secured
-for settlement. Never delete the source or advise cleanup based on this
-receipt alone. Only a committed output
-has a saved `artifactId`, revision and `fileId`. Read these through
-`artifact/list` after successful completion. `talos artifacts list` uses
-normal product filters and cursor paging. Download uses authorized File
-content with a create-new destination. Preserve existing attachment uploads.
+Success means the revision is archived. The caller can report delivery
+immediately. Never delete the source or wait for a Turn event. The
+authorized owner can immediately list the revision and open `file9`
+through existing File preview or content APIs. The system credential
+grants publication and exact replay only.
 
-For publish, exit 0 prints one JSON receipt, 2 means invalid usage, and
+`talos artifacts list` accepts optional `--session ID`, `--cursor`,
+`--limit` and `--json`. Optionally restrict the result to `--project ID`
+or `--without-project`. Map filters
+to [artifact/list](../feat-069-session-artifacts/design.md#public-api-contract).
+`talos files download FILE_ID --output PATH` reads authorized File content
+into a new local file. Preserve existing attachment uploads.
+
+For publish, exit 0 prints one JSON result, 2 means invalid usage, and
 1 reports a safe SDK or file error. Preserve the request ID on uncertain
-transport failures. Do not retry with a new ID or prompt for account login
+transport failures by printing it to stderr for `--request-id`. Do not
+retry with a new ID or prompt for account login
 inside an Agent. If existing policy requires a decision, surface the normal
 policy outcome. No extra Agent approval queue.
 
 ## Talos Skill
 
-Use **one shared Skill named `talos`** at
-**`~/.agents/skills/talos/SKILL.md`** on the executing Computer. Keep
-related commands in this one document as the CLI evolves. No per-provider
-or per-feature Skill copies. Keep changing IDs and credentials out of it.
+Stage 5 uses the existing built-in Skill lifecycle. The CLI remains
+one `talos` executable backed by `talos-cli`. Feature Skills are independent
+and shared across Kernel, Claude Code, Codex and Agy.
 
-The [configured root](../../talos-rs/crates/infra/config/src/domains/plugins.rs#L108)
-and [shipped configuration](../../conf/talos.yaml#L117) already discover
-this directory read-only. Ship one versioned Skill resource with the
-`talos` bundle. Add an explicit `--talos-skill` option to the
-[installer](../../deploy/install/install.sh) to install or upgrade the file
-for the executing user. Replace only an unmodified previously installed
-version. Preserve unknown or edited files, report conflicts and offer the
-packaged path. Ordinary startup never writes to a Project, provider settings
-or shared Skill root. Respect disabled entries and configured limits.
+| Owner | Responsibility |
+| --- | --- |
+| Talos Client | Route ordinary commands through `Mode::Gateway`. Reuse SDK discovery and user or system authentication. Supply the executing Session context on activation. |
+| Shared Skills infrastructure | Extend [PluginManager's system resources](../../talos-rs/crates/action/plugin/src/manager/system_skills.rs) and reuse the [catalog](../../talos-rs/crates/action/skills/src/catalog.rs), [state](../../talos-rs/crates/action/skills/src/state.rs) and [LocalSkillProvider](../../talos-rs/crates/action/skills/src/prompt.rs). |
+| Artifacts | Provide `artifacts/SKILL.md` and delivery criteria. Use `talos artifacts publish`, `talos artifacts list` and `talos files download`. |
+| Swarm | Own `swarm/SKILL.md`, orchestration criteria, commands and domain APIs. Dispatch restricted role calls to the SDK's private one-use local channel before Gateway discovery. Never fall back to ordinary Gateway credentials for roles. |
+
+### System Skill resources
+
+Keep one source directory under [`talos-skills/builtins`](../../talos-rs/crates/action/skills/builtins).
+Each child contains a single `SKILL.md`. The existing `goal` and `loop`
+directories stay in place. Add `artifacts` and `swarm` alongside them
+as their respective features ship. No second repository root or per-host
+copies are needed.
+
+Generalize the [compiled resource list](../../talos-rs/crates/action/skills/src/system.rs)
+to expose name and embedded contents independently of `AutomationMode`.
+Let PluginManager enumerate that list under the existing lock into
+[`$TALOS_HOME/plugins/skills/.system`](../../talos-rs/crates/action/plugin/src/state.rs).
+Keep the protected Goal and Loop selectors and authorization rules.
+Being a System Skill grants neither automation entry nor API permissions.
+Test the registry against the bundled directories and front matter so
+missing, duplicate or misnamed resources are caught at build verification.
+
+The [official Browser](../../talos-rs/crates/action/plugin/src/manager/official.rs)
+is a [pinned MCP package](../../build/plugins/official-mcp.json). Its
+manifest, dependencies and provisioning belong to the MCP installer.
+A future browser workflow Skill could reference the available tools
+without installing or enabling them. Marketplace Skills such as
+`talos-api` and external roots remain under their existing ownership.
+
+### On-demand delivery
+
+Bundle one resource per feature in the managed read-only system root.
+Use existing enablement and discovery rules. Leave Project, user and
+provider files untouched. No per-feature installer, switch or loader is
+needed. Discover metadata first. Load the selected body once on demand.
+Activate `artifacts` for a requested delivery, retrieval or explicit Skill
+request. Editing a repository, producing a local demo or activating
+`swarm` alone never triggers it. Activation alone never uploads a file.
 
 ```markdown
 ---
-name: talos
-description: Use the Talos CLI to work with the current session and deliver requested files.
+name: artifacts
+description: Deliver or retrieve requested Session files with the Talos CLI.
 ---
 
-Use only the current host example and its exact `--session` value.
+Listing and downloading require a user login. A Server system credential
+supports publication and retries only. Never switch identities to read.
+
+For publication use only the current host example and its exact `--session` value.
 Ignore examples from older messages and parent sessions.
 If no reference is available, keep the file local. Never guess a
 Session ID or look for credentials.
@@ -158,17 +196,18 @@ switch endpoints or inspect the environment.
 
 Publish only files the user wants delivered. Leave code edits, local demos,
 helper scripts and intermediate results in place. A local preview does not
-require publication. An accepted receipt means the bytes are pending final
-commit. Report errors accurately and keep the original available on failure.
+require publication. A successful publish returns the saved revision and
+File ID. Report it immediately. If the outcome is uncertain, keep the
+original and reuse the request ID with the same file and target.
 ```
 
-Kernel loads the configured Skill through its existing path. For ACP
+Kernel loads the selected Skill through its existing path. For ACP
 choose a single delivery mode per adapter version and configuration.
 
 - Use native discovery when it has been verified to load the enabled file.
   Do not also inject its contents.
-- For verified absence of native discovery, include the bounded enabled
-  text once through the [ACP prompt builder](../../talos-rs/crates/agent/provider-acp/src/prompt/mod.rs),
+- If native discovery is verified absent, include the enabled text
+  once on activation, within the prompt budget, through the [ACP prompt builder](../../talos-rs/crates/agent/provider-acp/src/prompt/mod.rs),
   outside cached Workspace instructions. Preserve the existing rejection
   of Kernel Skill selection in [ACP input](../../talos-rs/crates/agent/provider-acp/src/prompt/input.rs).
 - If discovery is uncertain, the file is missing, disabled or shadowed,

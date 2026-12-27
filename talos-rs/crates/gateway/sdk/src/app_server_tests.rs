@@ -76,6 +76,26 @@ fn file_upload_params_use_canonical_padded_base64() {
 }
 
 #[test]
+fn artifact_publish_params_use_canonical_padded_base64() {
+    let params = files::artifact_publish_params(
+        talos_types::ArtifactPublishRequest {
+            target: talos_types::ArtifactTarget::Talos {
+                session_id: "s7".to_string(),
+            },
+            client_request_id: "req-1".to_string(),
+            filename: "report.pdf".to_string(),
+            title: Some("Report".to_string()),
+            delivery_group: None,
+        },
+        Bytes::from_static(b"ab"),
+    );
+
+    assert_eq!(params.data_base64, "YWI=");
+    assert_eq!(params.request.filename, "report.pdf");
+    assert_eq!(params.request.client_request_id, "req-1");
+}
+
+#[test]
 fn decodes_message_queue_change_notification_without_timeline_event() {
     let notification = JsonRpcNotification::new(
         "messageQueue/changed",

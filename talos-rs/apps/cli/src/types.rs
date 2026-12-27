@@ -48,6 +48,10 @@ pub(crate) enum Commands {
     Loop(LoopCmd),
     /// Manage Session automation and owner-scoped native Jobs.
     Automation(AutomationCmd),
+    /// Publish and list Session artifacts.
+    Artifacts(ArtifactsCmd),
+    /// Download authorized Files.
+    Files(FilesCmd),
     /// Check status on the running Gateway.
     Status,
 }
@@ -360,4 +364,101 @@ pub(crate) enum JobCommands {
     Pause { id: String },
     Resume { id: String },
     RunOnce { id: String },
+}
+
+#[derive(Args)]
+pub(crate) struct ArtifactsCmd {
+    #[command(subcommand)]
+    pub(crate) command: ArtifactsCommands,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ArtifactsCommands {
+    /// Publish one local regular file as an immutable Session artifact revision.
+    Publish(ArtifactPublishCmd),
+    /// List authorized Session artifacts or the caller's saved artifact library.
+    List(ArtifactListCmd),
+}
+
+#[derive(Args)]
+pub(crate) struct ArtifactPublishCmd {
+    /// Target Talos Session ID.
+    #[arg(
+        long,
+        conflicts_with = "acp_session",
+        required_unless_present = "acp_session"
+    )]
+    pub(crate) session: Option<String>,
+
+    /// Target exact ACP native Session ID.
+    #[arg(long, conflicts_with = "session", required_unless_present = "session")]
+    pub(crate) acp_session: Option<String>,
+
+    /// Optional ACP provider ID qualifying --acp-session.
+    #[arg(long, requires = "acp_session")]
+    pub(crate) provider: Option<String>,
+
+    /// Optional plain text title (up to 160 characters).
+    #[arg(long)]
+    pub(crate) title: Option<String>,
+
+    /// Optional opaque delivery group label.
+    #[arg(long)]
+    pub(crate) group: Option<String>,
+
+    /// Optional stable request ID reused across retries.
+    #[arg(long)]
+    pub(crate) request_id: Option<String>,
+
+    /// Local regular file to publish.
+    pub(crate) path: std::path::PathBuf,
+}
+
+#[derive(Args)]
+pub(crate) struct ArtifactListCmd {
+    /// Restrict results to one Talos Session.
+    #[arg(long)]
+    pub(crate) session: Option<String>,
+
+    /// Restrict results to one authorized Project.
+    #[arg(long, conflicts_with = "without_project")]
+    pub(crate) project: Option<String>,
+
+    /// Restrict results to artifacts without a producing Project.
+    #[arg(long, conflicts_with = "project")]
+    pub(crate) without_project: bool,
+
+    /// Pagination cursor returned by a previous list call.
+    #[arg(long)]
+    pub(crate) cursor: Option<String>,
+
+    /// Maximum number of rows to return.
+    #[arg(long)]
+    pub(crate) limit: Option<u32>,
+
+    /// Output JSON instead of a human-readable list.
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct FilesCmd {
+    #[command(subcommand)]
+    pub(crate) command: FilesCommands,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum FilesCommands {
+    /// Download authorized File bytes into a new local file.
+    Download(FileDownloadCmd),
+}
+
+#[derive(Args)]
+pub(crate) struct FileDownloadCmd {
+    /// File ID to download.
+    pub(crate) file_id: String,
+
+    /// Destination path for the new local file.
+    #[arg(long, value_name = "PATH")]
+    pub(crate) output: std::path::PathBuf,
 }

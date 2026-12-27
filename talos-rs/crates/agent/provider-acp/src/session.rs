@@ -623,6 +623,7 @@ impl AgentSession for AcpSession {
             }
             Ok(SessionTurnResult::Completed { .. }) => {
                 if !self.is_primary()
+                    && !self.provider.session_artifacts
                     && turn.context.project_id.is_none()
                     && live.binding.cwd == self.context.workspace.root
                 {

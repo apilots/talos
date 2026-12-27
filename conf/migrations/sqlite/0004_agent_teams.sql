@@ -1,4 +1,4 @@
--- Agent Teams grouping and per-Team Leader role (integrated after 0002).
+-- Agent Teams grouping and per-Team Leader role.
 
 CREATE TABLE agent_teams (
     team_id TEXT PRIMARY KEY NOT NULL CHECK (length(trim(team_id)) > 0),
@@ -114,4 +114,4 @@ CREATE VIEW eligible_agent_deliveries AS
       AND (o.review_work_id IS NULL OR (reviewed.owner_id=o.sender AND reviewed.revision=o.revision AND reviewed.outcome IS NOT NULL))
       AND (o.work_id IS NULL OR (w.revision=o.revision AND w.current_root=o.target_session));
 
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;
