@@ -91,7 +91,20 @@ impl TurnService {
                         ErrorCode::Conflict | ErrorCode::ResourceNotFound
                     ) =>
                 {
-                    missing_turn = Some(error)
+                    // durable_state can recover orphaned Turns. Require terminal
+                    // evidence from the journal before allowing recovery to run.
+                    let Some(store) = &self.core.execution_store else {
+                        return Err(error);
+                    };
+                    let Some(saved) = store.saved_session(&session).await? else {
+                        return Err(error);
+                    };
+                    if !store.execution_state(&saved).await?.is_some_and(|state| {
+                        super::interrupt::settled_after_interrupt(&state, &identity.turn_id)
+                    }) {
+                        return Err(error);
+                    }
+                    missing_turn = Some(error);
                 }
                 Err(error) => return Err(error),
                 Ok(_) => {}
