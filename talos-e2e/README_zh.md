@@ -161,6 +161,16 @@ Talos Connections HTTP/Relay 接口，显式选择无密钥的上游 Auth 契约
 Playwright 和已安装的 Chrome（`TALOS_E2E_CHROME_BIN`）。该场景不代替本地 group 19
 多管理端 Sync 拓扑验收；删除后的历史导入另有两个 peer 的 Store/CRDT 回归。
 
+### Agent Team
+
+运行 `just e2e-group 26_agent_team`，通过 stdio 调用隔离的真实 app-server。MockLLM 控制模型响应，无需 Provider 凭证。
+
+- `01_lifecycle` 验证团队边界、Leader 交接、请求重试和合并后的历史归属。
+- `02_collaboration` 验证委派时的图片内容、Work 隔离、最终回复和重启后的协作记录。
+- `03_topics` 验证追问复用原 Work，独立话题新建 Session。
+
+真实 ACP 互通需单独验收。
+
 ### Session 自动化分组
 
 `just e2e-group 24_automation` 统一负责 Goal／Loop 产品验收；原 runner 按文件系统与依赖声明发现三个 case：

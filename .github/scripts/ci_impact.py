@@ -35,6 +35,7 @@ SERVER_TARGETS = {
     'app-server': 'case:09_app_server/smoke_e2e\ncase:09_app_server/desktop_recovery\ncase:09_app_server/session_ownership',
     'automation': AUTOMATION_TARGET,
     'gateway-contracts': 'group:25_gateway_contracts',
+    'agent-team': 'group:26_agent_team',
     'registration': 'case:09_app_server/computer_deletion',
     'files': 'group:12_files', 'sandbox': 'group:14_sandbox',
     'output-logs': 'case:06_tools/output_logs',
@@ -405,7 +406,9 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
             elif path in ('talos-e2e/scenarios/07_memory/workspace_docs_api.sh',
                           'talos-e2e/scenarios/07_memory/requirements.json'):
                 result.targets['server'].add(SERVER_TARGETS['memory'])
-            elif path == 'talos-e2e/scripts/session_ownership.py':
+            elif path == 'talos-e2e/scripts/agent_team.py' or rel_case.startswith('26_agent_team/'):
+                result.targets['server'].add(SERVER_TARGETS['agent-team'])
+            elif path in ('talos-e2e/scripts/session_ownership.py', 'talos-e2e/scripts/app_server_client.py'):
                 result.targets['server'].add(SERVER_TARGETS['app-server'])
             elif path in ('talos-e2e/scenarios/18_computer_workspace/12_output_logs.sh',
                           'talos-e2e/scripts/output_logs/docker_acceptance.py'):
@@ -526,7 +529,11 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                             'talos-e2e/scripts/mock_tool_helpers.py', 'talos-rs/crates/common/llm/mock/'))
            for path in paths):
         result.targets['server'].add(SERVER_TARGETS['gateway-contracts'])
+    if any(path in ('talos-e2e/scripts/app_server_client.py', 'talos-e2e/scripts/automation_model_fixture.py',
+                    'talos-e2e/scripts/mock_common.py', 'talos-e2e/fixtures/file-attachment.png') for path in paths):
+        result.targets['server'].add(SERVER_TARGETS['agent-team'])
     if any(path.startswith('talos-rs/crates/common/llm/mock/') for path in paths):
+        result.targets['server'].add(SERVER_TARGETS['agent-team'])
         result.harness = True
         result.targets['tui'].update({EXEC_TARGET, IMAGE_EVIDENCE_TARGET, CLI_MOCK_TARGET})
         result.targets['server'].update({
@@ -549,7 +556,7 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
     affected = rust.closure(direct_rust, reverse=True)
     result.rust.update(affected)
     if affected & {'talos-app-server-test-client', 'app-server'}:
-        result.targets['server'].add(SERVER_TARGETS['gateway-contracts'])
+        result.targets['server'].update({SERVER_TARGETS['gateway-contracts'], SERVER_TARGETS['agent-team']})
     if affected & {'talos-service', 'talos-tools', 'talos-skills', 'talos-sdk'}:
         result.targets['server'].add(AUTOMATION_TARGET)
         result.targets['webui'].add(AUTOMATION_WEB_TARGET)

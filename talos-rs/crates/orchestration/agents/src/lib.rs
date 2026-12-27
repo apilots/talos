@@ -1,4 +1,4 @@
-//! Personal Agent decisions. Authority is supplied by Service and rechecked on commit.
+//! Agent decisions. Authority is supplied by Service and rechecked on commit.
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
