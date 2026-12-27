@@ -341,6 +341,17 @@ async fn agent_send_replays_in_the_scoped_workspace_and_denies_session_send() {
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
     assert!(service
+        .list_artifacts(
+            &alice,
+            talos_types::ArtifactListRequest {
+                session_id: Some(work.clone()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    assert!(service
         .get_active_turn(&alice, &work)
         .await
         .unwrap()

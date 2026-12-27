@@ -66,9 +66,6 @@ impl SessionService {
         &self,
         session: &talos_store::session::SessionBinding,
     ) -> TalosResult<()> {
-        if session.session_kind == talos_types::SessionKind::Work {
-            return Err(TalosError::authorization_denied());
-        }
         if self.session_store.is_inherited_history(&session.id).await? {
             return Ok(());
         }

@@ -193,9 +193,21 @@ impl ResourceAccessService {
         Ok(record)
     }
 
-    /// Only timeline and history reads may observe a child. Resolve its persisted
-    /// root independently of client input and apply the same actor checks to both.
     pub(crate) async fn load_history_session(
+        &self,
+        actor: &Actor,
+        session_id: &str,
+    ) -> TalosResult<SessionBinding> {
+        let record = self.load_observation_binding(actor, session_id).await?;
+        if record.session_kind == talos_types::SessionKind::Work {
+            return Err(TalosError::authorization_denied());
+        }
+        Ok(record)
+    }
+
+    /// Includes private Work only for the redacted active Turn snapshot.
+    /// Validate child and root against the same actor and workspace.
+    pub(crate) async fn load_observation_binding(
         &self,
         actor: &Actor,
         session_id: &str,

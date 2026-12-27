@@ -80,7 +80,10 @@ impl TalosService {
         actor: &Actor,
         session_id: &str,
     ) -> ServiceResult<talos_agent_api::SessionActiveTurnResponse> {
-        let session = self.access.load_history_session(actor, session_id).await?;
+        let session = self
+            .access
+            .load_observation_binding(actor, session_id)
+            .await?;
         if session.session_kind == talos_types::SessionKind::Work {
             self.sessions.ensure_execution_supported(session_id).await?;
         } else {
