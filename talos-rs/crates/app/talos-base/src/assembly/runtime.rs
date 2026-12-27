@@ -33,6 +33,7 @@ pub type LlmProviderFactory =
 /// One Agent execution runtime shared by Server and Desktop hosts.
 #[derive(Clone)]
 pub struct ExecutionRuntime {
+    pub(crate) harness_gateway: talos_types::harness_gateway::HarnessGateway,
     pub(crate) resource_bindings: ResourceBindings,
     pub(crate) system_info: talos_types::NodeSystemInfo,
     pub(crate) harnesses: InstanceHarnesses,
@@ -228,6 +229,7 @@ impl ExecutionRuntime {
 
         let system_info = talos_system_info::collect().await?;
         let sandbox = ToolSandbox::with_runtime_paths(sandbox_runtime_paths(&config));
+        let harness_gateway = sandbox.harness_gateway();
         let tool_environment = ToolEnvironment::discover(
             &config.agent.kernel.tools.environment.path_prepend,
             Path::new(&config.agent.kernel.workspace_dir),
@@ -352,6 +354,7 @@ impl ExecutionRuntime {
             attachment: resource_bindings.attachment.clone(),
         }));
         let definition_factory = crate::assembly::factory::DefinitionFactory {
+            harness_gateway: harness_gateway.clone(),
             provider_env: provider_env.clone(),
             config: active_config.clone(),
             llm_provider_router: llm_provider_router.clone(),
@@ -390,6 +393,7 @@ impl ExecutionRuntime {
             background_tasks,
             output_logs_changed,
             provider_env,
+            harness_gateway,
             system_info,
             resource_bindings,
             harnesses,
@@ -684,10 +688,15 @@ pub(crate) fn combine_shutdown_error(
 
 #[derive(Clone)]
 pub(crate) struct PluginSkillRootsResolver {
+    pub(crate) gateway: talos_types::harness_gateway::HarnessGateway,
     pub(crate) plugins: PluginManagerService,
 }
 
 impl SkillRootsResolver for PluginSkillRootsResolver {
+    fn publication_available(&self) -> bool {
+        crate::SESSION_ARTIFACTS && self.gateway.available()
+    }
+
     fn skill_roots(&self, config: &AgentKernelConfig) -> TalosResult<talos_skills::SkillRoots> {
         self.plugins.skill_roots(&config.skills)
     }

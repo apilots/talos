@@ -1,5 +1,5 @@
 //! Profile-local attachment to the existing host, independent of its public listener.
-use crate::TalosApplicationRuntime;
+use crate::application_host::ApplicationHost;
 use hyper_util::{rt::TokioIo, service::TowerToHyperService};
 use std::sync::Arc;
 use talos_error::{TalosError, TalosResult};
@@ -42,33 +42,56 @@ impl LocalGatewaySlot {
     }
 }
 
-pub(super) async fn attach(
-    runtime: &TalosApplicationRuntime,
-    http: &talos_gateway_http::HttpServer,
-    server: bool,
-) {
-    let router = if server {
-        let token = match runtime.host.local_gateway.system_token().await {
+pub(super) async fn attach(host: &Arc<ApplicationHost>, host_id: &str, stop: &CancellationToken) {
+    let server = host.runtime_policy == talos_types::RuntimePolicy::SharedServer;
+    let http = talos_gateway_http::HttpServer::new(
+        host.gateway.clone(),
+        host.auth_service.clone(),
+        host.config.clone(),
+        "127.0.0.1",
+        0,
+    );
+    let (router, token) = if server {
+        #[cfg(feature = "server")]
+        let http = http.with_computer_router(Arc::new(
+            crate::server_routing::ServerComputerRouter::new(host.clone()),
+        ));
+        let token = match host.local_gateway.system_token().await {
             Ok(token) => token,
             Err(error) => {
                 talos_logging::report_error(&error);
                 return;
             }
         };
-        http.local_server_router(runtime.host_id(), token.clone())
+        (
+            http.local_server_router(host_id, token.clone()),
+            Some(token.expose_secret()),
+        )
     } else {
-        http.local_router()
+        let http = http.with_computer_router(Arc::new(
+            crate::desktop_cloud::PersonalComputerRouter::new(host.clone()),
+        ));
+        (http.local_router(), None)
     };
     let result = listen(
-        &runtime.config.talos_paths().talos_home,
+        &host.config.talos_paths().talos_home,
         server,
         router,
-        runtime.host.drain_started.clone(),
-        runtime.resource_stop.clone(),
+        host.drain_started.clone(),
+        stop.clone(),
     )
     .await;
     match result {
-        Ok(task) => runtime.host.local_gateway.install(task).await,
+        Ok((port, task)) => {
+            if let Some(execution) = &host.execution {
+                execution.harness_gateway.attach(
+                    &host.config.talos_paths().talos_home,
+                    port,
+                    token,
+                );
+            }
+            host.local_gateway.install(task).await;
+        }
         Err(error) => talos_logging::report_error(&error),
     }
 }
@@ -79,7 +102,7 @@ async fn listen(
     router: axum::Router,
     drain: CancellationToken,
     stop: CancellationToken,
-) -> TalosResult<tokio::task::JoinHandle<()>> {
+) -> TalosResult<(u16, tokio::task::JoinHandle<()>)> {
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
         .map_err(bind_error)?;
@@ -99,7 +122,7 @@ async fn listen(
     .map_err(|e| TalosError::internal_with_source("Configure local Gateway TLS.", e))?;
     let acceptor = TlsAcceptor::from(Arc::new(tls));
     let registration = LocalGatewayRegistration::publish(home, port, identity.cert.pem(), server)?;
-    Ok(tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         let mut connections = JoinSet::new();
         loop {
             tokio::select! {
@@ -156,7 +179,8 @@ async fn listen(
                 _ = connections.join_next() => {}
             }
         }
-    }))
+    });
+    Ok((port, task))
 }
 
 fn bind_error(error: std::io::Error) -> TalosError {

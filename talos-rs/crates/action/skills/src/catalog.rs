@@ -4,7 +4,6 @@ use crate::model::{
     SkillWarning, SkillWarningCode,
 };
 use crate::state::load_skill_state;
-use std::collections::HashSet;
 use talos_error::{TalosError, TalosResult};
 
 pub fn refresh(roots: &SkillRoots) -> TalosResult<SkillSnapshot> {
@@ -104,10 +103,7 @@ fn subsequence_score(value: &str, query: &str) -> Option<usize> {
 }
 
 pub fn read_document(roots: &SkillRoots, selector: &SkillSelector) -> TalosResult<SkillDocument> {
-    let (summary, warnings) = select_skill(roots, selector, false)?;
-    if !warnings.is_empty() {
-        // Ambiguous name selectors are allowed for read after deterministic resolution.
-    }
+    let (summary, _) = select_skill(&refresh(roots)?, selector, false)?;
     let contents = read_skill_contents(&summary.path, roots.max_skill_md_bytes).map_err(|err| {
         TalosError::new(
             talos_error::ErrorCode::ResourceNotFound,
@@ -126,57 +122,53 @@ pub fn resolve(
     text: impl AsRef<str>,
     selected: &[SkillSelector],
 ) -> TalosResult<(Vec<SkillSummary>, Vec<SkillWarning>)> {
-    let mut resolved = Vec::new();
-    let mut warnings = Vec::new();
-    let mut blocked_plain_names = HashSet::new();
-    for selector in selected {
-        if let (Some(name), Some(_)) = (selector.name.as_ref(), selector.path.as_ref()) {
-            let name = name.trim();
-            if !name.is_empty() {
-                blocked_plain_names.insert(name.to_string());
-            }
-        }
-        match select_skill(roots, selector, true) {
-            Ok((skill, mut selector_warnings)) => {
-                push_unique(&mut resolved, skill);
-                warnings.append(&mut selector_warnings);
-            }
-            Err(err) => warnings.push(SkillWarning {
-                code: SkillWarningCode::SkillNotFound,
-                message: err.to_string(),
-            }),
-        }
-    }
-    for name in extract_mentions(text.as_ref()) {
-        if blocked_plain_names.contains(&name) {
-            continue;
-        }
-        match select_skill(roots, &SkillSelector::by_name(name), true) {
-            Ok((skill, mut selector_warnings)) => {
-                push_unique(&mut resolved, skill);
-                warnings.append(&mut selector_warnings);
-            }
-            Err(err) => warnings.push(SkillWarning {
-                code: SkillWarningCode::SkillNotFound,
-                message: err.to_string(),
-            }),
-        }
-    }
-    Ok((resolved, warnings))
+    Ok(resolve_snapshot(&refresh(roots)?, text.as_ref(), selected))
 }
 
-pub(crate) fn select_skill(
-    roots: &SkillRoots,
+/// A typed selection is a mention pinned to its selected path. Resolve both
+/// forms against one catalog so a duplicate name cannot change the selection.
+pub(crate) fn resolve_snapshot(
+    snapshot: &SkillSnapshot,
+    text: &str,
+    selected: &[SkillSelector],
+) -> (Vec<SkillSummary>, Vec<SkillWarning>) {
+    let mut resolved = Vec::new();
+    let mut warnings = Vec::new();
+    let mentions = extract_mentions(text)
+        .into_iter()
+        .filter(|name| {
+            !selected
+                .iter()
+                .any(|selector| selector.name.as_deref().map(str::trim) == Some(name.as_str()))
+        })
+        .map(SkillSelector::by_name);
+    for selector in selected.iter().cloned().chain(mentions) {
+        match select_skill(snapshot, &selector, true) {
+            Ok((skill, mut selector_warnings)) => {
+                push_unique(&mut resolved, skill);
+                warnings.append(&mut selector_warnings);
+            }
+            Err(err) => warnings.push(SkillWarning {
+                code: SkillWarningCode::SkillNotFound,
+                message: err.to_string(),
+            }),
+        }
+    }
+    (resolved, warnings)
+}
+
+fn select_skill(
+    snapshot: &SkillSnapshot,
     selector: &SkillSelector,
     enabled_only: bool,
 ) -> TalosResult<(SkillSummary, Vec<SkillWarning>)> {
-    let snapshot = refresh(roots)?;
     let mut matches = snapshot
         .skills
-        .into_iter()
+        .iter()
         .filter(|skill| !enabled_only || skill.enabled)
         .filter(|skill| match (&selector.name, &selector.path) {
-            (_, Some(path)) => same_path(&skill.path, path),
+            (Some(name), Some(path)) => skill.name == *name && same_path(&skill.path, path),
+            (None, Some(path)) => same_path(&skill.path, path),
             (Some(name), None) => skill.name == *name,
             (None, None) => false,
         })
@@ -194,7 +186,7 @@ pub(crate) fn select_skill(
             .then_with(|| left.name.cmp(&right.name))
             .then_with(|| left.path.cmp(&right.path))
     });
-    let selected = matches.remove(0);
+    let selected = matches.remove(0).clone();
     let warnings = if matches.is_empty() {
         Vec::new()
     } else {
@@ -208,6 +200,16 @@ pub(crate) fn select_skill(
         }]
     };
     Ok((selected, warnings))
+}
+
+/// Use the catalog grammar even for the ACP fast path.
+pub fn mentions_portable_skill(text: &str) -> bool {
+    text.contains('$')
+        && extract_mentions(text).iter().any(|name| {
+            crate::PORTABLE_SKILLS
+                .iter()
+                .any(|skill| skill.name == name)
+        })
 }
 
 fn extract_mentions(text: &str) -> Vec<String> {

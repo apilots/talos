@@ -35,6 +35,7 @@ pub(super) async fn append_updates(
     previous: &ContextRevision,
     delivered_instructions: Option<&str>,
     capabilities: &schema::PromptCapabilities,
+    skills: Option<String>,
 ) -> AgentResult<ContextRevision> {
     let mut updates = Vec::new();
     let mut revision = ContextRevision::default();
@@ -61,6 +62,8 @@ pub(super) async fn append_updates(
             talos_prompt::UserWorkspaceMemoryPromptContext::from_snapshot(snapshot)?.render(),
         );
     }
+    // Skill instructions belong to this input and never enter the reusable revision.
+    updates.extend(skills);
     if !updates.is_empty() {
         append_context(prompt, updates.join("\n\n"), capabilities);
     }
@@ -70,7 +73,7 @@ pub(super) async fn append_updates(
 const WORKSPACE_MARKER: &str = "<talos-workspace>";
 const WORKSPACE_URI: &str = "talos-workspace://context";
 
-fn append_context(
+pub(crate) fn append_context(
     prompt: &mut Vec<schema::ContentBlock>,
     workspace: String,
     capabilities: &schema::PromptCapabilities,

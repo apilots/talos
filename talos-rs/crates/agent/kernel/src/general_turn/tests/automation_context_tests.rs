@@ -49,8 +49,8 @@ fn control(origin: Option<AutomationTurnOrigin>) -> Arc<SnapshotControl> {
 }
 fn system_roots(workspace: &Path) -> SkillRoots {
     let system = workspace.join("system-skills");
-    for skill in talos_skills::builtin_automation_skills() {
-        let folder = system.join(skill.mode.skill_name());
+    for skill in talos_skills::builtin_skills() {
+        let folder = system.join(skill.name);
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("SKILL.md"), skill.contents).unwrap();
     }
@@ -66,6 +66,48 @@ fn system_roots(workspace: &Path) -> SkillRoots {
         max_skill_md_bytes: 65536,
         max_available_summary_bytes: 8192,
     }
+}
+
+#[tokio::test]
+async fn artifacts_selects_one_system_document_for_the_executing_session() {
+    let workspace = test_workspace_dir();
+    let roots = system_roots(&workspace);
+    let selection = talos_skills::system_skill_selector(&roots, "artifacts").unwrap();
+    let mut config = AgentKernelConfig {
+        workspace_dir: workspace.to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    config.prompt.bootstrap.enabled = false;
+    let mut ctx = build_ctx_with_stream_for_session("artifact-session", None);
+    let prepared = prepare_general_turn(
+        &mut ctx,
+        "talos",
+        "assistant",
+        "Deliver the report with $artifacts",
+        Arc::new(NoopLlmProvider),
+        Arc::new(ToolRegistry::new()),
+        Arc::new(TestMemoryStore::new()),
+        &config,
+        Some(GeneralTurnSkillOptions {
+            publication_available: true,
+            selected: vec![selection],
+            roots: Some(roots),
+        }),
+    )
+    .await
+    .unwrap();
+    let prompt = prepared
+        .messages
+        .iter()
+        .map(|m| m.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(
+        prompt
+            .matches("talos artifacts publish --session artifact-session")
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -128,6 +170,7 @@ async fn original_activation_is_explicit_in_actual_model_request_without_rewriti
         let mut ctx = build_ctx_with_stream(None);
         ctx.input.text = input.into();
         let options = GeneralTurnSkillOptions {
+            publication_available: false,
             selected: if selected {
                 vec![talos_skills::system_automation_selector(&roots, mode).unwrap()]
             } else {
@@ -237,6 +280,7 @@ async fn activation_facts_survive_real_history_compaction_and_prompt_rebuild() {
     ctx.selected_model_info.model.context_window = 4000;
     let input = "Fix these tests until all pass.";
     let options = GeneralTurnSkillOptions {
+        publication_available: false,
         selected: vec![
             talos_skills::system_automation_selector(&roots, AutomationMode::Goal).unwrap(),
         ],

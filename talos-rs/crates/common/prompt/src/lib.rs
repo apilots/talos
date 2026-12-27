@@ -21,6 +21,7 @@ mod working_memory;
 #[cfg(test)]
 mod tests;
 
+pub use assembler::build_skill_injection_payload;
 pub use builder::{
     render_prompt_assembly, render_prompt_blocks, render_retrieved_memories, PromptBuilder,
 };

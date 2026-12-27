@@ -88,6 +88,7 @@ impl talos_memory::UserWorkspaceMemoryReader for DummyMemory {
 fn test_provider(provider_id: &str, command: &str, args: Vec<String>) -> crate::AcpProvider {
     crate::AcpProvider::new(
         crate::AcpProviderParams {
+            host: None,
             session_artifacts: false,
             provider_id: provider_id.into(),
             command: PathBuf::from(command),

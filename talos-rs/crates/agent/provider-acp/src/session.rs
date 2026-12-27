@@ -524,8 +524,7 @@ impl AgentSession for AcpSession {
                 .map_err(crate::output::turn_setup_error)?;
             let (blocks, context) = prompt::build_turn(
                 &turn,
-                &self.provider.attachment_reader,
-                self.provider.memory_reader.as_ref(),
+                &self.provider,
                 &live.binding.context,
                 live.delivered_instructions.as_deref(),
                 &live.connection.prompt_capabilities(),

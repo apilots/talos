@@ -116,8 +116,9 @@ where
             };
             match content {
                 AgentUserContent::Text { .. } => {}
-                AgentUserContent::SkillSelection { .. } => {
+                AgentUserContent::SkillSelection { name, path } => {
                     self.require_rich_input_kind(AgentUserContentKind::SkillSelection)?;
+                    self.inner.provider.validate_skill_selection(name, path)?;
                 }
                 AgentUserContent::File { .. } => {
                     self.require_rich_input_kind(AgentUserContentKind::File)?;

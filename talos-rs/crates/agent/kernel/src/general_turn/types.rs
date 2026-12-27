@@ -423,6 +423,7 @@ pub struct GeneralTurnStepRequest {
 
 #[derive(Debug, Clone, Default)]
 pub struct GeneralTurnSkillOptions {
+    pub publication_available: bool,
     pub selected: Vec<SkillSelector>,
     pub roots: Option<SkillRoots>,
 }

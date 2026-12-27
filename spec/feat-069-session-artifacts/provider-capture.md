@@ -6,8 +6,8 @@
 
 Use the [FEAT-070 Skill lifecycle](../feat-070-talos-client/commands.md#talos-skill).
 Stage 5 bundles one native `artifacts/SKILL.md` for Kernel, Claude Code,
-Codex and Agy. Load it on demand for requested file delivery or retrieval
-or an explicit Skill request. Repository edits and tool output alone do
+Codex, Agy and Pi. Load the enabled body on explicit selection or an
+`$artifacts` mention for delivery or retrieval. Repository edits and tool output alone do
 not activate it. Keep credentials and live IDs out of the resource.
 Use the existing `talos` executable backed by `talos-cli`.
 

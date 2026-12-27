@@ -6,6 +6,10 @@ use talos_skills::SkillRoots;
 
 /// Resolves Kernel skill roots without making the Provider read global config.
 pub trait SkillRootsResolver: Send + Sync {
+    fn publication_available(&self) -> bool {
+        false
+    }
+
     /// Resolve bounded roots for the supplied effective Kernel configuration.
     fn skill_roots(&self, kernel_config: &AgentKernelConfig) -> TalosResult<SkillRoots>;
 }

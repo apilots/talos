@@ -214,6 +214,10 @@ async fn build_request(
         kernel_config,
         continuation,
         skill_options: GeneralTurnSkillOptions {
+            publication_available: matches!(
+                context.tree_identity,
+                talos_types::SessionTreeIdentity::Primary
+            ) && provider.skill_roots_resolver.publication_available(),
             selected: projection.skills,
             roots: Some(skill_roots),
         },
@@ -279,12 +283,32 @@ pub(crate) async fn prepare_live_input(
     let llm_provider = provider
         .llm_provider_router
         .provider_for(&context.model_selection.model_ref)?;
-    build_active_turn_input(
+    let mut active = build_active_turn_input(
         input,
         resolved,
         context.configured_model()?,
         llm_provider.as_ref(),
-    )
+    )?;
+    // Live input accepts text and files. Keep the original text for history and
+    // deferred delivery, and add selected documents only to the model projection.
+    if talos_skills::catalog::mentions_portable_skill(&active.input.text) {
+        let config = provider.effective_kernel_config(context);
+        let roots = provider.skill_roots_resolver.skill_roots(&config)?;
+        let mut skills = talos_skills::LocalSkillProvider::new(roots);
+        if matches!(
+            context.tree_identity,
+            talos_types::SessionTreeIdentity::Primary
+        ) && provider.skill_roots_resolver.publication_available()
+        {
+            skills = skills.with_publication_target(&context.session.session_id);
+        }
+        let injections = skills.portable_injections(active.input.text.clone(), Vec::new())?;
+        if let Some(body) = talos_prompt::build_skill_injection_payload(&injections) {
+            active.message.content.push_str("\n\n");
+            active.message.content.push_str(&body);
+        }
+    }
+    Ok(active)
 }
 
 async fn resolve_attachments(

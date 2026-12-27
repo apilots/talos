@@ -20,6 +20,7 @@ pub(super) async fn prompt(
     reader: impl FnOnce() -> AgentResult<Arc<dyn AttachmentReader>>,
     scope: &TurnFileScope,
     capabilities: &schema::PromptCapabilities,
+    skills_resolved: bool,
 ) -> AgentResult<Vec<schema::ContentBlock>> {
     use schema::{AudioContent, ContentBlock, ResourceLink};
     if message.role != AgentMessageRole::User {
@@ -59,6 +60,7 @@ pub(super) async fn prompt(
                     ),
                 }
             }
+            AgentUserContent::SkillSelection { .. } if skills_resolved => continue,
             AgentUserContent::SkillSelection { .. } => return Err(unsupported_skill()),
             AgentUserContent::Video { .. } => return Err(unsupported_video()),
             AgentUserContent::UserActionResponse { .. } => return Err(unexpected_response()),

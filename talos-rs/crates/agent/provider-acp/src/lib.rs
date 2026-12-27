@@ -40,9 +40,17 @@ pub use permissions::PermissionMapping;
 pub use session::AcpSession;
 pub use talos_types::UserPermissionMode;
 
+/// Host-only collaborators. No launch credentials or Skill bodies in the provider cache.
+#[derive(Clone)]
+pub struct AcpHost {
+    pub gateway: talos_types::harness_gateway::HarnessGateway,
+    pub skill_roots: Arc<dyn Fn() -> AgentResult<talos_skills::SkillRoots> + Send + Sync>,
+}
+
 /// Ordinary launch configuration and authorized runtime collaborators.
 /// ACP SDK objects remain private to this library.
 pub struct AcpProviderParams {
+    pub host: Option<AcpHost>,
     pub provider_id: String,
     pub command: PathBuf,
     pub args: Vec<String>,
@@ -68,6 +76,7 @@ pub struct AcpProvider {
 }
 
 struct ProviderInner {
+    host: Option<AcpHost>,
     provider_id: String,
     command: PathBuf,
     args: Vec<String>,
@@ -116,8 +125,14 @@ impl ProviderInner {
         {
             return Ok(handle);
         }
+        let mut launch = self.launch.clone();
+        if let Some(host) = &self.host {
+            let mut env = BTreeMap::new();
+            host.gateway.apply(&mut env);
+            launch = launch.envs(env);
+        }
         let connection = connection::Connection::start(
-            self.launch.clone(),
+            launch,
             self.allow_compatibility,
             concurrent_prompts,
             provider.control.clone(),
@@ -192,12 +207,26 @@ impl AcpProvider {
                 "ACP Provider state directory must be absolute",
             ));
         }
+        let mut rich_input = vec![AgentUserContentKind::File, AgentUserContentKind::Audio];
+        if params.host.is_some() {
+            rich_input.push(AgentUserContentKind::SkillSelection);
+        }
+        let mut env = params.env;
+        talos_types::harness_gateway::HarnessGateway::clear_overrides(&mut env);
+        // The ACP SDK extends the process environment and has no env_remove.
+        // Mask inherited host values even on launches without an attached Gateway.
+        let mut launch_env = env.clone();
+        for name in talos_types::harness_gateway::HarnessGateway::RESERVED {
+            if name != "TALOS_HOME" && std::env::var_os(name).is_some() {
+                launch_env.insert(name.to_owned(), String::new());
+            }
+        }
         Ok(Self {
             discover_on_new: false,
             terminal_stop_grace: None,
             concurrent_prompts: false,
             capabilities: AgentCapabilities {
-                rich_input: vec![AgentUserContentKind::File, AgentUserContentKind::Audio],
+                rich_input,
                 dynamic_input: true,
                 context_compaction: false,
                 native_sessions: true,
@@ -213,12 +242,13 @@ impl AcpProvider {
                 provider_id: params.provider_id,
                 command: params.command.clone(),
                 args: params.args.clone(),
-                env: params.env.clone(),
+                env,
+                host: params.host,
                 allow_compatibility,
                 permissions,
                 launch: AcpAgentConfig::new(params.command)
                     .args(params.args)
-                    .envs(params.env),
+                    .envs(launch_env),
                 state_root: params.state_root,
                 bindings: params.binding_store,
                 attachment_reader: params.attachment_reader,
@@ -237,6 +267,16 @@ impl AgentProvider for AcpProvider {
 
     fn capabilities(&self) -> &AgentCapabilities {
         &self.capabilities
+    }
+
+    fn validate_skill_selection(&self, name: &str, path: &str) -> AgentResult<()> {
+        let host = self.inner.host.as_ref().ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::InvalidRequest,
+                "This ACP Agent has no System Skill host.",
+            )
+        })?;
+        talos_skills::validate_portable_selection(&(host.skill_roots)()?, name.trim(), path.trim())
     }
 
     async fn native_session_title(
