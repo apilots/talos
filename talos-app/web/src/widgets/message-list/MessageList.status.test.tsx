@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 
 import "@/shared/i18n/setup";
 import { MessageList } from "@/widgets/message-list/MessageList";
 
 describe("MessageList timeline status", () => {
+  afterEach(cleanup);
   it("renders queued tool calls without marking them as running", () => {
     const { queryByText } = render(
       <MessageList
