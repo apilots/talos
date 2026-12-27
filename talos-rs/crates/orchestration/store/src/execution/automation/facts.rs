@@ -271,16 +271,36 @@ impl SqliteExecutionAutomationStore {
         tokens: u64,
         now: i64,
     ) -> TalosResult<()> {
+        self.account_linked_usage(turn, turn, tokens, now).await
+    }
+
+    pub async fn account_linked_usage(
+        &self,
+        turn: &AgentTurnRef,
+        source: &AgentTurnRef,
+        tokens: u64,
+        now: i64,
+    ) -> TalosResult<()> {
         let tokens = i64::try_from(tokens).map_err(|_| conflict())?;
-        let mut tx = self.writer(&turn.session_id).await?;
-        let row:Option<(i64,i64,Option<String>)>=sqlx::query_as("SELECT first_offset,accounted_tokens,COALESCE(activated_goal_json,json_extract(request_json,'$.params.automation_origin')) FROM turn_admissions JOIN sessions ON sessions.session_key=turn_admissions.session_id AND sessions.generation=turn_admissions.generation
-            WHERE turn_admissions.session_id=? AND turn_admissions.turn_id=? ORDER BY first_offset LIMIT 1")
-            .bind(&turn.session_id).bind(&turn.turn_id).fetch_optional(&mut *tx).await.map_err(database_error)?;
+        let mut tx = self.writer(&source.session_id).await?;
+        let row:Option<(i64,i64,Option<String>)>=sqlx::query_as(
+            "SELECT t.first_offset,t.accounted_tokens,COALESCE(r.activated_goal_json,json_extract(r.request_json,'$.params.automation_origin'))
+             FROM turn_admissions t JOIN sessions s ON s.session_key=t.session_id AND s.generation=t.generation
+             JOIN turn_admissions r ON r.session_id=? AND r.turn_id=?
+             JOIN sessions owner ON owner.session_key=r.session_id AND owner.generation=r.generation
+             WHERE t.session_id=? AND t.turn_id=? AND ((t.session_id=r.session_id AND t.turn_id=r.turn_id)
+               OR EXISTS(SELECT 1 FROM agent_operations o JOIN agents a ON a.agent_id=o.recipient
+                  WHERE o.target_session=t.session_id AND o.target_generation=t.generation AND o.admitted_turn=t.turn_id
+                  AND (o.purpose='return' OR (o.purpose='work' AND o.sender=o.recipient)) AND o.request_id=r.turn_id
+                  AND a.conversation_session_id=r.session_id))
+             ORDER BY t.first_offset,r.first_offset LIMIT 1")
+            .bind(&source.session_id).bind(&source.turn_id).bind(&turn.session_id).bind(&turn.turn_id)
+            .fetch_optional(&mut *tx).await.map_err(database_error)?;
         if let Some((offset, previous, Some(body))) = row {
             if tokens > previous {
                 if let AutomationTurnOrigin::Goal { goal_id, .. } = decode(&body)? {
                     let raw:String=sqlx::query_scalar("SELECT body FROM automation_definitions WHERE id=? AND session_id=? AND kind='goal'")
-                        .bind(&goal_id).bind(&turn.session_id).fetch_one(&mut *tx).await.map_err(database_error)?;
+                        .bind(&goal_id).bind(&source.session_id).fetch_one(&mut *tx).await.map_err(database_error)?;
                     let mut goal: SessionGoal = decode(&raw)?;
                     goal.tokens_used = goal
                         .tokens_used

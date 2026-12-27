@@ -106,7 +106,11 @@ export type AgentNewSuccessorSpec = { agentId: string, name: string, enabled: bo
 
 export type AgentLeaderHandoffRequest = { agentRef: AgentRef, expectedLeaderRevision: number, successorAgentId?: string | null, expectedSuccessorRevision?: number | null, newSuccessor?: AgentNewSuccessorSpec | null, };
 
+export type AgentMergeRequest = { agentRef: AgentRef, confirm: boolean, expectedMetadataRevision: number, successorAgentId?: string | null, expectedSuccessorRevision?: number | null, newSuccessor?: AgentNewSuccessorSpec | null, };
+
 export type AgentLeaderHandoffResponse = { teamId: string, previousLeader: AgentSummary, newLeader: AgentSummary, };
+
+export type AgentMergeResponse = { sourceAgentId: string, targetAgentId: string, leaderAgentId: string, historySessionIds: Array<string>, workCount: number, routineCount: number, conflicts: Array<string>, committed: boolean, };
 
 export type AgentMoveTeamRequest = { agentRef: AgentRef, expectedMetadataRevision: number, targetTeamId: string, successorAgentId?: string | null, expectedSuccessorRevision?: number | null, };
 
@@ -114,7 +118,7 @@ export type AgentMoveTeamResponse = { agent: AgentSummary, newSourceLeader?: Age
 
 export type AgentSummary = { activity: AgentActivity | null, conversationSessionId: string | null, agentRef: AgentRef, name: string, enabled: boolean, providerKind: AgentProviderKind, definitionRevision: number, system: boolean, metadata: AgentMetadata | null, available: boolean, teamId?: string, role?: AgentRole, };
 
-export type AgentInfo = { summary: AgentSummary, definition: AgentDefinitionInfo, };
+export type AgentInfo = { inheritedSessionIds?: Array<string> | null, summary: AgentSummary, definition: AgentDefinitionInfo, };
 
 export type AgentListRequest = {
 /**
@@ -133,6 +137,8 @@ export type AgentUpdateRequest = { agentRef: AgentRef, expectedDefinitionRevisio
 export type AgentDeleteRequest = { agentRef: AgentRef, expectedDefinitionRevision: number, };
 
 export type AgentDeleteResponse = { agentRef: AgentRef, };
+
+export type AgentSendRequest = { agentRef: AgentRef, clientRequestId: string, text: string, };
 
 export type ModelListRequest = {
 /**

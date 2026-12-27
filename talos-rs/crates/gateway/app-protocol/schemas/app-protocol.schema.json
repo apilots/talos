@@ -871,6 +871,15 @@
         "definition": {
           "$ref": "#/definitions/AgentDefinitionInfo"
         },
+        "inheritedSessionIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "summary": {
           "$ref": "#/definitions/AgentSummary"
         }
@@ -1103,6 +1112,102 @@
           "type": "object"
         }
       ]
+    },
+    "AgentMergeRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "agentRef": {
+          "$ref": "#/definitions/AgentRef"
+        },
+        "confirm": {
+          "type": "boolean"
+        },
+        "expectedMetadataRevision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "expectedSuccessorRevision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "newSuccessor": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentNewSuccessorSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "successorAgentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agentRef",
+        "confirm",
+        "expectedMetadataRevision"
+      ],
+      "type": "object"
+    },
+    "AgentMergeResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "committed": {
+          "type": "boolean"
+        },
+        "conflicts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "historySessionIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "leaderAgentId": {
+          "type": "string"
+        },
+        "routineCount": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "sourceAgentId": {
+          "type": "string"
+        },
+        "targetAgentId": {
+          "type": "string"
+        },
+        "workCount": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "committed",
+        "conflicts",
+        "historySessionIds",
+        "leaderAgentId",
+        "routineCount",
+        "sourceAgentId",
+        "targetAgentId",
+        "workCount"
+      ],
+      "type": "object"
     },
     "AgentMessage": {
       "additionalProperties": false,
@@ -2123,6 +2228,27 @@
           "type": "object"
         }
       ]
+    },
+    "AgentSendRequest": {
+      "additionalProperties": false,
+      "description": "Authenticated user request to send a text message to an Agent's fixed Primary conversation.",
+      "properties": {
+        "agentRef": {
+          "$ref": "#/definitions/AgentRef"
+        },
+        "clientRequestId": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agentRef",
+        "clientRequestId",
+        "text"
+      ],
+      "type": "object"
     },
     "AgentSessionCapabilities": {
       "properties": {
@@ -5206,12 +5332,48 @@
           "properties": {
             "method": {
               "enum": [
+                "agent/merge"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/AgentMergeRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "agent/moveTeam"
               ],
               "type": "string"
             },
             "params": {
               "$ref": "#/definitions/AgentMoveTeamRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "agent/send"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/AgentSendRequest"
             }
           },
           "required": [
@@ -9776,11 +9938,17 @@
         "agent/list": {
           "$ref": "#/definitions/AgentListResponse"
         },
+        "agent/merge": {
+          "$ref": "#/definitions/AgentMergeResponse"
+        },
         "agent/moveTeam": {
           "$ref": "#/definitions/AgentMoveTeamResponse"
         },
         "agent/read": {
           "$ref": "#/definitions/AgentInfo"
+        },
+        "agent/send": {
+          "$ref": "#/definitions/StartTurnResponse"
         },
         "agent/update": {
           "$ref": "#/definitions/AgentInfo"
@@ -10157,8 +10325,10 @@
         "agent/delete",
         "agent/handoff",
         "agent/list",
+        "agent/merge",
         "agent/moveTeam",
         "agent/read",
+        "agent/send",
         "agent/update",
         "agentProvider/list",
         "agentTeam/create",
@@ -15397,6 +15567,90 @@
       ],
       "type": "string"
     },
+    "PrimaryTurnOutcomeKind": {
+      "description": "Public terminal outcome classification for a finished Primary Turn.",
+      "oneOf": [
+        {
+          "description": "Public assistant reply rendered once as an assistant message.",
+          "enum": [
+            "reply"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Work or peer handoff accepted; the outer request remains open.",
+          "enum": [
+            "handoff"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Internal peer-only exchange settled without an assistant chat bubble.",
+          "enum": [
+            "activity"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Turn stopped or cancelled.",
+          "enum": [
+            "stopped"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Turn failed with a safe public error.",
+          "enum": [
+            "failed"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "PrimaryTurnOutcomeNotice": {
+      "additionalProperties": false,
+      "description": "Validated public terminal outcome published for one finished Primary Turn.",
+      "properties": {
+        "agentIds": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ApiError"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Safe public error when `kind == Failed`."
+        },
+        "kind": {
+          "$ref": "#/definitions/PrimaryTurnOutcomeKind"
+        },
+        "requestId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "Safe public text. Rendered as an assistant reply only when `kind == Reply`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
     "ProfileDailyUsage": {
       "description": "Represents finalized usage attributed to one calendar day.",
       "properties": {
@@ -20171,6 +20425,24 @@
             "type"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
+              "$ref": "#/definitions/PrimaryTurnOutcomeNotice"
+            },
+            "type": {
+              "enum": [
+                "primaryOutcome"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -22648,6 +22920,9 @@
     "agent_list_response": {
       "$ref": "#/definitions/AgentListResponse"
     },
+    "agent_merge_response": {
+      "$ref": "#/definitions/AgentMergeResponse"
+    },
     "agent_move_team_response": {
       "$ref": "#/definitions/AgentMoveTeamResponse"
     },
@@ -23143,6 +23418,7 @@
     "agent_info",
     "agent_leader_handoff_response",
     "agent_list_response",
+    "agent_merge_response",
     "agent_move_team_response",
     "agent_provider_list_response",
     "agent_team",

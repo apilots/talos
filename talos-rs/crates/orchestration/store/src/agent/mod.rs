@@ -6,6 +6,8 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::{Storage, StorageTransaction};
 use talos_types::AgentRef;
 
+mod merge;
+pub use merge::{MergeCleanup, MergeCommit, MergePlan};
 mod catalog;
 pub use catalog::{AgentCatalogParams, AgentCatalogRecord};
 #[cfg(test)]
@@ -25,6 +27,27 @@ const ERR_METADATA: &str = "Stored Agent metadata is invalid.";
 
 #[async_trait]
 pub trait AgentStore: Send + Sync {
+    async fn inherited_sessions(&self, user: &str, owner: &str) -> TalosResult<Vec<String>>;
+    async fn merge_receipt(
+        &self,
+        user: &str,
+        source: &str,
+    ) -> TalosResult<Option<talos_types::AgentMergeResponse>>;
+    async fn merge_cleanup(&self) -> TalosResult<Vec<MergeCleanup>>;
+    async fn finish_merge_cleanup(&self, source: &str) -> TalosResult<()>;
+    async fn plan_merge(
+        &self,
+        user: &str,
+        request: &talos_types::AgentMergeRequest,
+        target_session: &str,
+    ) -> TalosResult<MergePlan>;
+    async fn commit_merge(
+        &self,
+        user: &str,
+        request: &talos_types::AgentMergeRequest,
+        commit: MergeCommit,
+    ) -> TalosResult<()>;
+
     async fn save_binding(
         &self,
         target: &AgentRef,
@@ -146,6 +169,58 @@ impl SqliteAgentStore {
 
 #[async_trait]
 impl AgentStore for SqliteAgentStore {
+    async fn inherited_sessions(&self, user: &str, owner: &str) -> TalosResult<Vec<String>> {
+        self.storage.query("SELECT s.session_key FROM inherited_agent_sessions h
+            JOIN sessions s ON s.session_key=h.session_id AND s.user_id=h.user_id
+            WHERE h.user_id=? AND h.owner=? AND s.read_only=1 AND s.settings IS NOT NULL
+            AND (s.project_id IS NULL OR EXISTS(SELECT 1 FROM projects p WHERE p.project_id=s.project_id AND p.user_id=h.user_id))
+            ORDER BY s.created_at DESC, s.session_key", &[user,owner]).await?.iter()
+            .map(|row|row.req_str("session_key",ERR_METADATA)).collect()
+    }
+    async fn merge_receipt(
+        &self,
+        user: &str,
+        source: &str,
+    ) -> TalosResult<Option<talos_types::AgentMergeResponse>> {
+        self.read_merge_receipt(user, source).await
+    }
+    async fn merge_cleanup(&self) -> TalosResult<Vec<MergeCleanup>> {
+        self.pending_merge_cleanup().await
+    }
+    async fn finish_merge_cleanup(&self, source: &str) -> TalosResult<()> {
+        self.storage
+            .execute(
+                "UPDATE agents SET merge_cleanup=NULL WHERE agent_id=? AND pending=0 AND retired=1",
+                &[source],
+            )
+            .await?;
+        Ok(())
+    }
+    async fn plan_merge(
+        &self,
+        user: &str,
+        request: &talos_types::AgentMergeRequest,
+        target_session: &str,
+    ) -> TalosResult<MergePlan> {
+        let mut tx = self.storage.begin_transaction().await?;
+        let result = merge::plan(tx.as_mut(), user, request, target_session).await;
+        tx.rollback().await?;
+        result
+    }
+    async fn commit_merge(
+        &self,
+        user: &str,
+        request: &talos_types::AgentMergeRequest,
+        commit: MergeCommit,
+    ) -> TalosResult<()> {
+        let mut tx = self.storage.begin_transaction().await?;
+        if let Err(error) = merge::commit(tx.as_mut(), user, request, commit).await {
+            tx.rollback().await?;
+            return Err(error);
+        }
+        tx.commit().await
+    }
+
     async fn save_binding(
         &self,
         target: &AgentRef,
@@ -402,6 +477,9 @@ impl AgentStore for SqliteAgentStore {
             .execute("UPDATE agents SET name_key='' WHERE pending=0", &[])
             .await?;
         for value in definitions {
+            if merge::is_merged(transaction.as_mut(), &value.agent_id).await? {
+                continue;
+            }
             if let Err(error) = upsert_observation(transaction.as_mut(), value, &now).await {
                 transaction.rollback().await?;
                 return Err(error);
@@ -459,7 +537,7 @@ async fn upsert_observation(
                conversation_session_id=excluded.conversation_session_id,
                name_key=excluded.name_key,
                system=excluded.system,
-               retired=0",
+               retired=0 WHERE agents.merged_into_agent_id IS NULL",
             &[
                 &value.agent_id,
                 value.conversation_session_id.as_deref().unwrap_or(""),
@@ -516,7 +594,7 @@ async fn save_presentation_in(
                    revision=CASE WHEN agents.retired=1 THEN 1 ELSE agents.revision+1 END,
                    created_at=CASE WHEN agents.created_at=0 OR agents.retired=1 THEN excluded.created_at ELSE agents.created_at END,
                    updated_at=excluded.updated_at
-                 WHERE (agents.retired=1 OR (agents.revision=0 AND agents.user_id IN ('', excluded.user_id)))",
+                 WHERE agents.merged_into_agent_id IS NULL AND (agents.retired=1 OR (agents.revision=0 AND agents.user_id IN ('', excluded.user_id)))",
                 &[
                     agent_id,
                     user_id,

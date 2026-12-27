@@ -16,6 +16,7 @@ import type {
 } from "@talos/sdk-core";
 import { batchChatUpdates, chatBatchState } from "./store-batch";
 import { activationModeFromContent } from "./session-input";
+import { primaryProgress } from "./primary-progress";
 import { LiveTurnProjection } from "./live-turn-projection";
 import { decodeApiError, parseTimelineEvent } from "@talos/sdk-core";
 import {
@@ -103,14 +104,22 @@ export interface ChatTimelineBuildResult {
 
 export function buildBlocksFromHistorySnapshot(response: SessionHistoryResponse | undefined): ChatTimelineBuildResult {
   const result: ChatTimelineBuildResult = { blocks: [], inputItems: [], messageIds: new Set() };
+  const { hidden } = primaryProgress(response);
   for (const turn of response?.data ?? []) {
+    const primary = turn.notices.some(({ event }) =>
+      event.type === "systemNotice" && event.data.notice.content.type === "primaryOutcome");
     const built = buildTurnBlocks({
       automationInput: turn.automationInput,
-      identity: turn.identity, messages: turn.result.result.messages, notices: turn.notices, precedingNotices: turn.precedingNotices,
+      identity: turn.identity, messages: turn.result.result.messages,
+      notices: primary ? turn.notices.filter(({ eventId }) => !hidden.has(eventId)) : turn.notices,
+      precedingNotices: turn.precedingNotices,
       metrics: toChatTurnMetrics(turn.result.result.metrics, turn.result.status === "completed" ? "completed" : "failed"),
       error: turn.result.status === "failed" ? turn.result.result.failure.error : undefined,
     });
-    result.blocks.push(...built.blocks);
+    for (const block of built.blocks) {
+      if (primary && block.kind === "timeline" && !block.items.length && !block.error) continue;
+      result.blocks.push(block);
+    }
     const inputOffset = result.inputItems.length;
     result.inputItems.push(...built.inputItems.map((item) => ({ ...item, itemIndex: item.itemIndex + inputOffset })));
     for (const id of built.messageIds) result.messageIds.add(id);
@@ -259,6 +268,39 @@ export function applyStreamEvent(
     return;
   }
   if (payload.type === "systemNotice") {
+    if (payload.data.notice.content.type === "primaryOutcome") {
+      const { identity, occurredAt } = payload.data;
+      const { kind, text, error } = payload.data.notice.content.data;
+      const accumulator = eventAccumulator(sessionId);
+      const messages = accumulator.messages().filter(message => message.turnId === identity.turnId && message.role === "user");
+      if (kind === "reply" && text) {
+        const messageId = `primary-outcome:${identity.turnId}:${envelope.eventSeq}`;
+        const reply: AgentMessage = {
+          messageId, turnId: identity.turnId, role: "agent", status: "completed",
+          createdAt: occurredAt, completedAt: occurredAt,
+          blocks: [{
+            blockId: `${messageId}:text`, status: "completed", startedAt: occurredAt, completedAt: occurredAt,
+            content: { type: "assistantText", data: { phase: "finalAnswer", text } },
+          }],
+        };
+        messages.push(reply);
+        applyMessageCompleted(sessionId, identity.turnId, reply, accumulator);
+      }
+      const metrics = projectionMetrics(accumulator);
+      const result: AgentRunResult = kind === "failed" && error
+        ? { status: "failed", result: { messages, metrics, failure: { error, retryable: false } } }
+        : { status: "completed", result: { messages, metrics, completion: { stopReason: "endTurn" } } };
+      markPendingInputCompleted(sessionId);
+      state.setTimelineLive(sessionId, false);
+      state.setPendingUserAction(sessionId, undefined);
+      state.setSessionStatus(sessionId, error ? "error" : undefined);
+      state.setStreamError(sessionId, error);
+      state.setStreamMeta(sessionId, { isStreaming: false, connectionState: "idle", activeTurnId: undefined,
+        lastEventId: envelope.eventId, lastEventSeq: envelope.eventSeq });
+      clearEventAccumulator(sessionId);
+      return { identity, result, notices: [envelope], precedingNotices: [], completedEventSeq: envelope.eventSeq,
+        completedAt: occurredAt, automationInput: stream?.automationInput ?? null };
+    }
     if (isPrecedingNotice(envelope)) {
       state.setStreamMeta(sessionId, {
         pendingPlacementNotices: [...(stream?.pendingPlacementNotices ?? []), envelope],

@@ -9,6 +9,10 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 pub enum Decision {
     Reply {
         text: String,
+        #[serde(rename = "goalEvidence")]
+        goal_evidence: Option<String>,
+        #[serde(rename = "loopDecision")]
+        loop_decision: Option<talos_types::LoopWakeDecision>,
     },
     Message {
         requests: Vec<Message>,
@@ -65,10 +69,18 @@ pub struct DecisionContext<'a> {
     pub agent_id: &'a str,
     pub question_from: Option<&'a str>,
     pub requester: Option<&'a str>,
-    pub peers: &'a [String],
+    pub peers: Vec<Peer<'a>>,
     pub ancestors: &'a [String],
     pub recent_work: Vec<WorkSummary>,
     pub confirmed_stop: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Peer<'a> {
+    pub agent_id: &'a str,
+    pub name: &'a str,
+    pub role: &'a str,
 }
 
 #[derive(Serialize)]
@@ -111,7 +123,7 @@ impl DecisionContext<'_> {
         let action = serde_json::from_value(value).map_err(|_| invalid())?;
         if let Some(asking) = self.question_from {
             return match action {
-                Decision::Reply { text } if !text.trim().is_empty() => Ok(Decision::Message {
+                Decision::Reply { text, .. } if !text.trim().is_empty() => Ok(Decision::Message {
                     requests: vec![Message {
                         agent_id: asking.to_owned(),
                         text,
@@ -131,7 +143,7 @@ impl DecisionContext<'_> {
         }
         let mut seen = HashSet::new();
         let valid = match &action {
-            Decision::Reply { text } => !text.trim().is_empty(),
+            Decision::Reply { text, .. } => !text.trim().is_empty(),
             Decision::Assign { tasks } => {
                 (1..=8).contains(&tasks.len())
                     && tasks.iter().all(|task| {
@@ -143,11 +155,13 @@ impl DecisionContext<'_> {
                     })
             }
             Decision::Message { requests } => {
+                // An update alone would leave the caller waiting without a wake source.
                 (1..=8).contains(&requests.len())
+                    && requests.iter().any(|m| m.purpose != Purpose::Update)
                     && requests.iter().all(|request| {
                         let peer = &request.agent_id;
                         !request.text.trim().is_empty()
-                            && self.peers.contains(peer)
+                            && self.peers.iter().any(|member| member.agent_id == peer)
                             && self.agent_id != peer
                             && seen.insert(peer)
                             && match request.purpose {

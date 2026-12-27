@@ -9,13 +9,14 @@ import { AgentSidebarRow } from "./AgentSidebarRow";
 import { AgentTeamPicker } from "./AgentTeamPicker";
 import type { useAgents } from "./queries";
 
-export function AgentSidebar({ selected, onSelect, onCreate, createRef, agents, computers, filter, setFilter, query, setQuery, teams, teamId, setTeamId, onCreateTeam }: {
+export function AgentSidebar({ selectedStatus, selected, onSelect, onCreate, createRef, agents, computers, filter, setFilter, query, setQuery, teams, teamId, setTeamId, onCreateTeam }: {
   agents: ReturnType<typeof useAgents>;
   computers: Pick<ReturnType<typeof useComputers>, "list" | "localId" | "nodes" | "runtime">;
   filter: string;
   setFilter: (value: string) => void;
   query: string;
   setQuery: (value: string) => void;
+  selectedStatus?: import("./agent-status").AgentActivityStatus;
   selected?: AppProtocol.AgentRef;
   onSelect: (ref: AppProtocol.AgentRef) => void;
   onCreate: () => void;
@@ -71,7 +72,7 @@ export function AgentSidebar({ selected, onSelect, onCreate, createRef, agents, 
         const active = selected?.nodeId === entry.agentRef.nodeId && selected.agentId === entry.agentRef.agentId;
         const computerName = computers.nodes.find(node => node.nodeId === entry.agentRef.nodeId)?.displayName;
         const qualifyName = (filter === "all" && (isAggregated || multipleComputers)) || (nameCounts.get(entry.name) ?? 0) > 1;
-        return <AgentSidebarRow active={active} agent={entry} computerName={computerName} key={JSON.stringify(entry.agentRef)} onSelect={onSelect} qualifyName={qualifyName} />;
+        return <AgentSidebarRow selectedStatus={active ? selectedStatus : undefined} active={active} agent={entry} computerName={computerName} key={JSON.stringify(entry.agentRef)} onSelect={onSelect} qualifyName={qualifyName} />;
       })}
     </nav>
     {agents.data && !entries.length ? <p className="px-2 py-6 text-sm text-muted">{t(query || filter !== "all" ? "noMatches" : "noAgents")}</p> : null}

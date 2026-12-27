@@ -5,6 +5,7 @@ use sqlx::{Sqlite, Transaction};
 use talos_error::{TalosError, TalosResult};
 
 mod commit;
+mod stop;
 pub use commit::{Action, Terminal};
 
 #[derive(Debug, sqlx::FromRow)]
@@ -47,7 +48,7 @@ impl Delivery {
 #[derive(Debug, Default)]
 pub struct Collaboration {
     pub question_from: Option<String>,
-    pub peers: Vec<String>,
+    pub peers: Vec<(String, String, String)>,
     pub ancestors: Vec<String>,
     pub recent: Vec<WorkRecord>,
 }
@@ -59,14 +60,31 @@ impl SqliteExecutionStore {
         agent: &str,
         request: Option<&str>,
     ) -> TalosResult<Collaboration> {
-        let question_from=sqlx::query_scalar("SELECT sender FROM agent_operations
-            WHERE request_id=? AND recipient=? AND purpose='clarification' AND state='admitted' LIMIT 1")
-            .bind(request).bind(agent).fetch_optional(&self.pool).await.map_err(database_error)?;
-        let peers = sqlx::query_scalar(
-            "SELECT b.agent_id FROM agents a JOIN agents b USING(user_id,team_id)
+        // The delegator receives a clarification under the outgoing request ID.
+        // Its empty inbound ancestry must never select the direct user's Work.
+        if let Some(request) = request {
+            let question: Option<(String, bool)> = sqlx::query_as(
+                "SELECT sender, state='admitted' AS active FROM agent_operations
+                 WHERE request_id=? AND recipient=? AND purpose='clarification'
+                 ORDER BY active DESC, source_offset DESC LIMIT 1",
+            )
+            .bind(request)
+            .bind(agent)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(database_error)?;
+            if let Some((sender, active)) = question {
+                return Ok(Collaboration {
+                    question_from: active.then_some(sender),
+                    ..Default::default()
+                });
+            }
+        }
+        let peers = sqlx::query_as(
+            "SELECT b.agent_id,b.name_key,b.role FROM agents a JOIN agents b USING(user_id,team_id)
              WHERE a.agent_id=? AND NOT a.pending AND NOT a.retired AND a.user_id<>''
                AND NOT b.pending AND NOT b.retired AND NOT b.system
-               AND b.conversation_session_id IS NOT NULL AND a.agent_id<>b.agent_id
+               AND b.conversation_session_id IS NOT NULL AND b.role IS NOT NULL AND a.agent_id<>b.agent_id
              ORDER BY b.role,b.agent_id LIMIT 64",
         )
         .bind(agent)
@@ -94,10 +112,11 @@ impl SqliteExecutionStore {
             "SELECT w.work_id,w.revision,substr(w.objective,1,512) AS objective,w.project_id,substr(w.outcome,1,1024) AS outcome
              FROM agent_work w LEFT JOIN agent_operations origin ON origin.operation_id=w.request_id AND origin.purpose='request'
              WHERE w.owner_id=? AND origin.sender IS ?
+               AND (origin.state IS NOT 'admitted' OR origin.operation_id=?)
              ORDER BY w.updated_at DESC,w.work_id LIMIT 20",
-        ).bind(agent).bind(ancestors.first()).fetch_all(&self.pool).await.map_err(database_error)?;
+        ).bind(agent).bind(ancestors.first()).bind(request).fetch_all(&self.pool).await.map_err(database_error)?;
         Ok(Collaboration {
-            question_from,
+            question_from: None,
             peers,
             ancestors,
             recent,
@@ -123,22 +142,11 @@ impl SqliteExecutionStore {
     }
 
     pub async fn agent_delivery(&self, id: &str) -> TalosResult<Option<Delivery>> {
-        sqlx::query_as(
-            "SELECT o.operation_id,o.request_id,o.sender,o.recipient,b.user_id,o.purpose,
-                    o.target_session,o.target_generation,o.work_id,w.project_id,o.revision,o.brief,o.created_at
-             FROM agent_operations o JOIN agent_session_roots r ON r.session_id=o.target_session
-             JOIN agents b ON b.agent_id=o.recipient AND b.pending=0 AND b.retired=0
-             JOIN agents a ON a.agent_id=o.sender AND a.pending=0 AND a.retired=0
-             JOIN execution_events e ON e.event_offset=o.source_offset
-             JOIN sessions s ON s.session_key=e.session_id AND s.generation=e.generation AND NOT s.retired
-             LEFT JOIN agent_work w ON w.work_id=o.work_id
-             LEFT JOIN sessions t ON t.session_key=o.target_session
-             WHERE o.operation_id=? AND o.state='pending' AND e.settled
-               AND r.writable AND r.agent_id=b.agent_id AND a.user_id=b.user_id AND a.user_id=s.user_id
-               AND (a.agent_id=b.agent_id OR a.team_id=b.team_id)
-               AND COALESCE(t.generation,0)=o.target_generation AND NOT COALESCE(t.retired,0)
-               AND (o.work_id IS NULL OR (w.revision=o.revision AND w.current_root=o.target_session))",
-        ).bind(id).fetch_optional(&self.pool).await.map_err(database_error)
+        sqlx::query_as("SELECT * FROM eligible_agent_deliveries WHERE operation_id=?")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(database_error)
     }
 
     /// Consume the committed operation inside the same transaction as the journal admission.
@@ -150,18 +158,10 @@ impl SqliteExecutionStore {
         turn: &str,
     ) -> TalosResult<()> {
         let changed = sqlx::query(
-            "UPDATE agent_operations AS o SET state='admitted',admitted_turn=?
+            "UPDATE agent_operations AS o SET state='admitted',admitted_turn=?,brief=''
              WHERE operation_id=? AND request_id=? AND sender=? AND revision=? AND state='pending'
                AND target_session=? AND target_generation=? AND recipient=?
-               AND EXISTS(SELECT 1 FROM execution_events e
-                   JOIN sessions s ON s.session_key=e.session_id AND s.generation=e.generation
-                   JOIN agents a ON a.agent_id=o.sender AND a.pending=0 AND NOT a.retired
-                   JOIN agents b ON b.agent_id=o.recipient AND b.pending=0 AND NOT b.retired
-                   JOIN agent_session_roots r ON r.session_id=o.target_session AND r.agent_id=b.agent_id
-                   WHERE e.event_offset=o.source_offset AND e.settled AND NOT s.retired AND r.writable
-                     AND a.user_id=b.user_id AND a.user_id=s.user_id AND (a.agent_id=b.agent_id OR a.team_id=b.team_id))
-               AND (o.work_id IS NULL OR EXISTS(SELECT 1 FROM agent_work w WHERE w.work_id=o.work_id
-                   AND w.revision=o.revision AND w.current_root=o.target_session))",
+               AND EXISTS(SELECT 1 FROM eligible_agent_deliveries d WHERE d.operation_id=o.operation_id)",
         ).bind(turn).bind(&origin.operation_id).bind(&origin.request_id).bind(&origin.sender)
             .bind(origin.revision as i64).bind(&session.session_id).bind(generation as i64)
             .bind(&session.bound_agent_id).execute(&mut **tx).await.map_err(database_error)?;

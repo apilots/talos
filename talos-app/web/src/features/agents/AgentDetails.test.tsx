@@ -8,9 +8,11 @@ import { AgentDetails } from "./AgentDetails";
 const api = vi.hoisted(() => ({
   models: { list: () => ({ agentCapabilities: { backgroundWork: true, accountStatus: false, nativeHistory: true, dynamicInput: true } }) },
   files: { list: vi.fn() },
+  automation: { list: vi.fn(), execute: vi.fn() },
   sessions: {
     get: vi.fn(({ sessionId }: { sessionId: string }) => ({ session: { id: sessionId, title: "Review", nodeId: "local", boundAgentId: "reviewer", providerKind: "kernel" } })),
     activity: vi.fn(),
+    history: vi.fn(),
     activeTurn: vi.fn(),
     cancel: vi.fn(),
   },
@@ -202,5 +204,95 @@ it("keeps a denied Agent conversation visible as a Library error", async () => {
     fireEvent.click(screen.getByRole("tab", { name: "Library" }));
     await screen.findByRole("alert");
     expect(screen.queryByText("No files yet")).toBeNull();
+  } finally { view.unmount(); cache.clear(); }
+});
+
+it("scopes Routines to the verified conversation, supports ended items and shared invalidation", async () => {
+  api.sessions.activeTurn.mockResolvedValue({ activeTurn: null });
+  api.automation.list.mockReset().mockImplementation(({ scope }: { scope: string }) => Promise.resolve({
+    data: scope === "ended"
+      ? [{
+          type: "loop",
+          loopTask: {
+            id: "loop-ended", sessionId: "s1", prompt: "Old check", schedule: { type: "modelDecided" },
+            configRevision: 1, status: "stopped", stopReason: "userStopped", reason: null, nextDueAt: null, latestTurnId: null, createdAt: 1, updatedAt: 2,
+          },
+        }]
+      : [{
+          type: "loop",
+          loopTask: {
+            id: "loop-1", sessionId: "s1", prompt: "Check CI", schedule: { type: "fixedInterval", minutes: 10 },
+            configRevision: 2, status: "active", stopReason: null, reason: null, nextDueAt: null, latestTurnId: null, createdAt: 1, updatedAt: 2,
+          },
+        }],
+    nextCursor: null,
+  }));
+  api.automation.execute.mockReset().mockResolvedValue({ effect: "applied", createdObject: null, boundOrigin: null, snapshot: { sessionId: "s1", goal: null, loops: [] } });
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const invalidate = vi.spyOn(cache, "invalidateQueries");
+  const view = render(nativeDetails(cache));
+  try {
+    const activityTab = screen.getByRole("tab", { name: "Activity" });
+    fireEvent.keyDown(activityTab, { key: "ArrowRight" });
+    expect(screen.getByRole("tab", { name: "Routines" }).getAttribute("aria-selected")).toBe("true");
+    await screen.findByText("Check CI");
+    expect(api.automation.list).toHaveBeenCalledWith({ sessionId: "s1", scope: "unfinished", cursor: null, limit: 30 });
+    expect(screen.queryByRole("link")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop Loop" }));
+    await waitFor(() => expect(api.automation.execute).toHaveBeenCalledWith({
+      sessionId: "s1",
+      action: { target: "loop", action: { type: "stop", loopId: "loop-1" } },
+    }));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["talos", expect.any(String), "automation"] });
+
+    fireEvent.click(screen.getByRole("button", { name: "Ended" }));
+    await screen.findByText("Old check");
+    expect(api.automation.list).toHaveBeenCalledWith({ sessionId: "s1", scope: "ended", cursor: null, limit: 30 });
+  } finally { view.unmount(); cache.clear(); }
+});
+
+it("shows an empty Routines state before first contact without falling back to the global list and allows explicit creation", async () => {
+  const missing = new TalosApiError({ code: AppProtocol.ErrorCode.ResourceNotFound, message: "Missing", localization: null });
+  api.sessions.get.mockRejectedValueOnce(missing);
+  api.automation.list.mockReset();
+  api.automation.execute.mockReset().mockResolvedValue({ effect: "applied", createdObject: { type: "goal", goalId: "g1" }, boundOrigin: null, snapshot: { sessionId: "s1", goal: null, loops: [] } });
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(nativeDetails(cache));
+  try {
+    fireEvent.click(screen.getByRole("tab", { name: "Routines" }));
+    await screen.findByText("No routines yet");
+    expect(api.automation.list).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "New routine" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Instructions" }), { target: { value: "Keep tests green" } });
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Token budget (optional)" }), { target: { value: "5000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.automation.execute).toHaveBeenCalledWith({
+      sessionId: "s1",
+      action: { target: "goal", action: { type: "create", objective: "Keep tests green", tokenBudget: 5000 } },
+    }));
+  } finally { view.unmount(); cache.clear(); }
+});
+
+it("opens inherited history on demand without enabling execution on the archived session", async () => {
+  api.sessions.history.mockResolvedValue({ data: [], nextCursor: null, lastStableEventId: null });
+  const cache = new QueryClient();
+  const view = render(<QueryClientProvider client={cache}>
+    <AgentDetails active inheritedSessionIds={["old-session"]} computer={{ displayName: "Local", available: true }} agent={{
+      agentRef: { agentId: "reviewer", nodeId: "local" }, conversationSessionId: "s1",
+      name: "Reviewer", providerKind: "kernel", enabled: true, available: true,
+      definitionRevision: 1, system: false, activity: null, metadata: null,
+    }} />
+  </QueryClientProvider>);
+  try {
+    expect(api.sessions.history).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Inherited sessions · Read only"));
+    fireEvent.click(screen.getByRole("button", { name: "old-session" }));
+    await screen.findByText("No messages in this session");
+    expect(api.sessions.history).toHaveBeenCalledWith({
+      sessionId: "old-session", cursor: null, sort: "desc", limit: 20, passive: true,
+    });
+    expect(screen.queryByRole("textbox")).toBeNull();
   } finally { view.unmount(); cache.clear(); }
 });

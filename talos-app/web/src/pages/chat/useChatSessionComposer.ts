@@ -40,6 +40,7 @@ interface UseChatSessionComposerOptions {
   canSend: boolean;
   stageOfflineAttachments: boolean;
   agentConversation?: boolean;
+  onOpenRoutines?: () => void;
   onTurnSubmit?: () => void;
 }
 
@@ -56,6 +57,7 @@ export function useChatSessionComposer({
   canSend,
   stageOfflineAttachments,
   agentConversation = false,
+  onOpenRoutines,
   onTurnSubmit,
 }: UseChatSessionComposerOptions) {
   const [draftModel, setDraftModel] = useState<ModelRef>();
@@ -118,7 +120,8 @@ export function useChatSessionComposer({
     disabled: !canSend,
     attachmentsDisabled: !canSend && !stageOfflineAttachments,
     automation: session ? automation : undefined,
-      automationCommands: session ? automation.commands : initialCommands.data?.data,
+    hideAutomationRows: agentConversation,
+    automationCommands: session ? automation.commands : initialCommands.data?.data,
     activeProjectId: selectedProjectId,
     commandResponse: sessionCommands.response,
     commandStatus: {
@@ -215,7 +218,8 @@ export function useChatSessionComposer({
       if (ownerRef.current !== owner) throw new DOMException("The message could not be sent.", "AbortError");
       if (prepared.kind === "management") {
         if (!session) throw automationRequestError("chatRequired");
-        await automation.command(prepared.command);
+        if (prepared.command.type === "read" && onOpenRoutines) onOpenRoutines();
+        else await automation.command(prepared.command);
         chat.setDraft("");
         return;
       }

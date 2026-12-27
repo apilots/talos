@@ -45,6 +45,7 @@ pub struct AppProtocolSchemaRoot {
     pub agent_info: talos_types::AgentInfo,
     pub agent_delete_response: talos_types::AgentDeleteResponse,
     pub agent_leader_handoff_response: talos_types::AgentLeaderHandoffResponse,
+    pub agent_merge_response: talos_types::AgentMergeResponse,
     pub agent_move_team_response: talos_types::AgentMoveTeamResponse,
 
     pub jsonrpc_message: JsonRpcMessage,
@@ -689,6 +690,8 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_agent_api::GitPlacementAction>());
     output.push_str(&export::<talos_agent_api::GitPlacementStatus>());
     output.push_str(&export::<talos_agent_api::GitPlacementNotice>());
+    output.push_str(&export::<talos_agent_api::PrimaryTurnOutcomeKind>());
+    output.push_str(&export::<talos_agent_api::PrimaryTurnOutcomeNotice>());
     output.push_str(&export::<talos_agent_api::SystemNoticeContent>());
     output.push_str(&export::<talos_agent_api::PromptWarningNotice>());
     output.push_str(&export::<talos_agent_api::PromptWarning>());

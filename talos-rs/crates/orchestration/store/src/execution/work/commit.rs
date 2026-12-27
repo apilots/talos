@@ -85,6 +85,35 @@ impl SqliteExecutionStore {
                 .fetch_optional(&mut *tx).await.map_err(database_error)?.ok_or_else(conflict)?;
             return saved.as_deref().map(super::super::decode).transpose();
         }
+        let stopped: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM agent_operations
+            WHERE target_session=? AND target_generation=? AND admitted_turn=? AND state='stopped'
+              AND request_id=?)",
+        )
+        .bind(fact.session)
+        .bind(fact.generation as i64)
+        .bind(fact.turn)
+        .bind(fact.request)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        if stopped {
+            let cancelled = notice.cloned().map(|mut saved| {
+                saved.kind = talos_agent_api::PrimaryTurnOutcomeKind::Stopped;
+                saved.text = None;
+                saved.error = None;
+                saved.agent_ids.clear();
+                saved
+            });
+            sqlx::query("UPDATE agent_decisions SET public_outcome=? WHERE source_offset=?")
+                .bind(cancelled.as_ref().map(super::super::encode).transpose()?)
+                .bind(fact.offset)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+            tx.commit().await.map_err(database_error)?;
+            return Ok(cancelled);
+        }
         for (index, action) in actions.into_iter().enumerate() {
             let id = format!("agent_{}_{}", fact.offset, index);
             match action {
@@ -113,9 +142,13 @@ impl SqliteExecutionStore {
                 } => {
                     let changed: Option<Option<String>> = sqlx::query_scalar(
                         "UPDATE agent_work SET revision=revision+1, objective=?,request_id=?,updated_at=?,outcome=NULL
-                         WHERE work_id=? AND owner_id=? AND revision=? RETURNING current_root",
+                         WHERE work_id=? AND owner_id=? AND revision=?
+                           AND NOT EXISTS (SELECT 1 FROM agent_operations original
+                             WHERE original.operation_id=agent_work.request_id AND original.purpose='request'
+                               AND original.state='admitted' AND original.operation_id<>?)
+                         RETURNING current_root",
                     ).bind(&objective).bind(fact.request).bind(fact.at).bind(&work).bind(fact.agent)
-                        .bind(revision as i64).fetch_optional(&mut *tx).await.map_err(database_error)?;
+                        .bind(revision as i64).bind(fact.request).fetch_optional(&mut *tx).await.map_err(database_error)?;
                     if changed.ok_or_else(conflict)?.is_none() {
                         let root = uuid::Uuid::now_v7().to_string();
                         reserve_root(&mut tx, &root, &work, fact.agent).await?;
@@ -269,6 +302,16 @@ async fn finish_branch(
             .await
             .map_err(database_error)?;
     }
+    join_group(tx, group, &owner, fact.offset, fact.at).await
+}
+
+async fn join_group(
+    tx: &mut Transaction<'_, Sqlite>,
+    group: i64,
+    owner: &str,
+    source: i64,
+    at: i64,
+) -> TalosResult<()> {
     let request: Option<String>=sqlx::query_scalar(
         "SELECT d.request_id FROM agent_decisions d JOIN execution_events e ON e.event_offset=d.source_offset
          JOIN sessions s ON s.session_key=e.session_id AND s.generation=e.generation
@@ -280,22 +323,39 @@ async fn finish_branch(
     };
     let results: Vec<(String, String)> = sqlx::query_as(
         "SELECT recipient,result FROM agent_operations
-        WHERE source_offset=? AND result IS NOT NULL ORDER BY operation_id",
+        WHERE source_offset=? AND state IN ('completed','failed') AND result IS NOT NULL ORDER BY operation_id",
     )
     .bind(group)
     .fetch_all(&mut **tx)
     .await
     .map_err(database_error)?;
     let summary = super::super::encode(&results)?;
-    enqueue(
-        tx,
-        fact,
-        &format!("return_{group}"),
-        &owner,
-        "return",
-        &request,
-        &summary,
-        None,
-    )
-    .await
+    // Each result retains its sender. A join is the owner's own decision input,
+    // never authority for one peer to speak on behalf of its siblings.
+    sqlx::query("INSERT INTO agent_operations(operation_id,source_offset,sender,recipient,purpose,request_id,
+        target_session,target_generation,revision,brief,created_at)
+        SELECT ?,?,a.agent_id,a.agent_id,'return',?,s.session_key,s.generation,0,?,?
+        FROM agents a JOIN sessions s ON s.session_key=a.conversation_session_id
+        WHERE a.agent_id=? AND NOT a.retired AND NOT s.retired")
+        .bind(format!("return_{group}")).bind(source).bind(request).bind(summary).bind(at).bind(owner)
+        .execute(&mut **tx).await.map_err(database_error)?;
+    Ok(())
+}
+
+impl SqliteExecutionStore {
+    /// A definitive start rejection closes just this branch. Unknown admission
+    /// still reconciles through the journal and can never create a second run.
+    pub async fn reject_agent_delivery(&self, id: &str) -> TalosResult<()> {
+        let mut tx = self.pool.begin().await.map_err(database_error)?;
+        let rejected:Option<(i64,String,String,i64)>=sqlx::query_as(
+            "UPDATE agent_operations SET state='failed', result='Task could not be admitted.'
+             WHERE operation_id=? AND state='pending' RETURNING source_offset,sender,purpose,created_at")
+            .bind(id).fetch_optional(&mut *tx).await.map_err(database_error)?;
+        if let Some((group, owner, purpose, at)) = rejected {
+            if matches!(purpose.as_str(), "work" | "request") {
+                join_group(&mut tx, group, &owner, group, at).await?;
+            }
+        }
+        tx.commit().await.map_err(database_error)
+    }
 }

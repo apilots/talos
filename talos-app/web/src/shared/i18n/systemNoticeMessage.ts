@@ -1,12 +1,24 @@
+import { createContext } from "react";
 import type { AppProtocol } from "@talos/sdk-core";
 import { apiErrorMessage } from "./apiErrorMessage";
 import { i18n } from "./setup";
 
+export const AgentNames = createContext<ReadonlyMap<string, string>>(new Map());
+
 /** Localize retained structured notices on every render, including history replay. */
-export function systemNoticeMessage(notice: AppProtocol.AgentSystemNotice): string {
+export function systemNoticeMessage(notice: AppProtocol.AgentSystemNotice, agentNames?: ReadonlyMap<string, string>): string {
   const content = notice.content;
   switch (content.type) {
     case "text": return content.data;
+    case "primaryOutcome": {
+      const { kind, agentIds, text, error } = content.data;
+      if (error) return apiErrorMessage(error);
+      if (text) return text;
+      if (kind === "stopped") return i18n.t("agents:workStopped");
+      const names = agentIds.map(id => agentNames?.get(id) ?? id).join(", ");
+      if (!names) return i18n.t("agents:status.working");
+      return i18n.t(kind === "activity" ? "agents:peerActivity" : "agents:delegatedWork", { names });
+    }
     case "error": return apiErrorMessage(content.data);
     case "gitPlacement": return gitPlacementMessage(content.data);
     case "promptWarning": {

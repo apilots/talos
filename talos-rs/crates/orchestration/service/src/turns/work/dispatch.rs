@@ -42,6 +42,19 @@ impl TurnService {
                         && !e.is_code(ErrorCode::Conflict)
                     {
                         talos_logging::report_error(&e);
+                        if !agent_protocol::AgentAdmissionUnconfirmed::contains(&e)
+                            && matches!(
+                                e.error_code(),
+                                ErrorCode::InvalidRequest
+                                    | ErrorCode::PermissionDenied
+                                    | ErrorCode::ResourceNotFound
+                                    | ErrorCode::SessionNotFound
+                            )
+                        {
+                            if let Err(error) = store.reject_agent_delivery(&id).await {
+                                talos_logging::report_error(&error);
+                            }
+                        }
                     }
                 }
             }
@@ -51,7 +64,7 @@ impl TurnService {
     async fn dispatch_agent_operation(&self, id: &str) -> TalosResult<()> {
         let store = self.core.execution_store()?;
         let Some(d) = store.agent_delivery(id).await? else {
-            return Ok(());
+            return store.reject_agent_delivery(id).await;
         };
         let session = &d.target_session;
         let lease = self.pin_session(session)?;
@@ -82,7 +95,7 @@ impl TurnService {
                 input,
                 d.created_at,
             )?;
-            let permit = self
+            let admission = self
                 .execution()
                 .admit_input(
                     AgentInputParams {
@@ -96,8 +109,18 @@ impl TurnService {
                     },
                     Some(&peer),
                 )
-                .await??
-                .permit;
+                .await?;
+            // Providers without Steer can take the pending revision when idle.
+            // Never resubmit after durable admission, even if consumption fails.
+            let permit = match admission {
+                Err(error)
+                    if error.is_code(ErrorCode::InvalidRequest)
+                        && !agent_protocol::AgentAdmissionUnconfirmed::contains(&error) =>
+                {
+                    return Ok(())
+                }
+                other => other?.permit,
+            };
             drop(lock);
             drop(lease);
             permit.consume().await?;

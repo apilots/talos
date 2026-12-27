@@ -82,6 +82,13 @@ pub(crate) struct TestDefinitionsRuntime {
 #[cfg(test)]
 impl TestDefinitionsRuntime {
     pub(crate) async fn open(home: &std::path::Path, config: talos_config::Config) -> Self {
+        Self::with_provider(home, config, FakeMode::Immediate).await
+    }
+    pub(crate) async fn with_provider(
+        home: &std::path::Path,
+        config: talos_config::Config,
+        mode: FakeMode,
+    ) -> Self {
         let paths = config.talos_paths();
         if let Some(parent) = paths.sqlite_db.parent() {
             std::fs::create_dir_all(parent).unwrap();
@@ -110,7 +117,7 @@ impl TestDefinitionsRuntime {
             config: config_lock.clone(),
             store: store.clone(),
             plugins: plugins.clone(),
-            provider: FakeProvider::new(FakeMode::Immediate),
+            provider: FakeProvider::new(mode),
         });
         let harnesses = crate::agents::InstanceHarnesses::default();
         let definitions = crate::agents::AgentDefinitions::new(factory, harnesses.clone()).unwrap();

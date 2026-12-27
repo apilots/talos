@@ -18,7 +18,15 @@ pub(crate) fn decision_context<'a>(
         agent_id: agent,
         question_from: scope.question_from.as_deref(),
         requester: scope.ancestors.first().map(String::as_str),
-        peers: &scope.peers,
+        peers: scope
+            .peers
+            .iter()
+            .map(|(agent_id, name, role)| talos_agents::Peer {
+                agent_id,
+                name,
+                role,
+            })
+            .collect(),
         ancestors: &scope.ancestors,
         confirmed_stop: None,
         recent_work: scope
@@ -38,6 +46,8 @@ pub(crate) fn decision_context<'a>(
 fn outcome(kind: Kind, text: Option<String>) -> Notice {
     Notice {
         kind,
+        request_id: None,
+        agent_ids: vec![],
         text,
         error: None,
     }
@@ -45,7 +55,7 @@ fn outcome(kind: Kind, text: Option<String>) -> Notice {
 
 fn primary_effect(decision: Option<Decision>, peer: bool) -> (Notice, Vec<Action>) {
     let actions = match decision {
-        Some(Decision::Reply { text }) => {
+        Some(Decision::Reply { text, .. }) => {
             return if peer {
                 (outcome(Kind::Activity, None), vec![Action::Finish(text)])
             } else {
@@ -88,6 +98,8 @@ fn primary_effect(decision: Option<Decision>, peer: bool) -> (Notice, Vec<Action
             return (
                 Notice {
                     kind: Kind::Failed,
+                    request_id: None,
+                    agent_ids: vec![],
                     text: None,
                     error: Some(error.to_api_error()),
                 },
@@ -148,6 +160,8 @@ impl TurnService {
         } else {
             None
         };
+        let mut routine = (None, None);
+        let mut peer = false;
         let (notice, actions) = if session.session_kind == talos_types::SessionKind::Primary {
             let scope = store.collaboration(agent, request.as_deref()).await?;
             let context = decision_context(agent, &scope);
@@ -167,10 +181,27 @@ impl TurnService {
                     }],
                 })
             });
-            let (notice, actions) = primary_effect(
-                decision,
-                context.requester.is_some() || context.question_from.is_some(),
-            );
+            if let Some(Decision::Reply {
+                goal_evidence,
+                loop_decision,
+                ..
+            }) = &decision
+            {
+                routine = (goal_evidence.clone(), loop_decision.clone());
+            }
+            peer = context.requester.is_some() || context.question_from.is_some();
+            let (mut notice, actions) = primary_effect(decision, peer);
+            notice.request_id = Some(terminal.request.into());
+            for action in &actions {
+                let target = match action {
+                    Action::Send { recipient, .. } => recipient.as_str(),
+                    Action::Assign { .. } | Action::Continue { .. } => agent,
+                    Action::Finish(_) => context.requester.unwrap_or(agent),
+                };
+                if !notice.agent_ids.iter().any(|id| id == target) {
+                    notice.agent_ids.push(target.to_owned());
+                }
+            }
             (Some(notice), actions)
         } else {
             let evidence=match answer{
@@ -180,10 +211,34 @@ impl TurnService {
             };
             (None, vec![Action::Finish(evidence)])
         };
-        match store
+        // A changed revision or membership invalidates the whole action batch.
+        // Settle the original request instead of retrying a stale decision forever.
+        let saved = match store
             .commit_agent_terminal(&terminal, notice.as_ref(), actions)
-            .await?
+            .await
         {
+            Err(error)
+                if notice.is_some()
+                    && matches!(
+                        error.error_code(),
+                        talos_error::ErrorCode::Conflict | talos_error::ErrorCode::PermissionDenied
+                    ) =>
+            {
+                let (mut failed, fallback) = primary_effect(None, peer);
+                failed.request_id = Some(terminal.request.into());
+                routine = (None, None);
+                store
+                    .commit_agent_terminal(&terminal, Some(&failed), fallback)
+                    .await?
+            }
+            other => other?,
+        };
+        if let Some(automation) = self.routine_service() {
+            automation
+                .settle_routine(&terminal, saved.as_ref(), routine.0, routine.1)
+                .await?;
+        }
+        match saved {
             Some(saved) => self
                 .publish_primary_outcome(
                     &fact.cursor,

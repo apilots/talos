@@ -135,6 +135,9 @@ impl TurnService {
                 Err(error) => talos_logging::report_error(&error),
             }
         }
+        // A crash after source settlement can leave only the operation pending,
+        // with no Session on this page. Sweep once, outside all Session leases.
+        self.dispatch_agent_operations().await;
         Ok(reconciled)
     }
 }

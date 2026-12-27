@@ -28,6 +28,7 @@ impl TalosService {
             .sessions
             .local_environment(node_id, &Actor::auth_disabled().user_id)
             .await?;
+        self.recover_agent_merges(environment.as_ref()).await?;
         let inventory = environment
             .list_agent_definitions(crate::access::environment_context(&Actor::auth_disabled()))
             .await?

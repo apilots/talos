@@ -745,5 +745,6 @@ function normalizeSubscriptionTerminatedEvent(
 }
 
 function isTerminalTimelineEvent(event: AppProtocol.TimelineEvent): boolean {
-  return event.event.type === "agent" && (event.event.data.payload.type === "turnCompleted" || event.event.data.payload.type === "turnFailed");
+  if (event.event.type === "systemNotice") return event.event.data.notice.content.type === "primaryOutcome";
+  return (event.event.data.payload.type === "turnCompleted" || event.event.data.payload.type === "turnFailed");
 }

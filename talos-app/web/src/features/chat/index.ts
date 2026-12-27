@@ -1,3 +1,6 @@
+export { buildBlocksFromHistorySnapshot } from "./stream-events";
+export { useSessionHistoryQuery } from "./hooks/useSessionHistoryQuery";
+export { primaryProgress } from "./primary-progress";
 export {
   createInitialTurnRequest,
   generateSessionId,

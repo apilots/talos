@@ -64,6 +64,16 @@ async fn parallel_work_replays_once_and_returns_only_after_both_results() {
     scope.session_kind = SessionKind::Primary;
     scope.bound_agent_id = Some("g1".into());
     let offset = run(&store, &scope, None).await;
+    use crate::timeline::{DeliveryWrite, PositionQuery};
+    assert!(store.has_unsettled_terminal(&scope).await.unwrap());
+    let public = store
+        .timeline_positions(&scope, 0, &PositionQuery::default())
+        .await
+        .unwrap()
+        .positions;
+    assert_eq!(public.len(), 1);
+    assert_eq!(public[0].sequence, Some(2));
+    assert!(!public[0].terminal);
     let terminal = Terminal {
         session: "session",
         generation: 0,
@@ -75,6 +85,8 @@ async fn parallel_work_replays_once_and_returns_only_after_both_results() {
     };
     let notice = PrimaryTurnOutcomeNotice {
         kind: PrimaryTurnOutcomeKind::Handoff,
+        request_id: Some("turn".into()),
+        agent_ids: vec![],
         text: None,
         error: None,
     };
@@ -96,11 +108,48 @@ async fn parallel_work_replays_once_and_returns_only_after_both_results() {
         .await
         .unwrap()
         .is_empty());
-    sqlx::query("UPDATE execution_events SET settled=1 WHERE event_offset=?")
-        .bind(offset)
-        .execute(&store.pool)
+    store
+        .append_notice(
+            &scope,
+            0,
+            talos_agent_api::TimelineSystemNotice::primary_outcome(
+                talos_agent_api::AgentTurnRef::new("session", "turn"),
+                1,
+                notice,
+            ),
+            Some(format!("settled:{offset}")),
+        )
         .await
         .unwrap();
+    let page = store
+        .timeline_positions(
+            &scope,
+            0,
+            &PositionQuery {
+                after: Some(public[0].event_seq),
+                limit: Some(1),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(page.positions[0].terminal);
+    store
+        .update_delivery(
+            &scope,
+            0,
+            DeliveryWrite::Acknowledge {
+                after: 0,
+                through: offset,
+            },
+        )
+        .await
+        .unwrap();
+    store
+        .update_delivery(&scope, 0, DeliveryWrite::Settle { offset })
+        .await
+        .unwrap();
+    assert!(!store.has_unsettled_terminal(&scope).await.unwrap());
     drop(store);
     let store = SqliteExecutionStore::open(&db).await.unwrap();
     let jobs = store.pending_agent_deliveries(None).await.unwrap();
@@ -133,9 +182,89 @@ async fn parallel_work_replays_once_and_returns_only_after_both_results() {
         .unwrap()
         .unwrap();
     assert_eq!(reply.target_session, "session");
+    assert!(store
+        .stop_agent_request("foreign", "turn")
+        .await
+        .unwrap()
+        .is_none());
+    for _ in 0..2 {
+        let live = store
+            .stop_agent_request("session", "turn")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(live.is_empty());
+        assert!(store
+            .agent_delivery(&reply.operation_id)
+            .await
+            .unwrap()
+            .is_none());
+    }
     assert!(reply.brief.contains("result0") && reply.brief.contains("result1"));
     assert_eq!(
         store.collaboration("g1", None).await.unwrap().recent.len(),
         2
     );
+}
+
+#[tokio::test]
+async fn clarification_never_includes_the_delegators_private_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SqliteExecutionStore::open(&dir.path().join("execution.sqlite"))
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO agent_work(work_id,owner_id,request_id,objective,outcome,updated_at)
+         VALUES('private','alice','user-turn','private brief','private result',1)",
+    )
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO agent_decisions(source_offset,request_id) VALUES(1,'user-turn'),(2,'branch')",
+    )
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO agent_operations(operation_id,source_offset,sender,recipient,purpose,request_id,
+             target_session,target_generation,revision,brief,state,created_at)
+         VALUES('branch',1,'alice','bob','request','branch','b',0,0,'review','admitted',1),
+               ('question',2,'bob','alice','clarification','branch','a',0,0,'which file?','admitted',2)",
+    )
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO agent_work(work_id,owner_id,request_id,objective,updated_at)
+        VALUES('active','bob','branch','review',1)",
+    )
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO agent_operations(operation_id,source_offset,sender,recipient,purpose,request_id,
+        target_session,target_generation,revision,brief,state,created_at)
+        VALUES('second',1,'alice','bob','request','second','b',0,0,'other review','admitted',2)")
+        .execute(&store.pool).await.unwrap();
+    assert!(store
+        .collaboration("bob", Some("second"))
+        .await
+        .unwrap()
+        .recent
+        .is_empty());
+    let direct = store.collaboration("alice", None).await.unwrap();
+    assert_eq!(direct.recent[0].work_id, "private");
+    let delegated = store.collaboration("bob", Some("branch")).await.unwrap();
+    assert_eq!(delegated.ancestors, ["alice"]);
+    assert_eq!(delegated.recent[0].work_id, "active");
+    let question = store.collaboration("alice", Some("branch")).await.unwrap();
+    assert_eq!(question.question_from.as_deref(), Some("bob"));
+    assert!(question.recent.is_empty());
+    sqlx::query("UPDATE agent_operations SET state='stopped' WHERE operation_id='question'")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let stopped = store.collaboration("alice", Some("branch")).await.unwrap();
+    assert!(stopped.question_from.is_none());
+    assert!(stopped.recent.is_empty());
 }

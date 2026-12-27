@@ -5486,6 +5486,7 @@ dependencies = [
  "serde",
  "serde_json",
  "talos-error",
+ "talos-types",
 ]
 
 [[package]]
@@ -5699,6 +5700,7 @@ dependencies = [
  "talos-sdk",
  "talos-types",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

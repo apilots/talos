@@ -49,7 +49,9 @@ fn declarations() -> Vec<(String, String)> {
         talos_types::AgentTeamCreateRequest,
         talos_types::AgentNewSuccessorSpec,
         talos_types::AgentLeaderHandoffRequest,
+        talos_types::AgentMergeRequest,
         talos_types::AgentLeaderHandoffResponse,
+        talos_types::AgentMergeResponse,
         talos_types::AgentMoveTeamRequest,
         talos_types::AgentMoveTeamResponse,
         talos_types::AgentSummary,
@@ -61,6 +63,7 @@ fn declarations() -> Vec<(String, String)> {
         talos_types::AgentUpdateRequest,
         talos_types::AgentDeleteRequest,
         talos_types::AgentDeleteResponse,
+        talos_types::AgentSendRequest,
         talos_types::ModelListRequest,
         talos_types::ModelListResponse,
     )

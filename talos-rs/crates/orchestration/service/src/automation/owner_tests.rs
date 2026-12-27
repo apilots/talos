@@ -69,7 +69,11 @@ async fn seed_session_record(
     ctx.model_selection = talos_types::resolve_default_model_selection(&cfg.llm).unwrap();
     let source = talos_types::talos::SessionSource::http();
     let record = talos_store::session::SessionRecord {
-        session_kind: talos_types::SessionKind::Standard,
+        session_kind: if agent.is_some() {
+            SessionKind::Primary
+        } else {
+            SessionKind::Standard
+        },
         id: id.into(),
         provider_kind: ctx.session.provider_kind,
         bound_agent_id: ctx.session.bound_agent_id.clone(),
@@ -182,9 +186,12 @@ async fn execution_host(
         host.clone(),
     );
     let storage = Arc::new(
-        SqliteStorage::new_with_max_connections(":memory:", 1)
-            .await
-            .unwrap(),
+        SqliteStorage::new_with_max_connections(
+            &home.path().join("execution.sqlite").to_string_lossy(),
+            1,
+        )
+        .await
+        .unwrap(),
     );
     crate::test_support::run_test_migrations(storage.pool()).await;
     let session_store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
@@ -335,6 +342,7 @@ async fn exercise_local() {
     assert!(!automation.has_automation_scheduler());
 
     let mut initial = context(AgentTurnRef::new("autonomous", ""));
+    initial.session.session_kind = SessionKind::Primary;
     initial.model_selection =
         talos_types::resolve_default_model_selection(&fixture._settings.read().unwrap().llm)
             .unwrap();
@@ -346,6 +354,7 @@ async fn exercise_local() {
     // Exercise an idle settings change and generation reset without
     // deleting the definition or manually scheduling its next Turn.
     let mut changed = context(AgentTurnRef::new("autonomous", ""));
+    changed.session.session_kind = SessionKind::Primary;
     changed.permission_mode = Some(talos_types::UserPermissionMode::AskForApproval);
     let record = fixture
         .sessions
@@ -418,7 +427,7 @@ async fn exercise_local() {
             .service
             .turns()
             .core
-            .durable_state(&context(identity.clone()).session)
+            .durable_state(&saved.session)
             .await
             .unwrap()
             .coordinator_id,
@@ -462,6 +471,7 @@ async fn failed_binding_updates_keep_queued_dispatch_and_automation() {
     let automation = fixture.service.automation().unwrap().clone();
     let executor = fixture.service.turns();
     let mut initial = context(AgentTurnRef::new("patch", ""));
+    initial.session.session_kind = SessionKind::Primary;
     initial.model_selection =
         talos_types::resolve_default_model_selection(&fixture._settings.read().unwrap().llm)
             .unwrap();

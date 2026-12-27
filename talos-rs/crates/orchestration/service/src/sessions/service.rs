@@ -480,7 +480,7 @@ impl SessionService {
         Ok(())
     }
 
-    async fn build_session_record(
+    pub(crate) async fn build_session_record(
         &self,
         params: CreateSessionParams,
         tree_identity: SessionTreeIdentity,

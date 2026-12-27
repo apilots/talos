@@ -16,9 +16,10 @@ import {
 interface WaitingMessagesProps {
   controller?: MessageQueueController;
   automation?: SessionAutomationController;
+  hideAutomationRows?: boolean;
 }
 
-export function WaitingMessages({ controller, automation }: WaitingMessagesProps) {
+export function WaitingMessages({ controller, automation, hideAutomationRows = false }: WaitingMessagesProps) {
   const { activeTurnId, error, queue } = controller ?? {};
   const listId = useId();
   const [expanded, setExpanded] = useState(true);
@@ -29,12 +30,17 @@ export function WaitingMessages({ controller, automation }: WaitingMessagesProps
   const steeringMessageIdsRef = useRef(new Set<string>());
   const [steeringMessageIds, setSteeringMessageIds] = useState(new Set<string>());
   const allMessages = queue?.messages ?? [];
-  const tasks = automation?.tasks ?? [];
-  useEffect(() => { if (automation?.readRequest) setExpanded(true); }, [automation?.readRequest]);
+  const tasks = hideAutomationRows ? [] : (automation?.tasks ?? []);
+  const readRequest = hideAutomationRows ? undefined : automation?.readRequest;
+  const automationError = hideAutomationRows ? undefined : automation?.error;
+  useEffect(() => { if (readRequest) setExpanded(true); }, [readRequest]);
   const messages = allMessages.filter((message) => message.source?.type !== "loop");
-  const orphanLoops = allMessages.filter((message) => message.source?.type === "loop" && !tasks.some((task) => task.type === "loop" && task.value.id === (message.source.type === "loop" ? message.source.loopId : undefined)));
+  const orphanLoops = hideAutomationRows
+    ? []
+    : allMessages.filter((message) => message.source?.type === "loop" && !tasks.some((task) => task.type === "loop" && task.value.id === (message.source.type === "loop" ? message.source.loopId : undefined)));
+  const visibleMessageCount = hideAutomationRows ? messages.length : allMessages.length;
 
-  if (allMessages.length === 0 && tasks.length === 0 && !error && !automation?.error && !automation?.readRequest) {
+  if (visibleMessageCount === 0 && tasks.length === 0 && !error && !automationError && !readRequest) {
     return null;
   }
 
@@ -73,10 +79,10 @@ export function WaitingMessages({ controller, automation }: WaitingMessagesProps
     <div className="border-b border-border/50 px-4 pb-2 pt-3" data-testid="waiting-messages">
       <button aria-controls={listId} aria-expanded={expanded} className="mb-1 flex w-full items-center justify-between rounded px-1 py-1 text-[11px] text-muted focus-visible:ring-2 focus-visible:ring-brand/25" onClick={() => setExpanded((value) => !value)} type="button">
         <span className="flex items-center gap-1">{expanded ? <ChevronDown size={12} /> : <ChevronUp size={12} />}{tasks.length ? t("automationTasksAndMessages") : t("waitingMessages")}</span>
-        {allMessages.length ? <span>{allMessages.length}/{queue?.maxMessages}</span> : null}
+        {visibleMessageCount ? <span>{visibleMessageCount}/{queue?.maxMessages}</span> : null}
       </button>
       <div id={listId} hidden={!expanded} className="max-h-[min(28vh,16rem)] space-y-0.5 overflow-y-auto overscroll-contain">
-        {automation?.readRequest && !tasks.some((task) => task.type === automation.readRequest!.mode) ? <p className="px-1.5 py-2 text-xs text-muted">{t(automation.readRequest.mode === "goal" ? "noSessionGoal" : "noSessionLoops")}</p> : null}
+        {readRequest && !tasks.some((task) => task.type === readRequest.mode) ? <p className="px-1.5 py-2 text-xs text-muted">{t(readRequest.mode === "goal" ? "noSessionGoal" : "noSessionLoops")}</p> : null}
         {tasks.map((task) => <AutomationTaskRow key={`${task.type}-${task.value.id}`} task={task} activeTurn={automation?.activeTurn} queuedLoop={task.type === "loop" && allMessages.some((message) => message.source?.type === "loop" && message.source.loopId === task.value.id)} pending={automation?.pending} onAction={automation!.execute} onEdit={automation!.setEditing} />)}
         {orphanLoops.map((message) => <div key={message.id} className="px-1.5 py-2 text-[13px] text-muted">Loop · {queuedMessageSummary(message, t)}</div>)}
         {messages.map((message, index) => {
@@ -187,7 +193,7 @@ export function WaitingMessages({ controller, automation }: WaitingMessagesProps
           );
         })}
       </div>
-      {automation?.error ? <p role="alert" className="px-1 pt-1 text-[12px] text-danger">{automation.error}</p> : null}
+      {automationError ? <p role="alert" className="px-1 pt-1 text-[12px] text-danger">{automationError}</p> : null}
       {error ? <p className="px-1 pt-1 text-[12px] text-danger">{error}</p> : null}
     </div>
   );

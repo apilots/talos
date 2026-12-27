@@ -7,11 +7,21 @@ import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { useProductScope } from "../computers/hooks";
 import { cn } from "@/shared/lib/cn";
 import { avatarShapes, type AgentAvatarValue } from "./avatar-options";
+import type { AgentActivityStatus } from "./agent-status";
 import "./agents.css";
 
-export function AgentAvatar({ avatar, nodeId, className, interactionRef }: { avatar: AgentAvatarValue; nodeId?: string; className?: string; interactionRef?: RefObject<HTMLElement | null> }) {
+export function AgentAvatar({ avatar, nodeId, className, interactionRef, status = "idle" }: {
+  avatar: AgentAvatarValue;
+  nodeId?: string;
+  className?: string;
+  interactionRef?: RefObject<HTMLElement | null>;
+  status?: AgentActivityStatus;
+}) {
+  const { t } = useTranslation("agents");
   const gradient = useId();
   const element = useRef<HTMLSpanElement>(null);
+  const activeStatus = status !== "idle" ? status : undefined;
+  const statusLabel = activeStatus ? t(`status.${activeStatus}`) : undefined;
   useEffect(() => {
     const target = element.current;
     const area = interactionRef?.current ?? target;
@@ -38,10 +48,14 @@ export function AgentAvatar({ avatar, nodeId, className, interactionRef }: { ava
       reset();
     };
   }, [avatar.type, interactionRef]);
-  if (avatar.type === "image") return nodeId ? <AgentImageAvatar className={className} fileId={avatar.fileId} nodeId={nodeId} /> : <ImageOff aria-hidden className={className} />;
+  if (avatar.type === "image") {
+    return nodeId
+      ? <AgentImageAvatar className={className} fileId={avatar.fileId} nodeId={nodeId} status={activeStatus} statusLabel={statusLabel} />
+      : <ImageOff aria-hidden className={className} />;
+  }
   const shape = avatarShapes.find(item => item.id === avatar.shape)!;
-  return <span aria-hidden="true" className={cn("agent-avatar", className)} data-tone={avatar.color} ref={element}>
-    <span className="agent-avatar-object">
+  return <span aria-hidden={activeStatus ? undefined : "true"} className={cn("agent-avatar", className)} data-status={activeStatus} data-tone={avatar.color} ref={element}>
+    <span aria-hidden="true" className="agent-avatar-object">
       {[5, 4, 3, 2, 1].map(depth => <svg className="agent-avatar-depth" key={depth} style={{ "--depth": depth } as CSSProperties} viewBox="0 0 48 48"><path d={shape.path} /></svg>)}
       <svg className="agent-avatar-front" viewBox="0 0 48 48">
         <defs><linearGradient id={gradient} x1="0" y1="0" x2=".3" y2="1"><stop offset="0" stopColor="white" stopOpacity=".3" /><stop offset=".4" stopColor="white" stopOpacity=".025" /><stop offset="1" stopColor="black" stopOpacity=".35" /></linearGradient></defs>
@@ -49,10 +63,17 @@ export function AgentAvatar({ avatar, nodeId, className, interactionRef }: { ava
         <g className="agent-avatar-gaze"><g className="agent-avatar-eyes"><rect x="17" y="18" width="4.5" height="12" rx="2.25" /><rect x="26" y="18" width="4.5" height="12" rx="2.25" /></g></g>
       </svg>
     </span>
+    {activeStatus && statusLabel ? <span aria-label={statusLabel} className="agent-avatar-status" data-status={activeStatus} role="status" title={statusLabel} /> : null}
   </span>;
 }
 
-function AgentImageAvatar({ className, fileId, nodeId }: { className?: string; fileId: string; nodeId: string }) {
+function AgentImageAvatar({ className, fileId, nodeId, status, statusLabel }: {
+  className?: string;
+  fileId: string;
+  nodeId: string;
+  status?: Exclude<AgentActivityStatus, "idle">;
+  statusLabel?: string;
+}) {
   const { t } = useTranslation("agents");
   const scope = useProductScope();
 
@@ -65,5 +86,8 @@ function AgentImageAvatar({ className, fileId, nodeId }: { className?: string; f
     setImage({ data: file.data, url });
     return () => URL.revokeObjectURL(url);
   }, [file.data]);
-  return <span aria-hidden="true" className={cn("agent-avatar agent-avatar-image bg-hover", className)} title={file.error ? userVisibleErrorMessage(file.error, t("imageReadFailed")) : undefined}>{file.error ? <ImageOff className="size-full p-2 text-muted" /> : source ? <img alt="" src={source} /> : null}</span>;
+  return <span aria-hidden={status ? undefined : "true"} className={cn("agent-avatar agent-avatar-image bg-hover", className)} data-status={status} title={file.error ? userVisibleErrorMessage(file.error, t("imageReadFailed")) : undefined}>
+    <span aria-hidden="true" className="agent-avatar-image-frame">{file.error ? <ImageOff className="size-full p-2 text-muted" /> : source ? <img alt="" src={source} /> : null}</span>
+    {status && statusLabel ? <span aria-label={statusLabel} className="agent-avatar-status" data-status={status} role="status" title={statusLabel} /> : null}
+  </span>;
 }

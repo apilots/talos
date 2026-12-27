@@ -37,6 +37,7 @@ pub trait SessionStore: Send + Sync {
     /// Rejects legacy or imported history before any execution, wakeup, or memory work.
     /// New products create a fresh Session rather than adopting old execution state.
     async fn ensure_execution_session(&self, session_id: &str) -> TalosResult<()>;
+    async fn is_inherited_history(&self, session_id: &str) -> TalosResult<bool>;
 
     async fn get_session_record(&self, session_id: &str) -> TalosResult<Option<SessionBinding>>;
 
@@ -113,7 +114,10 @@ impl SqliteSessionStore {
             .await
     }
 
-    fn session_row(record: &SessionRecord, workspace_owner: &str) -> TalosResult<RowBuilder> {
+    pub(crate) fn session_row(
+        record: &SessionRecord,
+        workspace_owner: &str,
+    ) -> TalosResult<RowBuilder> {
         let mut row = RowBuilder::new();
         row.str("session_key", &record.id)
             .str("kind", record.session_kind.as_str())
@@ -205,6 +209,18 @@ impl SessionStore for SqliteSessionStore {
             .await?
             .first()
             .and_then(|r| r.get_string("namespace")))
+    }
+
+    async fn is_inherited_history(&self, session_id: &str) -> TalosResult<bool> {
+        self.storage
+            .exists(
+                "SELECT 1 FROM sessions s JOIN inherited_agent_sessions h
+          ON h.session_id=coalesce(s.tree_root_session_id,s.session_key) AND h.user_id=s.user_id
+          WHERE s.session_key=? AND s.read_only=1 AND s.settings IS NOT NULL
+            AND (s.project_id IS NULL OR EXISTS(SELECT 1 FROM projects p WHERE p.project_id=s.project_id AND p.user_id=h.user_id))",
+                &[session_id],
+            )
+            .await
     }
 
     async fn ensure_execution_session(&self, session_id: &str) -> TalosResult<()> {

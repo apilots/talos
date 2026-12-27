@@ -183,7 +183,9 @@ impl SessionAutomationService {
             .load_binding(id)
             .await?
             .ok_or_else(|| TalosError::new(ErrorCode::SessionNotFound, "Session not found."))?;
-        if record.tree_root_session_id.is_some()
+        if record.session_kind == SessionKind::Work
+            || record.session_kind != context.session.session_kind
+            || record.tree_root_session_id.is_some()
             || record.user_id != owner
             || record.provider_kind != context.session.provider_kind
             || record.bound_agent_id != context.session.bound_agent_id

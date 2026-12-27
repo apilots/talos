@@ -556,3 +556,139 @@ async fn team_move_requires_a_successor_and_preserves_one_leader() {
     );
     assert_eq!(moved_back.agent.role, Some(talos_types::AgentRole::Member));
 }
+
+#[tokio::test]
+async fn agent_merge_preserves_work_and_routine_provenance_and_revalidates_conflicts() {
+    use talos_types::{AgentMergeRequest, SessionKind};
+    let (storage, store) = store().await;
+    let target = |id: &str| AgentRef {
+        node_id: LOCAL_COMPUTER_ID.into(),
+        agent_id: id.into(),
+    };
+    let source = observation(&def_with("alpha", "Alpha", Some("a"), false));
+    let mut next = observation(&def_with("beta", "Beta", Some("b"), false));
+    next.provider_kind = AgentProviderKind::Codex;
+    for row in [&source, &next] {
+        store
+            .save_agent(
+                &target(&row.agent_id),
+                "alice",
+                row,
+                &preset_presentation(0),
+            )
+            .await
+            .unwrap();
+    }
+    for sql in [
+        "INSERT INTO agent_work(work_id,owner_id,request_id,current_root,objective,updated_at) VALUES('job','alpha','request','root','review',1)",
+        "INSERT INTO agent_work_roots VALUES('root','job','alpha')",
+        "INSERT INTO sessions(session_key,provider_kind,user_id,kind,settings) VALUES('root','kernel','alice','work','{}'),('a','kernel','alice','primary','{}')",
+        "INSERT INTO automation_sessions(session_id,owner,context_json,coordinator_id) VALUES('a','alice','{}','peer')",
+        r#"INSERT INTO automation_definitions(id,session_id,kind,body,activation_turn_id,activation_call_id) VALUES('goal','a','goal','{"id":"goal","sessionId":"a","status":"paused","tokensUsed":22,"latestTurnId":"last"}','first','call')"#,
+    ] {
+        storage.execute(sql,&[]).await.unwrap();
+    }
+    let request = AgentMergeRequest {
+        agent_ref: target("alpha"),
+        expected_metadata_revision: 1,
+        successor_agent_id: Some("beta".into()),
+        expected_successor_revision: Some(1),
+        new_successor: None,
+        confirm: true,
+    };
+    let plan = store.plan_merge("alice", &request, "b").await.unwrap();
+    assert_eq!(plan.preview.history_session_ids, vec!["a", "root"]);
+    assert_eq!(plan.preview.work_count, 1);
+    assert_eq!(plan.preview.routine_count, 1);
+    let mut primary = crate::test_support::test_session_record("b");
+    primary.user_id = "alice".into();
+    primary.provider_kind = AgentProviderKind::Codex;
+    primary.session_kind = SessionKind::Primary;
+    primary.bound_agent_id = Some("beta".into());
+    let context = agent_protocol::AgentContext {
+        session: agent_protocol::AgentSessionContext::from_saved_ids(
+            primary.session_kind,
+            primary.provider_kind,
+            primary.bound_agent_id.clone(),
+            primary.id.clone(),
+            primary.workspace_id.clone(),
+            primary.user_id.clone(),
+        ),
+        tree_identity: talos_types::SessionTreeIdentity::Primary,
+        history_cursor: None,
+        turn_id: String::new(),
+        project_id: None,
+        working_directory: None,
+        environment: None,
+        model: None,
+        model_selection: talos_types::ModelSelection::without_reasoning(talos_types::ModelRef {
+            provider: "test".into(),
+            id: "model".into(),
+        }),
+        permission_mode: None,
+    };
+    let commit = || MergeCommit {
+        plan: plan.clone(),
+        source_revision: 1,
+        new_agent: None,
+        primary: primary.clone(),
+        automation: Some((context.clone(), "peer".into())),
+    };
+    storage.execute("INSERT INTO automation_sessions(session_id,owner,context_json,coordinator_id) VALUES('b','alice','{}','peer')",&[]).await.unwrap();
+    storage.execute(r#"INSERT INTO automation_definitions(id,session_id,kind,body) VALUES('loop','b','loop','{"id":"loop","sessionId":"b","status":"active"}')"#,&[]).await.unwrap();
+    assert!(!store
+        .plan_merge("alice", &request, "b")
+        .await
+        .unwrap()
+        .preview
+        .conflicts
+        .is_empty());
+    assert!(store
+        .commit_merge("alice", &request, commit())
+        .await
+        .is_err());
+    assert!(store.merge_cleanup().await.unwrap().is_empty());
+    storage
+        .execute("DELETE FROM automation_definitions WHERE id='loop'", &[])
+        .await
+        .unwrap();
+    // A mismatched automation binding must roll the entire transaction back.
+    assert!(store
+        .commit_merge("alice", &request, commit())
+        .await
+        .is_err());
+    assert_eq!(
+        store.plan_merge("alice", &request, "b").await.unwrap(),
+        plan
+    );
+    storage
+        .execute("DELETE FROM automation_sessions WHERE session_id='b'", &[])
+        .await
+        .unwrap();
+    store
+        .commit_merge("alice", &request, commit())
+        .await
+        .unwrap();
+    assert_eq!(store.merge_cleanup().await.unwrap().len(), 1);
+    store.observe(&[source, next]).await.unwrap();
+    assert_eq!(
+        store
+            .query_catalog(AgentCatalogParams::default())
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(storage.exists("SELECT 1 FROM agent_work w JOIN agent_work_roots r USING(work_id) WHERE owner_id='beta' AND current_root IS NULL AND r.agent_id='alpha'",&[]).await.unwrap());
+    assert!(storage.exists("SELECT 1 FROM automation_definitions WHERE session_id='b' AND json_extract(body,'$.tokensUsed')=22 AND json_extract(body,'$.latestTurnId') IS NULL AND activation_turn_id IS NULL",&[]).await.unwrap());
+    assert!(storage.exists("SELECT 1 FROM inherited_routine_history WHERE session_id='a' AND activation_turn_id='first' AND latest_turn_id='last'",&[]).await.unwrap());
+    assert_eq!(
+        store.inherited_sessions("alice", "beta").await.unwrap(),
+        vec!["a", "root"]
+    );
+    assert!(store
+        .inherited_sessions("bob", "beta")
+        .await
+        .unwrap()
+        .is_empty());
+}

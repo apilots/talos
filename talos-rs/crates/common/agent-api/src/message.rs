@@ -212,6 +212,11 @@ pub enum PrimaryTurnOutcomeKind {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PrimaryTurnOutcomeNotice {
     pub kind: PrimaryTurnOutcomeKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub request_id: Option<String>,
+    #[serde(default)]
+    pub agent_ids: Vec<String>,
     /// Safe public text. Rendered as an assistant reply only when `kind == Reply`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

@@ -103,3 +103,27 @@ it("retains a turn prompt warning in the same process position through live and 
     expect(projected.filter((block) => block.kind === "notice")).toEqual([]);
   }
 });
+
+it("replaces Primary handoffs by request and replays one final answer without a duplicate notice", () => {
+  function outcome(eventSeq: number, data: AppProtocol.PrimaryTurnOutcomeNotice) {
+    return applyStreamEvent("sess-1", {
+      eventId: `ev_${eventSeq}`, eventSeq, persistedAt: eventSeq,
+      event: { type: "systemNotice", data: {
+        identity: { sessionId: "sess-1", turnId: `turn-${eventSeq}` }, occurredAt: eventSeq,
+        notice: { level: "info", content: { type: "primaryOutcome", data } },
+      } },
+    })!;
+  }
+  const history = sessionHistory([]);
+  history.data = [
+    outcome(1, { kind: "handoff", requestId: "a", agentIds: ["first"] }),
+    outcome(2, { kind: "handoff", requestId: "b", agentIds: ["other"] }),
+    outcome(3, { kind: "handoff", requestId: "a", agentIds: ["next"] }),
+    outcome(4, { kind: "activity", requestId: "a", agentIds: ["peer"] }),
+  ];
+  expect(buildBlocksFromHistorySnapshot(history).blocks.map(block => block.id)).toEqual(["notice-ev_2", "notice-ev_3"]);
+  history.data.push(outcome(5, { kind: "reply", requestId: "a", agentIds: [], text: "Done" }));
+  expect(useAppStore.getState().streams["sess-1"].isStreaming).toBe(false);
+  const { blocks } = buildBlocksFromHistorySnapshot(history);
+  expect(blocks).toMatchObject([{ id: "notice-ev_2" }, { kind: "timeline", items: [{ text: "Done" }] }]);
+});

@@ -195,6 +195,9 @@ pub struct AgentSummary {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct AgentInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub inherited_session_ids: Option<Vec<String>>,
     pub summary: AgentSummary,
     pub definition: AgentDefinitionInfo,
 }
@@ -330,6 +333,39 @@ pub struct AgentNewSuccessorSpec {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
+pub struct AgentMergeRequest {
+    pub agent_ref: AgentRef,
+    pub confirm: bool,
+    #[ts(type = "number")]
+    pub expected_metadata_revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub successor_agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number | null", optional = nullable)]
+    pub expected_successor_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub new_successor: Option<AgentNewSuccessorSpec>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct AgentMergeResponse {
+    pub source_agent_id: String,
+    pub target_agent_id: String,
+    pub leader_agent_id: String,
+    pub history_session_ids: Vec<String>,
+    pub work_count: u32,
+    pub routine_count: u32,
+    pub conflicts: Vec<String>,
+    pub committed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
 pub struct AgentLeaderHandoffRequest {
     pub agent_ref: AgentRef,
     #[ts(type = "number")]
@@ -378,4 +414,14 @@ pub struct AgentMoveTeamResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub new_source_leader: Option<AgentSummary>,
+}
+
+/// Authenticated user request to send a text message to an Agent's fixed Primary conversation.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct AgentSendRequest {
+    pub agent_ref: AgentRef,
+    pub client_request_id: String,
+    pub text: String,
 }

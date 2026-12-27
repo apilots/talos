@@ -23,7 +23,7 @@ vi.mock("@/features/agents", () => ({
   AgentSidebar: () => null,
   AgentEditorDialog: () => null,
   AgentDetails: () => null,
-  LeaderHandoffDialog: () => null,
+  AgentTransferDialog: () => null,
   MoveTeamDialog: () => null,
   TeamCreateDialog: () => null,
   defaultAgentAvatar: { type: "preset", shape: "orbit", color: "ink" },
@@ -31,6 +31,7 @@ vi.mock("@/features/agents", () => ({
   useAgent: (ref: unknown, enabled: boolean) => { mocks.useAgent(ref, enabled); return enabled ? mocks.detail : { data: undefined, error: null }; },
   useAgents: (...args: unknown[]) => { mocks.useAgents(...args); return { data: undefined }; },
   useAgentSummary: () => mocks.summary,
+  useAgentProgress: () => ({ status: "idle" }),
   useAgentTeams: () => ({ data: { data: [] } }),
 }));
 vi.mock("@/features/computers", () => ({ useProductScope: () => "test", useComputers: () => mocks.computers, useComputer: (nodeId: string) => ({ data: mocks.computers.nodes.find(node => node.nodeId === nodeId) }) }));

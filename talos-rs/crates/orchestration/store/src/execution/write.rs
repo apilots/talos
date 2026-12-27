@@ -38,15 +38,21 @@ impl SqliteExecutionStore {
             .await?;
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         let (generation, active) = bind_execution_session(&mut tx, session).await?;
-        let retired: i64 = sqlx::query_scalar("SELECT retired FROM sessions WHERE session_key=?")
+        // A start may have passed product authorization before the merge committed.
+        let unavailable: bool = sqlx::query_scalar(
+            "SELECT retired OR read_only OR EXISTS (
+                SELECT 1 FROM agents WHERE pending=0 AND agent_id=? AND merged_into_agent_id IS NOT NULL
+             ) FROM sessions WHERE session_key=?",
+        )
+            .bind(session.bound_agent_id.as_deref())
             .bind(&session.session_id)
             .fetch_one(&mut *tx)
             .await
             .map_err(database_error)?;
-        if retired != 0 {
+        if unavailable {
             return Err(TalosError::new(
                 ErrorCode::SessionNotFound,
-                "Execution Session was permanently deleted.",
+                "Execution Session is unavailable.",
             ));
         }
         if generation != staged_generation

@@ -45,6 +45,7 @@ export interface ChatComposerProps {
   automationCommands?: import("@talos/sdk-browser").AppProtocol.AutomationCommandDescriptor[];
   onDraftChange: (value: string) => void;
   automation?: import("@/features/automation/useSessionAutomation").SessionAutomationController;
+  hideAutomationRows?: boolean;
   onSend: (attachments: Pick<FileInfo, "fileId">[], mode?: import("@talos/sdk-browser").AutomationMode) => Promise<void> | void;
   onCommand?: (command: ComposerSessionCommandId) => Promise<void> | void;
   commandResponse?: ComposerCommandResponseState;

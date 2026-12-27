@@ -6,7 +6,7 @@ use super::{
 };
 use axum::{
     extract::{Path, Query, State},
-    routing::get,
+    routing::{get, post},
     Json,
 };
 use serde::Deserialize;
@@ -28,10 +28,12 @@ pub(super) fn routes() -> axum::Router<Arc<HttpApiState>> {
         .route("/v1/agents", get(list).post(create))
         .route("/v1/agents/:agent_id", get(read).put(update).delete(delete))
         .route("/v1/agents/:agent_id/handoff", axum::routing::post(handoff))
+        .route("/v1/agents/:agent_id/merge", axum::routing::post(merge))
         .route(
             "/v1/agents/:agent_id/move-team",
             axum::routing::post(move_team),
         )
+        .route("/v1/agents/:agent_id/send", post(send))
 }
 
 #[derive(Deserialize)]
@@ -74,4 +76,6 @@ macro_rules! agent_path_json {
 agent_path_json!(update => update_agent);
 agent_path_json!(delete => delete_agent);
 agent_path_json!(handoff => handoff_agent_leader);
+agent_path_json!(merge => merge_agent);
 agent_path_json!(move_team => move_agent_team);
+agent_path_json!(send => send_agent_message);

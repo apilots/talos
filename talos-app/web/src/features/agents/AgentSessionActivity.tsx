@@ -12,8 +12,8 @@ import { useModelsQuery } from "../chat/hooks/useChatQueries";
 import { useProductScope } from "../computers/hooks";
 import { quotaWindowLabel } from "./quotaFormat";
 
-export function AgentSessionActivity({ sessionId, nodeId, agentId, lastCompletedEventSeq }: {
-  sessionId: string; nodeId: string; agentId: string; lastCompletedEventSeq?: number;
+export function AgentSessionActivity({ sessionId, nodeId, agentId, lastCompletedEventSeq, primary }: {
+  primary: boolean; sessionId: string; nodeId: string; agentId: string; lastCompletedEventSeq?: number;
 }) {
   const { data: catalog } = useModelsQuery(nodeId, agentId);
   const capabilities = catalog?.agentCapabilities;
@@ -122,7 +122,7 @@ export function AgentSessionActivity({ sessionId, nodeId, agentId, lastCompleted
         </div>)}
       </div>
     </details>}
-    {capabilities?.nativeHistory === true && <details className="border-t border-divider pt-4 text-xs" onToggle={event => {
+    {!primary && capabilities?.nativeHistory === true && <details className="border-t border-divider pt-4 text-xs" onToggle={event => {
       if (event.currentTarget.open && !history.isPending) history.mutate();
     }}>
       <summary className="cursor-pointer text-muted">{t("nativeHistory")}</summary>

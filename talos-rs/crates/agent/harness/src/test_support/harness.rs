@@ -19,6 +19,7 @@ use talos_error::TalosError;
 
 #[derive(Debug, Clone, Copy)]
 pub enum FakeMode {
+    Respond(fn(&SessionTurnParams) -> String),
     Immediate,
     Release,
     ProgressThenRelease,
@@ -262,8 +263,20 @@ impl AgentSession for FakeSession {
                     _ => unreachable!("progress mode"),
                 }
             }
-            FakeMode::LargeHistory => {
-                for _ in 0..12 {
+            FakeMode::LargeHistory | FakeMode::Respond(_) => {
+                let (phase, text, count) = match mode {
+                    FakeMode::Respond(reply) => (
+                        talos_agent_api::AgentAssistantTextPhase::FinalAnswer,
+                        reply(&turn),
+                        1,
+                    ),
+                    _ => (
+                        talos_agent_api::AgentAssistantTextPhase::Commentary,
+                        "x".repeat(384 * 1024),
+                        12,
+                    ),
+                };
+                for _ in 0..count {
                     let message = turn.events.start_message(AgentMessageRole::Agent).await?;
                     let block = turn
                         .events
@@ -271,8 +284,8 @@ impl AgentSession for FakeSession {
                             &message,
                             AgentMessageBlockContent::AssistantText(
                                 talos_agent_api::AgentAssistantText {
-                                    phase: talos_agent_api::AgentAssistantTextPhase::Commentary,
-                                    text: "x".repeat(384 * 1024),
+                                    phase,
+                                    text: text.clone(),
                                 },
                             ),
                         )

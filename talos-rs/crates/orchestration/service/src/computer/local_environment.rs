@@ -171,6 +171,20 @@ macro_rules! expand_local_environment_method {
 }
 
 impl NodeEnvironment for LocalEnvironment {
+    fn prepare_successor(
+        &self,
+        context: agent_protocol::EnvironmentContext,
+        params: agent_protocol::AgentDefinitionCreateParams,
+        session_id: String,
+        publish: bool,
+    ) -> agent_protocol::AgentFuture<'_, TalosResult<talos_types::AgentDefinitionInfo>> {
+        Box::pin(async move {
+            self.authorized_environment(&context)?
+                .prepare_successor(context, params, session_id, publish)
+                .await
+        })
+    }
+
     fn local_active_session_ids(&self) -> AgentFuture<'_, AgentResult<Vec<String>>> {
         Box::pin(async move {
             self.invoke_environment(false, || async {

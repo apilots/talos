@@ -58,4 +58,52 @@ CREATE INDEX agent_operations_turn ON agent_operations(target_session, target_ge
 CREATE INDEX agent_operations_request ON agent_operations(request_id, source_offset);
 CREATE INDEX agent_operations_work ON agent_operations(work_id, revision) WHERE work_id IS NOT NULL;
 
+-- Merged identities remain reserved, even after their definitions are removed.
+ALTER TABLE agents ADD COLUMN merged_into_agent_id TEXT;
+ALTER TABLE agents ADD COLUMN merge_receipt TEXT;
+ALTER TABLE agents ADD COLUMN merge_cleanup TEXT;
+CREATE INDEX agents_merged_into ON agents(merged_into_agent_id)
+    WHERE merged_into_agent_id IS NOT NULL;
+
+-- Resolve inherited roots through every successive owner, preserving the executor.
+CREATE VIEW inherited_agent_sessions AS
+WITH RECURSIVE owners(executor, owner, user_id) AS (
+    SELECT agent_id, merged_into_agent_id, user_id FROM agents
+     WHERE pending=0 AND merged_into_agent_id IS NOT NULL
+    UNION
+    SELECT o.executor, a.merged_into_agent_id, o.user_id FROM owners o
+      JOIN agents a ON a.agent_id=o.owner AND a.user_id=o.user_id AND a.pending=0
+     WHERE a.merged_into_agent_id IS NOT NULL
+)
+SELECT r.session_id, o.owner, o.user_id FROM owners o
+ JOIN agents a ON a.agent_id=o.owner AND a.user_id=o.user_id AND a.pending=0 AND a.retired=0
+ JOIN agent_session_roots r ON r.agent_id=o.executor;
+
+-- Preserve activation provenance after moving the live definition.
+CREATE TABLE inherited_routine_history (
+    session_id TEXT NOT NULL,
+    definition_id TEXT NOT NULL,
+    activation_turn_id TEXT,
+    activation_call_id TEXT,
+    latest_turn_id TEXT,
+    PRIMARY KEY(session_id, definition_id)
+);
+
+-- Dispatch and journal admission must authorize the same live target.
+CREATE VIEW eligible_agent_deliveries AS
+    SELECT o.operation_id,o.request_id,o.sender,o.recipient,b.user_id,o.purpose,
+           o.target_session,o.target_generation,o.work_id,w.project_id,o.revision,o.brief,o.created_at
+    FROM agent_operations o JOIN agent_session_roots r ON r.session_id=o.target_session
+    JOIN agents b ON b.agent_id=o.recipient AND b.pending=0 AND b.retired=0
+    JOIN agents a ON a.agent_id=o.sender AND a.pending=0 AND a.retired=0
+    JOIN execution_events e ON e.event_offset=o.source_offset
+    JOIN sessions s ON s.session_key=e.session_id AND s.generation=e.generation AND NOT s.retired
+    LEFT JOIN agent_work w ON w.work_id=o.work_id
+    LEFT JOIN sessions t ON t.session_key=o.target_session
+    WHERE o.state='pending' AND e.settled
+      AND r.writable AND r.agent_id=b.agent_id AND a.user_id=b.user_id AND a.user_id=s.user_id
+      AND (a.agent_id=b.agent_id OR a.team_id=b.team_id)
+      AND COALESCE(t.generation,0)=o.target_generation AND NOT COALESCE(t.retired,0)
+      AND (o.work_id IS NULL OR (w.revision=o.revision AND w.current_root=o.target_session));
+
 PRAGMA user_version = 3;

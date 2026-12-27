@@ -107,7 +107,7 @@ async fn history_reads_session_input_provenance_from_the_execution_store() {
 }
 
 #[tokio::test]
-async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_auth() {
+async fn agent_send_replays_in_the_scoped_workspace_and_denies_session_send() {
     use talos_store::node::NodeStore;
     use talos_types::{
         AgentAvatar, AgentAvatarColor, AgentAvatarShape, AgentCreateRequest, AgentProviderKind,
@@ -129,15 +129,34 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
         .remove("connection_string");
     std::fs::write(config.source_path(), serde_json::to_vec(&value).unwrap()).unwrap();
 
-    let runtime =
-        crate::test_support::turn::TestDefinitionsRuntime::open(home.path(), config.clone()).await;
-
-    let storage = Arc::new(
-        SqliteStorage::new_with_max_connections(":memory:", 1)
-            .await
-            .unwrap(),
-    );
-    run_test_migrations(storage.pool()).await;
+    use crate::test_support::turn::{FakeMode, TestDefinitionsRuntime};
+    let runtime = TestDefinitionsRuntime::with_provider(
+        home.path(),
+        config.clone(),
+        FakeMode::Respond(|turn| {
+            let has_input = |fragment: &str| turn.initial_input.blocks.iter().any(|block| {
+                matches!(&block.content, talos_agent_api::AgentMessageBlockContent::UserContent(
+                    talos_types::AgentUserContent::Text { text }
+                ) if text.contains(fragment))
+            });
+            if turn.context.session.session_kind == talos_types::SessionKind::Work {
+                "private-evidence".into()
+            } else if has_input("private-evidence") {
+                r#"{"v":1,"action":"reply","text":"review-passed"}"#.into()
+            } else if has_input("review-passed") {
+                r#"{"v":1,"action":"reply","text":"Finished"}"#.into()
+            } else if turn.context.session.bound_agent_id.as_deref() == Some("peer-reviewer") {
+                r#"{"v":1,"action":"assign","tasks":[{"objective":"Inspect"}]}"#.into()
+            } else if has_input("hello") {
+                r#"{"v":1,"action":"message","requests":[{"agentId":"peer-reviewer","text":"Review"}]}"#.into()
+            } else {
+                r#"{"v":1,"action":"reply","text":"Unexpected input"}"#.into()
+            }
+        }),
+    ).await;
+    let storage = Arc::new(SqliteStorage::from_pool(
+        talos_store::test_fixtures::pool(&runtime.store).clone(),
+    ));
     let session_store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
     node_store
@@ -169,38 +188,98 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
     let alice = Actor::regular("alice").with_access_token("alice");
     let bob = Actor::regular("bob").with_access_token("bob");
     let agent_id = "personal-helper";
+    let create = |agent_id: &str, name: &str| AgentCreateRequest {
+        agent_ref: AgentRef {
+            node_id: talos_types::LOCAL_COMPUTER_ID.into(),
+            agent_id: agent_id.into(),
+        },
+        name: name.into(),
+        enabled: true,
+        description: "Custom agent".into(),
+        provider_kind: AgentProviderKind::Kernel,
+        avatar: AgentAvatar::Preset {
+            shape: AgentAvatarShape::Orbit,
+            color: AgentAvatarColor::Blue,
+        },
+        model_selection: None,
+        team_id: None,
+    };
     let created = service
-        .create_agent(
-            &alice,
-            AgentCreateRequest {
-                agent_ref: AgentRef {
-                    node_id: talos_types::LOCAL_COMPUTER_ID.into(),
-                    agent_id: agent_id.into(),
-                },
-                name: "Personal Helper".into(),
-                enabled: true,
-                description: "Custom agent".into(),
-                provider_kind: AgentProviderKind::Kernel,
-                avatar: AgentAvatar::Preset {
-                    shape: AgentAvatarShape::Orbit,
-                    color: AgentAvatarColor::Blue,
-                },
-                model_selection: None,
-                team_id: None,
-            },
-        )
+        .create_agent(&alice, create(agent_id, "Personal Helper"))
+        .await
+        .unwrap();
+    service
+        .create_agent(&alice, create("peer-reviewer", "Peer Reviewer"))
         .await
         .unwrap();
     let session_id = created.definition.conversation_session_id.unwrap();
 
-    let mut initial = start_turn_request(&session_id, "hello agent");
-    initial.provider_kind = None;
-    initial.node_id = Some(talos_types::LOCAL_COMPUTER_ID.into());
-    service
-        .start_turn(&alice, request_source(), initial, None)
+    let request = talos_types::AgentSendRequest {
+        agent_ref: AgentRef {
+            node_id: talos_types::LOCAL_COMPUTER_ID.into(),
+            agent_id: agent_id.into(),
+        },
+        client_request_id: "first".into(),
+        text: "hello".into(),
+    };
+    let first = service
+        .send_agent_message(&alice, request.clone())
         .await
         .unwrap();
+    assert_eq!(first.session_id, session_id);
+    assert_eq!(
+        service
+            .send_agent_message(&alice, request.clone())
+            .await
+            .unwrap(),
+        first
+    );
+    assert!(service
+        .send_agent_message(&bob, request.clone())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::ResourceNotFound));
+    assert!(service
+        .send_agent_message(
+            &alice,
+            talos_types::AgentSendRequest {
+                text: "different".into(),
+                ..request
+            }
+        )
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::IdempotencyConflict));
 
+    let public = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let page = service
+                .get_session_history(
+                    &alice,
+                    talos_types::SessionHistoryRequest {
+                        passive: false,
+                        session_id: session_id.clone(),
+                        cursor: None,
+                        sort: None,
+                        limit: Some(5),
+                    },
+                )
+                .await
+                .unwrap();
+            if page.data.len() >= 2 {
+                break serde_json::to_string(&page).unwrap();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(public.contains("Finished"), "{public}");
+    assert!(
+        !public.contains("private-evidence")
+            && !public.contains("Inspect")
+            && !public.contains("review-passed")
+    );
     let expected_workspace = config
         .resolve_scoped_agent_workspace(
             config.default_workspace_id(),
@@ -216,6 +295,7 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
         .unwrap()
         .unwrap();
     assert_eq!(saved_scope.workspace, expected_workspace);
+    assert_eq!(saved_scope.session_kind, talos_types::SessionKind::Primary);
 
     let sent = service
         .send_session_message(
@@ -229,8 +309,8 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
             },
         )
         .await
-        .unwrap();
-    assert_eq!(sent.turn.session_id, session_id);
+        .unwrap_err();
+    assert!(sent.is_code(ErrorCode::PermissionDenied));
 
     let foreign = service
         .send_session_message(
@@ -266,7 +346,7 @@ async fn send_session_message_succeeds_for_agent_scoped_workspace_and_preserves_
             tree_identity: talos_types::SessionTreeIdentity::Primary,
             history_cursor: None,
             session: AgentSessionContext::from_saved_ids(
-                talos_types::SessionKind::Standard,
+                talos_types::SessionKind::Primary,
                 talos_types::AgentProviderKind::Kernel,
                 Some(agent_id.to_string()),
                 session_id.clone(),

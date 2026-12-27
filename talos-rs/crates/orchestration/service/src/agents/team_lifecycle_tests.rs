@@ -1,0 +1,381 @@
+//! Team membership, succession, and archive ownership through the product API.
+use super::*;
+
+#[tokio::test]
+async fn team_lifecycle_handoff_move_and_leader_delete_guard_work_end_to_end() {
+    use talos_types::{
+        AgentCreateRequest, AgentDeleteRequest, AgentLeaderHandoffRequest, AgentMoveTeamRequest,
+        AgentNewSuccessorSpec, AgentRole, AgentTeamCreateRequest, AgentTeamListRequest,
+    };
+
+    let (_temp, runtime, _, mut service, storage) = catalog_runtime().await;
+    let catalog = Arc::new(SqliteAgentStore::new(storage.clone()));
+    let nodes = crate::NodeAccess::local(
+        Arc::new(talos_store::node::SqliteNodeStore::new(&storage)),
+        Default::default(),
+    );
+    service.nodes = nodes;
+    service = service.with_agent_management(catalog);
+    let alice = Actor::regular("alice").with_access_token("alice");
+    let avatar = AgentAvatar::Preset {
+        shape: AgentAvatarShape::Orbit,
+        color: AgentAvatarColor::Blue,
+    };
+
+    // Default Talos team is created lazily for owner.
+    let initial_teams = service
+        .list_agent_teams(&alice, AgentTeamListRequest::default())
+        .await
+        .unwrap();
+    assert_eq!(initial_teams.data.len(), 1);
+    assert!(initial_teams.data[0].is_default);
+    assert_eq!(initial_teams.data[0].name, "Talos");
+    let default_team_id = initial_teams.data[0].team_id.clone();
+
+    // Create a second team.
+    let research_team = service
+        .create_agent_team(
+            &alice,
+            AgentTeamCreateRequest {
+                node_id: None,
+                team_id: Some("team-research".into()),
+                name: "Research".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(research_team.team_id, "team-research");
+    assert_eq!(research_team.name, "Research");
+    assert!(!research_team.is_default);
+
+    // First agent in default team becomes Leader; second becomes Member.
+    let alpha = service
+        .create_agent(
+            &alice,
+            AgentCreateRequest {
+                agent_ref: AgentRef {
+                    node_id: talos_types::LOCAL_COMPUTER_ID.into(),
+                    agent_id: "alpha".into(),
+                },
+                name: "Alpha".into(),
+                enabled: true,
+                description: String::new(),
+                provider_kind: AgentProviderKind::Kernel,
+                avatar: avatar.clone(),
+                model_selection: None,
+                team_id: Some(default_team_id.clone()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(alpha.summary.role, Some(AgentRole::Leader));
+    assert_eq!(
+        alpha.summary.team_id.as_deref(),
+        Some(default_team_id.as_str())
+    );
+
+    let beta = service
+        .create_agent(
+            &alice,
+            AgentCreateRequest {
+                agent_ref: AgentRef {
+                    node_id: talos_types::LOCAL_COMPUTER_ID.into(),
+                    agent_id: "beta".into(),
+                },
+                name: "Beta".into(),
+                enabled: true,
+                description: String::new(),
+                provider_kind: AgentProviderKind::Kernel,
+                avatar: avatar.clone(),
+                model_selection: None,
+                team_id: Some(default_team_id.clone()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(beta.summary.role, Some(AgentRole::Member));
+
+    // Attempting to delete Leader while beta remains fails before deleting definition.
+    let delete_err = service
+        .delete_agent(
+            &alice,
+            AgentDeleteRequest {
+                agent_ref: alpha.summary.agent_ref.clone(),
+                expected_definition_revision: alpha.definition.definition_revision,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(delete_err.is_code(talos_error::ErrorCode::Conflict));
+
+    // Hand off leadership from alpha to beta.
+    let handoff = service
+        .handoff_agent_leader(
+            &alice,
+            AgentLeaderHandoffRequest {
+                agent_ref: alpha.summary.agent_ref.clone(),
+                expected_leader_revision: alpha
+                    .summary
+                    .metadata
+                    .as_ref()
+                    .unwrap()
+                    .metadata_revision,
+                successor_agent_id: Some("beta".into()),
+                expected_successor_revision: Some(
+                    beta.summary.metadata.as_ref().unwrap().metadata_revision,
+                ),
+                new_successor: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(handoff.previous_leader.role, Some(AgentRole::Member));
+    assert_eq!(handoff.new_leader.role, Some(AgentRole::Leader));
+
+    // Listing by team pins the new Leader (beta) first.
+    let team_list = service
+        .list_agents(
+            &alice,
+            AgentListRequest {
+                team_id: Some(default_team_id.clone()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(team_list.data.len(), 2);
+    assert_eq!(team_list.data[0].agent_ref.agent_id, "beta");
+    assert_eq!(team_list.data[0].role, Some(AgentRole::Leader));
+    assert_eq!(team_list.data[1].agent_ref.agent_id, "alpha");
+    assert_eq!(team_list.data[1].role, Some(AgentRole::Member));
+
+    // Hand off leadership from beta to a brand new successor gamma.
+    let new_handoff = service
+        .handoff_agent_leader(
+            &alice,
+            AgentLeaderHandoffRequest {
+                agent_ref: handoff.new_leader.agent_ref.clone(),
+                expected_leader_revision: handoff
+                    .new_leader
+                    .metadata
+                    .as_ref()
+                    .unwrap()
+                    .metadata_revision,
+                successor_agent_id: None,
+                expected_successor_revision: None,
+                new_successor: Some(AgentNewSuccessorSpec {
+                    agent_id: "gamma".into(),
+                    name: "Gamma".into(),
+                    enabled: true,
+                    description: "New lead".into(),
+                    provider_kind: AgentProviderKind::Kernel,
+                    avatar: avatar.clone(),
+                    model_selection: None,
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(new_handoff.new_leader.agent_ref.agent_id, "gamma");
+    assert_eq!(new_handoff.new_leader.role, Some(AgentRole::Leader));
+    assert_eq!(new_handoff.previous_leader.role, Some(AgentRole::Member));
+
+    // Move gamma (Leader) to Research team while promoting beta back to Leader of default team.
+    let moved = service
+        .move_agent_team(
+            &alice,
+            AgentMoveTeamRequest {
+                agent_ref: new_handoff.new_leader.agent_ref.clone(),
+                expected_metadata_revision: new_handoff
+                    .new_leader
+                    .metadata
+                    .as_ref()
+                    .unwrap()
+                    .metadata_revision,
+                target_team_id: research_team.team_id.clone(),
+                successor_agent_id: Some("beta".into()),
+                expected_successor_revision: Some(
+                    new_handoff
+                        .previous_leader
+                        .metadata
+                        .as_ref()
+                        .unwrap()
+                        .metadata_revision,
+                ),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        moved.agent.team_id.as_deref(),
+        Some(research_team.team_id.as_str())
+    );
+    assert_eq!(moved.agent.role, Some(AgentRole::Leader));
+    assert_eq!(
+        moved
+            .new_source_leader
+            .as_ref()
+            .map(|a| a.agent_ref.agent_id.as_str()),
+        Some("beta")
+    );
+
+    // Filter by Research team returns only gamma.
+    let research_list = service
+        .list_agents(
+            &alice,
+            AgentListRequest {
+                team_id: Some(research_team.team_id.clone()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(research_list.data.len(), 1);
+    assert_eq!(research_list.data[0].agent_ref.agent_id, "gamma");
+
+    // Sole member gamma in Research can be deleted cleanly, leaving Research empty.
+    service
+        .delete_agent(
+            &alice,
+            AgentDeleteRequest {
+                agent_ref: moved.agent.agent_ref.clone(),
+                expected_definition_revision: moved.agent.definition_revision,
+            },
+        )
+        .await
+        .unwrap();
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn agent_merge_reserves_both_primaries_and_replays_after_cleanup() {
+    use talos_types::{
+        AgentCreateRequest, AgentMergeRequest, AgentNewSuccessorSpec, AgentReadRequest, AgentRole,
+    };
+    let (_home, runtime, _, mut service, storage) = catalog_runtime().await;
+    service.nodes = crate::NodeAccess::local(
+        Arc::new(talos_store::node::SqliteNodeStore::new(&storage)),
+        Default::default(),
+    );
+    service = service.with_agent_management(Arc::new(SqliteAgentStore::new(storage.clone())));
+    let actor = Actor::regular("alice").with_access_token("alice");
+    let avatar = AgentAvatar::Preset {
+        shape: AgentAvatarShape::Orbit,
+        color: AgentAvatarColor::Blue,
+    };
+    let create = |id: &str| AgentCreateRequest {
+        agent_ref: AgentRef {
+            node_id: talos_types::LOCAL_COMPUTER_ID.into(),
+            agent_id: id.into(),
+        },
+        name: id.into(),
+        enabled: true,
+        description: String::new(),
+        provider_kind: AgentProviderKind::Kernel,
+        avatar: avatar.clone(),
+        model_selection: None,
+        team_id: None,
+    };
+    let source = service.create_agent(&actor, create("alpha")).await.unwrap();
+    let target = service.create_agent(&actor, create("beta")).await.unwrap();
+    let mut request = AgentMergeRequest {
+        agent_ref: source.summary.agent_ref.clone(),
+        expected_metadata_revision: source.summary.metadata.unwrap().metadata_revision,
+        successor_agent_id: Some("beta".into()),
+        expected_successor_revision: Some(target.summary.metadata.unwrap().metadata_revision),
+        new_successor: None,
+        confirm: false,
+    };
+    let preview = service.merge_agent(&actor, request.clone()).await.unwrap();
+    assert!(!preview.committed && preview.conflicts.is_empty());
+    assert_eq!(preview.leader_agent_id, "beta");
+    let target_session = target.definition.conversation_session_id.unwrap();
+    let guard = service
+        .turns
+        .session_gate()
+        .reserve_maintenance_ingress(&target_session)
+        .unwrap();
+    request.confirm = true;
+    let blocked = service.merge_agent(&actor, request.clone()).await.unwrap();
+    assert!(!blocked.committed && !blocked.conflicts.is_empty());
+    drop(guard);
+    let receipt = service.merge_agent(&actor, request.clone()).await.unwrap();
+    assert!(receipt.committed);
+    assert_eq!(
+        receipt,
+        service.merge_agent(&actor, request.clone()).await.unwrap()
+    );
+    request.successor_agent_id = Some("gamma".into());
+    assert!(service
+        .merge_agent(&actor, request)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::Conflict));
+    assert!(service.create_agent(&actor, create("alpha")).await.is_err());
+    let beta = service
+        .read_agent(
+            &actor,
+            AgentReadRequest {
+                agent_ref: target.summary.agent_ref,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(beta.summary.role, Some(AgentRole::Leader));
+    let next = AgentMergeRequest {
+        agent_ref: beta.summary.agent_ref.clone(),
+        expected_metadata_revision: beta.summary.metadata.unwrap().metadata_revision,
+        successor_agent_id: None,
+        expected_successor_revision: None,
+        new_successor: Some(AgentNewSuccessorSpec {
+            agent_id: "gamma".into(),
+            name: "Gamma".into(),
+            enabled: true,
+            description: String::new(),
+            provider_kind: AgentProviderKind::Kernel,
+            avatar: avatar.clone(),
+            model_selection: None,
+        }),
+        confirm: true,
+    };
+    let last = service.merge_agent(&actor, next.clone()).await.unwrap();
+    assert!(last.committed);
+    assert_eq!(last.history_session_ids, vec![target_session.clone()]);
+    let gamma = service
+        .read_agent(
+            &actor,
+            AgentReadRequest {
+                agent_ref: create("gamma").agent_ref,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        gamma.inherited_session_ids,
+        Some(vec![target_session.clone()])
+    );
+    assert!(service
+        .sessions
+        .ensure_execution_supported(&target_session)
+        .await
+        .is_err());
+    service
+        .history_reader(&actor, &target_session)
+        .await
+        .unwrap();
+    let remote = actor
+        .clone()
+        .with_request_origin(talos_auth::RequestOrigin::Remote);
+    service
+        .history_reader(&remote, &target_session)
+        .await
+        .unwrap();
+    assert!(service
+        .history_reader(&Actor::regular("bob"), &target_session)
+        .await
+        .is_err());
+    service.refresh_local_agent_inventory().await.unwrap();
+    assert_eq!(service.merge_agent(&actor, next).await.unwrap(), last);
+    runtime.shutdown().await.unwrap();
+}

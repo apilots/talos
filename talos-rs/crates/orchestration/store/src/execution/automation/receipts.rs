@@ -56,7 +56,8 @@ impl SqliteExecutionAutomationStore {
         let rows: Vec<(String, i64, i64, i64)> = sqlx::query_as(
             "SELECT e.session_id, e.generation, e.body_offset, e.body_bytes
              FROM execution_events e
-             WHERE e.automation_pending=1 AND (? IS NULL OR e.session_id=?)
+             JOIN sessions s ON s.session_key=e.session_id AND s.generation=e.generation
+             WHERE s.kind <> 'primary' AND e.automation_pending=1 AND (? IS NULL OR e.session_id=?)
                AND (? IS NULL OR (
                    SELECT json_extract(COALESCE(a.activated_goal_json,
                               json_extract(a.request_json, '$.params.automation_origin')), ?)

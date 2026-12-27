@@ -254,6 +254,9 @@ impl TurnService {
         let mut settled_primary_terminal = false;
         for fact in pending {
             if fact.kind == PendingEffectKind::WaitingForInput {
+                if let Some(automation) = self.routine_service() {
+                    automation.wait_routine(&fact).await?;
+                }
                 self.complete_settlement(&fact.cursor).await?;
                 continue;
             }

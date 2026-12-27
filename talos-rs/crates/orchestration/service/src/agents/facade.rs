@@ -182,13 +182,18 @@ impl TalosService {
             .read_agent_membership(&local.agent_id, &actor.user_id)
             .await?;
         let public_ref = self.public_agent_ref(actor, &local).await?;
-        Ok(agent_info(
+        let mut info = agent_info(
             public_ref,
             definition,
             metadata,
             membership.team_id,
             membership.role,
-        ))
+        );
+        let inherited = catalog
+            .inherited_sessions(&actor.user_id, &local.agent_id)
+            .await?;
+        info.inherited_session_ids = (!inherited.is_empty()).then_some(inherited);
+        Ok(info)
     }
     /// Returns the confirmed definition and user presentation.
     /// Retry uncertain creates with the same immutable Agent ID.
@@ -440,6 +445,71 @@ impl TalosService {
             agent_ref: public_ref,
         })
     }
+
+    /// Submit an authenticated user text message to an Agent's fixed Primary conversation.
+    pub async fn send_agent_message(
+        &self,
+        actor: &Actor,
+        request: AgentSendRequest,
+    ) -> TalosResult<StartTurnResponse> {
+        if actor.user_id.trim().is_empty() {
+            return Err(TalosError::new(
+                ErrorCode::Unauthenticated,
+                "Agent send requires an authenticated user.",
+            ));
+        }
+        if request.client_request_id.trim().is_empty() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Agent send requires a request ID.",
+            ));
+        }
+        if request.text.trim().is_empty() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Agent send requires non-empty text.",
+            ));
+        }
+        let local = self.agent_target(actor, &request.agent_ref).await?;
+        self.ensure_agent_definition_management(actor, &local.node_id)
+            .await?;
+        let environment = self.access.local_environment(actor, &local.node_id).await?;
+        let definition = environment
+            .read_agent_definition(
+                crate::access::environment_context(actor),
+                AgentDefinitionReadParams {
+                    agent_id: local.agent_id.clone(),
+                },
+            )
+            .await?;
+        let session_id = definition.conversation_session_id.ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::Conflict,
+                "Agent does not have a fixed conversation.",
+            )
+        })?;
+        let start_request = StartTurnRequest {
+            provider_kind: None,
+            node_id: Some(local.node_id),
+            session_id,
+            input: AgentUserInput {
+                content: vec![AgentUserContent::Text { text: request.text }],
+            },
+            git_placement: None,
+            model_selection: None,
+            user_permission_mode: None,
+            project_id: None,
+            current_directory: None,
+            client_request_id: Some(request.client_request_id.clone()),
+        };
+        self.start_turn(
+            actor,
+            talos_types::talos::SessionSource::http(),
+            start_request,
+            Some(request.client_request_id),
+        )
+        .await
+    }
     /// Keep an uncertain write reserved until the execution runtime confirms it.
     pub(super) async fn settle_agent_name_claim(
         &self,
@@ -484,6 +554,7 @@ pub(super) fn agent_info(
         metadata.agent_ref = target.clone();
     }
     AgentInfo {
+        inherited_session_ids: None,
         summary: AgentSummary {
             activity: None,
             conversation_session_id: definition.conversation_session_id.clone(),

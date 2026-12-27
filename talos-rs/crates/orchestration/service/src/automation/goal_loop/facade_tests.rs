@@ -685,3 +685,6 @@ async fn automation_selection_rejects_foreign_computer_scope() {
         .unwrap_err()
         .is_code(talos_error::ErrorCode::ResourceNotFound));
 }
+
+#[path = "routine_tests.rs"]
+mod routine_tests;

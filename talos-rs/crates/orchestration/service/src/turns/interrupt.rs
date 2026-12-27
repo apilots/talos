@@ -103,6 +103,34 @@ impl crate::TalosService {
     ) -> crate::ServiceResult<AgentInterruptOutcome> {
         let session = self.access.load_session_binding(actor, session_id).await?;
         self.ensure_session_execution_ready(&session).await?;
+        if session.session_kind == talos_types::SessionKind::Primary {
+            if let Some(live) = self
+                .turns
+                .core
+                .execution_store()?
+                .stop_agent_request(session_id, turn_id)
+                .await?
+            {
+                if let Some(automation) = &self.session_automation {
+                    automation.emit(session_id);
+                }
+                let mut result = AgentInterruptOutcome::Cancelled;
+                for target in live {
+                    let binding = self
+                        .access
+                        .load_session_binding(actor, &target.session_id)
+                        .await?;
+                    let outcome = self
+                        .turns
+                        .interrupt_canonical_turn(&binding, &target.turn_id)
+                        .await?;
+                    if matches!(outcome, AgentInterruptOutcome::CleanupUnconfirmed { .. }) {
+                        result = outcome;
+                    }
+                }
+                return Ok(result);
+            }
+        }
         self.turns.interrupt_canonical_turn(&session, turn_id).await
     }
 

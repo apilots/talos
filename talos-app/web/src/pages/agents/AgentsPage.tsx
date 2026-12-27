@@ -1,10 +1,11 @@
+import { AgentNames } from "@/shared/i18n/systemNoticeMessage";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { AppProtocol } from "@talos/sdk-core";
 import { ArrowLeft, ChevronRight, Pencil, Plus, X } from "lucide-react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { AgentAvatar, AgentSidebar, AgentEditorDialog, AgentDetails, LeaderHandoffDialog, MoveTeamDialog, TeamCreateDialog, defaultAgentAvatar, agentPath, useAgent, useAgents, useAgentSummary, useAgentTeams } from "@/features/agents";
+import { AgentAvatar, AgentSidebar, AgentEditorDialog, AgentDetails, AgentTransferDialog, MoveTeamDialog, TeamCreateDialog, defaultAgentAvatar, agentPath, useAgentProgress, useAgent, useAgents, useAgentSummary, useAgentTeams } from "@/features/agents";
 import { useComputer, useComputers, useProductScope } from "@/features/computers";
 import { isSessionNotFound, useSessionQuery } from "@/features/chat";
 import { AgentChatHome } from "@/pages/chat/AgentChatHome";
@@ -27,11 +28,16 @@ function AgentsWorkspace() {
   const [search] = useSearchParams();
   const navigate = useNavigate();
   const [editor, setEditor] = useState<"create" | "edit" | "copy">();
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const location = useLocation();
+  const routinesRequested = (location.state as { tab?: string } | null)?.tab === "routines";
+  const [detailsOpen, setDetailsOpen] = useState(routinesRequested);
+  useEffect(() => {
+    if (routinesRequested) setDetailsOpen(true);
+  }, [routinesRequested, location.key]);
   const [wide, setWide] = useState(() => window.matchMedia("(min-width: 1280px)").matches);
   const [deleting, setDeleting] = useState(false);
   const [creatingTeam, setCreatingTeam] = useState(false);
-  const [handoffOpen, setHandoffOpen] = useState(false);
+  const [transfer, setTransfer] = useState<"handoff" | "merge">();
   const [moveTeamOpen, setMoveTeamOpen] = useState(false);
   const detailsTrigger = useRef<HTMLButtonElement>(null);
   const detailsPanel = useRef<HTMLElement>(null);
@@ -39,22 +45,33 @@ function AgentsWorkspace() {
   const ref = nodeId && agentId ? { nodeId, agentId } : undefined;
   const [filter, setFilter] = useState("all");
   const [teamId, setTeamId] = useState("all");
+  const defaultRecipientTeam = useRef<string | undefined>(undefined);
   const [query, setQuery] = useState("");
   const activeTeamNode = filter !== "all" ? filter : (computers.localNode?.nodeId ?? (computers.nodes.length === 1 ? computers.nodes[0].nodeId : undefined));
   const teamsQuery = useAgentTeams(activeTeamNode, Boolean(activeTeamNode) || !computers.list.isPending);
   const teams = teamsQuery.data?.data ?? [];
   const agentsEnabled = filter !== "all" || !computers.list.isPending;
-  const agents = useAgents(filter === "all" ? undefined : filter, query, agentsEnabled, computers.nodes, teamId);
+  const selectedTeamNode = teams.find(team => team.teamId === teamId)?.nodeId;
+  const agents = useAgents(filter === "all" ? selectedTeamNode : filter, query, agentsEnabled, computers.nodes, teamId);
   const allListed = agents.data?.pages.flatMap(page => page.data) ?? [];
+  const leader = agents.data?.pages[0]?.data.find(entry => entry.role === "leader");
+  useEffect(() => {
+    if (!defaultRecipientTeam.current || defaultRecipientTeam.current !== teamId || !agents.isSuccess) return;
+    defaultRecipientTeam.current = undefined;
+    if (!agentId && leader?.teamId === teamId) void navigate(agentPath(leader.agentRef));
+  }, [agentId, agents.isSuccess, leader, navigate, teamId]);
   const listed = allListed.find(entry => entry.agentRef.nodeId === nodeId && entry.agentRef.agentId === agentId);
   const summary = useAgentSummary(listed ? undefined : ref);
   const agent = listed ?? summary.data ?? undefined;
+  const selectedTeams = useAgentTeams(nodeId, Boolean(nodeId && nodeId !== activeTeamNode));
+  const detailTeams = nodeId && nodeId !== activeTeamNode ? selectedTeams.data?.data ?? [] : teams;
   const localComputer = computers.localNode?.nodeId === nodeId ? computers.localNode : undefined;
   const computerDetail = useComputer(localComputer ? undefined : nodeId, computers.nodes.find(computer => computer.nodeId === nodeId));
   const computer = localComputer ?? computerDetail.data;
   const reachable = Boolean(computer?.available);
   const detail = useAgent(ref, reachable);
   const sessionId = agent?.conversationSessionId ?? undefined;
+  const progress = useAgentProgress(sessionId);
   const available = Boolean(agent?.conversationSessionId && agent.available && agent.enabled && !detail.error);
   const computerAvailability = computers.list.data
     ? JSON.stringify(computers.nodes
@@ -92,29 +109,29 @@ function AgentsWorkspace() {
     setDetailsOpen(false);
     if (detailsPanel.current?.contains(document.activeElement)) detailsTrigger.current?.focus();
   }
-  const sameTeamMembers = agent?.teamId
-    ? allListed.filter(entry =>
-        entry.teamId === agent.teamId
-        && entry.agentRef.nodeId === agent.agentRef.nodeId
-        && entry.agentRef.agentId !== agent.agentRef.agentId)
-    : [];
-  const detailContent = agent ? <AgentDetails active={detailsOpen} agent={agent} computer={computer} key={JSON.stringify(agent.agentRef)} onHandoff={() => setHandoffOpen(true)} onMoveTeam={() => setMoveTeamOpen(true)} teams={teams} /> : null;
+  const names = new Map(allListed.filter(entry => entry.agentRef.nodeId === nodeId).map(entry => [entry.agentRef.agentId, entry.name]));
+  if (agent) names.set(agent.agentRef.agentId, agent.name);
+  const detailContent = agent ? <AgentDetails initialTab={routinesRequested ? "routines" : "activity"} inheritedSessionIds={detail.data?.inheritedSessionIds ?? undefined} progress={progress} active={detailsOpen} agent={agent} computer={computer} key={JSON.stringify([agent.agentRef, location.key])} onHandoff={() => setTransfer("handoff")} onMerge={agent.teamId ? () => setTransfer("merge") : undefined} onMoveTeam={() => setMoveTeamOpen(true)} teams={detailTeams} /> : null;
   const panelActions = <div className="flex items-center justify-between"><button aria-label={t("edit")} className="agent-control" disabled={!detail.data || Boolean(detail.error)} onClick={() => setEditor("edit")} type="button"><Pencil aria-hidden size={17} /></button><button aria-label={t("close")} className="agent-control" onClick={closeDetails} type="button"><X aria-hidden size={17} /></button></div>;
   return <div className="agents-layout" data-selected={Boolean(agentId)}>
-    <AgentSidebar agents={agents} computers={computers} filter={filter} onCreateTeam={() => setCreatingTeam(true)} setFilter={next => { setFilter(next); setTeamId("all"); }} setTeamId={setTeamId} teamId={teamId} teams={teams} query={query} setQuery={setQuery} createRef={createTrigger} onCreate={() => setEditor("create")} onSelect={select} selected={ref} />
-    <main aria-label={t("title")} className="agents-main">
+    <AgentSidebar selectedStatus={progress.status} agents={agents} computers={computers} filter={filter} onCreateTeam={() => setCreatingTeam(true)} setFilter={next => { setFilter(next); setTeamId("all"); }} setTeamId={next => {
+      defaultRecipientTeam.current = !agentId && next !== "all" ? next : undefined;
+      setQuery("");
+      setTeamId(next);
+    }} teamId={teamId} teams={teams} query={query} setQuery={setQuery} createRef={createTrigger} onCreate={() => setEditor("create")} onSelect={select} selected={ref} />
+    <AgentNames.Provider value={names}><main aria-label={t("title")} className="agents-main">
       {agent ? <div className="agents-content" data-details-open={detailsOpen}><div className="agents-conversation">
-        <header className="agent-conversation-header"><button aria-controls={wide ? "agent-details" : undefined} aria-expanded={detailsOpen} aria-haspopup={wide ? undefined : "dialog"} className="agent-name-pill" onClick={() => setDetailsOpen(open => !open)} ref={detailsTrigger} type="button"><AgentAvatar avatar={agent.metadata?.avatar ?? defaultAgentAvatar} className="!size-6" nodeId={agent.agentRef.nodeId} interactionRef={detailsTrigger} /><span className="truncate font-medium">{agent.name}</span><ChevronRight aria-hidden className="agent-name-chevron" size={14} /></button><button className="agent-control absolute left-2 md:hidden" onClick={() => void navigate("/agents")} type="button" aria-label={t("back")}><ArrowLeft aria-hidden size={16} /></button></header>
+        <header className="agent-conversation-header"><button aria-controls={wide ? "agent-details" : undefined} aria-expanded={detailsOpen} aria-haspopup={wide ? undefined : "dialog"} className="agent-name-pill" onClick={() => setDetailsOpen(open => !open)} ref={detailsTrigger} type="button"><AgentAvatar status={progress.status} avatar={agent.metadata?.avatar ?? defaultAgentAvatar} className="!size-6" nodeId={agent.agentRef.nodeId} interactionRef={detailsTrigger} /><span className="truncate font-medium">{agent.name}</span><ChevronRight aria-hidden className="agent-name-chevron" size={14} /></button><button className="agent-control absolute left-2 md:hidden" onClick={() => void navigate("/agents")} type="button" aria-label={t("back")}><ArrowLeft aria-hidden size={16} /></button></header>
         {detail.error ? <p role="alert" className="px-6 py-2 text-xs text-danger">{userVisibleErrorMessage(detail.error, t("loadFailed"))}</p> : null}
         {sessionId ? <AgentConversation agent={agent} executionAvailable={available} key={sessionId} sessionId={sessionId} /> : <p className="flex flex-1 items-center justify-center p-8 text-center text-sm text-muted">{t("conversationNotCreated")}</p>}</div>{wide ? <aside aria-hidden={!detailsOpen} inert={!detailsOpen} aria-label={t("details")} className="agents-details" id="agent-details" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); closeDetails(); } }} ref={detailsPanel}><div className="agents-details-inner">{panelActions}{detailContent}</div></aside> : null}
         {!wide && detailsOpen ? <DetailsDialog trigger={detailsTrigger} onClose={closeDetails} title={agent.name}>{panelActions}{detailContent}</DetailsDialog> : null}
       </div> : <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">{summary.error ? <p role="alert" className="text-sm text-danger">{userVisibleErrorMessage(summary.error, t("loadFailed"))}</p> : summary.isFetching && ref ? <p className="text-xs text-muted">{t("loading")}</p> : <><AgentAvatar avatar={defaultAgentAvatar} className="!size-14 opacity-25" /><h2 className="text-sm text-muted">{t("chooseAgent")}</h2><Button onClick={() => setEditor("create")} variant="secondary"><Plus aria-hidden size={14} />{t("newAgent")}</Button></>}</div>}
-    </main>
-    {editor && (editor === "create" || detail.data) ? <AgentEditorDialog duplicate={editor === "copy"} key={editor} initialNodeId={search.get("computerId") ?? undefined} initialTeamId={teamId} teams={teams} onClose={() => setEditor(undefined)} onCopy={editor === "edit" ? () => setEditor("copy") : undefined} onDelete={editor === "edit" ? () => { setEditor(undefined); setDeleting(true); } : undefined} onSaved={saved => { setEditor(undefined); select(saved.summary.agentRef); }} value={editor === "create" ? undefined : detail.data} /> : null}
+    </main></AgentNames.Provider>
+    {editor && (editor === "create" || detail.data) ? <AgentEditorDialog duplicate={editor === "copy"} key={editor} initialNodeId={selectedTeamNode ?? (filter !== "all" ? filter : search.get("computerId") ?? undefined)} initialTeamId={teamId} teams={teams} onClose={() => setEditor(undefined)} onCopy={editor === "edit" ? () => setEditor("copy") : undefined} onDelete={editor === "edit" ? () => { setEditor(undefined); setDeleting(true); } : undefined} onSaved={saved => { setEditor(undefined); select(saved.summary.agentRef); }} value={editor === "create" ? undefined : detail.data} /> : null}
     {deleting && detail.data ? <DeleteDialog agent={detail.data} fallback={createTrigger} onClose={() => setDeleting(false)} onDeleted={() => { setDeleting(false); void navigate("/agents"); }} /> : null}
     {creatingTeam ? <TeamCreateDialog nodeId={activeTeamNode} onClose={() => setCreatingTeam(false)} onCreated={team => { setCreatingTeam(false); setTeamId(team.teamId); }} /> : null}
-    {handoffOpen && agent ? <LeaderHandoffDialog leader={agent} members={sameTeamMembers} onClose={() => setHandoffOpen(false)} onDone={() => setHandoffOpen(false)} /> : null}
-    {moveTeamOpen && agent ? <MoveTeamDialog agent={agent} onClose={() => setMoveTeamOpen(false)} onDone={() => setMoveTeamOpen(false)} sameTeamMembers={sameTeamMembers} teams={teams} /> : null}
+    {transfer && agent ? <AgentTransferDialog key={JSON.stringify(agent.agentRef)} source={agent} mode={transfer} onClose={() => setTransfer(undefined)} onDone={target => { setTransfer(undefined); select(target); }} /> : null}
+    {moveTeamOpen && agent ? <MoveTeamDialog agent={agent} onClose={() => setMoveTeamOpen(false)} onDone={() => setMoveTeamOpen(false)} teams={detailTeams} /> : null}
   </div>;
 }
 function AgentConversation({ agent, sessionId, executionAvailable }: { agent: AppProtocol.AgentSummary; sessionId: string; executionAvailable: boolean }) {

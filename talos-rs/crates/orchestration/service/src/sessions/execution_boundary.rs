@@ -18,7 +18,10 @@ impl SessionService {
         actor: &crate::Actor,
         session_id: &str,
     ) -> TalosResult<()> {
-        if actor.request_origin.is_remote() && !self.supports_execution(session_id).await? {
+        if actor.request_origin.is_remote()
+            && !self.supports_execution(session_id).await?
+            && !self.session_store.is_inherited_history(session_id).await?
+        {
             return Err(TalosError::new(
                 ErrorCode::ResourceNotFound,
                 "Session was not found.",
@@ -57,6 +60,13 @@ impl SessionService {
             .read_session_execution_state(context)
             .await?
             .map_or(0, |state| state.history_cursor.history_generation))
+    }
+
+    pub(crate) async fn ensure_history_supported(&self, session_id: &str) -> TalosResult<()> {
+        if self.session_store.is_inherited_history(session_id).await? {
+            return Ok(());
+        }
+        self.ensure_execution_supported(session_id).await
     }
 
     pub(crate) async fn ensure_execution_supported(&self, session_id: &str) -> TalosResult<()> {

@@ -230,6 +230,11 @@ impl SessionAutomationService {
         mode: AutomationMode,
         text: String,
     ) -> TalosResult<AgentUserInput> {
+        if session.session.session_kind == SessionKind::Primary {
+            return Ok(AgentUserInput {
+                content: vec![AgentUserContent::Text { text }],
+            });
+        }
         let resolver = self.skill_resolver();
         let selector = resolver.resolve(session, mode).await?;
         if selector.name.as_deref() != Some(mode.skill_name()) {
@@ -263,6 +268,9 @@ impl SessionAutomationService {
         mut input: AgentUserInput,
     ) -> TalosResult<AgentUserInput> {
         if let Some(mode) = explicit_automation_mode(&input)? {
+            if session.session.session_kind != SessionKind::Standard {
+                return Err(invalid("Use Routine controls to activate a Goal or Loop."));
+            }
             let selected = self.skill_input(session, mode, String::new()).await?;
             input.content.retain(|c|!matches!(c,AgentUserContent::SkillSelection{name,..} if name=="goal" || name=="loop"));
             input.content.extend(
@@ -421,7 +429,9 @@ impl SessionAutomationService {
         idle_refresh: bool,
     ) -> TalosResult<()> {
         let id = &context.session.session_id;
-        if !matches!(context.tree_identity, SessionTreeIdentity::Primary) {
+        if context.session.session_kind == SessionKind::Work
+            || !matches!(context.tree_identity, SessionTreeIdentity::Primary)
+        {
             return Ok(());
         }
         let Some((owner, previous, saved_peer)) = self.store.binding(id).await? else {

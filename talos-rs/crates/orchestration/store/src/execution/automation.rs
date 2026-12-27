@@ -14,6 +14,7 @@ use talos_types::{
 };
 mod definitions;
 mod facts;
+mod routines;
 
 #[derive(Clone)]
 pub struct SqliteExecutionAutomationStore {
@@ -45,7 +46,8 @@ impl SqliteExecutionAutomationStore {
         context: &AgentContext,
         peer: &str,
     ) -> TalosResult<()> {
-        if owner.trim().is_empty()
+        if context.session.session_kind == talos_types::SessionKind::Work
+            || owner.trim().is_empty()
             || context.session.session_id.is_empty()
             || !matches!(context.tree_identity, SessionTreeIdentity::Primary)
         {
@@ -57,7 +59,9 @@ impl SqliteExecutionAutomationStore {
         saved.model = None;
         let id = &context.session.session_id;
         let result=sqlx::query("INSERT INTO automation_sessions(session_id,owner,context_json,coordinator_id)
-            SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM sessions WHERE session_key=? AND binding_json IS NOT NULL AND retired=1)
+            SELECT ?,?,?,? WHERE (? <> 'primary' OR EXISTS(SELECT 1 FROM agent_session_roots WHERE session_id=? AND agent_id=? AND kind='primary' AND writable))
+              AND NOT EXISTS(SELECT 1 FROM sessions WHERE session_key=?
+                  AND (kind<>? OR retired OR read_only OR tree_root_session_id IS NOT NULL))
               AND NOT EXISTS(SELECT 1 FROM child_sessions WHERE session_id=?)
             ON CONFLICT(session_id) DO UPDATE SET context_json=excluded.context_json,coordinator_id=excluded.coordinator_id
             WHERE owner=excluded.owner
@@ -66,7 +70,7 @@ impl SqliteExecutionAutomationStore {
             AND COALESCE(json_extract(context_json,'$.session.bound_agent_id'),'')=COALESCE(json_extract(excluded.context_json,'$.session.bound_agent_id'),'')
             AND json_extract(context_json,'$.session.workspace.workspace_id')=json_extract(excluded.context_json,'$.session.workspace.workspace_id')
             AND json_extract(context_json,'$.session.workspace.user_id')=json_extract(excluded.context_json,'$.session.workspace.user_id')")
-            .bind(id).bind(owner).bind(encode(&saved)?).bind(peer).bind(id).bind(id)
+            .bind(id).bind(owner).bind(encode(&saved)?).bind(peer).bind(context.session.session_kind.as_str()).bind(id).bind(&context.session.bound_agent_id).bind(id).bind(context.session.session_kind.as_str()).bind(id)
             .execute(&self.history.pool).await.map_err(database_error)?;
         if result.rows_affected() != 1 {
             return Err(TalosError::authorization_denied());
@@ -179,6 +183,11 @@ impl SqliteExecutionAutomationStore {
         let limit = request.limit.unwrap_or(50).clamp(1, 200) as usize;
         let mut rows:Vec<(String,String,String)>=sqlx::query_as("SELECT d.id,d.kind,d.body FROM automation_definitions d JOIN automation_sessions s USING(session_id)
             WHERE s.owner=? AND (? IS NULL OR d.session_id=?) AND d.cleared=0 AND d.id>?
+            AND (json_extract(s.context_json,'$.session.session_kind')='standard'
+              OR EXISTS(SELECT 1 FROM agent_session_roots r WHERE r.session_id=d.session_id AND r.kind='primary'
+                AND r.agent_id=json_extract(s.context_json,'$.session.bound_agent_id') AND r.writable))
+            AND NOT EXISTS(SELECT 1 FROM sessions t WHERE t.session_key=d.session_id
+                AND (t.kind='work' OR t.read_only OR t.retired OR t.tree_root_session_id IS NOT NULL))
             AND ((? AND d.status IN ('complete','stopped')) OR (NOT ? AND d.status IN ('active','paused')))
             ORDER BY d.id LIMIT ?")
             .bind(user_id).bind(&request.session_id).bind(&request.session_id).bind(request.cursor.as_deref().unwrap_or(""))
@@ -230,3 +239,5 @@ mod receipts;
 #[cfg(test)]
 mod tests;
 pub(super) use receipts::missing_registration;
+
+pub(super) use routines::stop_request;
