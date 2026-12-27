@@ -457,14 +457,7 @@ async fn v1_concurrent_steering_settles_only_after_all_in_flight_prompts_end() {
     })
     .await
     .unwrap();
-    finished(
-        invoke(
-            harness,
-            fixture.params("session-2", "release-v1-turn", "release-v1"),
-        )
-        .await
-        .1,
-    );
+    fixture.signal("release-v1").await;
     while idle_exec.events.recv().await.is_some() {}
     finished(idle_exec.settlement.recv().await.unwrap());
     let mut late_input = input_params(&idle_race_id, "late-v1-steer");
@@ -777,6 +770,10 @@ async fn cold_refresh_preserves_missing_observations_and_replaces_verified_ones(
 
     // Discover the snapshot path without warming the inactive model's cache entry.
     let mut seed = catalog(false).await.unwrap().unwrap();
+    assert!(fixture
+        .requests()
+        .iter()
+        .any(|call| call["event"] == "stdin_eof"));
     let path = std::fs::read_dir(fixture._home.path().join("native-bindings/acp/fixture"))
         .unwrap()
         .next()

@@ -112,8 +112,7 @@ async fn check_failed_file_import(fixture: Fixture, v1: bool) {
         assert!(result.unwrap_err().is_code(code));
         if turn == "bad-mime" {
             // Fill the abandoned queue while cancellation is still unacknowledged.
-            let flood = fixture.params("session-2", "flood", "flood");
-            finished(invoke(harness, flood).await.1);
+            fixture.signal("flood").await;
         }
     }
     let close = async || {
@@ -129,12 +128,7 @@ async fn check_failed_file_import(fixture: Fixture, v1: bool) {
         // No native close support. Dropping the route would lose the prompt barrier.
         assert!(close().await.unwrap_err().is_code(ErrorCode::Conflict));
     }
-    // A round trip on a different Session orders the late updates and native completion.
-    finished(
-        invoke(harness, fixture.params("session-2", "barrier", "release"))
-            .await
-            .1,
-    );
+    fixture.signal("release").await;
     if v1 {
         close().await.unwrap();
     }

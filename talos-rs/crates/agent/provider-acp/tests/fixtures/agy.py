@@ -63,6 +63,34 @@ for line in sys.stdin:
         send(id=rid, result={"protocolVersion": 1, "agentCapabilities": {
             "promptCapabilities": {"embeddedContext": True}, "loadSession": True, "sessionCapabilities": capabilities, "auth": {"status": {}}}})
     elif method == "auth/status":
+        signal = log.with_suffix(".signal")
+        value = signal.read_text() if signal.exists() else None
+        if value:
+            signal.unlink()
+        if value == "finish-replay":
+            load_id, old = held_load
+            text(old, "late replay")
+            send(id=load_id, result={"configOptions": options(sessions[old])})
+            held_load = None
+        elif value == "flood":
+            old = next(iter(failed))
+            for _ in range(300):
+                text(old, "late")
+        elif value == "release":
+            old, prompt = failed.popitem()
+            update(old, "tool_call_update", toolCallId="bad", status="completed",
+                   content=[{"type": "content", "content": {"type": "image",
+                             "mimeType": "image/png", "data": "iVBORw0KGgoBAgM="}}])
+            send(id=prompt, result={"stopReason": "cancelled"})
+        elif value == "finish-input":
+            old, prompt = pending.popitem()
+            text(old, "done")
+            send(id=prompt, result={"stopReason": "end_turn"})
+        elif value == "release-v1":
+            old, rids = steer_pending.popitem()
+            text(old, "|v1-released")
+            for old_rid in rids:
+                send(id=old_rid, result={"stopReason": "end_turn"})
         send(id=rid, result={"state": "authenticated"})
     elif method == "session/new":
         sid = str(len(sessions) + 1)
@@ -77,6 +105,7 @@ for line in sys.stdin:
         del sessions[sid]
         send(id=rid, result={})
     elif method == "session/load":
+        sessions.setdefault(sid, {"model": "default", "mode": "default"})
         if sessions[sid].pop("holdReplay", False):
             held_load = (rid, sid)
             continue
@@ -108,11 +137,6 @@ for line in sys.stdin:
             update(sid, "session_info_update", title=" ".join(title.split())[:80])
         if value == "hold-replay":
             sessions[sid]["holdReplay"] = True
-        if value == "finish-replay":
-            load_id, old = held_load
-            text(old, "late replay")
-            send(id=load_id, result={"configOptions": options(sessions[old])})
-            held_load = None
         if value == "permissions":
             pending[sid] = rid
             update(sid, "tool_call", toolCallId="run", title="Apply edits", status="in_progress")
@@ -125,20 +149,6 @@ for line in sys.stdin:
             update(sid, "tool_call", toolCallId="bad", title="Invalid", status="completed",
                    content=[{"type": "content", "content": {"type": "image",
                              "mimeType": "image/png", "data": "JVBERi0xLjQK"}}])
-        elif value == "flood":
-            old = next(iter(failed))
-            for _ in range(300):
-                text(old, "late")
-            text(sid, "flooded")
-            send(id=rid, result={"stopReason": "end_turn"})
-        elif value == "release":
-            old, prompt = failed.popitem()
-            update(old, "tool_call_update", toolCallId="bad", status="completed",
-                   content=[{"type": "content", "content": {"type": "image",
-                             "mimeType": "image/png", "data": "iVBORw0KGgoBAgM="}}])
-            send(id=prompt, result={"stopReason": "cancelled"})
-            text(sid, "released")
-            send(id=rid, result={"stopReason": "end_turn"})
         elif value == "files":
             image = {"type": "content", "content": {"type": "image", "mimeType": "image/png",
                      "data": "iVBORw0KGgoBAgM=", "uri": "file:///not-a-grant.png"}}
@@ -151,12 +161,6 @@ for line in sys.stdin:
         elif value in ("exact", "revoked", "latest"):
             anchors.setdefault(sid, []).append(value)
             update(sid, "agent_message_chunk", messageId=value, content={"type": "text", "text": value})
-            send(id=rid, result={"stopReason": "end_turn"})
-        elif value == "finish-input":
-            old, prompt = pending.popitem()
-            text(old, "done")
-            send(id=prompt, result={"stopReason": "end_turn"})
-            text(sid, "released")
             send(id=rid, result={"stopReason": "end_turn"})
         elif value in ("before-echo-cancel", "hold-input"):
             pending[sid] = rid
@@ -214,13 +218,6 @@ for line in sys.stdin:
             first_rid = steer_pending[sid].pop(0)
             send(id=first_rid, result={"stopReason": "end_turn"})
             send(id=rid, error={"code": -32603, "message": "V1 steering failed"})
-        elif value == "release-v1":
-            old, rids = steer_pending.popitem()
-            text(old, "|v1-released")
-            for old_rid in rids:
-                send(id=old_rid, result={"stopReason": "end_turn"})
-            text(sid, "released")
-            send(id=rid, result={"stopReason": "end_turn"})
         else:
             text(sid, "answer:")
             text(sid, value)

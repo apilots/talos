@@ -177,6 +177,7 @@ where
 
     /// Stop admission and settle active operations without closing Provider resources.
     pub async fn stop_execution(&self, timeout: Duration) -> AgentResult<()> {
+        self.inner.idle_stop.cancel();
         {
             let _gate = self.inner.admission_gate.lock().await;
             self.inner
@@ -288,35 +289,26 @@ where
             .iter()
             .map(|entry| (entry.key().clone(), entry.value().clone()))
             .collect::<Vec<_>>();
-        for (cache_key, cached) in cached_sessions {
-            let session_id = cached.context.session_id.clone();
-            let control = Arc::new(ActiveRunControl::new(RunControlScope::SessionOperation {
-                session_id: session_id.clone(),
-                operation_id: format!("shutdown_close_{}", Uuid::new_v4().simple()),
-            }));
-            let outcome = self
-                .execute_session_operation(
-                    cached.session.clone(),
-                    SessionOperationKind::Close,
-                    control,
-                    deadline,
-                )
-                .await;
-            if !cleanup_confirmed(&outcome.settlement) {
-                return Err(cleanup_error(&outcome.settlement));
+        let mut failure = None;
+        let closes = cached_sessions
+            .into_iter()
+            .map(|(key, cached)| self.shutdown_session(key, cached, deadline));
+        if self.inner.provider.force_session_cleanup_on_shutdown() {
+            // All independent processes get the same deadline, even when one
+            // adapter ignores close or returns an error.
+            for result in futures_util::future::join_all(closes).await {
+                if let Err(error) = result {
+                    if failure.is_some() {
+                        talos_logging::report_error(&error);
+                    } else {
+                        failure = Some(error);
+                    }
+                }
             }
-            outcome.result?;
-            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            let session_settlement = cached
-                .control
-                .settle(RunTermination::Completed { timeout: remaining })
-                .await;
-            if !cleanup_confirmed(&session_settlement) {
-                return Err(cleanup_error(&session_settlement));
+        } else {
+            for close in closes {
+                close.await?;
             }
-            self.inner.sessions.remove_if(&cache_key, |_, current| {
-                Arc::ptr_eq(&current.session, &cached.session)
-            });
         }
 
         let operation_id = format!("shutdown_{}", Uuid::new_v4().simple());
@@ -392,10 +384,63 @@ where
             return Err(cleanup_error(&provider_settlement));
         }
         result?;
+        if let Some(error) = failure {
+            return Err(error);
+        }
         self.inner
             .shutdown_done
             .store(true, std::sync::atomic::Ordering::Release);
         Ok(())
+    }
+
+    async fn shutdown_session(
+        &self,
+        cache_key: SessionCacheKey,
+        cached: super::CachedSession<P::Session>,
+        deadline: tokio::time::Instant,
+    ) -> AgentResult<()> {
+        let session_id = cached.context.session_id.clone();
+        let control = Arc::new(ActiveRunControl::new(RunControlScope::SessionOperation {
+            session_id: session_id.clone(),
+            operation_id: format!("shutdown_close_{}", Uuid::new_v4().simple()),
+        }));
+        let outcome = self
+            .execute_session_operation(
+                cached.session.clone(),
+                SessionOperationKind::Close,
+                control,
+                deadline,
+            )
+            .await;
+        let result = if cleanup_confirmed(&outcome.settlement) {
+            outcome.result
+        } else {
+            Err(cleanup_error(&outcome.settlement))
+        };
+        if !self.inner.provider.force_session_cleanup_on_shutdown() {
+            result.as_ref().map_err(Clone::clone)?;
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let session_settlement = cached
+            .control
+            .settle(if result.is_ok() {
+                RunTermination::Completed { timeout: remaining }
+            } else {
+                RunTermination::Cancelled {
+                    policy: CancellationPolicy { grace: remaining },
+                }
+            })
+            .await;
+        if !cleanup_confirmed(&session_settlement) {
+            return Err(cleanup_error(&session_settlement));
+        }
+        if !cleanup_confirmed(&outcome.settlement) {
+            return result;
+        }
+        self.inner.sessions.remove_if(&cache_key, |_, current| {
+            Arc::ptr_eq(&current.session, &cached.session)
+        });
+        result
     }
 
     async fn drive_compaction(self, mut paused: PausedExecution, context: AgentContext) {
