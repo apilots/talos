@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { SessionListEntry } from "@talos/sdk-browser";
+import type { AppProtocol } from "@talos/sdk-browser";
 
 import type { SessionDetail } from "@/shared/api/computer-queries";
 import { updateSessionPinned } from "../api";
@@ -31,20 +31,23 @@ export function useToggleSessionPinMutation() {
       const sessionKey = chatKeys.conversation(connectionKey, sessionId);
       await queryClient.cancelQueries({ queryKey: ["talos"], predicate: sessionsPredicate });
       await queryClient.cancelQueries({ queryKey: sessionKey });
-      const matchingLists = queryClient.getQueriesData<SessionListEntry[]>({
+      const matchingLists = queryClient.getQueriesData<AppProtocol.SessionListResponse>({
         queryKey: ["talos"],
         predicate: sessionsPredicate,
       });
       const previousListPinned = matchingLists.map(
         ([queryKey, list]) =>
-          [queryKey, list?.find((session) => session.id === sessionId)?.pinned] as const,
+          [queryKey, list?.sessions.find((session) => session.id === sessionId)?.pinned] as const,
       );
       const previousDetailPinned =
         queryClient.getQueryData<SessionDetail>(sessionKey)?.session.pinned;
-      queryClient.setQueriesData<SessionListEntry[]>(
+      queryClient.setQueriesData<AppProtocol.SessionListResponse>(
         { queryKey: ["talos"], predicate: sessionsPredicate },
         (current) =>
-          current?.map((session) => (session.id === sessionId ? { ...session, pinned } : session)),
+          current && {
+            ...current,
+            sessions: current.sessions.map(session => session.id === sessionId ? { ...session, pinned } : session),
+          },
       );
       queryClient.setQueryData<SessionDetail>(sessionKey, (current) =>
         current ? { ...current, session: { ...current.session, pinned } } : current,
@@ -59,14 +62,17 @@ export function useToggleSessionPinMutation() {
         if (prevPinned === undefined) {
           continue;
         }
-        queryClient.setQueriesData<SessionListEntry[]>(
+        queryClient.setQueriesData<AppProtocol.SessionListResponse>(
           { queryKey, exact: true },
           (current) =>
-            current?.map((session) =>
-              session.id === sessionId && session.pinned === pinned
-                ? { ...session, pinned: prevPinned }
-                : session,
-            ),
+            current && {
+              ...current,
+              sessions: current.sessions.map((session) =>
+                session.id === sessionId && session.pinned === pinned
+                  ? { ...session, pinned: prevPinned }
+                  : session,
+              ),
+            },
         );
       }
       if (context?.previousDetailPinned !== undefined) {
@@ -85,12 +91,15 @@ export function useToggleSessionPinMutation() {
       ) {
         return;
       }
-      queryClient.setQueriesData<SessionListEntry[]>(
+      queryClient.setQueriesData<AppProtocol.SessionListResponse>(
         { queryKey: ["talos"], predicate: sessionsPredicate },
         (current) =>
-          current?.map((entry) =>
-            entry.id === session.id ? { ...entry, pinned: session.pinned } : entry,
-          ),
+          current && {
+            ...current,
+            sessions: current.sessions.map((entry) =>
+              entry.id === session.id ? { ...entry, pinned: session.pinned } : entry,
+            ),
+          },
       );
       queryClient.setQueryData<SessionDetail>(
         chatKeys.conversation(connectionKey, session.id),

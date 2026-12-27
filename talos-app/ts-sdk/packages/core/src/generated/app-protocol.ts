@@ -76,7 +76,11 @@ export type SessionCountRequest = Record<string, never>;
 
 export type SessionCountResponse = { count: number, };
 
-export type SessionListRequest = { providerKind?: AgentProviderKind | null, boundAgentId?: string | null,
+export type SessionListRequest = { after?: string, pinned?: boolean,
+/**
+ * Sessions without a visible Project, including orphaned Project references.
+ */
+withoutProject?: boolean, providerKind?: AgentProviderKind | null, boundAgentId?: string | null,
 /**
  * Omitted or null preserves the existing target selection.
  */
@@ -89,7 +93,7 @@ export type SessionListEntry = {
  */
 hasActiveTurn: boolean, providerKind: AgentProviderKind, boundAgentId?: string | null, nodeId: string, id: string, sessionKind: "standard", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode?: UserPermissionMode | null, effectiveMode: UserPermissionMode | null, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
 
-export type SessionListResponse = { sessions: Array<SessionListEntry>, };
+export type SessionListResponse = { nextCursor?: string, sessions: Array<SessionListEntry>, };
 
 export type SessionGetRequest = {
 /**

@@ -1,30 +1,35 @@
 use super::SessionService;
-use talos_error::TalosResult;
+use talos_error::{TalosError, TalosResult};
 use talos_store::session::SessionQuery;
 use talos_types::{SessionConfigOverridePolicy, SessionInfo};
 
 impl SessionService {
+    pub(crate) fn parse_session_cursor(
+        raw: &str,
+    ) -> TalosResult<talos_store::session::SessionPageCursor> {
+        let invalid = || {
+            TalosError::new(
+                talos_error::ErrorCode::InvalidCursor,
+                "Invalid Session list cursor.",
+            )
+        };
+        let (timestamp, id) = raw
+            .split_once(':')
+            .filter(|(_, id)| !id.is_empty())
+            .ok_or_else(invalid)?;
+        Ok(talos_store::session::SessionPageCursor {
+            timestamp: timestamp.parse().map_err(|_| invalid())?,
+            session_id: id.to_owned(),
+        })
+    }
+
     pub(crate) async fn list_sessions(
         &self,
-        mut query: SessionQuery,
+        query: SessionQuery,
     ) -> TalosResult<Vec<talos_types::SessionListEntry>> {
-        let limit = query.limit.take().unwrap_or(usize::MAX);
-        let offset = query.offset.take().unwrap_or_default();
-        let after = query.after.take();
-        let mut rows = self.session_store.list_hydrated_sessions(&query).await?;
-        if let Some(after) = &after {
-            rows.retain(|(record, _)| {
-                record.last_activity < after.timestamp
-                    || (record.last_activity == after.timestamp && record.id > after.session_id)
-            });
-        }
-        rows.sort_unstable_by(|(a, _), (b, _)| {
-            b.last_activity
-                .cmp(&a.last_activity)
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        let mut sessions = Vec::new();
-        for (record, has_active_turn) in rows.into_iter().take(limit.saturating_add(offset)) {
+        let rows = self.session_store.list_hydrated_sessions(&query).await?;
+        let mut sessions = Vec::with_capacity(rows.len());
+        for (record, has_active_turn) in rows {
             SessionConfigOverridePolicy::validate_conf(&record.conf)?;
             let info = self.session_info(&record).await?;
             sessions.push(talos_types::SessionListEntry {
@@ -32,7 +37,7 @@ impl SessionService {
                 has_active_turn,
             });
         }
-        Ok(sessions.into_iter().skip(offset).take(limit).collect())
+        Ok(sessions)
     }
 }
 
@@ -59,12 +64,32 @@ impl crate::TalosService {
         if let Some(node) = request.node_id.take() {
             request.node_id = Some(self.resolve_computer_metadata_node(actor, &node).await?);
         }
-        let mut sessions = Vec::new();
-        for mut entry in self.access.list_sessions(actor, request).await? {
-            entry.session = self.session_for_client(actor, entry.session).await?;
-            sessions.push(entry);
+        if request.after.is_some() && request.offset.is_some()
+            || request.without_project == Some(true) && request.project_id.is_some()
+        {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Choose either after or offset, and either projectId or withoutProject.",
+            ));
         }
-        Ok(talos_types::SessionListResponse { sessions })
+        let limit = request.limit.unwrap_or(usize::MAX);
+        request.limit = request.limit.map(|size| size.saturating_add(1));
+        let mut sessions = self.access.list_sessions(actor, request).await?;
+        let more = sessions.len() > limit;
+        sessions.truncate(limit);
+        let next_cursor = sessions
+            .last()
+            .filter(|_| more)
+            .map(|entry| format!("{}:{}", entry.session.last_activity, entry.session.id));
+        let mut entries = Vec::with_capacity(sessions.len());
+        for mut entry in sessions {
+            entry.session = self.session_for_client(actor, entry.session).await?;
+            entries.push(entry);
+        }
+        Ok(talos_types::SessionListResponse {
+            sessions: entries,
+            next_cursor,
+        })
     }
 
     pub async fn get_session(

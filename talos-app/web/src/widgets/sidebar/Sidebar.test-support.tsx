@@ -1,5 +1,5 @@
 import { render } from "@testing-library/react";
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { vi } from "vitest";
 
@@ -72,10 +72,21 @@ export function renderSidebar(overrides: Partial<ComponentProps<typeof Sidebar>>
     ...overrides,
   };
 
+  function TestSidebar() {
+    const [groups, setGroups] = useState(props.projectGroups);
+    return <Sidebar {...props} projectGroups={groups.map(group => ({
+      ...group,
+      onOpenChange: expanded => {
+        group.onOpenChange?.(expanded);
+        setGroups(current => current.map(item => item === group ? { ...item, expanded } : item));
+      },
+    }))} />;
+  }
+
   return {
     ...render(
       <MemoryRouter initialEntries={[routerPath]}>
-        <Sidebar {...props} />
+        <TestSidebar />
       </MemoryRouter>,
     ),
     props,

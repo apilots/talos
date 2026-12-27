@@ -6,7 +6,7 @@ import type { ModelSelection, SessionInfo, UserActionResponse, UserPermissionMod
 
 import {
   cancelActiveTurn, getActiveTurn, submitTurnInput,
-  clearSession, compactSession, deleteSession, getSession, listSessions,
+  clearSession, compactSession, deleteSession, getSession,
   createProject, deleteProject, listProjects, updateProjectName,
   listModels, updateSessionModel, updateSessionPermissionMode,
 } from "../api";
@@ -34,25 +34,6 @@ export function useModelsQuery(nodeId?: string, agentId?: string, providerKind?:
     enabled: Boolean(target),
     staleTime: 60_000,
   });
-}
-
-export function useSessionsQuery(available = true) {
-  const nodeId = useSelectedComputerId();
-  const scope = useProductScope();
-  const query = useQuery({
-    queryKey: chatKeys.sessions(JSON.stringify([scope, nodeId])),
-    queryFn: available && nodeId ? () => listSessions(nodeId) : skipToken,
-    refetchInterval: 5_000,
-  });
-
-  const data = [...(query.data ?? [])].sort(
-    (left, right) => right.lastActivity - left.lastActivity,
-  );
-
-  return {
-    ...query,
-    data,
-  };
 }
 
 export function useProjectsQuery(nodeId?: string, available?: boolean, view: "selection" | "sidebar" = "selection") {
@@ -264,9 +245,9 @@ export function useDeleteSessionMutation() {
   return useMutation({
     mutationFn: deleteSession,
     onSuccess: (_, sessionId) => {
-      queryClient.setQueriesData<SessionInfo[]>(
+      queryClient.setQueriesData<import("@talos/sdk-core").AppProtocol.SessionListResponse>(
         { queryKey: ["talos"], predicate: (query) => query.queryKey.includes("sessions") },
-        (current) => current?.filter((session) => session.id !== sessionId),
+        (current) => current && { ...current, sessions: current.sessions.filter(session => session.id !== sessionId) },
       );
       queryClient.removeQueries({ queryKey: chatKeys.session(connectionKey, sessionId) });
       queryClient.removeQueries({ queryKey: chatKeys.sessionHistory(connectionKey, sessionId) });
