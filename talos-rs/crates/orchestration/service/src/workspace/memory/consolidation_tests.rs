@@ -159,3 +159,6 @@ fn model_decisions_cannot_wipe_groups_or_extend_earlier_facts() {
         MAX_PAIRS
     );
 }
+
+#[path = "consolidation_scope_tests.rs"]
+mod scope_tests;

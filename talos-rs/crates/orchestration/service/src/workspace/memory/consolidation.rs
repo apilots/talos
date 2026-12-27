@@ -43,31 +43,32 @@ impl MemoryService {
         };
         let workspace = &session.workspace;
         let snapshot = config.read().expect("Execution config lock").clone();
-        let root = snapshot
-            .resolve_workspace(&workspace.workspace_id, &workspace.user_id)?
-            .root;
-        if workspace.root != root {
-            let agent = session
-                .bound_agent_id
-                .as_deref()
-                .ok_or_else(TalosError::authorization_denied)?;
-            let scoped = snapshot.resolve_scoped_agent_workspace(
-                &workspace.workspace_id,
-                &workspace.user_id,
-                agent,
-                talos_config::AgentWorkspaceScope::Agent,
-            )?;
-            if scoped.root != workspace.root {
-                return Err(TalosError::authorization_denied());
+        // The saved binding owns execution identity and usage accounting, but
+        // its filesystem root may predate a Workspace relocation.
+        let effective = match session.bound_agent_id.as_deref() {
+            None => snapshot.resolve_workspace(&workspace.workspace_id, &workspace.user_id)?,
+            Some(agent_id) => {
+                let definition = snapshot
+                    .agent
+                    .agents
+                    .iter()
+                    .find(|definition| definition.id.trim() == agent_id)
+                    .ok_or_else(TalosError::authorization_denied)?;
+                snapshot.resolve_scoped_agent_workspace(
+                    &workspace.workspace_id,
+                    &workspace.user_id,
+                    agent_id,
+                    definition.workspace_scope,
+                )?
             }
-        }
-        if !visited.insert(workspace.root.clone()) {
+        };
+        if !visited.insert(effective.root.clone()) {
             return Ok(());
         }
         let scope = MemoryScope {
-            workspace_id: workspace.workspace_id.clone(),
-            user_id: workspace.user_id.clone(),
-            workspace_root: workspace.root.clone(),
+            workspace_id: effective.workspace_id,
+            user_id: effective.user_id,
+            workspace_root: effective.root,
         };
         let timezone = talos_config::parse_timezone(&snapshot.agent.kernel.timezone)?;
         let batch = self
