@@ -32,6 +32,7 @@ pub enum Action {
         purpose: &'static str,
     },
     Finish(String, Vec<String>),
+    Fail(&'static str),
 }
 
 impl SqliteExecutionStore {
@@ -298,17 +299,11 @@ impl SqliteExecutionStore {
                     }
                 }
                 Action::Finish(result, file_ids) => {
-                    let branch: Option<String> = if notice.is_some() {
-                        Some(fact.request.to_owned())
-                    } else {
-                        sqlx::query_scalar("SELECT operation_id FROM agent_operations WHERE target_session=?
-                            AND target_generation=? AND admitted_turn=? AND purpose='work' AND state='admitted'")
-                            .bind(fact.session).bind(fact.generation as i64).bind(fact.turn)
-                            .fetch_optional(&mut *tx).await.map_err(database_error)?
-                    };
-                    if let Some(branch) = branch {
-                        finish_branch(&mut tx, fact, &branch, &result, &file_ids).await?;
-                    }
+                    finish_branch(&mut tx, fact, notice.is_some(), Ok((&result, &file_ids)))
+                        .await?;
+                }
+                Action::Fail(reason) => {
+                    finish_branch(&mut tx, fact, notice.is_some(), Err(reason)).await?;
                 }
             }
         }
@@ -377,20 +372,31 @@ fn encode_files(ids: &[String]) -> TalosResult<Option<String>> {
 async fn finish_branch(
     tx: &mut Transaction<'_, Sqlite>,
     fact: &Terminal<'_>,
-    id: &str,
-    result: &str,
-    file_ids: &[String],
+    peer: bool,
+    outcome: Result<(&str, &[String]), &str>,
 ) -> TalosResult<()> {
+    let (state, result, files) = match outcome {
+        Ok((text, ids)) => ("completed", text, encode_files(ids)?),
+        Err(reason) => ("failed", reason, None),
+    };
     let row: Option<(i64, String, Option<String>, i64)> = sqlx::query_as(
-        "UPDATE agent_operations SET state='completed',result=?,
-         file_ids=CASE WHEN review_work_id IS NULL THEN ? END WHERE operation_id=? AND recipient=?
-         AND state='admitted' AND purpose IN ('work','request')
+        "UPDATE agent_operations SET state=?,result=?,
+         file_ids=CASE WHEN review_work_id IS NULL THEN ? END WHERE recipient=? AND state='admitted'
+         AND operation_id=CASE WHEN ? THEN ? ELSE (
+           SELECT operation_id FROM agent_operations WHERE target_session=? AND target_generation=?
+             AND admitted_turn=? AND purpose='work' AND state='admitted'
+         ) END AND purpose IN ('work','request')
          RETURNING source_offset,sender,work_id,revision",
     )
+    .bind(state)
     .bind(result)
-    .bind(encode_files(file_ids)?)
-    .bind(id)
+    .bind(files)
     .bind(fact.agent)
+    .bind(peer)
+    .bind(fact.request)
+    .bind(fact.session)
+    .bind(fact.generation as i64)
+    .bind(fact.turn)
     .fetch_optional(&mut **tx)
     .await
     .map_err(database_error)?;
@@ -399,7 +405,7 @@ async fn finish_branch(
     };
     if let Some(work) = work {
         sqlx::query("UPDATE agent_work SET outcome=?,updated_at=? WHERE work_id=? AND revision=?")
-            .bind(result)
+            .bind(outcome.ok().map(|(text, _)| text))
             .bind(fact.at)
             .bind(work)
             .bind(revision)
@@ -414,16 +420,18 @@ async fn group_summary(
     tx: &mut Transaction<'_, Sqlite>,
     group: i64,
 ) -> TalosResult<(String, Option<String>)> {
-    // Keep ordinary text quoted, even if it looks like a review object.
+    // Keep model text inside a string, separate from the authoritative branch state.
     let summary = sqlx::query_scalar(
-        "SELECT json_group_array(json_array(recipient,json(payload))) FROM (
-         SELECT o.recipient, CASE
-           WHEN o.state='stopped' THEN json_quote('Cancelled.')
-           WHEN o.review_work_id IS NULL THEN json_quote(o.result)
-           ELSE json_object('review',json_object('workId',o.review_work_id,'revision',o.revision),
-             'result', CASE WHEN w.revision=o.revision AND w.owner_id=o.sender THEN o.result
-                      ELSE 'Revision changed. Fresh review required.' END)
-         END AS payload FROM agent_operations o LEFT JOIN agent_work w ON w.work_id=o.review_work_id
+        "SELECT json_group_array(json(item)) FROM (
+         SELECT json_object('agentId',o.recipient,'status',CASE WHEN o.review_work_id IS NOT NULL
+            AND w.work_id IS NULL AND o.state='completed' THEN 'failed' ELSE o.state END,
+            'review',CASE WHEN o.review_work_id IS NOT NULL THEN
+                json_object('workId',o.review_work_id,'revision',o.revision) END,
+            'result',CASE WHEN o.state='stopped' THEN 'Cancelled.'
+              WHEN o.review_work_id IS NULL OR w.work_id IS NOT NULL OR o.state='failed' THEN o.result
+              ELSE 'Revision changed. Fresh review required.' END) AS item
+         FROM agent_operations o LEFT JOIN agent_work w ON w.work_id=o.review_work_id
+           AND w.revision=o.revision AND w.owner_id=o.sender
          WHERE o.source_offset=? AND o.purpose IN ('work','request')
            AND (o.state='stopped' OR (o.state IN ('completed','failed') AND o.result IS NOT NULL))
          ORDER BY o.operation_id)",

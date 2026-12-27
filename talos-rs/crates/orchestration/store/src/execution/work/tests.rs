@@ -304,6 +304,28 @@ async fn parallel_work_replays_once_and_returns_only_after_both_results() {
 }
 
 #[tokio::test]
+async fn failed_work_returns_a_blocker_without_a_reviewable_result_or_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open_store(&dir).await;
+    let (primary, terminal, _) = parallel_handoff(&store).await;
+    for (_, id, _) in store.pending_agent_deliveries(None).await.unwrap() {
+        let job = store.agent_delivery(&id).await.unwrap().unwrap();
+        finish_work(&store, &primary, &terminal, &job, Action::Fail("No answer")).await;
+    }
+    let pending = store.pending_agent_deliveries(None).await.unwrap();
+    assert_eq!(pending.len(), 1);
+    let joined = store.agent_delivery(&pending[0].1).await.unwrap().unwrap();
+    let results: Vec<serde_json::Value> = serde_json::from_str(&joined.brief).unwrap();
+    assert_eq!(results.len(), 2);
+    assert!(results
+        .iter()
+        .all(|r| r["status"] == "failed" && r["result"] == "No answer"));
+    assert!(joined.file_ids.is_none());
+    let scope = store.collaboration("g1", None).await.unwrap();
+    assert!(scope.recent.iter().all(|work| work.outcome.is_none()));
+}
+
+#[tokio::test]
 async fn replaced_handoff_becomes_activity_only_after_last_live_branch() {
     use crate::timeline::{PositionFilter, PositionQuery};
     use talos_agent_api::TimelineEventPayload;

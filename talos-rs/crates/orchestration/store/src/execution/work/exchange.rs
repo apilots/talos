@@ -34,7 +34,7 @@ impl SqliteExecutionStore {
                UNION ALL
                SELECT recipient,sender,result,COALESCE(
                    (SELECT MAX(d.source_offset) FROM agent_decisions d WHERE d.request_id=b.operation_id),
-                   b.source_offset),1 FROM branches b WHERE state='completed'
+                   b.source_offset),1 FROM branches b WHERE state IN ('completed','failed')
              )
              SELECT sender,recipient,body FROM messages WHERE body<>'' ORDER BY seq,reply"
         ).bind(primary).bind(request).fetch_all(&self.pool).await.map_err(database_error)?;

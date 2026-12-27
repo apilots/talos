@@ -168,10 +168,11 @@ async fn review_is_bound_to_the_completed_revision_even_when_changes_overtake_th
         assert_eq!(updated.revision, i64::from(!edit_first));
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&updated.brief).unwrap(),
-            serde_json::json!([["turing", {
+            serde_json::json!([{
+                "agentId":"turing", "status":"failed",
                 "review": {"workId":"patch","revision":1},
                 "result":"Revision changed. Fresh review required."
-            }]])
+            }])
         );
     }
 }
@@ -233,7 +234,10 @@ async fn corrections_remove_only_superseded_results_and_fence_stale_rejections()
             assert!(current.is_none());
         } else {
             let current = current.unwrap();
-            assert_eq!(current.brief, r#"[["g1","valid"]]"#);
+            assert_eq!(
+                current.brief,
+                r#"[{"agentId":"g1","status":"completed","review":null,"result":"valid"}]"#
+            );
             assert_eq!(current.file_ids.as_deref(), Some(r#"["kept"]"#));
             store
                 .reject_agent_delivery(&joined, current.revision)
