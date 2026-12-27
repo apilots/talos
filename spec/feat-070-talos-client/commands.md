@@ -125,9 +125,11 @@ policy outcome. No extra Agent approval queue.
 ## Talos Skill
 
 Use **one shared Skill named `talos`** at
-**`~/.agents/skills/talos/SKILL.md`** on the executing Computer. Keep
-related commands in this one document as the CLI evolves. No per-provider
-or per-feature Skill copies. Keep changing IDs and credentials out of it.
+**`~/.agents/skills/talos/SKILL.md`** on the executing Computer. Document
+CLI usage and targeting once for all Providers.
+A dedicated workflow such as [Swarm](../feat-068-swarm-agent-teams/design.md)
+can ship its own Skill for coordination and refer to this contract.
+Keep changing IDs and credentials out of both documents.
 
 The [configured root](../../talos-rs/crates/infra/config/src/domains/plugins.rs#L108)
 and [shipped configuration](../../conf/talos.yaml#L117) already discover

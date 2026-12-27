@@ -1,0 +1,63 @@
+# Session Swarm and shared board
+
+**feat-068 · Draft** · [Issue 279](https://github.com/apilots/talos/issues/279) · [Registry](../REGISTRY.md) · [Delivery plan](plan.md)
+
+Run `/swarm <objective>` in a conversation to coordinate one task across named participants. Stay in that Session to review the split, steer work, answer questions and see one verified result. Keep the current Provider. Completing a task leaves the conversation usable for ordinary Turns.
+
+This revision retains the [Web UI](../../talos-app/web/src/features/swarm/index.ts) from [PR 322](https://github.com/apilots/talos/pull/322) behind an unbound data source. Commands, runtime operations, storage and the built-in Skill below are proposed. The old Worker engine, its database, protocol, client prompts and Kernel-specific controls are retired from the change. No migration from unpublished draft databases is assumed.
+
+## Who owns what
+
+| Capability | User intent | Lifetime and authority |
+| --- | --- | --- |
+| Subagent | Delegate a bounded piece to a child | The [Harness](../../talos-rs/crates/agent/harness/src/subagent/admission.rs) checks a running caller and child scope. A child inherits the Agent and Provider |
+| Swarm | Split one objective, coordinate ownership and verify the integrated result | The source Session owns a task, roster, ordered board and objective revisions. A role can outlive one Turn |
+| [Agent Work](../feat-067-agent-work/design.md) | Address another Personal Agent or delegate durable work | The recipient owns its Primary, execution, permissions and private Work. Team membership governs peer routes |
+| Git worktree | Isolate a checkout | [Workspace policy](../../talos-rs/crates/orchestration/service/src/workspace/worktree/service.rs) owns placement, integration and removal |
+
+Swarm and the proposed Agent Work (#295) are sibling product features above the existing [shared Harness](../refactor-058-harness-extraction/design.md). A Swarm roster grants no Personal Agent Team membership. Ordinary delegation never opens a board.
+
+```text
+Direct access or Talos Connections relay
+  Selected Computer
+    Web / Desktop / TUI --------------------------- SDK --+
+    Kernel or ACP agent -> swarm Skill -> talos swarm     |
+                                         talos-cli -> SDK-+
+                                                          |
+                                          Gateway -> TalosService
+                                                      |-- Swarm rules
+                                                      |-- Agent Work rules
+                                                      |-- shared Store
+                                                      +-- Harness (including scoped child control)
+                                                            +-- Agent Provider
+                                                                  |-- Kernel -> Tool Runtime
+                                                                  +-- ACP -> external agent
+```
+
+The [single-node runtime](../refactor-056-server-worker-boundary/design.md) owns all effects on the selected Computer. Relay only transports requests. Service authorizes and dispatches. A small `orchestration/swarm` module owns task rules. Keep SQL and atomic transitions in `orchestration/store`. Harness, concrete Providers and the CLI have no dependency on Swarm rules. Reuse the existing runtime, delivery cursor and queue. No Swarm daemon, custom Worker RPC, MCP server or second executable.
+
+## From command to result
+
+1. **Activate.** In eligible Standard Sessions, Web and TUI resolve explicit user input before native slash passthrough. If the Provider advertises `/swarm`, raw Enter blocks until the user chooses Talos or Provider. Talos calls `swarm/start` once without `sendTurn`. Provider sends the literal input once. An empty Talos objective opens the Web form or TUI inline prompt. Cancellation sends nothing. Preserve native behavior when Talos Swarm is unavailable. Model output, history, quoted text and other Skills cannot activate Swarm. `talos exec "/swarm ..."` stays literal. The explicit CLI entry is `talos swarm start --session ID` with an objective.
+2. **Preview.** A short coordinator Turn proposes criteria, named responsibilities, dependencies, exclusions, integration owner, independent verification, workspace policy, concurrency and cost warning. The user can edit or reject it. No execution members start before confirmation of the exact plan revision. A changed split, expanded access or new objective requires new confirmation.
+3. **Dispatch.** Service reserves assignments atomically with confirmation. After releasing source ownership it rechecks scope and automatically admits each ready assignment once, even if the planning Turn has ended. Members use their own Provider, permissions and checkout policy. Record accepted, running and completed separately. Let the user ask about progress without resubmitting work.
+4. **Coordinate.** Members post attributed updates, handoffs, questions and evidence. Resolve mentions to authorized recipients at commit. A dependency can unblock a waiting member. An informational post alone creates no Turn. A private user message or approval stays on the addressed surface. Scope corrections supersede stale assignments and reach affected members.
+5. **Verify.** One integration owner combines accepted changes. A verifier independent of the authors checks the integrated revision against the original criteria. Findings return to the responsible member. Changes invalidate earlier approval. Finish only after fresh verification or report an explicitly incomplete result. Preserve failed and skipped checks, unresolved blockers, touched files, verified revision and measured usage. Missing usage is unknown. Verification grants no permission to merge, publish or deploy.
+6. **Close or resume.** A stop freezes new dispatch, drains outstanding work and preserves history, evidence and checkouts. Reuse a roster and board by opening a new objective revision with a visible boundary. Reauthorize standing members. Old events stay readable and cannot settle new work.
+
+## One Skill for Kernel and ACP
+
+Bundle a versioned `swarm` Skill for decomposition, briefs, routing, review and reporting. Propose an opt-in installer flag `--swarm-skill` for `~/.agents/skills/swarm/SKILL.md` on the executing Computer. Follow the [Talos Client](../feat-070-talos-client/commands.md#talos-skill) upgrade policy. Preserve unknown or edited copies. Enable each Skill independently. Disabling `talos` leaves an enabled `swarm` usable with its own command instructions. Neither can restore the other.
+
+Reuse planned discovery and bounded injection. Kernel loads the configured Skill. ACP uses verified native discovery or receives one copy only on verified absence of native discovery. [ACP input](../../talos-rs/crates/agent/provider-acp/src/prompt/input.rs) rejects Kernel Skill selections. Disable the route on disabled, shadowed, missing or uncertain Skill delivery. Supply current role context only on authorized Turns. Treat all model input as untrusted.
+
+Use the existing [talos binary](../../talos-rs/apps/tui/src/main.rs) and [talos-cli library](../../talos-rs/apps/cli/src/lib.rs). Add `swarm` under `Mode::Gateway`. The CLI makes typed SDK calls, prints structured receipts and exits. No Home lease or local database. UI clients call the same Gateway operations through their SDK. They never launch a shell or compose a coordinator Turn. See [command and state contracts](contracts.md).
+
+Both coordinators and members need independent capability checks. Verify Skill delivery, permitted CLI execution, launching Gateway reachability, caller binding and required workspace restrictions. Respect sandbox denial. If a role cannot run, explain why before dispatch. Never change Provider silently. Do not parse assistant prose or terminal output as commands.
+
+### Execution routes
+
+- A live, authorized same-Provider caller may use ordinary child control for bounded subtasks. A child has no independent peer authority. Changing a model cannot switch Providers.
+- **Proposed default.** For each confirmed assignment Service creates a dedicated, private member root on the same Computer with the approved Provider, model and permissions. This supports either Kernel or ACP without Team membership or a live parent. Gate dispatch on [Session isolation and workspace checks](contracts.md#execution-bindings). No generic `session/send` forwarding.
+- **Optional #295 integration.** Enable only after authorized Personal Agent routing exists. A Standard Session has no implied Team grant. Service needs explicit user authority to contact the recipient's Primary. The recipient chooses its own Work. Bind only an eligible executing Work, keep Primary free of shell execution and child spawning, and expose only authorized returns. Recheck Team restrictions on every hop. Swarm does not depend on this route.
+- Native ACP subagents remain provider-private. Swarm observes only the assigned participant's authorized results. CLI availability alone proves neither member identity nor permission to operate on another Session.

@@ -10,6 +10,7 @@ Run `python3 scripts/check_spec_registry.py --next feat` to display the next fea
 | --- | --- | --- |
 | feat-070 | [Talos Client and the Gateway API](feat-070-talos-client/design.md) | draft |
 | docs-001 | [ACP capability matrix](docs-001-acp-capability-matrix/design.md) | active |
+| feat-068 | [Session Swarm and shared board](feat-068-swarm-agent-teams/design.md) | draft |
 | feat-067 | [Agent Work and authorized Session communication](feat-067-agent-work/design.md) | draft |
 | feat-066 | [ACP capability completion for Codex, Claude and Agy](feat-066-acp-capability-completion/design.md) | implemented |
 | refactor-058 | [Extract the shared Agent Harness](refactor-058-harness-extraction/design.md) | active |
