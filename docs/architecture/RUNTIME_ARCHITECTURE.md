@@ -68,6 +68,14 @@ facts. Timeline positions reference those events by offset. Service refreshes
 child discovery, verifies positions and acknowledges delivery against the same
 Session generation. Only product notices have their own Timeline payload.
 
+Service authorizes Session resources. Harness binds them to an invocation and
+releases them with its guard. A child can inherit authorized file handles within
+the same workspace without receiving the parent’s automation authority.
+
+Base enables the Session scheduler on Server and Desktop. Service owns its
+timer, running state and shutdown. It waits for an in-flight scan before
+execution drains. Foreground commands can still advance their own automation.
+
 ## Multiple Agents and Agent Provider SPI
 
 User Agents, Agent Providers, and LLM Providers are separate concepts:

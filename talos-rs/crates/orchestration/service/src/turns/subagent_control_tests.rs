@@ -1,6 +1,6 @@
 use crate::test_support::turn::{
-    input_params, interrupt_params, open_journal, run_params, FakeMode, FakeProvider,
-    TestExecutionPort, TEST_AGENT_ID,
+    input_params, interrupt_params, noop_binder, open_journal, run_params, session_owner, FakeMode,
+    FakeProvider, TEST_AGENT_ID,
 };
 use crate::turns::create_agent_harness;
 use crate::turns::subagent::SubagentService;
@@ -16,7 +16,7 @@ async fn running_parent(
     bound_agent_id: Option<&str>,
 ) -> (
     tempfile::TempDir,
-    Arc<TestExecutionPort>,
+    (Arc<tokio_util::sync::DropGuard>, Box<dyn Send>),
     Arc<crate::turns::TurnService>,
     String,
     AgentCaller,
@@ -50,11 +50,10 @@ async fn running_parent(
         Some(home.path().to_owned()),
     ));
     let peer = uuid::Uuid::new_v4().to_string();
-    let host = Arc::new(TestExecutionPort::new(home.path()));
-    let session_gate = host.session_gate.clone();
-    let attachment = crate::turns::ExecutionAttachment::default();
-    let host_port: Arc<dyn crate::turns::LocalExecutionPort> = host.clone();
-    attachment.attach_host(&host_port).unwrap();
+    let session_owner = session_owner(home.path());
+    let session_gate = crate::turns::SessionGate::new(home.path().join("execution-admission"));
+    let host = crate::turns::ExecutionAttachment::default();
+    let lifetime = host.attach_host().unwrap();
     let capabilities = crate::turns::ExecutionCapabilities::live(
         crate::turns::JournalCapabilities {
             execution_store: store.clone(),
@@ -64,18 +63,17 @@ async fn running_parent(
                 home.path().to_owned(),
             )),
             session_gate,
-            session_owner: host.session_owner.clone(),
+            session_owner: session_owner.clone(),
             environment,
             peer_id: peer.clone(),
         },
         harnesses,
-        host.binder.clone(),
+        noop_binder(),
         Arc::new(talos_llm_provider::ReloadableLlmProviderRouter::new(
             Arc::new(|_| Err(TalosError::internal("unused test router"))),
         )),
-        host.finished.clone(),
+        lifetime.clone(),
         host.clone(),
-        attachment.clone(),
     );
     let storage = talos_store::in_memory_storage().await.unwrap();
     let session_store = Arc::new(
@@ -101,7 +99,7 @@ async fn running_parent(
         sessions,
         Default::default(),
     ));
-    attachment.attach_turns(&turns).unwrap();
+    host.attach_turns(&turns).unwrap();
     let caller = AgentCaller {
         provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: bound_agent_id.map(str::to_owned),
@@ -110,10 +108,23 @@ async fn running_parent(
     };
     let mut parent = run_params(caller.turn_ref(), "p");
     parent.context.session.bound_agent_id = caller.bound_agent_id.clone();
+    let files = Arc::new(super::resources::tests::UnusedFiles);
+    let guard = host
+        .resources()
+        .install(
+            LOCAL_COMPUTER_ID,
+            &parent.context.session,
+            crate::turns::SessionResources {
+                attachment_reader: files.clone(),
+                tool_image_store: files,
+                session_owner: None,
+            },
+        )
+        .unwrap();
     let service = SubagentService {
         session: parent.context.session.clone(),
         store: store.clone(),
-        execution: Some(Arc::new(attachment)),
+        execution: Some(Arc::new(host)),
     };
     let id = parent.context.identity();
     let _parent_settlement = turns
@@ -121,7 +132,7 @@ async fn running_parent(
         .start(id, async { Ok(parent) })
         .await
         .unwrap();
-    (home, host, turns, peer, caller, service)
+    (home, (lifetime, guard), turns, peer, caller, service)
 }
 
 #[tokio::test]
@@ -131,10 +142,13 @@ async fn child_operation_pins_the_original_attachment_only_until_release() {
     let attachment = service.execution.as_ref().unwrap();
     let (_execution, binder) = attachment.active(&service.session).unwrap();
     let weak_turns = Arc::downgrade(&turns);
+    let stopped = turns.core.stopped.clone();
     stop_parent(&turns, &peer, &caller).await;
     drop((host, turns));
+    assert!(!stopped.is_cancelled());
     assert!(attachment.active(&service.session).is_ok());
     drop(binder);
+    assert!(stopped.is_cancelled());
     assert!(weak_turns.upgrade().is_none());
     assert!(attachment.active(&service.session).is_err());
 }

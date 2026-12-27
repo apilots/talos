@@ -212,12 +212,12 @@ impl super::SessionToolControl {
             }
             _ => {}
         }
-        let (host, execution) = self.attachment.active_execution()?;
+        let (_lifetime, execution) = self.attachment.active_execution()?;
         let caller = caller.binding;
         let peer = execution
             .core
             .active_caller_peer(&caller, &request.caller)?;
-        let bind = host.local_resources();
+        let bind = execution.core.default_binder();
         execution
             .send_direct(None, &peer, send, Arc::new(move |session, _| bind(session)))
             .await

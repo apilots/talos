@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use talos_agent::ProviderInstanceKey;
 use talos_agent_api::AgentUserInput;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use tokio_util::sync::CancellationToken;
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 use super::session_gate::SessionGate;
 use super::{ExecutionCore, LocalResourceBinder, TurnService};
@@ -32,27 +32,33 @@ pub(crate) enum SettingsRefreshOutcome {
     Unsupported,
 }
 
-pub trait LocalExecutionPort: Send + Sync {
-    fn is_finished(&self) -> bool;
-    fn local_resources(&self) -> LocalResourceBinder;
-    fn child_resources(&self, parent: agent_protocol::AgentSessionContext) -> LocalResourceBinder;
-    fn has_automation_scheduler(&self) -> bool;
-    fn start_automation(
-        self: Arc<Self>,
-        automation: Arc<crate::automation::SessionAutomationService>,
-    );
-}
-
-/// Single-use, fail-closed attachment port for scoped in-process tool/subagent/automation calls.
+/// Single-use attachment for scoped in-process tool and subagent calls.
 #[derive(Clone, Default)]
 pub struct ExecutionAttachment {
     inner: Arc<ExecutionAttachmentInner>,
 }
 
-#[derive(Default)]
 struct ExecutionAttachmentInner {
-    host: OnceLock<Weak<dyn LocalExecutionPort>>,
+    lifetime: OnceLock<Weak<DropGuard>>,
+    stopped: CancellationToken,
+    resources: talos_harness::resources::InvocationResources,
+    scheduler: Arc<crate::automation::SessionScheduler>,
     services: OnceLock<AttachedServices>,
+}
+
+impl Default for ExecutionAttachmentInner {
+    fn default() -> Self {
+        let stopped = CancellationToken::new();
+        Self {
+            lifetime: OnceLock::new(),
+            scheduler: Arc::new(crate::automation::SessionScheduler::new(
+                stopped.child_token(),
+            )),
+            stopped,
+            resources: Default::default(),
+            services: OnceLock::new(),
+        }
+    }
 }
 
 struct AttachedServices {
@@ -61,19 +67,48 @@ struct AttachedServices {
 }
 
 impl ExecutionAttachment {
-    pub fn attach_host(&self, host: &Arc<dyn LocalExecutionPort>) -> TalosResult<()> {
-        self.inner.host.set(Arc::downgrade(host)).map_err(|_| {
+    pub fn attach_host(&self) -> TalosResult<Arc<DropGuard>> {
+        // Create only one guard: dropping a rejected second guard would stop the live host.
+        let mut installed = None;
+        self.inner.lifetime.get_or_init(|| {
+            let guard = Arc::new(self.inner.stopped.clone().drop_guard());
+            let weak = Arc::downgrade(&guard);
+            installed = Some(guard);
+            weak
+        });
+        installed.ok_or_else(|| {
             TalosError::new(ErrorCode::Conflict, "Execution host is already installed.")
         })
     }
 
+    pub fn stop_token(&self) -> CancellationToken {
+        self.inner.stopped.clone()
+    }
+
+    pub(super) fn resources(&self) -> &talos_harness::resources::InvocationResources {
+        &self.inner.resources
+    }
+
+    pub fn has_automation_scheduler(&self) -> bool {
+        self.inner.scheduler.is_running()
+    }
+
+    pub async fn stop_automation(&self) -> TalosResult<()> {
+        self.inner.scheduler.stop().await
+    }
+
+    pub async fn shutdown(&self) -> TalosResult<()> {
+        self.inner.stopped.cancel();
+        self.stop_automation().await
+    }
+
     pub(crate) fn attach_services(
         &self,
-        host: &Arc<dyn LocalExecutionPort>,
+        lifetime: &Arc<DropGuard>,
         turns: &Arc<TurnService>,
         automation: &Arc<crate::automation::SessionAutomationService>,
     ) -> TalosResult<()> {
-        if !Arc::ptr_eq(&self.active_host()?, host) {
+        if !Arc::ptr_eq(&self.active_host()?, lifetime) {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "Execution attachment belongs to another host.",
@@ -100,27 +135,25 @@ impl ExecutionAttachment {
     }
 
     pub(crate) fn is_host_bound(&self) -> bool {
-        self.inner.host.get().is_some()
+        self.inner.lifetime.get().is_some()
     }
 
     pub(crate) fn ensure_host_active(&self) -> TalosResult<()> {
-        if let Some(host) = self.inner.host.get() {
-            if host.upgrade().is_none_or(|h| h.is_finished()) {
-                return Err(TalosError::new(
-                    ErrorCode::ServiceUnavailable,
-                    "Execution entry has stopped.",
-                ));
-            }
+        if self.inner.stopped.is_cancelled() {
+            return Err(TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Execution entry has stopped.",
+            ));
         }
         Ok(())
     }
 
-    fn active_host(&self) -> TalosResult<Arc<dyn LocalExecutionPort>> {
+    fn active_host(&self) -> TalosResult<Arc<DropGuard>> {
         self.inner
-            .host
+            .lifetime
             .get()
             .and_then(Weak::upgrade)
-            .filter(|host| !host.is_finished())
+            .filter(|_| !self.inner.stopped.is_cancelled())
             .ok_or_else(|| {
                 TalosError::new(
                     ErrorCode::ServiceUnavailable,
@@ -131,7 +164,7 @@ impl ExecutionAttachment {
 
     pub(in crate::turns) fn active_execution(
         &self,
-    ) -> TalosResult<(Arc<dyn LocalExecutionPort>, Arc<TurnService>)> {
+    ) -> TalosResult<(Arc<DropGuard>, Arc<TurnService>)> {
         let host = self.active_host()?;
         let turns = self
             .inner
@@ -207,8 +240,7 @@ pub(crate) enum ExecutionMode {
         harnesses: crate::agents::InstanceHarnesses,
         resource_binder: LocalResourceBinder,
         llm_provider_router: Arc<dyn talos_llm_provider::LlmProviderRouter>,
-        stopped: CancellationToken,
-        host: Arc<dyn LocalExecutionPort>,
+        lifetime: Arc<DropGuard>,
         host_attachment: ExecutionAttachment,
     },
     #[cfg(any(test, feature = "test-support"))]
@@ -254,8 +286,7 @@ impl ExecutionCapabilities {
         harnesses: crate::agents::InstanceHarnesses,
         resource_binder: LocalResourceBinder,
         llm_provider_router: Arc<dyn talos_llm_provider::LlmProviderRouter>,
-        stopped: CancellationToken,
-        host: Arc<dyn LocalExecutionPort>,
+        lifetime: Arc<DropGuard>,
         host_attachment: ExecutionAttachment,
     ) -> Self {
         Self {
@@ -264,8 +295,7 @@ impl ExecutionCapabilities {
                 harnesses,
                 resource_binder,
                 llm_provider_router,
-                stopped,
-                host,
+                lifetime,
                 host_attachment,
             },
         }
@@ -357,7 +387,9 @@ impl ExecutionCapabilities {
 
     pub(crate) fn stop_token(&self) -> CancellationToken {
         match &self.mode {
-            ExecutionMode::Live { stopped, .. } => stopped.clone(),
+            ExecutionMode::Live {
+                host_attachment, ..
+            } => host_attachment.stop_token(),
             _ => CancellationToken::new(),
         }
     }
@@ -473,18 +505,20 @@ impl ExecutionCapabilities {
         None
     }
 
-    pub(crate) fn host(&self) -> Option<&Arc<dyn LocalExecutionPort>> {
-        match &self.mode {
-            ExecutionMode::Live { host, .. } => Some(host),
-            _ => None,
-        }
+    pub(crate) fn live_scheduler(
+        &self,
+    ) -> Option<(Arc<DropGuard>, Arc<crate::automation::SessionScheduler>)> {
+        self.live_attachment()
+            .map(|(attachment, lifetime)| (lifetime, attachment.inner.scheduler.clone()))
     }
 
-    pub(crate) fn host_attachment(&self) -> Option<&ExecutionAttachment> {
+    pub(crate) fn live_attachment(&self) -> Option<(ExecutionAttachment, Arc<DropGuard>)> {
         match &self.mode {
             ExecutionMode::Live {
-                host_attachment, ..
-            } => Some(host_attachment),
+                host_attachment,
+                lifetime,
+                ..
+            } => Some((host_attachment.clone(), lifetime.clone())),
             _ => None,
         }
     }
@@ -655,14 +689,14 @@ impl ExecutionCapabilities {
                 harnesses,
                 resource_binder,
                 llm_provider_router,
-                stopped,
+                host_attachment,
                 ..
             } => {
                 apply_journal(&mut core, journal);
                 core.harnesses = Some(harnesses);
                 core.resource_binder = Some(resource_binder);
                 router = Some(llm_provider_router);
-                core.stopped = stopped;
+                core.stopped = host_attachment.stop_token();
             }
             #[cfg(any(test, feature = "test-support"))]
             ExecutionMode::TestFixture(fixture) => {
@@ -685,14 +719,19 @@ impl talos_harness::subagent::ChildExecution for ExecutionAttachment {
         &self,
         parent: &agent_protocol::AgentSessionContext,
     ) -> TalosResult<(talos_harness::Execution, super::LocalResourceBinder)> {
-        let (host, turns) = self.active_execution()?;
+        let (lifetime, turns) = self.active_execution()?;
+        let resources = self.resources().clone();
         let execution = turns.execution();
         let parent = parent.clone();
         // Nested control calls upgrade both weak references again during admission.
         // Keep the original attachment alive only for this child operation.
         let bind: LocalResourceBinder = Arc::new(move |session| {
-            let _turns = &turns;
-            host.child_resources(parent.clone())(session)
+            let _lifetime = &lifetime;
+            let result = turns
+                .core
+                .ensure_active()
+                .and_then(|()| resources.inherit(&parent, talos_types::LOCAL_COMPUTER_ID, session));
+            Box::pin(std::future::ready(result))
         });
         Ok((execution, bind))
     }

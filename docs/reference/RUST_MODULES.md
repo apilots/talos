@@ -24,7 +24,7 @@ The Harness owns execution state. Agent Core, Kernel and Provider adapters have
 no dependency on Store or SQL. A Provider can hold live Session handles.
 
 - `crates/agent/harness/` (`talos-harness`) owns local admission, Subagent
-  control, invocation and recovery. It implements `ExecutionEventJournal`
+  control, invocation resource binding, cleanup and recovery. It implements `ExecutionEventJournal`
   through the existing execution Store.
 - `crates/agent/core/` (`talos-agent`): strictly stateless `AgentProvider` SPI,
   `ProviderInstanceKey`, `ExecutionEventJournal` dependency-inversion trait, and
@@ -63,7 +63,7 @@ no dependency on Store or SQL. A Provider can hold live Session handles.
   feature-gated `test_support/`, and seven core domains:
   1. `agents/` (user-defined Agents, catalog, definitions, `RetiredHarnesses` single shutdown owner, `RuntimeAgentFactory` trait and concrete `ProviderBinder`),
   2. `sessions/` (CRUD, settings, history, title retention `title.rs`, Dream maintenance `dream.rs`, `send.rs`, `fork.rs`, child tree, deletion),
-  3. `turns/` (authorized Turn commands, resource binding, Session tools, Timeline delivery, product settlement, Dream and reflection),
+  3. `turns/` (authorized Turn commands, resource policy, Session tools, Timeline delivery, product settlement, Dream and reflection),
   4. `timeline/` (strictly read-only Store queries, cursor, subscription, post-commit replay/broadcast, snapshot),
   5. `automation/` (goals, jobs, scheduler, actions, dispatch),
   6. `workspace/` (`fs/`, `worktree/`, `memory/`, `skills/`, `docs/`),

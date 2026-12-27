@@ -257,7 +257,7 @@ async fn existing_session_start_turn_rejects_a_project_override() {
 
 #[tokio::test]
 async fn live_attachment_rejects_foreign_and_duplicate_hosts_without_replacing_services() {
-    use crate::test_support::turn::{TestDefinitionsRuntime, TestExecutionPort};
+    use crate::test_support::turn::TestDefinitionsRuntime;
     use talos_store::node::NodeStore;
 
     let home = tempfile::tempdir().unwrap();
@@ -290,10 +290,10 @@ async fn live_attachment_rejects_foreign_and_duplicate_hosts_without_replacing_s
     };
     let caps = runtime.capabilities(&uuid::Uuid::new_v4().to_string());
     let mut foreign = caps.clone();
-    let crate::turns::ExecutionMode::Live { host, .. } = &mut foreign.mode else {
+    let crate::turns::ExecutionMode::Live { lifetime, .. } = &mut foreign.mode else {
         unreachable!()
     };
-    *host = Arc::new(TestExecutionPort::new(home.path()));
+    *lifetime = Arc::new(tokio_util::sync::CancellationToken::new().drop_guard());
     assert!(assemble(foreign)
         .err()
         .unwrap()
@@ -316,6 +316,9 @@ async fn live_attachment_rejects_foreign_and_duplicate_hosts_without_replacing_s
         )
         .await
         .unwrap();
+    service.start_session_automation().unwrap();
+    runtime.attachment.stop_automation().await.unwrap();
+    assert!(!runtime.attachment.stop_token().is_cancelled());
     runtime.shutdown().await.unwrap();
     assert!(runtime.attachment.session_automation().is_err());
     assert!(service

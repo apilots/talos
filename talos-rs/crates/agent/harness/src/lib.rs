@@ -9,6 +9,7 @@ mod instances;
 mod invocation;
 pub mod queue;
 mod recovery;
+pub mod resources;
 pub mod session_gate;
 mod settlement;
 pub mod subagent;

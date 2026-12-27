@@ -76,9 +76,9 @@ impl TalosService {
                 }
             )
             && !self
-                .execution_host
+                .session_automation
                 .as_ref()
-                .is_some_and(|host| host.has_automation_scheduler())
+                .is_some_and(|automation| automation.has_automation_scheduler())
         {
             return Err(TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,

@@ -1,28 +1,25 @@
 //! In-process boundary lifecycle for an existing execution runtime.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_service::automation::SessionAutomationService;
 use talos_service::turns::{
-    ExecutionCapabilities, JournalCapabilities, LocalExecutionPort, LocalResourceBinder,
-    ResourceBindings, SessionGate,
+    ExecutionAttachment, ExecutionCapabilities, JournalCapabilities, LocalResourceBinder,
+    SessionGate,
 };
-use tokio_util::sync::CancellationToken;
+use tokio_util::sync::DropGuard;
 
-/// Local host execution boundary owning one execution lifecycle and its resource ports.
+/// Assembles a single local execution entry and coordinates its shutdown.
 pub struct ExecutionHost {
     pub(crate) attached: AtomicBool,
     pub(crate) delivery_drain: tokio::sync::OnceCell<TalosResult<()>>,
     pub(crate) session_owner: talos_run_control::SessionOwner,
     pub(crate) session_gate: SessionGate,
     pub(crate) environment: Arc<dyn agent_protocol::NodeEnvironment>,
-    pub(crate) binder: LocalResourceBinder,
-    pub(crate) resources: Option<ResourceBindings>,
-    pub(crate) finished: CancellationToken,
-    pub(crate) kind: talos_error::SessionOwnerKind,
-    pub(crate) scheduler_stop: CancellationToken,
-    pub(crate) scheduler: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    pub(crate) attachment: ExecutionAttachment,
+    lifetime: Arc<DropGuard>,
+    binder: LocalResourceBinder,
+    kind: talos_error::SessionOwnerKind,
 }
 
 impl ExecutionHost {
@@ -30,134 +27,24 @@ impl ExecutionHost {
         self.session_owner.clone()
     }
 
-    pub(crate) fn local_resources(&self) -> LocalResourceBinder {
-        self.binder.clone()
-    }
-
-    pub(crate) fn child_resources(
-        &self,
-        parent: agent_protocol::AgentSessionContext,
-    ) -> LocalResourceBinder {
-        let Some(resources) = self.resources.clone() else {
-            return self.local_resources();
-        };
-        let finished = self.finished.clone();
-        Arc::new(move |session| {
-            let result = if finished.is_cancelled() {
-                Err(TalosError::new(
-                    ErrorCode::ServiceUnavailable,
-                    "Execution entry has stopped.",
-                ))
-            } else {
-                resources.inherit(&parent, talos_types::LOCAL_COMPUTER_ID, session, None)
-            };
-            Box::pin(std::future::ready(result))
-        })
-    }
-
-    /// Observe local shutdown; embedded execution has no network listener task.
     pub async fn stopped(&self) {
-        self.finished.cancelled().await;
+        self.attachment.stop_token().cancelled().await;
     }
 
     pub fn is_finished(&self) -> bool {
-        self.finished.is_cancelled()
+        self.attachment.stop_token().is_cancelled()
     }
 
     pub fn has_automation_scheduler(&self) -> bool {
-        self.scheduler
-            .lock()
-            .expect("automation scheduler lock")
-            .as_ref()
-            .is_some_and(|handle| !handle.is_finished())
+        self.attachment.has_automation_scheduler()
     }
 
-    /// Stop the single Session automation scheduler and await any in-flight scan tick.
     pub async fn stop_automation(&self) -> TalosResult<()> {
-        self.scheduler_stop.cancel();
-        let handle = self
-            .scheduler
-            .lock()
-            .expect("automation scheduler lock")
-            .take();
-        if let Some(handle) = handle {
-            if let Err(error) = handle.await {
-                if error.is_panic() {
-                    return Err(TalosError::internal_with_source(
-                        "Session automation scheduler task panicked.",
-                        error,
-                    ));
-                }
-            }
-        }
-        Ok(())
+        self.attachment.stop_automation().await
     }
 
     pub async fn shutdown(&self) -> TalosResult<()> {
-        self.finished.cancel();
-        self.stop_automation().await
-    }
-
-    pub(crate) fn start_automation(self: &Arc<Self>, automation: Arc<SessionAutomationService>) {
-        let mut slot = self.scheduler.lock().expect("automation scheduler lock");
-        if self.finished.is_cancelled() || self.scheduler_stop.is_cancelled() || slot.is_some() {
-            return;
-        }
-        let weak_host = Arc::downgrade(self);
-        let weak_automation = Arc::downgrade(&automation);
-        let stopped = self.scheduler_stop.clone();
-        let handle = tokio::spawn(async move {
-            let mut timer = tokio::time::interval(std::time::Duration::from_secs(1));
-            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            timer.tick().await;
-            loop {
-                tokio::select! {
-                    _ = stopped.cancelled() => return,
-                    _ = timer.tick() => {}
-                }
-                let (Some(host), Some(automation)) =
-                    (weak_host.upgrade(), weak_automation.upgrade())
-                else {
-                    return;
-                };
-                if let Err(error) = automation
-                    .scan_automation_at(&host.binder, chrono::Utc::now().timestamp())
-                    .await
-                {
-                    talos_logging::report_error(&error);
-                }
-            }
-        });
-        *slot = Some(handle);
-    }
-}
-
-impl LocalExecutionPort for ExecutionHost {
-    fn is_finished(&self) -> bool {
-        ExecutionHost::is_finished(self)
-    }
-
-    fn local_resources(&self) -> LocalResourceBinder {
-        ExecutionHost::local_resources(self)
-    }
-
-    fn child_resources(&self, parent: agent_protocol::AgentSessionContext) -> LocalResourceBinder {
-        ExecutionHost::child_resources(self, parent)
-    }
-
-    fn has_automation_scheduler(&self) -> bool {
-        self.has_automation_scheduler()
-    }
-
-    fn start_automation(self: Arc<Self>, automation: Arc<SessionAutomationService>) {
-        ExecutionHost::start_automation(&self, automation);
-    }
-}
-
-impl Drop for ExecutionHost {
-    fn drop(&mut self) {
-        self.scheduler_stop.cancel();
-        self.finished.cancel();
+        self.attachment.shutdown().await
     }
 }
 
@@ -200,18 +87,11 @@ impl crate::assembly::ExecutionRuntime {
             session_owner,
             session_gate,
             environment: manager,
+            attachment: self.resource_bindings.attachment.clone(),
+            lifetime: self.resource_bindings.attachment.attach_host()?,
             binder: self.resource_binder(talos_types::LOCAL_COMPUTER_ID),
-            resources: Some(self.resource_bindings.clone()),
-            finished: CancellationToken::new(),
             kind: session_kind,
-            scheduler_stop: CancellationToken::new(),
-            scheduler: Mutex::new(None),
         });
-        let host_port: Arc<dyn LocalExecutionPort> = host.clone();
-        self.resource_bindings
-            .attachment
-            .attach_host(&host_port)
-            .map_err(|_| TalosError::internal("Execution host already installed"))?;
         *host_slot = Some(host.clone());
         Ok(host)
     }
@@ -245,10 +125,9 @@ impl crate::assembly::ExecutionRuntime {
                 peer_id: peer_id.to_owned(),
             },
             self.harnesses.clone(),
-            host.local_resources(),
+            host.binder.clone(),
             self.llm_provider_router.clone(),
-            host.finished.clone(),
-            host.clone(),
+            host.lifetime.clone(),
             self.resource_bindings.attachment.clone(),
         ))
     }
@@ -357,7 +236,7 @@ pub(crate) mod tests {
             .err()
             .unwrap()
             .is_code(ErrorCode::Conflict));
-        let retained = first.local_resources();
+        let retained = first.binder.clone();
         drop(first);
         drop(second);
         drop(runtime);

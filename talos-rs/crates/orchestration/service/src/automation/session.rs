@@ -28,6 +28,10 @@ pub(crate) enum AutomationCaller<'a> {
 }
 #[derive(Clone)]
 pub struct SessionAutomationService {
+    pub(crate) live: Option<(
+        Arc<tokio_util::sync::DropGuard>,
+        Arc<super::SessionScheduler>,
+    )>,
     pub(crate) store: SqliteExecutionAutomationStore,
     pub(crate) execution: Arc<SqliteExecutionStore>,
     pub(crate) sessions: Arc<SessionService>,
@@ -52,6 +56,7 @@ impl SessionAutomationService {
         resolver: Arc<dyn AutomationSkillResolver>,
     ) -> Self {
         Self {
+            live: None,
             store,
             execution,
             sessions,

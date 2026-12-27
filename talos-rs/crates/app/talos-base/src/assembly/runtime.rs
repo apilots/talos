@@ -662,7 +662,7 @@ impl ExecutionRuntime {
             host.session_gate.clone(),
             Some(self.execution_store.clone()),
             host.session_owner(),
-            host.finished.clone(),
+            host.attachment.stop_token(),
             false,
         ))
     }

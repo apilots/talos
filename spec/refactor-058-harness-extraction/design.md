@@ -19,7 +19,7 @@ app/talos-base/             Host composition, concrete Providers and shutdown
 connections/                Computer directory, leases and Relay edge
 gateway/                    Protocol adapters and Gateway
 orchestration/
-  service/src/              Product facade, access, Agent definitions and resources
+  service/src/              Product facade, access, Agent definitions and resource policy
     sessions/               Session CRUD, scope, history and settings
     turns/                  Public Turn commands and product settlement
     automation/             Goal and Loop policy, schedules and receipts
@@ -39,6 +39,7 @@ agent/
     queue/                  Reservation, dispatch, Steer and release
     invocation/             DefaultAgentHarness<P> and journal integration
     context.rs              Execution context and resource binders
+    resources.rs            Invocation bindings, child inheritance and release
     recovery.rs             Interrupted execution and journal replay
   kernel/                   Built-in execution engine
   provider-kernel/          Kernel adapter
@@ -68,7 +69,7 @@ The public surface of the extracted crate consists of the operations its callers
 | Existing responsibility | Service and host retain | Harness takes |
 | --- | --- | --- |
 | [Turn start](https://github.com/apilots/talos/blob/5a60a587cd46fce9696c557ea2bdc6e97d4c0f76/talos-rs/crates/orchestration/service/src/turns/start.rs) and [admission](https://github.com/apilots/talos/blob/5a60a587cd46fce9696c557ea2bdc6e97d4c0f76/talos-rs/crates/orchestration/service/src/turns/admission.rs) | Actor, scope, first Session creation, product rollback, configuration and authorization | Pin and verify the Session, reserve capacity, replay the command, run the pre-commit guard and start the invocation |
-| [ExecutionCore](https://github.com/apilots/talos/blob/5a60a587cd46fce9696c557ea2bdc6e97d4c0f76/talos-rs/crates/orchestration/service/src/turns/driver.rs) and [resources](https://github.com/apilots/talos/blob/5a60a587cd46fce9696c557ea2bdc6e97d4c0f76/talos-rs/crates/orchestration/service/src/turns/resources.rs) | Definition updates, workspace and file policy, preparation of trusted resource bindings and product tool controls | Bound instance lookup, Session handles, resource guard lifetime, cancellation and cleanup |
+| [ExecutionCore](https://github.com/apilots/talos/blob/5a60a587cd46fce9696c557ea2bdc6e97d4c0f76/talos-rs/crates/orchestration/service/src/turns/driver.rs) and [resources](https://github.com/apilots/talos/blob/5a60a587cd46fce9696c557ea2bdc6e97d4c0f76/talos-rs/crates/orchestration/service/src/turns/resources.rs) | Definition updates, workspace and file authorization, tool policy | Bound instance lookup, Session handles, resource binding and inheritance, cancellation and cleanup |
 | [Queue](https://github.com/apilots/talos/blob/5a60a587cd46fce9696c557ea2bdc6e97d4c0f76/talos-rs/crates/orchestration/service/src/turns/queue/dispatch.rs) and [live input](https://github.com/apilots/talos/blob/5a60a587cd46fce9696c557ea2bdc6e97d4c0f76/talos-rs/crates/orchestration/service/src/turns/invocation/input.rs) | User commands, automatic dispatch eligibility and product notifications | Ordered reservation, start or Steer, durable admission, Provider delivery and release on rejection |
 | [Invocation](https://github.com/apilots/talos/blob/5a60a587cd46fce9696c557ea2bdc6e97d4c0f76/talos-rs/crates/orchestration/service/src/turns/invocation/mod.rs) | Provider construction in the host, model and permission choices in product policy | Execute, suspend, resume, compact, fork native state, drain and shut down through the existing Provider SPI |
 | [Completion](https://github.com/apilots/talos/blob/5a60a587cd46fce9696c557ea2bdc6e97d4c0f76/talos-rs/crates/orchestration/service/src/turns/completion.rs) and [recovery](https://github.com/apilots/talos/blob/5a60a587cd46fce9696c557ea2bdc6e97d4c0f76/talos-rs/crates/orchestration/service/src/turns/recovery.rs) | Delivery cursor, Timeline visibility, notices, Agent metadata, title, memory eligibility, Goal and Loop settlement | Durable execution events, terminal and waiting facts, interrupted execution and journal replay |
@@ -87,9 +88,13 @@ Split mixed files by the responsibilities above. Move the execution portion of `
 
 Move the existing `InstanceHarnesses` lookup and `create_agent_harness` factory together. Keep definition changes and Provider selection in Service. Harness is stateful and accesses Store directly. Core remains stateless with respect to product and execution storage. Check direct dependencies on SQL, product crates, files, memory, model implementations and concrete Providers separately from the allowed Store edge.
 
-Keep `ResourceBindings`, file access, title generation, reflection, workspace services and `SessionToolControl` on the product side. Reuse `AgentWorkspaceLock` when an execution operation needs the workspace guard. Keep read-only queue inspection separate from mutating recovery. Retain product authorization before dispatch. Avoid a callback per Service method.
+Keep file access, tool policy, title generation, reflection, workspace services and `SessionToolControl` in Service. Reuse `AgentWorkspaceLock` for workspace guards. Keep read-only queue inspection separate from mutating recovery.
 
-Keep the automation scheduler and tool policy in Service. The [existing attachment](https://github.com/apilots/talos/blob/5a60a587cd46fce9696c557ea2bdc6e97d4c0f76/talos-rs/crates/orchestration/service/src/turns/context.rs) holds weak references to both Turn and automation services. Keep product references on the Service side. Give child control only the execution handle and bound child resources. Move execution-specific attachment and handle types into Harness. Keep host composition in `talos-base` and pass resource guards into execution. The host wires product consumers without a strong ownership cycle. Reuse existing completion notifications and durable facts. No general event bus, new scheduler or parallel facade.
+### Resource and scheduler ownership
+
+Remove the host callback interface. Base assembles one live runtime. Service validates Session, Agent, Provider and workspace identity before granting file handles. Harness binds those handles for the invocation, owns the single active resource map and releases the binding on guard drop. A child inherits the parent's authorized file handles only within its workspace and receives no parent automation authority. Preserve live attachment checks and keep the resources needed by detached child admission alive through that operation.
+
+Service owns the one Goal and Loop scheduler, including its running state, stop signal and in-flight scan. Base enables it on Server and Desktop only. Keep foreground advancement and the external scheduler check. Stop scheduling and join the active scan before draining execution and delivery. Direct shutdown must also stop scheduling. Do not add a second scheduler, liveness flag or Store.
 
 ## Subagent behavior
 

@@ -3,7 +3,7 @@
 [完整模块说明](RUST_MODULES.md) · [Cargo 工作区成员](../../talos-rs/Cargo.toml)
 
 `common` 维护共享类型、模型接入、文件系统和 Prompt。工具、浏览器与沙箱权限在 `action`，
-记忆类型定义在 `cognition`。`agent/harness`（`talos-harness`）持有执行状态，直接通过 Store 实现 `ExecutionEventJournal`。
+记忆类型定义在 `cognition`。`agent/harness`（`talos-harness`）持有执行状态，负责资源绑定、继承和释放，直接通过 Store 实现 `ExecutionEventJournal`。
 `agent/core`（`talos-agent`）提供无状态的 `AgentProvider` SPI 与 `ProviderInstanceKey`。
 Core、Kernel 和 Provider 适配器均不依赖 Store 或 SQL。
 
@@ -11,7 +11,7 @@ Core、Kernel 和 Provider 适配器均不依赖 Store 或 SQL。
 `conf/migrations/sqlite/0001_init.sql`（`sessions` 仅持久化 `provider_kind`、可选 `bound_agent_id` 由 `agents.conversation_session_id = COALESCE(tree_root_session_id, session_key)` 只读派生、`projects`、`agent_nodes` 本地归属缓存等）、Turn JSONL（`TALOS_HOME/data/history/`）、
 `turn_usage` 用量记账、`memory` FTS5、`files` 目录、起始于 `1 << 50` 的 `timeline`
 序列及旧库只读拒绝；`orchestration/service`（`talos-service`）零依赖具体 Provider/LLM crate，围绕 `service.rs` 与根域模块（`access/`、`account/`、`computer/`、`config/`、`desktop/`、`file/`、`model/`、`profile/`、`project/`）及七个核心域组织单节点编排：
-`agents/`（含 `RetiredHarnesses` 与 `RuntimeAgentFactory`/`ProviderBinder`）、`sessions/`（含 Dream 维护 `dream.rs`、`title.rs`、`send.rs`、`fork.rs`）、`turns/`（Turn 业务入口、资源绑定、Session 工具、Timeline 投递、业务结算和记忆维护）、`timeline/`（严格只读查询与提交后广播）、`automation/`、`workspace/` 与 `plugins/`。
+`agents/`（含 `RetiredHarnesses` 与 `RuntimeAgentFactory`/`ProviderBinder`）、`sessions/`（含 Dream 维护 `dream.rs`、`title.rs`、`send.rs`、`fork.rs`）、`turns/`（Turn 业务入口、资源授权、Session 工具、Timeline 投递、业务结算和记忆维护）、`timeline/`（严格只读查询与提交后广播）、`automation/`、`workspace/` 与 `plugins/`。
 
 `connections/talos-connections`（及 `bin/talos-connections`）为独立连接面（零业务表），
 通过 `connections.base_url` 配置；`connectionsEndpoint` 是 Desktop 返回字段，不是 YAML 配置键。基于单一 `RELAY_VERSION = 1` 协议提供权威 Computer 注册与目录、租约权威、Preview 子域路由、内存 OAuth state-hash 回调路由与

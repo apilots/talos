@@ -6,7 +6,7 @@ use crate::computer::Manager;
 use crate::config::ConfigReloadPlan;
 use crate::plugins::PluginManagerService;
 use crate::test_support::turn::{
-    context, open_journal, FakeMode, FakeProvider, TestExecutionPort, TEST_AGENT_ID,
+    context, noop_binder, open_journal, session_owner, FakeMode, FakeProvider, TEST_AGENT_ID,
 };
 use crate::turns::LocalResourceBinder;
 use agent_protocol::{
@@ -101,7 +101,8 @@ impl AutomationSkillResolver for TestSkills {
 }
 
 struct HostFixture {
-    host: Arc<TestExecutionPort>,
+    host: crate::turns::ExecutionAttachment,
+    session_gate: crate::turns::SessionGate,
     provider: FakeProvider,
     service: crate::TalosService,
     manager: Arc<Manager>,
@@ -193,11 +194,11 @@ impl HostFixture {
                 ))),
         );
         let data_dir = settings.read().unwrap().talos_paths().data_dir.clone();
-        let host = Arc::new(TestExecutionPort::new(&data_dir));
+        let session_owner = session_owner(&data_dir);
+        let session_gate = crate::turns::SessionGate::new(data_dir.join("execution-admission"));
+        let host = crate::turns::ExecutionAttachment::default();
+        let lifetime = host.attach_host().unwrap();
         let peer = uuid::Uuid::new_v4().to_string();
-        let attachment = crate::turns::ExecutionAttachment::default();
-        let host_port: Arc<dyn crate::turns::LocalExecutionPort> = host.clone();
-        attachment.attach_host(&host_port).unwrap();
         let caps = crate::turns::ExecutionCapabilities::live(
             crate::turns::JournalCapabilities {
                 execution_store: store.clone(),
@@ -206,19 +207,18 @@ impl HostFixture {
                     store.clone(),
                     home.to_owned(),
                 )),
-                session_gate: host.session_gate.clone(),
-                session_owner: host.session_owner.clone(),
+                session_gate: session_gate.clone(),
+                session_owner: session_owner.clone(),
                 environment: manager.clone(),
                 peer_id: peer,
             },
             harnesses,
-            host.binder.clone(),
+            noop_binder(),
             Arc::new(talos_llm_provider::ReloadableLlmProviderRouter::new(
                 Arc::new(|_| Err(TalosError::internal("unused test router"))),
             )),
-            host.finished.clone(),
+            lifetime,
             host.clone(),
-            attachment,
         );
         let agents = Arc::new(SqliteAgentStore::new(storage.clone()));
         let cfg_snapshot = settings.read().unwrap().clone();
@@ -229,7 +229,7 @@ impl HostFixture {
         )
         .await;
         let service = service.with_agent_management(agents.clone());
-        service.set_session_owner(host.session_owner.clone());
+        service.set_session_owner(session_owner.clone());
         service
             .install_session_automation(sessions.automation_store())
             .unwrap();
@@ -238,8 +238,9 @@ impl HostFixture {
             .unwrap()
             .set_skill_resolver(Arc::new(TestSkills(None)));
         Self {
-            binder: host.binder.clone(),
+            binder: noop_binder(),
             host,
+            session_gate,
             provider,
             service,
             manager,
@@ -422,7 +423,7 @@ async fn foreground_loop_runs_twice_without_claiming_other_work() {
     tick(first_due).await.unwrap();
     tokio::time::timeout(Duration::from_secs(5), async {
         while f.store.active_turn_state(sid).await.unwrap().is_some()
-            || f.host.session_gate.is_reserved(sid)
+            || f.session_gate.is_reserved(sid)
         {
             tokio::task::yield_now().await;
         }

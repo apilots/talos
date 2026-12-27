@@ -54,7 +54,6 @@ pub struct TalosService {
     pub(crate) session_automation: Option<Arc<crate::automation::SessionAutomationService>>,
     pub(crate) product_automation:
         Arc<std::sync::OnceLock<talos_store::automation::goal_loop::SqliteAutomationStore>>,
-    pub(crate) execution_host: Option<Arc<dyn crate::turns::LocalExecutionPort>>,
 }
 
 impl TalosService {
@@ -85,8 +84,8 @@ impl TalosService {
     }
 
     pub fn start_session_automation(&self) -> ServiceResult<()> {
-        if let (Some(host), Some(automation)) = (&self.execution_host, &self.session_automation) {
-            host.clone().start_automation(automation.clone());
+        if let Some(automation) = &self.session_automation {
+            automation.start_scheduler();
         }
         Ok(())
     }
@@ -143,7 +142,7 @@ impl TalosService {
         user_service: Arc<dyn UserService>,
         capabilities: crate::turns::ExecutionCapabilities,
     ) -> ServiceResult<Self> {
-        let attachment = capabilities.host_attachment().cloned();
+        let attachment = capabilities.live_attachment();
         let service = Self::assemble(
             nodes,
             session_store,
@@ -154,15 +153,13 @@ impl TalosService {
             user_service,
             capabilities,
         );
-        if let Some(attachment) = attachment {
-            let (Some(host), Some(automation)) =
-                (&service.execution_host, &service.session_automation)
-            else {
+        if let Some((attachment, lifetime)) = attachment {
+            let Some(automation) = &service.session_automation else {
                 return Err(talos_error::TalosError::internal(
                     "Live execution services are incomplete.",
                 ));
             };
-            attachment.attach_services(host, &service.turns, automation)?;
+            attachment.attach_services(&lifetime, &service.turns, automation)?;
         }
         Ok(service)
     }
@@ -193,7 +190,7 @@ impl TalosService {
             project_store.clone(),
             Some(nodes.clone()),
         );
-        let execution_host = capabilities.host().cloned();
+        let live = capabilities.live_scheduler();
         let execution_store = capabilities.execution_store().cloned();
         let environment = capabilities.environment().cloned();
         let turns = Arc::new(TurnService::new(
@@ -203,13 +200,15 @@ impl TalosService {
             execution_gate.clone(),
         ));
         let session_automation = execution_store.map(|store| {
-            Arc::new(crate::automation::SessionAutomationService::new(
+            let mut automation = crate::automation::SessionAutomationService::new(
                 talos_store::SqliteExecutionAutomationStore::new(store.clone()),
                 store,
                 sessions.clone(),
                 turns.clone(),
                 crate::automation::local_skills(environment),
-            ))
+            );
+            automation.live = live;
+            Arc::new(automation)
         });
         let files = Arc::new(FileGateway::new(
             base_config.storage.files.limits.clone(),
@@ -223,7 +222,6 @@ impl TalosService {
             native_jobs: Default::default(),
             session_automation,
             product_automation: Default::default(),
-            execution_host,
             oauth_relay_origin: base_config.connections.base_url.clone(),
             runtime_policy: talos_types::RuntimePolicy::SharedServer,
             oauth_routes: Arc::default(),

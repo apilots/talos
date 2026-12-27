@@ -30,9 +30,7 @@ pub(crate) use context::{
     validate_retry_request, PreparedTurnSubmission, SettingsRefreshOutcome, StartTurnPatch,
     TurnRetryParams, TurnSubmission,
 };
-pub use context::{
-    ExecutionAttachment, ExecutionCapabilities, JournalCapabilities, LocalExecutionPort,
-};
+pub use context::{ExecutionAttachment, ExecutionCapabilities, JournalCapabilities};
 #[cfg(test)]
 pub(crate) use context::{ExecutionMode, TestExecutionCapabilities};
 pub(crate) use delivery::DeliveryTracker;

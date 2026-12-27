@@ -3,7 +3,7 @@ use super::*;
 use crate::computer::Manager;
 use crate::plugins::PluginManagerService;
 use crate::test_support::turn::{
-    context, open_journal, FakeMode, FakeProvider, TestAgentFactory, TestExecutionPort,
+    context, noop_binder, open_journal, session_owner, FakeMode, FakeProvider, TestAgentFactory,
     TEST_AGENT_ID,
 };
 use std::sync::RwLock;
@@ -49,7 +49,7 @@ where
 }
 
 struct OwnerFixture {
-    host: Arc<TestExecutionPort>,
+    host: crate::turns::ExecutionAttachment,
     provider: FakeProvider,
     service: crate::TalosService,
     sessions: Arc<SqliteSessionStore>,
@@ -156,10 +156,10 @@ async fn execution_host(
             ))),
     );
     let data_dir = settings.read().unwrap().talos_paths().data_dir.clone();
-    let host = Arc::new(TestExecutionPort::new(&data_dir));
-    let attachment = crate::turns::ExecutionAttachment::default();
-    let host_port: Arc<dyn crate::turns::LocalExecutionPort> = host.clone();
-    attachment.attach_host(&host_port).unwrap();
+    let session_owner = session_owner(&data_dir);
+    let session_gate = crate::turns::SessionGate::new(data_dir.join("execution-admission"));
+    let host = crate::turns::ExecutionAttachment::default();
+    let lifetime = host.attach_host().unwrap();
     let capabilities = crate::turns::ExecutionCapabilities::live(
         crate::turns::JournalCapabilities {
             execution_store: store.clone(),
@@ -168,19 +168,18 @@ async fn execution_host(
                 store,
                 home.path().to_owned(),
             )),
-            session_gate: host.session_gate.clone(),
-            session_owner: host.session_owner.clone(),
+            session_gate: session_gate.clone(),
+            session_owner: session_owner.clone(),
             environment: manager.clone(),
             peer_id: peer.to_owned(),
         },
         harnesses,
-        host.binder.clone(),
+        noop_binder(),
         Arc::new(talos_llm_provider::ReloadableLlmProviderRouter::new(
             Arc::new(|_| Err(TalosError::internal("unused test router"))),
         )),
-        host.finished.clone(),
+        lifetime,
         host.clone(),
-        attachment,
     );
     let storage = Arc::new(
         SqliteStorage::new_with_max_connections(":memory:", 1)
@@ -213,7 +212,7 @@ async fn execution_host(
     )
     .unwrap()
     .with_agent_management(agent_store.clone());
-    service.set_session_owner(host.session_owner.clone());
+    service.set_session_owner(session_owner.clone());
     service
         .install_session_automation(session_store.automation_store())
         .unwrap();
@@ -304,6 +303,10 @@ async fn external_start_requires_a_live_scheduler_before_mutation() {
         .await
         .unwrap();
     assert!(result.created_object.is_some());
+    assert!(fixture.host.has_automation_scheduler());
+    drop(fixture.service);
+    assert!(fixture.host.stop_token().is_cancelled());
+    assert!(!fixture.host.has_automation_scheduler());
     fixture.host.shutdown().await.unwrap();
 }
 
@@ -329,7 +332,7 @@ async fn exercise_local() {
     .await;
     let automation = fixture.service.automation().unwrap().clone();
     // Installing the driver must NOT start the automation scheduler automatically.
-    assert!(fixture.host.scheduler.lock().unwrap().is_none());
+    assert!(!automation.has_automation_scheduler());
 
     let mut initial = context(AgentTurnRef::new("autonomous", ""));
     initial.model_selection =
