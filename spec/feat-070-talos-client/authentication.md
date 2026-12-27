@@ -6,7 +6,7 @@
 
 Each Server is a single trust boundary. It gives its harnesses the same
 **`TALOS_SYSTEM_TOKEN`** alongside [`TALOS_GATEWAY_URL`](gateway.md#local-default). Kernel, Claude Code, Codex
-and Agy use the same SDK and `talos` Skill. No per-Session or per-Turn
+and Agy use the same SDK for the built-in `artifacts` Skill. No per-Session or per-Turn
 token, exchange endpoint, JWT or grant table is needed.
 
 | Destination | Credential selected by the SDK |
@@ -34,28 +34,28 @@ a system token to Cloud, Relay, account bootstrap or an explicit URL.
    attachment channel. Identify a distinct system actor before user lookup
    and Computer routing. Reject stale credentials locally. Exclude public
    listeners, proxies, Relay and the SDK's HTTP 401 bootstrap path.
-4. Limit system calls to `artifact/publish`. New writes require an
-   authorized active execution. [Exact retries](execution.md#admission-and-settlement)
-   can return an existing authorized receipt after settlement without
-   admitting another write. Other commands retain user authentication. No
-   administrative privileges, arbitrary File reads or user-token export.
+   Use a dedicated private principal. Reject Computer routing headers
+   before dispatch and keep this credential out of user identity.
+   Scope replay to the persistent management host ID.
+4. Limit system calls to `artifact/publish` and its
+   [authorized retries](execution.md#publication-and-replay). Listing,
+   download, preview and all other commands require user authentication.
 
 ### Session ownership
 
-The Gateway authenticates the Server system caller. Service resolves the Session
-within the allowed execution scope and checks its active Turn. Reuse
-[`local_session_resources`](../../talos-rs/crates/orchestration/service/src/access/resources.rs#L9)
-and the existing [active resource binding](../../talos-rs/crates/orchestration/service/src/turns/resources.rs#L195).
-Use persisted `record.user_id` for ownership. A Workspace namespace,
-user argument or native ID cannot establish the owner. Apply existing
-Session, Project and export policy. Record the system caller separately
-from the Session owner. [Settlement](execution.md#admission-and-settlement)
-still decides when the output is saved.
+Service loads the [persisted Session binding](../../talos-rs/crates/orchestration/store/src/session/types.rs)
+on the issuing Server. Follow the [local resource checks](../../talos-rs/crates/orchestration/service/src/access/resources.rs)
+for owner, Workspace, provider and bound Agent. Authorize against the
+current saved Session and generation even before its first Turn or while
+idle. No invocation resources are required. Use `record.user_id` as the
+owner. A Workspace namespace, caller argument or native ID cannot establish
+ownership. Apply Session write, Project, upload and export policy and
+record the system caller separately from the saved owner.
 
 **Trust boundary.** Every process that reads this environment value has
 the same system authority. A shared token cannot distinguish users or
 prove which Session invoked the CLI. A holder can target any eligible
-active Session on this Server, including another owner's Session.
+writable Session on this Server, including another owner's Session.
 This is intentional. No per-user trust switch or additional confirmation
 is required. Deploy separate Server instances for separate trust domains.
 A system caller has no authority on a different Server.

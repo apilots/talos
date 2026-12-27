@@ -88,6 +88,14 @@ macro_rules! define_client_requests {
 
 gateway_api_manifest!(define_client_requests);
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct ArtifactPublishParams {
+    pub request: talos_types::ArtifactPublishRequest,
+    pub data_base64: String,
+}
+
 /// App Server upload envelope; other file methods use shared request objects directly.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -154,6 +162,8 @@ pub struct ServerInfo {
 #[serde(rename_all = "camelCase")]
 pub struct ServerCapabilities {
     pub relay: bool,
+    #[serde(default)]
+    pub session_artifacts: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]

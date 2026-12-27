@@ -43,7 +43,7 @@ pub(crate) struct ApplicationHost {
     >,
     pub lifecycle: tokio::sync::Mutex<()>,
     pub agent_inventory: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
-    pub local_gateway: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    pub local_gateway: crate::local_gateway::LocalGatewaySlot,
     pub drain_started: tokio_util::sync::CancellationToken,
     pub reconciliation_task: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     pub background: std::sync::Mutex<super::application_account_refresh::RefreshTasks>,
@@ -164,16 +164,7 @@ impl ApplicationHost {
 
     pub(crate) async fn stop_background_reconciliation(&self) -> TalosResult<()> {
         self.drain_started.cancel();
-        if let Some(mut listener) = self.local_gateway.lock().await.take() {
-            // Allow admitted requests to finish before tearing down their services.
-            if tokio::time::timeout(std::time::Duration::from_secs(5), &mut listener)
-                .await
-                .is_err()
-            {
-                listener.abort();
-                let _ = listener.await;
-            }
-        }
+        self.local_gateway.stop().await;
         if let Some(task) = self.reconciliation_task.lock().await.take() {
             if let Err(error) = task.await {
                 if error.is_panic() {

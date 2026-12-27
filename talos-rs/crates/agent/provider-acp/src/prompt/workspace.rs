@@ -1,22 +1,7 @@
 //! Workspace projection and removal of its transport framing during replay.
 use agent_client_protocol::v2::schema;
-use serde::{Deserialize, Serialize};
+pub(crate) use agent_protocol::acp_binding::ContextRevision;
 use talos_agent::{AgentResult, AgentSessionContext};
-
-/// Only revisions of context delivered to the native conversation, never document bodies.
-#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct ContextRevision {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    instructions: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    memory: Option<String>,
-}
-
-impl ContextRevision {
-    pub(crate) fn is_empty(&self) -> bool {
-        self.instructions.is_none() && self.memory.is_none()
-    }
-}
 
 pub(crate) async fn session_instructions(
     session: &AgentSessionContext,

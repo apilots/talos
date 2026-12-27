@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::io;
 use std::sync::Arc;
 
 use axum::extract::multipart::{Field, MultipartRejection};
 use axum::extract::{Multipart, Path, RawQuery, State};
 use bytes::Bytes;
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_gateway::FileByteStream;
@@ -53,6 +55,29 @@ pub(super) async fn upload_file_handler(
     SelectedActor(actor): SelectedActor,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> Result<JsonResponse<FileUploadResponse>, ApiError> {
+    let max_upload_bytes = state.gateway.max_upload_bytes();
+    run_bounded_multipart_upload(
+        multipart,
+        max_upload_bytes,
+        "The upload metadata is not a valid file upload request.",
+        |request: FileUploadRequest, body| async move {
+            state.gateway.upload_file(&actor, request, body).await
+        },
+    )
+    .await
+}
+
+pub(super) async fn run_bounded_multipart_upload<Req, Resp, F, Fut>(
+    multipart: Result<Multipart, MultipartRejection>,
+    max_upload_bytes: u64,
+    invalid_metadata_message: &'static str,
+    run: F,
+) -> Result<JsonResponse<Resp>, ApiError>
+where
+    Req: DeserializeOwned,
+    F: FnOnce(Req, FileByteStream) -> Fut,
+    Fut: Future<Output = TalosResult<Resp>>,
+{
     let mut multipart =
         multipart.map_err(|error| ApiError::from_talos_error(multipart_failure(error)))?;
     let metadata_field = multipart
@@ -63,15 +88,25 @@ pub(super) async fn upload_file_handler(
     if metadata_field.name() != Some("metadata") {
         return Err(invalid_request("The first upload part must be metadata."));
     }
-    let request = read_metadata(metadata_field).await?;
+    let request = read_metadata::<Req>(metadata_field, invalid_metadata_message).await?;
 
-    let max_upload_bytes = state.gateway.max_upload_bytes();
     let (tx, rx) = mpsc::channel::<io::Result<Bytes>>(1);
     let body: FileByteStream = Box::pin(ReceiverStream::new(rx));
-    let upload = state.gateway.upload_file(&actor, request, body);
+    let upload = run(request, body);
     let forward = async {
-        forward_required_file_part(&mut multipart, &tx, max_upload_bytes).await?;
-        match multipart.next_field().await {
+        // Stop parsing immediately when admission or storage rejects the upload.
+        // Asking multer for the next field would drain any unread bytes.
+        tokio::select! {
+            biased;
+            _ = tx.closed() => return Ok(()),
+            result = forward_required_file_part(&mut multipart, &tx, max_upload_bytes) => result?,
+        }
+        let trailing = tokio::select! {
+            biased;
+            _ = tx.closed() => return Ok(()),
+            field = multipart.next_field() => field,
+        };
+        match trailing {
             Ok(None) => {}
             Ok(Some(_)) => {
                 let error = TalosError::new(
@@ -207,7 +242,10 @@ pub(super) async fn read_file_content_handler(
         .map_err(ApiError::from_talos_error)
 }
 
-async fn read_metadata(mut field: Field<'_>) -> Result<FileUploadRequest, ApiError> {
+async fn read_metadata<T: DeserializeOwned>(
+    mut field: Field<'_>,
+    invalid_message: &'static str,
+) -> Result<T, ApiError> {
     let mut data = Vec::new();
     while let Some(chunk) = field.chunk().await.map_err(multipart_error)? {
         if data.len().saturating_add(chunk.len()) > METADATA_PART_MAX_BYTES {
@@ -218,7 +256,7 @@ async fn read_metadata(mut field: Field<'_>) -> Result<FileUploadRequest, ApiErr
     serde_json::from_slice(&data).map_err(|error| {
         ApiError::from_talos_error(TalosError::from_source(
             ErrorCode::InvalidRequest,
-            "The upload metadata is not a valid file upload request.",
+            invalid_message,
             error,
         ))
     })

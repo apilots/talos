@@ -117,3 +117,211 @@ async fn credentials_cannot_cross_configuration_modes() {
         assert!(GatewayClientConfig::explicit(uri, "token".to_owned().into()).is_err());
     }
 }
+
+#[tokio::test]
+async fn explicit_gateway_publishes_lists_and_downloads_artifacts_over_http() {
+    use axum::{
+        extract::{Path as AxumPath, RawQuery},
+        http::{header, HeaderMap, StatusCode},
+        response::IntoResponse,
+        routing::{get, post},
+        Json, Router,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    let publish_attempts = Arc::new(AtomicUsize::new(0));
+    let attempts_for_handler = publish_attempts.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+
+    let router = Router::new()
+        .route(
+            "/v1/user",
+            get(|headers: HeaderMap| async move {
+                assert_eq!(headers["authorization"], "Bearer fixture");
+                Json(talos_types::ApiResponse::success(talos_types::UserCurrentResponse {
+                    user: talos_auth::UserDto {
+                        user_id: "user-1".into(), username: "alice".into(), email: None,
+                        role: Default::default(), r#type: Default::default(),
+                        disabled: false, created_at: 1, updated_at: 1,
+                    },
+                }))
+            }),
+        )
+        .route(
+            "/v1/artifacts",
+            post(move |headers: HeaderMap, body: bytes::Bytes| {
+                let attempts = attempts_for_handler.clone();
+                async move {
+                    assert_eq!(headers["authorization"], "Bearer fixture");
+                    assert_eq!(headers["x-talos-file-transfer"], "true");
+                    let content_type = headers[header::CONTENT_TYPE].to_str().unwrap();
+                    assert!(content_type.starts_with("multipart/form-data; boundary="));
+                    let body_text = String::from_utf8_lossy(&body);
+                    assert!(body_text.contains("name=\"metadata\""));
+                    assert!(body_text.contains("\"clientRequestId\":\"req-1\""));
+                    assert!(body_text.contains("name=\"file\"; filename=\"report.pdf\""));
+                    assert!(body_text.contains("%PDF-1.7"));
+                    if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            Json(serde_json::json!({
+                                "status": "error",
+                                "error": { "code": "unauthenticated", "message": "bootstrap" }
+                            })),
+                        )
+                            .into_response();
+                    }
+                    Json(serde_json::json!({
+                        "status": "success",
+                        "data": {
+                            "status": "published",
+                            "clientRequestId": "req-1",
+                            "sessionId": "s7",
+                            "artifactId": "art-1",
+                            "revision": 1,
+                            "fileId": "file-9"
+                        }
+                    }))
+                    .into_response()
+                }
+            })
+            .get(|headers: HeaderMap, RawQuery(query): RawQuery| async move {
+                assert_eq!(headers["authorization"], "Bearer fixture");
+                assert_eq!(
+                    query.as_deref(),
+                    Some("sessionId=s7&withoutProject=true&cursor=c1&limit=10")
+                );
+                Json(serde_json::json!({
+                    "status": "success",
+                    "data": {
+                        "data": [],
+                        "nextCursor": "c2"
+                    }
+                }))
+            }),
+        )
+        .route(
+            "/v1/files/:file_id/content",
+            get(
+                |headers: HeaderMap, AxumPath(file_id): AxumPath<String>| async move {
+                    assert_eq!(headers["authorization"], "Bearer fixture");
+                    assert_eq!(headers["x-talos-file-transfer"], "true");
+                    assert_eq!(file_id, "file-9");
+                    Json(serde_json::json!({"status":"success","data":{
+                         "file":{"fileId":"file-9","scope":{"type":"personal"},"originalFilename":"report.pdf","mimeType":"application/pdf","sizeBytes":9,"tags":[],"metadata":{},"createdAt":1,"updatedAt":1},
+                         "dataBase64":"JVBERi0xLjcK"
+                    }}))
+                },
+            ),
+        );
+
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let config = GatewayClientConfig::explicit(&origin, String::from("fixture").into()).unwrap();
+    let mut client = connect_gateway(config).await.unwrap();
+
+    let published = client
+        .publish_artifact(
+            talos_types::ArtifactPublishRequest {
+                target: talos_types::ArtifactTarget::Talos {
+                    session_id: "s7".into(),
+                },
+                client_request_id: "req-1".into(),
+                filename: "report.pdf".into(),
+                title: Some("Quarterly report".into()),
+                delivery_group: Some("q4".into()),
+            },
+            bytes::Bytes::from_static(b"%PDF-1.7\n"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(publish_attempts.load(Ordering::SeqCst), 2);
+    assert_eq!(published.artifact_id, "art-1");
+    assert_eq!(published.file_id, "file-9");
+    assert_eq!(published.revision, 1);
+
+    let listed = client
+        .list_artifacts(talos_types::ArtifactListRequest {
+            session_id: Some("s7".into()),
+            project_id: None,
+            without_project: true,
+            cursor: Some("c1".into()),
+            limit: Some(10),
+        })
+        .await
+        .unwrap();
+    assert_eq!(listed.next_cursor.as_deref(), Some("c2"));
+
+    let downloaded = client
+        .read_file_content(talos_types::FileReadRequest {
+            file_id: "file-9".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(downloaded.data.as_ref(), b"%PDF-1.7\n");
+    assert_eq!(downloaded.file.original_filename, "report.pdf");
+    assert_eq!(downloaded.file.mime_type, "application/pdf");
+
+    client.shutdown().await.unwrap();
+    server.abort();
+}
+
+#[tokio::test]
+async fn local_system_client_publishes_artifact_with_system_bearer() {
+    use axum::{http::HeaderMap, routing::post, Json, Router};
+
+    let token = validate_system_token(std::ffi::OsString::from("talos_sys_secret123")).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let router = Router::new().route(
+        "/v1/artifacts",
+        post(|headers: HeaderMap, body: bytes::Bytes| async move {
+            assert_eq!(headers["authorization"], "Bearer talos_sys_secret123");
+            assert!(!headers.contains_key("x-talos-computer"));
+            let body_text = String::from_utf8_lossy(&body);
+            assert!(body_text.contains("\"clientRequestId\":\"req-sys\""));
+            Json(serde_json::json!({
+                "status": "success",
+                "data": {
+                    "status": "published",
+                    "clientRequestId": "req-sys",
+                    "sessionId": "s7",
+                    "artifactId": "art-sys",
+                    "revision": 1,
+                    "fileId": "file-sys"
+                }
+            }))
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let mut client = AppServerClient::connect_http(
+        &origin,
+        token,
+        None,
+        None,
+        crate::app_server::HttpAuthMode::LocalSystem,
+    )
+    .unwrap();
+    let published = client
+        .publish_artifact(
+            talos_types::ArtifactPublishRequest {
+                target: talos_types::ArtifactTarget::Acp {
+                    native_session_id: "native-7".into(),
+                    provider_id: Some("codex".into()),
+                },
+                client_request_id: "req-sys".into(),
+                filename: "chart.png".into(),
+                title: None,
+                delivery_group: None,
+            },
+            bytes::Bytes::from_static(b"\x89PNG\r\n\x1a\n"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(published.artifact_id, "art-sys");
+    client.shutdown().await.unwrap();
+    server.abort();
+}

@@ -151,10 +151,10 @@ fn reject_if_legacy_or_unsupported(inspection: &DatabaseInspection) -> TalosResu
             "Legacy database schema detected. Back up this TALOS_HOME and complete the offline upgrade or select a fresh TALOS_HOME.",
         ));
     }
-    if inspection.user_version == 1 && !inspection.has_sessions {
+    if inspection.user_version >= 1 && !inspection.has_sessions {
         return Err(TalosError::new(
             ErrorCode::Conflict,
-            "Unsupported database schema state: execution version 1 without sessions.",
+            "Unsupported database schema state: versioned execution database without sessions.",
         ));
     }
     if inspection.user_version == 0 && inspection.has_sessions {

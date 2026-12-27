@@ -51,6 +51,7 @@ pub struct AcpProviderParams {
     pub binding_store: Arc<dyn AcpBindingStore>,
     pub attachment_reader: prompt::AttachmentReaderResolver,
     pub save_file: files::SaveFile,
+    pub session_artifacts: bool,
     pub file_limits: talos_config::FileStorageLimits,
     pub memory_reader: Arc<dyn UserWorkspaceMemoryReader>,
 }
@@ -78,6 +79,7 @@ struct ProviderInner {
     bindings: Arc<dyn AcpBindingStore>,
     attachment_reader: prompt::AttachmentReaderResolver,
     save_file: files::SaveFile,
+    session_artifacts: bool,
     file_limits: talos_config::FileStorageLimits,
     memory_reader: Arc<dyn UserWorkspaceMemoryReader>,
     started: Mutex<Option<StartedProvider>>,
@@ -221,6 +223,7 @@ impl AcpProvider {
                 bindings: params.binding_store,
                 attachment_reader: params.attachment_reader,
                 save_file: params.save_file,
+                session_artifacts: params.session_artifacts,
                 file_limits: params.file_limits,
                 memory_reader: params.memory_reader,
                 started: Mutex::new(None),

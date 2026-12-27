@@ -331,6 +331,7 @@ async fn worktree_directory_check_enforces_original_bound_directory_offline_and_
         .join("../../agent/provider-acp/tests/fixtures/agent.py");
     let acp = AcpProvider::new(
         AcpProviderParams {
+            session_artifacts: false,
             provider_id: "codex".into(),
             command: "python3".into(),
             args: vec![

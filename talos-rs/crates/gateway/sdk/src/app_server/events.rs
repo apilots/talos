@@ -161,6 +161,7 @@ impl AppServerClient {
             .computer_http
             .as_ref()
             .ok_or_else(|| TalosError::internal("A remote timeline requires Computer HTTP."))?;
+        http.require_user_auth()?;
         let mut url = http
             .origin
             .join("v1/sessions/")

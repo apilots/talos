@@ -10,7 +10,7 @@ talos_app_protocol::gateway_method_policy! {
         Initialize, DesktopStreamOpen, DesktopStreamSend, DesktopStreamClose,
         DesktopComputerIdentity, DesktopComputerEnroll, ComputerLocal, EventUnsubscribe,
         TrajectoryCapabilities,
-        TurnStart, FileUpload, AuthLoginStart,
+        TurnStart, ArtifactPublish, FileUpload, AuthLoginStart,
         AutomationRead, AutomationCommandCatalog, AutomationResolveCommand, ComputerCreate,
         ComputerRename, ComputerDelete, ComputerSetStatus, ComputerRotateCredential,
         ProfileRead, SessionGet, SessionPatch, SessionDelete,

@@ -115,14 +115,10 @@ export class AppServerClient extends GeneratedGatewayClient {
       data: FileUploadData,
       options: FileUploadOptions = {},
     ): Promise<AppProtocol.FileUploadResponse> => {
-      throwIfUploadAborted(options.signal);
-      const totalBytes = data instanceof Blob ? data.size : data.byteLength;
-      options.onProgress?.({ loadedBytes: 0, totalBytes });
-      const bytes = data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : data;
-      throwIfUploadAborted(options.signal);
+      const { dataBase64, totalBytes } = await prepareBase64Upload(data, options);
       const response = await super.uploadFile({
         request,
-        dataBase64: encodeBase64(bytes),
+        dataBase64,
       });
       if (options.signal?.aborted) {
         try {
@@ -139,6 +135,30 @@ export class AppServerClient extends GeneratedGatewayClient {
     },
     content: (request: AppProtocol.FileReadRequest): Promise<FileDownloadResponse> =>
       super.readFileContent(request).then(decodeFileContent),
+  };
+
+  artifacts = {
+    publish: async (
+      request: AppProtocol.ArtifactPublishRequest,
+      data: FileUploadData,
+      options: FileUploadOptions = {},
+    ): Promise<AppProtocol.ArtifactPublishResponse> => {
+      const { dataBase64, totalBytes } = await prepareBase64Upload(data, options);
+      const response = await this.call("artifact/publish", {
+        request,
+        dataBase64,
+      });
+      throwIfUploadAborted(options.signal);
+      options.onProgress?.({ loadedBytes: totalBytes, totalBytes });
+      return response;
+    },
+    list: (
+      request: Partial<AppProtocol.ArtifactListRequest> = {},
+    ): Promise<AppProtocol.ArtifactListResponse> =>
+      this.call("artifact/list", {
+        ...request,
+        withoutProject: request.withoutProject ?? false,
+      }),
   };
 
   configGet(path: AppProtocol.ConfigPath = "llm", target: { nodeId?: string | null } = {}): Promise<AppProtocol.ConfigResponse> {
@@ -301,6 +321,18 @@ export class AppServerClient extends GeneratedGatewayClient {
       ...target,
     });
   }
+}
+
+async function prepareBase64Upload(
+  data: FileUploadData,
+  options: FileUploadOptions,
+): Promise<{ dataBase64: string; totalBytes: number }> {
+  throwIfUploadAborted(options.signal);
+  const totalBytes = data instanceof Blob ? data.size : data.byteLength;
+  options.onProgress?.({ loadedBytes: 0, totalBytes });
+  const bytes = data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : data;
+  throwIfUploadAborted(options.signal);
+  return { dataBase64: encodeBase64(bytes), totalBytes };
 }
 
 function throwIfUploadAborted(signal: AbortSignal | undefined): void {

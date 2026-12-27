@@ -9,6 +9,7 @@ mod computers;
 mod errors;
 
 mod agents;
+mod artifacts;
 pub mod computer_routing;
 mod desktop;
 #[cfg(test)]
@@ -48,6 +49,7 @@ use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
 use tracing::{error, info};
 
+pub use self::auth::SystemToken;
 use self::auth::{auth_middleware, lifecycle_gate_middleware};
 use self::auth_session::{
     cancel_cloud_login_handler, cloud_login_status_handler, start_cloud_login_handler,
@@ -203,9 +205,20 @@ impl HttpServer {
         result
     }
 
-    fn computer_routes() -> Router<Arc<HttpApiState>> {
+    fn client_routes() -> Router<Arc<HttpApiState>> {
         Router::new()
             .route("/v1/app/request", post(app_request::dispatch))
+            .route(
+                "/v1/artifacts",
+                get(artifacts::list_artifacts_handler)
+                    .post(artifacts::publish_artifact_handler)
+                    .layer(DefaultBodyLimit::disable()),
+            )
+            .route("/v1/files/:file_id/content", get(read_file_content_handler))
+    }
+
+    fn computer_routes() -> Router<Arc<HttpApiState>> {
+        Self::client_routes()
             .route("/health", get(health_handler))
             .route("/v1/file-previews", post(file_preview::prepare))
             .route("/v1/file-previews/read", post(file_preview::read))
@@ -270,7 +283,6 @@ impl HttpServer {
                     .post(upload_file_handler)
                     .layer(DefaultBodyLimit::disable()),
             )
-            .route("/v1/files/:file_id/content", get(read_file_content_handler))
             .route(
                 "/v1/files/:file_id",
                 get(read_file_handler)
@@ -431,6 +443,10 @@ impl HttpServer {
 
     /// Build the original product handlers for in-process dispatch without opening a listener.
     pub fn router(&self) -> Router {
+        self.build_router(false)
+    }
+
+    fn build_router(&self, local: bool) -> Router {
         let mut state = HttpApiState::new(
             self.gateway.clone(),
             #[cfg(test)]
@@ -445,9 +461,14 @@ impl HttpServer {
         state.computer_router = self.computer_router.clone();
         let state = Arc::new(state);
 
-        let mut app = Self::computer_routes()
-            .with_state(state.clone())
-            .merge(self.extra_routes.clone())
+        let routes = if local {
+            Self::client_routes().with_state(state.clone())
+        } else {
+            Self::computer_routes()
+                .with_state(state.clone())
+                .merge(self.extra_routes.clone())
+        };
+        let mut app = routes
             .layer(middleware::from_fn_with_state(
                 state.clone(),
                 computer_routing::route_computer_request,
@@ -460,7 +481,11 @@ impl HttpServer {
             .layer(middleware::from_fn_with_state(
                 state.clone(),
                 auth_middleware,
-            ))
+            ));
+        if local {
+            return app.layer(axum::Extension(auth::LocalAttachment));
+        }
+        app = app
             .layer(CorsLayer::permissive())
             .layer(middleware::from_fn_with_state(
                 state,

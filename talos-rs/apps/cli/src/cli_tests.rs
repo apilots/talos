@@ -267,6 +267,63 @@ fn only_host_modes_are_local() {
     );
 }
 
+#[test]
+fn parses_artifact_and_file_commands() {
+    for args in [
+        vec![
+            "talos",
+            "artifacts",
+            "publish",
+            "--session",
+            "s7",
+            "--",
+            "./chart.png",
+        ],
+        vec![
+            "talos",
+            "artifacts",
+            "publish",
+            "--acp-session",
+            "native7",
+            "--provider",
+            "codex",
+            "--title",
+            "Quarterly report",
+            "--group",
+            "q4",
+            "--request-id",
+            "req_72",
+            "--",
+            "./report.pdf",
+        ],
+        vec![
+            "talos",
+            "artifacts",
+            "list",
+            "--session",
+            "s7",
+            "--project",
+            "proj-1",
+            "--cursor",
+            "cur-1",
+            "--limit",
+            "20",
+            "--json",
+        ],
+        vec!["talos", "artifacts", "list", "--without-project"],
+        vec![
+            "talos",
+            "files",
+            "download",
+            "file9",
+            "--output",
+            "./out.pdf",
+        ],
+    ] {
+        assert!(matches!(parse(args), Ok(Mode::Gateway(_))));
+    }
+}
+
 mod gateway_behavior {
     use super::*;
     use serde_json::{json, Value};
@@ -434,5 +491,222 @@ mod gateway_behavior {
         .unwrap();
         assert!(started.elapsed() >= Duration::from_secs(2));
         server.join().unwrap();
+    }
+
+    fn raw_http_fixture(
+        expected_request_line: &'static str,
+        assert_body: impl FnOnce(&[u8]) + Send + 'static,
+        content_type: &'static str,
+        response_body: Vec<u8>,
+    ) -> (String, JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            let (mut stream, _) = loop {
+                match listener.accept() {
+                    Ok(connection) => break connection,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(std::time::Instant::now() < deadline, "missing HTTP request");
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("HTTP fixture accept failed: {error}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert!(
+                line.starts_with(expected_request_line),
+                "expected `{expected_request_line}`, got `{line}`"
+            );
+            let mut length = 0usize;
+            loop {
+                line.clear();
+                assert!(
+                    reader.read_line(&mut line).unwrap() > 0,
+                    "incomplete request headers"
+                );
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':') {
+                    if name.eq_ignore_ascii_case("content-length") {
+                        length = value.trim().parse::<usize>().unwrap();
+                    }
+                }
+            }
+            let mut body = vec![0; length];
+            if length > 0 {
+                reader.read_exact(&mut body).unwrap();
+            }
+            assert_body(&body);
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                response_body.len()
+            )
+            .unwrap();
+            stream.write_all(&response_body).unwrap();
+        });
+        (origin, server)
+    }
+
+    #[tokio::test]
+    async fn artifacts_publish_sends_multipart_and_prints_json_result() {
+        let dir = std::env::temp_dir().join(format!("talos-cli-pub-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file_path = dir.join("report.pdf");
+        std::fs::write(&file_path, b"%PDF-1.7\n").unwrap();
+
+        let response = json!({
+            "status": "success",
+            "data": {
+                "status": "published",
+                "clientRequestId": "req_72",
+                "sessionId": "s7",
+                "artifactId": "art_5",
+                "revision": 1,
+                "fileId": "file9"
+            }
+        })
+        .to_string()
+        .into_bytes();
+        let (origin, server) = raw_http_fixture(
+            "POST /v1/artifacts ",
+            |body| {
+                let text = String::from_utf8_lossy(body);
+                assert!(text.contains("name=\"metadata\""));
+                assert!(text.contains("\"nativeSessionId\":\"native7\""));
+                assert!(text.contains("\"providerId\":\"codex\""));
+                assert!(text.contains("\"clientRequestId\":\"req_72\""));
+                assert!(text.contains("\"filename\":\"report.pdf\""));
+                assert!(text.contains("\"title\":\"Quarterly report\""));
+                assert!(text.contains("\"deliveryGroup\":\"q4\""));
+                assert!(text.contains("name=\"file\"; filename=\"report.pdf\""));
+                assert!(text.contains("%PDF-1.7\n"));
+            },
+            "application/json",
+            response,
+        );
+
+        let mut client = client(&origin).await;
+        let Mode::Gateway(api) = parse([
+            "talos",
+            "artifacts",
+            "publish",
+            "--acp-session",
+            "native7",
+            "--provider",
+            "codex",
+            "--title",
+            "Quarterly report",
+            "--group",
+            "q4",
+            "--request-id",
+            "req_72",
+            "--",
+            file_path.to_str().unwrap(),
+        ])
+        .unwrap() else {
+            panic!("expected Gateway command");
+        };
+        let mut output = Vec::new();
+        run_api(api, &mut client, &mut output).await.unwrap();
+        let parsed: Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(parsed["status"], "published");
+        assert_eq!(parsed["clientRequestId"], "req_72");
+        assert_eq!(parsed["sessionId"], "s7");
+        assert_eq!(parsed["artifactId"], "art_5");
+        assert_eq!(parsed["revision"], 1);
+        assert_eq!(parsed["fileId"], "file9");
+
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn artifacts_list_queries_camel_case_params_and_prints_json() {
+        let response = json!({
+            "status": "success",
+            "data": {
+                "data": [],
+                "nextCursor": "next-1"
+            }
+        })
+        .to_string()
+        .into_bytes();
+        let (origin, server) = raw_http_fixture(
+            "GET /v1/artifacts?sessionId=s7&withoutProject=true&cursor=cur-1&limit=10 ",
+            |body| assert!(body.is_empty()),
+            "application/json",
+            response,
+        );
+
+        let mut client = client(&origin).await;
+        let Mode::Gateway(api) = parse([
+            "talos",
+            "artifacts",
+            "list",
+            "--session",
+            "s7",
+            "--without-project",
+            "--cursor",
+            "cur-1",
+            "--limit",
+            "10",
+            "--json",
+        ])
+        .unwrap() else {
+            panic!("expected Gateway command");
+        };
+        let mut output = Vec::new();
+        run_api(api, &mut client, &mut output).await.unwrap();
+        let parsed: Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(parsed["data"], json!([]));
+        assert_eq!(parsed["nextCursor"], "next-1");
+
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn files_download_decodes_content_into_new_file() {
+        let dir = std::env::temp_dir().join(format!("talos-cli-dl-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out_path = dir.join("download.png");
+        let png = b"\x89PNG\r\n\x1a\nraw-bytes".to_vec();
+        let (origin, server) = raw_http_fixture(
+            "GET /v1/files/file9/content ",
+            |body| assert!(body.is_empty()),
+            "application/json",
+            json!({"status":"success","data":{
+                "file":{"fileId":"file9","scope":{"type":"personal"},"originalFilename":"download.png","mimeType":"image/png","sizeBytes":17,"tags":[],"metadata":{},"createdAt":1,"updatedAt":1},
+                "dataBase64":"iVBORw0KGgpyYXctYnl0ZXM="
+            }}).to_string().into_bytes(),
+        );
+
+        let mut client = client(&origin).await;
+        let Mode::Gateway(api) = parse([
+            "talos",
+            "files",
+            "download",
+            "file9",
+            "--output",
+            out_path.to_str().unwrap(),
+        ])
+        .unwrap() else {
+            panic!("expected Gateway command");
+        };
+        let mut output = Vec::new();
+        run_api(api, &mut client, &mut output).await.unwrap();
+        assert_eq!(std::fs::read(&out_path).unwrap(), png);
+
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

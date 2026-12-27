@@ -100,12 +100,19 @@ pub struct AppServerClient {
     use_cloud_session_cache: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HttpAuthMode {
+    ExplicitUser,
+    LocalUser,
+    LocalSystem,
+}
+
 #[derive(Clone)]
 struct ComputerHttpTransport {
     client: reqwest::Client,
     origin: reqwest::Url,
     computer_id: Option<String>,
-    local_attachment: bool,
+    auth_mode: HttpAuthMode,
     access_token: String,
     tasks: crate::TimelineReaders,
 }

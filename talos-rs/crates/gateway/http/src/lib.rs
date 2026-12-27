@@ -6,7 +6,9 @@
 pub mod relay;
 mod server;
 
-pub use server::{HttpServer, PersonalPreviewRoute, ServerLifecycle, ServerLifecycleState};
+pub use server::{
+    HttpServer, PersonalPreviewRoute, ServerLifecycle, ServerLifecycleState, SystemToken,
+};
 
 pub use server::computer_routing::{
     ProductRequestRouter, ProductRoute, ProductRouteFuture, SelectedComputer,
