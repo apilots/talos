@@ -36,6 +36,8 @@ impl TalosService {
         {
             return Ok(());
         }
+        // First contact is a mutation. Validate the owner before checking scheduler availability.
+        self.require_automation_scheduler(actor)?;
         self.create_session_record(
             actor,
             crate::sessions::CreateSessionRequest {

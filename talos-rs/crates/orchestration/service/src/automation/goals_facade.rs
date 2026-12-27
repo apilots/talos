@@ -59,55 +59,49 @@ impl TalosService {
             .await
     }
 
-    pub async fn execute_automation(
-        &self,
-        actor: &Actor,
-        request: AutomationRequest,
-    ) -> ServiceResult<AutomationControlResult> {
-        let context = match self.automation_context(actor, &request.session_id).await {
-            Ok(context) => Some(context),
-            Err(error)
-                if error.is_code(talos_error::ErrorCode::ResourceNotFound)
-                    && matches!(
-                        &request.action,
-                        AutomationAction::Goal {
-                            action: GoalAction::Create { .. }
-                        } | AutomationAction::Loop {
-                            action: LoopAction::Create { .. }
-                        }
-                    ) =>
-            {
-                None
-            }
-            Err(error) => return Err(error),
-        };
-        // Only an in-process foreground owner can progress work without a scheduler.
-        if actor.request_origin.is_remote()
-            && matches!(
-                &request.action,
-                AutomationAction::Goal {
-                    action: GoalAction::Create { .. } | GoalAction::Resume { .. }
-                } | AutomationAction::Loop {
-                    action: LoopAction::Create { .. }
-                }
-            )
-            && !self
-                .session_automation
-                .as_ref()
-                .is_some_and(|automation| automation.has_automation_scheduler())
-        {
+    pub(crate) fn require_automation_scheduler(&self, actor: &Actor) -> ServiceResult<()> {
+        let automation = self.automation()?;
+        if actor.request_origin.is_remote() && !automation.has_automation_scheduler() {
             return Err(TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,
                 "The selected host cannot schedule Session automation.",
             ));
         }
-        let automation = self.automation()?;
-        let context = if let Some(context) = context {
-            context
-        } else {
-            Box::pin(self.initialize_routine_primary(actor, &request.session_id)).await?;
-            self.automation_context(actor, &request.session_id).await?
+        Ok(())
+    }
+
+    pub async fn execute_automation(
+        &self,
+        actor: &Actor,
+        request: AutomationRequest,
+    ) -> ServiceResult<AutomationControlResult> {
+        let create = matches!(
+            &request.action,
+            AutomationAction::Goal {
+                action: GoalAction::Create { .. }
+            } | AutomationAction::Loop {
+                action: LoopAction::Create { .. }
+            }
+        );
+        let context = match self.automation_context(actor, &request.session_id).await {
+            Ok(context) => context,
+            Err(error) if create && error.is_code(talos_error::ErrorCode::ResourceNotFound) => {
+                Box::pin(self.initialize_routine_primary(actor, &request.session_id)).await?;
+                self.automation_context(actor, &request.session_id).await?
+            }
+            Err(error) => return Err(error),
         };
+        if create
+            || matches!(
+                &request.action,
+                AutomationAction::Goal {
+                    action: GoalAction::Resume { .. }
+                }
+            )
+        {
+            self.require_automation_scheduler(actor)?;
+        }
+        let automation = self.automation()?;
         // Keep the execution state machine off the nested HTTP dispatch stack.
         Box::pin(automation.execute_action(context, &actor.user_id, request.action)).await
     }
