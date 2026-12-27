@@ -373,3 +373,45 @@ async fn forced_adapter_loss_marks_missing_shells_unknown_and_disables_stop_on_r
     drop(adapter2.connection);
     adapter2.driver.abort();
 }
+
+#[tokio::test]
+async fn dedicated_turn_uses_fresh_pipes_and_cancels_interactions() {
+    use std::process::Stdio;
+
+    for (prompt, expected) in [
+        ("hello", "answer:hello"),
+        ("permissions", "cancelled"),
+        ("multi-form", "v1-form:cancel"),
+    ] {
+        let cwd = TempDir::new("dedicated");
+        let log = cwd.path().join("methods");
+        let mut child = tokio::process::Command::new("python3")
+            .arg(fixture_script().with_file_name("agy.py"))
+            .arg(&log)
+            .arg("--dedicated")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let answer = crate::run_dedicated_turn(
+                child.stdin.take().unwrap(),
+                child.stdout.take().unwrap(),
+                cwd.path(),
+                prompt.to_owned(),
+                async { Ok(()) },
+            )
+            .await
+            .unwrap();
+            assert_eq!(answer, expected);
+            assert!(child.wait().await.unwrap().success());
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            read_logged_methods(&log),
+            ["initialize", "session/new", "session/prompt"]
+        );
+    }
+}

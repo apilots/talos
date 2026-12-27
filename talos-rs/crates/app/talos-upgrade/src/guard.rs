@@ -8,7 +8,9 @@ use sqlx::{
 };
 use talos_config::TalosPaths;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::migration::{inspect_embedded_schema_read_only, max_embedded_version};
+use talos_store::migration::{
+    inspect_embedded_schema_read_only, is_known_embedded_version, max_embedded_version,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DatabaseInspection {
@@ -128,8 +130,7 @@ async fn inspect_connection(conn: &mut SqliteConnection) -> TalosResult<Database
     .fetch_one(&mut *conn)
     .await
     .map_err(database_error)?;
-    let max_version = max_embedded_version();
-    if !(0..=max_version).contains(&user_version) {
+    if user_version != 0 && !is_known_embedded_version(user_version) {
         return Ok(DatabaseInspection {
             user_version,
             has_sessions,
@@ -151,10 +152,10 @@ fn reject_if_legacy_or_unsupported(inspection: &DatabaseInspection) -> TalosResu
             "Legacy database schema detected. Back up this TALOS_HOME and complete the offline upgrade or select a fresh TALOS_HOME.",
         ));
     }
-    if inspection.user_version == 1 && !inspection.has_sessions {
+    if inspection.user_version != 0 && !inspection.has_sessions {
         return Err(TalosError::new(
             ErrorCode::Conflict,
-            "Unsupported database schema state: execution version 1 without sessions.",
+            "Unsupported database schema state: execution version without sessions.",
         ));
     }
     if inspection.user_version == 0 && inspection.has_sessions {

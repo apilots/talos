@@ -64,6 +64,8 @@ mod native_job_controls;
 #[cfg(feature = "relay-client")]
 pub mod relay_host;
 mod startup;
+#[cfg(all(target_os = "macos", feature = "acp-pi"))]
+pub mod swarm_pi;
 
 #[cfg(test)]
 pub(crate) use application_runtime::build_application_runtime_with_migration_dir;

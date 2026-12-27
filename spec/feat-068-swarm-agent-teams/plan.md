@@ -12,7 +12,13 @@ Each stage is independently reviewable. Keep unavailable actions hidden and pres
 | 4 | Private member root isolation and Workspace bindings from stage 2. Only the optional Personal Agent route requires [#295](../feat-067-agent-work/design.md) authorization, Work admission, attributed delivery and one-shot returns |
 | 5 | Verified SDK projections, admission, recovery and scoped controls |
 
-## 0 · This change
+## Integration order
+
+1. Land Talos Client [#368](https://github.com/apilots/talos/pull/368) with the artifact schema, then the separate FEAT-070 stage 5 change for shared system Skill registration and on-demand delivery. Check the common CLI and Skill contract with both Providers.
+2. Update Swarm [#322](https://github.com/apilots/talos/pull/322) against that main. Reuse the shared entry point and resource catalog. Verify schema installation, upgrade from the artifact release, CLI routing and absence of fallback to artifact credentials before merging. The branch reserves `0003_swarm.sql` after `0002_session_artifacts.sql`. Confirm the actual ledger on main and update schema fixtures at integration. Use disposable development databases until then.
+3. Integrate [Agent Work #295](../feat-067-agent-work/design.md) last, after its own regression and upgrade testing. Recheck Standard Session eligibility against the authoritative Session kind. Cover Primary and Work exclusions, cancellation, team revocation and preservation of existing boards. Core Swarm does not depend on the optional Personal Agent route.
+
+## 0 · UI and spec baseline
 
 - Replace the Worker-era design and remove the old backend, SQL migrations, generated protocol, SDK extensions, Rust command handlers and prompt-based dispatch from the PR diff. Retain the Web views used by Desktop and the browser. Rebuild terminal commands against the shared CLI in stage 3.
 - Adapt the views to a typed, injectable source. Production has no adapter yet. Tests cover both languages, menu, tabs, board paging, graph, member inspection, approvals, reuse and confirmation without a second Turn. Restore a persisted Swarm workspace with no adapter and verify that no blank tab or action appears.
@@ -26,15 +32,15 @@ Each stage is independently reviewable. Keep unavailable actions hidden and pres
 
 ### Controlled exercise
 
-Use `just test -p talos-tui --test swarm_role`. The hidden `swarm board read` and `swarm board post` commands use the ordinary binary and SDK. Only the host spawns the pinned CLI. It authenticates the direct process on a one-use socket before passing the request to Service. `TALOS_SWARM_SOCKET` is a locator. It cannot authenticate another process. The host keeps the grant off the wire. Reads and informational posts are the entire authority of this exercise.
+Run `just test -p talos-tui --test swarm_role` in a disposable environment. Use separate HOME, TALOS_HOME, XDG directories and TMPDIR outside any Git checkout. Keep operator credentials out of the environment. The hidden board commands use the ordinary binary and SDK. The host authenticates the direct Kernel CLI process on a one-use socket. `TALOS_SWARM_SOCKET` only locates the listener.
 
-On macOS the [launch tests](../../talos-rs/apps/tui/tests/swarm_role/isolated.rs) use Seatbelt, a restricted Kernel tool registry and a dedicated stdio test adapter. Its private fixture messages are test inputs only. No production Provider extension is required by this contract. The [board fixture](../../talos-rs/crates/orchestration/service/src/test_support/swarm.rs) is available only in tests. Replace its state with Store transactions in stage 2.
+On macOS with Homebrew Pi and pi-acp installed under `/opt/homebrew`, run `just test -p talos-tui --features acp-pi --test swarm_role --run-ignored all`. The [dedicated host](../../talos-rs/crates/app/talos-base/src/swarm_pi.rs) launches a fresh Seatbelt-confined adapter with private directories and one host-selected loopback model port. It checks authority before launch, before sending the prompt and before accepting the result. The Gateway verifies the CLI executable, UID and ancestry under the unreaped adapter on each connection. The [integration test](../../talos-rs/apps/tui/tests/swarm_role/acp.rs) scripts only the model. Installed Pi executes the post and read, then the test reopens SQLite and verifies the receipt.
 
-Keep production roles disabled. The test adapter does not qualify a third-party Provider. Still required are Server and embedded host admission, current Session and Turn lookup, a verified non-pooled adapter path and fail-closed launch checks for each supported sandbox. Verify artifact rejection against the integrated FEAT-070 command. Allocate migration numbers after the Agent Work and artifact schemas settle. Swarm owns neither Work rooms nor shared Skill loading.
+Production activation remains disabled. Qualify Server and embedded host admission, Skill delivery, adapter versions, detached subprocess cleanup and sandbox isolation per platform before dispatch. This exercise assumes a trusted host supplies independently admitted roots. It does not create private roots, grant checkout access or support remote model credentials.
 
 ## 2 · Persist and expose the product contract
 
-- Add Swarm rules, Store transactions and Service operations. Assign a new migration using the then-current schema. Define task revisions, members, posts and effect replay. Enforce visibility and scope on reads, writes and restored links. Keep dependencies one way.
+- The [Service](../../talos-rs/crates/orchestration/service/src/swarm.rs) and [Store](../../talos-rs/crates/orchestration/store/src/execution/swarm.rs) now persist task ownership, member bindings, revisions, posts and retries. Complete user-facing task and roster operations, visibility on restored links, deletion and remaining command receipts.
 - Implement [execution bindings](contracts.md#execution-bindings) with private root creation, archival and checked Workspace placement. Verify exclusion from ordinary counts, paging, direct access, summaries and Dream Memory. Test stale checkout and discard after a changed snapshot.
 - Race confirmation of plan 1 against a committed plan 2. Require zero dispatches from stale confirmation. Test edit, reject, replacement, rename, task deletion and receipt replay after revocation without disclosing content.
 - Add the typed Gateway manifest, SDK methods and schema fixtures. Run `just gen-app-protocol`. Check pagination, conflicting writes, duplicate submissions after lost responses, revoked access, new objective revision and missing usage. Verify direct and relayed calls return the same authorized view.

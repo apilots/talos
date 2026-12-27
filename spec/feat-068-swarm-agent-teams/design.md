@@ -4,7 +4,7 @@
 
 Run `/swarm <objective>` in a conversation to coordinate one task across named participants. Stay in that Session to review the split, steer work, answer questions and see one verified result. Keep the current Provider. Completing a task leaves the conversation usable for ordinary Turns.
 
-This revision retains the [Web UI](../../talos-app/web/src/features/swarm/index.ts) from [PR 322](https://github.com/apilots/talos/pull/322) behind an unbound data source. The [first backend exercise](plan.md#1--prove-the-shared-execution-boundary) covers private board calls only. User commands, dispatch, durable storage and Skill activation remain proposed. The old Worker engine, its database, protocol, client prompts and Kernel-specific controls are retired from the change. No migration from unpublished draft databases is assumed.
+This revision retains the [Web UI](../../talos-app/web/src/features/swarm/index.ts) from [PR 322](https://github.com/apilots/talos/pull/322) behind an unbound data source. The [controlled exercise](plan.md#controlled-exercise) uses the shared CLI, a dedicated Pi ACP process or a restricted Kernel tool, and the execution Store. It persists task ownership, assignment bindings, plan revisions and attributed board posts. Production activation, member provisioning, user commands and dispatch remain proposed. The old Worker engine, its database, protocol, client prompts and Kernel-specific controls are retired from the change. No migration from unpublished draft databases is assumed.
 
 ## Who owns what
 
@@ -47,7 +47,7 @@ The [single-node runtime](../refactor-056-server-worker-boundary/design.md) owns
 
 ## One Skill for Kernel and ACP
 
-Swarm supplies one built-in `swarm/SKILL.md` for decomposition, briefs, routing, review and reporting, plus the explicit Session activation condition. Reuse [PluginManager](../../talos-rs/crates/action/plugin/src/manager/system_skills.rs) for System resources and [talos-skills](../../talos-rs/crates/action/skills/src/lib.rs) for discovery, selection, enablement and limits. The existing Goal and Loop entries are specific to automation. Extend the shared resource list for workflow documents without giving Swarm an automation mode, installer flag, filesystem root or separate loader.
+Swarm will supply one built-in `talos-rs/crates/action/skills/builtins/swarm/SKILL.md` for decomposition, briefs, routing, review and reporting, plus the explicit Session activation condition. Reuse [PluginManager](../../talos-rs/crates/action/plugin/src/manager/system_skills.rs) for System resources and [talos-skills](../../talos-rs/crates/action/skills/src/lib.rs) for discovery, selection, enablement and limits. The existing Goal and Loop entries are specific to automation. FEAT-070 stage 5 owns the shared resource list and one-time loading. Swarm adds no automation mode, installer, filesystem root or separate loader.
 
 Kernel uses [LocalSkillProvider](../../talos-rs/crates/action/skills/src/prompt.rs). Follow the shared [Talos Client](../feat-070-talos-client/commands.md#talos-skill) delivery decision for ACP. Use verified native loading or a single bounded injection on verified absence of native discovery. [ACP input](../../talos-rs/crates/agent/provider-acp/src/prompt/input.rs) rejects Kernel Skill selections. Disable the route on disabled, shadowed, missing or uncertain Skill delivery. Each Skill remains independently selectable. A document conveys instructions only. The host binds a role to an admitted Turn separately.
 

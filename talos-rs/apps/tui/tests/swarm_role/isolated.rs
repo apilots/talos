@@ -2,7 +2,7 @@ use super::*;
 use std::path::Path;
 use std::process::Output;
 use talos_gateway::SwarmRoleSocket;
-use talos_service::test_support::swarm::{Board, Role, RoleGrant, RoleScope, TurnGrant};
+use talos_service::swarm::{Role, RoleScope, SwarmService, SwarmTurn};
 use talos_types::swarm::{BoardPage, BoardPost, BoardPostRequest, Revision};
 use tokio::io::AsyncWriteExt;
 
@@ -28,12 +28,7 @@ fn isolated(program: &Path, socket: &Path) -> Command {
     command
 }
 
-async fn invoke(
-    board: &mut Board,
-    grant: &RoleGrant,
-    live: &RoleScope,
-    post: Option<&BoardPostRequest>,
-) -> Output {
+async fn invoke(turn: &SwarmTurn, post: Option<&BoardPostRequest>) -> Output {
     let socket = SwarmRoleSocket::bind().unwrap();
     let mut child = isolated(&executable(), socket.path())
         .args([
@@ -51,7 +46,7 @@ async fn invoke(
             .unwrap();
     }
     let served = socket
-        .serve_once(&child, |request| board.handle(grant, Some(live), request))
+        .serve_once(&child, |request| turn.handle(request))
         .await;
     let output = timeout(Duration::from_secs(7), child.wait_with_output())
         .await
@@ -66,33 +61,60 @@ fn page(output: Output) -> BoardPage {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
-#[tokio::test]
-async fn isolated_cli_posts_once_and_reads_as_a_different_participant() {
-    let member = RoleScope {
-        account_id: "account".into(),
+fn coordinator_scope() -> RoleScope {
+    RoleScope {
+        account_id: "alice".into(),
         computer_id: "computer".into(),
-        session_id: "private".into(),
-        generation: 1,
+        session_id: "source".into(),
+        generation: 0,
         turn_id: "turn".into(),
         task_id: "task".into(),
         revision: Revision {
             objective_revision: 1,
-            plan_revision: 2,
+            plan_revision: 1,
         },
+        role: Role::Coordinator,
+    }
+}
+
+async fn board_service(
+    directory: &Path,
+    coordinator: &RoleScope,
+    member: Option<&RoleScope>,
+) -> SwarmService {
+    let store = std::sync::Arc::new(
+        talos_store::SqliteExecutionStore::open(&directory.join("execution.sqlite"))
+            .await
+            .unwrap(),
+    );
+    for scope in std::iter::once(coordinator).chain(member) {
+        talos_store::test_fixtures::start(&store, &scope.session_id, None, 1).await;
+    }
+    let service = SwarmService::new(store);
+    service
+        .create(coordinator, "Review findings")
+        .await
+        .unwrap();
+    if let Some(member) = member {
+        service.bind(coordinator, member).await.unwrap();
+    }
+    service
+}
+
+#[tokio::test]
+async fn isolated_cli_posts_once_and_reads_as_a_different_participant() {
+    let coordinator = coordinator_scope();
+    let member = RoleScope {
+        session_id: "private".into(),
         role: Role::Member {
             member_id: "research".into(),
             assignment_id: "assignment".into(),
         },
+        ..coordinator.clone()
     };
-    let coordinator = RoleScope {
-        session_id: "source".into(),
-        turn_id: "planning".into(),
-        role: Role::Coordinator,
-        ..member.clone()
-    };
-    let mut board = Board::new(&member);
-    let turn = TurnGrant::issue(member.clone()).unwrap();
-    let grant = turn.grant();
+    let directory = tempfile::tempdir().unwrap();
+    let service = board_service(directory.path(), &coordinator, Some(&member)).await;
+    let mut turn = service.admit(member.clone()).await.unwrap();
     let post = BoardPostRequest {
         client_request_id: "retry".into(),
         expected_revision: member.revision.clone(),
@@ -108,20 +130,14 @@ async fn isolated_cli_posts_once_and_reads_as_a_different_participant() {
         has_more: false,
     };
     for _ in 0..2 {
-        assert_eq!(
-            page(invoke(&mut board, &grant, &member, Some(&post)).await),
-            expected
-        );
+        assert_eq!(page(invoke(&turn, Some(&post)).await), expected);
     }
-    drop(turn);
-    let denied = invoke(&mut board, &grant, &member, Some(&post)).await;
+    turn.revoke();
+    let denied = invoke(&turn, Some(&post)).await;
     assert!(!denied.status.success());
     assert!(denied.stdout.is_empty());
-    let owner = TurnGrant::issue(coordinator.clone()).unwrap();
-    assert_eq!(
-        page(invoke(&mut board, &owner.grant(), &coordinator, None).await),
-        expected
-    );
+    let owner = service.admit(coordinator).await.unwrap();
+    assert_eq!(page(invoke(&owner, None).await), expected);
 }
 
 #[tokio::test]
@@ -204,5 +220,6 @@ async fn fresh_cli_without_role_environment_cannot_reach_a_user_gateway() {
 #[path = "kernel.rs"]
 mod kernel;
 
+#[cfg(feature = "acp-pi")]
 #[path = "acp.rs"]
 mod acp;

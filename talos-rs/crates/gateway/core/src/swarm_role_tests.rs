@@ -50,7 +50,7 @@ async fn only_spawned_cli_can_read_once() {
     );
     let mut child = spawn_peer(&socket, "swarm_role::tests::only_spawned_cli_can_read_once");
     socket
-        .serve_once(&child, |request| {
+        .serve_once(&child, |request| async move {
             assert!(matches!(
                 request,
                 BoardRequest::Read(BoardPageRequest {
@@ -85,7 +85,7 @@ async fn oversized_frame_is_rejected_before_reading_payload() {
         "swarm_role::tests::oversized_frame_is_rejected_before_reading_payload",
     );
     let error = socket
-        .serve_once(&child, |_| panic!("oversized request"))
+        .serve_once(&child, |_| async { panic!("oversized request") })
         .await
         .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
@@ -106,7 +106,7 @@ async fn timeout_closes_listener_and_removes_directory() {
     let socket = SwarmRoleSocket::bind().unwrap();
     let path = socket.path().to_owned();
     let error = socket
-        .serve_once(&child, |_| panic!("unexpected connection"))
+        .serve_once(&child, |_| async { panic!("unexpected connection") })
         .await
         .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::TimedOut);
@@ -125,10 +125,26 @@ async fn same_uid_with_different_pid_and_reaped_child_are_denied() {
         let path = socket.path().to_owned();
         let _peer = UnixStream::connect(&path).unwrap();
         let error = socket
-            .serve_once(&child, |_| panic!("unauthorized request"))
+            .serve_once(&child, |_| async { panic!("unauthorized request") })
             .await
             .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         assert!(!path.parent().unwrap().exists());
     }
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn adapter_requires_both_cli_identity_and_ancestry() {
+    let mut child = idle_child();
+    let pid = child.id().unwrap();
+    let cli = Path::new("/bin/cat").canonicalize().unwrap();
+    assert!(local::is_role_cli(pid, std::process::id(), &cli));
+    assert!(!local::is_role_cli(
+        pid,
+        std::process::id(),
+        Path::new("/bin/bash")
+    ));
+    assert!(!local::is_role_cli(pid, pid, &cli));
+    child.wait().await.unwrap();
 }

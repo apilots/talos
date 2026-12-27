@@ -1,145 +1,118 @@
-//! Controlled one-Turn ACP fixture with a test-only board extension.
+//! Opt-in installed adapter test. No authenticated model or operator state.
 use super::*;
-use serde_json::{json, Value};
-use talos_types::swarm::{BoardPageRequest, BoardRequest};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use std::sync::Arc;
+use talos_store::{test_fixtures::start_for_provider, SqliteExecutionStore};
+use talos_types::{
+    swarm::{BoardReply, BoardRequest},
+    AgentProviderKind,
+};
 
-const FIXTURE: &str = "TALOS_TEST_ACP_FIXTURE";
-const METHOD: &str = "_talos/board";
+#[path = "pi_model.rs"]
+mod pi_model;
 
-fn adapter() {
-    use std::io::{stdin, stdout, Write};
+#[tokio::test]
+#[ignore = "requires the installed Homebrew pi-acp and Pi executables on macOS"]
+async fn installed_pi_posts_reads_and_recovers_after_reopen() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("talos.db");
+    let scope = coordinator_scope();
+    let store = Arc::new(SqliteExecutionStore::open(&path).await.unwrap());
+    start_for_provider(&store, &scope.session_id, None, 1, AgentProviderKind::Pi).await;
+    let service = SwarmService::new(store);
+    service.create(&scope, "Review findings").await.unwrap();
+    let turn = service.admit(scope.clone()).await.unwrap();
+    let (port, model) = pi_model::start().await;
+    let answer = timeout(
+        Duration::from_secs(45),
+        talos_base::swarm_pi::run(
+            turn,
+            &executable(),
+            port.try_into().unwrap(),
+            "mock",
+            "Post the evidence and read the board.".to_owned(),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(answer.contains("done"));
+    timeout(Duration::from_secs(3), model)
+        .await
+        .unwrap()
+        .unwrap();
+    drop(service);
 
-    assert!(std::env::var_os(ROLE_SOCKET_ENV).is_none());
-    let receive = || -> Value {
-        let mut line = String::new();
-        stdin().read_line(&mut line).unwrap();
-        serde_json::from_str(&line).unwrap()
+    let store = Arc::new(SqliteExecutionStore::open_current(&path).await.unwrap());
+    let reopened = SwarmService::new(store).admit(scope).await.unwrap();
+    let BoardReply::Success(page) = reopened
+        .handle(BoardRequest::Read(Default::default()))
+        .await
+    else {
+        panic!()
     };
-    let mut output = stdout().lock();
-    let mut send = |message: Value| {
-        writeln!(output, "{message}").unwrap();
-        output.flush().unwrap();
-    };
-    assert_eq!(receive()["method"], "initialize");
-    send(json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}));
-    assert_eq!(receive()["method"], "session/new");
-    send(json!({"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture"}}));
-    let prompt = receive();
-    assert_eq!(prompt["method"], "session/prompt");
-    assert_eq!(prompt["params"]["sessionId"], "fixture");
-    let post = json!({"post":{"clientRequestId":"acp-post","body":"ACP evidence",
-        "expectedRevision":{"objectiveRevision":1,"planRevision":1}}});
-    for (id, params) in [(4, post), (5, json!({"read":{}}))] {
-        send(json!({"jsonrpc":"2.0","id":id,"method":METHOD,"params":params}));
-        let reply = receive();
-        assert_eq!(reply["id"], id);
-        assert_eq!(
-            reply["result"]["posts"],
-            json!([{"seq":1,"sender":"member/reviewer","body":"ACP evidence"}])
-        );
-    }
-    send(json!({"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}));
+    assert_eq!(
+        page.posts,
+        vec![BoardPost {
+            seq: 1,
+            sender: "coordinator".into(),
+            body: "ACP evidence".into()
+        }]
+    );
+    assert_eq!(page.latest_seq, 1);
 }
 
 #[tokio::test]
-async fn dedicated_adapter_board_turn() {
-    if std::env::var_os(FIXTURE).is_some() {
-        return adapter();
-    }
-    timeout(Duration::from_secs(30), run_turn()).await.unwrap();
+#[ignore = "requires the installed Homebrew pi-acp and Pi executables on macOS"]
+async fn revision_change_during_pi_prompt_rejects_even_a_tool_free_answer() {
+    let home = tempfile::tempdir().unwrap();
+    let scope = coordinator_scope();
+    let store = Arc::new(
+        SqliteExecutionStore::open(&home.path().join("talos.db"))
+            .await
+            .unwrap(),
+    );
+    start_for_provider(&store, &scope.session_id, None, 1, AgentProviderKind::Pi).await;
+    let service = SwarmService::new(store);
+    service.create(&scope, "Review findings").await.unwrap();
+    let turn = service.admit(scope.clone()).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port().try_into().unwrap();
+    let cli = executable();
+    let run = talos_base::swarm_pi::run(turn, &cli, port, "mock", "Review".into());
+    let model = pi_model::complete_after(listener, async {
+        service.advance_plan(&scope).await.unwrap();
+    });
+    let (result, ()) = timeout(Duration::from_secs(45), async { tokio::join!(run, model) })
+        .await
+        .unwrap();
+    assert!(result
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::PermissionDenied));
 }
 
-async fn run_turn() {
-    let live = RoleScope {
-        account_id: "account".into(),
-        computer_id: "computer".into(),
-        session_id: "private".into(),
-        generation: 1,
-        turn_id: "acp-turn".into(),
-        task_id: "task".into(),
-        revision: Revision {
-            objective_revision: 1,
-            plan_revision: 1,
-        },
-        role: Role::Member {
-            member_id: "reviewer".into(),
-            assignment_id: "assignment".into(),
-        },
-    };
-    let turn = TurnGrant::issue(live.clone()).unwrap();
-    let mut board = Board::new(&live);
-    let dummy = SwarmRoleSocket::bind().unwrap();
-    let mut child = isolated(&std::env::current_exe().unwrap(), dummy.path())
-        .args([
-            "--quiet",
-            "--exact",
-            "isolated::acp::dedicated_adapter_board_turn",
-        ])
-        .env_remove(ROLE_SOCKET_ENV)
-        .env(FIXTURE, "1")
-        .spawn()
-        .unwrap();
-    drop(dummy);
-    let mut input = child.stdin.take().unwrap();
-    let mut lines = BufReader::new(child.stdout.take().unwrap().take(65536)).lines();
-    // Skip libtest's banner before the first JSON-RPC response.
-    let mut receive = async || loop {
-        let line = lines.next_line().await.unwrap().expect("adapter exited");
-        if line.starts_with('{') {
-            let message: Value = serde_json::from_str(&line).unwrap();
-            assert_eq!(message["jsonrpc"], "2.0");
-            break message;
-        }
-    };
-    for (id, method, params) in [
-        (
-            1,
-            "initialize",
-            json!({"protocolVersion":1,"clientCapabilities":{}}),
-        ),
-        (2, "session/new", json!({"cwd":"/","mcpServers":[]})),
-        (
-            3,
-            "session/prompt",
-            json!({"sessionId":"fixture","prompt":[{"type":"text","text":"Post and read"}]}),
-        ),
-    ] {
-        let message = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
-        input
-            .write_all(format!("{message}\n").as_bytes())
+#[tokio::test]
+async fn revoked_pi_turn_cannot_reach_process_launch() {
+    let home = tempfile::tempdir().unwrap();
+    let scope = coordinator_scope();
+    let store = Arc::new(
+        SqliteExecutionStore::open(&home.path().join("talos.db"))
             .await
-            .unwrap();
-        if id != 3 {
-            let reply = receive().await;
-            assert_eq!(reply["id"], id);
-            assert!(reply["result"].is_object());
-        }
-    }
-    for id in [4, 5] {
-        let request = receive().await;
-        assert_eq!(request["id"], id);
-        assert_eq!(request["method"], METHOD);
-        let operation = serde_json::from_value(request["params"].clone()).unwrap();
-        let post = match &operation {
-            BoardRequest::Post(post) if id == 4 => Some(post),
-            BoardRequest::Read(page) if id == 5 && page == &BoardPageRequest::default() => None,
-            _ => panic!("unexpected fixture operation"),
-        };
-        let result = page(invoke(&mut board, &turn.grant(), &live, post).await);
-        assert_eq!(result.posts[0].sender, "member/reviewer");
-        let reply = json!({"jsonrpc":"2.0","id":id,"result":result});
-        input
-            .write_all(format!("{reply}\n").as_bytes())
-            .await
-            .unwrap();
-    }
-    assert_eq!(
-        receive().await,
-        json!({"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}})
+            .unwrap(),
     );
-    drop(turn);
-    drop(input);
-    let output = child.wait_with_output().await.unwrap();
-    assert!(output.status.success(), "{output:?}");
+    start_for_provider(&store, &scope.session_id, None, 1, AgentProviderKind::Pi).await;
+    let service = SwarmService::new(store);
+    service.create(&scope, "Review findings").await.unwrap();
+    let mut turn = service.admit(scope).await.unwrap();
+    turn.revoke();
+    let result = talos_base::swarm_pi::run(
+        turn,
+        &home.path().join("missing"),
+        1.try_into().unwrap(),
+        "mock",
+        "Review".into(),
+    )
+    .await;
+    assert!(result
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::PermissionDenied));
 }

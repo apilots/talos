@@ -6,7 +6,7 @@ authors.workspace = true
 license.workspace = true
 
 [features]
-test-support = ["dep:talos-swarm", "dep:tempfile", "talos-harness/test-support"]
+test-support = ["dep:tempfile", "talos-harness/test-support"]
 
 [dependencies]
 talos-harness.workspace = true
@@ -47,11 +47,10 @@ talos-browser.workspace = true
 talos-guard-task = { workspace = true }
 talos-llm-provider = { workspace = true }
 talos-skills = { workspace = true }
-talos-swarm = { workspace = true, optional = true }
+talos-swarm.workspace = true
 talos-tools = { workspace = true }
 
 [dev-dependencies]
-talos-swarm.workspace = true
 talos-harness = { workspace = true, features = ["test-support"] }
 flate2 = "1"
 talos-store = { workspace = true, features = ["test-support"] }

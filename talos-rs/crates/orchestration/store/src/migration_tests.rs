@@ -50,6 +50,9 @@ async fn fresh_database_applies_init_migration_and_is_idempotent() {
         "management_host_identity",
         "projects",
         "sessions",
+        "swarm_tasks",
+        "swarm_assignments",
+        "swarm_board_posts",
         "timeline",
         "turn_usage",
     ] {
@@ -59,14 +62,14 @@ async fn fresh_database_applies_init_migration_and_is_idempotent() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(user_version, 1);
+    assert_eq!(user_version, 3);
 
     let ledger: Vec<(i64, bool)> =
         sqlx::query_as("SELECT version, success FROM _sqlx_migrations ORDER BY version")
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(ledger, vec![(1, true)]);
+    assert_eq!(ledger, vec![(1, true), (3, true)]);
 
     pool.close().await;
     let hash_after_first = sha256_file(&db_path);
@@ -78,7 +81,7 @@ async fn fresh_database_applies_init_migration_and_is_idempotent() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(ledger_after_second, vec![(1, true)]);
+    assert_eq!(ledger_after_second, vec![(1, true), (3, true)]);
     pool.close().await;
 
     assert_eq!(sha256_file(&db_path), hash_after_first);
@@ -220,4 +223,30 @@ async fn run_migrations_validates_checksums_and_applies_pending_migrations() {
     .unwrap();
     assert!(run_migrations(&pool, &mig_dir).await.is_err());
     pool.close().await;
+}
+
+#[tokio::test]
+async fn swarm_upgrade_preserves_existing_sessions_and_allows_join() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("talos.db");
+    let pool = open_raw_pool(&path, true).await;
+    let init = "0001_init.sql";
+    std::fs::copy(test_migrations_dir().join(init), dir.path().join(init)).unwrap();
+    run_migrations(&pool, dir.path()).await.unwrap();
+    sqlx::query("INSERT INTO sessions(session_key, provider_kind) VALUES ('existing', 'kernel')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(crate::SqliteExecutionStore::open_current(&path)
+        .await
+        .is_err());
+    super::run_embedded_migrations(&pool).await.unwrap();
+    crate::SqliteExecutionStore::open_current(&path)
+        .await
+        .unwrap();
+    let source: String = sqlx::query_scalar("SELECT session_key FROM sessions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(source, "existing");
 }

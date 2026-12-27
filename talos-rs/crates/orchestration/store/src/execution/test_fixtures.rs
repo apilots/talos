@@ -281,11 +281,29 @@ pub async fn start(
     project: Option<&str>,
     at: i64,
 ) -> AgentSessionContext {
+    start_for_provider(
+        store,
+        name,
+        project,
+        at,
+        talos_types::AgentProviderKind::Kernel,
+    )
+    .await
+}
+
+pub async fn start_for_provider(
+    store: &super::SqliteExecutionStore,
+    name: &str,
+    project: Option<&str>,
+    at: i64,
+    provider_kind: talos_types::AgentProviderKind,
+) -> AgentSessionContext {
     use agent_protocol::{AgentContext, AgentRunIntent, AgentRunParams};
     use talos_agent_api::AgentTurnStarted;
     use talos_types::{ModelSelection, SessionTreeIdentity};
     let binding = AgentSessionContext {
         session_id: name.into(),
+        provider_kind,
         ..session()
     };
     let AgentExecutionCommand::Input { mut params } = command() else {

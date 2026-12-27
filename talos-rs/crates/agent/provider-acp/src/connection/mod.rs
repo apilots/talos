@@ -1,5 +1,6 @@
 mod account;
 pub(crate) mod configuration;
+mod dedicated;
 mod handle;
 pub(crate) mod prompt;
 mod routing;
@@ -19,6 +20,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::interaction::Interaction;
 
 pub(crate) use account::Authentication;
+pub use dedicated::run_dedicated_turn;
 pub(crate) use routing::SessionWork;
 use routing::{register, route, Routes};
 use routing::{RouteGuard, SessionConfigOptions};

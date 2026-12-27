@@ -63,9 +63,9 @@ async fn fresh_startup_initializes_cleanly_and_is_idempotent_in_either_order() {
         if worker_first {
             assert!(first.database.applied_versions.is_empty());
         } else {
-            assert_eq!(first.database.applied_versions, vec![1]);
+            assert_eq!(first.database.applied_versions, vec![1, 3]);
         }
-        assert_eq!(first.database.total_applied_count, 1);
+        assert_eq!(first.database.total_applied_count, 2);
         assert!(first.product.fresh_install);
         assert_eq!(first.workspace_prefix, paths.workspace_prefix());
         assert!(first.workspace_prefix.join("anonymous").is_dir());
@@ -87,7 +87,7 @@ async fn fresh_startup_initializes_cleanly_and_is_idempotent_in_either_order() {
         .expect("idempotent run_startup_upgrades");
 
         assert!(second.database.applied_versions.is_empty());
-        assert_eq!(second.database.total_applied_count, 1);
+        assert_eq!(second.database.total_applied_count, 2);
         assert!(!second.product.fresh_install);
 
         prepare_execution_database(&paths.sqlite_db)
@@ -98,17 +98,17 @@ async fn fresh_startup_initializes_cleanly_and_is_idempotent_in_either_order() {
             .fetch_one(storage.pool())
             .await
             .expect("read user_version");
-        assert_eq!(user_version, 1);
+        assert_eq!(user_version, talos_store::migration::max_embedded_version());
 
         let table_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM sqlite_master
              WHERE type = 'table'
-               AND name IN ('sessions', 'projects', 'agents', 'files', 'file_tags', 'execution_events', 'timeline')",
+               AND name IN ('sessions', 'projects', 'agents', 'files', 'file_tags', 'execution_events', 'timeline', 'swarm_tasks', 'swarm_assignments', 'swarm_board_posts')",
         )
         .fetch_one(storage.pool())
         .await
         .expect("inspect initialized tables");
-        assert_eq!(table_count, 7);
+        assert_eq!(table_count, 10);
         assert!(!paths.data_dir.join("worker/execution.sqlite").exists());
     }
 }

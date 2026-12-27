@@ -35,6 +35,7 @@ pub use binding::{
     InMemoryAcpBindingStore,
 };
 pub use configuration::ObservedThought;
+pub use connection::run_dedicated_turn;
 pub use inspect::{AcpInspectContext, AcpProviderInspector, DefaultAcpInspector, InspectFuture};
 pub use permissions::PermissionMapping;
 pub use session::AcpSession;
