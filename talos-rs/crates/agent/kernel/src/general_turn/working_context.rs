@@ -167,6 +167,11 @@ pub(super) fn trim_working_context_to_budget(
             )?);
         }
         state.messages.drain(group.start..group.end);
+        let now = Utc::now().timestamp();
+        state
+            .retrieved_memories
+            .retain(|memory| memory.source.is_active_at(now));
+        candidates.retain(|memory| memory.source.is_active_at(now));
         let retrieved = super::tool_batch::take_new_retrieved_memories(
             &state.retrieved_memories,
             &candidates,

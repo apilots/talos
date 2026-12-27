@@ -3,6 +3,8 @@ use talos_knowledge_format::{
 };
 use talos_types::MEMORY_FILE_MAX_CHARS;
 
+pub const WORKSPACE_MEMORY_MAX_ENTRIES: usize = 128;
+
 /// Stable marker namespace for the model-maintained region.
 pub const USER_WORKSPACE_MEMORY_NAMESPACE: &str = "talos:user-workspace-memory";
 
@@ -42,6 +44,6 @@ pub fn user_workspace_memory_profile(
             "Cross-session goals, commitments, blockers, ownership, and next steps.",
         )
         .max_chars(MEMORY_FILE_MAX_CHARS)
-        .max_entries(128)
+        .max_entries(WORKSPACE_MEMORY_MAX_ENTRIES)
         .build()
 }

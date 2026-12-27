@@ -66,6 +66,10 @@ impl UserWorkspaceMemorySection {
 #[serde(deny_unknown_fields)]
 pub struct UserWorkspaceMemoryEntry {
     pub key: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub permanent: bool,
+    #[serde(skip)]
+    pub(super) managed: Option<String>,
     pub section: UserWorkspaceMemorySection,
     pub title: String,
     pub kind: MemoryKind,
@@ -76,7 +80,60 @@ pub struct UserWorkspaceMemoryEntry {
     pub next: Option<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WorkspaceMemoryOrigin {
+    Tool,
+    Reflection,
+}
+
 impl UserWorkspaceMemoryEntry {
+    fn fingerprint(&self, source: &str) -> String {
+        use sha2::{Digest, Sha256};
+        let content = serde_json::to_vec(&(source, self)).expect("serializable memory entry");
+        format!("{source}:{:x}", Sha256::digest(content))
+    }
+
+    /// Only unmodified structured writes can be retired automatically.
+    #[must_use]
+    pub fn is_managed(&self) -> bool {
+        !self.permanent
+            && self.managed.as_ref().is_some_and(|stamp| {
+                stamp.split_once(':').is_some_and(|(source, _)| {
+                    matches!(source, "tool" | "reflection") && self.fingerprint(source) == *stamp
+                })
+            })
+    }
+
+    #[must_use]
+    pub fn managed_fingerprint(&self) -> Option<&str> {
+        self.managed.as_deref()
+    }
+
+    #[must_use]
+    pub fn managed_by(mut self, origin: WorkspaceMemoryOrigin) -> Self {
+        // Hash the same normalized values that Markdown parsing will return.
+        // Do this only for new structured writes, never while reading a file.
+        self.title = self.title.trim().to_owned();
+        self.summary = self.summary.trim().to_owned();
+        for field in [
+            &mut self.why,
+            &mut self.apply,
+            &mut self.status,
+            &mut self.next,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            *field = field.trim().to_owned();
+        }
+        let source = match origin {
+            WorkspaceMemoryOrigin::Tool => "tool",
+            WorkspaceMemoryOrigin::Reflection => "reflection",
+        };
+        self.managed = Some(self.fingerprint(source));
+        self
+    }
+
     /// Starts a typed entry builder.
     #[must_use]
     pub fn builder() -> UserWorkspaceMemoryEntryBuilder {
@@ -143,6 +200,8 @@ impl UserWorkspaceMemoryEntryBuilder {
     pub fn build(self) -> KnowledgeFormatResult<UserWorkspaceMemoryEntry> {
         let entry = UserWorkspaceMemoryEntry {
             key: required(self.key, "entry key")?,
+            permanent: false,
+            managed: None,
             section: self.section.ok_or_else(|| missing("entry section"))?,
             title: required(self.title, "entry title")?,
             kind: self.kind.ok_or_else(|| missing("entry kind"))?,

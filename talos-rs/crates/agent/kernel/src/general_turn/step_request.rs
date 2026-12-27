@@ -10,7 +10,14 @@ pub fn build_general_turn_step_request(
     retrieved_memory_max_chars: usize,
 ) -> GeneralTurnStepRequest {
     let mut messages = prepared.messages.clone();
-    messages.extend(state.messages.clone());
+    messages.extend_from_slice(&state.messages);
+    // A tool result can expire between model rounds without triggering context trimming.
+    let now = Utc::now().timestamp();
+    for message in &mut messages {
+        if message.role == Role::Tool {
+            filter_expired_memory(message, now);
+        }
+    }
     if let Some(retrieved) = talos_prompt::render_retrieved_memories(
         &state.retrieved_memories,
         retrieved_memory_max_items,
@@ -64,4 +71,40 @@ pub fn build_general_turn_step_request(
         stream_tx: prepared.stream_tx.clone(),
         streaming_tool_execution: None,
     }
+}
+
+// Only change the model projection. Keep each call/result pair and the original loop history.
+fn filter_expired_memory(message: &mut ChatMessage, now: i64) {
+    let search = match message.name.as_deref() {
+        Some("MemoryGet" | "memory_get") => false,
+        Some("MemorySearch" | "memory_search") => true,
+        _ => return,
+    };
+    let Ok(TalosContentItem::Json { value }) = serde_json::from_str(&message.content) else {
+        return;
+    };
+    let output = if search {
+        let Ok(mut hits) =
+            serde_json::from_value::<talos_types::MemorySearchResponse>(value.into_inner())
+        else {
+            return;
+        };
+        let before = hits.data.len();
+        hits.data.retain(|hit| hit.source.is_active_at(now));
+        if hits.data.len() == before {
+            return;
+        }
+        talos_tools::ToolOutputPayload::success_structured(serde_json::json!(hits))
+    } else {
+        let Ok(result) = serde_json::from_value::<MemoryGetResponse>(value.into_inner()) else {
+            return;
+        };
+        if result.memory.source.is_active_at(now) {
+            return;
+        }
+        talos_tools::ToolOutputPayload::success_text("This memory has expired.")
+    };
+    // The original summary may itself contain a preview of the expired content.
+    let payload = talos_tools::output_budget::model_payload_from_envelope(&output.envelope());
+    message.content = talos_tools::output_budget::bounded_json(payload, message.content.len());
 }

@@ -660,6 +660,8 @@ fn pb_reused_pilot_types_preserve_json_contract_and_extension_helpers() {
     .is_err());
     assert_eq!(
         serde_json::to_value(MemorySourceInfo {
+            project_id: None,
+            expires_at: None,
             date: "2026-04-17".into(),
             session_id: Some("s1".into()),
             from_seq: Some(1),

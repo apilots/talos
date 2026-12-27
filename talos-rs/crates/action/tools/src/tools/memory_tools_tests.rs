@@ -22,6 +22,16 @@ impl MemoryReader for TestMemoryReader {
         Box::pin(async { Ok(MemorySearchResponse { data: vec![hit()] }) })
     }
 
+    fn search_in_session<'a>(
+        &'a self,
+        scope: &'a MemoryScope,
+        session_id: &'a str,
+        request: MemorySearchRequest,
+    ) -> Pin<Box<dyn Future<Output = TalosResult<MemorySearchResponse>> + Send + 'a>> {
+        assert_eq!(session_id, "session-1");
+        self.search(scope, request)
+    }
+
     fn get<'a>(
         &'a self,
         _scope: &'a MemoryScope,
@@ -46,7 +56,10 @@ async fn memory_tools_return_shared_dtos() {
         .with_memory_reader(Arc::new(TestMemoryReader));
 
     let search = MemorySearchTool
-        .execute_payload(serde_json::json!({ "query": "tea" }), context.clone())
+        .execute_payload(
+            serde_json::json!({ "query": "tea", "sessionId": "forged", "projectId": "forged" }),
+            context.clone(),
+        )
         .await
         .expect("search should succeed");
     let get = MemoryGetTool
@@ -70,6 +83,8 @@ fn payload(output: ToolOutputPayload) -> serde_json::Value {
 
 fn source() -> MemorySourceInfo {
     MemorySourceInfo {
+        project_id: None,
+        expires_at: None,
         date: "2026-03-24".to_string(),
         session_id: Some("session-1".to_string()),
         from_seq: Some(1),

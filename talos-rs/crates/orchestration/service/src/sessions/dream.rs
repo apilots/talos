@@ -17,6 +17,7 @@ pub struct DreamMemoryMaintenanceReport {
 pub struct DreamMemoryMaintenance {
     service: Arc<TalosService>,
     config: DreamMemoryMaintenanceConfig,
+    memory: Option<crate::workspace::MemoryService>,
     // Resume bounded scans across scheduler invocations. Dream progress lives in the execution store.
     after: Arc<Mutex<Option<SessionPageCursor>>>,
 }
@@ -26,11 +27,19 @@ impl DreamMemoryMaintenance {
         Self {
             service,
             config,
+            memory: None,
             after: Arc::default(),
         }
     }
 
+    #[must_use]
+    pub fn with_memory_service(mut self, memory: crate::workspace::MemoryService) -> Self {
+        self.memory = Some(memory);
+        self
+    }
+
     pub async fn run(&self) -> TalosResult<DreamMemoryMaintenanceReport> {
+        let mut sessions = Vec::new();
         let mut report = DreamMemoryMaintenanceReport::default();
         let mut after = self.after.lock().expect("Dream scan cursor").clone();
         for _ in 0..self.config.max_batches {
@@ -61,9 +70,12 @@ impl DreamMemoryMaintenance {
                     continue;
                 }
                 let session_id = record.id;
-                match self.process_session(&session_id).await {
-                    Ok(true) => report.processed_sessions += 1,
-                    Ok(false) => {}
+                match self.form_session(&session_id).await {
+                    Ok(Some((processed, session))) => {
+                        report.processed_sessions += u64::from(processed);
+                        sessions.push(session);
+                    }
+                    Ok(None) => {}
                     Err(error)
                         if error.is_code(ErrorCode::ResourceNotFound)
                             || error.is_code(ErrorCode::SessionNotFound) =>
@@ -81,13 +93,31 @@ impl DreamMemoryMaintenance {
             }
         }
         *self.after.lock().expect("Dream scan cursor") = after;
+        if let Some(memory) = &self.memory {
+            let mut visited = std::collections::HashSet::new();
+            for session in sessions {
+                if let Err(error) = memory.consolidate(&session, &mut visited).await {
+                    report.failed_sessions += 1;
+                    tracing::warn!(session_id = session.session_id, error = %error, "Dream Memory consolidation failed");
+                }
+            }
+        }
         Ok(report)
     }
 
     /// Consume one eligible Session. Always resolve the binding from the Service's own Store.
     pub async fn process_session(&self, session_id: &str) -> TalosResult<bool> {
-        let processed = self
-            .service
+        Ok(self
+            .form_session(session_id)
+            .await?
+            .is_some_and(|(processed, _)| processed))
+    }
+
+    async fn form_session(
+        &self,
+        session_id: &str,
+    ) -> TalosResult<Option<(bool, agent_protocol::AgentSessionContext)>> {
+        self.service
             .run_idle_execution_maintenance(session_id, |session| async move {
                 let result = self
                     .service
@@ -103,7 +133,7 @@ impl DreamMemoryMaintenance {
                 if result.formation.is_some() || result.processed_until_seq > 0 {
                     self.service
                         .form_dream_memory(agent_protocol::DreamMemoryParams {
-                            session,
+                            session: session.clone(),
                             after_cursor: Some(result.next_cursor),
                             managed: true,
                             acknowledge: true,
@@ -111,15 +141,14 @@ impl DreamMemoryMaintenance {
                         .await?;
                 }
                 let Some(formation) = result.formation else {
-                    return Ok(false);
+                    return Ok((false, session));
                 };
                 if let Some(error) = formation.failure {
                     return Err(TalosError::from(error));
                 }
-                Ok(formation.covers_until_seq.is_some())
+                Ok((formation.covers_until_seq.is_some(), session))
             })
-            .await?;
-        Ok(processed.unwrap_or(false))
+            .await
     }
 }
 

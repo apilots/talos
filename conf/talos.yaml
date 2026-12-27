@@ -8,6 +8,7 @@ workspaces:
 
 memory:
   reflection_enabled: true
+  query_rewrite_enabled: false
   memory_dirname: "memory"
   file_list_default_limit: 20
   file_list_max_limit: 90

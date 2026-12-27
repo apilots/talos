@@ -848,7 +848,7 @@ export type MemoryKind = "preference" | "fact" | "decision" | "task" | "episode"
 
 export type MemoryImportance = "low" | "normal" | "high";
 
-export type MemorySourceInfo = { date: string, sessionId: string | null, fromSeq: number | null, untilSeq: number | null, };
+export type MemorySourceInfo = { projectId?: string, expiresAt?: number, date: string, sessionId: string | null, fromSeq: number | null, untilSeq: number | null, };
 
 export type MemorySearchHit = { memoryId: string, title: string, preview: string, kind: MemoryKind, importance: MemoryImportance, occurredAt: number, rank: number, source: MemorySourceInfo, };
 

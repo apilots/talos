@@ -12577,11 +12577,24 @@
         "date": {
           "type": "string"
         },
+        "expiresAt": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "fromSeq": {
           "format": "uint64",
           "minimum": 0.0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
             "null"
           ]
         },

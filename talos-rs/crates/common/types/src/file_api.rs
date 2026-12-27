@@ -157,12 +157,25 @@ pub struct MemoryInfo {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct MemorySourceInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub expires_at: Option<i64>,
     pub date: String,
     pub session_id: Option<String>,
     #[ts(type = "number | null")]
     pub from_seq: Option<u64>,
     #[ts(type = "number | null")]
     pub until_seq: Option<u64>,
+}
+
+impl MemorySourceInfo {
+    #[must_use]
+    pub fn is_active_at(&self, now: i64) -> bool {
+        self.expires_at.is_none_or(|expiry| expiry > now)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]

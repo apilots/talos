@@ -270,3 +270,6 @@ async fn retained_tool_and_dream_readers_follow_configuration_reload() {
         .join("workspace/user-1/journal/2026-07-17.md")
         .exists());
 }
+
+#[path = "session_search_tests.rs"]
+mod session_search_tests;

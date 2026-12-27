@@ -53,11 +53,11 @@ pub(super) enum DreamMemoryModelOutput {
         #[serde(default)]
         working_memory: Option<Box<crate::KernelWorkingMemory>>,
         #[serde(default)]
-        memory_candidates: Vec<talos_memory::MemoryCandidate>,
+        memory_candidates: Vec<serde_json::Value>,
     },
     Maintenance {
         #[serde(default)]
-        memory_candidates: Vec<talos_memory::MemoryCandidate>,
+        memory_candidates: Vec<serde_json::Value>,
     },
 }
 

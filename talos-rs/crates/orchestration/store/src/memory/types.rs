@@ -39,12 +39,15 @@ pub struct MemoryRecord {
     pub importance: MemoryImportance,
     pub occurred_at: i64,
     pub source_date: DreamMemoryDate,
+    pub metadata: talos_memory::DreamMemoryMetadata,
+    pub formation: Option<talos_memory::FormationStamp>,
     pub provenance: DreamMemoryProvenance,
 }
 
 /// Validated query consumed only by the memory store.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemorySearchQuery {
+    pub active_project_id: Option<String>,
     pub text: String,
     pub limit: u32,
     pub kinds: Option<Vec<MemoryKind>>,
@@ -106,6 +109,7 @@ impl MemoryIndexScope {
 
 #[derive(Debug, Clone)]
 pub(super) struct ParsedMemoryRecord {
+    pub has_explicit_metadata: bool,
     pub record: MemoryRecord,
 }
 

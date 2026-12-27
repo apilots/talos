@@ -72,6 +72,15 @@ pub trait KernelSessionArtifactStore: Send + Sync {
 /// Reads and advances the only product-owned cursor consumed by Kernel memory formation.
 #[async_trait]
 pub trait KernelMemoryProgressStore: Send + Sync {
+    /// Read cursor and trusted project attribution together when the runtime has a binding.
+    async fn memory_formation_state(
+        &self,
+        session_id: &str,
+        _scope: &talos_memory::MemoryScope,
+    ) -> TalosResult<(u64, Option<String>)> {
+        Ok((self.processed_until_event_seq(session_id).await?, None))
+    }
+
     async fn processed_until_event_seq(&self, session_id: &str) -> TalosResult<u64>;
 
     async fn advance_processed_until_event_seq(

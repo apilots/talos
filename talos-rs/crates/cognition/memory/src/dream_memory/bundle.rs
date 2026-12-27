@@ -56,6 +56,7 @@ impl DreamMemoryBundleConcept {
             DreamMemoryConceptRevision::from_content(content),
             entries
                 .iter()
+                .filter(|entry| !entry.metadata().archived)
                 .map(|entry| entry.title().to_string())
                 .collect(),
         )
