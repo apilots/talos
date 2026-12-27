@@ -32,6 +32,23 @@ impl TurnService {
         {
             return Ok(false);
         }
+        // Private roots have no public Session binding or delivery stream.
+        // Use the same owner and orphan reservation as ordinary Harness repair.
+        if let Some(store) = &self.core.execution_store {
+            if store.is_swarm_private_session(session_id).await? {
+                let Some(scope) = store.session_scope(session_id).await? else {
+                    return Ok(false);
+                };
+                let state = self.core.durable_state(&scope).await?;
+                if state.active_turn.is_some() {
+                    return Ok(false);
+                }
+                store
+                    .reconcile_swarm_delivery(&scope, state.history_cursor.history_generation)
+                    .await?;
+                return Ok(true);
+            }
+        }
         let Some(record) = self.sessions.load_binding(session_id).await? else {
             return Ok(false);
         };

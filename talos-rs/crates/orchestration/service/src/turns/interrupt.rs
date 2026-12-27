@@ -40,10 +40,7 @@ impl TurnService {
                     if state.active_turn.as_ref() == Some(&identity) {
                         return Err(error);
                     }
-                    if state.active_turn.is_none()
-                        && state.handoff_ready
-                        && state.history_cursor.completed_turn_id.as_deref() == Some(turn_id)
-                    {
+                    if settled_after_interrupt(&state, turn_id) {
                         if error.is_code(talos_error::ErrorCode::RunCleanupUnconfirmed) {
                             return Err(error);
                         }
@@ -82,6 +79,15 @@ impl TurnService {
         }
         Ok(cleanup)
     }
+}
+
+pub(super) fn settled_after_interrupt(
+    state: &agent_protocol::SessionExecutionState,
+    turn_id: &str,
+) -> bool {
+    state.active_turn.is_none()
+        && state.handoff_ready
+        && state.history_cursor.completed_turn_id.as_deref() == Some(turn_id)
 }
 
 fn missing_active_turn(identity: &AgentTurnRef) -> TalosError {

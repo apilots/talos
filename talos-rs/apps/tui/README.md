@@ -92,6 +92,29 @@ TUI and Exec run the embedded Talos runtime in process. They expose an
 authenticated TLS endpoint on an ephemeral loopback port for management
 commands in the same Talos Home. No app-server child process is required.
 
+## Swarm
+
+In an eligible Session, enter `/swarm <objective>` to preview a plan. With a
+native Provider, press **T** to use Talos or **P** to send the literal command
+to the Provider. Esc cancels the choice. If Swarm is disabled, the Provider
+receives its command directly. `talos exec` always sends literal text.
+
+Review the responsibilities, dependencies and cost warning. With the composer
+empty, press **Ctrl+Y** to confirm the displayed revision, **Ctrl+N** to reject
+it, or **Esc** to leave it pending. Use `/swarms` to list tasks and
+`/swarms <task ID>` to reopen a plan and check member progress and the latest five board posts.
+Press **Ctrl+N** on a reopened active task to cancel it.
+
+The CLI uses the same Gateway. Reuse a request ID only for retries of the
+same action. Replace the revision numbers below with those you reviewed.
+
+```bash
+talos swarm start --session SESSION_ID --request-id start-1 "Verify the release"
+talos swarm list --session SESSION_ID
+talos swarm confirm --session SESSION_ID --task TASK_ID --objective-revision 1 --plan-revision 1 --request-id confirm-1
+talos swarm board --session SESSION_ID --task TASK_ID --limit 20
+```
+
 ## Goal, Loop and Automation
 
 `/goal` and `/loop` use the same command contract as the other clients. Enter or

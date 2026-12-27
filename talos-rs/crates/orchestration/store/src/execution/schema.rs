@@ -53,9 +53,14 @@ impl SqliteExecutionStore {
 }
 
 async fn check_schema(pool: &SqlitePool) -> TalosResult<()> {
+    let expected_version = crate::migration::max_embedded_version();
     let valid: bool = sqlx::query_scalar(
-        "SELECT user_version=? AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='sessions') FROM pragma_user_version",
-    ).bind(crate::migration::max_embedded_version()).fetch_one(pool).await.map_err(database_error)?;
+        "SELECT user_version = ? AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='sessions') FROM pragma_user_version",
+    )
+    .bind(expected_version)
+    .fetch_one(pool)
+    .await
+    .map_err(database_error)?;
     if !valid {
         return Err(TalosError::new(
             ErrorCode::InvalidRequest,

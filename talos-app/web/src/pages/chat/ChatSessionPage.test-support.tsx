@@ -2,6 +2,7 @@ import { vi } from "vitest";
 import type { ComponentProps } from "react";
 
 const mocks = {
+  openWindow: vi.fn(),
   sendText: vi.fn(),
   draft: "",
   realComposer: false,
@@ -159,7 +160,7 @@ export function createAppStoreMock() {
   return {
     useAppStore: (selector: (state: Record<string, unknown>) => unknown) =>
       selector({
-        connection: {}, selectComputer: vi.fn(),
+        connection: {}, selectComputer: vi.fn(), openWorkspaceWindow: mocks.openWindow,
       }),
   };
 }
@@ -185,6 +186,7 @@ export function resetChatSessionPageMocks() {
   mocks.catalogError = undefined;
   mocks.mutatePermissionMode.mockReset();
   mocks.draft = "";
+  mocks.openWindow.mockReset();
   mocks.sendTurn.mockReset();
   mocks.sendTurn.mockResolvedValue(undefined);
   mocks.sessionError = undefined;

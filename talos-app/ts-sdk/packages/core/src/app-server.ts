@@ -1,3 +1,4 @@
+import { createSwarmClient } from "./swarm";
 import { createTrajectoryClient } from "./trajectory";
 import { createFilePreviewClient } from "./file-preview";
 import { decodeFileContent } from "./file-content";
@@ -136,6 +137,8 @@ export class AppServerClient extends GeneratedGatewayClient {
     content: (request: AppProtocol.FileReadRequest): Promise<FileDownloadResponse> =>
       super.readFileContent(request).then(decodeFileContent),
   };
+
+  swarm = createSwarmClient((method, params) => this.call(method, params));
 
   artifacts = {
     publish: async (

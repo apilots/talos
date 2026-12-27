@@ -44,7 +44,9 @@ impl SqliteExecutionStore {
         }
         let expected = i64::try_from(expected).map_err(|_| conflict())?;
         let next = i64::try_from(next).map_err(|_| conflict())?;
-        let changed = sqlx::query("UPDATE sessions SET memory_processed_until = ? WHERE session_key = ? AND binding_json IS NOT NULL AND memory_processed_until = ? AND ? <= COALESCE((SELECT MAX(event_offset) FROM execution_events WHERE session_id = ? AND generation = sessions.generation),0)")
+        let changed = sqlx::query("UPDATE sessions SET memory_processed_until = ? WHERE session_key = ? AND binding_json IS NOT NULL AND memory_processed_until = ?
+            AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key)
+            AND ? <= COALESCE((SELECT MAX(event_offset) FROM execution_events WHERE session_id = ? AND generation = sessions.generation),0)")
             .bind(next).bind(session_id).bind(expected).bind(next).bind(session_id).execute(&self.pool).await.map_err(database_error)?.rows_affected();
         if changed != 1 {
             return Err(conflict());

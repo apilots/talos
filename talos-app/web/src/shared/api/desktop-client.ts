@@ -41,6 +41,7 @@ export function createDesktopTalosClient(
     agentProviders: client.agentProviders,
     capabilities: { read: async () => (await getDesktopServerInfo(bridge)).capabilities },
     trajectory: client.trajectory,
+    swarm: client.swarm,
     automation: client.automation,
     builtinJobs: client.builtinJobs,
     computers: client.computers,

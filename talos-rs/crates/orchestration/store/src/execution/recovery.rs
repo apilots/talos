@@ -5,11 +5,16 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 
 use super::{conflict, database_error, decode, SqliteExecutionStore};
 
+// An automatic member has no interactive resume surface. A crash between
+// waiting settlement and the host interrupt must still close its Turn.
 const INTERRUPTED: &str = "
     SELECT s.binding_json, s.active_turn_id FROM sessions s
     JOIN turn_checkpoints c ON c.session_id=s.session_key
         AND c.generation=s.generation AND c.turn_id=s.active_turn_id
-    WHERE s.binding_json IS NOT NULL AND s.active_turn_id IS NOT NULL AND (c.cancellation_requested = 1 OR COALESCE((
+    WHERE s.binding_json IS NOT NULL AND s.active_turn_id IS NOT NULL AND (c.cancellation_requested = 1 OR EXISTS (
+                  SELECT 1 FROM swarm_assignments a WHERE a.session_id=s.session_key
+                    AND a.generation=s.generation AND a.assignment_id=s.active_turn_id AND a.state='running'
+              ) OR COALESCE((
         SELECT json_extract(e.settlement_json, '$.type') FROM execution_events e
         WHERE e.session_id=s.session_key AND e.generation=s.generation AND e.turn_id=s.active_turn_id
         ORDER BY e.event_offset DESC LIMIT 1
@@ -30,7 +35,10 @@ const NEEDS_RECONCILIATION: &str = "
             SELECT 1 FROM turn_checkpoints c
             WHERE c.session_id = s.session_key AND c.generation = s.generation
               AND c.turn_id = s.active_turn_id
-              AND (c.cancellation_requested = 1 OR COALESCE((
+              AND (c.cancellation_requested = 1 OR EXISTS (
+                  SELECT 1 FROM swarm_assignments a WHERE a.session_id=s.session_key
+                    AND a.generation=s.generation AND a.assignment_id=s.active_turn_id AND a.state='running'
+              ) OR COALESCE((
                   SELECT CASE WHEN json_valid(e.settlement_json)
                               THEN json_extract(e.settlement_json, '$.type') END
                   FROM execution_events e

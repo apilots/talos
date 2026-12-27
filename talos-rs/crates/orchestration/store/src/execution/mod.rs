@@ -25,10 +25,12 @@ mod schema;
 use catalog::session_list;
 mod session_send;
 mod session_title;
+mod swarm;
 pub use session_list::{
     PrimarySessionEntry, PrimarySessionPage, PrimarySessionState, SessionHistoryState,
     SessionListQuery, SessionPageCursor, SessionScope,
 };
+pub use swarm::SwarmDispatch;
 pub(crate) mod supplement_merge;
 pub mod timeline;
 pub use command_replay::CommandReplay;
@@ -54,10 +56,11 @@ fn complete_identity(scope: &AgentSessionContext) -> bool {
             .is_none_or(|id| !id.trim().is_empty())
 }
 
-pub const EXECUTION_ACTIVATION: &str = "PRAGMA user_version = 2;";
+pub const EXECUTION_ACTIVATION: &str = "PRAGMA user_version = 3;";
 pub const EXECUTION_SCHEMA: &str = concat!(
     include_str!("../../../../../../conf/migrations/sqlite/0001_init.sql"),
     include_str!("../../../../../../conf/migrations/sqlite/0002_session_artifacts.sql"),
+    include_str!("../../../../../../conf/migrations/sqlite/0003_swarm.sql"),
 );
 
 #[derive(Clone, Copy, PartialEq, Eq)]

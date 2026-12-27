@@ -44,12 +44,19 @@ async fn fresh_database_applies_init_migration_and_is_idempotent() {
         "_sqlx_migrations",
         "agents",
         "agent_nodes",
+        "artifacts",
+        "artifact_revisions",
+        "artifact_outputs",
+        "artifact_publications",
         "execution_events",
         "file_tags",
         "files",
         "management_host_identity",
         "projects",
         "sessions",
+        "swarm_tasks",
+        "swarm_assignments",
+        "swarm_board_posts",
         "timeline",
         "turn_usage",
     ] {
@@ -59,14 +66,14 @@ async fn fresh_database_applies_init_migration_and_is_idempotent() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(user_version, 2);
+    assert_eq!(user_version, 3);
 
     let ledger: Vec<(i64, bool)> =
         sqlx::query_as("SELECT version, success FROM _sqlx_migrations ORDER BY version")
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(ledger, vec![(1, true), (2, true)]);
+    assert_eq!(ledger, vec![(1, true), (2, true), (3, true)]);
 
     pool.close().await;
     let hash_after_first = sha256_file(&db_path);
@@ -78,7 +85,7 @@ async fn fresh_database_applies_init_migration_and_is_idempotent() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(ledger_after_second, vec![(1, true), (2, true)]);
+    assert_eq!(ledger_after_second, ledger);
     pool.close().await;
 
     assert_eq!(sha256_file(&db_path), hash_after_first);
@@ -219,5 +226,105 @@ async fn run_migrations_validates_checksums_and_applies_pending_migrations() {
     )
     .unwrap();
     assert!(run_migrations(&pool, &mig_dir).await.is_err());
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn swarm_upgrade_preserves_existing_sessions_and_artifacts_and_allows_join() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("talos.db");
+    let pool = open_raw_pool(&path, true).await;
+    let init = "0001_init.sql";
+    std::fs::copy(test_migrations_dir().join(init), dir.path().join(init)).unwrap();
+    run_migrations(&pool, dir.path()).await.unwrap();
+    sqlx::query("INSERT INTO sessions(session_key, provider_kind) VALUES ('existing', 'kernel')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(crate::SqliteExecutionStore::open_current(&path)
+        .await
+        .is_err());
+    let artifacts = "0002_session_artifacts.sql";
+    std::fs::copy(
+        test_migrations_dir().join(artifacts),
+        dir.path().join(artifacts),
+    )
+    .unwrap();
+    run_migrations(&pool, dir.path()).await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO artifacts(artifact_id, owner_user_id, session_id, generation)
+         VALUES ('report', 'anonymous', 'existing', 0);
+         INSERT INTO artifact_revisions(artifact_id, revision, owner_user_id, file_id, created_at)
+         VALUES ('report', 1, 'anonymous', 'report-file', 1);
+         INSERT INTO artifact_outputs(owner_user_id, session_id, generation, publication)
+         VALUES ('anonymous', 'existing', 0, last_insert_rowid());",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(crate::SqliteExecutionStore::open_current(&path)
+        .await
+        .is_err());
+
+    // A current pragma cannot substitute for the missing Swarm migration.
+    sqlx::query("PRAGMA user_version = 3")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(crate::SqliteExecutionStore::open_current(&path)
+        .await
+        .is_err());
+    sqlx::query("PRAGMA user_version = 2")
+        .execute(&pool)
+        .await
+        .unwrap();
+    super::run_embedded_migrations(&pool).await.unwrap();
+    crate::SqliteExecutionStore::open_current(&path)
+        .await
+        .unwrap();
+    let output: (String, String, String) = sqlx::query_as(
+        "SELECT s.session_key, a.artifact_id, r.file_id
+         FROM sessions s
+         JOIN artifact_outputs o ON o.session_id = s.session_key AND o.generation = s.generation
+         JOIN artifact_revisions r ON r.publication = o.publication
+         JOIN artifacts a ON a.artifact_id = r.artifact_id AND a.session_id = s.session_key",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        output,
+        ("existing".into(), "report".into(), "report-file".into())
+    );
+}
+
+#[tokio::test]
+async fn current_version_cannot_hide_a_missing_earlier_migration() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("gap.sqlite");
+    let pool = open_raw_pool(&path, true).await;
+    let branch = dir.path().join("branch");
+    std::fs::create_dir(&branch).unwrap();
+    for version in [1, 3] {
+        std::fs::write(
+            branch.join(format!("{version:04}_branch.sql")),
+            format!("PRAGMA user_version = {version};"),
+        )
+        .unwrap();
+    }
+    run_migrations(&pool, &branch).await.unwrap();
+    std::fs::write(
+        branch.join("0002_intermediate.sql"),
+        "CREATE TABLE skipped (id INTEGER PRIMARY KEY); PRAGMA user_version = 2;",
+    )
+    .unwrap();
+    let error = run_migrations(&pool, &branch).await.unwrap_err();
+    assert!(error.is_code(talos_error::ErrorCode::Conflict));
+    let versions: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(versions, vec![1, 3]);
     pool.close().await;
 }

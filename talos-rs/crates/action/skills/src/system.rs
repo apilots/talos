@@ -35,10 +35,16 @@ pub struct BuiltinSkill {
     pub contents: &'static str,
 }
 
-pub const PORTABLE_SKILLS: &[BuiltinSkill] = &[BuiltinSkill {
-    name: "artifacts",
-    contents: include_str!("../builtins/artifacts/SKILL.md"),
-}];
+pub const PORTABLE_SKILLS: &[BuiltinSkill] = &[
+    BuiltinSkill {
+        name: "artifacts",
+        contents: include_str!("../builtins/artifacts/SKILL.md"),
+    },
+    BuiltinSkill {
+        name: "swarm",
+        contents: include_str!("../builtins/swarm/SKILL.md"),
+    },
+];
 
 pub fn builtin_skills() -> impl Iterator<Item = BuiltinSkill> {
     builtin_automation_skills()

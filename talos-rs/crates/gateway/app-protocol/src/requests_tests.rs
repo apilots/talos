@@ -417,3 +417,42 @@ fn preview_source_binds_only_an_authenticated_computer_alias() {
         Some(talos_types::LOCAL_COMPUTER_ID)
     );
 }
+
+#[test]
+fn swarm_owner_calls_preserve_session_scope_and_reject_caller_identity() {
+    let task = json!({"sessionId":"source","taskId":"task"});
+    let page = json!({"sessionId":"source","taskId":"task","page":{
+        "beforeSeq":null,"afterSeq":3,"limit":10
+    }});
+    let decide = json!({"sessionId":"source","decision":{
+        "taskId":"task","clientRequestId":"private-id",
+        "expectedRevision":{"objectiveRevision":1,"planRevision":2},"action":"confirm"
+    }});
+    for (method, mut params) in [
+        ("swarm/get", task),
+        ("swarm/board/list", page),
+        ("swarm/decide", decide),
+    ] {
+        let mut request = ClientRequest::decode(method, Some(params.clone())).unwrap();
+        assert!(!format!("{request:?}").contains("private-id"));
+        request.params.bind_computer_target("remote").unwrap();
+        assert_eq!(request.params.computer_target(), None);
+        assert_eq!(
+            serde_json::to_value(&request.params).unwrap(),
+            json!({"method":method,"params":params})
+        );
+        params["accountId"] = json!("foreign");
+        assert!(ClientRequest::decode(method, Some(params)).is_err());
+    }
+    assert!(ClientRequest::decode("swarm/board/post", None).is_err());
+}
+
+#[test]
+fn malformed_swarm_decisions_never_echo_plan_text() {
+    let params = json!({"sessionId":"source","decision":{
+        "taskId":"task","clientRequestId":"id",
+        "expectedRevision":{"objectiveRevision":1,"planRevision":2},"action":"private-text"
+    }});
+    let error = ClientRequest::decode("swarm/decide", Some(params)).unwrap_err();
+    assert_eq!(error.message, "Invalid Swarm decision.");
+}

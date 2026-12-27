@@ -248,9 +248,37 @@ impl SqliteSessionStore {
         Ok((record, has_active_turn, namespace))
     }
 
+    /// File binding only. A private root never becomes a public Session or
+    /// gains the source's automation control. Admission rechecks under lock.
+    pub async fn swarm_resource_source(&self, id: &str) -> TalosResult<Option<SessionBinding>> {
+        let sql = format!(
+            "SELECT {SESSION_COLUMNS} FROM sessions {SESSION_AGENT_JOIN}
+             JOIN swarm_tasks t ON t.source_id=sessions.session_key AND t.source_generation=sessions.generation
+             JOIN swarm_assignments a ON a.task_id=t.task_id
+             JOIN swarm_private_roots r ON r.task_id=t.task_id AND r.assignment_id=a.assignment_id
+             JOIN sessions m ON m.session_key=r.session_id AND m.session_key=a.session_id
+             WHERE m.session_key=? AND m.generation=a.generation AND m.user_id=t.account_id
+             AND m.workspace_id=sessions.workspace_id AND m.provider_kind=sessions.provider_kind
+             AND m.read_only=0 AND m.retired=0 AND sessions.user_id=t.account_id
+             AND COALESCE(sessions.workspace_user_id,sessions.user_id)=t.account_id
+             AND sessions.settings IS NOT NULL AND sessions.tree_root_session_id IS NULL
+             AND sessions.read_only=0 AND sessions.retired=0 AND agents.agent_id IS NULL
+             AND t.status='active'
+             AND a.revoked=0 AND a.state='pending' AND a.objective_revision=t.objective_revision
+             AND a.plan_revision=t.plan_revision"
+        );
+        self.storage
+            .query_opt(&sql, &[id])
+            .await?
+            .as_ref()
+            .map(Self::parse_session_record)
+            .transpose()
+    }
+
     pub(super) async fn fetch_session_row(&self, session_key: &str) -> TalosResult<Option<Row>> {
         let sql = format!(
-            "SELECT {SESSION_COLUMNS} FROM sessions {SESSION_AGENT_JOIN} WHERE sessions.session_key = ? AND sessions.settings IS NOT NULL"
+            "SELECT {SESSION_COLUMNS} FROM sessions {SESSION_AGENT_JOIN} WHERE sessions.session_key = ? AND sessions.settings IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key)"
         );
         self.storage.query_opt(&sql, &[session_key]).await
     }
@@ -260,7 +288,8 @@ impl SqliteSessionStore {
         session_key: &str,
     ) -> TalosResult<Option<Row>> {
         let sql = format!(
-            "SELECT {HYDRATED_SESSION_SELECT} FROM sessions {SESSION_AGENT_JOIN} WHERE sessions.session_key = ? AND sessions.settings IS NOT NULL AND sessions.retired = 0"
+            "SELECT {HYDRATED_SESSION_SELECT} FROM sessions {SESSION_AGENT_JOIN} WHERE sessions.session_key = ? AND sessions.settings IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key) AND sessions.retired = 0"
         );
         self.storage.query_opt(&sql, &[session_key]).await
     }

@@ -11,7 +11,8 @@ use crate::sqlite_helpers::{StorageQueryExt, StorageRowExt};
 
 const PROJECT_SELECT: &str = "SELECT p.project_id, p.user_id,
     p.name, p.directory, p.created_at, p.updated_at,
-    (SELECT COUNT(*) FROM sessions s WHERE s.project_id = p.project_id AND s.settings IS NOT NULL) AS session_count
+    (SELECT COUNT(*) FROM sessions s WHERE s.project_id = p.project_id AND s.settings IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=s.session_key)) AS session_count
     FROM projects p";
 
 /// Single-transaction persistence interface over the unified `projects` table.

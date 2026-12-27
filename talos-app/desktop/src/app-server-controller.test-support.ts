@@ -22,7 +22,7 @@ export class FakeBridge implements AppServerBridge {
         name: "fake",
         version: "0.1.5",
         auth_enabled: false,
-        cloud_auth_url: null, capabilities: { relay: true, sessionArtifacts: true },
+        cloud_auth_url: null, capabilities: { relay: true, sessionArtifacts: true, swarm: true },
       },
     });
   }

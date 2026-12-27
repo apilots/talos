@@ -22,7 +22,8 @@ impl SqliteExecutionStore {
              JOIN artifact_revisions r ON r.publication=o.publication AND
              r.owner_user_id=o.owner_user_id
              WHERE s.session_key=? AND s.settings IS NOT NULL AND s.retired=0 AND
-             r.deleted_at IS NULL",
+             NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=s.session_key)
+             AND r.deleted_at IS NULL",
         )
         .bind(session_id)
         .fetch_all(&self.pool)
@@ -46,7 +47,8 @@ impl SqliteExecutionStore {
             Some(
                 sqlx::query_scalar(
                     "SELECT generation FROM sessions
-             WHERE session_key=? AND user_id=? AND retired=0 AND settings IS NOT NULL",
+                     WHERE session_key=? AND user_id=? AND retired=0 AND settings IS NOT NULL
+                     AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key)",
                 )
                 .bind(id)
                 .bind(owner)

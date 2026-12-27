@@ -14,6 +14,9 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use super::turn::{events::EventIndex, RecordRange};
 use super::{conflict, database_error, decode, encode, SqliteExecutionStore};
 
+mod scope;
+use scope::{bind_execution_session, update_session_scope};
+
 impl SqliteExecutionStore {
     /// Commit the original input and admission facts before releasing execution.
     pub async fn admit(
@@ -107,6 +110,7 @@ impl SqliteExecutionStore {
                 }
             }
         }
+        Self::admit_swarm_turn(&mut tx, &identity, command).await?;
         let (first_offset, last_offset) =
             append(&mut tx, generation, &events, &ranges, None, Some(command)).await?;
         write_checkpoint(&mut tx, generation, &identity, checkpoint).await?;
@@ -275,6 +279,7 @@ impl SqliteExecutionStore {
             update_session_scope(&mut tx, &session.session_id, None, last.occurred_at).await?;
             sqlx::query("UPDATE sessions SET active_turn_id = NULL WHERE session_key = ? AND active_turn_id = ?")
                 .bind(&session.session_id).bind(&last.identity.turn_id).execute(&mut *tx).await.map_err(database_error)?;
+            Self::settle_swarm_turn(&mut tx, last, offset, checkpoint).await?;
         }
         if !terminal && !matches!(last.payload, AgentEventPayload::WaitingForInput(_)) {
             return self.commit_index(tx, lease).await;
@@ -401,6 +406,7 @@ impl SqliteExecutionStore {
             ));
         }
         super::usage::ensure_settled(&mut tx, &session.session_id, generation).await?;
+        Self::close_source_swarms(&mut tx, &session.session_id, generation).await?;
         // A failed product clear may be followed by deletion. Retire that already
         // cleared generation in place so another failed product commit remains
         // within the same exact next-generation retry fence.
@@ -747,66 +753,4 @@ pub(super) async fn write_checkpoint(
     sqlx::query("INSERT INTO turn_checkpoints(session_id,generation,turn_id,last_sequence,metrics_json) VALUES (?,?,?,?,?) ON CONFLICT(session_id,generation,turn_id) DO UPDATE SET last_sequence=excluded.last_sequence,metrics_json=excluded.metrics_json")
         .bind(&identity.session_id).bind(generation as i64).bind(&identity.turn_id).bind(checkpoint.last_sequence as i64).bind(encode(&checkpoint.metrics)?).execute(&mut **tx).await.map_err(database_error)?;
     Ok(())
-}
-
-async fn update_session_scope(
-    tx: &mut Transaction<'_, Sqlite>,
-    session_id: &str,
-    context: Option<&agent_protocol::AgentContext>,
-    event_activity: i64,
-) -> TalosResult<()> {
-    let binding_json: String =
-        sqlx::query_scalar("SELECT binding_json FROM sessions WHERE session_key = ?")
-            .bind(session_id)
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(database_error)?;
-    let existing = super::session_list::extract_stored_session_scope(&binding_json)?;
-    let updated = match (existing, context) {
-        (Some(mut prev), _) => {
-            if event_activity <= prev.last_activity && context.is_none() {
-                return Ok(());
-            }
-            prev.last_activity = prev.last_activity.max(event_activity);
-            prev
-        }
-        (None, Some(ctx)) => super::session_list::StoredSessionScope {
-            tree_identity: ctx.tree_identity.clone(),
-            project_id: ctx.project_id.clone(),
-            last_activity: event_activity,
-        },
-        (None, None) => return Ok(()),
-    };
-    sqlx::query("UPDATE sessions SET binding_json = json_set(json_remove(binding_json, '$._cleared_context'), '$._execution_scope', json(?)) WHERE session_key = ?")
-        .bind(encode(&updated)?)
-        .bind(session_id)
-        .execute(&mut **tx)
-        .await
-        .map_err(database_error)?;
-    Ok(())
-}
-
-async fn bind_execution_session(
-    tx: &mut Transaction<'_, Sqlite>,
-    session: &AgentSessionContext,
-) -> TalosResult<(u64, Option<String>)> {
-    sqlx::query(
-        "INSERT INTO sessions(session_key, user_id, provider_kind, workspace_id, binding_json)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(session_key) DO UPDATE SET
-             binding_json = excluded.binding_json,
-             workspace_id = CASE WHEN sessions.settings IS NULL THEN excluded.workspace_id ELSE sessions.workspace_id END
-         WHERE sessions.binding_json IS NULL
-           AND COALESCE(sessions.workspace_user_id, sessions.user_id) = excluded.user_id
-           AND sessions.provider_kind = excluded.provider_kind",
-    )
-    .bind(&session.session_id)
-    .bind(&session.workspace.user_id)
-    .bind(session.provider_kind.as_str())
-    .bind(&session.workspace.workspace_id)
-    .bind(encode(session)?)
-    .execute(&mut **tx)
-    .await
-    .map_err(database_error)?;
-    SqliteExecutionStore::binding(tx, session).await
 }

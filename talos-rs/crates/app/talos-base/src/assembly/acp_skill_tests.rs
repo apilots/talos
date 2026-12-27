@@ -117,3 +117,41 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         fixture.shutdown().await;
     }
 }
+
+#[tokio::test]
+async fn swarm_skill_injected_once_only_in_selected_acp_turn() {
+    let fixture = Fixture::with_provider(|home, log, store| {
+        configured_provider(home, log, store, "agent.py", &[], false, |params| {
+            params.host = Some(test_host(home, None));
+        })
+    })
+    .await;
+    let roots = (test_host(fixture._home.path(), None).skill_roots)().unwrap();
+    let selected = talos_skills::system_skill_selector(&roots, "swarm").unwrap();
+    fixture
+        .run_ok("source", "ordinary", "Review documentation")
+        .await;
+    let mut params = fixture.params("member", "assignment", "Report evidence");
+    params
+        .input
+        .blocks
+        .push(block(AgentUserContent::SkillSelection {
+            name: "swarm".to_string(),
+            path: selected.path.unwrap().to_string_lossy().into_owned(),
+        }));
+    let (_, settlement) = invoke(fixture.harness.as_ref(), params).await;
+    finished(settlement);
+    fixture.run_ok("source", "other", "Review files").await;
+    let calls = fixture.requests();
+    let deliveries: Vec<_> = prompt_blocks(&calls)
+        .iter()
+        .map(|blocks| {
+            serde_json::to_string(blocks)
+                .unwrap()
+                .matches("For a host-published assignment")
+                .count()
+        })
+        .collect();
+    assert_eq!(deliveries, [0, 1, 0]);
+    fixture.shutdown().await;
+}

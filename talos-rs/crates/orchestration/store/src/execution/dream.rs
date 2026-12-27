@@ -6,11 +6,22 @@ use agent_protocol::{
 };
 
 impl SqliteExecutionStore {
+    async fn check_dream_access(
+        tx: &mut Transaction<'_, Sqlite>,
+        session_id: &str,
+    ) -> TalosResult<()> {
+        if Self::is_swarm_private_on(&mut **tx, session_id).await? {
+            return Err(TalosError::authorization_denied());
+        }
+        Ok(())
+    }
+
     pub async fn read_dream_formation(
         &self,
         params: &DreamMemoryParams,
     ) -> TalosResult<DreamMemoryResult> {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
+        Self::check_dream_access(&mut tx, &params.session.session_id).await?;
         let (generation, active) = Self::binding(&mut tx, &params.session).await?;
         let (retired, processed_until): (i64, i64) = sqlx::query_as(
             "SELECT retired,memory_processed_until FROM sessions WHERE session_key=?",
@@ -88,6 +99,7 @@ impl SqliteExecutionStore {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         // Reserve the writer before reading its binding, as for execution append.
         let (generation, active) = Self::reserve_writer_binding(&mut tx, session).await?;
+        Self::check_dream_access(&mut tx, &session.session_id).await?;
         if active.is_some() {
             return Err(conflict());
         }
@@ -129,6 +141,7 @@ impl SqliteExecutionStore {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         // Reserve the writer before reading its binding, as for execution append.
         let (generation, active) = Self::reserve_writer_binding(&mut tx, session).await?;
+        Self::check_dream_access(&mut tx, &session.session_id).await?;
         if active.is_some() || generation != cursor.generation {
             return Err(conflict());
         }
@@ -160,6 +173,9 @@ impl SqliteExecutionStore {
         session: &AgentSessionContext,
     ) -> TalosResult<(Option<DreamMemoryCursor>, bool)> {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
+        if Self::is_swarm_private_on(&mut *tx, &session.session_id).await? {
+            return Ok((None, false));
+        }
         let (generation, active) = Self::binding(&mut tx, session).await?;
         if active.is_some() {
             return Err(TalosError::new(
@@ -239,6 +255,7 @@ impl SqliteExecutionStore {
     ) -> TalosResult<()> {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         let (generation, active) = Self::reserve_writer_binding(&mut tx, session).await?;
+        Self::check_dream_access(&mut tx, &session.session_id).await?;
         if active.is_some() || generation != cursor.generation || cursor.offset < 0 {
             return Err(conflict());
         }
@@ -296,6 +313,7 @@ impl SqliteExecutionStore {
             "SELECT s.binding_json,s.session_key FROM sessions s
              LEFT JOIN dream_cursors d ON d.session_id=s.session_key AND d.generation=s.generation
              WHERE s.binding_json IS NOT NULL AND s.retired=0
+               AND NOT EXISTS(SELECT 1 FROM swarm_private_sessions WHERE session_id=s.session_key)
                AND NOT EXISTS(SELECT 1 FROM child_sessions c WHERE c.session_id=s.session_key)
                AND json_extract(s.binding_json,'$.workspace.user_id')=?
                AND (s.dream_ready_offset>COALESCE(d.covered_until_source_seq,0)

@@ -147,18 +147,30 @@ async fn guard_against_legacy_database(
     .map_err(apply_migration_error)?;
     if has_ledger {
         let rows: Vec<(i64, Vec<u8>)> =
-            sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations")
+            sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations ORDER BY version")
                 .fetch_all(&mut *conn)
                 .await
                 .map_err(apply_migration_error)?;
+        if require_target_columns {
+            let schema_version: i64 = sqlx::query_scalar("PRAGMA user_version")
+                .fetch_one(&mut *conn)
+                .await
+                .map_err(apply_migration_error)?;
+            if schema_version != rows.last().map_or(0, |(version, _)| *version) {
+                return Err(incompatible_legacy_db_error());
+            }
+        }
+        // The current user_version can hide a missing earlier migration in
+        // databases created by parallel development branches. Only a prefix
+        // of the ordered migration set can be upgraded safely.
+        let mut expected = migrator
+            .iter()
+            .filter(|m| m.migration_type.is_up_migration());
         for (version, checksum) in rows {
-            let Some(expected) = migrator
-                .iter()
-                .find(|migration| migration.version == version)
-            else {
+            let Some(migration) = expected.next() else {
                 return Err(incompatible_legacy_db_error());
             };
-            if expected.checksum.as_ref() != checksum.as_slice() {
+            if migration.version != version || migration.checksum.as_ref() != checksum.as_slice() {
                 return Err(incompatible_legacy_db_error());
             }
         }

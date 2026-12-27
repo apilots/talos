@@ -53,7 +53,16 @@ impl TalosService {
                     .await?;
                 Some(session)
             }
-            Err(error) if error.is_code(talos_error::ErrorCode::ResourceNotFound) => None,
+            Err(error) if error.is_code(talos_error::ErrorCode::ResourceNotFound) => {
+                // An invisible member or child still owns its ID. Never retry it as a
+                // new primary Session, even before the child has a product record.
+                if let Some(store) = &self.sessions.execution_store {
+                    if store.is_swarm_private_session(&session_id).await? {
+                        return Err(error);
+                    }
+                }
+                None
+            }
             Err(error) => return Err(error),
         };
         let (resolved_provider_kind, resolved_bound_agent_id) = match &existing_session {

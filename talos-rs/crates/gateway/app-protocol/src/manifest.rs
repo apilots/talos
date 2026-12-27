@@ -51,6 +51,11 @@ macro_rules! gateway_api_manifest {
             (SessionSend, "session/send", send_session_message, $crate::__reexports::talos_types::SessionSendRequest, $crate::__reexports::talos_types::SessionSendResponse, [], obj, normal, none);
             (SessionRebuildView, "session/rebuildView", rebuild_session_view, $crate::__reexports::talos_types::SessionRebuildViewRequest, $crate::__reexports::talos_types::SessionRebuildViewResponse, [], obj, normal, none);
             (SessionActivity, "session/activity", session_activity, $crate::__reexports::talos_types::SessionActivityParams, $crate::__reexports::talos_types::SessionActivityResponse, [], obj, normal, none);
+            (SwarmStart, "swarm/start", start_swarm, $crate::__reexports::talos_types::swarm::SwarmStartRequest, $crate::__reexports::talos_types::swarm::TaskSnapshot, [], obj, normal, none);
+            (SwarmList, "swarm/list", list_swarms, $crate::__reexports::talos_types::swarm::SwarmListRequest, $crate::__reexports::talos_types::swarm::SwarmListResponse, [], obj, normal, none);
+            (SwarmGet, "swarm/get", get_swarm, $crate::__reexports::talos_types::swarm::SwarmGetRequest, $crate::__reexports::talos_types::swarm::TaskSnapshot, [], obj, normal, none);
+            (SwarmBoardList, "swarm/board/list", list_swarm_board, $crate::__reexports::talos_types::swarm::SwarmBoardListRequest, $crate::__reexports::talos_types::swarm::BoardPage, [], obj, normal, none);
+            (SwarmDecide, "swarm/decide", decide_swarm, $crate::__reexports::talos_types::swarm::SwarmDecideRequest, $crate::__reexports::talos_types::swarm::TaskSnapshot, [], obj, normal, none);
             (SessionSubagents, "session/subagents", get_session_subagents, $crate::__reexports::talos_types::SessionSubagentsRequest, $crate::__reexports::talos_types::SessionSubagentsResponse, [], obj, normal, none);
             (SessionActiveTurn, "session/active_turn", get_active_turn, $crate::__reexports::talos_types::SessionActiveTurnRequest, $crate::__reexports::talos_agent_api::SessionActiveTurnResponse, [], obj, normal, none);
             (SessionHistory, "session/history", get_session_history, $crate::__reexports::talos_types::SessionHistoryRequest, $crate::__reexports::talos_agent_api::SessionHistoryResponse, [], obj, normal, none);

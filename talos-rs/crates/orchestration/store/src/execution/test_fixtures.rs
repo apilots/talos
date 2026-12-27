@@ -281,17 +281,59 @@ pub async fn start(
     project: Option<&str>,
     at: i64,
 ) -> AgentSessionContext {
+    start_for_provider(
+        store,
+        name,
+        project,
+        at,
+        talos_types::AgentProviderKind::Kernel,
+    )
+    .await
+}
+
+pub async fn start_for_provider(
+    store: &super::SqliteExecutionStore,
+    name: &str,
+    project: Option<&str>,
+    at: i64,
+    provider_kind: talos_types::AgentProviderKind,
+) -> AgentSessionContext {
+    let binding = AgentSessionContext {
+        session_id: name.into(),
+        provider_kind,
+        ..session()
+    };
+    start_with_binding(store, binding, project, at).await
+}
+
+pub async fn start_with_binding(
+    store: &super::SqliteExecutionStore,
+    binding: AgentSessionContext,
+    project: Option<&str>,
+    at: i64,
+) -> AgentSessionContext {
+    admit_named_turn(store, &binding, project, at, "turn")
+        .await
+        .unwrap();
+    binding
+}
+
+pub async fn admit_named_turn(
+    store: &super::SqliteExecutionStore,
+    binding: &AgentSessionContext,
+    project: Option<&str>,
+    at: i64,
+    turn: &str,
+) -> TalosResult<()> {
+    let name = &binding.session_id;
     use agent_protocol::{AgentContext, AgentRunIntent, AgentRunParams};
     use talos_agent_api::AgentTurnStarted;
     use talos_types::{ModelSelection, SessionTreeIdentity};
-    let binding = AgentSessionContext {
-        session_id: name.into(),
-        ..session()
-    };
     let AgentExecutionCommand::Input { mut params } = command() else {
         unreachable!()
     };
     params.input.created_at = at;
+    params.input.turn_id = turn.into();
     let run = AgentExecutionCommand::Run {
         params: Box::new(AgentRunParams {
             session_input: None,
@@ -302,7 +344,7 @@ pub async fn start(
                 tree_identity: SessionTreeIdentity::Primary,
                 history_cursor: None,
                 session: binding.clone(),
-                turn_id: "turn".into(),
+                turn_id: turn.into(),
                 project_id: project.map(str::to_owned),
                 working_directory: None,
                 environment: None,
@@ -318,13 +360,11 @@ pub async fn start(
         }),
     };
     let mut started = event(1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
-    started.identity = AgentTurnRef::new(name, "turn");
+    started.identity = AgentTurnRef::new(name, turn);
     started.occurred_at = at;
     store
-        .admit(&binding, &run, vec![started], &checkpoint(1))
+        .admit(binding, &run, vec![started], &checkpoint(1))
         .await
-        .unwrap();
-    binding
 }
 
 pub async fn delivery_cursor(
@@ -379,4 +419,26 @@ pub fn pool(store: &super::SqliteExecutionStore) -> &sqlx::SqlitePool {
 /// Bind an execution view onto an already-migrated unified SQLite pool.
 pub fn store_from_pool(path: &std::path::Path, pool: sqlx::SqlitePool) -> SqliteExecutionStore {
     SqliteExecutionStore::from_pool(path, pool, super::OpenMode::ExclusiveInitializer)
+}
+
+pub fn swarm_plan() -> talos_types::swarm::SwarmPlan {
+    use talos_types::swarm::{MemberRole, PlanMember, SwarmPlan};
+    SwarmPlan {
+        members: [
+            ("research", MemberRole::Worker),
+            ("integration", MemberRole::Integrator),
+            ("review", MemberRole::Verifier),
+        ]
+        .into_iter()
+        .map(|(id, role)| PlanMember {
+            member_id: id.into(),
+            name: id.into(),
+            responsibility: id.into(),
+            role,
+            depends_on: vec![],
+        })
+        .collect(),
+        success_criteria: vec!["Verify the result".into()],
+        cost_warning: "Each member consumes tokens".into(),
+    }
 }
