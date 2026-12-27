@@ -278,24 +278,14 @@ pub async fn truncate_event_log(store: &SqliteExecutionStore, id: &str) {
         .unwrap();
 }
 
-pub async fn start(
-    store: &super::SqliteExecutionStore,
-    name: &str,
+pub(crate) fn run_command(
+    binding: &AgentSessionContext,
     project: Option<&str>,
-    at: i64,
-) -> AgentSessionContext {
+    input: AgentMessage,
+) -> AgentExecutionCommand {
     use agent_protocol::{AgentContext, AgentRunIntent, AgentRunParams};
-    use talos_agent_api::AgentTurnStarted;
     use talos_types::{ModelSelection, SessionTreeIdentity};
-    let binding = AgentSessionContext {
-        session_id: name.into(),
-        ..session()
-    };
-    let AgentExecutionCommand::Input { mut params } = command() else {
-        unreachable!()
-    };
-    params.input.created_at = at;
-    let run = AgentExecutionCommand::Run {
+    AgentExecutionCommand::Run {
         params: Box::new(AgentRunParams {
             agent_origin: None,
             session_input: None,
@@ -317,10 +307,28 @@ pub async fn start(
                 }),
                 permission_mode: None,
             },
-            input: params.input,
+            input,
             intent: AgentRunIntent::Start,
         }),
+    }
+}
+
+pub async fn start(
+    store: &super::SqliteExecutionStore,
+    name: &str,
+    project: Option<&str>,
+    at: i64,
+) -> AgentSessionContext {
+    use talos_agent_api::AgentTurnStarted;
+    let binding = AgentSessionContext {
+        session_id: name.into(),
+        ..session()
     };
+    let AgentExecutionCommand::Input { mut params } = command() else {
+        unreachable!()
+    };
+    params.input.created_at = at;
+    let run = run_command(&binding, project, params.input);
     let mut started = event(1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
     started.identity = AgentTurnRef::new(name, "turn");
     started.occurred_at = at;

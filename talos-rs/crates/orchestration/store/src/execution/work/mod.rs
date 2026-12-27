@@ -54,8 +54,83 @@ pub struct Collaboration {
 }
 
 impl SqliteExecutionStore {
+    /// Prompt construction and decision validation use the same admitted input.
+    /// Internal evidence, including joined results, cannot initiate a history search.
+    pub async fn collaboration_for_turn(
+        &self,
+        agent: &str,
+        request: Option<&str>,
+        turn: &talos_agent_api::AgentTurnRef,
+    ) -> TalosResult<Collaboration> {
+        let mut scope = self.collaboration(agent, request).await?;
+        if request.is_some() || scope.recent.len() < 20 {
+            return Ok(scope);
+        }
+        let input: Option<String> = sqlx::query_scalar(
+            "SELECT json_extract(a.request_json,'$.params.input') FROM turn_admissions a
+             JOIN sessions s ON s.session_key=a.session_id AND s.generation=a.generation
+             JOIN agents g ON g.conversation_session_id=s.session_key AND g.pending=0 AND g.retired=0
+             JOIN primary_user_inputs u ON u.session_id=a.session_id AND u.generation=a.generation
+               AND u.turn_id=a.turn_id AND u.event_offset BETWEEN a.first_offset AND a.last_offset
+             WHERE g.agent_id=? AND s.kind='primary' AND a.session_id=? AND a.turn_id=?
+             ORDER BY a.first_offset LIMIT 1",
+        )
+        .bind(agent)
+        .bind(&turn.session_id)
+        .bind(&turn.turn_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(database_error)?;
+        let Some(input) = input else { return Ok(scope) };
+        let message = super::decode(&input)?;
+        let text = agent_protocol::placement_text_blocks(&message).join(" ");
+        let terms: Vec<_> = text
+            .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+            .filter(|term| (2..=96).contains(&term.len()))
+            .take(64)
+            .collect();
+        if terms.is_empty() {
+            return Ok(scope);
+        }
+
+        // Match exact IDs at any age. Bound keyword work to recent authorized
+        // summaries and titles; never scan execution messages or private files.
+        let mut matches: Vec<WorkRecord> = sqlx::query_as(
+            "WITH candidates AS MATERIALIZED (
+                SELECT w.work_id,w.revision,substr(w.objective,1,512) AS objective,w.project_id,
+                       substr(w.outcome,1,1024) AS outcome,w.updated_at,
+                       (SELECT s.title FROM agent_work_roots r JOIN sessions s ON s.session_key=r.session_id
+                        WHERE r.work_id=w.work_id ORDER BY s.created_at DESC LIMIT 1) AS title
+                FROM agent_work w
+                WHERE w.owner_id=?2 AND w.work_id IN (
+                    SELECT work_id FROM (SELECT work_id FROM agent_work WHERE owner_id=?2
+                                          ORDER BY updated_at DESC,work_id LIMIT 256)
+                    UNION SELECT value FROM json_each(?1))
+                  AND NOT EXISTS (SELECT 1 FROM agent_operations o
+                                  WHERE o.operation_id=w.request_id AND o.purpose='request')
+             )
+             SELECT work_id,revision,objective,project_id,outcome FROM candidates
+             JOIN json_each(?1) ON work_id=value OR (key<8 AND
+                 instr(lower(objective || ' ' || coalesce(outcome,'') || ' ' || coalesce(title,'')),lower(value))>0)
+             GROUP BY work_id ORDER BY max(work_id=value) DESC,count(DISTINCT value) DESC,
+                 updated_at DESC,work_id LIMIT 8",
+        )
+        .bind(super::encode(&terms)?)
+        .bind(agent)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(database_error)?;
+        scope
+            .recent
+            .retain(|w| !matches.iter().any(|m| m.work_id == w.work_id));
+        matches.append(&mut scope.recent);
+        matches.truncate(20);
+        scope.recent = matches;
+        Ok(scope)
+    }
+
     /// Read only the deciding Agent's work with the same requester.
-    pub async fn collaboration(
+    async fn collaboration(
         &self,
         agent: &str,
         request: Option<&str>,

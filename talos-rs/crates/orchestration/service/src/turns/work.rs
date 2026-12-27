@@ -163,7 +163,9 @@ impl TurnService {
         let mut routine = (None, None);
         let mut peer = false;
         let (notice, actions) = if session.session_kind == talos_types::SessionKind::Primary {
-            let scope = store.collaboration(agent, request.as_deref()).await?;
+            let scope = store
+                .collaboration_for_turn(agent, request.as_deref(), &fact.identity)
+                .await?;
             let context = decision_context(agent, &scope);
             let decision = answer.and_then(|(text, truncated)| {
                 if truncated {

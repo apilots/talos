@@ -53,11 +53,8 @@ async fn run(
         .unwrap()
 }
 
-#[tokio::test]
-async fn parallel_work_replays_once_and_returns_only_after_both_results() {
-    let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("execution.sqlite");
-    let store = SqliteExecutionStore::open(&db).await.unwrap();
+async fn parallel_handoff(db: &std::path::Path) -> (AgentSessionContext, Terminal<'static>, i64) {
+    let store = SqliteExecutionStore::open(db).await.unwrap();
     sqlx::query("INSERT INTO agents(agent_id,user_id,conversation_session_id) VALUES('g1','alice','session')")
         .execute(&store.pool).await.unwrap();
     let mut scope = session();
@@ -150,8 +147,18 @@ async fn parallel_work_replays_once_and_returns_only_after_both_results() {
         .await
         .unwrap();
     assert!(!store.has_unsettled_terminal(&scope).await.unwrap());
-    drop(store);
+    (scope, terminal, page.positions[0].event_seq)
+}
+
+#[tokio::test]
+async fn parallel_work_replays_once_and_returns_only_after_both_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("execution.sqlite");
+    use crate::timeline::PositionQuery;
+    let (mut scope, terminal, handoff_seq) = parallel_handoff(&db).await;
+    let offset = terminal.offset;
     let store = SqliteExecutionStore::open(&db).await.unwrap();
+    let primary = scope.clone();
     let jobs = store.pending_agent_deliveries(None).await.unwrap();
     assert_eq!(jobs.len(), 2);
     for (index, (_, id)) in jobs.iter().enumerate() {
@@ -200,11 +207,74 @@ async fn parallel_work_replays_once_and_returns_only_after_both_results() {
             .unwrap()
             .is_none());
     }
+    drop(store);
+    let store = SqliteExecutionStore::open(&db).await.unwrap();
+    let projected = store
+        .timeline_positions(&primary, 0, &PositionQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(projected.positions.len(), 2);
+    let last = &projected.positions[1];
+    assert!(last.terminal);
+    assert_eq!(last.event_seq, handoff_seq);
+    let talos_agent_api::TimelineEventPayload::SystemNotice(public) =
+        &last.notice.as_ref().unwrap().event
+    else {
+        panic!("missing stopped outcome")
+    };
+    let stopped = public.primary_outcome_notice().unwrap();
+    assert_eq!(stopped.kind, PrimaryTurnOutcomeKind::Stopped);
+    assert_eq!(stopped.request_id.as_deref(), Some("turn"));
+    let original:String=sqlx::query_scalar("SELECT json_extract(notice_json,'$.notice.content.data.kind') FROM timeline WHERE event_seq=?")
+        .bind(last.event_seq).fetch_one(&store.pool).await.unwrap();
+    assert_eq!(original, "handoff");
     assert!(reply.brief.contains("result0") && reply.brief.contains("result1"));
     assert_eq!(
         store.collaboration("g1", None).await.unwrap().recent.len(),
         2
     );
+}
+
+#[tokio::test]
+async fn replaced_handoff_becomes_activity_only_after_last_live_branch() {
+    use crate::timeline::{PositionFilter, PositionQuery};
+    use talos_agent_api::TimelineEventPayload;
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("execution.sqlite");
+    let (scope, terminal, _) = parallel_handoff(&db).await;
+    let offset = terminal.offset;
+    let store = SqliteExecutionStore::open(&db).await.unwrap();
+    for (index, expected) in [
+        PrimaryTurnOutcomeKind::Handoff,
+        PrimaryTurnOutcomeKind::Activity,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        sqlx::query("UPDATE agent_operations SET state='replaced' WHERE operation_id=?")
+            .bind(format!("agent_{offset}_{index}"))
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        let page = store
+            .timeline_positions(
+                &scope,
+                0,
+                &PositionQuery {
+                    filter: PositionFilter::Terminals,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.positions.len(), 1);
+        let TimelineEventPayload::SystemNotice(projected) =
+            &page.positions[0].notice.as_ref().unwrap().event
+        else {
+            panic!("missing outcome")
+        };
+        assert_eq!(projected.primary_outcome_notice().unwrap().kind, expected);
+    }
 }
 
 #[tokio::test]
@@ -267,4 +337,70 @@ async fn clarification_never_includes_the_delegators_private_work() {
     let stopped = store.collaboration("alice", Some("branch")).await.unwrap();
     assert!(stopped.question_from.is_none());
     assert!(stopped.recent.is_empty());
+}
+
+#[tokio::test]
+async fn primary_recall_prioritizes_explicit_ids_and_authorized_archived_summaries() {
+    use talos_types::{AgentTurnRef, AgentUserContent, AgentUserInput};
+    let dir = tempfile::tempdir().unwrap();
+    let store = SqliteExecutionStore::open(&dir.path().join("execution.sqlite"))
+        .await
+        .unwrap();
+    for statement in [
+        "INSERT INTO agents(agent_id,user_id,conversation_session_id) VALUES('g1','alice','session')",
+        "INSERT INTO agent_decisions(source_offset,request_id) VALUES(1,'parent')",
+        "INSERT INTO agent_operations(operation_id,source_offset,sender,recipient,purpose,request_id,
+            target_session,target_generation,revision,brief,state,created_at)
+            VALUES('branch',1,'peer','g1','request','branch','session',0,0,'assignment','completed',1)",
+        "INSERT INTO agent_work(work_id,owner_id,request_id,objective,outcome,updated_at) VALUES
+            ('agent_1_0','g1','user','original',NULL,1),
+            ('peer_task','g1','branch','orchid',NULL,2),
+            ('foreign','g2','user','orchid',NULL,3),
+            ('summary','g1','user','prior objective','Orchid results',280)",
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<300)
+            INSERT INTO agent_work(work_id,owner_id,request_id,objective,updated_at)
+            SELECT 'recent_'||i,'g1','user','other task',i+10 FROM n",
+    ] {
+        sqlx::query(statement).execute(&store.pool).await.unwrap();
+    }
+    let input = agent_protocol::completed_agent_user_input(
+        "turn",
+        "message",
+        AgentUserInput {
+            content: vec![AgentUserContent::Text {
+                text: "continue agent_1_0 orchid peer_task foreign".into(),
+            }],
+        },
+        1,
+    )
+    .unwrap();
+    let binding = AgentSessionContext {
+        session_kind: SessionKind::Primary,
+        bound_agent_id: Some("g1".into()),
+        ..session()
+    };
+    let run = crate::execution::test_fixtures::run_command(&binding, None, input.clone());
+    let events = vec![
+        event(1, AgentEventPayload::TurnStarted(AgentTurnStarted {})),
+        event(2, AgentEventPayload::MessageCompleted(input)),
+    ];
+    store
+        .admit(&binding, &run, events, &checkpoint(2))
+        .await
+        .unwrap();
+    let turn = AgentTurnRef::new("session", "turn");
+    let scope = store
+        .collaboration_for_turn("g1", None, &turn)
+        .await
+        .unwrap();
+    let ids: Vec<_> = scope.recent.iter().map(|w| w.work_id.as_str()).collect();
+    assert_eq!(ids.len(), 20);
+    assert_eq!(&ids[..3], &["agent_1_0", "summary", "recent_300"]);
+    assert!(!ids.contains(&"peer_task") && !ids.contains(&"foreign"));
+    let internal = store
+        .collaboration_for_turn("g1", Some("return"), &turn)
+        .await
+        .unwrap();
+    assert_eq!(internal.recent[0].work_id, "recent_300");
+    assert!(!internal.recent.iter().any(|w| w.work_id == "agent_1_0"));
 }

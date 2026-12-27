@@ -43,6 +43,28 @@ pub(crate) const PRIMARY_TERMINAL_TIMELINE_SQL: &str = "(
     END
 )";
 
+// A handoff can close while the Primary is idle. Project its disposition
+// without adding another terminal or changing the keyed notice.
+// An admitted return publishes its own outcome through normal settlement.
+const HANDOFF_DISPOSITION: &str = "
+    CASE WHEN s.kind='primary' AND t.notice_key LIKE 'settled:%'
+         AND json_extract(t.notice_json,'$.notice.content.type')='primaryOutcome'
+         AND json_extract(t.notice_json,'$.notice.content.data.kind')='handoff' THEN (
+        SELECT CASE
+            WHEN r.operation_id IS NOT NULL THEN
+                CASE WHEN r.state='stopped' AND r.admitted_turn IS NULL THEN 'stopped' END
+            WHEN MAX(o.state IN ('pending','admitted')) THEN NULL
+            WHEN MAX(o.state='stopped') THEN 'stopped'
+            WHEN MAX(o.state='replaced') THEN 'activity'
+        END
+        FROM agent_decisions d JOIN execution_events src ON src.event_offset=d.source_offset
+        JOIN agent_operations o ON o.source_offset=d.source_offset AND o.purpose IN ('work','request')
+        LEFT JOIN agent_operations r ON r.operation_id='return_'||d.source_offset
+        WHERE d.source_offset=CAST(substr(t.notice_key,9) AS INTEGER)
+          AND src.session_id=t.session_id AND src.generation=t.generation AND src.turn_id=t.turn_id
+          AND d.request_id=json_extract(t.notice_json,'$.notice.content.data.requestId')
+    ) END";
+
 type PositionRow = (
     i64,
     i64,
@@ -51,6 +73,7 @@ type PositionRow = (
     String,
     Option<i64>,
     bool,
+    Option<String>,
 );
 
 pub(super) async fn positions(
@@ -86,9 +109,9 @@ pub(super) async fn positions(
          t.execution_event_offset, t.notice_json, t.turn_id, e.sequence, ",
     );
     query.push(PRIMARY_TERMINAL_TIMELINE_SQL);
+    query.push(" AS terminal, ").push(HANDOFF_DISPOSITION);
     query.push(
-        " AS terminal
-         FROM timeline t
+        " FROM timeline t
          JOIN sessions s ON s.session_key = t.session_id AND s.generation = t.generation
          LEFT JOIN execution_events e ON e.event_offset = t.execution_event_offset
          WHERE t.session_id=",
@@ -178,6 +201,7 @@ pub(super) async fn positions(
                 turn_id,
                 sequence,
                 terminal,
+                disposition,
             )| {
                 let identity = talos_agent_api::AgentTurnRef::new(id, &turn_id);
                 let notice = notice_json
@@ -187,6 +211,24 @@ pub(super) async fn positions(
                         if notice.identity != identity {
                             return Err(expired());
                         }
+                        let notice = match (disposition.as_deref(), notice.primary_outcome_notice())
+                        {
+                            (Some(status), Some(outcome)) => {
+                                use talos_agent_api::PrimaryTurnOutcomeKind;
+                                let mut projected = outcome.clone();
+                                projected.kind = match status {
+                                    "stopped" => PrimaryTurnOutcomeKind::Stopped,
+                                    "activity" => PrimaryTurnOutcomeKind::Activity,
+                                    _ => return Err(expired()),
+                                };
+                                TimelineSystemNotice::primary_outcome(
+                                    identity.clone(),
+                                    notice.occurred_at,
+                                    projected,
+                                )
+                            }
+                            _ => notice,
+                        };
                         Ok(TimelineEventRecord {
                             event_seq,
                             persisted_at,

@@ -54,6 +54,7 @@ CREATE TABLE agent_operations (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX agent_operations_ready ON agent_operations(source_offset, operation_id) WHERE state='pending';
+CREATE INDEX agent_operations_group ON agent_operations(source_offset);
 CREATE INDEX agent_operations_turn ON agent_operations(target_session, target_generation, admitted_turn);
 CREATE INDEX agent_operations_request ON agent_operations(request_id, source_offset);
 CREATE INDEX agent_operations_work ON agent_operations(work_id, revision) WHERE work_id IS NOT NULL;

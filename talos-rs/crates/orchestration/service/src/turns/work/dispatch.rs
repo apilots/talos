@@ -110,12 +110,15 @@ impl TurnService {
                     Some(&peer),
                 )
                 .await?;
-            // Providers without Steer can take the pending revision when idle.
+            // A Turn may finish between inspection and Steer. As with an
+            // unsupported Provider, take the pending revision when idle.
             // Never resubmit after durable admission, even if consumption fails.
             let permit = match admission {
                 Err(error)
-                    if error.is_code(ErrorCode::InvalidRequest)
-                        && !agent_protocol::AgentAdmissionUnconfirmed::contains(&error) =>
+                    if matches!(
+                        error.error_code(),
+                        ErrorCode::InvalidRequest | ErrorCode::ResourceNotFound
+                    ) && !agent_protocol::AgentAdmissionUnconfirmed::contains(&error) =>
                 {
                     return Ok(())
                 }

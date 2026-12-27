@@ -187,7 +187,9 @@ fn harness_services(
                     .as_deref()
                     .ok_or_else(talos_error::TalosError::authorization_denied)?;
                 let request = origin.as_ref().map(|o| o.request_id.as_str());
-                let scope = store.collaboration(agent, request).await?;
+                let scope = store
+                    .collaboration_for_turn(agent, request, &context.identity())
+                    .await?;
                 let mut prompt = crate::turns::decision_context(agent, &scope).prompt()?;
                 if let Some(instruction) = store
                     .routine_instruction(&context.session.session_id, &context.turn_id, request)

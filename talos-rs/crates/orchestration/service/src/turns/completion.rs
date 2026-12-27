@@ -249,8 +249,11 @@ impl TurnService {
                     "Session is unavailable.",
                 )
             })?;
-        let is_primary = session.session_kind == talos_types::SessionKind::Primary
-            && session.tree_root_session_id.is_none();
+        let agent_root = session.tree_root_session_id.is_none()
+            && matches!(
+                session.session_kind,
+                talos_types::SessionKind::Primary | talos_types::SessionKind::Work
+            );
         let mut settled_primary_terminal = false;
         for fact in pending {
             if fact.kind == PendingEffectKind::WaitingForInput {
@@ -260,18 +263,14 @@ impl TurnService {
                 self.complete_settlement(&fact.cursor).await?;
                 continue;
             }
-            if session.tree_root_session_id.is_none()
-                && (is_primary || session.session_kind == talos_types::SessionKind::Work)
-            {
+            if agent_root {
                 self.settle_agent_terminal(&session, &fact).await?;
-                settled_primary_terminal |= is_primary;
+                settled_primary_terminal =
+                    session.session_kind == talos_types::SessionKind::Primary;
                 continue;
             }
             if let Err(error) = self.consume_execution_title(&session, &fact).await {
                 self.report_settlement_warning(&fact, error).await?;
-                if is_primary {
-                    settled_primary_terminal = true;
-                }
                 continue;
             }
             let completion_notice = Self::finish_turn(&fact);
@@ -296,9 +295,6 @@ impl TurnService {
                 }
             } else if let Err(error) = self.complete_settlement(&fact.cursor).await {
                 self.report_settlement_warning(&fact, error).await?;
-            }
-            if is_primary {
-                settled_primary_terminal = true;
             }
         }
         Ok(settled_primary_terminal)
