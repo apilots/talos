@@ -185,6 +185,9 @@ async fn evaluate_spawn_uses_provider_and_cached_probe_snapshot() {
     let root = tempfile::tempdir().expect("temporary workspace must be created");
     let provider = Arc::new(FakeProvider::available());
     let sandbox = sandbox(provider.clone());
+    sandbox
+        .harness_gateway()
+        .attach(root.path(), 32100, Some("test-host-token"));
     assert_eq!(provider.probe_count.load(Ordering::SeqCst), 1);
 
     let decision = sandbox
@@ -278,6 +281,14 @@ async fn evaluate_spawn_uses_provider_and_cached_probe_snapshot() {
             .get("JAVA_HOME")
             .map(String::as_str),
         Some("/fixture/java")
+    );
+    assert_eq!(
+        prepared.command().env()["TALOS_GATEWAY_URL"],
+        "https://127.0.0.1:32100"
+    );
+    assert_eq!(
+        prepared.command().env()["TALOS_SYSTEM_TOKEN"],
+        "test-host-token"
     );
     assert!(prepared.runtime().private_tmp);
     assert_eq!(prepared_home, host_home);

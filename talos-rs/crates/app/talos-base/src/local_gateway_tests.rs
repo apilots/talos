@@ -20,7 +20,7 @@ async fn draining_unpublishes_before_an_admitted_request_finishes() {
             }
         }),
     );
-    let listener = listen(
+    let (_, listener) = listen(
         home.path(),
         false,
         router,

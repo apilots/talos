@@ -76,9 +76,15 @@ async fn rich_prompt_resolves_files_in_authorized_scope_and_preserves_order() {
     let capabilities = schema::PromptCapabilities::new()
         .embedded_context(schema::PromptEmbeddedContextCapabilities::new())
         .audio(schema::PromptAudioCapabilities::new());
-    let result = prompt(&input, || Ok(Arc::new(Files)), &scope(), &capabilities)
-        .await
-        .unwrap();
+    let result = prompt(
+        &input,
+        || Ok(Arc::new(Files)),
+        &scope(),
+        &capabilities,
+        false,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         result,
         vec![
@@ -100,9 +106,15 @@ async fn unsupported_input_is_rejected_before_sdk_prompt_submission() {
         file_id: "file-1".into(),
     }]);
     let capabilities = schema::PromptCapabilities::new();
-    let error = prompt(&file, || Ok(Arc::new(Files)), &scope(), &capabilities)
-        .await
-        .unwrap_err();
+    let error = prompt(
+        &file,
+        || Ok(Arc::new(Files)),
+        &scope(),
+        &capabilities,
+        false,
+    )
+    .await
+    .unwrap_err();
     assert!(error.is_code(ErrorCode::UnsupportedAttachment));
     let audio = message(vec![AgentUserContent::Audio {
         source: AgentMediaSource::InlineBase64 {
@@ -115,7 +127,8 @@ async fn unsupported_input_is_rejected_before_sdk_prompt_submission() {
         &audio,
         || panic!("unexpected file access"),
         &scope(),
-        &capabilities
+        &capabilities,
+        false
     )
     .await
     .unwrap_err()

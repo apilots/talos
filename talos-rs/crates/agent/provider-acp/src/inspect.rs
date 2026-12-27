@@ -144,6 +144,9 @@ impl<'a> AcpInspectContext<'a> {
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .kill_on_drop(true);
+        for key in talos_types::harness_gateway::HarnessGateway::RESERVED {
+            cmd.env_remove(key);
+        }
         let output = tokio::time::timeout(timeout, cmd.output())
             .await
             .map_err(|_| {

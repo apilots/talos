@@ -287,6 +287,9 @@ pub(crate) async fn build_application_runtime_with_policy(
         ))?;
         let management: Arc<dyn talos_service::ManagementHost> = host.clone();
         service.set_management_host(Arc::downgrade(&management));
+        // Attach before any runner, scheduler or relay can start a shared ACP process.
+        // Listener failure leaves the host usable without publication.
+        crate::local_gateway::attach(&host, &host_id, &resource_stop).await;
         if let Some(session) = saved_session {
             service.resume_account_host(
                 &talos_service::Actor::regular(session.user.user_id)

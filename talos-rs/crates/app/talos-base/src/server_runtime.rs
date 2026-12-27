@@ -219,8 +219,6 @@ pub(super) async fn start_server_after_startup(
         shutdown_token.clone(),
     );
 
-    // Share Server lifecycle and routing. Private admission always requires a verified login.
-    local_gateway::attach(&runtime, &http_server, true).await;
     Ok(TalosServerRuntime {
         auth_service: runtime.auth_service,
         service: runtime.service,

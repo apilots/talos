@@ -131,7 +131,7 @@ policy outcome. No extra Agent approval queue.
 
 Stage 5 uses the existing built-in Skill lifecycle. The CLI remains
 one `talos` executable backed by `talos-cli`. Feature Skills are independent
-and shared across Kernel, Claude Code, Codex and Agy.
+and shared across Kernel, Claude Code, Codex, Agy and Pi.
 
 | Owner | Responsibility |
 | --- | --- |
@@ -170,48 +170,37 @@ Bundle one resource per feature in the managed read-only system root.
 Use existing enablement and discovery rules. Leave Project, user and
 provider files untouched. No per-feature installer, switch or loader is
 needed. Discover metadata first. Load the selected body once on demand.
-Activate `artifacts` for a requested delivery, retrieval or explicit Skill
-request. Editing a repository, producing a local demo or activating
-`swarm` alone never triggers it. Activation alone never uploads a file.
+Select the managed document through a typed Skill selection or an
+`$artifacts` mention in the current input. Both use the catalog's selector
+and deduplication rules. A typed selection pins the mention to a
+canonical path. A plain mention uses Project, Plugin, External, then
+System precedence. The Web composer already inserts the mention when
+a user chooses a regular Skill from the slash or dollar menu. That
+text alone carries no path. Automation commands retain their existing
+service-side authorization. A host that offers delivery or retrieval can
+supply that selection explicitly. File creation, file extensions and
+ordinary prose do not trigger a directory scan or upload. The user
+must request delivery of the file.
 
-```markdown
----
-name: artifacts
-description: Deliver or retrieve requested Session files with the Talos CLI.
----
+The [bundled instructions](../../talos-rs/crates/action/skills/builtins/artifacts/SKILL.md)
+are the single source for the workflow. Keep the CLI examples in that
+resource independent of credentials and Session IDs.
 
-Listing and downloading require a user login. A Server system credential
-supports publication and retries only. Never switch identities to read.
+Kernel uses its existing Skill provider. For managed ACP adapters
+(Claude Code, Codex, Agy and Pi), Talos owns the private System root.
+The [ACP projection](../../talos-rs/crates/agent/provider-acp/src/prompt/skills.rs)
+uses the same provider and prompt renderer. It sends the selected body
+once as host context outside the reusable Workspace revision. On an
+initial message the Harness checks typed selections before admission.
+Live inputs retain the text and files contract. Both providers resolve
+portable mentions for model input and retain the original user text. Do not copy resources into vendor directories.
+Native project and user Skills remain with each adapter.
 
-For publication use only the current host example and its exact `--session` value.
-Ignore examples from older messages and parent sessions.
-If no reference is available, keep the file local. Never guess a
-Session ID or look for credentials.
-
-If the sandbox blocks the local connection, use the harness's normal
-one-command approval flow when offered. Retry the same command once
-after approval. Preserve any request ID returned on failure. If denied
-or unavailable, report the local file and stop. Never change permissions,
-switch endpoints or inspect the environment.
-
-Publish only files the user wants delivered. Leave code edits, local demos,
-helper scripts and intermediate results in place. A local preview does not
-require publication. A successful publish returns the saved revision and
-File ID. Report it immediately. If the outcome is uncertain, keep the
-original and reuse the request ID with the same file and target.
-```
-
-Kernel loads the selected Skill through its existing path. For ACP
-choose a single delivery mode per adapter version and configuration.
-
-- Use native discovery when it has been verified to load the enabled file.
-  Do not also inject its contents.
-- If native discovery is verified absent, include the enabled text
-  once on activation, within the prompt budget, through the [ACP prompt builder](../../talos-rs/crates/agent/provider-acp/src/prompt/mod.rs),
-  outside cached Workspace instructions. Preserve the existing rejection
-  of Kernel Skill selection in [ACP input](../../talos-rs/crates/agent/provider-acp/src/prompt/input.rs).
-- If discovery is uncertain, the file is missing, disabled or shadowed,
-  skip both Skill injection and the host's command example. Never restore
-  a disabled Skill through a prompt. The [host](execution.md#explicit-session-reference)
-  supplies the current example only when it can publish under the active
-  profile and policy. The CLI itself never constructs a prompt.
+Only enabled, read-only System documents registered for portable use
+and matching the bundled contents qualify for ACP. Explicit selections
+must resolve to the requested name and path. Ordinary mentions follow
+catalog precedence. A shadowing user document cannot receive a host
+publication example. Goal and Loop keep their automation entry checks.
+The [host](execution.md#explicit-session-reference) supplies the executing
+Session example only for an active `artifacts` document with an attached
+Gateway and publication enabled. Sandbox policy still applies.

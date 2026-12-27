@@ -209,6 +209,11 @@ pub trait AgentProvider: Clone + Send + Sync + 'static {
     /// Return the operation gates supported by this Provider instance.
     fn capabilities(&self) -> &AgentCapabilities;
 
+    /// Check provider-specific constraints before a selected Skill is admitted.
+    fn validate_skill_selection(&self, _name: &str, _path: &str) -> AgentResult<()> {
+        Ok(())
+    }
+
     /// Check the current connection before reserving input for a live Turn.
     fn supports_dynamic_input(&self) -> impl Future<Output = bool> + Send {
         async { self.capabilities().dynamic_input }
