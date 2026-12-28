@@ -322,7 +322,14 @@ async fn failed_work_returns_a_blocker_without_a_reviewable_result_or_files() {
         .all(|r| r["status"] == "failed" && r["result"] == "No answer"));
     assert!(joined.file_ids.is_none());
     let scope = store.collaboration("g1", None).await.unwrap();
-    assert!(scope.recent.iter().all(|work| work.outcome.is_none()));
+    assert!(scope.recent.iter().all(|work| !work.reviewable));
+    assert!(scope.recent.iter().all(|work| work.title.is_none()));
+    sqlx::query("UPDATE sessions SET title='Inspection' WHERE kind='work'")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let scope = store.collaboration("g1", None).await.unwrap();
+    assert_eq!(scope.recent[0].title.as_deref(), Some("Inspection"));
 }
 
 #[tokio::test]
@@ -442,6 +449,8 @@ async fn primary_recall_prioritizes_explicit_ids_and_authorized_archived_summari
             ('peer_task','g1','branch','orchid',NULL,2),
             ('foreign','g2','user','orchid',NULL,3),
             ('summary','g1','user','prior objective','Orchid results',280)",
+        "INSERT INTO agent_work(work_id,owner_id,request_id,title,objective,updated_at)
+            VALUES('archived','g1','user','Research','initial task',279)",
         "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<300)
             INSERT INTO agent_work(work_id,owner_id,request_id,objective,updated_at)
             SELECT 'recent_'||i,'g1','user','other task',i+10 FROM n",
@@ -453,7 +462,7 @@ async fn primary_recall_prioritizes_explicit_ids_and_authorized_archived_summari
         "message",
         AgentUserInput {
             content: vec![AgentUserContent::Text {
-                text: "continue agent_1_0 orchid peer_task foreign".into(),
+                text: "continue agent_1_0 orchid research peer_task foreign".into(),
             }],
         },
         1,
@@ -480,7 +489,13 @@ async fn primary_recall_prioritizes_explicit_ids_and_authorized_archived_summari
         .unwrap();
     let ids: Vec<_> = scope.recent.iter().map(|w| w.work_id.as_str()).collect();
     assert_eq!(ids.len(), RECENT_WORK_LIMIT);
-    assert_eq!(&ids[..3], &["agent_1_0", "summary", "recent_300"]);
+    assert_eq!(
+        &ids[..4],
+        &["agent_1_0", "summary", "archived", "recent_300"]
+    );
+    assert_eq!(scope.recent[2].title.as_deref(), Some("Research"));
+    assert!(scope.recent[1].reviewable);
+    assert!(!scope.recent[0].reviewable);
     assert!(!ids.contains(&"peer_task") && !ids.contains(&"foreign"));
     sqlx::query("UPDATE agent_work SET request_id='return' WHERE work_id='recent_1'")
         .execute(&store.pool)

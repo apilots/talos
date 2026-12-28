@@ -114,7 +114,17 @@ fn primary(input: PrimaryInput<'_>) -> TalosResult<(String, AgentMessage)> {
     )?;
     json_region(&mut prefix, "recent-work", &context.recent_work)?;
     if let Some(routine) = routine {
-        json_region(&mut prefix, "routine", &routine_data(routine))?;
+        let wake_text = match (&source, message.blocks.as_slice()) {
+            (
+                PrimarySource::Routine,
+                [AgentMessageBlock {
+                    content: UserContent(Text { text }),
+                    ..
+                }],
+            ) => Some(text.as_str()),
+            _ => None,
+        };
+        json_region(&mut prefix, "routine", &routine_data(routine, wake_text))?;
     }
     let tag = match source {
         PrimarySource::User => "user-input",
@@ -159,19 +169,21 @@ fn primary(input: PrimaryInput<'_>) -> TalosResult<(String, AgentMessage)> {
     if let Some(requester) = context.requester {
         source["requester"] = json!(requester);
     }
-    source["ancestors"] = json!(context.ancestors);
+    if !context.ancestors.is_empty() {
+        source["ancestors"] = json!(context.ancestors);
+    }
     json_region(&mut prefix, "source", &source)?;
     frame(&mut message, tag);
     Ok((prefix, message))
 }
 
-fn routine_data(entry: &AutomationListEntry) -> Value {
-    match entry {
-        AutomationListEntry::Goal { goal } => json!({
-            "kind": "goal",
-            "instruction": "On completion include a nonempty goalEvidence string in the final reply. If blocked, explain what is missing without claiming completion.",
-            "objective": goal.objective,
-        }),
+fn routine_data(entry: &AutomationListEntry, wake_text: Option<&str>) -> Value {
+    let (kind, objective, instruction) = match entry {
+        AutomationListEntry::Goal { goal } => (
+            "goal",
+            goal.objective.as_str(),
+            "On completion include a nonempty goalEvidence string in the final reply. If blocked, explain what is missing without claiming completion.",
+        ),
         AutomationListEntry::Loop { loop_task } => {
             let instruction = match loop_task.schedule {
                 LoopSchedule::FixedInterval { .. } => {
@@ -181,9 +193,14 @@ fn routine_data(entry: &AutomationListEntry) -> Value {
                     r#"In the final reply include loopDecision with {"type":"continue","delayMinutes":5,"reason":"..."} (choose a positive integer delay) or {"type":"stop","reason":"..."}."#
                 }
             };
-            json!({"kind": "loop", "instruction": instruction, "objective": loop_task.prompt})
+            ("loop", loop_task.prompt.as_str(), instruction)
         }
+    };
+    let mut data = json!({"kind": kind, "instruction": instruction});
+    if wake_text != Some(objective) {
+        data["objective"] = json!(objective);
     }
+    data
 }
 
 fn malformed() -> TalosError {

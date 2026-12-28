@@ -70,10 +70,16 @@ async def coordination(rpc, steps):
     require(result["text"] == "draft-ready", "Initial Work did not finish")
     state = {}
 
-    def revise(prompt):
+    def draft_index(prompt, revision):
         [previous] = region(prompt, "recent-work")
-        require(previous["revision"] == 1 and previous["outcome"], "Missing initial revision")
-        state["id"] = previous["workId"]
+        work_id = previous.pop("workId")
+        require(work_id and previous == {"revision": revision, "title": "Draft",
+                                         "projectId": None, "reviewable": True},
+                "Expected only a reviewable Draft index entry without objective or outcome")
+        return work_id
+
+    def revise(prompt):
+        state["id"] = draft_index(prompt, 1)
         return {"action": "continue", "tasks": [
             {"workId": state["id"], "revision": 1, "objective": "draft-v2"}]}
 
@@ -83,9 +89,7 @@ async def coordination(rpc, steps):
     require(result["text"] == "revision-ready", "Revision did not finish")
 
     def review(prompt, revision):
-        [previous] = region(prompt, "recent-work")
-        require(previous["workId"] == state["id"] and previous["revision"] == 2,
-                "Unexpected current revision")
+        require(draft_index(prompt, 2) == state["id"], "Unexpected current Work")
         return message("reviewer", "review-draft", review={"workId": state["id"], "revision": revision})
 
     steps.append(("stale-review", lambda prompt: review(prompt, 1)))

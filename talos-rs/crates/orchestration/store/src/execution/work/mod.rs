@@ -16,9 +16,9 @@ const RECENT_WORK_LIMIT: usize = 8;
 pub struct WorkRecord {
     pub work_id: String,
     pub revision: i64,
-    pub objective: String,
+    pub title: Option<String>,
     pub project_id: Option<String>,
-    pub outcome: Option<String>,
+    pub reviewable: bool,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -102,10 +102,10 @@ impl SqliteExecutionStore {
         // summaries and titles; never scan execution messages or private files.
         let mut matches: Vec<WorkRecord> = sqlx::query_as(
             "WITH candidates AS MATERIALIZED (
-                SELECT w.work_id,w.revision,substr(w.objective,1,512) AS objective,w.project_id,
-                       substr(w.outcome,1,1024) AS outcome,w.updated_at,
-                       (SELECT s.title FROM agent_work_roots r JOIN sessions s ON s.session_key=r.session_id
-                        WHERE r.work_id=w.work_id ORDER BY s.created_at DESC LIMIT 1) AS title
+                SELECT w.work_id,w.revision,w.title,w.project_id,w.updated_at,
+                       substr(w.objective,1,512) AS objective,substr(w.outcome,1,1024) AS outcome,
+                       (SELECT nullif(trim(s.title),'') FROM agent_work_roots r JOIN sessions s ON s.session_key=r.session_id
+                        WHERE r.work_id=w.work_id ORDER BY s.created_at DESC LIMIT 1) AS session_title
                 FROM agent_work w
                 WHERE w.owner_id=?2 AND w.work_id IN (
                     SELECT work_id FROM (SELECT work_id FROM agent_work WHERE owner_id=?2
@@ -114,9 +114,11 @@ impl SqliteExecutionStore {
                   AND NOT EXISTS (SELECT 1 FROM agent_operations o
                                   WHERE o.operation_id=w.request_id AND o.purpose='request')
              )
-             SELECT work_id,revision,objective,project_id,outcome FROM candidates
+             SELECT work_id,revision,coalesce(nullif(trim(title),''),session_title) AS title,
+                    project_id,outcome IS NOT NULL AS reviewable FROM candidates
              JOIN json_each(?1) ON work_id=value OR (key<8 AND
-                 instr(lower(objective || ' ' || coalesce(outcome,'') || ' ' || coalesce(title,'')),lower(value))>0)
+                 instr(lower(objective || ' ' || coalesce(outcome,'') || ' ' ||
+                             coalesce(title,'') || ' ' || coalesce(session_title,'')),lower(value))>0)
              GROUP BY work_id ORDER BY max(work_id=value) DESC,count(DISTINCT value) DESC,
                  updated_at DESC,work_id LIMIT 8",
         )
@@ -189,7 +191,10 @@ impl SqliteExecutionStore {
         .await
         .map_err(database_error)?;
         let recent = sqlx::query_as(
-            "SELECT w.work_id,w.revision,substr(w.objective,1,512) AS objective,w.project_id,substr(w.outcome,1,1024) AS outcome
+            "SELECT w.work_id,w.revision,w.project_id,w.outcome IS NOT NULL AS reviewable,
+                    coalesce(nullif(trim(w.title),''),(
+                        SELECT nullif(trim(s.title),'') FROM agent_work_roots r JOIN sessions s ON s.session_key=r.session_id
+                        WHERE r.work_id=w.work_id ORDER BY s.created_at DESC LIMIT 1)) AS title
              FROM agent_work w LEFT JOIN agent_operations origin ON origin.operation_id=w.request_id AND origin.purpose='request'
              WHERE w.owner_id=? AND origin.sender IS ?
                AND (origin.state IS NOT 'admitted' OR origin.operation_id=?)
