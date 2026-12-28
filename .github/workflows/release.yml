@@ -262,9 +262,14 @@ jobs:
             runner: macos-26
             build_target: desktop-mac
             product_subdir: desktop-mac
-          - name: Linux Desktop
+          - name: Linux Desktop amd64
             artifact_name: talos-desktop-linux-amd64
             runner: ubuntu-24.04
+            build_target: desktop-linux
+            product_subdir: desktop-linux
+          - name: Linux Desktop arm64
+            artifact_name: talos-desktop-linux-arm64
+            runner: ubuntu-24.04-arm
             build_target: desktop-linux
             product_subdir: desktop-linux
           - name: Server WebUI linux-amd64
@@ -762,7 +767,7 @@ jobs:
             dest="${base}"
 
             case "${base}" in
-              *.AppImage|*.blockmap|*.dmg|*.tar.gz)
+              *.AppImage|*.deb|*.blockmap|*.dmg|*.tar.gz)
                 ;;
               *)
                 continue

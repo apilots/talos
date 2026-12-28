@@ -340,6 +340,9 @@ Desktop opens the quarantined DMG for manual installation. On Linux, Desktop
 can replace a writable user-owned AppImage after confirmation and restart.
 The file and parent directory must be owned by the user and must not allow
 group or world writes.
+The amd64 and arm64 Debian packages install to `/opt/Talos/talos-desktop`. Desktop selects
+the verified `.deb` and reveals it for installation through the system package
+manager. Its AppArmor profile permits user namespaces only for this executable.
 Other Linux installations require manual replacement.
 
 ## Parity requirements

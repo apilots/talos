@@ -233,9 +233,19 @@ claim untested kernel versions from distribution names.
 
 ## Supported release targets
 
-Publish Desktop for macOS Apple Silicon and Linux AMD64, Server WebUI for Linux
+Publish Desktop for macOS Apple Silicon and Linux AMD64/ARM64 (AppImage and Debian package), Server WebUI for Linux
 AMD64/ARM64, and TUI and Connections for Linux AMD64/ARM64 and macOS Apple Silicon. macOS Intel
 builds and native installation CI are disabled.
+
+Run `./build.sh desktop-linux` on each native Linux runner with zstd-capable
+`dpkg-deb`. Each job builds one AppImage and one Debian package for its host. On stock Ubuntu
+26.04.1 GNOME, install the local package with `sudo apt install ./Talos-Desktop-<version>-linux-<arch>.deb`
+and launch Talos from the menu as a regular user. Check the renderer's
+`NoNewPrivs: 1` and `Seccomp: 2` in `/proc/<pid>/status`. Confirm the Wayland
+app ID and XWayland WM_CLASS match `talos-desktop`. Check the menu, pinned
+launcher, running Dock item and Alt+Tab for one consistent icon. Upgrade with
+the next package, then purge `talos-desktop` and verify the launcher, icon,
+executable and `talos-desktop-deb` profile are gone and user data remains.
 
 Final assembled-asset validation uses the tooling from the exact workflow commit
 so its supported-target policy matches the build matrix. Product source, installer,

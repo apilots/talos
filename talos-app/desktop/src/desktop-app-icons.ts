@@ -1,7 +1,7 @@
 import path from "node:path";
 import { app, nativeImage, type NativeImage } from "electron";
 
-import { appIconAssetPath, type AppIconId } from "../../shared/app-icons";
+import { appIconAssetPath, DEFAULT_APP_ICON_ID, type AppIconId } from "../../shared/app-icons";
 import { desktopWindows } from "./desktop-window";
 
 export class DesktopAppIcons {
@@ -10,7 +10,9 @@ export class DesktopAppIcons {
   constructor(
     private readonly assetDirectory: string,
     private readonly platform: NodeJS.Platform = process.platform,
-  ) {}
+  ) {
+    if (platform === "linux") this.setAppIcon(DEFAULT_APP_ICON_ID);
+  }
 
   get windowIcon(): NativeImage | undefined {
     return this.linuxWindowIcon;

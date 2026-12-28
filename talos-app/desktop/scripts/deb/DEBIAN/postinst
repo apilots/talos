@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+if [ "$1" = configure ] && [ -f /etc/apparmor.d/abi/4.0 ] && aa-enabled --quiet; then
+    apparmor_parser -r -T /etc/apparmor.d/opt.Talos.talos-desktop
+fi
