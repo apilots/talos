@@ -27,6 +27,15 @@ pub struct ApiCommand {
     command: Commands,
 }
 
+impl ApiCommand {
+    pub fn local_worktree(self) -> Option<talos_sdk::GitWorktreeRequest> {
+        match self.command {
+            Commands::Worktree(command) if self.gateway.is_none() => Some(command.into()),
+            _ => None,
+        }
+    }
+}
+
 pub fn parse(
     args: impl IntoIterator<Item = impl Into<std::ffi::OsString> + Clone>,
 ) -> Result<Mode, clap::Error> {

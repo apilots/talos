@@ -35,6 +35,7 @@ reqwest = { workspace = true, features = ["stream"] }
 reqwest-websocket = "0.5.1"
 url = "2.5"
 talos-app-protocol = { workspace = true, features = ["relay"] }
+talos-cli = { path = "../../../apps/cli" }
 talos-sdk.workspace = true
 futures-util = { workspace = true }
 async-trait = { workspace = true }

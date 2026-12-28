@@ -632,3 +632,41 @@ async fn test_bash_runtime_separates_stdout_stderr_and_classifies_command() {
     assert_eq!(classified.command_kind, Some(BashCommandKind::ReadOnly));
     assert_eq!(classified.risk, Some(BashCommandRisk::Low));
 }
+
+#[test]
+fn worktree_handoff_only_accepts_a_single_literal_command() {
+    let args =
+        worktree_args("talos worktree bind --session s --checkout '/tmp/feature one' --defer")
+            .unwrap();
+    assert_eq!(
+        args,
+        [
+            "worktree",
+            "bind",
+            "--session",
+            "s",
+            "--checkout",
+            "/tmp/feature one",
+            "--defer"
+        ]
+    );
+    assert!(worktree_args(&format!(
+        "talos worktree status --session {}",
+        "s".repeat(4096)
+    ))
+    .is_none());
+    for source in [
+        "talos worktree status --session $SESSION",
+        "talos worktree status --session s && echo next",
+        "talos worktree list --session s\ntrue",
+        "talos worktree status --session s > reply",
+        "talos worktree status --session $(id)",
+        "talos worktree status --session 'missing",
+        "talos --gateway https://example.invalid worktree status",
+        "other worktree status",
+        "talos worktree --help",
+        "talos artifacts list",
+    ] {
+        assert!(worktree_args(source).is_none(), "{source}");
+    }
+}

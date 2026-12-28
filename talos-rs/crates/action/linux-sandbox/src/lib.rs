@@ -176,6 +176,17 @@ fn probe_seccomp(helper: &Path) -> Result<(), SandboxProviderError> {
     }
 }
 
+// Docker masks parts of procfs. The kernel forbids mounting a new procfs
+// in the nested user namespace. Never expose the parent process table.
+#[cfg(target_os = "linux")]
+fn proc_mount() -> &'static [&'static str] {
+    if Path::new("/.dockerenv").exists() {
+        &["--tmpfs", "/proc", "--remount-ro", "/proc"]
+    } else {
+        &["--proc", "/proc"]
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn probe_bubblewrap(bwrap: &Path) -> Result<(), SandboxProviderError> {
     let output = Command::new(bwrap)
@@ -187,11 +198,9 @@ fn probe_bubblewrap(bwrap: &Path) -> Result<(), SandboxProviderError> {
             "/",
             "--unshare-user",
             "--unshare-pid",
-            "--proc",
-            "/proc",
-            "--",
-            "/bin/true",
         ])
+        .args(proc_mount())
+        .args(["--", "/bin/true"])
         .output()
         .map_err(|error| SandboxProviderError::ProbeFailed {
             reason: format!("failed to run bubblewrap preflight: {error}"),

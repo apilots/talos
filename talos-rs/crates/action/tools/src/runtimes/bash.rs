@@ -205,8 +205,27 @@ impl BashSessionManager {
             .map(|path| resolve_path(&base_dir, path))
             .unwrap_or(base_dir);
 
-        let capture = OutputCapture::new(context, policy).await?;
-        let command = build_command(request, &workdir, context)?;
+        let capture = OutputCapture::new(context, policy.clone()).await?;
+        let mut command = build_command(request, &workdir, context)?;
+        let handoff = context
+            .sandbox_permit()?
+            .approved_worktree_gateway()
+            .and_then(|gateway| {
+                Some((
+                    gateway.worktree_handler()?,
+                    gateway,
+                    worktree_args(&request.cmd)?,
+                ))
+            });
+        if let Some((_, _, args)) = &handoff {
+            command.program = context.tool_search_path().resolve("talos").ok_or_else(|| {
+                TalosError::new(
+                    talos_error::ErrorCode::ResourceNotFound,
+                    "Install the matching Talos CLI on the tool PATH.",
+                )
+            })?;
+            command.args = args.clone();
+        }
         let mut child = context
             .sandbox_permit()?
             .spawn(command)
@@ -231,7 +250,11 @@ impl BashSessionManager {
             started_at: Instant::now(),
             command_kind,
             risk,
-            progress_emitter: context.progress_emitter(),
+            progress_emitter: if handoff.is_some() {
+                None
+            } else {
+                context.progress_emitter()
+            },
             cancellation: context.cancellation(),
             reader_stop: tokio_util::sync::CancellationToken::new(),
             readers_remaining: AtomicUsize::new(
@@ -258,9 +281,10 @@ impl BashSessionManager {
             ));
         }
         let waiter = spawn_waiter(child, session.clone());
-        let timeout = request
+        let timeout_ms = request
             .timeout_ms
-            .map(|timeout_ms| spawn_timeout(session.clone(), timeout_ms));
+            .or_else(|| handoff.as_ref().map(|_| 30_000));
+        let timeout = timeout_ms.map(|ms| spawn_timeout(session.clone(), ms));
         let mut invocation = InvocationGuard::new(
             self,
             session.clone(),
@@ -273,10 +297,68 @@ impl BashSessionManager {
             timeout,
         });
 
-        let response = self
-            .collect_output(session_id, request.yield_time_ms)
+        let mut response = self
+            .collect_output(
+                session_id,
+                if handoff.is_some() {
+                    request.timeout_ms.unwrap_or(30_000)
+                } else {
+                    request.yield_time_ms
+                },
+            )
             .await?;
+        if handoff.is_some() && response.status == BashRunStatus::Running {
+            // The handoff belongs to this invocation. Never return a resumable
+            // Bash handle that could lose the request or replay it later.
+            return Err(worktree_failure("Timed out waiting for the Talos CLI."));
+        }
         invocation.disarm();
+        if let Some((handler, gateway, args)) = handoff {
+            if response.status != BashRunStatus::Exited || response.exit_code != Some(0) {
+                return Ok(response);
+            }
+            // Only the original literal command is authoritative. A substituted
+            // executable cannot change the action or smuggle in a second command.
+            if response.truncated
+                || response.capture_error.is_some()
+                || serde_json::from_str::<Vec<String>>(&response.stdout)
+                    .ok()
+                    .as_ref()
+                    != Some(&args)
+            {
+                return Err(worktree_failure(
+                    "Expected an exact reply from the matching Talos CLI.",
+                ));
+            }
+            let budget = Duration::from_millis(request.timeout_ms.unwrap_or(30_000))
+                .saturating_sub(session.started_at.elapsed());
+            if budget.is_zero() {
+                return Err(worktree_failure(
+                    "Worktree command expired before dispatch.",
+                ));
+            }
+            let call = handler(gateway, args, context.session_id().to_owned());
+            let result = tokio::select! {
+                biased;
+                _ = wait_for_cancellation(context.cancellation()) => {
+                    return Err(worktree_failure("Worktree command cancelled."));
+                }
+                result = tokio::time::timeout(budget, call) => {
+                    result.map_err(|_| worktree_failure("Worktree request timed out. Check status before retrying."))??
+                }
+            };
+            let mut capture = OutputCapture::new(context, policy).await?;
+            capture
+                .append(result.as_bytes(), OutputStreamKind::Stdout)
+                .await;
+            capture.finish().await;
+            (response.output, response.stdout, response.stderr) = capture.snapshot();
+            response.truncated = capture.truncated;
+            response.next_offset = capture.total_bytes as usize;
+            response.output_log = capture.log;
+            response.capture_error = capture.error.as_ref().map(TalosError::to_api_error);
+            response.elapsed_ms = elapsed_ms(&session);
+        }
         Ok(response)
     }
 
@@ -412,6 +494,33 @@ pub(crate) async fn run_bash_command_with_policy(
     BashSessionManager::global()
         .open_session(request, context, policy)
         .await
+}
+
+fn worktree_failure(message: &'static str) -> TalosError {
+    TalosError::new(talos_error::ErrorCode::ToolExecutionFailed, message)
+}
+
+// Accept only a single literal CLI invocation. Never interpret shell source
+// on the host or infer an operation from arbitrary command output.
+fn worktree_args(command: &str) -> Option<Vec<String>> {
+    // Stay within the command shown by the approval presentation.
+    if !command.trim_start().starts_with("talos ")
+        || command.chars().count() > 4096
+        || command.contains(|c: char| c.is_control() || ";&|`$<>*?[](){}~!#\\".contains(c))
+    {
+        return None;
+    }
+    let mut args = shell_words::split(command).ok()?.into_iter();
+    if args.next()?.as_str() != "talos"
+        || args.as_slice().first()?.as_str() != "worktree"
+        || args
+            .as_slice()
+            .iter()
+            .any(|arg| matches!(arg.as_str(), "-h" | "--help"))
+    {
+        return None;
+    }
+    Some(args.collect())
 }
 
 fn build_command(

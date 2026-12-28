@@ -255,7 +255,7 @@ impl ToolApprovalGrant {
         }
     }
 
-    fn covers(
+    pub(crate) fn covers(
         &self,
         invocation: &ToolInvocationIdentity,
         requested: &RequestedToolPermissions,
