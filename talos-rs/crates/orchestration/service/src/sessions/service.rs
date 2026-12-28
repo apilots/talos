@@ -538,7 +538,8 @@ impl SessionService {
                     Some(store) => store
                         .read_agent_presentation(agent_id, &params.user_id)
                         .await?
-                        .and_then(|presentation| presentation.model_selection),
+                        .and_then(|presentation| presentation.model_selection)
+                        .map(|selection| Self::inherited_selection(&catalog, selection)),
                     None => None,
                 }
             }

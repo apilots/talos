@@ -98,6 +98,31 @@ impl TalosService {
 }
 
 impl super::SessionService {
+    // ACP can discover a mandatory thought level only after the first run of a model.
+    // Fill only inherited omissions, leaving explicit and native choices to validation.
+    pub(super) fn inherited_selection(
+        catalog: &talos_types::ModelListResponse,
+        mut selection: ModelSelection,
+    ) -> ModelSelection {
+        if let (None, Some(options)) = (selection.reasoning_effort, &selection.agent_options) {
+            let native = catalog.agent_options.iter().any(|o| {
+                o.category.as_deref() == Some("thought_level") && options.contains_key(&o.id)
+            });
+            if !native {
+                selection.reasoning_effort = catalog
+                    .models
+                    .iter()
+                    .find(|m| {
+                        m.provider == selection.model_ref.provider
+                            && m.model.id == selection.model_ref.id
+                            && m.reasoning_reset == Some(talos_types::ReasoningReset::Required)
+                    })
+                    .and_then(|m| m.selection_capabilities.default_reasoning_effort);
+            }
+        }
+        selection
+    }
+
     /// First contact is allowed only for a reserved delivery target.
     pub(crate) async fn delivery_session(
         &self,
