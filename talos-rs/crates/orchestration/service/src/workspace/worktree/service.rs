@@ -190,11 +190,7 @@ impl WorktreeService {
             .as_mut()
             .ok_or_else(TalosError::authorization_denied)?;
         let root = &target.binding.checkout_root;
-        let WorktreeCommand::Remove {
-            checkout,
-            delete_branch: false,
-        } = &request.command
-        else {
+        let WorktreeCommand::Remove { checkout } = &request.command else {
             return Err(TalosError::authorization_denied());
         };
         if root != checkout
@@ -407,7 +403,7 @@ impl WorktreeService {
                 };
                 (action, None)
             }
-            WorktreeCommand::Remove { checkout, .. } => {
+            WorktreeCommand::Remove { checkout } => {
                 let binding = linked_checkout(checkout).await?;
                 if binding.git_common_directory != source.git_common_directory {
                     return Err(TalosError::authorization_denied());
@@ -497,7 +493,7 @@ impl WorktreeService {
                     self.store.worktree_binding(user, session_id).await?
                 }
             }
-            WorktreeCommand::Remove { delete_branch, .. } => {
+            WorktreeCommand::Remove { .. } => {
                 let target = record
                     .removal
                     .as_ref()
@@ -513,7 +509,7 @@ impl WorktreeService {
                 }
                 self.ensure_available(&target.binding.checkout_root, None)
                     .await?;
-                removal::remove(&source.git_common_directory, target, *delete_branch).await?;
+                removal::remove(&source.git_common_directory, target).await?;
                 self.store.worktree_binding(user, session_id).await?
             }
             _ => return Err(TalosError::internal("Expected a placement or removal.")),

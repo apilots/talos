@@ -206,7 +206,6 @@ impl BashSessionManager {
             .unwrap_or(base_dir);
 
         let capture = OutputCapture::new(context, policy.clone()).await?;
-        let mut command = build_command(request, &workdir, context)?;
         let handoff = context
             .sandbox_permit()?
             .approved_worktree_gateway()
@@ -217,15 +216,12 @@ impl BashSessionManager {
                     worktree_args(&request.cmd)?,
                 ))
             });
-        if let Some((_, _, args)) = &handoff {
-            command.program = context.tool_search_path().resolve("talos").ok_or_else(|| {
-                TalosError::new(
-                    talos_error::ErrorCode::ResourceNotFound,
-                    "Install the matching Talos CLI on the tool PATH.",
-                )
-            })?;
-            command.args = args.clone();
-        }
+        let command = build_command(
+            request,
+            &workdir,
+            context,
+            handoff.as_ref().map(|(_, _, args)| args.as_slice()),
+        )?;
         let mut child = context
             .sandbox_permit()?
             .spawn(command)
@@ -527,8 +523,38 @@ fn build_command(
     request: &BashCommandRequest,
     workdir: &Path,
     context: &ToolContext,
+    worktree_args: Option<&[String]>,
 ) -> TalosResult<ToolProcessCommand> {
     let search_path = context.tool_search_path();
+    let (program, args) = if let Some(args) = worktree_args {
+        let program = search_path.resolve("talos").ok_or_else(|| {
+            TalosError::new(
+                talos_error::ErrorCode::ResourceNotFound,
+                "Install the matching Talos CLI on the tool PATH.",
+            )
+        })?;
+        (program, args.to_vec())
+    } else {
+        shell_command(request, &search_path)?
+    };
+    let mut env = process_environment(&search_path)?;
+    if request.tty {
+        env.insert("TERM".to_string(), "xterm-256color".to_string());
+    }
+
+    Ok(ToolProcessCommand {
+        program,
+        args,
+        env,
+        cwd: workdir.to_path_buf(),
+        stdin: SandboxStdin::Closed,
+    })
+}
+
+fn shell_command(
+    request: &BashCommandRequest,
+    search_path: &crate::environment::ToolSearchPath,
+) -> TalosResult<(std::path::PathBuf, Vec<String>)> {
     let shell = request
         .shell
         .clone()
@@ -566,18 +592,7 @@ fn build_command(
         args.push(search_path.as_str().to_owned());
     }
 
-    let mut env = process_environment(&search_path)?;
-    if request.tty {
-        env.insert("TERM".to_string(), "xterm-256color".to_string());
-    }
-
-    Ok(ToolProcessCommand {
-        program,
-        args,
-        env,
-        cwd: workdir.to_path_buf(),
-        stdin: SandboxStdin::Closed,
-    })
+    Ok((program, args))
 }
 
 fn spawn_reader<R>(

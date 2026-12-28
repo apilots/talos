@@ -86,7 +86,6 @@ async fn worktree_service_replays_placement_without_exposing_a_kernel_tool() {
             operation_id: id.to_string(),
             directory: Some(repository.clone()),
             command,
-            caller: None,
             turn_text: vec![],
         };
         let svc = service.clone();
@@ -273,7 +272,6 @@ async fn injected_directory_change_check_gates_bind_and_unbind_without_acp() {
                 operation_id: uuid::Uuid::new_v4().to_string(),
                 directory: Some(repo.clone()),
                 command,
-                caller: None,
                 turn_text: Vec::new(),
             },
         );

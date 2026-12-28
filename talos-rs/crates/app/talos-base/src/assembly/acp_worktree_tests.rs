@@ -313,7 +313,6 @@ async fn direct_create(
                     base_ref: None,
                 },
             },
-            caller: None,
             turn_text: vec!["fix worktree test".into()],
         },
     );
@@ -806,6 +805,13 @@ async fn worktree_switch_uses_each_latest_native_turn_and_fences_an_interrupted_
         .await
         .is_err());
     assert_eq!(binding().await.moving_to.as_ref(), Some(&e.wt2));
+    let branches = || {
+        git_out(
+            &e.repo,
+            &["for-each-ref", "--format=%(refname)", "refs/heads/"],
+        )
+    };
+    let before = branches();
     wt_err(
         &svc,
         GitWorktreeRequest::Create {
@@ -816,9 +822,7 @@ async fn worktree_switch_uses_each_latest_native_turn_and_fences_an_interrupted_
         ErrorCode::Conflict,
     )
     .await;
-    assert!(git_out(&e.repo, &["branch", "--list", "must-not-exist"])
-        .trim()
-        .is_empty());
+    assert_eq!(branches(), before);
     let status = wt(
         &svc,
         GitWorktreeRequest::Status {

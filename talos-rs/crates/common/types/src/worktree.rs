@@ -1,5 +1,5 @@
-//! Execution-owned checkout operations shared by product entrypoints and model tools.
-use crate::{AgentCaller, GitPlacement, SessionWorktreeBinding};
+//! Execution-owned checkout operations shared by product entrypoints.
+use crate::{GitPlacement, SessionWorktreeBinding};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -18,13 +18,8 @@ pub enum WorktreeCommand {
     Verify,
     List,
     Unbind,
-    Place {
-        placement: GitPlacement,
-    },
-    Remove {
-        checkout: PathBuf,
-        delete_branch: bool,
-    },
+    Place { placement: GitPlacement },
+    Remove { checkout: PathBuf },
 }
 
 /// Session and user are supplied by the authenticated entrypoint, never model arguments.
@@ -37,7 +32,6 @@ pub struct WorktreeRequest {
     pub session_id: String,
     pub operation_id: String,
     pub directory: Option<PathBuf>,
-    pub caller: Option<AgentCaller>,
     pub command: WorktreeCommand,
 }
 

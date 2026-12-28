@@ -146,7 +146,7 @@ impl TalosService {
             return Ok(());
         };
         for id in runtime.store.ready_switches().await? {
-            if let Err(error) = self.finish_switch(&id).await {
+            if let Err(error) = self.finish_switch(&id, &runtime.store).await {
                 if !error.is_code(ErrorCode::SessionHeld)
                     && !error.is_code(ErrorCode::ActiveTurnRunning)
                 {
@@ -157,12 +157,12 @@ impl TalosService {
         Ok(())
     }
 
-    async fn finish_switch(&self, id: &str) -> TalosResult<()> {
+    async fn finish_switch(
+        &self,
+        id: &str,
+        store: &talos_store::SqliteExecutionStore,
+    ) -> TalosResult<()> {
         let _owner = self.turns.pin_session(id)?;
-        let Some(runtime) = &self.sessions.worktrees else {
-            return Ok(());
-        };
-        let store = &runtime.store;
         let Some(p) = store.pending_switch(id).await? else {
             return Ok(());
         };
@@ -293,7 +293,6 @@ impl TalosService {
             operation_id: p.operation.clone(),
             command: command.clone(),
             directory: p.directory.clone(),
-            caller: None,
             turn_text: vec![],
         };
         let replay = store

@@ -89,11 +89,16 @@ fn restricted_worktree_reparses_only_local_current_session_commands() {
             ..
         })
     ));
+    let remote = "--gateway https://example.org --token-stdin worktree status --session current";
+    assert!(matches!(
+        talos_cli::parse(std::iter::once("talos").chain(remote.split_whitespace())),
+        Ok(talos_cli::Mode::Gateway(_))
+    ));
     for args in [
         "worktree unbind --session other --defer",
         "worktree status",
         "worktree status --session current --session other",
-        "worktree status --session current --gateway https://example.org --token-stdin",
+        remote,
         "status",
     ] {
         assert!(parse(args)

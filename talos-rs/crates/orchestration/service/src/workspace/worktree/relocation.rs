@@ -265,7 +265,6 @@ impl TalosService {
             session_id: session.id.clone(),
             operation_id,
             directory: self.sessions.resolve_unbound_directory(session).await?,
-            caller: None,
             turn_text: vec![],
             command,
         };

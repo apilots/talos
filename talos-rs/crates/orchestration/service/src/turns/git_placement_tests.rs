@@ -791,8 +791,8 @@ async fn system_worktree_uses_each_local_sessions_saved_owner_and_existing_check
     let repo = root.join("repository");
     initialize_repository(&repo);
     let (mut service, _) = test_application_mode(TestAgentExecutionMode::Accepted).await;
-    for id in ["alice", "bob"] {
-        let owner = Actor::regular(id);
+    for (name, id) in [("alice", "session-a"), ("bob", "session-b")] {
+        let owner = Actor::regular(name);
         let checkout = root.join(id);
         git(&repo, &["worktree", "add", checkout.to_str().unwrap()]);
         service
@@ -805,14 +805,6 @@ async fn system_worktree_uses_each_local_sessions_saved_owner_and_existing_check
         let status = Request::Status {
             session_id: id.into(),
         };
-        assert!(service
-            .manage_system_worktree(" ", status.clone())
-            .await
-            .is_err());
-        assert!(service
-            .manage_git_worktree(&Actor::regular("stranger"), status.clone())
-            .await
-            .is_err());
         let list = service
             .manage_system_worktree(
                 "host",
@@ -863,14 +855,16 @@ async fn system_worktree_uses_each_local_sessions_saved_owner_and_existing_check
         assert!(unbound.checkout.is_none());
         assert!(checkout.join("plan.md").is_file());
     }
+    let status = Request::Status {
+        session_id: "session-a".into(),
+    };
+    assert!(service
+        .manage_system_worktree(" ", status.clone())
+        .await
+        .is_err());
     service.runtime_policy = RuntimePolicy::PersonalDesktop;
     assert!(service
-        .manage_system_worktree(
-            "host",
-            Request::Status {
-                session_id: "alice".into()
-            }
-        )
+        .manage_system_worktree("host", status)
         .await
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));

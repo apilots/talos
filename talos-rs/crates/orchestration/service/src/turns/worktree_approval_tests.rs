@@ -537,6 +537,14 @@ async fn worktree_deferred_switch_is_deduplicated_and_consumed_after_settlement(
             .await
             .unwrap();
         assert_eq!(by_id.deferred.as_ref(), Some(&done));
+        let missing = f
+            .run(Request::SwitchStatus {
+                session_id: SID.into(),
+                operation_id: "missing".into(),
+            })
+            .await
+            .unwrap();
+        assert!(missing.deferred.is_none());
         if index == 4 {
             assert_eq!(done.state, WorktreeSwitchState::Failed);
 

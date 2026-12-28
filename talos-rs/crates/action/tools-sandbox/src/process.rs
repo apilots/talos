@@ -142,9 +142,10 @@ impl ToolSandboxPermit {
         &self,
     ) -> Option<talos_types::harness_gateway::HarnessGateway> {
         let binding = self.binding().ok()?;
-        let gateway = &binding.execution.manager().gateway;
-        (binding.context.approved_worktree && gateway.worktree_handler().is_some())
-            .then(|| gateway.clone())
+        binding
+            .context
+            .approved_worktree
+            .then(|| binding.execution.manager().gateway.clone())
     }
 
     pub fn spawn(

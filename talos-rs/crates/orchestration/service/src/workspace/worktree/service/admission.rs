@@ -93,26 +93,17 @@ impl WorktreeService {
             if scope.workspace.user_id != user {
                 return Err(TalosError::authorization_denied());
             }
-            let state = self.store.execution_state(&scope).await?;
-            match &request.caller {
-                Some(caller)
-                    if caller.session_id == request.session_id
-                        && caller.provider_kind == scope.provider_kind
-                        && caller.bound_agent_id == scope.bound_agent_id
-                        && state
-                            .as_ref()
-                            .and_then(|state| state.active_turn.as_ref())
-                            .is_some_and(|turn| turn.turn_id == caller.turn_id) => {}
-                None if read_only
-                    || state
-                        .as_ref()
-                        .is_none_or(|state| state.active_turn.is_none()) => {}
-                _ => {
-                    return Err(TalosError::new(
-                        ErrorCode::ActiveTurnRunning,
-                        "The worktree caller does not own the current Turn.",
-                    ))
-                }
+            if !read_only
+                && self
+                    .store
+                    .execution_state(&scope)
+                    .await?
+                    .is_some_and(|state| state.active_turn.is_some())
+            {
+                return Err(TalosError::new(
+                    ErrorCode::ActiveTurnRunning,
+                    "Wait for the active Turn to finish before changing worktrees.",
+                ));
             }
             if Self::is_directory_changing(&request.command) {
                 match &self.directory_change_check {
@@ -141,8 +132,6 @@ impl WorktreeService {
                     }
                 }
             }
-        } else if request.caller.is_some() {
-            return Err(TalosError::authorization_denied());
         }
         if !read_only {
             for active in self.store.active_worktree_contexts().await? {

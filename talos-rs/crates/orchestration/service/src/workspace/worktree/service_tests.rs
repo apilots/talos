@@ -34,7 +34,6 @@ impl Fixture {
             session_id: session.into(),
             operation_id: uuid::Uuid::new_v4().to_string(),
             directory: Some(self.repository.clone()),
-            caller: None,
             command: action,
         }
     }
@@ -242,7 +241,6 @@ async fn removal_recovers_after_git_succeeds_before_the_receipt_commits() {
         "other",
         WorktreeCommand::Remove {
             checkout: checkout.clone(),
-            delete_branch: false,
         },
     );
     request.directory = Some(checkout.clone());
@@ -354,7 +352,6 @@ async fn removal_checks_occupancy_and_dirty_state_and_preserves_the_branch() {
     let branch = git(&checkout, &["branch", "--show-current"]).await.unwrap();
     let remove = || WorktreeCommand::Remove {
         checkout: checkout.clone(),
-        delete_branch: false,
     };
     assert!(execute(&f.owner, f.request("other", remove()))
         .await
@@ -666,10 +663,8 @@ async fn peer_cannot_claim_checkout_between_removal_check_and_git_remove() {
                 session_id: "remover".into(),
                 operation_id: "remove".into(),
                 directory: Some(root.join("repo")),
-                caller: None,
                 command: WorktreeCommand::Remove {
                     checkout: root.join("checkout"),
-                    delete_branch: false,
                 },
             },
         )
@@ -824,13 +819,7 @@ async fn nested_project_keeps_its_directory_and_protects_the_linked_checkout() {
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
-    let remove = f.request(
-        "peer",
-        WorktreeCommand::Remove {
-            checkout: root,
-            delete_branch: false,
-        },
-    );
+    let remove = f.request("peer", WorktreeCommand::Remove { checkout: root });
     assert!(execute(&f.owner, remove)
         .await
         .unwrap_err()

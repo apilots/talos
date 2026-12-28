@@ -53,7 +53,6 @@ impl SessionService {
                         .map(agent_protocol::placement_text_blocks)
                         .unwrap_or_default(),
                     directory,
-                    caller: None,
                     command,
                 },
             )

@@ -149,8 +149,13 @@ impl Execution {
         before_commit: Option<crate::TurnBeforeCommit>,
     ) -> TalosResult<StartTurnResponse> {
         let session_id = binding.context().session.session_id.clone();
-        let mut request_id = format!("req_{}", Uuid::new_v4().simple());
-        let mut turn_id = format!("turn_{}", Uuid::new_v4().simple());
+        let (request_id, turn_id);
+        let fresh_ids = || {
+            (
+                format!("req_{}", Uuid::new_v4().simple()),
+                format!("turn_{}", Uuid::new_v4().simple()),
+            )
+        };
         let mut timestamp = chrono::Utc::now().timestamp();
         let mut session_input = None;
         let mut agent_origin = None;
@@ -169,6 +174,7 @@ impl Execution {
                 )
             }
             LocalInputSource::Queue(id) => {
+                (request_id, turn_id) = fresh_ids();
                 let command = id.map(|message_id| AgentCommandIdentity {
                     command: talos_types::IdempotentCommand::TurnSubmission,
                     idempotency_key: format!("queued:{message_id}"),
@@ -182,6 +188,7 @@ impl Execution {
                 )
             }
             LocalInputSource::Session(source) => {
+                (request_id, turn_id) = fresh_ids();
                 session_input = Some(source.clone());
                 (source.history.message_id.clone(), None)
             }

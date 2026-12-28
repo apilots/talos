@@ -274,7 +274,6 @@ async fn worktree_directory_check_enforces_original_bound_directory_offline_and_
                 operation_id: uuid::Uuid::new_v4().to_string(),
                 directory: Some(repo.clone()),
                 command,
-                caller: None,
                 turn_text: Vec::new(),
             },
         );

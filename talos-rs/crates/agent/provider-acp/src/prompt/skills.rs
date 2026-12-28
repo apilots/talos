@@ -39,10 +39,9 @@ pub(super) fn project(
         talos_types::SessionTreeIdentity::Primary
     ) && provider.session_artifacts
         && host.gateway.available();
-    if selected.is_empty()
-        && mentions.is_empty()
-        && !(eligible && LocalSkillProvider::git_directory(context.working_directory.as_deref()))
-    {
+    let worktree =
+        eligible && LocalSkillProvider::git_directory(context.working_directory.as_deref());
+    if selected.is_empty() && mentions.is_empty() && !worktree {
         return Ok(None);
     }
 
@@ -50,7 +49,7 @@ pub(super) fn project(
     if eligible {
         skills = skills
             .with_publication_target(&context.session.session_id)
-            .with_worktree_directory(context.working_directory.as_deref());
+            .with_worktree(worktree);
     }
     let injections = skills.portable_injections(mentions.join("\n"), selected)?;
     Ok(talos_prompt::build_skill_injection_payload(&injections))

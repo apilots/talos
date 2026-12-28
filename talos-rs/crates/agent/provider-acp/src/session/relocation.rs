@@ -8,10 +8,14 @@ impl AcpSession {
     ) -> AgentResult<Option<agent_protocol::acp_binding::NativeMove>> {
         let _inspection = self.inspection.write().await;
         use agent_protocol::acp_binding::NativePlacement;
-        if matches!(placement, NativePlacement::Detach) {
-            let _detached = self.detach_for_replay().await?;
-            return Ok(None);
-        }
+        let (turn, target, check) = match placement {
+            NativePlacement::Check { turn, target } => (turn, target, true),
+            NativePlacement::Transfer { turn, target } => (turn, target, false),
+            NativePlacement::Detach => {
+                let _detached = self.detach_for_replay().await?;
+                return Ok(None);
+            }
+        };
         let store = self.provider.bindings.as_ref();
         let Some(mut prior) = Binding::load(store, &self.binding_key).await? else {
             return Ok(None);
@@ -26,11 +30,6 @@ impl AcpSession {
                 "This adapter cannot switch worktrees with verified history.",
             ));
         }
-        let (turn, target, check) = match placement {
-            NativePlacement::Check { turn, target } => (turn, target, true),
-            NativePlacement::Transfer { turn, target } => (turn, target, false),
-            NativePlacement::Detach => unreachable!(),
-        };
         let mut state = self.detach_for_replay().await?;
         let recovering = prior.moving_to.is_some();
         if recovering && target != prior.cwd {

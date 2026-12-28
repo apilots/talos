@@ -55,6 +55,7 @@ async fn login_bash_restores_tool_path_after_startup_files() {
         },
         home.path(),
         &context,
+        None,
     )
     .unwrap();
     command
@@ -118,7 +119,7 @@ async fn tool_path_resolves_the_selected_shell_and_child_command() {
         tty: true,
         ..bash_case("tool-path-fixture")
     };
-    let command = build_command(&request, workspace.path(), &context).unwrap();
+    let command = build_command(&request, workspace.path(), &context, None).unwrap();
     assert_eq!(command.program, shell);
     assert_eq!(
         command.env.get("PATH").map(String::as_str),
@@ -135,10 +136,19 @@ async fn tool_path_resolves_the_selected_shell_and_child_command() {
     assert_eq!(response.output, "tool-path-ok");
 
     request.shell = Some("./fixture-shell".into());
-    let Err(error) = build_command(&request, bin.path(), &context) else {
+    let Err(error) = build_command(&request, bin.path(), &context, None) else {
         panic!("Bash must not substitute another shell for a relative request");
     };
     assert_eq!(error.error_code(), talos_error::ErrorCode::ResourceNotFound);
+
+    // Approved argv runs directly even when the requested shell cannot be resolved.
+    let cli = bin.path().join("talos");
+    symlink("/bin/sh", &cli).unwrap();
+    request.cmd = "talos worktree status --session current".into();
+    let args = worktree_args(&request.cmd).unwrap();
+    let direct = build_command(&request, workspace.path(), &context, Some(&args)).unwrap();
+    assert_eq!(direct.program, cli);
+    assert_eq!(direct.args, args);
 }
 
 fn completed_session(capture: OutputCapture) -> Arc<BashSession> {

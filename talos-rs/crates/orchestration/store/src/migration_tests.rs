@@ -234,6 +234,64 @@ async fn run_migrations_validates_checksums_and_applies_pending_migrations() {
 }
 
 #[tokio::test]
+async fn worktree_upgrade_only_strips_retired_fields_from_product_receipts() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = open_raw_pool(&dir.path().join("talos.db"), true).await;
+    let migrations = test_migrations_dir();
+    let init = "0001_init.sql";
+    std::fs::copy(migrations.join(init), dir.path().join(init)).unwrap();
+    run_migrations(&pool, dir.path()).await.unwrap();
+    use talos_types::{GitPlacement, WorktreeCommand, WorktreeRequest};
+    let place = r#"{"sessionId":"s","operationId":"place","caller":null,"command":{"action":"place","placement":{"kind":"bindWorktree","checkout":"/tree"}}}"#;
+    let remove = r#"{"sessionId":"s","operationId":"remove","caller":null,"command":{"action":"remove","checkout":"/tree","deleteBranch":false}}"#;
+    let tool = remove.replace("null", r#"{"turnId":"tool"}"#);
+    let delete = remove.replace("false", "true");
+    let switch = r#"{"turn":"a"}"#;
+    let cases = [
+        ("place", "place", place),
+        ("remove", "remove", remove),
+        ("delete", "delete", &delete),
+        ("turn", "other", remove),
+        ("tool", "tool", &tool),
+        ("switch:a", "switch:a", switch),
+    ];
+    for (turn, id, json) in cases {
+        sqlx::query("INSERT INTO worktree_operations(session_id,turn_id,operation_id,user_id,request_json,git_operation_id,notice_json,source_json)
+                     VALUES('s',?,?,'u',?,'git','{}','{}')")
+            .bind(turn).bind(id).bind(json).execute(&pool).await.unwrap();
+    }
+    run_migrations(&pool, &migrations).await.unwrap();
+    for (_, id, original) in cases {
+        let json: String =
+            sqlx::query_scalar("SELECT request_json FROM worktree_operations WHERE operation_id=?")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let expected = match id {
+            "place" => WorktreeCommand::Place {
+                placement: GitPlacement::BindWorktree {
+                    checkout: "/tree".into(),
+                },
+            },
+            "remove" => WorktreeCommand::Remove {
+                checkout: "/tree".into(),
+            },
+            _ => {
+                assert_eq!(json, original, "{id}");
+                continue;
+            }
+        };
+        assert_eq!(
+            serde_json::from_str::<WorktreeRequest>(&json)
+                .unwrap()
+                .command,
+            expected
+        );
+    }
+}
+
+#[tokio::test]
 async fn existing_fixed_conversations_and_execution_only_children_upgrade_together() {
     let dir = tempfile::tempdir().unwrap();
     let pool = open_raw_pool(&dir.path().join("talos.db"), true).await;

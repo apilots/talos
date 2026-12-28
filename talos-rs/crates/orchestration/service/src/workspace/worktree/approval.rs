@@ -65,12 +65,8 @@ impl TalosService {
             session_id: session.id.clone(),
             operation_id: uuid::Uuid::new_v4().to_string(),
             directory: self.sessions.resolve_unbound_directory(session).await?,
-            caller: None,
             turn_text: vec![],
-            command: WorktreeCommand::Remove {
-                checkout,
-                delete_branch: false,
-            },
+            command: WorktreeCommand::Remove { checkout },
         };
         let removal = runtime
             .request_removal(&user, &request, merged_into)
@@ -95,9 +91,6 @@ impl TalosService {
             UserActionResponse::ExternalPermission(
                 ExternalPermissionResponse::SelectedOption { option_id },
             ) if option_id == "remove" => true,
-            UserActionResponse::ExternalPermission(
-                ExternalPermissionResponse::SelectedOption { option_id },
-            ) if option_id == "keep" => false,
             UserActionResponse::ExternalPermission(ExternalPermissionResponse::Cancelled) => false,
             _ => {
                 return Err(TalosError::new(
@@ -183,7 +176,6 @@ impl TalosService {
                         &session,
                         WorktreeCommand::Remove {
                             checkout: approval.checkout,
-                            delete_branch: false,
                         },
                         id.to_owned(),
                     )

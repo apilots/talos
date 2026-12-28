@@ -161,10 +161,34 @@ fn worktree_skill_uses_only_the_current_git_sessions_target_without_a_mention() 
     let roots = roots(&temp);
     let project = temp.path().join("repo");
     write(&project.join(".git"), "gitdir: /linked");
-    let render = |session: &str, directory: &Path, text: &str| {
+    let provider = |session: &str, directory: &Path| {
         LocalSkillProvider::new(roots.clone())
             .with_publication_target(session)
-            .with_worktree_directory(Some(directory))
+            .with_worktree(LocalSkillProvider::git_directory(Some(directory)))
+    };
+    for (id, directory, available) in [
+        ("first", project.as_path(), true),
+        ("first", temp.path(), false),
+        ("bad;id", &project, false),
+    ] {
+        let context = provider(id, directory)
+            .prompt_context(SkillPromptRequest {
+                text: String::new(),
+                selected: vec![],
+                budget: SkillPromptBudget::default(),
+            })
+            .unwrap();
+        assert_eq!(
+            context.available_summary.contains("worktree [system]"),
+            available
+        );
+        assert_eq!(
+            context.injections.iter().any(|s| s.name == "worktree"),
+            available
+        );
+    }
+    let render = |session: &str, directory: &Path, text: &str| {
+        provider(session, directory)
             .portable_injections(text.into(), vec![])
             .unwrap()
     };

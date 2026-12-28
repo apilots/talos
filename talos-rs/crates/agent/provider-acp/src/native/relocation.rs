@@ -155,18 +155,22 @@ pub(crate) async fn move_fork(
 
 #[test]
 fn worktree_proof_checks_the_prefix_even_for_long_transcripts() {
-    let replay = |input: String| {
+    let replay = |chunks: &[&str]| {
         let mut proof = Proof::default();
-        proof.observe(&SessionUpdate::UserMessageChunk(schema::ContentChunk::new(
-            input.into(),
-            "u",
-        )));
+        for chunk in chunks {
+            proof.observe(&SessionUpdate::UserMessageChunk(schema::ContentChunk::new(
+                (*chunk).to_owned().into(),
+                "u",
+            )));
+        }
         proof.observe(&SessionUpdate::AgentMessageChunk(
             schema::ContentChunk::new("done".into(), "a"),
         ));
         proof.finish(true).unwrap().1
     };
-    let long = "a".repeat(MAX_EXECUTION_PAGE_BYTES + 1);
-    assert!(replay(long.clone()) == replay(long.clone()));
-    assert!(replay(long) != replay("different".to_owned()));
+    let long = "a".repeat(MAX_EXECUTION_PAGE_BYTES);
+    let expected = replay(&[&long, "b"]);
+    assert!(expected == replay(&[&format!("{long}b")]));
+    assert!(expected != replay(&[&long, "c"]));
+    assert!(expected != replay(&[&format!("c{}b", &long[1..])]));
 }

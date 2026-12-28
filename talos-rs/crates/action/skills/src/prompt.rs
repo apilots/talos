@@ -38,8 +38,8 @@ impl LocalSkillProvider {
             .is_some_and(|root| root.ancestors().any(|p| p.join(".git").exists()))
     }
 
-    pub fn with_worktree_directory(mut self, directory: Option<&std::path::Path>) -> Self {
-        self.worktree = Self::git_directory(directory);
+    pub fn with_worktree(mut self, enabled: bool) -> Self {
+        self.worktree = enabled;
         self
     }
 
@@ -72,27 +72,31 @@ impl SkillProvider for LocalSkillProvider {
         roots.max_available_summary_bytes = request.budget.max_available_summary_bytes;
         roots.max_skill_md_bytes = request.budget.max_skill_md_bytes;
         let snapshot = refresh(&roots)?;
+        let worktree_id = self
+            .session_id
+            .as_deref()
+            .filter(|id| self.worktree && safe_session_id(id));
+        let builtin_worktree = |s: &crate::SkillSummary| {
+            s.name == "worktree" && s.read_only && s.scope == crate::SkillScope::System
+        };
         let available_summary = if self.portable_only {
             String::new()
         } else {
             render_available_summary(
-                snapshot.skills.iter().filter(|skill| skill.enabled),
+                snapshot.skills.iter().filter(|skill| {
+                    skill.enabled && (worktree_id.is_some() || !builtin_worktree(skill))
+                }),
                 roots.max_available_summary_bytes,
             )
         };
         let (mut selected, warnings) =
             resolve_snapshot(&snapshot, &request.text, &request.selected);
-        let worktree_id = self
-            .session_id
-            .as_deref()
-            .filter(|id| self.worktree && safe_session_id(id));
         if worktree_id.is_some() && !selected.iter().any(|s| s.name == "worktree") {
-            if let Some(skill) = snapshot.skills.iter().find(|s| {
-                s.name == "worktree"
-                    && s.enabled
-                    && s.read_only
-                    && s.scope == crate::SkillScope::System
-            }) {
+            if let Some(skill) = snapshot
+                .skills
+                .iter()
+                .find(|s| s.enabled && builtin_worktree(s))
+            {
                 selected.push(skill.clone());
             }
         }

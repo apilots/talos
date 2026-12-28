@@ -62,10 +62,6 @@ impl SqliteExecutionStore {
     }
 
     /// Release only this user's claim; never touch the checkout or Git registration.
-    pub async fn unbind_worktree(&self, user_id: &str, session_id: &str) -> TalosResult<()> {
-        self.unbind_with_native(user_id, session_id, None).await
-    }
-
     pub async fn unbind_with_native(
         &self,
         user_id: &str,
@@ -235,14 +231,14 @@ impl SqliteExecutionStore {
     ) -> TalosResult<Option<WorktreeOperationRecord>> {
         let row: Option<WorktreeOperationRow> = sqlx::query_as(
             "SELECT user_id,request_json,git_operation_id,notice_json,result_json,source_json,removal_json FROM worktree_operations
-             WHERE session_id=? AND turn_id=? AND operation_id=?",
-        ).bind(&request.session_id).bind(turn_id(request)).bind(&request.operation_id).fetch_optional(&self.pool).await.map_err(database_error)?;
+             WHERE session_id=? AND turn_id=operation_id AND operation_id=?",
+        ).bind(&request.session_id).bind(&request.operation_id).fetch_optional(&self.pool).await.map_err(database_error)?;
         row.map(|row| {
             if row.user_id != user_id {
                 return Err(TalosError::authorization_denied());
             }
             let original: WorktreeRequest = decode(&row.request_json)?;
-            if original.command != request.command || original.caller != request.caller {
+            if original.command != request.command {
                 return Err(TalosError::new(
                     ErrorCode::IdempotencyConflict,
                     "This worktree operation already has different input.",
@@ -266,8 +262,8 @@ impl SqliteExecutionStore {
         record: &WorktreeOperationRecord,
     ) -> TalosResult<()> {
         sqlx::query("INSERT INTO worktree_operations(session_id,turn_id,operation_id,user_id,request_json,git_operation_id,notice_json,source_json,removal_json)
-                    VALUES(?,?,?,?,?,?,?,?,?)")
-            .bind(&request.session_id).bind(turn_id(request)).bind(&request.operation_id).bind(user_id)
+                    VALUES(?1,?2,?2,?3,?4,?5,?6,?7,?8)")
+            .bind(&request.session_id).bind(&request.operation_id).bind(user_id)
             .bind(encode(request)?).bind(&record.git_operation_id).bind(encode(&record.notice)?)
             .bind(encode(&record.source)?).bind(record.removal.as_ref().map(encode).transpose()?)
             .execute(&self.pool).await.map_err(database_error)?;
@@ -288,12 +284,11 @@ impl SqliteExecutionStore {
         // transaction cannot upgrade its read snapshot after another writer commits.
         sqlx::query(
             "UPDATE worktree_operations SET notice_json=?,result_json=?
-             WHERE session_id=? AND turn_id=? AND operation_id=? AND user_id=?",
+             WHERE session_id=? AND turn_id=operation_id AND operation_id=? AND user_id=?",
         )
         .bind(encode(notice)?)
         .bind(result.map(encode).transpose()?)
         .bind(&request.session_id)
-        .bind(turn_id(request))
         .bind(&request.operation_id)
         .bind(user_id)
         .execute(&mut *tx)
@@ -354,13 +349,6 @@ async fn publish_native(
         ));
     }
     Ok(())
-}
-
-fn turn_id(request: &WorktreeRequest) -> &str {
-    request
-        .caller
-        .as_ref()
-        .map_or(&request.operation_id, |caller| &caller.turn_id)
 }
 
 async fn write_binding(
