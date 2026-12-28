@@ -104,7 +104,8 @@ export interface ChatTimelineBuildResult {
 
 export function buildBlocksFromHistorySnapshot(response: SessionHistoryResponse | undefined): ChatTimelineBuildResult {
   const result: ChatTimelineBuildResult = { blocks: [], inputItems: [], messageIds: new Set() };
-  const { hidden, contacts } = primaryProgress(response);
+  const { hidden } = primaryProgress(response);
+  const contacts = new Map<string, Set<string>>();
   for (const turn of response?.data ?? []) {
     const primary = turn.notices.some(({ event }) =>
       event.type === "systemNotice" && event.data.notice.content.type === "primaryOutcome");
@@ -120,10 +121,15 @@ export function buildBlocksFromHistorySnapshot(response: SessionHistoryResponse 
       if (primary && block.kind === "timeline" && !block.items.length && !block.error) continue;
       if (block.kind === "notice" && block.notice.content.type === "primaryOutcome") {
         const { content } = block.notice;
-        const { kind, requestId } = content.data;
-        const participants = requestId && contacts.get(requestId);
-        if (participants && (kind === "handoff" || kind === "activity")) {
-          block.notice = { ...block.notice, content: { ...content, data: { ...content.data, agentIds: [...participants] } } };
+        const { kind, requestId, agentIds } = content.data;
+        if (requestId && (kind === "handoff" || kind === "activity")) {
+          // Preserve each peer's first contact time across clarifications and later handoffs.
+          const seen = contacts.get(requestId) ?? new Set<string>();
+          const peers = agentIds.filter(id => !seen.has(id));
+          if (!peers.length) continue;
+          for (const id of peers) seen.add(id);
+          contacts.set(requestId, seen);
+          block.notice = { ...block.notice, content: { ...content, data: { ...content.data, agentIds: peers } } };
         }
       }
       result.blocks.push(block);
@@ -138,7 +144,7 @@ export function buildBlocksFromHistorySnapshot(response: SessionHistoryResponse 
 function historyNoticeBlock(envelope: TimelineEvent): Extract<ChatRenderBlock, { kind: "notice" }> {
   const { event } = parseTimelineEvent(envelope);
   if (event.type !== "systemNotice") throw new Error("Invalid history notice.");
-  return { id: `notice-${envelope.eventId}`, kind: "notice", notice: event.data.notice, live: false };
+  return { id: `notice-${envelope.eventId}`, kind: "notice", notice: event.data.notice, occurredAt: event.data.notice.content.type === "primaryOutcome" ? event.data.occurredAt : undefined, live: false };
 }
 
 function buildTurnBlocks({ identity, messages, metrics, notices, precedingNotices = [], error, automationInput, live = false }: {

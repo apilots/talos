@@ -118,11 +118,11 @@ it("keeps one exchange through clarification, local work and settlement with del
   history.data = [
     outcome(1, { kind: "handoff", requestId: "a", agentIds: ["first"] }),
     outcome(2, { kind: "handoff", requestId: "b", agentIds: ["other"] }),
-    outcome(3, { kind: "handoff", requestId: "a", agentIds: ["local"] }),
+    outcome(3, { kind: "handoff", requestId: "a", agentIds: ["first", "local"] }),
     outcome(4, { kind: "activity", requestId: "a", agentIds: ["first"] }),
     outcome(5, { kind: "activity", requestId: "incoming", agentIds: ["peer"] }),
   ];
-  expect(buildBlocksFromHistorySnapshot(history).blocks.map(block => block.id)).toEqual(["notice-ev_1", "notice-ev_2", "notice-ev_5"]);
+  expect(buildBlocksFromHistorySnapshot(history).blocks.map(block => block.id)).toEqual(["notice-ev_1", "notice-ev_2", "notice-ev_3", "notice-ev_5"]);
   history.data.push(outcome(6, { kind: "reply", requestId: "a", agentIds: [], text: "Done", fileIds: ["report"] }));
   expect(useAppStore.getState().streams["sess-1"].isStreaming).toBe(false);
   const replay = buildBlocksFromHistorySnapshot(history);
@@ -132,8 +132,10 @@ it("keeps one exchange through clarification, local work and settlement with del
   });
   expect(blocks).toEqual(replay.blocks);
   expect(blocks).toMatchObject([
-    { id: "notice-ev_1", notice: { content: { data: { agentIds: ["first", "local"] } } } },
-    { id: "notice-ev_2" }, { id: "notice-ev_5" },
+    { id: "notice-ev_1", occurredAt: 1, notice: { content: { data: { agentIds: ["first"] } } } },
+    { id: "notice-ev_2" },
+    { id: "notice-ev_3", occurredAt: 3, notice: { content: { data: { agentIds: ["local"] } } } },
+    { id: "notice-ev_5" },
     { kind: "timeline", items: [{ text: "Done" }] },
     { kind: "notice", notice: { content: { data: { fileIds: ["report"] } } } },
   ]);

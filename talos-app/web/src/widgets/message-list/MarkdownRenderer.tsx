@@ -17,6 +17,7 @@ const PlainCodeContext = createContext(false);
 interface MarkdownRendererProps {
   className: string;
   text: string;
+  imageAltOnly?: boolean;
   renderFileImage?: (fileId: string, label: string) => ReactNode;
   resolveImageUrl?: (url: string) => string;
   onOpenLink?: (url: string) => Promise<void>;
@@ -61,6 +62,7 @@ function InteractiveInlineCode({
 export const MarkdownRenderer = memo(function MarkdownRenderer({
   className,
   text,
+  imageAltOnly = false,
   renderFileImage,
   resolveImageUrl,
   onOpenLink,
@@ -95,6 +97,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
           }
         : {}),
       img({ src, alt, title }: ComponentProps<"img">) {
+        if (imageAltOnly) return alt;
         const fileId = typeof src === "string" ? fileReferenceId(src) : undefined;
         return fileId ? renderFileImage ? renderFileImage(fileId, alt || fileId) : <FileImage fileId={fileId} label={alt || fileId} /> : <img src={typeof src === "string" && resolveImageUrl ? resolveImageUrl(src) : src || undefined} alt={alt ?? ""} title={title} />;
       },
@@ -107,7 +110,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
         );
       },
     }),
-    [renderFileImage, resolveImageUrl, onOpenLink, interactiveCodeReferences, allowSessionFiles],
+    [imageAltOnly, renderFileImage, resolveImageUrl, onOpenLink, interactiveCodeReferences, allowSessionFiles],
   );
 
   return (

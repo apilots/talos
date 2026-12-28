@@ -7,7 +7,7 @@ from e2e_net import require
 
 async def coordination(rpc, steps):
     lead = await create(rpc, "lead")
-    await create(rpc, "maker")
+    maker = await create(rpc, "maker")
     await create(rpc, "reviewer")
     other = await rpc("agentTeam/create", {"nodeId": "local", "name": "Other"})
     await create(rpc, "outside", other["teamId"])
@@ -57,6 +57,16 @@ async def coordination(rpc, steps):
     require([(m["sender"], m["recipient"], m["text"]) for m in exchange["items"]] ==
             [("lead", "maker", "middle-brief"), ("maker", "lead", "middle-result")],
             "Unexpected outer exchange or attribution")
+    primary = maker["conversationSessionId"]
+    history = await rpc("session/history", {"sessionId": primary, "limit": 50})
+    notices = [n["event"]["data"]["notice"]["content"] for t in history["data"] for n in t.get("notices", [])]
+    contacts = {n["data"]["requestId"] for n in notices if n["type"] == "primaryOutcome"
+                and "reviewer" in n["data"].get("agentIds", [])}
+    require(len(contacts) == 1, "An answer to a clarification opened a second exchange")
+    thread = await rpc("session/activity", {"sessionId": primary,
+        "action": {"type": "exchange", "requestId": contacts.pop()}})
+    require([m["text"] for m in thread["items"] if "reviewer" in (m["sender"], m["recipient"])] ==
+            ["review-brief", "clarify-color", "color-blue", "review-result"], "Lost clarification in peer chat")
     require(not await work(rpc, "lead") and not await work(rpc, "maker") and not await work(rpc, "reviewer"),
             "Clarification created Work")
 
