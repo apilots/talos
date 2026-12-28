@@ -20,7 +20,7 @@ impl TurnService {
         self.sessions.build_agent_session_context(&binding).await
     }
 
-    pub(super) async fn persist_notice(
+    pub(crate) async fn persist_notice(
         &self,
         notice: TimelineSystemNotice,
         key: Option<String>,

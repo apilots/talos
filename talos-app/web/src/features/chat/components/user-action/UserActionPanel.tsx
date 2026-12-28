@@ -10,6 +10,7 @@ import { QuestionPanel } from "./QuestionPanel";
 import { SandboxApprovalPanel } from "./SandboxApprovalPanel";
 
 interface UserActionPanelProps {
+  permissionBadge?: string;
   action: PendingUserAction;
   disabled?: boolean;
   error?: string;
@@ -18,6 +19,7 @@ interface UserActionPanelProps {
 }
 
 export function UserActionPanel({
+  permissionBadge,
   action,
   disabled = false,
   error,
@@ -69,6 +71,7 @@ export function UserActionPanel({
     case "externalPermission":
       content = (
         <ExternalPermissionPanel
+          permissionBadge={permissionBadge}
           disabled={effectiveDisabled}
           error={error}
           onCollapse={onCollapse}

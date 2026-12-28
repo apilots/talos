@@ -5,34 +5,6 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use ts_rs::TS;
 
-/// Model-facing actions are scoped to the current trusted invocation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(
-    tag = "action",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
-pub enum WorktreeAction {
-    List,
-    Create {
-        /// Short English kebab-case summary of the user's task, e.g. fix-session-timeout.
-        #[schemars(rename = "branchName")]
-        branch_name: Option<String>,
-        #[schemars(rename = "baseRef")]
-        base_ref: Option<String>,
-    },
-    Bind {
-        checkout: PathBuf,
-    },
-    Remove {
-        checkout: PathBuf,
-        #[serde(default)]
-        #[schemars(rename = "deleteBranch")]
-        delete_branch: bool,
-    },
-}
-
 /// Execution runtime API also serves programmatic composer placement and Session resolution.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -53,33 +25,6 @@ pub enum WorktreeCommand {
         checkout: PathBuf,
         delete_branch: bool,
     },
-}
-
-impl From<WorktreeAction> for WorktreeCommand {
-    fn from(action: WorktreeAction) -> Self {
-        match action {
-            WorktreeAction::List => Self::List,
-            WorktreeAction::Create {
-                base_ref,
-                branch_name,
-            } => Self::Place {
-                placement: GitPlacement::CreateWorktree {
-                    base_ref,
-                    branch_name,
-                },
-            },
-            WorktreeAction::Bind { checkout } => Self::Place {
-                placement: GitPlacement::BindWorktree { checkout },
-            },
-            WorktreeAction::Remove {
-                checkout,
-                delete_branch,
-            } => Self::Remove {
-                checkout,
-                delete_branch,
-            },
-        }
-    }
 }
 
 /// Session and user are supplied by the authenticated entrypoint, never model arguments.
@@ -108,7 +53,94 @@ pub struct WorktreeRequest {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
+pub enum WorktreeSwitch {
+    Create {
+        #[schemars(rename = "branchName")]
+        branch_name: Option<String>,
+        #[schemars(rename = "baseRef")]
+        base_ref: Option<String>,
+    },
+    Bind {
+        checkout: PathBuf,
+    },
+    Unbind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum WorktreeSwitchState {
+    Pending,
+    Applied,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+pub struct WorktreeSwitchStatus {
+    pub operation_id: String,
+    pub state: WorktreeSwitchState,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum GitWorktreeRequest {
+    Defer {
+        #[schemars(rename = "sessionId")]
+        session_id: String,
+        #[schemars(rename = "clientRequestId")]
+        client_request_id: String,
+        #[schemars(rename = "continueTask")]
+        continue_task: bool,
+        change: WorktreeSwitch,
+    },
+    Create {
+        #[schemars(rename = "sessionId")]
+        session_id: String,
+        #[schemars(rename = "branchName")]
+        branch_name: Option<String>,
+        #[schemars(rename = "baseRef")]
+        base_ref: Option<String>,
+    },
+    Remove {
+        #[schemars(rename = "sessionId")]
+        session_id: String,
+        checkout: PathBuf,
+        #[schemars(rename = "mergedInto")]
+        merged_into: String,
+    },
+    /// Authenticated fallback after a failed native transfer, never a CLI option.
+    RecoverWithFreshContext {
+        #[schemars(rename = "sessionId")]
+        session_id: String,
+        checkout: Option<PathBuf>,
+        expected: NativeWorktreeRecovery,
+    },
+    RespondRemoval {
+        #[schemars(rename = "sessionId")]
+        session_id: String,
+        #[schemars(rename = "operationId")]
+        operation_id: String,
+        response: crate::UserActionResponse,
+    },
+    SwitchStatus {
+        #[schemars(rename = "sessionId")]
+        session_id: String,
+        #[schemars(rename = "operationId")]
+        operation_id: String,
+    },
     Status {
         #[schemars(rename = "sessionId")]
         session_id: String,
@@ -131,10 +163,54 @@ pub enum GitWorktreeRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
+pub struct NativeWorktreeRecovery {
+    pub path: PathBuf,
+    #[ts(type = "number")]
+    pub revision: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
 pub struct GitWorktreeResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub deferred: Option<WorktreeSwitchStatus>,
     pub checkout: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub native_recovery: Option<NativeWorktreeRecovery>,
     pub unavailable: bool,
     pub worktrees: Vec<WorktreeEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub removal: Option<GitWorktreeRemoval>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct GitWorktreeRemoval {
+    pub operation_id: String,
+    pub checkout: PathBuf,
+    pub branch: String,
+    pub head: String,
+    pub merged_into: String,
+    pub merge_commit: String,
+    #[ts(type = "number")]
+    pub expires_at: i64,
+    pub state: GitWorktreeRemovalState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum GitWorktreeRemovalState {
+    PendingApproval,
+    Approved,
+    Cancelled,
+    Expired,
+    Removed,
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]

@@ -1,12 +1,18 @@
 //! Durable local checkout ownership and operation receipts.
 use super::{database_error, decode, encode, SqliteExecutionStore};
+use agent_protocol::acp_binding::NativeMove;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_types::{GitPlacementNotice, SessionWorktreeBinding, WorktreeRequest, WorktreeResult};
+use talos_types::{
+    GitPlacementNotice, GitPlacementStatus, GitWorktreeRemoval, GitWorktreeRemovalState as State,
+    SessionWorktreeBinding, WorktreeRequest, WorktreeResult,
+};
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct WorktreeRemoval {
     pub binding: SessionWorktreeBinding,
     pub branch: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<GitWorktreeRemoval>,
 }
 
 pub struct WorktreeOperationRecord {
@@ -57,13 +63,24 @@ impl SqliteExecutionStore {
 
     /// Release only this user's claim; never touch the checkout or Git registration.
     pub async fn unbind_worktree(&self, user_id: &str, session_id: &str) -> TalosResult<()> {
+        self.unbind_with_native(user_id, session_id, None).await
+    }
+
+    pub async fn unbind_with_native(
+        &self,
+        user_id: &str,
+        session_id: &str,
+        native: Option<&NativeMove>,
+    ) -> TalosResult<()> {
+        let mut tx = self.pool.begin().await.map_err(database_error)?;
         sqlx::query("DELETE FROM worktree_bindings WHERE session_id=? AND user_id=?")
             .bind(session_id)
             .bind(user_id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await
             .map_err(database_error)?;
-        Ok(())
+        publish_native(&mut tx, user_id, session_id, native).await?;
+        tx.commit().await.map_err(database_error)
     }
 
     pub async fn worktree_owner(&self, checkout: &str) -> TalosResult<Option<String>> {
@@ -107,6 +124,108 @@ impl SqliteExecutionStore {
                 },
             )
             .collect()
+    }
+
+    /// One outstanding owner decision per Session. Completed receipts remain replayable.
+    pub async fn latest_worktree_removal(
+        &self,
+        user: &str,
+        session_id: &str,
+    ) -> TalosResult<Option<GitWorktreeRemoval>> {
+        let row: Option<(String, String)> = sqlx::query_as(
+            "SELECT json_extract(removal_json,'$.approval'), notice_json FROM worktree_operations
+             WHERE session_id=? AND user_id=? AND turn_id=operation_id AND removal_json IS NOT NULL
+             AND json_extract(removal_json,'$.approval') IS NOT NULL ORDER BY rowid DESC LIMIT 1",
+        )
+        .bind(session_id)
+        .bind(user)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(database_error)?;
+        row.map(|(raw, notice)| {
+            let mut removal: GitWorktreeRemoval = decode(&raw)?;
+            let notice: GitPlacementNotice = decode(&notice)?;
+            removal.state = match notice.status {
+                GitPlacementStatus::Succeeded { .. } => State::Removed,
+                GitPlacementStatus::Failed { .. } => State::Failed,
+                GitPlacementStatus::Started
+                    if removal.state == State::PendingApproval
+                        && removal.expires_at <= chrono::Utc::now().timestamp() =>
+                {
+                    State::Expired
+                }
+                GitPlacementStatus::Started => removal.state,
+            };
+            Ok(removal)
+        })
+        .transpose()
+    }
+
+    pub async fn decide_worktree_removal(
+        &self,
+        user: &str,
+        session_id: &str,
+        operation_id: &str,
+        approve: bool,
+    ) -> TalosResult<()> {
+        let changed = sqlx::query(
+            "UPDATE worktree_operations SET removal_json=json_set(removal_json,'$.approval.state',?)
+             WHERE session_id=? AND user_id=? AND operation_id=? AND turn_id=operation_id
+             AND json_extract(removal_json,'$.approval.state')='pendingApproval'
+             AND json_extract(removal_json,'$.approval.expiresAt') > unixepoch()
+             AND json_extract(notice_json,'$.status.kind')='started'"
+        ).bind(if approve {"approved"} else {"cancelled"}).bind(session_id).bind(user).bind(operation_id)
+            .execute(&self.pool).await.map_err(database_error)?;
+        if changed.rows_affected() != 1 {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "This worktree confirmation is no longer pending.",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Finalize a rejected preflight without overwriting a completed mutation.
+    pub async fn fail_worktree_removal(
+        &self,
+        user: &str,
+        session_id: &str,
+        id: &str,
+        error: &TalosError,
+    ) -> TalosResult<()> {
+        let notice = GitPlacementNotice {
+            operation_id: id.to_owned(),
+            action: talos_types::GitPlacementAction::Remove,
+            status: GitPlacementStatus::Failed {
+                error: error.to_api_error(),
+            },
+        };
+        sqlx::query(
+            "UPDATE worktree_operations SET notice_json=?
+             WHERE session_id=? AND user_id=? AND operation_id=? AND turn_id=operation_id
+             AND json_extract(removal_json,'$.approval.state')='approved'
+             AND json_extract(notice_json,'$.status.kind')='started'",
+        )
+        .bind(encode(&notice)?)
+        .bind(session_id)
+        .bind(user)
+        .bind(id)
+        .execute(&self.pool)
+        .await
+        .map_err(database_error)?;
+        Ok(())
+    }
+
+    pub async fn approved_worktree_removals(&self) -> TalosResult<Vec<(String, String, String)>> {
+        sqlx::query_as(
+            "SELECT session_id,user_id,operation_id FROM worktree_operations
+             WHERE removal_json IS NOT NULL AND result_json IS NULL AND turn_id=operation_id
+             AND json_extract(removal_json,'$.approval.state')='approved'
+             AND json_extract(notice_json,'$.status.kind')='started'",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(database_error)
     }
 
     pub async fn worktree_operation(
@@ -161,6 +280,7 @@ impl SqliteExecutionStore {
         user_id: &str,
         request: &WorktreeRequest,
         notice: &GitPlacementNotice,
+        native: Option<&NativeMove>,
         result: Option<&WorktreeResult>,
     ) -> TalosResult<()> {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
@@ -192,11 +312,48 @@ impl SqliteExecutionStore {
                 "This Session has been retired.",
             ));
         }
+        publish_native(&mut tx, user_id, &request.session_id, native).await?;
         if let Some(binding) = result.and_then(|result| result.binding.as_ref()) {
             write_binding(&mut tx, user_id, &request.session_id, binding).await?;
         }
         tx.commit().await.map_err(database_error)
     }
+}
+
+async fn publish_native(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    user: &str,
+    session: &str,
+    native: Option<&NativeMove>,
+) -> TalosResult<()> {
+    let Some(change) = native else { return Ok(()) };
+    let key = &change.key;
+    if key.user_id != user || key.session_id != session {
+        return Err(TalosError::authorization_denied());
+    }
+    let result = sqlx::query(
+        "UPDATE native_session_bindings SET binding_json=?, updated_at=unixepoch()
+        WHERE session_id=? AND user_id=? AND provider_id=? AND provider_kind=? AND workspace_id=?
+        AND bound_agent_id=? AND binding_json=?",
+    )
+    .bind(&change.candidate)
+    .bind(session)
+    .bind(user)
+    .bind(&key.provider_id)
+    .bind(key.provider_kind.as_str())
+    .bind(&key.workspace_id)
+    .bind(key.bound_agent_id.as_deref().unwrap_or(""))
+    .bind(&change.expected)
+    .execute(&mut **tx)
+    .await
+    .map_err(database_error)?;
+    if result.rows_affected() != 1 {
+        return Err(TalosError::new(
+            ErrorCode::Conflict,
+            "The native Session changed during placement.",
+        ));
+    }
+    Ok(())
 }
 
 fn turn_id(request: &WorktreeRequest) -> &str {

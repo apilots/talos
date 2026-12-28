@@ -249,6 +249,26 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
     fn shutdown(&self, timeout: Duration) -> AgentFuture<'_, AgentResult<()>> {
         Box::pin(DefaultAgentHarness::shutdown(self, timeout))
     }
+    fn relocate_native_session(
+        &self,
+        session: AgentSessionContext,
+        placement: acp_binding::NativePlacement,
+    ) -> AgentFuture<'_, AgentResult<Option<acp_binding::NativeMove>>> {
+        Box::pin(async move {
+            let _permit = self.execution_permit().await?;
+            let session = self.resolve_session(session).await?;
+            let replay = self.reserve_replay_operation(&session)?;
+            let cached = self
+                .session(
+                    session,
+                    &self.inner.provider_control,
+                    Some(replay.invocation_id),
+                )
+                .await?;
+            cached.session.relocate(placement).await
+        })
+    }
+
     fn fork_native_session(
         &self,
         source: AgentSessionContext,

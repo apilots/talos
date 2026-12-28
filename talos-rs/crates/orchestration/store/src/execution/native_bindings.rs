@@ -78,12 +78,15 @@ impl SqliteExecutionStore {
         key: NativeBindingKey<'_>,
         binding_json: &str,
     ) -> TalosResult<()> {
-        sqlx::query(
+        let result = sqlx::query(
             "INSERT INTO native_session_bindings(
                  provider_id, provider_kind, workspace_id, user_id, bound_agent_id, session_id, binding_json, updated_at
              ) VALUES (?, ?, ?, ?, ?, ?, ?, unixepoch())
              ON CONFLICT(provider_id, provider_kind, workspace_id, user_id, bound_agent_id, session_id)
-             DO UPDATE SET binding_json = excluded.binding_json, updated_at = excluded.updated_at",
+             DO UPDATE SET binding_json = excluded.binding_json, updated_at = excluded.updated_at
+             WHERE COALESCE(json_extract(native_session_bindings.binding_json, '$.revision'),0)
+                 = COALESCE(json_extract(excluded.binding_json, '$.revision'),0)
+             AND json_extract(native_session_bindings.binding_json,'$.moving_to') IS NULL",
         )
         .bind(key.provider_id)
         .bind(key.provider_kind.as_str())
@@ -95,6 +98,12 @@ impl SqliteExecutionStore {
         .execute(&self.pool)
         .await
         .map_err(database_error)?;
+        if result.rows_affected() != 1 {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "The native Session moved. Reload its binding.",
+            ));
+        }
         Ok(())
     }
 

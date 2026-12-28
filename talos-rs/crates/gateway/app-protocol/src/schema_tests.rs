@@ -56,6 +56,7 @@ fn typescript_fixture_is_current() {
     for (name, expected) in [
         ("app-protocol.ts", generate_typescript()),
         ("agents.ts", generate_agents_typescript()),
+        ("git.ts", generate_git_typescript()),
         ("artifacts.ts", generate_artifacts_typescript()),
         ("automation.ts", generate_automation_typescript()),
         ("browser.ts", generate_browser_typescript()),

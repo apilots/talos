@@ -37,6 +37,10 @@ pub struct BuiltinSkill {
 
 pub const PORTABLE_SKILLS: &[BuiltinSkill] = &[
     BuiltinSkill {
+        name: "worktree",
+        contents: include_str!("../builtins/worktree/SKILL.md"),
+    },
+    BuiltinSkill {
         name: "artifacts",
         contents: include_str!("../builtins/artifacts/SKILL.md"),
     },

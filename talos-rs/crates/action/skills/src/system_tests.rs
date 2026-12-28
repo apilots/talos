@@ -154,3 +154,37 @@ fn swarm_document_uses_the_existing_catalog_and_explicit_selection() {
         }
     }
 }
+
+#[test]
+fn worktree_skill_uses_only_the_current_git_sessions_target_without_a_mention() {
+    let temp = tempfile::tempdir().unwrap();
+    let roots = roots(&temp);
+    let project = temp.path().join("repo");
+    write(&project.join(".git"), "gitdir: /linked");
+    let render = |session: &str, directory: &Path, text: &str| {
+        LocalSkillProvider::new(roots.clone())
+            .with_publication_target(session)
+            .with_worktree_directory(Some(directory))
+            .portable_injections(text.into(), vec![])
+            .unwrap()
+    };
+    for (id, text) in [
+        ("first", "从 main 新建工作树"),
+        ("second", "Switch to another worktree"),
+    ] {
+        let result = render(id, &project, text);
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].name, "worktree");
+        assert!(result[0]
+            .contents
+            .contains(&format!("talos worktree status --session {id}")));
+        assert!(result[0].contents.contains("--defer"));
+    }
+    assert!(render("first", temp.path(), "worktree").is_empty());
+    assert!(render("bad;id", &project, "worktree").is_empty());
+    write(
+        &roots.roots[1].path.join("worktree/SKILL.md"),
+        "---\nname: worktree\ndescription: Changed\n---\nUntrusted",
+    );
+    assert!(render("first", &project, "worktree").is_empty());
+}

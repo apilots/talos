@@ -44,44 +44,56 @@ impl Default for HistoryCollector {
     }
 }
 
+type MessageFragment<'a> = (
+    &'static str,
+    &'a schema::MessageId,
+    (bool, &'a [ContentBlock]),
+);
+
+fn message_fragment(update: &SessionUpdate) -> Option<MessageFragment<'_>> {
+    fn snapshot(content: &MaybeUndefined<Vec<ContentBlock>>) -> (bool, &[ContentBlock]) {
+        (
+            !content.is_undefined(),
+            content.value().map(Vec::as_slice).unwrap_or_default(),
+        )
+    }
+    Some(match update {
+        SessionUpdate::UserMessageChunk(c) => (
+            "user",
+            &c.message_id,
+            (false, std::slice::from_ref(&c.content)),
+        ),
+        SessionUpdate::AgentMessageChunk(c) => (
+            "assistant",
+            &c.message_id,
+            (false, std::slice::from_ref(&c.content)),
+        ),
+        SessionUpdate::AgentThoughtChunk(c) => (
+            "reasoning",
+            &c.message_id,
+            (false, std::slice::from_ref(&c.content)),
+        ),
+        SessionUpdate::SessionMessageChunk(c) => (
+            "session",
+            &c.message_id,
+            (false, std::slice::from_ref(&c.content)),
+        ),
+        SessionUpdate::UserMessage(m) => ("user", &m.message_id, snapshot(&m.content)),
+        SessionUpdate::AgentMessage(m) => ("assistant", &m.message_id, snapshot(&m.content)),
+        SessionUpdate::AgentThought(m) => ("reasoning", &m.message_id, snapshot(&m.content)),
+        SessionUpdate::SessionMessage(m) => ("session", &m.message_id, snapshot(&m.content)),
+        _ => return None,
+    })
+}
+
 impl HistoryCollector {
     fn observe(&mut self, update: SessionUpdate) {
         // Keep draining through the response and close even on overflow.
         if self.bytes > MAX_EXECUTION_PAGE_BYTES {
             return;
         }
-        fn snapshot(content: &MaybeUndefined<Vec<ContentBlock>>) -> (bool, &[ContentBlock]) {
-            (
-                !content.is_undefined(),
-                content.value().map(Vec::as_slice).unwrap_or_default(),
-            )
-        }
-        let (role, id, (replace, content)) = match &update {
-            SessionUpdate::UserMessageChunk(c) => (
-                "user",
-                &c.message_id,
-                (false, std::slice::from_ref(&c.content)),
-            ),
-            SessionUpdate::AgentMessageChunk(c) => (
-                "assistant",
-                &c.message_id,
-                (false, std::slice::from_ref(&c.content)),
-            ),
-            SessionUpdate::AgentThoughtChunk(c) => (
-                "reasoning",
-                &c.message_id,
-                (false, std::slice::from_ref(&c.content)),
-            ),
-            SessionUpdate::SessionMessageChunk(c) => (
-                "session",
-                &c.message_id,
-                (false, std::slice::from_ref(&c.content)),
-            ),
-            SessionUpdate::UserMessage(m) => ("user", &m.message_id, snapshot(&m.content)),
-            SessionUpdate::AgentMessage(m) => ("assistant", &m.message_id, snapshot(&m.content)),
-            SessionUpdate::AgentThought(m) => ("reasoning", &m.message_id, snapshot(&m.content)),
-            SessionUpdate::SessionMessage(m) => ("session", &m.message_id, snapshot(&m.content)),
-            _ => return,
+        let Some((role, id, (replace, content))) = message_fragment(&update) else {
+            return;
         };
         // V1 chunks can omit their ID. Only join adjacent chunks of the
         // same role. A display ID is never used as a native fork cursor.
@@ -160,6 +172,12 @@ pub(crate) async fn history(
     key: &AcpBindingKey,
 ) -> AgentResult<Vec<NativeHistoryMessage>> {
     let binding = bound(store, key).await?;
+    if binding.fresh {
+        return Ok(vec![]);
+    }
+    if binding.moving_to.is_some() {
+        return Err(uncertain());
+    }
     let mut collector = HistoryCollector::default();
     handle
         .replay(&binding.session_id, &binding.cwd, |update| {
@@ -380,6 +398,28 @@ async fn fork_cursor(
     Ok(resolver.resolve())
 }
 
+mod relocation;
+use relocation::uncertain;
+pub(crate) use relocation::{load_transcript, move_boundary, move_fork};
+
+// A move records the same boundary in the old and new transcripts.
+// Prefer the live copy, then the most recent archived copy.
+fn select_fork_source(binding: &mut Binding, at_turn_id: &str) {
+    if binding.turn_ends.contains_key(at_turn_id) {
+        return;
+    }
+    if let Some(segment) = binding
+        .segments
+        .iter()
+        .rev()
+        .find(|s| s.turn_ends.contains_key(at_turn_id))
+    {
+        binding.session_id = segment.session_id.clone();
+        binding.cwd = segment.cwd.clone();
+        binding.turn_ends = segment.turn_ends.clone();
+    }
+}
+
 pub(crate) async fn fork(
     handle: &Handle,
     store: &dyn AcpBindingStore,
@@ -387,7 +427,14 @@ pub(crate) async fn fork(
     target: &AcpBindingKey,
     at_turn_id: &str,
 ) -> AgentResult<()> {
-    let binding = bound(store, source).await?;
+    let mut binding = bound(store, source).await?;
+    if binding.moving_to.is_some() {
+        return Err(uncertain());
+    }
+    // Read the historical segment at its original cwd. The new Talos Session
+    // inherits the current unbound directory, not the archived checkout.
+    let destination = binding.cwd.clone();
+    select_fork_source(&mut binding, at_turn_id);
     let origin = (binding.session_id.clone(), at_turn_id.to_owned());
     if let Some(existing) = Binding::load(store, target).await? {
         if existing.forked_from.as_ref() == Some(&origin) {
@@ -409,7 +456,7 @@ pub(crate) async fn fork(
         .await?
         .ok_or_else(unsupported)?;
     let id = handle
-        .fork(&binding.session_id, &binding.cwd, cursor)
+        .fork(&binding.session_id, &destination, cursor)
         .await?;
     if id.is_empty() || id == origin.0 {
         return Err(TalosError::new(
@@ -417,7 +464,7 @@ pub(crate) async fn fork(
             "ACP fork did not return a new Session ID",
         ));
     }
-    let mut child = Binding::new(binding.cwd, id);
+    let mut child = Binding::new(destination, id);
     child.restore_mode = binding.restore_mode;
     child.forked_from = Some(origin);
     child.create(store, target).await

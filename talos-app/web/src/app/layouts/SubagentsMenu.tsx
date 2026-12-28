@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
-import { ChevronRight, GitBranch, Layers, List } from "lucide-react";
+import { ChevronRight, Folder, GitBranch, Layers } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useArtifactCollection } from "@/features/artifacts";
@@ -26,23 +26,37 @@ export function SubagentsMenu({ sessionId, project, nodeId }: { sessionId: strin
   const openWindow = useAppStore(state => state.openWorkspaceWindow);
   const { agents, query } = useSubagents(sessionId, open);
   const artifacts = useArtifactCollection({ sessionId, nodeId }, "artifacts", open);
-  const checkout = useQuery({ ...sessionCheckoutQuery(scope, sessionId), enabled: open && Boolean(project) });
-  const branch = checkout.data?.checkout?.currentBranch?.replace(/^refs\/heads\//, "");
+  const checkout = useQuery({ ...sessionCheckoutQuery(scope, sessionId), enabled: open });
+  const current = checkout.isError ? undefined : checkout.data?.checkout;
+  const branch = current && (current.currentBranch?.replace(/^refs\/heads\//, "") ?? t("subagents.detachedHead"));
+  const ProjectIcon = current ? GitBranch : Folder;
   const active = agents.filter(isActiveSubagent);
   const avatars = (active.length ? active : agents).slice(0, 9);
   return <Popover.Root open={open} onOpenChange={setOpen}>
     <Popover.Trigger asChild>
-      <Button variant="ghost" className="shrink-0 rounded-full p-2 data-[state=open]:bg-selected" aria-label={t("subagents.overview")} title={t("subagents.overview")}>
-        <List size={17} aria-hidden="true" />
+      <Button variant="ghost" className="group size-[33px] shrink-0 rounded-full p-0 text-ink enabled:hover:bg-transparent" aria-label={t("subagents.overview")} title={t("subagents.overview")}>
+        <svg aria-hidden="true" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeLinecap="round"
+          className="size-7 rounded-full bg-hover transition-colors group-hover:bg-selected group-data-[state=open]:bg-selected">
+          <circle cx="9.5" cy="10.5" r="1.75" />
+          <circle cx="9.5" cy="17.5" r="1.75" />
+          <path d="M14 10.5h6M14 17.5h4" />
+        </svg>
       </Button>
     </Popover.Trigger>
     <Popover.Portal>
       <Popover.Content align="end" sideOffset={6} collisionPadding={12} aria-label={t("subagents.overview")}
-        className="z-50 w-72 max-w-[calc(100vw-24px)] rounded-2xl border border-border bg-card p-2 text-sm text-ink shadow-panel">
-        {project ? <div className="mx-2 mb-2 border-b border-divider pb-3 pt-1">
+        className="z-50 max-h-[var(--radix-popover-content-available-height)] w-72 max-w-[calc(100vw-24px)] overflow-y-auto rounded-2xl border border-border bg-card p-2 text-sm text-ink shadow-panel">
+        {project || current ? <div className="mx-2 mb-2 border-b border-divider pb-3 pt-1">
           <p className="mb-2 text-xs text-muted">{t("subagents.project")}</p>
-          <div className="flex items-center gap-2"><GitBranch size={15} aria-hidden="true" className="shrink-0" />
-            <span className="truncate">{project}{branch && ` · ${branch}`}</span>
+          <div className="flex items-start gap-2">
+            <ProjectIcon size={15} aria-hidden="true" className="mt-0.5 shrink-0" />
+            <div className="min-w-0 select-text [overflow-wrap:anywhere]">
+              <p>{[project, branch].filter(Boolean).join(" · ")}</p>
+              {current && <p className="mt-1 whitespace-pre-wrap font-mono text-xs text-muted">
+                {current.checkoutRoot.split(/(?<=[/\\])/).map((segment, index) =>
+                  <Fragment key={index}>{index > 0 && <wbr />}{segment}</Fragment>)}
+              </p>}
+            </div>
           </div>
         </div> : null}
         <p className="px-2 py-1 text-xs text-muted">Subagents</p>

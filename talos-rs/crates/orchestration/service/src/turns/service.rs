@@ -335,6 +335,13 @@ impl TurnService {
         self.core.harness(&key).map(drop)
     }
 
+    pub(crate) fn placement_harness(
+        &self,
+        scope: &agent_protocol::AgentSessionContext,
+    ) -> TalosResult<Arc<dyn agent_protocol::AgentHarness>> {
+        self.core.harness(&super::session_instance_key(scope))
+    }
+
     pub(crate) fn uses_native_sessions(&self, session: &SessionRecord) -> bool {
         let key = talos_agent::ProviderInstanceKey::for_session(
             session.provider_kind,

@@ -90,3 +90,6 @@ mod turn_interrupt_tests;
 
 #[cfg(test)]
 mod subagent_control_tests;
+
+#[cfg(test)]
+mod worktree_approval_tests;

@@ -1,3 +1,4 @@
+import { isWorktreeContinuation } from "./session-input-history";
 import type {
   ActiveTurnSnapshot,
   AgentAssistantTextPhase,
@@ -909,6 +910,10 @@ function toolArguments(
 }
 
 function messageUserInput(message: AgentMessage): ChatUserInput {
+  // The host resumes the existing request after a verified checkout change.
+  if (isWorktreeContinuation(message)) {
+    return { text: "", fileIds: [] };
+  }
   const text: string[] = [];
   const fileIds: string[] = [];
   for (const block of message.blocks) {

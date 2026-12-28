@@ -41,6 +41,8 @@ mod turn;
 mod usage;
 pub mod work;
 mod worktree;
+mod worktree_switch;
+pub use worktree_switch::PendingWorktreeSwitch;
 mod write;
 pub use history::ExecutionHistoryMessages;
 pub use read::CancelledDispatchBoundary;

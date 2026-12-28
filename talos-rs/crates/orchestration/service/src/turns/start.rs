@@ -566,6 +566,9 @@ impl TurnService {
                     "The Session no longer exists.",
                 )
             })?;
+            // A queued change owns the gap between terminal settlement and placement.
+            // Check before either Git or Session settings can have side effects.
+            sessions.reject_pending_switch(&session_id).await?;
             let prepared_patch = if let Some(start_patch) = submission.start_patch {
                 let patch = Self::start_turn_patch(&session, &start_patch)?;
                 Box::pin(self.settle_pending_if_idle(&session_id)).await?;

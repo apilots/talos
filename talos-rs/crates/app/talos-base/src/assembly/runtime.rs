@@ -16,7 +16,6 @@ use talos_service::turns::{
 };
 use talos_service::workspace::{
     MemoryService, OutputLogMaintenance, UserWorkspaceMemoryService, WorktreeService,
-    WorktreeToolControl,
 };
 use talos_store::memory::MemoryStore;
 use talos_tools::{
@@ -255,7 +254,7 @@ impl ExecutionRuntime {
                     talos_types::resolve_model_catalog(&config.llm)
                 }),
         );
-        tool_registry.set_worktree_control(Arc::new(WorktreeToolControl(worktrees.clone())));
+        tool_registry.set_worktree_control(worktrees.clone());
         tool_registry.set_image_store(resources.tool_image_store);
         register_core_local_tools(tool_registry.as_ref());
         register_network_tools(tool_registry.as_ref());

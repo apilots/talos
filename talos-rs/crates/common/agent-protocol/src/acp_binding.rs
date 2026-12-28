@@ -80,6 +80,27 @@ pub enum SessionPolicy {
     },
 }
 
+/// Explicit management operations on a settled native session.
+pub enum NativePlacement {
+    Check { turn: String, target: PathBuf },
+    Transfer { turn: String, target: PathBuf },
+    Detach,
+}
+
+/// A verified change committed together with the Git checkout, never by a provider callback.
+pub struct NativeMove {
+    pub key: AcpBindingKey,
+    pub expected: String,
+    pub candidate: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ForkSegment {
+    pub session_id: String,
+    pub cwd: PathBuf,
+    pub turn_ends: BTreeMap<String, String>,
+}
+
 /// Native identity, permission baseline and exact fork coordinates. Message content stays in the Agent.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -94,6 +115,14 @@ pub struct Binding {
     policy: Option<SessionPolicy>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub turn_ends: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub segments: Vec<ForkSegment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moving_to: Option<PathBuf>,
+    #[serde(default)]
+    pub fresh: bool,
+    #[serde(default)]
+    pub revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forked_from: Option<(String, String)>,
 }
@@ -107,6 +136,10 @@ impl Binding {
             restore_mode: None,
             policy: None,
             turn_ends: BTreeMap::new(),
+            segments: vec![],
+            fresh: false,
+            revision: 0,
+            moving_to: None,
             forked_from: None,
         }
     }
@@ -213,8 +246,24 @@ impl Binding {
         store.delete(key).await
     }
 
+    pub fn archive(&mut self) {
+        self.segments.push(ForkSegment {
+            session_id: self.session_id.clone(),
+            cwd: self.cwd.clone(),
+            turn_ends: std::mem::take(&mut self.turn_ends),
+        });
+    }
+
+    pub fn matches_attachment(&self, other: &Self) -> bool {
+        !self.fresh
+            && self.moving_to.is_none()
+            && self.revision == other.revision
+            && self.session_id == other.session_id
+            && self.cwd == other.cwd
+    }
+
     pub fn require_cwd(&self, cwd: &Path) -> AgentResult<()> {
-        if self.cwd != cwd {
+        if self.moving_to.is_some() || self.cwd != cwd {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "ACP Agent session is bound to its original working directory",

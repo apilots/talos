@@ -83,6 +83,9 @@ pub async fn run_api(
     out: &mut impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let result = match api.command {
+        Commands::Worktree(command) => {
+            serde_json::to_value(client.manage_git_worktree(command.into()).await?)?
+        }
         Commands::Swarm(command) => return swarm::execute(client, command, out).await,
         Commands::Plugin(command) => plugin::execute(client, command).await?,
         Commands::Models(cmd) => return execute_models_command(client, out, cmd).await,

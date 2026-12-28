@@ -127,6 +127,7 @@ impl ConnectTo<Agent> for Client {
                     .await?;
                 let peer = Peer {
                     connection: connection.clone(),
+                    info: init.agent_info,
                     capabilities: Arc::new(init.agent_capabilities),
                     concurrent_prompt: v1_concurrent_prompt,
                 };
@@ -274,6 +275,7 @@ fn update(update: api::SessionUpdate) -> Result<Option<schema::SessionUpdate>, E
 #[derive(Clone)]
 pub(super) struct Peer {
     pub(super) connection: ConnectionTo<Agent>,
+    pub(super) info: Option<api::Implementation>,
     pub(super) capabilities: Arc<api::AgentCapabilities>,
     pub(super) concurrent_prompt: bool,
 }

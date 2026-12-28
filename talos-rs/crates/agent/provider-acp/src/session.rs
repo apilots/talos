@@ -1,5 +1,6 @@
 mod compact;
 mod process;
+mod relocation;
 mod turn;
 
 use std::sync::Arc;
@@ -160,8 +161,11 @@ impl AcpSession {
     ) -> AgentResult<tokio::sync::MutexGuard<'_, Option<LiveSession>>> {
         let mut state = self.live.try_lock().map_err(|_| busy())?;
         LiveSession::discard_disconnected(&mut state);
+        if self.work.lock().unwrap().has_active() {
+            return Err(busy());
+        }
         if let Some(live) = state.as_mut() {
-            if live.foreground.is_some() || self.work.lock().unwrap().has_active() {
+            if live.foreground.is_some() || live.pending.is_some() {
                 return Err(busy());
             }
             live.require_idle_prompt()?;
@@ -204,8 +208,8 @@ impl AcpSession {
         if cwd == self.context.workspace.root {
             talos_fs::create_directory(&cwd, true)?;
         }
-        if let Some(binding) = prior {
-            return self.resume_native(connection, &binding).await;
+        if let Some(binding) = prior.as_ref().filter(|b| !b.fresh) {
+            return self.resume_native(connection, binding).await;
         }
         let instructions =
             prompt::session_instructions(&self.context, connection.supports_system_prompt())
@@ -217,6 +221,10 @@ impl AcpSession {
             .create(&cwd, self.work.clone(), instructions)
             .await?;
         let mut binding = Binding::new(cwd, native.session.session_id().to_string());
+        if let Some(reset) = prior {
+            binding.segments = reset.segments;
+            binding.revision = reset.revision;
+        }
         if self.is_primary() {
             let selected_mode = crate::permissions::select_primary_mode(
                 &native,
@@ -246,6 +254,9 @@ impl AcpSession {
     // cancellation on a replacement attachment.
     async fn work_connection(&self, binding: &Binding, restore: bool) -> AgentResult<Handle> {
         self.check_binding_policy(binding)?;
+        if binding.fresh || binding.moving_to.is_some() {
+            return Err(busy());
+        }
         // Consume a late successful close before considering the route. An
         // active foreground still owns the lock and permits concurrent reads.
         if let Ok(mut state) = self.live.try_lock() {
@@ -474,6 +485,13 @@ impl AgentSession for AcpSession {
         Ok(Some(Response::BackgroundWork { items }))
     }
 
+    async fn relocate(
+        &self,
+        placement: agent_protocol::acp_binding::NativePlacement,
+    ) -> AgentResult<Option<agent_protocol::acp_binding::NativeMove>> {
+        self.relocate_checkout(placement).await
+    }
+
     async fn fork(&self, target: &AgentSessionContext, at_turn_id: &str) -> AgentResult<bool> {
         let _inspection = self.inspection.read().await;
         let connection = self.handle().await?;
@@ -512,7 +530,7 @@ impl AgentSession for AcpSession {
         // binding while we did not own the Session.
         let mut binding = Binding::load(self.provider.bindings.as_ref(), &self.binding_key).await?;
         if let Some(live) = state.as_mut() {
-            if let Some(current) = binding.take_if(|b| b.session_id == live.binding.session_id) {
+            if let Some(current) = binding.take_if(|b| b.matches_attachment(&live.binding)) {
                 live.binding = current;
             } else {
                 let _ = live.native.session.close().await;

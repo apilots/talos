@@ -10,6 +10,7 @@ mod browser;
 mod desktop;
 mod file_preview;
 mod gateway_client;
+mod git;
 mod subagents;
 mod swarm;
 mod user_action;
@@ -21,6 +22,7 @@ pub use gateway_client::{
     generate_typescript as generate_gateway_client_typescript,
     http_route_specs as gateway_http_route_specs, GatewayHttpRouteSpec,
 };
+pub use git::generate_typescript as generate_git_typescript;
 pub use subagents::generate_typescript as generate_subagents_typescript;
 pub use swarm::generate_typescript as generate_swarm_typescript;
 pub use user_action::generate_typescript as generate_user_action_typescript;
@@ -239,6 +241,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&browser::imports());
     output.push_str(&desktop::imports());
     output.push_str(&file_preview::imports());
+    output.push_str(&git::imports());
     output.push_str(&subagents::imports());
     output.push_str(&swarm::imports());
     output.push_str(&user_action::imports());
@@ -417,15 +420,6 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::ProjectStatusState>());
     output.push_str(&export::<talos_types::ProjectUnavailableReason>());
     output.push_str(&export::<talos_types::ProjectPatch>());
-    output.push_str(&export::<talos_types::GitWorktreeRequest>());
-    output.push_str(&export::<talos_types::GitWorktreeResponse>());
-    output.push_str(&export::<talos_types::WorktreeEntry>());
-    output.push_str(&export::<talos_types::GitCheckoutRequest>());
-    output.push_str(&export::<talos_types::GitCheckoutSource>());
-    output.push_str(&export::<talos_types::GitCheckoutResponse>());
-    output.push_str(&export::<talos_types::GitCheckoutContext>());
-    output.push_str(&export::<talos_types::GitBranchRef>());
-    output.push_str(&export::<talos_types::GitBranchKind>());
     output.push_str(&export::<talos_types::FsDirectoryReadRequest>());
     output.push_str(&export::<talos_types::FsDirectoryReadResponse>());
     output.push_str(&export::<talos_types::FsDirectoryCreateRequest>());

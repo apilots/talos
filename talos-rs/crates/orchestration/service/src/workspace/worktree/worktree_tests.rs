@@ -1,7 +1,7 @@
 use super::*;
 use crate::turns::history::tests::{admit_turn, scope};
 use talos_tools::{ToolDispatchOutcome, ToolRegistry};
-use talos_types::AgentProviderKind;
+use talos_types::{AgentProviderKind, WorktreeRequest};
 
 async fn call(
     registry: &ToolRegistry,
@@ -22,13 +22,13 @@ async fn call(
         .await
         .unwrap()
     else {
-        panic!("The built-in worktree tool should execute in its trusted invocation.");
+        panic!("ToolSearch must remain available.");
     };
     payload.structured_content().unwrap().clone()
 }
 
 #[tokio::test]
-async fn deferred_tool_discovers_the_runtime_and_binds_without_a_product_callback() {
+async fn worktree_service_replays_placement_without_exposing_a_kernel_tool() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().canonicalize().unwrap();
     let repository = root.join("repo");
@@ -60,11 +60,11 @@ async fn deferred_tool_discovers_the_runtime_and_binds_without_a_product_callbac
             .await
             .unwrap(),
     );
-    admit_turn(&store, &scope(), 0, 10, false).await;
+    admit_turn(&store, &scope(), 0, 10, true).await;
     let service = Arc::new(WorktreeService::new(store, root.join(".talos")));
     let registry = ToolRegistry::new();
     talos_tools::register_core_local_tools(&registry);
-    registry.set_worktree_control(Arc::new(WorktreeToolControl(service.clone())));
+    registry.set_worktree_control(service.clone());
 
     let result = call(
         &registry,
@@ -74,17 +74,34 @@ async fn deferred_tool_discovers_the_runtime_and_binds_without_a_product_callbac
         serde_json::json!({"query":"worktree"}),
     )
     .await;
-    assert_eq!(result["activated_tools"], serde_json::json!(["worktree"]));
-    let created = call(
-        &registry,
-        &repository,
-        "create",
-        "worktree",
-        serde_json::json!({"action":"create"}),
-    )
-    .await;
-    let binding: talos_types::SessionWorktreeBinding =
-        serde_json::from_value(created["binding"].clone()).unwrap();
+    assert!(!result["activated_tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|tool| tool == "worktree"));
+    use talos_types::{GitPlacement, WorktreeCommand};
+    let run = |id: &str, command| {
+        let req = WorktreeRequest {
+            session_id: "session-1".into(),
+            operation_id: id.to_string(),
+            directory: Some(repository.clone()),
+            command,
+            caller: None,
+            turn_text: vec![],
+        };
+        let svc = service.clone();
+        async move {
+            let (tx, _rx) = tokio::sync::mpsc::channel(4);
+            svc.run("alice", req, &tx).await.unwrap()
+        }
+    };
+    let create = WorktreeCommand::Place {
+        placement: GitPlacement::CreateWorktree {
+            branch_name: Some("feature".into()),
+            base_ref: None,
+        },
+    };
+    let binding = run("create", create.clone()).await.binding.unwrap();
     assert_eq!(
         service
             .current_checkout("alice", "session-1")
@@ -95,28 +112,12 @@ async fn deferred_tool_discovers_the_runtime_and_binds_without_a_product_callbac
             verified: true
         })
     );
-    let replay = call(
-        &registry,
-        &binding.checkout_root,
-        "create",
-        "worktree",
-        serde_json::json!({"action":"create"}),
-    )
-    .await;
-    assert_eq!(replay, created);
-    let list = call(
-        &registry,
-        &binding.checkout_root,
-        "list",
-        "worktree",
-        serde_json::json!({"action":"list"}),
-    )
-    .await;
-    assert!(list["worktrees"]
-        .as_array()
-        .unwrap()
+    assert_eq!(run("create", create).await.binding.as_ref(), Some(&binding));
+    assert!(run("list", WorktreeCommand::List)
+        .await
+        .worktrees
         .iter()
-        .any(|entry| entry["sessionId"] == "session-1"));
+        .any(|entry| entry.session_id.as_deref() == Some("session-1")));
     let moved = root.join("renamed");
     assert!(std::process::Command::new("git")
         .current_dir(&repository)
@@ -160,28 +161,26 @@ async fn deferred_tool_discovers_the_runtime_and_binds_without_a_product_callbac
             }),
             "{case}"
         );
-        let stale = call(
-            &registry,
-            &binding.checkout_root,
-            case,
-            "worktree",
-            serde_json::json!({"action":"list"}),
-        )
-        .await;
-        assert_eq!(stale["unavailable"], true, "{case}");
+        assert!(run(case, WorktreeCommand::List).await.unavailable);
     }
-    call(
-        &registry,
-        &binding.checkout_root,
+    run(
         "repair",
-        "worktree",
-        serde_json::json!({"action":"bind", "checkout": moved}),
+        WorktreeCommand::Place {
+            placement: GitPlacement::BindWorktree {
+                checkout: moved.clone(),
+            },
+        },
     )
     .await;
     assert!(service
         .prepare_admission(&context, AgentProviderKind::Codex)
         .await
         .is_err());
+    assert!(service
+        .prepare_admission(&context, AgentProviderKind::Kernel)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::Conflict));
     context.working_directory = Some(moved.clone());
     service
         .prepare_admission(&context, AgentProviderKind::Codex)

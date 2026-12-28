@@ -92,6 +92,24 @@ describe("ChatSessionPage", () => {
     expect(apiMocks.gitWorktree).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["Remove worktree", "Cancel"])("handles %s through the owner dock without an active Turn", async (choice) => {
+    mocks.session = { ...mocks.session as object, sessionKind: "standard" };
+    const empty = { checkout: null, unavailable: false, worktrees: [] };
+    apiMocks.gitWorktree.mockReset().mockResolvedValueOnce({ ...empty, removal: {
+      operationId: "op-1", checkout: "/repo/linked", branch: "task", head: "1234",
+      mergedInto: "refs/heads/main", mergeCommit: "5678", state: "pendingApproval",
+    } }).mockResolvedValue(empty);
+    renderSessionPage();
+    expect((await screen.findByText(/\/repo\/linked/)).textContent).toContain("refs/heads/main");
+    fireEvent.click(screen.getByRole("button", { name: choice }));
+    const response = choice === "Cancel" ? { type: "cancelled" } : { type: "selectedOption", optionId: "remove" };
+    await waitFor(() => expect(apiMocks.gitWorktree).toHaveBeenLastCalledWith({
+      action: "respondRemoval", sessionId: "sess-1", operationId: "op-1", response: { type: "externalPermission", response },
+    }));
+    await waitFor(() => expect(screen.queryByText(/\/repo\/linked/)).toBeNull());
+    expect(mocks.sendTurn).not.toHaveBeenCalled();
+  });
+
   it("selects attachments for a saved session reached via its Server conversation URL", async () => {
     mocks.realComposer = true;
     apiMocks.files.mockReset().mockResolvedValue({ data: [], nextCursor: null });

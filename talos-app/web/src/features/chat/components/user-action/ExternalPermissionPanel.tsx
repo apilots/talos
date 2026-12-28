@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/shared/ui/Button";
 
 interface ExternalPermissionPanelProps {
+  permissionBadge?: string;
   params: AppProtocol.ExternalPermissionParams;
   disabled: boolean;
   error?: string;
@@ -14,6 +15,7 @@ interface ExternalPermissionPanelProps {
 }
 
 export function ExternalPermissionPanel({
+  permissionBadge,
   params,
   disabled,
   error,
@@ -30,7 +32,7 @@ export function ExternalPermissionPanel({
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-md border border-border/80 bg-surface px-1.5 py-0.5 text-[11px] font-medium text-muted">
-              {t("userActionDock.acpBadge")}
+              {permissionBadge ?? t("userActionDock.acpBadge")}
             </span>
             <h3 className="break-words text-[15px] font-semibold leading-snug text-ink">{params.title}</h3>
           </div>

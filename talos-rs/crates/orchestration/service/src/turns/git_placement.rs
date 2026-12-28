@@ -104,3 +104,49 @@ impl std::error::Error for PlacementAccepted {
         Some(&self.0)
     }
 }
+
+impl TurnService {
+    pub(crate) async fn resume_worktree_task(
+        &self,
+        record: &SessionRecord,
+        p: &talos_store::PendingWorktreeSwitch,
+        message: &str,
+        detail: &str,
+    ) -> TalosResult<()> {
+        let _lock = self.queue.lock_dispatch(&record.id).await;
+        let mut context = self
+            .sessions
+            .build_agent_context(
+                record,
+                AgentTurnRef::new(&record.id, format!("turn_switch_{}", p.operation)),
+            )
+            .await?;
+        let (peer, _) = self.authorize_automation(&mut context)?;
+        let (binding, bind) = self.bind_automation_command(context, &peer).await?;
+        let text=format!("{detail} Continue only the remaining task requested in Turn {} (message {}). The switch is complete. Do not repeat it.",p.turn,message);
+        self.execution()
+            .submit_local_input(
+                &binding,
+                &bind,
+                talos_types::AgentUserInput {
+                    content: vec![talos_types::AgentUserContent::Text { text }],
+                },
+                None,
+                super::queue::LocalInputSource::Worktree(&p.operation),
+                None,
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn dispatch_after_switch(&self, record: &SessionRecord) -> TalosResult<()> {
+        let mut context = self
+            .sessions
+            .build_agent_context(record, AgentTurnRef::new(&record.id, ""))
+            .await?;
+        let (peer, _) = self.authorize_automation(&mut context)?;
+        let (binding, bind) = self.bind_automation_command(context, &peer).await?;
+        self.dispatch_user_queue_if_head(&binding, &bind).await?;
+        Ok(())
+    }
+}

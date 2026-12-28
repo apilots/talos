@@ -12,6 +12,7 @@ pub struct LocalSkillProvider {
     roots: crate::model::SkillRoots,
     session_id: Option<String>,
     portable_only: bool,
+    worktree: bool,
 }
 
 impl LocalSkillProvider {
@@ -20,12 +21,25 @@ impl LocalSkillProvider {
             roots,
             session_id: None,
             portable_only: false,
+            worktree: false,
         }
     }
 
     /// Session data lives only in this request's instructions, never in the catalog.
     pub fn with_publication_target(mut self, session: &str) -> Self {
         self.session_id = Some(session.to_owned());
+        self
+    }
+
+    /// A Git marker is a discovery hint. Management validates the actual repository.
+    pub fn git_directory(directory: Option<&std::path::Path>) -> bool {
+        directory
+            .and_then(|root| root.canonicalize().ok())
+            .is_some_and(|root| root.ancestors().any(|p| p.join(".git").exists()))
+    }
+
+    pub fn with_worktree_directory(mut self, directory: Option<&std::path::Path>) -> Self {
+        self.worktree = Self::git_directory(directory);
         self
     }
 
@@ -66,7 +80,22 @@ impl SkillProvider for LocalSkillProvider {
                 roots.max_available_summary_bytes,
             )
         };
-        let (selected, warnings) = resolve_snapshot(&snapshot, &request.text, &request.selected);
+        let (mut selected, warnings) =
+            resolve_snapshot(&snapshot, &request.text, &request.selected);
+        let worktree_id = self
+            .session_id
+            .as_deref()
+            .filter(|id| self.worktree && safe_session_id(id));
+        if worktree_id.is_some() && !selected.iter().any(|s| s.name == "worktree") {
+            if let Some(skill) = snapshot.skills.iter().find(|s| {
+                s.name == "worktree"
+                    && s.enabled
+                    && s.read_only
+                    && s.scope == crate::SkillScope::System
+            }) {
+                selected.push(skill.clone());
+            }
+        }
         let mut prompt_warnings = warnings
             .into_iter()
             .map(SkillPromptWarning::from)
@@ -95,6 +124,12 @@ impl SkillProvider for LocalSkillProvider {
                         contents.push_str(&format!(
                                 "\nCurrent Talos Session only: `talos artifacts publish --session {id} -- ./report.pdf`\n"
                             ));
+                    }
+                    if skill.name == "worktree" && portable.is_some() {
+                        let Some(id) = worktree_id.filter(|_| managed) else {
+                            continue;
+                        };
+                        contents.push_str(&format!("\nCurrent Talos Session only: `talos worktree status --session {id}`. Replace S with {id}.\n"));
                     }
                     injections.push(SkillPromptInjection {
                         name: skill.name,

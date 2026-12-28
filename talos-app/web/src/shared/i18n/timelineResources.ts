@@ -2,6 +2,7 @@ export const timelineResources = {
   en: {
     subagents: {
       project: "Current project",
+      detachedHead: "Detached HEAD",
       overview: "Session overview",
       open: "Open Subagents",
       active: "Active",
@@ -112,6 +113,7 @@ export const timelineResources = {
   zh: {
     subagents: {
       project: "当前项目",
+      detachedHead: "HEAD 已分离",
       overview: "会话概览",
       open: "打开 Subagents 列表",
       active: "进行中",

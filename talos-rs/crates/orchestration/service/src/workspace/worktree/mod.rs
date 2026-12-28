@@ -1,14 +1,16 @@
-//! Bind the deferred tool directly to its local operation owner.
+//! Share execution-owned placement with Kernel and ACP.
 use std::path::PathBuf;
 use std::sync::Arc;
-use talos_tools::{CheckoutFuture, WorktreeControl, WorktreeUpdateStream};
-use talos_types::WorktreeRequest;
+use talos_tools::{CheckoutFuture, WorktreeControl};
 
+mod approval;
 mod context;
+mod deferred;
 mod git_checkout;
 mod naming;
 mod placement;
 mod policy;
+mod relocation;
 mod remove;
 mod service;
 pub(crate) mod target;
@@ -27,14 +29,9 @@ pub type DirectoryChangeCheck = Arc<
         + Sync,
 >;
 
-pub struct WorktreeToolControl(pub Arc<WorktreeService>);
-
-impl WorktreeControl for WorktreeToolControl {
-    fn execute(&self, user_id: String, request: WorktreeRequest) -> WorktreeUpdateStream {
-        self.0.execute(user_id, request)
-    }
+impl WorktreeControl for WorktreeService {
     fn current_checkout<'a>(&'a self, user_id: &'a str, session_id: &'a str) -> CheckoutFuture<'a> {
-        Box::pin(self.0.current_checkout(user_id, session_id))
+        Box::pin(WorktreeService::current_checkout(self, user_id, session_id))
     }
 }
 
