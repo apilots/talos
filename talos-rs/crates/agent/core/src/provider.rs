@@ -2,7 +2,7 @@ use std::future::Future;
 
 use talos_run_control::{ActiveRunControl, Cancellation, RunTaskGroup};
 use talos_types::TokenUsage;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 
 use talos_agent_api::{AgentContinuationRef, AgentMessage, AgentPendingInput, AgentStopReason};
 
@@ -110,31 +110,42 @@ pub struct SessionTurnInputSender {
 }
 
 impl SessionTurnInputSender {
-    /// Deliver one already-admitted input message to the live Provider.
-    pub async fn send(&self, input: AgentMessage) -> AgentResult<()> {
-        let (accepted_tx, accepted_rx) = oneshot::channel();
-        self.sender
-            .send(SessionTurnInputDelivery { input, accepted_tx })
-            .await
-            .map_err(|_| {
-                talos_error::TalosError::new(
-                    talos_error::ErrorCode::InternalError,
-                    "provider input receiver closed before delivery",
-                )
+    /// Reserve capacity before committing, then publish synchronously under
+    /// the same reservation. Aborted admissions never create a delivery.
+    pub fn reserve(
+        &self,
+        input: AgentMessage,
+        receipt: impl FnOnce(AgentResult<()>) + Send + Sync + 'static,
+    ) -> AgentResult<impl FnOnce() + Send + 'static> {
+        let slot = self
+            .sender
+            .clone()
+            .try_reserve_owned()
+            .map_err(|error| match error {
+                mpsc::error::TrySendError::Closed(_) => talos_error::TalosError::new(
+                    talos_error::ErrorCode::ResourceNotFound,
+                    "Turn input is closed",
+                ),
+                mpsc::error::TrySendError::Full(_) => talos_error::TalosError::new(
+                    talos_error::ErrorCode::Conflict,
+                    "Turn input capacity reached",
+                ),
             })?;
-        accepted_rx.await.map_err(|_| {
-            talos_error::TalosError::new(
-                talos_error::ErrorCode::InternalError,
-                "Provider dropped input without acknowledgement",
-            )
-        })?
+        Ok(move || {
+            slot.send(SessionTurnInputDelivery {
+                input,
+                receipt: Some(Box::new(receipt)),
+            });
+        })
     }
 }
+
+type InputReceipt = Box<dyn FnOnce(AgentResult<()>) + Send + Sync>;
 
 /// One live input whose final acceptance must be acknowledged by Provider.
 pub struct SessionTurnInputDelivery {
     input: AgentMessage,
-    accepted_tx: oneshot::Sender<AgentResult<()>>,
+    receipt: Option<InputReceipt>,
 }
 
 impl SessionTurnInputDelivery {
@@ -144,13 +155,29 @@ impl SessionTurnInputDelivery {
     }
 
     /// Consume the delivery and confirm safe-boundary acceptance.
-    pub fn accept(self) {
-        let _ = self.accepted_tx.send(Ok(()));
+    pub fn accept(mut self) {
+        self.finish(Ok(()));
     }
 
     /// Consume the delivery and report a typed rejection.
-    pub fn reject(self, error: talos_error::TalosError) {
-        let _ = self.accepted_tx.send(Err(error));
+    pub fn reject(mut self, error: talos_error::TalosError) {
+        self.finish(Err(error));
+    }
+
+    fn finish(&mut self, result: AgentResult<()>) {
+        if let Some(receipt) = self.receipt.take() {
+            receipt(result);
+        }
+    }
+}
+
+impl Drop for SessionTurnInputDelivery {
+    fn drop(&mut self) {
+        if self.receipt.is_some() {
+            self.finish(Err(talos_error::TalosError::internal(
+                "Provider dropped input without acknowledgement",
+            )));
+        }
     }
 }
 
@@ -164,6 +191,27 @@ impl SessionTurnInputReceiver {
     pub fn channel() -> (SessionTurnInputSender, Self) {
         let (sender, receiver) = mpsc::channel(SESSION_TURN_INPUT_CAPACITY);
         (SessionTurnInputSender { sender }, Self { receiver })
+    }
+
+    /// Take a consistent prefix and optionally seal this invocation against
+    /// subsequent input. No attachment or model work runs under the lock.
+    pub async fn drain_admitted(
+        &mut self,
+        events: &AgentEventSink,
+        close: impl FnOnce(bool) -> bool,
+    ) -> Vec<SessionTurnInputDelivery> {
+        events
+            .with_admission_barrier(|| {
+                let mut deliveries = Vec::new();
+                while let Ok(delivery) = self.receiver.try_recv() {
+                    deliveries.push(delivery);
+                }
+                if close(deliveries.is_empty()) {
+                    self.receiver.close();
+                }
+                deliveries
+            })
+            .await
     }
 
     /// Receive the next accepted input, or `None` after Harness closes input.

@@ -337,3 +337,45 @@ async fn message_snapshots_replace_clear_and_replay_before_more_chunks() {
         text("after clear")
     );
 }
+
+#[tokio::test]
+async fn model_boundary_waits_for_admission_and_seals_only_after_the_last_input() {
+    let (pipeline, sink, _events) =
+        AgentEventPipeline::fresh(AgentTurnRef::new("session-1", "turn-1"));
+    pipeline
+        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
+        .await
+        .unwrap();
+    let (sender, mut receiver) = crate::SessionTurnInputReceiver::channel();
+    let first = completed_user_message();
+    let mut second = first.clone();
+    second.message_id = "second".into();
+    let (_, reservation) = pipeline.reserve_user_message(first.clone()).await.unwrap();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let publish = sender
+        .reserve(first.clone(), move |ack| {
+            let _ = tx.send(ack);
+        })
+        .unwrap();
+    let (deliveries, ()) = tokio::join!(biased;
+        receiver.drain_admitted(&sink, |empty| empty),
+        async {
+            publish();
+            reservation.commit().await.unwrap();
+        }
+    );
+    assert_eq!(deliveries.len(), 1);
+    let delivery = deliveries.into_iter().next().unwrap();
+    assert_eq!(delivery.input(), &first);
+    delivery.accept();
+    rx.await.unwrap().unwrap();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    sender
+        .reserve(second, move |ack| {
+            let _ = tx.send(ack);
+        })
+        .unwrap()();
+    drop(receiver.drain_admitted(&sink, |_| true).await);
+    assert!(rx.await.unwrap().is_err());
+    assert!(sender.reserve(first, |_| {}).is_err());
+}

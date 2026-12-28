@@ -1,6 +1,5 @@
 use super::*;
 use serde_json::{Map, Value};
-use talos_llm_provider::{MessageInputKind, MessageInputOrigin, MessageInputSource};
 
 const FORCED_FINALIZATION_INSTRUCTION: &str = r#"Tool investigation must stop now.
 
@@ -24,7 +23,7 @@ Response contract:
 - Do not answer with a planning sentence such as "I will analyze..." or "I will continue...".
 - Preserve exact requested phrases, markers, or acknowledgement tokens without paraphrase.
 - If tool evidence is incomplete, say what is incomplete and give the best next step."#;
-const FALLBACK_SALVAGE_RESPONSE: &str = "I could not produce a full final answer after tool execution. Based on the available tool results, at least one required step failed or returned insufficient evidence. Review the tool errors and continue with a narrower follow-up step.";
+pub(super) const FALLBACK_SALVAGE_RESPONSE: &str = "I could not produce a full final answer after tool execution. Based on the available tool results, at least one required step failed or returned insufficient evidence. Review the tool errors and continue with a narrower follow-up step.";
 
 pub(crate) fn is_read_only_tool_name(tool_name: &str) -> bool {
     matches!(
@@ -53,14 +52,11 @@ pub(crate) fn is_read_only_tool_round(step: &GeneralTurnStepResult) -> bool {
             .all(|call| is_read_only_tool_name(&call.name))
 }
 
-pub(crate) fn should_force_finalization_for_step(
-    guard: &mut ToolLoopGuardState,
-    step: &GeneralTurnStepResult,
-) -> Option<ForcedFinalizationCause> {
+pub(crate) fn record_tool_round(guard: &mut ToolLoopGuardState, step: &GeneralTurnStepResult) {
     if !is_read_only_tool_round(step) {
         guard.last_read_only_round = None;
         guard.consecutive_equivalent_read_only_rounds = 0;
-        return None;
+        return;
     }
 
     let fingerprint = fingerprint_read_only_round(step);
@@ -72,15 +68,12 @@ pub(crate) fn should_force_finalization_for_step(
         guard.last_read_only_round = Some(fingerprint);
         guard.consecutive_equivalent_read_only_rounds = 0;
     }
-
-    (guard.consecutive_equivalent_read_only_rounds >= 2)
-        .then_some(ForcedFinalizationCause::RepeatedReadOnlyInvestigation)
 }
 
-pub(crate) fn stop_reason_for_forced_finalization(_cause: ForcedFinalizationCause) -> StopReason {
-    match _cause {
-        ForcedFinalizationCause::EmptyFinalResponseAfterTools
-        | ForcedFinalizationCause::RepeatedReadOnlyInvestigation => StopReason::EndTurn,
+impl ToolLoopGuardState {
+    pub(super) fn forced_finalization(&self) -> Option<ForcedFinalizationCause> {
+        (self.consecutive_equivalent_read_only_rounds >= 2)
+            .then_some(ForcedFinalizationCause::RepeatedReadOnlyInvestigation)
     }
 }
 
@@ -93,124 +86,42 @@ pub(crate) fn should_force_finalization_for_empty_response(
         && step.text.trim().is_empty()
 }
 
-pub(crate) async fn run_forced_finalization_step(
-    mut messages: Vec<ChatMessage>,
-    model: String,
-    llm_provider: Arc<dyn LlmProvider>,
-    stream_tx: Option<mpsc::Sender<AgentKernelEvent>>,
-    model_rounds: &mut u32,
-    cause: ForcedFinalizationCause,
-    trajectory: Option<Arc<dyn crate::trajectory::KernelTrajectoryRecorder>>,
-) -> TalosResult<GeneralTurnStepResult> {
-    let cause_note = match cause {
-        ForcedFinalizationCause::RepeatedReadOnlyInvestigation => {
-            "Reason: the model repeated an equivalent read-only investigation."
-        }
-        ForcedFinalizationCause::EmptyFinalResponseAfterTools => {
-            "Reason: the model returned an empty final response after using tools."
-        }
+pub(super) fn finalization_instruction(cause: &ForcedFinalizationCause) -> ChatMessage {
+    let instruction = match cause {
+        ForcedFinalizationCause::RepeatedReadOnlyInvestigation =>
+            format!("{FORCED_FINALIZATION_INSTRUCTION}\nReason: the model repeated an equivalent read-only investigation."),
+        ForcedFinalizationCause::EmptyFinalResponseAfterTools =>
+            format!("{FORCED_FINALIZATION_INSTRUCTION}\nReason: the model returned an empty final response after using tools."),
+        ForcedFinalizationCause::EmptySummary =>
+            format!("{FORCED_FINALIZATION_INSTRUCTION}\n{SALVAGE_FINALIZATION_INSTRUCTION}"),
     };
-    messages.push(
-        ChatMessage::user(format!(
-            "{}\n{}",
-            FORCED_FINALIZATION_INSTRUCTION, cause_note
-        ))
-        .with_input_origin(MessageInputOrigin {
-            kind: MessageInputKind::Context,
-            source: MessageInputSource::Runtime,
-        }),
-    );
-
-    let round = *model_rounds;
-    *model_rounds = model_rounds.saturating_add(1);
-    let step = execute_general_turn_step(
-        GeneralTurnStepRequest {
-            trajectory: trajectory.clone(),
-            round,
-            call_mode: KernelModelCallMode::Finalization,
-            model: model.clone(),
-            max_tokens: None,
-            messages: messages.clone(),
-            tool_definitions: Vec::new(),
-            parallel_tool_calls: false,
-            reasoning_effort: None,
-            speed: Default::default(),
-            pre_final_execution_summary: None,
-            stream_tx: stream_tx.clone(),
-            streaming_tool_execution: None,
-        },
-        llm_provider.clone(),
-    )
-    .await?;
-
-    if !step.text.trim().is_empty() {
-        return Ok(step);
-    }
-
-    run_salvage_finalization_step(
-        messages,
-        step,
-        model,
-        llm_provider,
-        stream_tx,
-        model_rounds,
-        trajectory,
-    )
-    .await
+    ChatMessage::user(instruction).with_input_origin(RUNTIME_ORIGIN)
 }
 
-async fn run_salvage_finalization_step(
+pub(super) fn finalization_request(
     mut messages: Vec<ChatMessage>,
-    prior_step: GeneralTurnStepResult,
     model: String,
-    llm_provider: Arc<dyn LlmProvider>,
     stream_tx: Option<mpsc::Sender<AgentKernelEvent>>,
-    model_rounds: &mut u32,
+    round: u32,
+    instruction: ChatMessage,
     trajectory: Option<Arc<dyn crate::trajectory::KernelTrajectoryRecorder>>,
-) -> TalosResult<GeneralTurnStepResult> {
-    messages.push(
-        ChatMessage::user(SALVAGE_FINALIZATION_INSTRUCTION).with_input_origin(MessageInputOrigin {
-            kind: MessageInputKind::Context,
-            source: MessageInputSource::Runtime,
-        }),
-    );
-    if !prior_step.text.trim().is_empty() {
-        messages.push(
-            ChatMessage::assistant(prior_step.text.clone()).with_input_origin(MessageInputOrigin {
-                kind: MessageInputKind::Context,
-                source: MessageInputSource::Runtime,
-            }),
-        );
+) -> GeneralTurnStepRequest {
+    messages.push(instruction);
+    GeneralTurnStepRequest {
+        trajectory,
+        round,
+        call_mode: KernelModelCallMode::Finalization,
+        model,
+        max_tokens: None,
+        messages,
+        tool_definitions: Vec::new(),
+        parallel_tool_calls: false,
+        reasoning_effort: None,
+        speed: Default::default(),
+        pre_final_execution_summary: None,
+        stream_tx,
+        streaming_tool_execution: None,
     }
-
-    let round = *model_rounds;
-    *model_rounds = model_rounds.saturating_add(1);
-    let mut salvage_step = execute_general_turn_step(
-        GeneralTurnStepRequest {
-            trajectory,
-            round,
-            call_mode: KernelModelCallMode::Finalization,
-            model,
-            max_tokens: None,
-            messages,
-            tool_definitions: Vec::new(),
-            parallel_tool_calls: false,
-            reasoning_effort: None,
-            speed: Default::default(),
-            pre_final_execution_summary: None,
-            stream_tx,
-            streaming_tool_execution: None,
-        },
-        llm_provider,
-    )
-    .await?;
-
-    if salvage_step.text.trim().is_empty() {
-        salvage_step.text = FALLBACK_SALVAGE_RESPONSE.to_string();
-        salvage_step.disposition = GeneralTurnStepDisposition::FinalResponse;
-    }
-
-    Ok(salvage_step)
 }
 
 fn fingerprint_read_only_round(step: &GeneralTurnStepResult) -> ReadOnlyRoundFingerprint {

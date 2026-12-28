@@ -56,7 +56,7 @@ pub async fn run_general_turn_with_resume(
     kernel_config: &AgentKernelConfig,
     resume: Option<AgentKernelContinuation>,
     skill_options: Option<GeneralTurnSkillOptions>,
-    message_rx: Option<mpsc::Receiver<crate::ActiveTurnInputDelivery>>,
+    inputs: Option<Arc<dyn crate::TurnInputs>>,
     run_tasks: RunTaskGroup,
 ) -> TalosResult<GeneralTurnResult> {
     let registration = crate::tool_execution::registration::RegistrationGuard::from_initial(
@@ -120,7 +120,7 @@ pub async fn run_general_turn_with_resume(
         run_tasks,
     )
     .await?;
-    prepared.message_rx = message_rx.map(|receiver| Arc::new(std::sync::Mutex::new(receiver)));
+    prepared.inputs = inputs;
     let mut prompt_diagnostics = prepared.prompt_diagnostics.clone();
     if let Some(prompt_warning_state) = prepared
         .prompt_warning_state

@@ -187,7 +187,12 @@ assert all(
 if os.environ["EXPECTED_STATUS"] == "completed":
     assert result["result"]["completion"]["stopReason"] == "endTurn", result
 else:
-    assert result["result"]["failure"]["error"]["code"], result
+    assert result["result"]["failure"]["error"]["code"] == "cancelled", result
+    blocks = [block for message in messages for block in message["blocks"]]
+    replies = [b for b in blocks if b["content"]["type"] == "userContent" and b["content"]["data"]["type"] == "userActionResponse"]
+    assert len(replies) == 1, replies
+    assert [b["status"] for b in blocks if b["content"]["type"] == "toolCall"] == ["cancelled"], blocks
+    assert not any(b["content"]["type"] == "toolResult" for b in blocks), blocks
 PY
   echo "CASE ${case_name}_terminal_history PASS turn_id=${turn_id}"
 }
@@ -262,6 +267,10 @@ submit_and_resume_user_action() {
 
   resumed_events="$(scenario_report_path "${case_name}_resumed_events.log")"
   collect_timeline_events "${session_id}" "${turn_id}" "${resumed_events}" "${waiting_event_id}"
+  if [[ "${7:-}" == "cancel" ]]; then
+    # Cancellation has a failure terminal and no subsequent model response.
+    return 0
+  fi
   resumed_response="$(message_response_from_events "${ack_json}" "${resumed_events}")"
   if [[ "$(extract_output_text "${resumed_response}")" != "${marker}" ]]; then
     echo "CASE ${case_name}_resume FAIL response=${resumed_response}"
@@ -380,7 +389,7 @@ PY
   action_id="$(json_get "${pending}" "action.actionId")"
   waiting_event_id="$(json_get "${pending}" "eventId")"
   submit_payload="{\"identity\":{\"sessionId\":\"${session_id}\",\"turnId\":\"${turn_id}\"},\"input\":{\"type\":\"userActionResponse\",\"actionId\":\"${action_id}\",\"response\":{\"type\":\"sandboxApproval\",\"response\":\"${decision}\"}},\"clientRequestId\":null}"
-  submit_and_resume_user_action "$case_name" "$turn_id" "$ack_json" "$waiting_event_id" "$marker" "$submit_payload"
+  submit_and_resume_user_action "$case_name" "$turn_id" "$ack_json" "$waiting_event_id" "$marker" "$submit_payload" "$decision"
   if [[ "${decision}" == "allowOnce" ]]; then
     if [[ "$(cat "${side_effect}")" != "${case_name}" ]]; then
       echo "CASE ${case_name} FAIL side_effect_not_exactly_once"
@@ -390,7 +399,9 @@ PY
     echo "CASE ${case_name} FAIL rejected_side_effect_exists"
     exit 1
   fi
-  assert_terminal_turn "${case_name}" "${turn_id}" "completed"
+  local status="completed"
+  if [[ "$decision" == "cancel" ]]; then status="failed"; fi
+  assert_terminal_turn "${case_name}" "${turn_id}" "$status"
   echo "CASE ${case_name} PASS action_id=${action_id}"
 }
 

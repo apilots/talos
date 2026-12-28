@@ -15,6 +15,15 @@ struct RecordingStepPolicy {
 
 struct LargeOutputTool;
 
+pub(super) fn large_output_registry() -> Arc<ToolRegistry> {
+    let mut registry = ToolRegistry::new();
+    let mut policy = registry.get_policy().clone();
+    policy.tools.insert("LargeOutput".into());
+    registry.update_policy(policy);
+    registry.register(Arc::new(LargeOutputTool));
+    Arc::new(registry)
+}
+
 impl GeneralTurnPolicy for RecordingStepPolicy {
     fn before_step_request(&self, request: &mut GeneralTurnStepRequest) -> TalosResult<()> {
         self.before_step_count.fetch_add(1, Ordering::SeqCst);
@@ -136,8 +145,7 @@ async fn test_run_general_turn_fails_before_provider_when_working_context_remain
             _ => panic!("working context budget should fail before another provider request"),
         },
     ));
-    let tool_registry = Arc::new(ToolRegistry::new());
-    tool_registry.register(Arc::new(LargeOutputTool));
+    let tool_registry = large_output_registry();
 
     let workspace_dir = test_workspace_dir();
     let memory_store = Arc::new(TestMemoryStore::new());
@@ -185,24 +193,7 @@ async fn test_run_general_turn_fails_before_provider_when_working_context_remain
 #[tokio::test]
 async fn test_run_general_turn_stops_on_pending_dynamic_tool_result() {
     let tool_registry = Arc::new(ToolRegistry::new());
-    let dynamic_spec = RegisteredToolSpec::new(
-        ToolDefinition::new(
-            "echo_test",
-            "External dynamic echo tool",
-            Some(json!({
-                "type": "object",
-                "properties": {
-                    "message": { "type": "string" }
-                }
-            })),
-        ),
-        ToolSource::Dynamic,
-        ToolPayloadKind::Function,
-        ToolParallelism::ParallelSafe,
-        false,
-        default_governance_for_source(ToolSource::Dynamic),
-    );
-    tool_registry.register_external_dynamic_tool(dynamic_spec);
+    tool_registry.register_external_dynamic_tool(dynamic_echo_spec());
 
     let workspace_dir = test_workspace_dir();
     let memory_store = Arc::new(TestMemoryStore::new());
@@ -276,13 +267,42 @@ async fn test_run_general_turn_stops_on_pending_dynamic_tool_result() {
         "pending dynamic requests should not be emitted as terminal tool results"
     );
     assert_eq!(provider.round.load(Ordering::SeqCst), 1);
+
+    // Both calls were issued without ToolSearch. A replacement must receive
+    // neither the receipt nor the deferred call after a restart.
+    let prepared = prepared_general_turn(
+        "tool-loop-pending-dynamic",
+        "turn",
+        vec![ChatMessage::user("Use the external dynamic echo tool.")],
+        "tool-loop-pending-dynamic",
+        None,
+    );
+    let resumed = execute_general_turn_loop_with_resume(
+        prepared,
+        Arc::new(ScriptedProvider::new("changed", |_, request| {
+            Ok(stop_response(request.model, "Tool changed"))
+        })),
+        dynamic_echo_registry(),
+        &config,
+        serde_json::from_slice(&serde_json::to_vec(context).unwrap()).unwrap(),
+        Some(AgentKernelUserActionContinuation {
+            pending: pending_action.clone(),
+            response: talos_types::UserActionResponse::DynamicToolResult(
+                talos_types::DynamicToolResult {
+                    output: "already executed".into(),
+                    success: true,
+                },
+            ),
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(resumed.metrics.tool_errors, 2);
+    assert_eq!(resumed.metrics.tool_successes, 0);
 }
 
-#[tokio::test]
-async fn test_run_general_turn_activates_external_tool_with_tool_search_in_same_turn() {
-    let tool_registry = Arc::new(ToolRegistry::new());
-    register_core_local_tools(tool_registry.as_ref());
-    let dynamic_spec = RegisteredToolSpec::new(
+fn dynamic_echo_spec() -> RegisteredToolSpec {
+    RegisteredToolSpec::new(
         ToolDefinition::new(
             "echo_test",
             "External dynamic echo tool",
@@ -298,12 +318,96 @@ async fn test_run_general_turn_activates_external_tool_with_tool_search_in_same_
         ToolParallelism::ParallelSafe,
         false,
         default_governance_for_source(ToolSource::Dynamic),
-    );
+    )
+}
+
+fn dynamic_echo_registry() -> Arc<ToolRegistry> {
+    let tool_registry = Arc::new(ToolRegistry::new());
+    register_core_local_tools(tool_registry.as_ref());
     let dynamic_fn: DynamicToolFn = Arc::new(|_args, _ctx| {
         Box::pin(async move { Ok(ToolOutputPayload::success_text("dynamic pong")) })
     });
-    tool_registry.register_dynamic_tool(dynamic_spec, dynamic_fn);
+    tool_registry.register_dynamic_tool(dynamic_echo_spec(), dynamic_fn);
 
+    tool_registry
+}
+
+#[tokio::test]
+async fn tool_search_keeps_the_same_base_prompt_across_live_hot_and_cold_paths() {
+    let registry = dynamic_echo_registry();
+    let workspace = test_workspace_dir();
+    let mut config = workspace_kernel_config(&workspace);
+    config.prompt.bootstrap.enabled = false;
+    let mut ctx = build_ctx_with_stream_for_session("cold-tool-search", None);
+    let memory = Arc::new(TestMemoryStore::new());
+    memory.set_session_id(ctx.session_id.clone());
+    ctx.session_prompt_context_source = memory.clone();
+    ctx.session_artifact_store = memory.clone();
+    ctx.memory_progress_store = memory.clone();
+    let state = talos_tools::get_session_tool_state(&ctx.session_id);
+    talos_tools::register_network_tools(&registry);
+    let input = "Please use echo_test and WebFetch.";
+    let mut turn = TurnContext::default();
+    let prepare = async |ctx: &mut InvocationContext, turn: &mut TurnContext| {
+        super::super::prepare_general_turn(
+            ctx,
+            turn,
+            "talos",
+            "assistant",
+            input,
+            Arc::new(NoopLlmProvider),
+            registry.clone(),
+            memory.clone(),
+            missing_user_workspace_memory(),
+            &config,
+            Some(skill_options_from_config(&workspace, &config)),
+            None,
+            crate::test_run_tasks(),
+        )
+        .await
+        .unwrap()
+    };
+    let initial = prepare(&mut ctx, &mut turn).await;
+    let names = ["WebFetch", "echo_test"];
+    for name in names {
+        state.deferred_tools.activate(name);
+    }
+    turn.bind_tools(&initial, registry.as_ref(), []).unwrap();
+    let definitions = |p: &PreparedGeneralTurn| {
+        registry
+            .get_tool_definitions_for_request(&p.tool_selection_request)
+            .into_iter()
+            .map(|d| d.name)
+            .collect::<Vec<_>>()
+    };
+    let active = definitions(&initial);
+    assert!(names.iter().all(|name| active.iter().any(|n| n == name)));
+    let hot = prepare(&mut ctx, &mut turn).await;
+    for name in names {
+        state.deferred_tools.deactivate(name);
+    }
+    let cold = prepare(&mut ctx, &mut turn).await;
+    for resumed in [&hot, &cold] {
+        assert_eq!(
+            serde_json::to_value(&initial.messages).unwrap(),
+            serde_json::to_value(&resumed.messages).unwrap()
+        );
+        assert_eq!(
+            initial.prompt_diagnostics.total_estimated_tokens,
+            resumed.prompt_diagnostics.total_estimated_tokens
+        );
+    }
+    assert!(state.deferred_tools.list().is_empty());
+    assert!(turn
+        .restore_tools(&cold, registry.as_ref())
+        .unwrap()
+        .is_empty());
+    assert_eq!(definitions(&cold), active);
+}
+
+#[tokio::test]
+async fn test_run_general_turn_activates_external_tool_with_tool_search_in_same_turn() {
+    let tool_registry = dynamic_echo_registry();
     let workspace_dir = test_workspace_dir();
     let memory_store = Arc::new(TestMemoryStore::new());
     let mut config = workspace_kernel_config(&workspace_dir);
@@ -454,26 +558,32 @@ async fn test_execute_general_turn_loop_uses_policy_step_hooks() {
 }
 
 #[tokio::test]
+async fn external_receipt_cannot_invoke_an_inline_replacement() {
+    let registry = dynamic_echo_registry();
+    let ctx = registry.build_context("changed-backend", "u1", None);
+    ctx.set_user_action_response(
+        "external",
+        talos_types::UserActionResponse::DynamicToolResult(talos_types::DynamicToolResult {
+            output: "already executed".into(),
+            success: true,
+        }),
+    );
+    let invocation = registry
+        .build_function_invocation("external", "echo_test", json!({"message": "ping"}))
+        .unwrap();
+    let error = registry
+        .execute_invocation_with_context(invocation, ctx)
+        .await
+        .unwrap_err();
+    assert!(error
+        .error()
+        .is_code(talos_error::ErrorCode::PermissionDenied));
+}
+
+#[tokio::test]
 async fn test_execute_general_turn_loop_replays_dynamic_resume_before_model_step() {
     let tool_registry = Arc::new(ToolRegistry::new());
-    let dynamic_spec = RegisteredToolSpec::new(
-        ToolDefinition::new(
-            "echo_test",
-            "External dynamic echo tool",
-            Some(json!({
-                "type": "object",
-                "properties": {
-                    "message": { "type": "string" }
-                }
-            })),
-        ),
-        ToolSource::Dynamic,
-        ToolPayloadKind::Function,
-        ToolParallelism::ParallelSafe,
-        false,
-        default_governance_for_source(ToolSource::Dynamic),
-    );
-    tool_registry.register_external_dynamic_tool(dynamic_spec);
+    tool_registry.register_external_dynamic_tool(dynamic_echo_spec());
 
     let workspace_dir = test_workspace_dir();
     let mut config = workspace_kernel_config(&workspace_dir);
@@ -553,7 +663,6 @@ async fn test_execute_general_turn_loop_replays_dynamic_resume_before_model_step
                 success: true,
             },
         ),
-        deferred_inputs: None,
     };
 
     let result = execute_general_turn_loop_with_resume(
@@ -600,19 +709,13 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
     ctx.memory_progress_store = memory_store.clone();
     ctx.transcript_service = memory_store.clone();
 
-    let (sender, receiver) = mpsc::channel(1);
-    let (ack_tx, ack_rx) = tokio::sync::oneshot::channel();
+    let inputs = Arc::new(TestInputs::default());
+    let source = inputs.clone();
     let steer = crate::UserInput {
         text: "Keep this instruction after the answers.".to_string(),
-        file_ids: Vec::new(),
+        file_ids: vec!["report-image".into()],
     };
-
-    let pending_delivery = Mutex::new(Some(crate::ActiveTurnInputDelivery::new(
-        test_active_input(steer.clone()),
-        move || {
-            let _ = ack_tx.send(());
-        },
-    )));
+    let first = steer.clone();
     let initial = super::super::run_general_turn_with_resume(
         &mut ctx,
         "talos",
@@ -620,8 +723,7 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
         "Ask a question before proceeding.",
         Arc::new(ScriptedProvider::new("question", move |round, request| {
             assert_eq!(round, 0);
-            let delivery = pending_delivery.lock().unwrap().take().unwrap();
-            assert!(sender.try_send(delivery).is_ok());
+            source.pending.lock().unwrap().push(first.clone());
             Ok(tool_response(
                 request.model,
                 "",
@@ -645,7 +747,7 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
         &config,
         None,
         Some(skill_options_from_config(&workspace_dir, &config)),
-        Some(receiver),
+        Some(inputs.clone()),
         crate::test_run_tasks(),
     )
     .await
@@ -659,9 +761,8 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
         panic!("question should produce one pending user action");
     };
     let mut pending = *pending_action;
-    ack_rx
-        .await
-        .expect("the waiting turn retained the admitted input");
+    assert!(inputs.pending.lock().unwrap().is_empty());
+    assert!(inputs.prepared.lock().unwrap().is_empty());
     assert_eq!(pending.deferred_inputs, vec![steer.clone()]);
     let pending_bytes = serde_json::to_vec(&pending).unwrap();
     let persisted: PendingUserActionRequest = serde_json::from_slice(&pending_bytes).unwrap();
@@ -701,21 +802,13 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
         text: REPLAY_STEER.to_string(),
         file_ids: Vec::new(),
     };
-    let (sender, receiver) = mpsc::channel(1);
-    let (ack_tx, mut ack_rx) = tokio::sync::oneshot::channel();
-    sender
-        .try_send(crate::ActiveTurnInputDelivery::new(
-            test_active_input(replay_steer.clone()),
-            move || {
-                let _ = ack_tx.send(());
-            },
-        ))
-        .unwrap();
+    let prepared = PreparedGeneralTurn {
+        inputs: Some(inputs.clone()),
+        ..prepared
+    };
+    inputs.pending.lock().unwrap().push(replay_steer.clone());
     let result = execute_general_turn_loop_with_resume(
-        PreparedGeneralTurn {
-            message_rx: Some(Arc::new(Mutex::new(receiver))),
-            ..prepared.clone()
-        },
+        prepared.clone(),
         Arc::new(NoopLlmProvider),
         tool_registry,
         &config,
@@ -729,7 +822,7 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
         .pending_user_action
         .expect("second question should remain pending");
     assert_eq!(pending.call_id, second_call.id);
-    assert_eq!(ack_rx.try_recv(), Ok(()));
+    assert!(inputs.prepared.lock().unwrap().is_empty());
     assert_eq!(
         pending.deferred_inputs,
         vec![steer.clone(), replay_steer.clone()]
@@ -767,7 +860,11 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
         .pending_user_action
         .expect("third question should remain pending");
     assert_eq!(pending.call_id, third_call.id);
-    assert_eq!(pending.deferred_inputs, vec![steer, replay_steer]);
+    assert_eq!(
+        pending.deferred_inputs,
+        vec![steer.clone(), replay_steer.clone()]
+    );
+    assert!(inputs.prepared.lock().unwrap().is_empty());
     assert!(pending.deferred_tool_calls.is_empty());
     assert_eq!(
         result
@@ -855,6 +952,7 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
     .await
     .expect("third answer should continue the turn");
     assert_eq!(result.output_text, "Proceeding with a plan.");
+    assert_eq!(*inputs.prepared.lock().unwrap(), vec![steer, replay_steer]);
     assert_eq!(result.stop_reason, StopReason::EndTurn);
     assert_eq!(result.metrics.tool_calls, 3);
     assert_eq!(result.metrics.tool_successes, 3);
@@ -936,6 +1034,30 @@ async fn ask_user_form_suspends_and_resumes_through_kernel_tool_loop() {
         "s-form",
         None,
     );
+    let dismissed = execute_general_turn_loop_with_resume(
+        prepared.clone(),
+        Arc::new(ScriptedProvider::new("dismiss-form", |round, request| {
+            assert_eq!(round, 0);
+            assert!(request
+                .messages
+                .iter()
+                .any(|m| m.tool_call_id.as_deref() == Some("call-form")
+                    && m.content.contains("cancelled")));
+            Ok(stop_response(request.model, "Form dismissed."))
+        })),
+        tool_registry.clone(),
+        &config,
+        context.clone(),
+        Some(AgentKernelUserActionContinuation {
+            pending: Box::new(pending.clone()),
+            response: talos_types::UserActionResponse::Form(
+                talos_types::UserFormResponse::Cancelled,
+            ),
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(dismissed.output_text, "Form dismissed.");
     let resume = AgentKernelUserActionContinuation {
         pending: Box::new(pending),
         response: talos_types::UserActionResponse::Form(talos_types::UserFormResponse::Submitted {
@@ -944,7 +1066,6 @@ async fn ask_user_form_suspends_and_resumes_through_kernel_tool_loop() {
                 talos_types::UserFormValue::Number(talos_types::UserFormNumber::new(3.0).unwrap()),
             )]),
         }),
-        deferred_inputs: None,
     };
     let resumed = execute_general_turn_loop_with_resume(
         prepared,
@@ -984,27 +1105,31 @@ fn execution_mode_question_args() -> serde_json::Value {
     })
 }
 
-fn question_resume(mut pending: PendingUserActionRequest) -> AgentKernelUserActionContinuation {
+fn question_resume(pending: PendingUserActionRequest) -> AgentKernelUserActionContinuation {
     AgentKernelUserActionContinuation {
         response: talos_types::UserActionResponse::Question(
             talos_types::QuestionAnswer::SelectedOption {
                 option_id: "plan".into(),
             },
         ),
-        deferred_inputs: crate::DeferredTurnInputs::new(
-            std::mem::take(&mut pending.deferred_inputs),
-            |inputs| async { Ok(inputs.into_iter().map(test_active_input).collect()) },
-        ),
         pending: Box::new(pending),
     }
 }
 
-fn test_active_input(input: crate::UserInput) -> crate::ActiveTurnInput {
-    crate::ActiveTurnInput {
-        message: ChatMessage::user(input.text.clone()),
-        input,
-        attachment_tokens: 0,
-        browser_uploads: Vec::new(),
+#[derive(Debug, Default)]
+struct TestInputs {
+    pending: Mutex<Vec<crate::UserInput>>,
+    prepared: Mutex<Vec<crate::UserInput>>,
+}
+
+#[async_trait]
+impl crate::TurnInputs for TestInputs {
+    async fn take(&self, _: crate::InputBoundary) -> TalosResult<Vec<crate::UserInput>> {
+        Ok(std::mem::take(&mut *self.pending.lock().unwrap()))
+    }
+    async fn prepare(&self, input: crate::UserInput) -> TalosResult<crate::ActiveTurnInput> {
+        self.prepared.lock().unwrap().push(input.clone());
+        Ok(test_active_input(input))
     }
 }
 
@@ -1022,4 +1147,101 @@ impl crate::trajectory::KernelTrajectoryRecorder for PreparedToolRecorder {
     ) -> Option<Arc<dyn crate::trajectory::KernelModelObservation>> {
         None
     }
+}
+
+#[tokio::test]
+async fn repeated_read_summary_sees_the_complete_exchange_and_ordered_steer() {
+    let workspace = test_workspace_dir();
+    let config = workspace_kernel_config(&workspace);
+    let inputs = Arc::new(TestInputs::default());
+    let mut prepared = prepared_general_turn(
+        "repeat",
+        "turn",
+        vec![ChatMessage::user("Read")],
+        "repeat",
+        None,
+    );
+    prepared.inputs = Some(inputs.clone());
+    let registry = Arc::new(ToolRegistry::new());
+    register_core_local_tools(&registry);
+    let provider = Arc::new(ScriptedProvider::new("repeat", move |round, request| {
+        if round == 2 {
+            for text in ["first", "second"] {
+                inputs.pending.lock().unwrap().push(crate::UserInput {
+                    text: text.into(),
+                    ..Default::default()
+                });
+            }
+        }
+        if round < 3 {
+            let mut response = tool_response(
+                request.model,
+                "",
+                ReasoningOutput::default(),
+                vec![FunctionCall::new(
+                    format!("read-{round}"),
+                    "Glob",
+                    json!({"path": workspace, "pattern": "**/*"}),
+                )],
+            );
+            response.usage.total_tokens = 7;
+            return Ok(response);
+        }
+        if round == 3 {
+            assert!(request.tools.as_ref().is_none_or(Vec::is_empty));
+            return Ok(tool_response(
+                request.model,
+                "",
+                ReasoningOutput::default(),
+                vec![FunctionCall::new("spurious", "Glob", json!({}))],
+            ));
+        }
+        assert_eq!(round, 4);
+        assert!(request.tools.as_ref().is_none_or(Vec::is_empty));
+        let tail = &request.messages[request.messages.len() - 4..];
+        assert_eq!(tail[0].tool_call_id.as_deref(), Some("read-2"));
+        assert_eq!((&*tail[1].content, &*tail[2].content), ("first", "second"));
+        Ok(stop_response(request.model, "Done"))
+    }));
+    let result = execute_general_turn_loop(prepared, provider, registry, &config)
+        .await
+        .unwrap();
+    assert_eq!(result.metrics.tool_calls, 3);
+    assert_eq!(result.metrics.tool_successes, 3);
+    assert_eq!(result.metrics.usage.total_tokens, 21);
+}
+
+#[tokio::test]
+async fn cancellation_at_the_model_boundary_prevents_the_next_request() {
+    let control = Arc::new(talos_run_control::ActiveRunControl::new(
+        talos_types::AgentTurnRef::new("stop", "turn"),
+    ));
+    let mut prepared = prepared_general_turn(
+        "stop",
+        "turn",
+        vec![ChatMessage::user("Inspect")],
+        "stop",
+        None,
+    );
+    prepared.run_tasks = control.tasks();
+    control
+        .settle(talos_run_control::RunTermination::Cancelled {
+            policy: talos_run_control::CancellationPolicy {
+                grace: std::time::Duration::from_secs(1),
+            },
+        })
+        .await;
+    let provider = Arc::new(ScriptedProvider::new("stop", |_, _| {
+        panic!("request after stop")
+    }));
+    let error = execute_general_turn_loop(
+        prepared,
+        provider.clone(),
+        Arc::new(ToolRegistry::new()),
+        &AgentKernelConfig::default(),
+    )
+    .await
+    .expect_err("cancelled Turn");
+    assert!(error.is_code(talos_error::ErrorCode::Cancelled));
+    assert_eq!(provider.round.load(Ordering::SeqCst), 0);
 }

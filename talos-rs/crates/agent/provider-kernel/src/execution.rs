@@ -1,15 +1,14 @@
 use agent_protocol::TurnFileScope;
+use std::sync::Arc;
 use talos_agent::{AgentContext, AgentResult, SessionTurnParams, SessionTurnResult};
 use talos_agent_api::{AgentPendingInput, AgentStopReason};
 use talos_agent_kernel::{
-    build_active_turn_input, ActiveTurnInputDelivery, AgentKernelContinuation,
-    AgentKernelExecution, AgentKernelIo, AgentKernelRequest, AgentKernelResult,
-    GeneralTurnSkillOptions,
+    build_active_turn_input, AgentKernelContinuation, AgentKernelExecution, AgentKernelIo,
+    AgentKernelRequest, AgentKernelResult, GeneralTurnSkillOptions, InputBoundary, TurnInputs,
 };
 use talos_error::TalosError;
 use talos_memory::MemoryScope;
 use talos_types::{PendingUserAction, UserActionState};
-use tokio::sync::mpsc;
 
 use crate::continuation::{build_kernel_continuation, KernelProviderContinuation};
 use crate::event_mapper::KernelAgentEventMapper;
@@ -91,18 +90,33 @@ pub(crate) async fn execute(
         }
     };
     let result = async {
-        let result = execute_mapped(
-            provider,
-            provider
-                .build_kernel(&turn.context.session)
-                .with_trajectory_recorder(capture.recorder()),
-            &mut turn,
-            &mut mapper,
-            projection,
-            continuation,
-            kernel_config,
-        )
-        .await?;
+        let context = &turn.context;
+        let request =
+            build_request(provider, context, projection, continuation, kernel_config).await?;
+        let kernel = provider
+            .build_kernel(&context.session)
+            .with_trajectory_recorder(capture.recorder());
+        let mut execution = kernel.execute(
+            request,
+            AgentKernelIo {
+                input: Arc::new(KernelInputs {
+                    receiver: tokio::sync::Mutex::new(turn.input),
+                    events: turn.events,
+                    provider: provider.clone(),
+                    context: context.clone(),
+                }),
+                tasks: turn.control.tasks(),
+            },
+        )?;
+        while let Some(event) = execution.events.recv().await {
+            // Private sessions expose actions through the committed owner-routed wait.
+            if context.session.session_kind != talos_types::SessionKind::Standard
+                && matches!(&event.payload, talos_agent_kernel::AgentKernelEventPayload::UserActionRequest(data) if data.reply.is_some()) {
+                continue;
+            }
+            mapper.map(event).await?;
+        }
+        let result = await_kernel_result(execution).await?;
         if matches!(result, AgentKernelResult::WaitingForInput { .. }) {
             // A tool in this invocation may have changed the active checkout.
             turn.context.working_directory = base_directory;
@@ -123,61 +137,52 @@ pub(crate) async fn execute(
     }
 }
 
-async fn execute_mapped(
-    provider: &KernelAgentProvider,
-    kernel: talos_agent_kernel::AgentKernel,
-    turn: &mut SessionTurnParams,
-    mapper: &mut KernelAgentEventMapper,
-    projection: KernelInputProjection,
-    continuation: Option<AgentKernelContinuation>,
-    kernel_config: talos_config::AgentKernelConfig,
-) -> AgentResult<AgentKernelResult> {
-    let request = build_request(provider, turn, projection, continuation, kernel_config).await?;
-    let (kernel_input_tx, kernel_input_rx) = mpsc::channel(32);
-    let mut execution = kernel.execute(
-        request,
-        AgentKernelIo {
-            input: kernel_input_rx,
-            tasks: turn.control.tasks(),
-        },
-    )?;
-    let mut input_open = true;
+struct KernelInputs {
+    receiver: tokio::sync::Mutex<talos_agent::SessionTurnInputReceiver>,
+    events: talos_agent::AgentEventSink,
+    provider: KernelAgentProvider,
+    context: AgentContext,
+}
 
-    loop {
-        tokio::select! {
-            event = execution.events.recv() => {
-                let Some(event) = event else {
-                    break;
-                };
-                // Private Agent sessions expose actions only through their
-                // existing owner-routed, committed wait.
-                if turn.context.session.session_kind != talos_types::SessionKind::Standard
-                    && matches!(&event.payload, talos_agent_kernel::AgentKernelEventPayload::UserActionRequest(data) if data.reply.is_some()) {
-                    continue;
-                }
-                mapper.map(event).await?;
-            }
-            // Keep forwarding steer until the bounded Kernel queue is full.
-            // Each delivery owns its original receipt until the model boundary.
-            next = async {
-                let permit = kernel_input_tx.reserve().await.ok()?;
-                Some((permit, turn.input.receive().await?))
-            }, if input_open => {
-                let Some((permit, delivery)) = next else {
-                    input_open = false;
-                    continue;
-                };
-                match project_live_input(provider, &turn.context, delivery.input()).await {
-                    Ok(input) => {
-                        permit.send(ActiveTurnInputDelivery::new(input, move || delivery.accept()));
-                    }
-                    Err(error) => delivery.reject(error),
-                }
-            }
-        }
+impl std::fmt::Debug for KernelInputs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("KernelInputs")
     }
-    drop(kernel_input_tx);
-    await_kernel_result(execution).await
+}
+
+#[async_trait::async_trait]
+impl TurnInputs for KernelInputs {
+    async fn take(
+        &self,
+        boundary: InputBoundary,
+    ) -> AgentResult<Vec<talos_agent_kernel::UserInput>> {
+        let deliveries = self
+            .receiver
+            .lock()
+            .await
+            .drain_admitted(&self.events, |empty| boundary.closes_inbox(empty))
+            .await;
+        deliveries
+            .into_iter()
+            .map(|delivery| match project_live_input(delivery.input()) {
+                Ok(input) => {
+                    delivery.accept();
+                    Ok(input)
+                }
+                Err(error) => {
+                    delivery.reject(error.clone());
+                    Err(error)
+                }
+            })
+            .collect()
+    }
+
+    async fn prepare(
+        &self,
+        input: talos_agent_kernel::UserInput,
+    ) -> AgentResult<talos_agent_kernel::ActiveTurnInput> {
+        prepare_live_input(&self.provider, &self.context, input).await
+    }
 }
 
 fn publication_available(provider: &KernelAgentProvider, context: &AgentContext) -> bool {
@@ -191,12 +196,11 @@ fn publication_available(provider: &KernelAgentProvider, context: &AgentContext)
 
 async fn build_request(
     provider: &KernelAgentProvider,
-    invocation: &SessionTurnParams,
+    context: &AgentContext,
     projection: KernelInputProjection,
     continuation: Option<AgentKernelContinuation>,
     kernel_config: talos_config::AgentKernelConfig,
 ) -> AgentResult<AgentKernelRequest> {
-    let context = &invocation.context;
     let resolved_attachments =
         resolve_attachments(provider, context, &projection.input.file_ids).await?;
     let user_workspace_memory = talos_prompt::load_user_workspace_memory(
@@ -255,11 +259,9 @@ async fn build_request(
     })
 }
 
-async fn project_live_input(
-    provider: &KernelAgentProvider,
-    context: &AgentContext,
+fn project_live_input(
     message: &talos_agent_api::AgentMessage,
-) -> AgentResult<talos_agent_kernel::ActiveTurnInput> {
+) -> AgentResult<talos_agent_kernel::UserInput> {
     let projection = project_input(message)?;
     if projection.user_action.is_some() || !projection.skills.is_empty() {
         return Err(TalosError::new(
@@ -267,7 +269,7 @@ async fn project_live_input(
             "live Kernel input supports only text and files",
         ));
     }
-    prepare_live_input(provider, context, projection.input).await
+    Ok(projection.input)
 }
 
 pub(crate) async fn prepare_live_input(

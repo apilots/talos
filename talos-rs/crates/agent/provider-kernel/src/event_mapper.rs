@@ -12,7 +12,7 @@ use talos_agent_kernel::{
     ToolProgressKind, ToolStreamKey,
 };
 use talos_error::TalosError;
-use talos_types::{TalosTimelineNoticeLevel, TalosToolProgressKind};
+use talos_types::{ContextCompactionStage, TalosTimelineNoticeLevel, TalosToolProgressKind};
 
 mod settlement;
 mod tools;
@@ -426,7 +426,15 @@ impl KernelAgentEventMapper {
                     message: data.message,
                 }),
             )
-            .await
+            .await?;
+        let status = match data.stage {
+            ContextCompactionStage::Completed => AgentMessageBlockStatus::Completed,
+            ContextCompactionStage::Failed => AgentMessageBlockStatus::Failed,
+            _ => return Ok(()),
+        };
+        self.sink.complete_block(&block, status).await?;
+        self.compaction = None;
+        Ok(())
     }
 }
 

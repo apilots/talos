@@ -260,8 +260,7 @@ fn repeated_approvals_preserve_only_the_unexecuted_tool_suffix() {
         outcome: ToolDispatchOutcome::executed(ToolOutputPayload::success_text("done")),
         is_error: false,
     };
-    let gap =
-        collect_general_turn_tool_batch_for_calls(vec![output.clone(), finished], &calls).unwrap();
+    let gap = collect_bounded_tool_batch(vec![output.clone(), finished], &calls, 1024).unwrap();
     let waiting = gap.pending_user_action.as_ref().unwrap();
     assert_eq!(waiting.deferred_tool_calls, [calls[2].clone()]);
     let mut context = TurnContext::default();
@@ -284,8 +283,8 @@ fn repeated_approvals_preserve_only_the_unexecuted_tool_suffix() {
         [calls[0].id.as_str(), calls[1].id.as_str()]
     );
 
-    let batch = collect_general_turn_tool_batch_for_calls(vec![output], &calls)
-        .expect("collect first approval");
+    let batch =
+        collect_bounded_tool_batch(vec![output], &calls, 1024).expect("collect first approval");
 
     let pending = batch
         .pending_user_action
@@ -329,8 +328,8 @@ fn repeated_approvals_preserve_only_the_unexecuted_tool_suffix() {
             is_error: false,
         },
     ];
-    let resumed_batch = collect_general_turn_tool_batch_for_calls(resumed_outputs, &calls)
-        .expect("collect second approval");
+    let resumed_batch =
+        collect_bounded_tool_batch(resumed_outputs, &calls, 1024).expect("collect second approval");
 
     let pending = resumed_batch
         .pending_user_action

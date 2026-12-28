@@ -48,18 +48,17 @@ fn finalization_reasoning_provider() -> ScriptedProvider {
 async fn forced_finalization_disables_reasoning_effort_for_visible_answer_phase() {
     let provider = Arc::new(finalization_reasoning_provider());
 
-    let mut model_rounds = 0;
-    let result = run_forced_finalization_step(
+    let request = finalization_request(
         vec![ChatMessage::user("Analyze the project.")],
         "mock-model".to_string(),
-        provider.clone(),
         None,
-        &mut model_rounds,
-        ForcedFinalizationCause::RepeatedReadOnlyInvestigation,
+        0,
+        finalization_instruction(&ForcedFinalizationCause::RepeatedReadOnlyInvestigation),
         None,
-    )
-    .await
-    .expect("forced finalization should succeed");
+    );
+    let result = execute_general_turn_step(request, provider.clone())
+        .await
+        .expect("forced finalization should succeed");
 
     assert_eq!(result.text, "Visible final answer from existing evidence.");
     assert_eq!(provider.round.load(Ordering::SeqCst), 1);

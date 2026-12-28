@@ -1,4 +1,5 @@
 use super::*;
+use crate::InputBoundary;
 
 #[cfg(test)]
 pub async fn execute_general_turn_loop(
@@ -95,150 +96,136 @@ pub async fn execute_general_turn_loop_with_policy(
                 StopReason::EndTurn
             };
             emit_turn_metrics_stream_event(&prepared, &state, stop_reason).await;
-            if let Some(pending) = &mut state.pending_user_action {
-                defer_running_messages(pending, take_running_messages(&prepared)?);
+            if state.pending_user_action.is_some() {
                 return Ok((String::new(), stop_reason));
             }
         }
 
+        let mut finalization = state.context.guard.forced_finalization();
         let (final_text, stop_reason) = loop {
-            let messages = take_running_messages(&prepared)?;
-            apply_running_messages(&prepared, &mut state, messages).await;
+            let cause = finalization.take();
+            let instruction = cause.as_ref().map(super::guard::finalization_instruction);
             prepare_model_context(
                 &prepared,
                 &mut state,
                 &kernel_config,
                 tool_executor_port.as_ref(),
                 llm_provider.as_ref(),
+                instruction.as_ref(),
             )
             .await?;
-            let tool_definitions = tool_executor_port
-                .get_tool_definitions_for_request(&prepared.tool_selection_request);
-            let mut step_request = build_general_turn_step_request(
-                &prepared,
-                &state,
-                tool_definitions,
-                execution_settings.tool_execution_mode == crate::ToolExecutionMode::Parallel,
-                kernel_config.compaction.retrieved_memories_keep,
-                kernel_config.compaction.retrieved_memory_max_chars,
-            );
-            if prepared.stream_tx.is_some() {
-                step_request.streaming_tool_execution = Some(StreamingToolExecutionConfig {
-                    execution_mode: execution_settings.tool_execution_mode,
-                    max_parallelism: kernel_config.tool_parallelism,
-                    execution_context: ToolExecutionContext {
-                        registration: prepared.registration.clone(),
-                        browser_uploads: state.context.uploads(&prepared.browser_uploads),
-                        session_id: prepared.session_id.clone(),
-                        turn_id: prepared.invocation_id.clone(),
-                        provider_kind: prepared.provider_kind,
-                        bound_agent_id: prepared.bound_agent_id.clone(),
-                        workspace_id: prepared.workspace_id.clone(),
-                        user_id: prepared.user_id.clone(),
-                        project_root: prepared.project_root.clone(),
-                        kernel_config: kernel_config.clone(),
-                        dynamic_tool_results: std::collections::HashMap::new(),
-                        user_action_responses: std::collections::HashMap::new(),
-                        unavailable_tools: unavailable_tools.clone(),
-                        sandbox_approval_fingerprints: std::collections::HashMap::new(),
-                        command_risk_assessor: Some(command_risk_assessor.clone()),
-                        run_tasks: prepared.run_tasks.clone(),
-                    },
-                    tool_registry: tool_executor_port.clone(),
-                });
-            }
-            policy.before_step_request(&mut step_request)?;
-            state.context.round = state.context.round.saturating_add(1);
-            let mut step = execute_general_turn_step(step_request, llm_provider.clone()).await?;
-            if let Some(policy_stop) = policy.after_step_result(&mut step)? {
-                apply_general_turn_step(&mut state, &step);
-                break (policy_stop.output_text, policy_stop.stop_reason);
-            }
-            let step_text = step.text.clone();
-            let step_disposition = step.disposition;
-            let mut pending_messages = take_running_messages(&prepared)?;
-            if !pending_messages.is_empty() && step.tool_calls.is_empty() {
-                apply_general_turn_step(&mut state, &step);
-                state.context.entries.push(
-                    ChatMessage::assistant(step_text)
-                        .with_input_origin(RUNTIME_ORIGIN)
-                        .into(),
-                );
-                apply_running_messages(&prepared, &mut state, pending_messages).await;
-                emit_turn_metrics_stream_event(&prepared, &state, StopReason::EndTurn).await;
-                continue;
-            }
-            if let Some(cause) = should_force_finalization_for_step(&mut state.context.guard, &step)
-            {
-                let messages = super::step_request::model_messages(
+            let request = if let Some(instruction) = instruction {
+                super::guard::finalization_request(
+                    super::step_request::model_messages(
+                        &prepared,
+                        &state,
+                        kernel_config.compaction.retrieved_memories_keep,
+                        kernel_config.compaction.retrieved_memory_max_chars,
+                    ),
+                    prepared.selected_model.clone(),
+                    prepared.stream_tx.clone(),
+                    state.context.round,
+                    instruction,
+                    prepared.trajectory.clone(),
+                )
+            } else {
+                let tool_definitions = tool_executor_port
+                    .get_tool_definitions_for_request(&prepared.tool_selection_request);
+                let mut step_request = build_general_turn_step_request(
                     &prepared,
                     &state,
+                    tool_definitions,
+                    execution_settings.tool_execution_mode == crate::ToolExecutionMode::Parallel,
                     kernel_config.compaction.retrieved_memories_keep,
                     kernel_config.compaction.retrieved_memory_max_chars,
                 );
-                let forced_step = run_forced_finalization_step(
-                    messages,
-                    prepared.selected_model.clone(),
-                    llm_provider.clone(),
-                    prepared.stream_tx.clone(),
-                    &mut state.context.round,
-                    cause.clone(),
-                    prepared.trajectory.clone(),
-                )
-                .await?;
-                apply_general_turn_step(&mut state, &forced_step);
-                break (
-                    forced_step.text.clone(),
-                    stop_reason_for_forced_finalization(cause),
-                );
+                if prepared.stream_tx.is_some() {
+                    step_request.streaming_tool_execution = Some(StreamingToolExecutionConfig {
+                        execution_mode: execution_settings.tool_execution_mode,
+                        max_parallelism: kernel_config.tool_parallelism,
+                        execution_context: ToolExecutionContext {
+                            registration: prepared.registration.clone(),
+                            browser_uploads: state.context.uploads(&prepared.browser_uploads),
+                            session_id: prepared.session_id.clone(),
+                            turn_id: prepared.invocation_id.clone(),
+                            provider_kind: prepared.provider_kind,
+                            bound_agent_id: prepared.bound_agent_id.clone(),
+                            workspace_id: prepared.workspace_id.clone(),
+                            user_id: prepared.user_id.clone(),
+                            project_root: prepared.project_root.clone(),
+                            kernel_config: kernel_config.clone(),
+                            user_action_responses: std::collections::HashMap::new(),
+                            unavailable_tools: unavailable_tools.clone(),
+                            sandbox_approval_fingerprints: std::collections::HashMap::new(),
+                            command_risk_assessor: Some(command_risk_assessor.clone()),
+                            run_tasks: prepared.run_tasks.clone(),
+                        },
+                        tool_registry: tool_executor_port.clone(),
+                    });
+                }
+                policy.before_step_request(&mut step_request)?;
+                step_request
+            };
+            if prepared.run_tasks.cancellation().is_requested() {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::Cancelled,
+                    "Agent Kernel cancellation requested",
+                ));
             }
+            state.context.round = state.context.round.saturating_add(1);
+            let mut step = execute_general_turn_step(request, llm_provider.clone()).await?;
+            if matches!(cause, Some(ForcedFinalizationCause::EmptySummary))
+                && step.text.trim().is_empty()
+            {
+                step.text = super::guard::FALLBACK_SALVAGE_RESPONSE.into();
+            }
+            let policy_stop = policy.after_step_result(&mut step)?;
             apply_general_turn_step(&mut state, &step);
             emit_turn_metrics_stream_event(&prepared, &state, StopReason::EndTurn).await;
-
-            if should_force_finalization_for_empty_response(state.context.tool_call_count, &step) {
-                let messages = super::step_request::model_messages(
-                    &prepared,
-                    &state,
-                    kernel_config.compaction.retrieved_memories_keep,
-                    kernel_config.compaction.retrieved_memory_max_chars,
-                );
-                let forced_step = run_forced_finalization_step(
-                    messages,
-                    prepared.selected_model.clone(),
-                    llm_provider.clone(),
-                    prepared.stream_tx.clone(),
-                    &mut state.context.round,
-                    ForcedFinalizationCause::EmptyFinalResponseAfterTools,
-                    prepared.trajectory.clone(),
-                )
-                .await?;
-                apply_general_turn_step(&mut state, &forced_step);
-                break (
-                    forced_step.text.clone(),
-                    stop_reason_for_forced_finalization(
-                        ForcedFinalizationCause::EmptyFinalResponseAfterTools,
-                    ),
-                );
+            if let Some(stop) = policy_stop {
+                break (stop.output_text, stop.stop_reason);
             }
-
-            if matches!(step_disposition, GeneralTurnStepDisposition::FinalResponse) {
+            record_tool_round(&mut state.context.guard, &step);
+            if matches!(step.disposition, GeneralTurnStepDisposition::FinalResponse) {
+                let empty = should_force_finalization_for_empty_response(
+                    state.context.tool_call_count,
+                    &step,
+                );
+                let boundary = if empty {
+                    InputBoundary::BeforeModel
+                } else {
+                    InputBoundary::FinalAnswer
+                };
+                let messages = take_running_messages(&prepared, boundary).await?;
+                if empty && messages.is_empty() {
+                    finalization = Some(if cause.is_some() {
+                        ForcedFinalizationCause::EmptySummary
+                    } else {
+                        ForcedFinalizationCause::EmptyFinalResponseAfterTools
+                    });
+                    continue;
+                }
                 state.context.entries.push(
-                    ChatMessage::assistant(step_text.clone())
+                    ChatMessage::assistant(step.text.clone())
                         .with_input_origin(RUNTIME_ORIGIN)
                         .into(),
                 );
+                if !messages.is_empty() {
+                    apply_running_messages(&prepared, &mut state, messages).await?;
+                    continue;
+                }
                 let stop_reason = match step.model_finish_reason {
                     ModelFinishReason::Length => StopReason::ModelOutputLimit,
-                    ModelFinishReason::Stop | ModelFinishReason::Other => StopReason::EndTurn,
-                    ModelFinishReason::ToolCalls => StopReason::EndTurn,
+                    _ => StopReason::EndTurn,
                 };
-                break (step_text, stop_reason);
+                break (step.text, stop_reason);
             }
 
             let mut tool_batch = if prepared.stream_tx.is_some() {
-                super::tool_batch::collect_general_turn_tool_batch_for_calls(
-                    step.streamed_tool_outputs.clone(),
+                super::tool_batch::collect_bounded_tool_batch(
+                    step.streamed_tool_outputs,
                     &step.tool_calls,
+                    kernel_config.tool_result_max_bytes,
                 )?
             } else {
                 execute_general_turn_tool_batch(
@@ -249,7 +236,6 @@ pub async fn execute_general_turn_loop_with_policy(
                     kernel_config.clone(),
                     &prepared.user_id,
                     &step.tool_calls,
-                    std::collections::HashMap::new(),
                     std::collections::HashMap::new(),
                     unavailable_tools.clone(),
                     std::collections::HashMap::new(),
@@ -272,25 +258,13 @@ pub async fn execute_general_turn_loop_with_policy(
                 StopReason::EndTurn
             };
             emit_turn_metrics_stream_event(&prepared, &state, tool_batch_stop_reason).await;
-            pending_messages.extend(take_running_messages(&prepared)?);
-
-            if let Some(pending) = &mut state.pending_user_action {
-                // Keep the tool exchange open. Replay admitted input after its results.
-                defer_running_messages(pending, pending_messages);
-                break policy_stop.map_or((String::new(), StopReason::WaitingUserAction), |stop| {
-                    (stop.output_text, stop.stop_reason)
-                });
+            if state.pending_user_action.is_some() {
+                break (String::new(), StopReason::WaitingUserAction);
             }
-            let received_messages = !pending_messages.is_empty();
-            apply_running_messages(&prepared, &mut state, pending_messages).await;
-
-            if let Some(policy_stop) = policy_stop {
-                break (policy_stop.output_text, policy_stop.stop_reason);
+            if let Some(stop) = policy_stop {
+                break (stop.output_text, stop.stop_reason);
             }
-
-            if received_messages {
-                continue;
-            }
+            finalization = state.context.guard.forced_finalization();
         };
 
         Ok((final_text, stop_reason))
@@ -305,11 +279,21 @@ pub async fn execute_general_turn_loop_with_policy(
         }
     };
 
-    if let Some(pending) = &state.pending_user_action {
+    if let Some(pending) = &mut state.pending_user_action {
+        pending
+            .deferred_inputs
+            .extend(take_running_messages(&prepared, InputBoundary::Waiting).await?);
         state.context.check_batch(pending)?;
-        state
-            .context
-            .save_activations(&prepared, tool_executor_port.as_ref())?;
+        state.context.bind_tools(
+            &prepared,
+            tool_executor_port.as_ref(),
+            std::iter::once(pending.tool_name.as_str()).chain(
+                pending
+                    .deferred_tool_calls
+                    .iter()
+                    .map(|call| call.name.as_str()),
+            ),
+        )?;
         super::attachments::bind_wait_images(
             &prepared,
             &mut state.context.entries,
@@ -329,49 +313,53 @@ async fn prepare_model_context(
     config: &AgentKernelConfig,
     tools: &dyn ToolExecutorPort,
     provider: &dyn LlmProvider,
+    instruction: Option<&ChatMessage>,
 ) -> TalosResult<()> {
-    super::attachments::limit_tool_images(prepared, &mut state.context.entries);
-    enforce_working_context_budget(prepared, state, config).await?;
-    super::attachments::resolve_tool_images(prepared, &mut state.context.entries, tools, provider)
-        .await
-}
-
-fn take_running_messages(
-    prepared: &PreparedGeneralTurn,
-) -> TalosResult<Vec<crate::ActiveTurnInputDelivery>> {
-    let Some(receiver) = &prepared.message_rx else {
-        return Ok(Vec::new());
-    };
-    let mut receiver = receiver
-        .lock()
-        .map_err(|_| TalosError::internal("active turn message input lock poisoned"))?;
-    let mut messages = Vec::new();
-    while let Ok(message) = receiver.try_recv() {
-        messages.push(message);
+    let mut messages = take_running_messages(prepared, InputBoundary::BeforeModel).await?;
+    loop {
+        apply_running_messages(prepared, state, messages).await?;
+        super::attachments::limit_tool_images(prepared, &mut state.context.entries);
+        enforce_working_context_budget(prepared, state, config, instruction).await?;
+        super::attachments::resolve_tool_images(
+            prepared,
+            &mut state.context.entries,
+            tools,
+            provider,
+        )
+        .await?;
+        // Include admissions that completed during file I/O before sending the request.
+        messages = take_running_messages(prepared, InputBoundary::BeforeModel).await?;
+        if messages.is_empty() {
+            return Ok(());
+        }
     }
-    Ok(messages)
 }
 
-fn defer_running_messages(
-    pending: &mut PendingUserActionRequest,
-    messages: Vec<crate::ActiveTurnInputDelivery>,
-) {
-    pending.deferred_inputs.extend(
-        messages
-            .into_iter()
-            .map(|delivery| delivery.acknowledge().input),
-    );
+async fn take_running_messages(
+    prepared: &PreparedGeneralTurn,
+    boundary: InputBoundary,
+) -> TalosResult<Vec<crate::UserInput>> {
+    match &prepared.inputs {
+        Some(inputs) => inputs.take(boundary).await,
+        None => Ok(Vec::new()),
+    }
 }
 
 async fn apply_running_messages(
     prepared: &PreparedGeneralTurn,
     state: &mut GeneralTurnLoopState,
-    messages: Vec<crate::ActiveTurnInputDelivery>,
-) {
-    for delivery in messages {
-        emit_live_input_boundary(prepared, &delivery.input().input).await;
-        append_running_message(state, delivery.acknowledge());
+    messages: Vec<crate::UserInput>,
+) -> TalosResult<()> {
+    for input in messages {
+        let source = prepared
+            .inputs
+            .as_ref()
+            .ok_or_else(|| TalosError::internal("Missing Turn input provider"))?;
+        let message = source.prepare(input).await?;
+        emit_live_input_boundary(prepared, &message.input).await;
+        append_running_message(state, message);
     }
+    Ok(())
 }
 
 async fn emit_live_input_boundary(prepared: &PreparedGeneralTurn, input: &crate::UserInput) {
@@ -420,33 +408,21 @@ async fn apply_general_turn_resume(
     policy.before_user_action_resume(&mut resume)?;
     let pending = *resume.pending;
     state.context.check_batch(&pending)?;
+    super::working_context::check_resume_budget(prepared, &state.context, &pending)?;
     let unavailable_tools = state
         .context
-        .restore_activations(prepared, tool_executor_port.as_ref())?;
-    let mut replay_dynamic_tool_results = std::collections::HashMap::new();
-    let mut user_action_responses = std::collections::HashMap::new();
-    match &resume.response {
-        talos_types::UserActionResponse::DynamicToolResult(result) => {
-            replay_dynamic_tool_results.insert(
-                pending.call_id.clone(),
-                crate::execution::ReplayDynamicToolResult {
-                    output: result.output.clone(),
-                    success: result.success,
-                },
-            );
-        }
-        talos_types::UserActionResponse::Question(_)
-        | talos_types::UserActionResponse::Form(_)
-        | talos_types::UserActionResponse::SandboxApproval(_) => {
-            user_action_responses.insert(pending.call_id.clone(), resume.response.clone());
-        }
-        talos_types::UserActionResponse::ExternalPermission(_) => {
-            return Err(talos_error::TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                "Kernel does not support external permission responses",
-            ));
-        }
+        .restore_tools(prepared, tool_executor_port.as_ref())?;
+    if matches!(
+        resume.response,
+        talos_types::UserActionResponse::ExternalPermission(_)
+    ) {
+        return Err(TalosError::new(
+            talos_error::ErrorCode::InvalidRequest,
+            "Kernel does not support external permission responses",
+        ));
     }
+    let user_action_responses =
+        std::collections::HashMap::from([(pending.call_id.clone(), resume.response)]);
     let mut remaining_tool_calls = vec![FunctionCall::new(
         pending.call_id.clone(),
         pending.tool_name,
@@ -461,7 +437,6 @@ async fn apply_general_turn_resume(
         kernel_config.clone(),
         &prepared.user_id,
         &remaining_tool_calls,
-        replay_dynamic_tool_results,
         user_action_responses,
         unavailable_tools.clone(),
         pending
@@ -480,15 +455,10 @@ async fn apply_general_turn_resume(
     emit_pending_user_action_stream_events(prepared, &replay_batch).await;
     apply_general_turn_tool_batch(state, &replay_batch, kernel_config.as_ref());
     state.context.order_resumed_results()?;
-    if let Some(deferred) = resume.deferred_inputs {
-        if let Some(pending) = &mut state.pending_user_action {
-            pending.deferred_inputs = deferred.inputs;
-        } else {
-            for message in (deferred.prepare)(deferred.inputs).await? {
-                emit_live_input_boundary(prepared, &message.input).await;
-                append_running_message(state, message);
-            }
-        }
+    if let Some(next) = &mut state.pending_user_action {
+        next.deferred_inputs = pending.deferred_inputs;
+    } else {
+        apply_running_messages(prepared, state, pending.deferred_inputs).await?;
     }
     Ok(unavailable_tools)
 }

@@ -39,7 +39,7 @@ fn prepared_with_budget(effective_prompt_budget: usize) -> PreparedGeneralTurn {
         },
         prompt_warning_state: None,
         stream_tx: None,
-        message_rx: None,
+        inputs: None,
         run_tasks: crate::test_run_tasks(),
     }
 }
@@ -70,7 +70,7 @@ fn trim_with_one_protected_exchange(
 ) -> TalosResult<working_context::WorkingContextTrimReport> {
     config.compaction.tool_output_keep_last = 1;
     let pre_tokens = working_context::estimate_working_context_tokens(prepared, state, &config);
-    working_context::trim_working_context_to_budget(prepared, state, pre_tokens, &config)
+    working_context::trim_working_context_to_budget(prepared, state, pre_tokens, &config, 0)
 }
 
 #[test]
@@ -204,7 +204,7 @@ async fn working_context_stops_at_budget_before_evicting_another_group() {
         .window_usage
         .effective_prompt_budget = working_context::estimate_messages_tokens(&expected_prompt);
 
-    working_context::enforce_working_context_budget(&prepared, &mut state, &config)
+    working_context::enforce_working_context_budget(&prepared, &mut state, &config, None)
         .await
         .expect("dropping only the oldest group should fit exactly");
     assert_eq!(
@@ -306,6 +306,7 @@ async fn working_context_rejects_over_budget_live_input_without_discarding_it() 
         &prepared,
         &mut state,
         &AgentKernelConfig::default(),
+        None,
     )
     .await
     .expect_err("the original tool exchange and latest inputs do not fit together");
@@ -429,7 +430,8 @@ async fn resumed_screenshots_share_request_limits_with_user_attachments() {
         ),
         (6 * 1024 * 1024, vec!["file-4", "file-5"]),
     ] {
-        let mut prepared = prepared_with_budget(100_000);
+        let mut prepared = prepared_with_budget(55_000);
+        prepared.attachment_tokens = talos_llm_provider::MAX_ATTACHMENT_TOKENS;
         prepared.image_input_enabled = true;
         prepared.messages = vec![ChatMessage::user_with_attachments(
             "reference",
@@ -553,7 +555,6 @@ async fn resumed_screenshots_share_request_limits_with_user_attachments() {
                     success: true,
                 },
             ),
-            deferred_inputs: None,
         };
         let result = execute_general_turn_loop_with_resume(
             prepared,
@@ -649,4 +650,71 @@ async fn trimmed_upload_groups_survive_a_wait_in_admission_order() {
             .collect::<Vec<_>>(),
         ["F1", "F2", "F3"]
     );
+}
+
+#[tokio::test]
+async fn mandatory_summary_instruction_counts_after_trimming() {
+    let prepared = prepared_with_budget(80);
+    let mut state = GeneralTurnLoopState::new(Box::default());
+    state
+        .context
+        .entries
+        .push(ChatMessage::assistant("old ".repeat(300)).into());
+    state
+        .context
+        .entries
+        .push(ChatMessage::user("latest").into());
+    let instruction = guard::finalization_instruction(&ForcedFinalizationCause::EmptySummary);
+    let error = working_context::enforce_working_context_budget(
+        &prepared,
+        &mut state,
+        &AgentKernelConfig::default(),
+        Some(&instruction),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.is_code(talos_error::ErrorCode::ContextWindowExceeded));
+    assert_eq!(state.context.messages().count(), 1);
+    assert_eq!(state.context.messages().next().unwrap().content, "latest");
+}
+
+#[test]
+fn resume_budget_counts_applied_steer_and_the_open_batch_before_dispatch() {
+    let prepared = prepared_with_budget(100);
+    let mut context = TurnContext::default();
+    let call = FunctionCall::new("pending", "Bash", serde_json::json!({"command":"echo hi"}));
+    let mut pending = PendingUserActionRequest {
+        action_id: "action".into(),
+        call_id: call.id.clone(),
+        tool_name: call.name.clone(),
+        arguments: call.arguments.clone(),
+        params: None,
+        sandbox_request_fingerprint: None,
+        deferred_tool_calls: vec![],
+        deferred_inputs: vec![],
+    };
+    context
+        .entries
+        .push(ChatMessage::assistant("old ".repeat(500)).into());
+    context
+        .entries
+        .push(ChatMessage::assistant_with_tool_calls("", vec![call]).into());
+    working_context::check_resume_budget(&prepared, &context, &pending).unwrap();
+    context.entries.insert(
+        1,
+        Entry::live(super::tests::test_active_input(crate::UserInput {
+            text: "keep ".repeat(500),
+            ..Default::default()
+        })),
+    );
+    let error = working_context::check_resume_budget(&prepared, &context, &pending).unwrap_err();
+    assert!(error.is_code(talos_error::ErrorCode::ContextWindowExceeded));
+    assert_eq!(context.messages().count(), 3);
+    context.entries.remove(1);
+    pending.deferred_inputs.push(crate::UserInput {
+        text: "later ".repeat(500),
+        file_ids: vec!["unresolved".into()],
+    });
+    let error = working_context::check_resume_budget(&prepared, &context, &pending).unwrap_err();
+    assert!(error.is_code(talos_error::ErrorCode::ContextWindowExceeded));
 }

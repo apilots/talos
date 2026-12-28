@@ -303,6 +303,7 @@ impl AgentEventReservation {
         mut self,
         command: &agent_protocol::AgentExecutionCommand,
         events: Vec<AgentEvent>,
+        deliver: impl FnOnce(Option<ActionReply>) -> AgentResult<()>,
     ) -> AgentResult<()> {
         let mut state = self.inner.state.lock().await;
         let reservation_id = self
@@ -334,25 +335,19 @@ impl AgentEventReservation {
             .await?;
         // Commit the reducer even if cancellation raced with delivery.
         let reply = match command {
-            agent_protocol::AgentExecutionCommand::Input { params } => params
-                .input
-                .user_action_response()
-                .map(|(_, response)| (state.live_action.take(), response)),
+            agent_protocol::AgentExecutionCommand::Input { params }
+                if params.input.user_action_response().is_some() =>
+            {
+                state.live_action.take().and_then(|live| live.reply)
+            }
             _ => None,
         };
+        let result = deliver(reply);
         state.reservation.take();
         self.reservation_id.take();
         drop(state);
         self.inner.reservation_changed.notify_waiters();
-        if let Some((live, response)) = reply {
-            live.and_then(|live| live.reply)
-                .ok_or_else(|| TalosError::internal("Missing reserved live action"))?
-                .try_send(response.clone())
-                .map_err(|_| {
-                    TalosError::new(ErrorCode::Cancelled, "Live action receiver stopped")
-                })?;
-        }
-        Ok(())
+        result
     }
 
     /// Commit an in-memory reservation in pipeline unit tests.
@@ -393,6 +388,11 @@ pub struct AgentEventSink {
 }
 
 impl AgentEventSink {
+    pub(crate) async fn with_admission_barrier<T>(&self, take: impl FnOnce() -> T) -> T {
+        let _guard = self.inner.unreserved().await;
+        take()
+    }
+
     /// Start an Agent, Tool, or System message and return its scoped handle.
     pub async fn start_message(&self, role: AgentMessageRole) -> AgentResult<AgentMessageHandle> {
         if role == AgentMessageRole::User {

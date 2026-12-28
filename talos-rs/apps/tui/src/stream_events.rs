@@ -70,6 +70,12 @@ impl TuiApp {
         self.render_runtime
             .apply_turn_event_payload(&event.identity.turn_id, event.payload.clone());
 
+        // Stop can arrive from a different client without a response message.
+        let closed_action = event.payload.is_terminal()
+            && self
+                .pending_user_action
+                .take_if(|p| p.turn_id == identity.turn_id)
+                .is_some();
         match event.payload {
             AgentEventPayload::TurnStarted(_) => {
                 self.turn_metrics = None;
@@ -148,10 +154,11 @@ impl TuiApp {
                 self.schedule_session_usage_refresh();
                 self.turn_metrics_live = false;
                 self.context_compaction_stage = None;
-                let user_action_cursor = self
-                    .pending_user_action
-                    .as_ref()
-                    .and(self.last_stream_event_id.clone());
+                let user_action_cursor = if closed_action {
+                    self.last_stream_event_id.take()
+                } else {
+                    None
+                };
                 self.finish_active_stream("stream completed", false, false);
                 self.last_stream_event_id = user_action_cursor;
             }

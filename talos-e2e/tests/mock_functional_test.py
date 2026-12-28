@@ -314,11 +314,14 @@ class TuiAppServerAndInteractionTests(unittest.TestCase):
         outcomes = [
             ("SANDBOX_ALLOW_ONCE_OK", _bash_ok()),
             ("SANDBOX_DENY_OK", _err("sandbox approval denied", "permission_rejection")),
-            ("SANDBOX_CANCEL_UNUSED", _err("sandbox approval was cancelled", "permission_rejection")),
+            ("SANDBOX_CANCEL_UNUSED", None),
         ]
         for marker, result_json in outcomes:
             ap = f"Call Bash exactly once with this exact command: echo {marker}. Do not call any other tool. After the tool result, respond with exactly {marker}"
             ac = h(_req([{"role": "user", "content": ap}], tools=["Bash"]))
+            if result_json is None:
+                self.assertEqual(ac["tool"]["name"], "Bash")
+                continue
             self.assertEqual(h(_req([{"role": "user", "content": ap}, {"role": "tool", "tool_call_id": ac["tool"]["id"], "content": result_json}], tools=["Bash"])), {"text": marker})
         report = ("Read report.txt first. Then Call Bash exactly once with this exact command: "
                   "echo done. Do not call any other tool. After the tool result, respond with exactly PRIVATE_REPORT_OK")

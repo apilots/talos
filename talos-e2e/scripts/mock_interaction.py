@@ -226,8 +226,12 @@ def _interaction_handler(
                     last_user,
                     "Bash approval command",
                 )
-                state["pending_call_id"] = f"call_approval_bash_{a_offset + 1}"
-                return {"tool": {"id": state["pending_call_id"], "name": "Bash", "arguments": {"command": command}}}
+                call_id = f"call_approval_bash_{a_offset + 1}"
+                if outcome == "cancel":
+                    state["turn"] += 1
+                else:
+                    state["pending_call_id"] = call_id
+                return {"tool": {"id": call_id, "name": "Bash", "arguments": {"command": command}}}
             expected_id = state["pending_call_id"]
             if expected_id is None:
                 raise AssertionError(f"{case_id}: unexpected Bash approval result without pending call")
@@ -236,8 +240,6 @@ def _interaction_handler(
                 assert_bash_ok(case_id, output)
             elif outcome == "deny":
                 assert_tool_error(case_id, output, error_kind="permission_rejection", message_contains="denied")
-            elif outcome == "cancel":
-                assert_tool_error(case_id, output, error_kind="permission_rejection", message_contains="cancelled")
             else:
                 raise AssertionError(f"{case_id}: unsupported approval outcome {outcome!r}")
             state["pending_call_id"] = None

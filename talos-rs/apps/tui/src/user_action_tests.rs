@@ -321,6 +321,39 @@ fn waiting_and_resumed_message_events_own_the_action_lifecycle() {
 }
 
 #[test]
+fn remote_stop_dismisses_the_live_action_without_a_response_message() {
+    let mut app = TuiApp::build(None);
+    app.session_id = Some("sess-test".into());
+    let action = pending(UserActionParams::Question(QuestionParams {
+        header: "Release".into(),
+        question: "Proceed?".into(),
+        options: Vec::new(),
+    }));
+    app.handle_stream_event(timeline_event(
+        "sess-test",
+        1,
+        talos_sdk::AgentEventPayload::UserActionRequested(
+            talos_sdk::AgentPendingInput::UserAction { action },
+        ),
+    ));
+    assert!(app.pending_user_action.is_some());
+    app.handle_stream_event(timeline_event(
+        "sess-test",
+        2,
+        talos_sdk::AgentEventPayload::TurnFailed(talos_sdk::AgentTurnFailed {
+            error: talos_error::ApiError {
+                code: talos_error::ErrorCode::Cancelled,
+                message: "Turn cancelled".into(),
+                localization: None,
+            },
+            retryable: false,
+        }),
+    ));
+    assert!(app.pending_user_action.is_none());
+    assert!(!app.in_flight);
+}
+
+#[test]
 fn waiting_user_action_completion_preserves_the_reconnect_cursor() {
     let mut app = TuiApp::build(None);
     app.session_id = Some("sess-test".to_string());
@@ -335,6 +368,7 @@ fn waiting_user_action_completion_preserves_the_reconnect_cursor() {
 
     app.handle_stream_event(turn_completed_event("sess-test", 12));
 
+    assert!(app.pending_user_action.is_none());
     assert_eq!(app.last_stream_event_id.as_deref(), Some("ev_12"));
     assert_eq!(app.last_stream_sequence, None);
 }

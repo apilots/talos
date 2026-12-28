@@ -669,7 +669,7 @@ fn prepared_general_turn(
         },
         prompt_warning_state: None,
         stream_tx: None,
-        message_rx: None,
+        inputs: None,
         run_tasks: crate::test_run_tasks(),
     }
 }
@@ -998,4 +998,13 @@ async fn seed_recent_user_message(memory_store: &TestMemoryStore) {
             "history that should be dropped".to_string(),
         )],
     );
+}
+
+pub(super) fn test_active_input(input: crate::UserInput) -> crate::ActiveTurnInput {
+    crate::ActiveTurnInput {
+        message: ChatMessage::user(input.text.clone()),
+        input,
+        attachment_tokens: 0,
+        browser_uploads: Vec::new(),
+    }
 }

@@ -21,7 +21,7 @@ pub struct TurnContext {
     pub(super) last_model_usage: TokenUsage,
     pub(super) tool_call_count: usize,
     pub(super) elapsed_duration_ms: u64,
-    pub(super) activated: BTreeMap<String, String>,
+    pub(super) tool_bindings: BTreeMap<String, ToolBinding>,
 }
 
 impl std::fmt::Debug for TurnContext {
@@ -321,69 +321,78 @@ impl TurnContext {
     }
 }
 
-// ToolSearch activation is process-local. Bind only the names already selected
-// in this Session, never the tool registry or the permission to invoke them.
+// A pending call must stay bound to its source even if the model used it
+// without ToolSearch. Only explicit activations restore Session visibility.
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct ToolBinding {
+    source: Option<String>,
+    activated: bool,
+}
+
+fn source(selection: &talos_tools::ToolSelection, name: &str) -> TalosResult<Option<String>> {
+    let spec = selection
+        .active_specs()
+        .iter()
+        .chain(selection.deferred_specs())
+        .chain(selection.always_loaded_specs())
+        .find(|spec| spec.matches_name(name));
+    spec.map(|spec| {
+        let data = serde_json::to_vec(&(
+            spec.source,
+            &spec.internal_name,
+            &spec.definition,
+            spec.payload_kind,
+            &spec.behavior_flags,
+        ))
+        .map_err(|e| TalosError::internal_with_source("Bind tool registration", e))?;
+        Ok(sha256_hex(&data))
+    })
+    .transpose()
+}
+
 impl TurnContext {
-    fn sources(
-        prepared: &PreparedGeneralTurn,
-        tools: &dyn ToolExecutorPort,
-        names: &[String],
-    ) -> TalosResult<BTreeMap<String, String>> {
-        let mut sources = BTreeMap::new();
-        if names.is_empty() {
-            return Ok(sources);
-        }
-        let selection = tools.get_tool_selection(&prepared.tool_selection_request);
-        for spec in selection
-            .active_specs()
-            .iter()
-            .chain(selection.deferred_specs())
-            .chain(selection.always_loaded_specs())
-        {
-            if names.contains(&spec.definition.name) {
-                let data =
-                    serde_json::to_vec(&(spec.source, &spec.internal_name, &spec.definition))
-                        .map_err(|e| TalosError::internal_with_source("Bind deferred tool", e))?;
-                sources.insert(spec.definition.name.clone(), sha256_hex(&data));
-            }
-        }
-        Ok(sources)
-    }
-    pub(super) fn save_activations(
+    pub(super) fn bind_tools<'a>(
         &mut self,
         prepared: &PreparedGeneralTurn,
         tools: &dyn ToolExecutorPort,
+        pending: impl IntoIterator<Item = &'a str>,
     ) -> TalosResult<()> {
-        let names = talos_tools::get_session_tool_state(&prepared.session_id)
+        let active = talos_tools::get_session_tool_state(&prepared.session_id)
             .deferred_tools
             .list();
-        // A second wait must not silently rebind a previously selected name.
-        for (name, source) in Self::sources(prepared, tools, &names)? {
-            self.activated.entry(name).or_insert(source);
+        let selection = tools.get_tool_selection(&prepared.tool_selection_request);
+        let queued = pending.into_iter().map(|name| (name.to_owned(), false));
+        for (name, activated) in active.into_iter().map(|name| (name, true)).chain(queued) {
+            // A second wait must not silently rebind a previously selected name.
+            if let Some(bound) = self.tool_bindings.get_mut(&name) {
+                bound.activated |= activated;
+            } else {
+                let source = source(&selection, &name)?;
+                self.tool_bindings
+                    .insert(name, ToolBinding { source, activated });
+            }
         }
         Ok(())
     }
-    pub(super) fn restore_activations(
+
+    pub(super) fn restore_tools(
         &self,
         prepared: &PreparedGeneralTurn,
         tools: &dyn ToolExecutorPort,
     ) -> TalosResult<std::collections::BTreeSet<String>> {
+        let selection = tools.get_tool_selection(&prepared.tool_selection_request);
         let mut unavailable = std::collections::BTreeSet::new();
-        if self.activated.is_empty() {
-            return Ok(unavailable);
-        }
-        let current = Self::sources(
-            prepared,
-            tools,
-            &self.activated.keys().cloned().collect::<Vec<_>>(),
-        )?;
-        let state = talos_tools::get_session_tool_state(&prepared.session_id);
-        for (name, source) in &self.activated {
-            if current.get(name) == Some(source) {
-                state.deferred_tools.activate(name.clone());
-            } else {
-                state.deferred_tools.deactivate(name);
+        for (name, binding) in &self.tool_bindings {
+            if binding.source.is_none() || binding.source != source(&selection, name)? {
                 unavailable.insert(name.clone());
+            }
+        }
+        let state = talos_tools::get_session_tool_state(&prepared.session_id);
+        for (name, binding) in &self.tool_bindings {
+            if unavailable.contains(name) {
+                state.deferred_tools.deactivate(name);
+            } else if binding.activated {
+                state.deferred_tools.activate(name.clone());
             }
         }
         Ok(unavailable)

@@ -4,7 +4,7 @@ use talos_agent::{AgentContext, AgentResult};
 use talos_agent_api::AgentContinuationRef;
 use talos_agent_kernel::{
     AgentKernelContinuation, AgentKernelPendingInput, AgentKernelUserActionContinuation,
-    DeferredTurnInputs, TurnContext,
+    TurnContext,
 };
 use talos_error::{ErrorCode, TalosError};
 use talos_types::{
@@ -126,25 +126,11 @@ pub(crate) async fn build_kernel_continuation(
             |ids| async move { resolve_attachments(provider, context, &ids).await },
         )
         .await?;
-    let provider = provider.clone();
-    let context = context.clone();
-    let deferred_inputs = DeferredTurnInputs::new(
-        std::mem::take(&mut reference.pending.deferred_inputs),
-        move |inputs| async move {
-            let mut prepared = Vec::with_capacity(inputs.len());
-            for input in inputs {
-                prepared.push(prepare_live_input(&provider, &context, input).await?);
-            }
-            Ok(prepared)
-        },
-    );
-
     Ok(AgentKernelContinuation {
         context: reference.context,
         action: AgentKernelUserActionContinuation {
             pending: reference.pending,
             response,
-            deferred_inputs,
         },
     })
 }

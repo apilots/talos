@@ -745,7 +745,7 @@ pub async fn prepare_general_turn(
         prompt_diagnostics,
         prompt_warning_state,
         stream_tx,
-        message_rx: None,
+        inputs: None,
         run_tasks,
     })
 }

@@ -17,6 +17,53 @@ pub(super) struct WorkingContextTrimReport {
     pub(super) preserved_recent_exchanges: usize,
 }
 
+/// Reject a smaller window before replaying a side effect. Count only the
+/// base prompt, open exchange and latest retained input. Older exchanges
+/// may be trimmed after the batch closes. Deferred files remain unresolved.
+pub(super) fn check_resume_budget(
+    prepared: &PreparedGeneralTurn,
+    context: &TurnContext,
+    pending: &PendingUserActionRequest,
+) -> TalosResult<()> {
+    let window = &prepared.prompt_diagnostics.window_usage;
+    if !window.window_resolved || window.effective_prompt_budget == 0 {
+        return Ok(());
+    }
+    let mut required =
+        estimate_messages_tokens(&prepared.messages).saturating_add(prepared.attachment_tokens);
+    for message in context.messages().rev() {
+        // Tool images can still be elided by the normal attachment limits.
+        required = required.saturating_add(estimate_message_text_tokens(message));
+        if message.role != talos_llm_provider::Role::Tool {
+            break;
+        }
+    }
+    if pending.deferred_inputs.is_empty() {
+        let latest = context.entries.iter().rev().find_map(|entry| match entry {
+            Entry::User {
+                message: Some(message),
+                tokens,
+                ..
+            } => Some(estimate_message_tokens(message).saturating_add(*tokens)),
+            _ => None,
+        });
+        required = required.saturating_add(latest.unwrap_or_default());
+    } else {
+        for input in &pending.deferred_inputs {
+            required = required.saturating_add(estimate_message_text_tokens(&ChatMessage::user(
+                input.text.clone(),
+            )));
+        }
+    }
+    if required > window.effective_prompt_budget {
+        return Err(TalosError::new(
+            talos_error::ErrorCode::ContextWindowExceeded,
+            "The required Turn context no longer fits the model window",
+        ));
+    }
+    Ok(())
+}
+
 /// Keeps the active run working context within the model prompt budget before provider calls.
 ///
 /// This guard owns only in-memory loop messages. It must not mutate completed session history,
@@ -25,13 +72,16 @@ pub(crate) async fn enforce_working_context_budget(
     prepared: &PreparedGeneralTurn,
     state: &mut GeneralTurnLoopState,
     kernel_config: &AgentKernelConfig,
+    instruction: Option<&ChatMessage>,
 ) -> TalosResult<()> {
     let window_usage = &prepared.prompt_diagnostics.window_usage;
     if !window_usage.window_resolved || window_usage.effective_prompt_budget == 0 {
         return Ok(());
     }
 
-    let pre_tokens = estimate_working_context_tokens(prepared, state, kernel_config);
+    let instruction_tokens = instruction.map_or(0, estimate_message_tokens);
+    let pre_tokens = estimate_working_context_tokens(prepared, state, kernel_config)
+        .saturating_add(instruction_tokens);
     if pre_tokens <= window_usage.effective_prompt_budget {
         return Ok(());
     }
@@ -51,7 +101,13 @@ pub(crate) async fn enforce_working_context_budget(
     )
     .await;
 
-    let report = trim_working_context_to_budget(prepared, state, pre_tokens, kernel_config)?;
+    let report = trim_working_context_to_budget(
+        prepared,
+        state,
+        pre_tokens,
+        kernel_config,
+        instruction_tokens,
+    )?;
     let outcome = if report.post_tokens <= window_usage.effective_prompt_budget {
         talos_types::talos::ContextCompactionOutcome::TrimmedFallbackApplied
     } else {
@@ -92,6 +148,7 @@ pub(super) fn trim_working_context_to_budget(
     state: &mut GeneralTurnLoopState,
     pre_tokens: usize,
     kernel_config: &AgentKernelConfig,
+    instruction_tokens: usize,
 ) -> TalosResult<WorkingContextTrimReport> {
     let effective_prompt_budget = prepared
         .prompt_diagnostics
@@ -184,7 +241,8 @@ pub(super) fn trim_working_context_to_budget(
             kernel_config.compaction.retrieved_memories_keep,
         );
         state.context.retrieved_memories.extend(retrieved);
-        current_tokens = estimate_working_context_tokens(prepared, state, kernel_config);
+        current_tokens = estimate_working_context_tokens(prepared, state, kernel_config)
+            .saturating_add(instruction_tokens);
     }
 }
 
@@ -312,7 +370,7 @@ pub(super) fn estimate_working_context_tokens(
         .saturating_add(message_tokens)
 }
 
-fn estimate_message_tokens(message: &ChatMessage) -> usize {
+fn estimate_message_text_tokens(message: &ChatMessage) -> usize {
     let mut chars = message.content.chars().count()
         + format!("{:?}", message.role).chars().count()
         + message.name.as_deref().map(str::len).unwrap_or_default()
@@ -329,6 +387,14 @@ fn estimate_message_tokens(message: &ChatMessage) -> usize {
             })
             .sum::<usize>();
     }
+    if chars == 0 {
+        0
+    } else {
+        chars.div_ceil(4) + 4
+    }
+}
+
+fn estimate_message_tokens(message: &ChatMessage) -> usize {
     let image_tokens = if message.role == talos_llm_provider::Role::Tool {
         message
             .image_file_ids
@@ -337,7 +403,7 @@ fn estimate_message_tokens(message: &ChatMessage) -> usize {
     } else {
         0
     };
-    image_tokens.saturating_add(if chars == 0 { 0 } else { chars.div_ceil(4) + 4 })
+    image_tokens.saturating_add(estimate_message_text_tokens(message))
 }
 
 fn build_working_context_metrics(

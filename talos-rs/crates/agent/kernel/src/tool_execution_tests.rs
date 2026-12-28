@@ -192,6 +192,9 @@ impl Tool for PermissionModeTool {
 
 #[async_trait]
 impl Tool for AgentIdentityTool {
+    fn aliases(&self) -> &'static [&'static str] {
+        &["read"]
+    }
     fn name(&self) -> &str {
         "Read"
     }
@@ -285,6 +288,26 @@ async fn tool_execution_context_propagates_the_trusted_identity() {
             Some("reviewer".to_string()),
         ))
     );
+}
+
+#[tokio::test]
+async fn resume_checks_the_resolved_tool_name_before_dispatching_an_alias() {
+    let registry = Arc::new(ToolRegistry::new());
+    let observed = Arc::new(Mutex::new(None));
+    registry.register(Arc::new(AgentIdentityTool(observed.clone())));
+    let mut ctx = test_execution_context();
+    let call = tool_call("alias", "read", json!({}));
+    assert_eq!(
+        call.build_invocation(registry.as_ref()).unwrap().tool_name,
+        "Read"
+    );
+    ctx.unavailable_tools.insert("Read".into());
+    let outputs = ToolExecutionMode::Sequential
+        .execute(&ctx, registry, &[call], None)
+        .await
+        .unwrap();
+    assert!(outputs[0].is_error);
+    assert!(observed.lock().unwrap().is_none());
 }
 
 #[tokio::test]
@@ -395,7 +418,6 @@ pub(super) fn test_execution_context() -> ToolExecutionContext {
         user_id: "u1".to_string(),
         project_root: None,
         kernel_config: test_kernel_config(),
-        dynamic_tool_results: HashMap::new(),
         user_action_responses: HashMap::new(),
         unavailable_tools: Default::default(),
         sandbox_approval_fingerprints: HashMap::new(),
@@ -1064,7 +1086,9 @@ async fn sandbox_approval_overlaps_an_active_read_and_replays_the_grant_once() {
         }
     }
     let release = Arc::new(Notify::new());
-    let registry = Arc::new(ToolRegistry::new());
+    let registry = Arc::new(ToolRegistry::new_with_sandbox(
+        talos_tools_sandbox::test_sandbox(),
+    ));
     register_core_local_tools(&registry);
     registry.register(Arc::new(ReadGate(release.clone())));
     let mut context = test_execution_context();

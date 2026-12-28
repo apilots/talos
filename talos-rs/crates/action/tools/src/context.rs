@@ -9,7 +9,6 @@ use talos_memory::{MemoryReader, MemoryScope, UserWorkspaceMemoryWriter};
 use talos_tools_sandbox::{ToolFileSystemHandle, ToolSandboxEnvironment, ToolSandboxPermit};
 use talos_types::{UserActionResponse, UserPermissionMode};
 
-use crate::handlers::dynamic::StoredDynamicToolResult;
 use crate::state::{
     get_session_tool_state, CatalogToolEntry, ContentReplacementState, DeferredToolState,
     ReadFileStateStore, SessionToolState, TaskStateEntry, TaskStateStore, ToolCatalogState,
@@ -100,7 +99,6 @@ pub struct ToolContext {
     bound_agent_id: Option<String>,
     user_id: String,
     project_root: Option<ProjectRoot>,
-    dynamic_tool_results: Arc<DashMap<String, StoredDynamicToolResult>>,
     user_action_responses: Arc<DashMap<String, UserActionResponse>>,
     sandbox_approval_fingerprints: Arc<DashMap<String, String>>,
     current_call_id: Option<String>,
@@ -207,7 +205,6 @@ impl ToolContext {
             bound_agent_id: None,
             user_id: user_id.into(),
             project_root: None,
-            dynamic_tool_results: Arc::new(DashMap::new()),
             user_action_responses: Arc::new(DashMap::new()),
             sandbox_approval_fingerprints: Arc::new(DashMap::new()),
             current_call_id: None,
@@ -452,7 +449,6 @@ impl ToolContext {
     }
 
     dashmap_accessors! {
-        dynamic_tool_results: StoredDynamicToolResult => set_dynamic_tool_result / get_dynamic_tool_result;
         user_action_responses: UserActionResponse => set_user_action_response / get_user_action_response;
         sandbox_approval_fingerprints: String => set_sandbox_approval_fingerprint / get_sandbox_approval_fingerprint;
     }

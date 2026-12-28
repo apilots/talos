@@ -378,6 +378,13 @@ pub(crate) async fn stream_round(
                     )
                     .await;
                 }
+                // Finalization has no executable tools. Avoid publishing a
+                // partial tool lifecycle if a provider returns one anyway.
+                ModelBlockDelta::ToolArguments { .. } | ModelBlockDelta::ToolProgress { .. }
+                    if matches!(call_mode, KernelModelCallMode::Finalization) =>
+                {
+                    continue
+                }
                 ModelBlockDelta::ToolArguments { delta } => {
                     ensure_not_after_final(final_answer_started, "tool arguments delta")?;
                     let Some(ActiveModelBlock::ToolCall { index }) =
@@ -497,6 +504,10 @@ pub(crate) async fn stream_round(
                         .await;
                     }
                     ActiveModelBlock::ToolCall { index } => {
+                        if matches!(call_mode, KernelModelCallMode::Finalization) {
+                            pending_calls.remove(&index);
+                            continue;
+                        }
                         ensure_not_after_final(final_answer_started, "tool call completion")?;
                         let entry = pending_calls.entry(index).or_default();
                         let arguments = if entry.arguments_buffer.trim().is_empty() {
@@ -623,12 +634,11 @@ pub(crate) async fn stream_round(
             ));
         }
     };
-    let fallback_phase =
-        if tool_calls.is_empty() || matches!(call_mode, KernelModelCallMode::Finalization) {
-            AssistantTextPhase::FinalAnswer
-        } else {
-            AssistantTextPhase::Commentary
-        };
+    let fallback_phase = if tool_calls.is_empty() {
+        AssistantTextPhase::FinalAnswer
+    } else {
+        AssistantTextPhase::Commentary
+    };
     for item in assistant_items
         .iter_mut()
         .filter(|item| item.phase == AssistantTextPhase::Unknown)
@@ -646,7 +656,7 @@ pub(crate) async fn stream_round(
     let assistant_text_streamed = !assistant_items.is_empty();
     let final_answer_streamed = assistant_items
         .iter()
-        .any(|item| item.phase == AssistantTextPhase::FinalAnswer);
+        .any(|item| item.phase == AssistantTextPhase::FinalAnswer && !item.text.trim().is_empty());
     let content = assistant_items
         .into_iter()
         .filter(|item| !tool_calls.is_empty() || item.phase == AssistantTextPhase::FinalAnswer)
@@ -712,7 +722,10 @@ pub async fn execute_general_turn_step(
                     observer.response(&response);
                 }
                 Ok(StreamRound {
-                    tool_calls: response.get_tool_calls().to_vec(),
+                    tool_calls: match call_mode {
+                        KernelModelCallMode::WorkingLoop => response.get_tool_calls().to_vec(),
+                        KernelModelCallMode::Finalization => Vec::new(),
+                    },
                     content: response.content,
                     reasoning: response.reasoning,
                     finish_reason: response.finish_reason,
@@ -783,7 +796,8 @@ pub async fn execute_general_turn_step(
 }
 
 pub fn apply_general_turn_step(state: &mut GeneralTurnLoopState, step: &GeneralTurnStepResult) {
-    state.final_answer_streamed = state.final_answer_streamed || step.final_answer_streamed;
+    // A steer can follow an already streamed answer in the same Turn.
+    state.final_answer_streamed = step.final_answer_streamed;
     state.execution_summary_streamed =
         state.execution_summary_streamed || step.execution_summary_streamed;
     state.context.last_model_usage = step.usage.clone();

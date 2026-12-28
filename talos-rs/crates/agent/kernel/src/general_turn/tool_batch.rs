@@ -1,5 +1,4 @@
 use super::*;
-use crate::execution::ReplayDynamicToolResult;
 use crate::ToolExecutionOutput;
 use talos_tools::{output_budget::model_payload_from_envelope, ToolResultEnvelope};
 use talos_types::{DynamicToolResultParams, UserActionParams};
@@ -98,16 +97,9 @@ pub(crate) async fn emit_tool_result_stream_event(
 pub(crate) fn collect_general_turn_tool_batch(
     outputs: Vec<ToolExecutionOutput>,
 ) -> TalosResult<GeneralTurnToolBatch> {
-    collect_general_turn_tool_batch_for_calls(outputs, &[])
-}
-
-pub(crate) fn collect_general_turn_tool_batch_for_calls(
-    outputs: Vec<ToolExecutionOutput>,
-    calls: &[FunctionCall],
-) -> TalosResult<GeneralTurnToolBatch> {
     collect_bounded_tool_batch(
         outputs,
-        calls,
+        &[],
         talos_tools::output_budget::MAX_MODEL_TOOL_BYTES,
     )
 }
@@ -140,7 +132,7 @@ pub(crate) fn action_params(
     (params, sandbox_request_fingerprint)
 }
 
-fn collect_bounded_tool_batch(
+pub(super) fn collect_bounded_tool_batch(
     outputs: Vec<ToolExecutionOutput>,
     calls: &[FunctionCall],
     max_output_bytes: usize,
@@ -270,7 +262,6 @@ pub async fn execute_general_turn_tool_batch(
     kernel_config: Arc<AgentKernelConfig>,
     user_id: &str,
     tool_calls: &[FunctionCall],
-    replay_dynamic_tool_results: std::collections::HashMap<String, ReplayDynamicToolResult>,
     user_action_responses: std::collections::HashMap<String, talos_types::UserActionResponse>,
     unavailable_tools: std::collections::BTreeSet<String>,
     sandbox_approval_fingerprints: std::collections::HashMap<String, String>,
@@ -288,7 +279,6 @@ pub async fn execute_general_turn_tool_batch(
         user_id: user_id.to_string(),
         project_root: prepared.project_root.clone(),
         kernel_config,
-        dynamic_tool_results: replay_dynamic_tool_results,
         user_action_responses,
         unavailable_tools,
         sandbox_approval_fingerprints,

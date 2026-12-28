@@ -183,7 +183,7 @@ pub struct PreparedGeneralTurn {
     pub prompt_diagnostics: PromptDiagnostics,
     pub prompt_warning_state: Option<PromptWarningState>,
     pub stream_tx: Option<mpsc::Sender<AgentKernelEvent>>,
-    pub message_rx: Option<Arc<std::sync::Mutex<mpsc::Receiver<crate::ActiveTurnInputDelivery>>>>,
+    pub inputs: Option<Arc<dyn crate::TurnInputs>>,
     /// Harness-owned Run capabilities propagated to Tool execution.
     pub run_tasks: talos_run_control::RunTaskGroup,
 }
@@ -226,7 +226,6 @@ pub struct AgentKernelContinuation {
 pub struct AgentKernelUserActionContinuation {
     pub pending: Box<PendingUserActionRequest>,
     pub response: UserActionResponse,
-    pub deferred_inputs: Option<crate::DeferredTurnInputs>,
 }
 
 #[derive(Debug, Clone)]
@@ -309,6 +308,7 @@ pub struct GeneralTurnLoopState {
 pub enum ForcedFinalizationCause {
     RepeatedReadOnlyInvestigation,
     EmptyFinalResponseAfterTools,
+    EmptySummary,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

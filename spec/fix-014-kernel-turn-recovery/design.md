@@ -93,7 +93,9 @@ the answer once to the requesting call. Dispatch reuses the registration
 guard, sandbox fingerprint and original arguments. A grant belongs to one
 call. The next tool must obtain its own decision. Live delivery handles
 sandbox, question and form responses. External dynamic tools retain their
-existing durable handoff.
+existing durable handoff. Use the same typed action response for external
+results. A receipt is already complete. Validate its registered source and
+project the result without invoking a replacement handler.
 
 If readers finish first, the same reservation lock serializes handoff
 against an answer. A reserved answer commits or rolls back first. Once
@@ -102,6 +104,33 @@ the completed results and untouched calls. Clients preserve the open form.
 Only this committed wait has a restartable continuation. A process crash
 during active tool execution follows normal interrupted-run recovery.
 Neither an in-flight task nor a live delivery channel is serialized.
+
+### Decision semantics and acceptance
+
+| Input | Effect on the current Turn |
+| --- | --- |
+| Steer | Commit in submission order. Deliver after the current exchange, before the next model call, including finalization. |
+| Allow once | Recheck the exact call and grant. Respect capacity and read/write isolation. |
+| Deny | Return a rejection for that call and continue the batch. |
+| Answer, submit, or dismiss a form | Return the typed result to the requesting tool. The model continues. |
+| Sandbox Cancel or Stop Turn | Terminate this Turn. Stop in-flight work, discard queued calls, close open blocks, and never start another model request. |
+
+An approval Cancel must first match the current action and be committed exactly
+once. Harness owns cancellation through the existing Run control and settlement.
+A waiting cancellation releases the continuation without re-entering the model.
+Verify both live cancellation with a blocked reader and cancellation after a
+durable wait. Assert one cancelled settlement, no queued side effects and no
+additional inference. Form dismissal retains its existing tool-result contract.
+Clients clear the matching interaction when the Turn ends, even if another
+client stopped it and no separate action response was submitted.
+
+The same reservation serializes durable admission, delivery and draining at
+model, wait and terminal boundaries. Reserve capacity before committing.
+Drain the existing Provider inbox directly, then release the reservation lock
+before resolving files. At a durable wait retain raw inputs only. At a terminal
+boundary close admission atomically when no further model work is needed.
+Settle every completed batch and its usage before applying the loop guard.
+Close each compaction block at its terminal stage, before any message handoff.
 
 ## Decision and boundaries
 
@@ -137,8 +166,7 @@ pending request. The last two are **siblings** on the waiting outcome.
 TurnContext has no pending slot, status or copy of
 the envelope. The pending request carries no context or copy of the exchange.
 Use the existing waiting and terminal variants. Move display parameters
-into the public waiting action before encoding. The typed answer and
-`DeferredTurnInputs` callback exist only for the resuming invocation.
+into the public waiting action before encoding. The typed answer and input reader exist only for the invocation.
 The pending request owns action and call IDs. Keep the completed-history
 cursor in one place in the scope metadata. Remove the old envelope metrics
 field. Fold elapsed active time into the
@@ -148,11 +176,9 @@ and never charge human wait time. Avoid recharging maintenance usage.
 Reuse [KernelAgentEventMapper::resumed](../../talos-rs/crates/agent/provider-kernel/src/event_mapper.rs)
 with the existing waiting message and block IDs. Its call to
 `resume_open_tool_calls` rebuilds all open handles from the event sink and
-checks the waiting block. Do not persist an extra map. Recreate the existing
-one-shot [DeferredTurnInputs](../../talos-rs/crates/agent/kernel/src/input.rs)
-wrapper on each resume. On a second wait move its raw inputs to the next
-pending request **before** appending newly admitted messages. Invoke its
-preparer only when the batch closes. Never persist the callback.
+checks the waiting block. Do not persist an extra map. Use the same invocation-scoped input reader for live and deferred messages.
+On a second wait move raw inputs to the next pending request before appending
+newly admitted messages. Prepare them only when the batch closes.
 
 ### One ordered sequence
 
@@ -162,8 +188,8 @@ live user entry owns its existing `UserInput`, the digest of its rendered
 instructions and an invocation-only prepared view. The view supplies the
 message, attachment cost and authorized upload handles via the existing
 [active input path](../../talos-rs/crates/agent/provider-kernel/src/execution.rs).
-Skip prepared bytes and handles during serialization. Consume
-`ActiveTurnInput` once on first admission. On resume re-prepare the same
+Skip prepared bytes and handles during serialization. Build
+`ActiveTurnInput` when first consumed at a model boundary. On resume re-prepare the same
 entry in place and validate its digest before dispatch. No new shared
 LLM message fields, custom wire transcript, synthetic digest message or
 lookup by numeric position. The prepared view is a cache attached to its entry. It has no independent
@@ -219,6 +245,11 @@ image budget drops the image. Do not persist a second image list.
   process-local `DeferredToolState`. At wait capture the active deferred
   names using its existing `list` operation and bind each to the registered
   source, including the external server/tool identity where applicable.
+  Bind the pending and queued calls in that same map, even when they did
+  not require ToolSearch. Only previously activated names regain visibility.
+  Keep base prompt hints independent of process-local activations. Only the
+  per-request tool definitions reflect ToolSearch, so initial preparation and
+  hot and cold resume use the same prompt budget.
   Store only these references in the context. On entry validate against
   the authorized registry without mutating Session state. Only after
   scope, inputs, instructions and budget checks succeed may the existing
@@ -232,7 +263,10 @@ image budget drops the image. Do not persist a second image list.
   reassembly can exceed budget if workspace instructions or model limits
   change. A resume that skipped compaction must fail the Turn with a typed
   budget error, without persisting a new `Blocked` compaction status.
-  A later Turn retains its normal compaction path.
+  Before dispatch check the minimum cost of the base prompt, open exchange
+  and latest retained Steer or the text of queued inputs. Exclude optional
+  tool images. Leave trimming and deferred file resolution at
+  the model boundary. A later Turn retains its normal compaction path.
 - Use the existing [request projection](../../talos-rs/crates/agent/kernel/src/general_turn/step_request.rs)
   for expired tool memory and retained memory in ordinary and forced
   finalization paths. Keep each path's transient instructions separate.
@@ -264,7 +298,8 @@ image budget drops the image. Do not persist a second image list.
    context through the existing outcome before releasing runtime resources.
    Do not publish a successful tool result or final Session summary.
 4. **Admit a response.** Harness resolves the exact committed wait and
-   validates the response. The adapter decodes the private continuation
+   validates the response. A committed sandbox Cancel ends here through
+   normal cancellation settlement. Otherwise the adapter decodes the private continuation
    before building the request. Reuse the original task for prompt, files,
    registration and tool selection. Refresh checkout, user scope, permission,
    sandbox and model capabilities. Rebuild the prompt at its pinned history
@@ -275,7 +310,7 @@ image budget drops the image. Do not persist a second image list.
    Resolve the pending call through the existing policy and executor, then
    dispatch only calls that never started. Append new results to the same
    sequence. A second wait repeats step 3, including newly admitted inputs.
-   Once the batch closes, use `DeferredTurnInputs` to prepare and apply
+   Once the batch closes, use the same `TurnInputs` reader to prepare and apply
    queued inputs once. Already applied entries never produce new admissions,
    output items or User events. Run the normal guard, trim and model path.
 6. **Finish.** Build continuity once from the original goal and observed

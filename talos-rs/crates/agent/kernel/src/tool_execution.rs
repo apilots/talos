@@ -1,4 +1,3 @@
-use crate::execution::ReplayDynamicToolResult;
 use crate::ToolExecutionMode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -37,7 +36,6 @@ pub struct ToolExecutionContext {
     pub user_id: String,
     pub project_root: Option<PathBuf>,
     pub kernel_config: Arc<AgentKernelConfig>,
-    pub dynamic_tool_results: HashMap<String, ReplayDynamicToolResult>,
     pub user_action_responses: HashMap<String, UserActionResponse>,
     pub unavailable_tools: BTreeSet<String>,
     pub sandbox_approval_fingerprints: HashMap<String, String>,
@@ -206,15 +204,6 @@ async fn build_tool_context(
     } else {
         ctx
     };
-    if let Some(result) = execution_context.dynamic_tool_results.get(call_id) {
-        ctx.set_dynamic_tool_result(
-            call_id.to_string(),
-            talos_tools::handlers::dynamic::StoredDynamicToolResult {
-                output: result.output.clone(),
-                success: result.success,
-            },
-        );
-    }
     if let Some(response) = execution_context.user_action_responses.get(call_id) {
         ctx.set_user_action_response(call_id.to_string(), response.clone());
     }
@@ -288,9 +277,15 @@ async fn execute_single_tool_call(
     )
     .await;
     let result: ToolDispatchResult<ToolDispatchOutcome> = async {
+        let invocation = call
+            .build_invocation(registry.as_ref())
+            .map_err(ToolDispatchFailure::from)?;
         if execution_context
             .unavailable_tools
             .contains(&call.tool_name)
+            || execution_context
+                .unavailable_tools
+                .contains(&invocation.tool_name)
         {
             return Err(ToolDispatchFailure::from(TalosError::new(
                 talos_error::ErrorCode::PermissionDenied,
@@ -306,13 +301,10 @@ async fn execute_single_tool_call(
         let tool_context = slot.gate(tool_context, scheduling_class);
         if let Some(guard) = &execution_context.registration {
             guard
-                .check(&tool_context, &call.call_id, &call.tool_name)
+                .check(&tool_context, &call.call_id, &invocation.tool_name)
                 .await
                 .map_err(ToolDispatchFailure::from)?;
         }
-        let invocation = call
-            .build_invocation(registry.as_ref())
-            .map_err(ToolDispatchFailure::from)?;
         execute_tool_invocation(
             registry,
             &execution_context.run_tasks,

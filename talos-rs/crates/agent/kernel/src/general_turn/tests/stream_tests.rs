@@ -539,6 +539,36 @@ async fn tool_progress_delta_maps_to_kernel_tool_progress() {
 }
 
 #[tokio::test]
+async fn summary_ignores_unrequested_tool_blocks_without_opening_a_tool() {
+    let provider = Arc::new(ScriptedModelBlockProvider::new(
+        "summary",
+        vec![
+            tool_started(0, "ignored", Some("Read")),
+            tool_progress_delta("tool_call_0", "reading file"),
+            tool_args_delta("tool_call_0", "{}"),
+            block_completed("tool_call_0"),
+            tool_calls_done(),
+        ],
+    ));
+    let (tx, mut rx) = mpsc::channel(16);
+    let summary = stream_round(
+        provider,
+        ChatRequest::new_user("test", "test-model"),
+        0,
+        KernelModelCallMode::Finalization,
+        None,
+        Some(&tx),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(summary.tool_calls.is_empty());
+    assert!(summary.content.is_empty());
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn test_stream_round_normalizes_empty_tool_call_id_before_emitting_start_event() {
     let provider = Arc::new(ScriptedModelBlockProvider::new(
         "streaming-tool-call-id",
@@ -646,7 +676,6 @@ async fn streamed_tool_blocks_execute_in_model_index_order() {
                 user_id: "user-1".to_string(),
                 project_root: None,
                 kernel_config: config,
-                dynamic_tool_results: HashMap::new(),
                 user_action_responses: HashMap::new(),
                 unavailable_tools: Default::default(),
                 sandbox_approval_fingerprints: HashMap::new(),
@@ -836,4 +865,129 @@ async fn test_run_general_turn_ends_loop_terminal_without_extra_finalization() {
     assert_eq!(phases, vec![AssistantTextPhase::Unknown]);
     assert_eq!(committed_phases, vec![AssistantTextPhase::FinalAnswer]);
     assert_eq!(deltas, vec!["Working answer."]);
+}
+
+#[tokio::test]
+async fn streamed_and_collected_tools_use_the_same_small_result_budget() {
+    let workspace = test_workspace_dir();
+    let mut config = workspace_kernel_config(&workspace);
+    config.tool_result_max_bytes = 1024;
+    let registry = super::tool_loop_tests::large_output_registry();
+    let mut prepared = prepared_general_turn(
+        "budget",
+        "turn",
+        vec![ChatMessage::user("Inspect")],
+        "budget",
+        None,
+    );
+    let collected = execute_general_turn_loop(
+        prepared.clone(),
+        Arc::new(ScriptedProvider::new("budget", |round, request| {
+            if round == 0 {
+                Ok(tool_response(
+                    request.model,
+                    "",
+                    ReasoningOutput::default(),
+                    vec![FunctionCall::new("large", "LargeOutput", json!({}))],
+                ))
+            } else {
+                Ok(stop_response(request.model, "done"))
+            }
+        })),
+        registry.clone(),
+        &config,
+    )
+    .await
+    .unwrap();
+    let (tx, _rx) = mpsc::channel(64);
+    prepared.stream_tx = Some(tx);
+    let provider = ScriptedModelBlockProvider::with_rounds(
+        "budget",
+        vec![
+            vec![
+                tool_started(0, "large", Some("LargeOutput")),
+                tool_args_delta("tool_call_0", "{}"),
+                block_completed("tool_call_0"),
+                tool_calls_done(),
+            ],
+            answer_events("done", ModelOutputPhase::Unknown, None),
+        ],
+    );
+    let streamed = execute_general_turn_loop(prepared, Arc::new(provider), registry, &config)
+        .await
+        .unwrap();
+    let content = |result: &ExecutedTurnArtifacts| {
+        result
+            .context
+            .messages()
+            .find(|m| m.tool_call_id.as_deref() == Some("large"))
+            .unwrap()
+            .content
+            .clone()
+    };
+    assert_eq!(streamed.metrics.tool_successes, 1, "{}", content(&streamed));
+    assert!(content(&streamed).len() <= config.tool_result_max_bytes);
+    assert_eq!(content(&streamed), content(&collected));
+}
+
+#[tokio::test]
+async fn streamed_answer_before_steer_does_not_hide_a_later_fallback() {
+    #[derive(Debug)]
+    struct SteerOnce(AtomicUsize);
+    #[async_trait]
+    impl crate::TurnInputs for SteerOnce {
+        async fn take(&self, boundary: crate::InputBoundary) -> TalosResult<Vec<crate::UserInput>> {
+            if matches!(boundary, crate::InputBoundary::FinalAnswer)
+                && self.0.fetch_add(1, Ordering::SeqCst) == 0
+            {
+                return Ok(vec![crate::UserInput {
+                    text: "Continue".into(),
+                    ..Default::default()
+                }]);
+            }
+            Ok(vec![])
+        }
+        async fn prepare(&self, input: crate::UserInput) -> TalosResult<crate::ActiveTurnInput> {
+            Ok(test_active_input(input))
+        }
+    }
+    for empty in [
+        vec![done()],
+        answer_events(" ", ModelOutputPhase::Unknown, None),
+    ] {
+        let (tx, mut rx) = mpsc::channel(64);
+        let mut prepared = prepared_general_turn(
+            "steer",
+            "turn",
+            vec![ChatMessage::user("Begin")],
+            "steer",
+            None,
+        );
+        prepared.inputs = Some(Arc::new(SteerOnce(AtomicUsize::new(0))));
+        prepared.stream_tx = Some(tx);
+        let provider = ScriptedModelBlockProvider::with_rounds(
+            "steer",
+            vec![
+                answer_events("First", ModelOutputPhase::Unknown, None),
+                empty,
+            ],
+        );
+        let result = execute_general_turn_loop(
+            prepared,
+            Arc::new(provider),
+            Arc::new(ToolRegistry::new()),
+            &AgentKernelConfig::default(),
+        )
+        .await
+        .unwrap();
+        let mut deltas = vec![];
+        while let Ok(event) = rx.try_recv() {
+            if let AgentKernelEventPayload::AssistantTextDelta(data) = event.payload {
+                if !data.delta.trim().is_empty() {
+                    deltas.push(data.delta);
+                }
+            }
+        }
+        assert_eq!(deltas, ["First", &result.output_text]);
+    }
 }
