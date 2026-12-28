@@ -54,6 +54,7 @@ export type ChatRenderBlock =
   | {
       id: string;
       kind: "notice";
+      occurredAt?: number;
       notice: import("@talos/sdk-core").AppProtocol.AgentSystemNotice;
       live?: false;
     }

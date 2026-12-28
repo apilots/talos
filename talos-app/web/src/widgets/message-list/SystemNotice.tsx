@@ -1,13 +1,13 @@
 import { useContext } from "react";
 import type { AppProtocol } from "@talos/sdk-core";
-import { ChevronRight, Info, MessagesSquare, TriangleAlert } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, ChevronRight, Info, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AgentConversationContext, AgentNames, systemNoticeMessage } from "@/shared/i18n/systemNoticeMessage";
 import { MessageAttachments } from "./MessageAttachments";
 
 /** Independent product notices remain visible outside turn activity. */
-export function SystemNotice({ notice }: { notice: AppProtocol.AgentSystemNotice }) {
-  const { t } = useTranslation("agents");
+export function SystemNotice({ notice, occurredAt }: { notice: AppProtocol.AgentSystemNotice; occurredAt?: number }) {
+  const { t, i18n } = useTranslation("agents");
   const agentNames = useContext(AgentNames);
   const agent = useContext(AgentConversationContext);
   if (notice.content.type === "primaryOutcome") {
@@ -15,18 +15,24 @@ export function SystemNotice({ notice }: { notice: AppProtocol.AgentSystemNotice
     if (kind === "reply") return fileIds?.length ? <MessageAttachments fileIds={fileIds} /> : null;
     if (kind === "handoff" || kind === "activity") {
       if (!agent || !requestId) return null;
-      const peers = agentIds.filter(id => id !== agent.agentId);
+      const peers = [...new Set(agentIds)].filter(id => id && id !== agent.agentId);
       if (!peers.length) return null;
-      const name = agentNames.get(peers[0]) ?? t("member");
-      const label = kind === "activity"
-        ? t("peerActivity", { names: peers.map(id => agentNames.get(id) ?? t("member")).join(", ") })
-        : peers.length === 1 ? t("contacted", { name }) : t("contactedMany", { count: peers.length });
-      return <button type="button" className="inline-flex max-w-full items-center gap-2 rounded-lg px-1.5 py-1 text-xs text-muted hover:bg-hover hover:text-ink"
-        onClick={event => agent.openExchange(requestId, event.currentTarget)}>
-        <MessagesSquare size={14} aria-hidden className="shrink-0" />
-        <span className="truncate">{label}</span>
-        <ChevronRight size={14} aria-hidden className="shrink-0" />
-      </button>;
+      const Arrow = kind === "handoff" ? ArrowRight : ArrowLeftRight;
+      const date = occurredAt ? new Date(occurredAt * 1000) : undefined;
+      const time = date?.toLocaleTimeString(i18n.resolvedLanguage, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+      const source = agentNames.get(agent.agentId) ?? t("member");
+      return <div className="flex flex-col items-center">
+        {peers.map(peerId => <button key={peerId} type="button"
+          aria-label={[source, kind === "handoff" ? "→" : "↔", agentNames.get(peerId) ?? t("member"), time].join(" ")}
+          className="inline-flex min-h-10 max-w-full items-center justify-center gap-2 rounded-xl px-3 text-[13px] text-muted hover:bg-hover hover:text-ink"
+          onClick={event => agent.openExchange({ requestId, peerId, date }, event.currentTarget)}>
+          <span className="truncate">{source}</span>
+          <Arrow size={15} aria-hidden className="shrink-0" />
+          <span className="truncate">{agentNames.get(peerId) ?? t("member")}</span>
+          {date && <time dateTime={date.toISOString()} className="shrink-0 tabular-nums">{time}</time>}
+          <ChevronRight size={14} aria-hidden className="shrink-0" />
+        </button>)}
+      </div>;
     }
   }
   const Icon = notice.level === "info" ? Info : TriangleAlert;
