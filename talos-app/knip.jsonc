@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
-  "ignoreBinaries": ["tiffutil"], // macOS system utility used by the icon generator.
+  "ignoreBinaries": ["tiffutil", "dpkg-deb"], // System tools for desktop packaging.
   "workspaces": {
     ".": {
       "entry": ["scripts/*.test.mjs", "shared/app-icons/generate.mjs", "shared/browser-home/home.js"],

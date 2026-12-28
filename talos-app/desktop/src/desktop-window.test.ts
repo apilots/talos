@@ -2,6 +2,7 @@ import {EventEmitter} from "node:events";
 import {afterEach,expect,it,vi} from "vitest";
 vi.mock("electron",()=>({
  BaseWindow:class extends EventEmitter {
+  setMenuBarVisibility=vi.fn();
   destroyed=false;contentView=Object.assign(new EventEmitter(),{addChildView:vi.fn()});getContentSize(){return [1100,700];}isDestroyed(){return this.destroyed;}
   destroy(){this.destroyed=true;this.emit("closed");}
  },
@@ -10,9 +11,12 @@ vi.mock("electron",()=>({
  },
 }));
 import {createDesktopWindow,desktopWindows,isDesktopRenderer} from "./desktop-window";
-afterEach(()=>{desktopWindows.clear();});
-it("owns a real trusted view with native geometry and excludes other contents",()=>{
+afterEach(()=>{desktopWindows.clear();vi.unstubAllGlobals();});
+it.each(["linux","darwin"] as const)("owns a trusted view with native geometry on %s",platform=>{
+ vi.stubGlobal("process",Object.create(process,{platform:{value:platform}}));
  const product=createDesktopWindow({width:1100,height:700},{sandbox:true});
+ if(platform==="linux") expect(product.window.setMenuBarVisibility).toHaveBeenCalledExactlyOnceWith(false);
+ else expect(product.window.setMenuBarVisibility).not.toHaveBeenCalled();
  expect(product.window.contentView.addChildView).toHaveBeenCalledWith(product.view);
  expect(product.view.setBounds).toHaveBeenLastCalledWith({x:0,y:0,width:1100,height:700});
  expect(isDesktopRenderer(product.view.webContents)).toBe(true);

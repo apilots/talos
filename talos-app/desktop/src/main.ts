@@ -106,6 +106,9 @@ async function createMainWindow(server?: URL): Promise<BaseWindow> {
   return window;
 }
 
+if (process.platform === "linux") {
+  app.commandLine.appendSwitch("class", "talos-desktop");
+}
 registerDesktopSchemes();
 
 void app.whenReady().then(async () => {
