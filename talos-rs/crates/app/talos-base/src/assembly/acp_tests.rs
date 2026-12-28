@@ -920,11 +920,17 @@ async fn session_background_output_and_cancellation_survive_turn_settlement() {
         Some(talos_types::AgentAuthenticationState::Authenticated)
     );
     assert_eq!(status.quota.unwrap()[0].meters[0].used_percent, Some(36.5));
-    let Response::BackgroundWork { items } = fixture.activity(Action::BackgroundWork).await else {
-        panic!()
-    };
-    assert_eq!(items.len(), 2);
-    assert!(items.iter().all(|item| item.cancellable), "{items:?}");
+    assert_background_jobs(&fixture).await;
+    interrupt_foreground(&fixture, /* acknowledge */ true).await;
+    assert_background_jobs(&fixture).await;
+    fixture
+        .run_ok("session-1", "continue", "continue-with-background")
+        .await;
+    assert_eq!(fixture.method_count("initialize"), 1);
+    assert_eq!(fixture.method_count("session/cancel"), 1);
+    assert_eq!(fixture.method_count("terminal/cancel"), 0);
+    assert_eq!(fixture.method_count("tool_call/cancel"), 0);
+
     let Response::CancelWork { item } = fixture
         .activity(Action::CancelWork {
             kind: AgentWorkKind::Terminal,
@@ -935,7 +941,7 @@ async fn session_background_output_and_cancellation_survive_turn_settlement() {
         panic!()
     };
     assert!(
-        matches!(item.output.first(), Some(TalosContentItem::BashOutput {stdout, ..}) if stdout=="ab"),
+        matches!(item.output.first(), Some(TalosContentItem::BashOutput {stdout, ..}) if stdout=="abcd"),
         "{item:?}"
     );
     let Response::BackgroundWork { items } = fixture.activity(Action::BackgroundWork).await else {
@@ -950,9 +956,88 @@ async fn session_background_output_and_cancellation_survive_turn_settlement() {
             id: "job-1".into(),
         })
         .await;
-    assert!(!fixture.methods().iter().any(|m| m == "session/cancel"));
-    fixture.run_ok("session-1", "continue", "fast").await;
+    fixture.run_ok("session-1", "after-stop", "fast").await;
+    assert_eq!(fixture.method_count("session/cancel"), 1);
+    assert_eq!(fixture.method_count("terminal/cancel"), 1);
+    assert_eq!(fixture.method_count("tool_call/cancel"), 1);
+    assert_eq!(fixture.method_count("session/new"), 1);
+    assert_eq!(fixture.method_count("session/resume"), 0);
     fixture.shutdown().await;
+}
+
+async fn assert_background_jobs(fixture: &Fixture) {
+    use talos_types::{
+        AgentWorkKind, SessionActivityAction as Action, SessionActivityResponse as Response,
+    };
+    let Response::BackgroundWork { items } = fixture.activity(Action::BackgroundWork).await else {
+        panic!()
+    };
+    assert_eq!(items.len(), 2);
+    for (kind, id) in [
+        (AgentWorkKind::Terminal, "term-1"),
+        (AgentWorkKind::Tool, "job-1"),
+    ] {
+        assert!(
+            items
+                .iter()
+                .any(|item| item.kind == kind && item.id == id && item.cancellable),
+            "{items:?}"
+        );
+    }
+}
+
+async fn interrupt_foreground(fixture: &Fixture, acknowledge: bool) {
+    use talos_types::{
+        SessionActivityAction as Action, SessionActivityResponse as Response, TalosContentItem,
+    };
+    let params = fixture.params("session-1", "foreground", "cancel-with-background");
+    let identity = params.context.identity();
+    let mut execution = fixture.harness.start(params).await.unwrap();
+    execution.admission.permit.consume().await.unwrap();
+    wait_block_started(&mut execution.events, "foreground prompt started").await;
+
+    // The fixture emits another terminal chunk on session/cancel, but withholds idle.
+    let mut interrupt = fixture.harness.interrupt(interrupt_params(identity));
+    loop {
+        let response = tokio::select! {
+            biased;
+            result = &mut interrupt => panic!("interrupt settled before native idle: {result:?}"),
+            response = fixture.activity(Action::BackgroundWork) => response,
+        };
+        let Response::BackgroundWork { items } = response else {
+            panic!()
+        };
+        if items.iter().any(|item| item.id == "term-1" && matches!(
+            item.output.first(), Some(TalosContentItem::BashOutput { stdout, .. }) if stdout == "abc"
+        )) {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    if !acknowledge {
+        // Cross the Harness grace deadline only after the native cancel has arrived.
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(6)).await;
+        let outcome = interrupt.await.unwrap();
+        tokio::time::resume();
+        assert!(matches!(
+            outcome,
+            AgentInterruptOutcome::CleanupUnconfirmed { task_count: 1 }
+        ));
+        assert!(execution
+            .settlement
+            .recv()
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::RunCleanupUnconfirmed));
+        return;
+    }
+    fixture.signal("finish-cancel").await;
+    assert_eq!(interrupt.await.unwrap(), AgentInterruptOutcome::Cancelled);
+    let err = drain_finished(execution.events, execution.settlement)
+        .await
+        .unwrap_err();
+    assert!(err.is_code(ErrorCode::Cancelled));
 }
 
 #[tokio::test]
