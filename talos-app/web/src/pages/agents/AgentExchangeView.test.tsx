@@ -18,7 +18,7 @@ it("loads only public peer messages on demand and refreshes an open exchange on 
   const original = useAppStore.getState();
   const request = { sender: "lead", recipient: "peer", text: "Check [the links](https://example.org/)" };
   activity.mockResolvedValueOnce({ type: "exchange", items: [request] })
-    .mockResolvedValue({ type: "exchange", items: [request, { sender: "peer", recipient: "lead", text: "**Links verified** [Report](talos-file://report) ![Preview](https://example.org/image.png)" }, { sender: "second", recipient: "lead", text: "Check docs" }, { sender: "second", recipient: "lead", text: "See changelog" }] });
+    .mockResolvedValue({ type: "exchange", items: [request, { sender: "peer", recipient: "lead", text: "**Links verified** [Report](talos-file://report) [Notes](file:///tmp/notes.md) ![Preview](https://example.org/image.png)" }, { sender: "second", recipient: "lead", text: "Check docs" }, { sender: "second", recipient: "lead", text: "See changelog" }] });
   const client = new QueryClient();
   const content = (active: boolean) => <QueryClientProvider client={client}>
       <AgentNames.Provider value={new Map([["lead", "Ada"], ["peer", "Linus"], ["second", "Turing"]])}>
@@ -41,7 +41,9 @@ it("loads only public peer messages on demand and refreshes an open exchange on 
     expect(useAppStore.getState().workspaceWindows).toHaveLength(0);
     fireEvent.click(screen.getByRole("link", { name: "Report" }));
     expect(useAppStore.getState().workspaceWindows).toEqual([{ kind: "file", fileId: "report", nodeId: "agent-computer" }]);
-    expect(screen.getAllByRole("listitem").map(row => row.textContent)).toEqual(["AdaCheck the links", "LinusLinks verified Report Preview"]);
+    fireEvent.click(screen.getByRole("link", { name: "Notes" }));
+    expect(useAppStore.getState().workspaceWindows.at(-1)).toEqual({ kind: "sessionFile", sessionId: "primary", path: "/tmp/notes.md" });
+    expect(screen.getAllByRole("listitem").map(row => row.textContent)).toEqual(["AdaCheck the links", "LinusLinks verified Report Notes Preview"]);
     fireEvent.click(screen.getByRole("button", { name: "Chat with Linus" }));
     expect(select).toHaveBeenCalledWith(peer);
     expect(list).not.toHaveBeenCalled();

@@ -69,14 +69,15 @@ export async function openResource(request: OpenResourceRequest): Promise<void> 
   else store.openWorkspaceWebpage(request.url);
 }
 
-export async function openResourceLink(value: string, nodeId?: string): Promise<void> {
+export async function openResourceLink(value: string, nodeId?: string, sourceSessionId?: string): Promise<void> {
   const fileId = fileReferenceId(value);
   if (fileId) { await openResource({ kind: "file", fileId, nodeId }); return; }
   if (isLocalFileReference(value)) {
     const context = useAppStore.getState().workspaceOwner?.context;
-    if (context?.kind !== "session") throw new Error("A session is required for this file reference.");
+    const sessionId = sourceSessionId ?? (context?.kind === "session" ? context.sessionId : undefined);
+    if (!sessionId) throw new Error("A session is required for this file reference.");
     const reference = parseFilePreviewReference(value);
-    await openResource({ kind: "sessionFile", sessionId: context.sessionId, path: reference.path,
+    await openResource({ kind: "sessionFile", sessionId, path: reference.path,
       ...(reference.line ? { position: { kind: "text", resourcePath: null, line: reference.line, encoding: "utf-8" } } : {}) }); return;
   }
   await openResource({ kind: "webpage", url: value, intent: "preview" });

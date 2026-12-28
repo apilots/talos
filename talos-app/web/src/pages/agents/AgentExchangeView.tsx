@@ -74,7 +74,7 @@ function ExchangeMessages({ active, sessionId, contact, source, peer }: {
   const names = useContext(AgentNames);
   const { agentId, nodeId } = source.agentRef;
   const { requestId, peerId } = contact;
-  const openLink = useCallback((url: string) => openResourceLink(url, nodeId), [nodeId]);
+  const openLink = useCallback((url: string) => openResourceLink(url, nodeId, sessionId), [nodeId, sessionId]);
   const scope = useAppStore(state => connectionScope(state.connection));
   const messages = useQuery({
     queryKey: ["talos", scope, "exchange", nodeId, sessionId, requestId, active],
