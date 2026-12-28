@@ -3,14 +3,16 @@ use std::{env, fs, path::PathBuf, time::Duration};
 
 use anyhow::{ensure, Context, Result};
 use talos_agent::AgentEventReducer;
+use talos_app_protocol::events::SubscriptionTerminatedReason;
 use talos_sdk::{
-    AgentEventPayload as Event, AgentInterruptOutcome, AgentMessage,
+    ActiveTurnState, AgentEventPayload as Event, AgentInterruptOutcome, AgentMessage,
     AgentMessageBlockContent as Block, AgentMessageBlockDeltaContent, AgentPendingInput,
     AgentRunResult, AgentStopReason, AgentTurnRef, AppServerClient, ContextCompactionOutcome,
-    ErrorCode, GatewayClient, InterruptTurnRequest, QuestionAnswer, RecoverTimelineRequest,
-    SessionCompactRequest, SessionHistoryRequest, SessionHistoryTurn, SubmitTurnInput,
-    SubmitTurnInputRequest, SubscribeTimelineRequest, TalosContentItem, TimelineEvent,
-    UserActionParams, UserActionResponse, UserPermissionMode,
+    ErrorCode, EventUnsubscribeRequest, GatewayClient, InterruptTurnRequest, QuestionAnswer,
+    RecoverTimelineRequest, SessionActiveTurnRequest, SessionCompactRequest, SessionHistoryRequest,
+    SessionHistoryTurn, SubmitTurnInput, SubmitTurnInputRequest, SubscribeTimelineRequest,
+    TalosContentItem, TimelineEvent, TimelineStreamSubscription, UserActionParams,
+    UserActionResponse, UserPermissionMode,
 };
 
 use crate::{
@@ -59,7 +61,7 @@ async fn contract(client: &mut impl GatewayClient) -> Result<()> {
         eprintln!("gateway contract: {prompt} reconnect={reconnect}");
         if reconnect {
             let expected: Vec<SessionHistoryTurn> = serde_json::from_slice(&fs::read(path)?)?;
-            let actual = history(client, &expected[0].identity.session_id).await?;
+            let actual = history(client, &expected[0].identity.session_id, &[]).await?;
             ensure!(
                 actual == expected,
                 "canonical history changed after reconnect"
@@ -75,7 +77,7 @@ async fn contract(client: &mut impl GatewayClient) -> Result<()> {
                     .await?;
                 turn(client, &session, "continue").await?;
             }
-            let turns = history(client, &session).await?;
+            let turns = history(client, &session, &[]).await?;
             ensure!(
                 turns.len() == if prompt == "stream" { 3 } else { 1 },
                 "unexpected history size"
@@ -109,6 +111,7 @@ fn applied_compaction(turn: &SessionHistoryTurn) -> bool {
 async fn history(
     client: &mut impl GatewayClient,
     session: &str,
+    observed: &[TimelineEvent],
 ) -> Result<Vec<SessionHistoryTurn>> {
     let history = client
         .get_session_history(SessionHistoryRequest {
@@ -134,6 +137,17 @@ async fn history(
         recovery.active_turn.is_none() && recovery.replay.next_cursor.is_none(),
         "incomplete recovery"
     );
+    if let Some(first) = observed.first() {
+        let durable = recovery
+            .replay
+            .events
+            .iter()
+            .filter(|item| item.event.identity() == first.event.identity());
+        ensure!(
+            durable.eq(observed),
+            "stream contains missing, duplicate or reordered Timeline events"
+        );
+    }
     let terminals: Vec<_> = recovery
         .replay
         .events
@@ -161,30 +175,105 @@ async fn history(
     Ok(history.data)
 }
 
+async fn subscribe(
+    client: &mut impl GatewayClient,
+    identity: &AgentTurnRef,
+    since_event_id: Option<String>,
+) -> Result<TimelineStreamSubscription> {
+    Ok(client
+        .open_timeline_stream(SubscribeTimelineRequest {
+            session_id: identity.session_id.clone(),
+            turn_id: Some(identity.turn_id.clone()),
+            since_event_id,
+            replay_limit: Some(100),
+            close_when_idle: None,
+            close_on_terminal: Some(true),
+        })
+        .await?)
+}
+
+async fn reconnect(
+    client: &mut impl GatewayClient,
+    sub: TimelineStreamSubscription,
+    cursor: &TimelineEvent,
+    pending: Option<&AgentPendingInput>,
+) -> Result<TimelineStreamSubscription> {
+    let identity = cursor.event.identity();
+    let subscription_id = sub.response.subscription_id.clone();
+    let closed = client
+        .unsubscribe_timeline(EventUnsubscribeRequest {
+            subscription_id: subscription_id.clone(),
+        })
+        .await?;
+    ensure!(
+        closed.unsubscribed && closed.subscription_id == subscription_id,
+        "failed to detach Timeline subscription"
+    );
+    drop(sub);
+
+    // The mock receives the completed Bash result, then holds its response
+    // until we reopen the stream from the earlier text delta.
+    let dir = PathBuf::from(env::var("GATEWAY_EVIDENCE")?);
+    let expected_state = if pending.is_some() {
+        ActiveTurnState::WaitingForInput
+    } else {
+        let ready = dir.join("tool-result-ready");
+        let mut poll = tokio::time::interval(Duration::from_millis(25));
+        while !ready.try_exists()? {
+            poll.tick().await;
+        }
+        ActiveTurnState::Running
+    };
+    let snapshot = client
+        .get_active_turn(SessionActiveTurnRequest {
+            session_id: identity.session_id.clone(),
+        })
+        .await?
+        .active_turn
+        .context("Turn settled during reconnect")?;
+    ensure!(
+        snapshot.active_turn.identity == *identity
+            && snapshot.active_turn.state == expected_state
+            && !snapshot.active_turn.cancellation_requested
+            && snapshot.pending_input.as_ref() == pending,
+        "reconnect changed the active Turn or its pending input"
+    );
+    if pending.is_none() {
+        ensure!(
+            snapshot.last_event_seq > cursor.event_seq,
+            "missing tool replay gap"
+        );
+    }
+    let resumed = subscribe(client, identity, Some(cursor.event_id.clone())).await?;
+    eprintln!(
+        "gateway contract: reconnected {:?} at event {}, snapshot through {}",
+        snapshot.active_turn.state, cursor.event_seq, snapshot.last_event_seq
+    );
+    if let Some(input) = &snapshot.pending_input {
+        answer(client, identity, input).await?;
+    } else {
+        fs::write(dir.join("tool-resubscribed"), [])?;
+    }
+    Ok(resumed)
+}
+
 async fn turn(client: &mut impl GatewayClient, session: &str, prompt: &str) -> Result<()> {
     let mut request = start_turn_request(session, prompt, None);
     request.user_permission_mode = Some(UserPermissionMode::FullAccess);
     let ack = client.start_turn(request).await?;
     let identity = AgentTurnRef::new(session, ack.turn_id);
-    let mut sub = client
-        .open_timeline_stream(SubscribeTimelineRequest {
-            session_id: session.into(),
-            turn_id: Some(identity.turn_id.clone()),
-            since_event_id: None,
-            replay_limit: Some(100),
-            close_when_idle: None,
-            close_on_terminal: Some(true),
-        })
-        .await?;
+    let mut sub = subscribe(client, &identity, None).await?;
+    let mut observed = Vec::new();
+    let mut reconnected = false;
     let mut live = AgentEventReducer::new(identity.clone());
     let mut text = String::new();
-    let mut resumed = false;
     let terminal = loop {
         let item = sub.stream.recv().await?;
         ensure!(
             item.event.identity() == &identity,
             "stream crossed Turn boundary"
         );
+        observed.push(item.clone());
         let Some(event) = item.event.agent_event() else {
             continue;
         };
@@ -194,6 +283,10 @@ async fn turn(client: &mut impl GatewayClient, session: &str, prompt: &str) -> R
             Event::MessageBlockDelta(delta) => {
                 if let AgentMessageBlockDeltaContent::Text(part) = &delta.delta {
                     text.push_str(part);
+                    if prompt == "tool" && !reconnected && text == "starting tool " {
+                        sub = reconnect(client, sub, &item, None).await?;
+                        reconnected = true;
+                    }
                     if prompt == "cancel" && !part.is_empty() && text == "partial" {
                         let response = client
                             .interrupt_turn(InterruptTurnRequest {
@@ -209,16 +302,35 @@ async fn turn(client: &mut impl GatewayClient, session: &str, prompt: &str) -> R
                 }
             }
             Event::WaitingForInput(input) => {
-                ensure!(prompt == "question" && !resumed, "unexpected input request");
-                answer(client, &identity, input).await?;
-                resumed = true;
+                ensure!(
+                    prompt == "question" && !reconnected,
+                    "unexpected input request"
+                );
+                sub = reconnect(client, sub, &item, Some(input)).await?;
+                reconnected = true;
             }
             payload if payload.is_terminal() => break item,
             _ => {}
         }
     };
-    ensure!(resumed == (prompt == "question"), "missing WaitingForInput");
-    let turns = history(client, session).await?;
+    ensure!(
+        reconnected == matches!(prompt, "tool" | "question"),
+        "missing mid-Turn reconnect"
+    );
+    if reconnected {
+        let closed = sub
+            .stream
+            .recv_with_termination()
+            .await
+            .err()
+            .context("unexpected event after terminal")?;
+        ensure!(
+            closed.reason == SubscriptionTerminatedReason::Completed && closed.error.is_none(),
+            "unexpected stream termination: {:?}",
+            closed.reason
+        );
+    }
+    let turns = history(client, session, &observed).await?;
     let settled = turns
         .iter()
         .find(|item| item.identity == identity)
@@ -366,8 +478,13 @@ fn check_output(prompt: &str, text: &str, messages: &[AgentMessage]) -> Result<(
         calls == expected && tools == expected,
         "wrong tool calls or results"
     );
+    let prefix = if prompt == "tool" {
+        "starting tool "
+    } else {
+        ""
+    };
     ensure!(
-        reply == format!("confirmed {prompt}") && reply == text,
+        reply == format!("{prefix}confirmed {prompt}") && reply == text,
         "stream/history reply mismatch"
     );
     Ok(())
