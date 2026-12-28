@@ -677,6 +677,31 @@ async fn forced_child_interrupt_does_not_block_parent_settlement() {
     );
 }
 
+#[test]
+fn runtime_restores_the_env_mask_after_deletion() {
+    let home = PathBuf::from(&test_kernel_config().workspace_dir);
+    let env_file = TalosPaths::from_home(home.clone()).env_file;
+    std::fs::write(&env_file, "TALOS_TEST=keep").unwrap();
+    let expected = vec![abs_canonical(&env_file)];
+    assert_eq!(resolve_runtime_denied_roots(&env_file).unwrap(), expected);
+    assert_eq!(
+        std::fs::read_to_string(&env_file).unwrap(),
+        "TALOS_TEST=keep"
+    );
+
+    std::fs::remove_file(&env_file).unwrap();
+    assert_eq!(resolve_runtime_denied_roots(&env_file).unwrap(), expected);
+    assert_eq!(std::fs::metadata(&env_file).unwrap().len(), 0);
+
+    // A regular file in place of the home directory makes creation fail on every platform.
+    assert!(resolve_runtime_denied_roots(&env_file.join(".env")).is_err());
+
+    std::fs::remove_file(&env_file).unwrap();
+    std::fs::create_dir(&env_file).unwrap();
+    assert!(resolve_runtime_denied_roots(&env_file).is_err());
+    std::fs::remove_dir_all(home).unwrap();
+}
+
 #[tokio::test]
 async fn runtime_carries_session_workspace_and_project_into_sandbox_environment() {
     let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
@@ -1085,15 +1110,6 @@ async fn approved_bash_waits_for_the_active_reader_and_executes_once() {
             Ok(ToolOutputPayload::success_text("done"))
         }
     }
-    // This fixture skips Config::load. Linux needs the protected file to
-    // exist before it can mask it in the process sandbox.
-    let home = std::env::var_os("TALOS_HOME")
-        .filter(|home| !home.is_empty())
-        .expect("run via just test with an isolated TALOS_HOME");
-    talos_config::EnvSecretStore::new(TalosPaths::from_home(home.into()).env_file)
-        .ensure_file()
-        .expect("initialize the test home's protected env file");
-
     let release = Arc::new(Notify::new());
     let registry = Arc::new(ToolRegistry::new_with_sandbox(
         talos_tools_sandbox::test_sandbox(),
