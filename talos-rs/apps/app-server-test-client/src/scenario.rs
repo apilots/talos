@@ -27,7 +27,7 @@ impl Scenario {
         match value.unwrap_or("smoke") {
             "gateway-contract" => Ok(Self::GatewayContract),
             "smoke" => Ok(Self::Smoke),
-            "agents-e2e" | "personal-agents-e2e" => Ok(Self::AgentsE2e),
+            "agents-e2e" => Ok(Self::AgentsE2e),
             "malformed" => Ok(Self::Malformed),
             "replay" => Ok(Self::Replay),
             "multi-subscriber" => Ok(Self::MultiSubscriber),

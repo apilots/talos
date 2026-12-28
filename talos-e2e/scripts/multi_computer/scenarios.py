@@ -257,11 +257,11 @@ def _confirm_handoff(cluster, node_id, session, prompt, marker, via=None):
     events, outcome = cluster.events("alice", session, turn, node_id=node_id, via=via, primary=True)
     require(len(events) == 1, f"Expected one public Primary user message, got {len(events)}")
     require(outcome["requestId"] == turn and outcome["kind"] == "reply", f"Unexpected Primary outcome: {outcome}")
-    require(marker in outcome["text"], f"Personal Agent did not process handoff: {outcome!r}")
+    require(marker in outcome["text"], f"Agent did not process handoff: {outcome!r}")
 
 
 def collaboration(cluster):
-    """Verify cross-node standard Session <-> Personal Agent collaboration via talos-connections."""
+    """Verify cross-node standard Session <-> Agent collaboration via talos-connections."""
     cluster.start(require_model=True)
     talos_a = cluster.nodes["talos-a"]
     talos_b = cluster.nodes["talos-b"]
@@ -283,18 +283,18 @@ def collaboration(cluster):
     )
     require(hist_a_status == 200 and marker_a in str(hist_a), f"Talos A history missing marker: {hist_a}")
 
-    # 2. Create Personal Agent on Talos B via talos-connections Relay.
+    # 2. Create Agent on Talos B via talos-connections Relay.
     agent_b = cluster.create_agent(
         "alice",
         talos_b["node_id"],
         "reviewer-b",
         "Reviewer B",
-        description="Remote reviewer Personal Agent on Talos B",
+        description="Remote reviewer Agent on Talos B",
     )
     agent_b_conv_id = agent_b["summary"]["conversationSessionId"]
-    require(agent_b_conv_id, f"Talos B Personal Agent missing conversationSessionId: {agent_b}")
+    require(agent_b_conv_id, f"Talos B Agent missing conversationSessionId: {agent_b}")
 
-    # Verify Talos A can also discover Talos B's Personal Agent via talos-connections Relay.
+    # Verify Talos A can also discover Talos B's Agent via talos-connections Relay.
     agents_b_status, agents_b_body = cluster.node_http(
         "alice",
         talos_b["node_id"],
@@ -305,8 +305,8 @@ def collaboration(cluster):
     listed_b_ids = {item["agentRef"]["agentId"] for item in data(agents_b_body)["data"]}
     require("reviewer-b" in listed_b_ids, f"reviewer-b not visible in relayed /v1/agents: {agents_b_body}")
 
-    # 3. Standard Session on Talos A -> Personal Agent on Talos B via talos-connections Relay.
-    # Start turn on the Personal Agent's conversationSessionId via /v1/turns/start.
+    # 3. Standard Session on Talos A -> Agent on Talos B via talos-connections Relay.
+    # Start turn on the Agent's conversationSessionId via /v1/turns/start.
     _confirm_handoff(
         cluster,
         talos_b["node_id"],
@@ -316,19 +316,19 @@ def collaboration(cluster):
     )
     require(
         cluster.node_query("talos-b", "SELECT session_key FROM sessions WHERE session_key=?", (agent_b_conv_id,)),
-        "Talos B did not persist Personal Agent conversation session",
+        "Talos B did not persist Agent conversation session",
     )
 
-    # 4. Reverse direction: Personal Agent on Talos A + Standard Session on Talos B -> Talos A Personal Agent.
+    # 4. Reverse direction: Agent on Talos A + Standard Session on Talos B -> Talos A Agent.
     agent_a = cluster.create_agent(
         "alice",
         talos_a["node_id"],
         "planner-a",
         "Planner A",
-        description="Remote planner Personal Agent on Talos A",
+        description="Remote planner Agent on Talos A",
     )
     agent_a_conv_id = agent_a["summary"]["conversationSessionId"]
-    require(agent_a_conv_id, f"Talos A Personal Agent missing conversationSessionId: {agent_a}")
+    require(agent_a_conv_id, f"Talos A Agent missing conversationSessionId: {agent_a}")
 
     marker_b = f"HANDOFF_B2A_{uuid.uuid4().hex[:8]}"
     sess_b, text_b, _ = cluster.turn(
@@ -338,7 +338,7 @@ def collaboration(cluster):
     )
     require(marker_b in text_b, f"Talos B standard session missing marker: {text_b!r}")
 
-    # Route turn from Talos B's gateway through talos-connections Relay to Talos A's Personal Agent.
+    # Route turn from Talos B's gateway through talos-connections Relay to Talos A's Agent.
     _confirm_handoff(
         cluster,
         talos_a["node_id"],
@@ -349,10 +349,10 @@ def collaboration(cluster):
     )
     require(
         cluster.node_query("talos-a", "SELECT session_key FROM sessions WHERE session_key=?", (agent_a_conv_id,)),
-        "Talos A did not persist Personal Agent conversation session",
+        "Talos A did not persist Agent conversation session",
     )
 
-    # 5. Strict owner isolation: Bob cannot read or send to Alice's Personal Agents or Sessions.
+    # 5. Strict owner isolation: Bob cannot read or send to Alice's Agents or Sessions.
     for path, body in (
         (f"/v1/agents/reviewer-b?nodeId={talos_b['node_id']}", None),
         (f"/v1/sessions/{agent_b_conv_id}/send", {"clientRequestId": "bob-denied", "sessionId": agent_b_conv_id, "input": {"type": "text", "text": "hijack"}}),

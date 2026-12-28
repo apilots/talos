@@ -1,0 +1,8 @@
+{
+  "default": {
+    "commands": ["cargo", "python3"],
+    "python_modules": ["yaml"],
+    "binaries": ["app_server", "mockllm"]
+  },
+  "cases": {}
+}
