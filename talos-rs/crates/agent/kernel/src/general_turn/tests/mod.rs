@@ -956,6 +956,7 @@ fn build_ctx_with_stream_for_session(
         bound_agent_id: None,
         workspace_id: "w1".to_string(),
         project_root: None,
+        continuity_goal: None,
         input: UserInput {
             text: "hello".to_string(),
             file_ids: Vec::new(),

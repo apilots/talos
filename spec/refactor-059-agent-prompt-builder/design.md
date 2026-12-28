@@ -31,6 +31,12 @@ Keep [Service → Agents and Service → Harness](../feat-067-agent-work/modules
 
 [Service delivery](../../talos-rs/crates/orchestration/service/src/turns/work/dispatch.rs) carries only the current brief, trusted origin and selected files. The recipient builds its own prompt. Never forward the sending Session's prompt, transcript or private reasoning. Send enough context for a new recipient to understand the task. Follow-ups can refer to prior work in the target Session. A [Work continuation](../../talos-rs/crates/orchestration/store/src/execution/work/commit.rs) replaces the stored objective, so preserve the current goal and applicable constraints without copying the conversation.
 
+### Kernel continuity
+
+[Harness](../../talos-rs/crates/agent/harness/src/invocation/harness.rs) captures the original task text before rendering the private Provider input. A Primary user request or Work assignment supplies its own goal. A peer message, scheduled wake or joined result supplies no new goal text. Ordinary Sessions and approval responses keep the existing input path.
+
+The [Kernel](../../talos-rs/crates/agent/kernel/src/general_turn/run.rs) uses that text only for `recent_goal`. Tool summaries, verified evidence and failure state stay in the existing continuity record. The [shared prompt assembler](../../talos-rs/crates/common/prompt/src/assembler.rs) renders the record without interpreting Agent XML. The override is invocation-local. Previously recorded goals can appear until the next continuity update replaces them.
+
 ## Prefix reuse
 
 Follow the [Kernel region order](../../talos-rs/crates/common/prompt/src/regions.rs). Render from least to most variable. Each template has a byte-stable prefix shared across Agents, Teams and turns for that template version.

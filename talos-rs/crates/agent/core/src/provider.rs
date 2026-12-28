@@ -21,6 +21,8 @@ const SESSION_TURN_INPUT_CAPACITY: usize = 32;
 pub struct SessionTurnParams {
     pub context: AgentContext,
     pub initial_input: AgentMessage,
+    /// Original goal when initial_input includes private instructions. Empty for non-task deliveries.
+    pub continuity_goal: Option<String>,
     pub continuation: Option<AgentContinuationRef>,
     pub input: SessionTurnInputReceiver,
     pub events: AgentEventSink,

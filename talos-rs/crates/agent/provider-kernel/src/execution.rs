@@ -192,7 +192,7 @@ fn publication_available(provider: &KernelAgentProvider, context: &AgentContext)
 
 async fn build_request(
     provider: &KernelAgentProvider,
-    invocation: &SessionTurnParams,
+    invocation: &mut SessionTurnParams,
     projection: KernelInputProjection,
     continuation: Option<AgentKernelContinuation>,
     kernel_config: talos_config::AgentKernelConfig,
@@ -245,6 +245,7 @@ async fn build_request(
         workspace_id: context.session.workspace.workspace_id.clone(),
         working_directory: context.working_directory.clone(),
         input: projection.input,
+        continuity_goal: invocation.continuity_goal.take(),
         resolved_attachments,
         model_selection: context.model_selection.clone(),
         model: context.configured_model()?.clone(),

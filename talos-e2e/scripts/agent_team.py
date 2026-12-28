@@ -246,6 +246,14 @@ def main(case):
         index = next((i for i, (key, _) in enumerate(steps) if key in text), None)
         require(index is not None, f"Unexpected input while waiting for {[key for key, _ in steps]}")
         marker, answer = steps.pop(index)
+        if case == "topics":
+            system = "\n".join(_role_texts(body, "system"))
+            _, _, tail = system.partition("<region-name>recent_task_continuity</region-name>")
+            continuity = tail.partition("</prompt-region>")[0]
+            require("&lt;instructions&gt;" not in continuity, f"Agent prompt repeated at {marker}")
+            goal = {"result-proposal": "proposal", "private-followup": "private-proposal"}.get(marker)
+            if goal:
+                require(f"- recent_goal: {goal}" in continuity.splitlines(), f"Lost task at {marker}")
         if callable(answer):
             answer = answer(prompt)
         if isinstance(answer, dict) and "tool" in answer:

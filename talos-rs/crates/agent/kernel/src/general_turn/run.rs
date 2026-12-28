@@ -154,7 +154,8 @@ pub async fn run_general_turn_with_resume(
         crate::SessionStateUpdate::Compaction(next_session_compaction_state(&prompt_diagnostics)),
     )
     .await?;
-    if let Some(session_continuity) = build_session_continuity(input, &executed) {
+    let goal = ctx.continuity_goal.as_deref().unwrap_or(input);
+    if let Some(session_continuity) = build_session_continuity(goal, &executed) {
         stage_session_state_update(
             ctx,
             &prepared.session_id,
