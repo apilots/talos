@@ -98,19 +98,10 @@ impl SqliteExecutionStore {
         let json: Option<String> = sqlx::query_scalar("SELECT result_json FROM session_title_results WHERE session_id=? AND generation=? AND turn_id=?")
             .bind(&params.session.session_id).bind(generation as i64).bind(&params.identity.turn_id).fetch_optional(&mut *tx).await.map_err(database_error)?;
         let result: Option<AgentSessionTitleResult> = json.map(|json| decode(&json)).transpose()?;
-        if let Some(call) = result
-            .as_ref()
-            .and_then(|result| result.model_usage.as_ref())
-        {
-            Self::record_model_usage_in(
-                &mut tx,
-                &params.session,
-                talos_types::ModelUsageKind::Title,
-                call,
-            )
-            .await?;
-        }
         tx.commit().await.map_err(database_error)?;
+        if let Some(result) = &result {
+            self.record_title_usage(&params.session, result).await?;
+        }
         Ok(result)
     }
     pub async fn needs_session_title(&self, params: &AgentSessionTitleParams) -> TalosResult<bool> {
@@ -142,16 +133,18 @@ impl SqliteExecutionStore {
         sqlx::query("INSERT INTO session_title_results(session_id,generation,turn_id,result_json) VALUES(?,?,?,?)")
             .bind(&params.session.session_id).bind(generation as i64).bind(&params.identity.turn_id).bind(encode(result)?).execute(&mut *tx).await.map_err(database_error)?;
         tx.commit().await.map_err(database_error)?;
-        let mut tx = self.pool.begin().await.map_err(database_error)?;
+        self.record_title_usage(&params.session, result).await
+    }
+
+    async fn record_title_usage(
+        &self,
+        session: &AgentSessionContext,
+        result: &AgentSessionTitleResult,
+    ) -> TalosResult<()> {
         if let Some(call) = &result.model_usage {
-            Self::record_model_usage_in(
-                &mut tx,
-                &params.session,
-                talos_types::ModelUsageKind::Title,
-                call,
-            )
-            .await?;
+            self.record_memory_usage(session, talos_types::ModelUsageKind::Title, call)
+                .await?;
         }
-        tx.commit().await.map_err(database_error)
+        Ok(())
     }
 }
