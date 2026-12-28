@@ -101,9 +101,9 @@ pub struct Peer<'a> {
 pub struct WorkSummary {
     pub work_id: String,
     pub revision: u64,
-    pub objective: String,
+    pub title: Option<String>,
     pub project_id: Option<String>,
-    pub outcome: Option<String>,
+    pub reviewable: bool,
 }
 
 fn invalid() -> TalosError {
@@ -191,7 +191,7 @@ impl DecisionContext<'_> {
                                     && self.recent_work.iter().any(|work| {
                                         work.work_id == review.work_id
                                             && work.revision == review.revision
-                                            && work.outcome.is_some()
+                                            && work.reviewable
                                     })
                             })
                             && match request.purpose {

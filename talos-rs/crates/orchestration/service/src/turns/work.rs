@@ -34,9 +34,12 @@ pub(crate) fn decision_context<'a>(
             .map(|w| WorkSummary {
                 work_id: w.work_id.clone(),
                 revision: w.revision as u64,
-                objective: w.objective.clone(),
+                title: w
+                    .title
+                    .as_deref()
+                    .and_then(talos_types::normalize_session_title),
                 project_id: w.project_id.clone(),
-                outcome: w.outcome.clone(),
+                reviewable: w.reviewable,
             })
             .collect(),
     }

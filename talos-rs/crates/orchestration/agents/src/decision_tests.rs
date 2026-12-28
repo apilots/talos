@@ -66,9 +66,9 @@ fn review_requires_a_visible_completed_revision_and_never_grants_approval() {
         recent_work: vec![WorkSummary {
             work_id: "patch".into(),
             revision: 2,
-            objective: "Implement".into(),
+            title: Some("Implement".into()),
             project_id: None,
-            outcome: Some("Done".into()),
+            reviewable: true,
         }],
     };
     let request = r#"{"v":1,"action":"message","requests":[{"agentId":"turing","text":"Review","review":{"workId":"patch","revision":2}}]}"#;
@@ -80,7 +80,7 @@ fn review_requires_a_visible_completed_revision_and_never_grants_approval() {
     ] {
         assert!(context.decide(&invalid).is_err());
     }
-    context.recent_work[0].outcome = None;
+    context.recent_work[0].reviewable = false;
     assert!(context.decide(request).is_err());
 }
 
