@@ -157,6 +157,30 @@ pub struct EffectiveWorkspace {
 }
 
 impl crate::Config {
+    /// Resolve an admitted binding against the current layout after a Workspace move.
+    /// A removed Agent must never fall back to the wider User workspace.
+    pub fn resolve_bound_workspace(
+        &self,
+        workspace: &EffectiveWorkspace,
+        bound_agent_id: Option<&str>,
+    ) -> TalosResult<EffectiveWorkspace> {
+        let Some(agent_id) = bound_agent_id else {
+            return self.resolve_workspace(&workspace.workspace_id, &workspace.user_id);
+        };
+        let definition = self
+            .agent
+            .agents
+            .iter()
+            .find(|definition| definition.id.trim() == agent_id)
+            .ok_or_else(TalosError::authorization_denied)?;
+        self.resolve_scoped_agent_workspace(
+            &workspace.workspace_id,
+            &workspace.user_id,
+            agent_id,
+            definition.workspace_scope,
+        )
+    }
+
     /// Resolve workspace layout for a validated Agent definition.
     pub fn resolve_scoped_agent_workspace(
         &self,
