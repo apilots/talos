@@ -6,7 +6,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
-use talos_config::{AgentKernelConfig, TalosPaths};
+use talos_config::{AgentKernelConfig, EnvSecretStore, TalosPaths};
 use talos_error::{TalosError, TalosResult};
 use talos_memory::MemoryScope;
 use talos_run_control::{RunTaskCompletion, RunTaskGroup, SpawnError};
@@ -155,7 +155,7 @@ async fn build_tool_context(
             })
         })
         .collect::<TalosResult<Vec<_>>>()?;
-    let mut denied_roots = resolve_runtime_denied_roots()?;
+    let mut denied_roots = resolve_runtime_denied_roots(&TalosPaths::resolve().env_file)?;
     if let Some(checkout) = checkout {
         let path = checkout.path;
         let root = AbsolutePathBuf::new(path.clone())
@@ -217,27 +217,22 @@ async fn build_tool_context(
     }
 }
 
-fn resolve_runtime_denied_roots() -> TalosResult<Vec<AbsolutePathBuf>> {
-    let env_file = TalosPaths::resolve().env_file;
-    let env_file = if env_file.exists() {
-        std::fs::canonicalize(&env_file).map_err(|error| {
-            let diagnostic = format!("resolve protected env file {}: {error}", env_file.display());
-            TalosError::internal_with_source(
-                "Resolve protected env file; technical details were withheld.",
-                error,
-            )
-            .context(diagnostic)
-        })?
-    } else {
-        std::path::absolute(&env_file).map_err(|error| {
-            let diagnostic = format!("resolve protected env file {}: {error}", env_file.display());
-            TalosError::internal_with_source(
-                "Resolve protected env file; technical details were withheld.",
-                error,
-            )
-            .context(diagnostic)
-        })?
-    };
+fn resolve_runtime_denied_roots(env_file: &Path) -> TalosResult<Vec<AbsolutePathBuf>> {
+    // A sandbox mask needs an existing target even if the file was deleted after startup.
+    EnvSecretStore::new(env_file.to_path_buf()).ensure_file()?;
+    let env_file = env_file.canonicalize().map_err(|error| {
+        let diagnostic = format!("resolve protected env file {}: {error}", env_file.display());
+        TalosError::internal_with_source(
+            "Resolve protected env file; technical details were withheld.",
+            error,
+        )
+        .context(diagnostic)
+    })?;
+    if !env_file.is_file() {
+        return Err(TalosError::internal(
+            "The protected environment path must be a regular file.",
+        ));
+    }
     AbsolutePathBuf::new(env_file)
         .map(|path| vec![path])
         .map_err(|error| {
