@@ -221,9 +221,14 @@ async fn execution_titles_settle_usage_once_and_keep_failures_or_user_titles_non
             expected_title
         );
         let profile = service.read_profile(&actor).await.unwrap();
+        assert!(profile.usage_available);
         assert_eq!(
             profile.usage,
-            if paid { usage } else { TokenUsage::default() }
+            TokenUsage {
+                cache_creation_input_tokens: Some(0),
+                cache_read_input_tokens: Some(0),
+                ..if paid { usage } else { TokenUsage::default() }
+            }
         );
         assert!(service
             .events
