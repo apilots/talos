@@ -165,11 +165,12 @@ export function createUiSlice(set: UiSliceSetter): UiSlice {
       return { ...snapshot, workspaceOwner: owner, workspaceOpen: restoreOpen && snapshot.workspaceOpen, workspaceExpanded: false, workspaceAgentTabId: null };
     }),
     openWorkspaceWindow: (window) => updateWorkspace((state) => {
-      if ((window.kind === "subagents" || window.kind === "swarm") && (state.workspaceOwner?.context.kind !== "session" || state.workspaceOwner.context.sessionId !== window.sessionId)) return {};
+      if ((window.kind === "subagents" || window.kind === "swarm" || window.kind === "artifacts") && (state.workspaceOwner?.context.kind !== "session" || state.workspaceOwner.context.sessionId !== window.sessionId)) return {};
       const key = workspaceWindowKey(window);
       const existing = state.workspaceWindows.some(entry => workspaceWindowKey(entry) === key);
       const windows = existing ? state.workspaceWindows.map(entry => {
         if (workspaceWindowKey(entry) !== key) return entry;
+        if (window.kind === "artifacts") return window.nodeId ? window : entry;
         if (window.kind === "subagents") return { ...window, listRevision: state.workspaceFocusRevision + 1 };
         if (window.kind === "swarm") return window.create || window.swarmId ? window : entry;
         return "position" in window && window.position ? { ...entry, position: window.position } : entry;
@@ -209,7 +210,7 @@ export function createUiSlice(set: UiSliceSetter): UiSlice {
     }),
     closeWorkspaceFileWindows: (fileId, nodeId) => set((state) => {
       const matches = (window: WorkspaceWindow) =>
-        window.kind === "file"
+        (window.kind === "file" || window.kind === "fileDetails")
         && window.fileId === fileId
         && (nodeId === undefined || window.nodeId === undefined || window.nodeId === nodeId);
       const reconcile = (snapshot: WorkspaceSnapshot): WorkspaceSnapshot => {

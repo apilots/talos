@@ -66,6 +66,7 @@ describe("TalosClient artifacts", () => {
       client.artifacts.list(
         {
           sessionId: "s7",
+          fileId: "file-9",
           projectId: "proj-1",
           cursor: "cursor-1",
           limit: 20,
@@ -103,7 +104,7 @@ describe("TalosClient artifacts", () => {
     expect(request).toHaveBeenNthCalledWith(3, "http://localhost:8080/v1/artifacts");
     expect(request).toHaveBeenNthCalledWith(
       4,
-      "http://localhost:8080/v1/artifacts?sessionId=s7&projectId=proj-1&cursor=cursor-1&limit=20",
+      "http://localhost:8080/v1/artifacts?fileId=file-9&sessionId=s7&projectId=proj-1&cursor=cursor-1&limit=20",
       { signal: listController.signal },
     );
     expect(request).toHaveBeenNthCalledWith(

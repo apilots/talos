@@ -7,12 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileInfo } from "@talos/sdk-browser";
 
 import { useAppStore } from "@/shared/store/app-store";
-import { fileMetadataKey } from "../api";
-import { classifyFile, formatFileMeta, getFileExtension, useFilesPage } from "./useFilesPage";
+import { fileMetadataKey } from "../files/api";
+import { classifyFile, formatFileMeta, getFileExtension } from "../files/file-format";
+import { useCollection } from "./collection";
+import { useFileActions } from "./useFileActions";
 
 afterEach(cleanup);
 
-const selection = vi.hoisted(() => ({ nodeId: "local", cloud: { list: vi.fn(), read: vi.fn() } }));
+const selection = vi.hoisted(() => ({ nodeId: "local", cloud: { list: vi.fn() } }));
 
 const fileApi = vi.hoisted(() => ({
   upload: vi.fn(),
@@ -26,11 +28,7 @@ vi.mock("@/shared/api/client", () => ({
   getTalosClient: (target?: { nodeId?: string }) => ({ files: target?.nodeId === "remote-computer" ? selection.cloud : fileApi }),
 }));
 
-vi.mock("@/features/computers", () => ({ useSelectedComputerId: () => selection.nodeId }));
-
-vi.mock("@/features/chat/hooks/useChatQueries", () => ({
-  useConnectionKey: () => "test-connection",
-}));
+vi.mock("@/features/chat/hooks/chat-query-keys", () => ({ useConnectionKey: () => "test-connection" }));
 
 const FILE: FileInfo = {
   fileId: "file-1",
@@ -44,7 +42,7 @@ const FILE: FileInfo = {
   updatedAt: 1_776_393_847,
 };
 
-describe("useFilesPage", () => {
+describe("Artifact collections and file actions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     selection.nodeId = "local";
@@ -55,28 +53,15 @@ describe("useFilesPage", () => {
     fileApi.delete.mockResolvedValue({ fileId: FILE.fileId });
   });
 
-  it("loads server files and reads the selected file", async () => {
-    const { result } = renderHook(() => useFilesPage(), { wrapper: createQueryWrapper() });
-
-    await waitFor(() => expect(result.current.items).toEqual([FILE]));
-    act(() => result.current.selectFile(FILE.fileId));
-    await waitFor(() => expect(result.current.selectedFile).toEqual(FILE));
-
-    expect(fileApi.read).toHaveBeenCalledWith({ fileId: FILE.fileId });
-  });
-
   it("opens a remote Computer file library after browsing this computer's files", async () => {
     const report = { ...FILE, fileId: "remote-report", originalFilename: "cloud-report.png" };
     selection.cloud.list.mockResolvedValue({ data: [report], nextCursor: null });
-    selection.cloud.read.mockResolvedValue({ file: report });
-    const { result, rerender } = renderHook(() => useFilesPage(), { wrapper: createQueryWrapper() });
-    await waitFor(() => expect(result.current.items).toEqual([FILE]));
+    const { result, rerender } = renderHook(() => useCollection({ nodeId: selection.nodeId }, "all"), { wrapper: createQueryWrapper() });
+    await waitFor(() => expect(result.current.rows.map(row => row.file)).toEqual([FILE]));
 
     selection.nodeId = "remote-computer";
     rerender();
-    await waitFor(() => expect(result.current.items).toEqual([report]));
-    act(() => result.current.selectFile(report.fileId));
-    await waitFor(() => expect(result.current.selectedFile).toEqual(report));
+    await waitFor(() => expect(result.current.rows.map(row => row.file)).toEqual([report]));
   });
 
   it("loads additional pages with the returned cursor", async () => {
@@ -89,42 +74,24 @@ describe("useFilesPage", () => {
     fileApi.list
       .mockResolvedValueOnce({ data: [FILE], nextCursor: "next-page" })
       .mockResolvedValueOnce({ data: [secondFile], nextCursor: null });
-    const { result } = renderHook(() => useFilesPage(), { wrapper: createQueryWrapper() });
+    const { result } = renderHook(() => useCollection({ nodeId: selection.nodeId }, "all"), { wrapper: createQueryWrapper() });
 
-    await waitFor(() => expect(result.current.hasMore).toBe(true));
-    await act(async () => result.current.loadMore());
+    await waitFor(() => expect(result.current.query.hasNextPage).toBe(true));
+    await act(async () => result.current.query.fetchNextPage());
 
     expect(fileApi.list).toHaveBeenNthCalledWith(2, {
       cursor: "next-page",
       limit: 50,
     });
-    await waitFor(() => expect(result.current.items).toEqual([FILE, secondFile]));
-    expect(result.current.hasMore).toBe(false);
-  });
-
-  it("returns to the unfiltered file list from a selected file", async () => {
-    const { result } = renderHook(() => useFilesPage(), { wrapper: createQueryWrapper() });
-
-    await waitFor(() => expect(result.current.items).toEqual([FILE]));
-    act(() => {
-      result.current.setQuery("diagram");
-      result.current.setCategory("image");
-      result.current.selectFile(FILE.fileId);
-    });
-    await waitFor(() => expect(result.current.selectedFile).toEqual(FILE));
-
-    act(() => result.current.showAllFiles());
-
-    expect(result.current.query).toBe("");
-    expect(result.current.category).toBe("all");
-    expect(result.current.selectedFile).toBeNull();
+    await waitFor(() => expect(result.current.rows.map(row => row.file)).toEqual([FILE, secondFile]));
+    expect(result.current.query.hasNextPage).toBe(false);
   });
 
   it("uploads one browser file through the shared files API", async () => {
-    const { result } = renderHook(() => useFilesPage(), { wrapper: createQueryWrapper() });
+    const { result } = renderHook(() => useFileActions({ nodeId: "local" }), { wrapper: createQueryWrapper() });
     const data = new File(["content"], "notes.txt", { type: "text/plain" });
 
-    await act(async () => result.current.uploadFile(data));
+    await act(async () => result.current.upload.mutateAsync(data));
 
     expect(fileApi.upload).toHaveBeenCalledWith(
       {
@@ -142,12 +109,12 @@ describe("useFilesPage", () => {
   });
 
   it("updates tags and metadata and deletes through deterministic file requests", async () => {
-    const { result } = renderHook(() => useFilesPage(), { wrapper: createQueryWrapper() });
+    const { result } = renderHook(() => useFileActions({ nodeId: "local" }), { wrapper: createQueryWrapper() });
 
     await act(async () =>
-      result.current.updateFile(FILE.fileId, ["updated"], { source: "reviewed" }),
+      result.current.update.mutateAsync({ fileId: FILE.fileId, tags: ["updated"], metadata: { source: "reviewed" } }),
     );
-    await act(async () => result.current.deleteFile(FILE.fileId));
+    await act(async () => result.current.remove.mutateAsync(FILE.fileId));
 
     expect(fileApi.update).toHaveBeenCalledWith({
       fileId: FILE.fileId,
@@ -169,16 +136,21 @@ describe("useFilesPage", () => {
     });
     useAppStore.getState().openWorkspaceWindow({ kind: "file", fileId: FILE.fileId, nodeId: "local" });
     useAppStore.getState().openWorkspaceWindow({ kind: "file", fileId: "other-file", nodeId: "local" });
+    useAppStore.getState().openWorkspaceWindow({ kind: "fileDetails", fileId: FILE.fileId, nodeId: "local" });
+    const unresolved = fileMetadataKey("test-connection", FILE.fileId, { sessionId: "design" });
+    const remote = fileMetadataKey("test-connection", FILE.fileId, { nodeId: "other" });
+    queryClient.setQueryData(unresolved, { file: FILE });
+    queryClient.setQueryData(remote, { file: FILE });
     queryClient.setQueryData(fileMetadataKey("test-connection", FILE.fileId, { sessionId: undefined, nodeId: "local" }), { file: FILE });
 
-    const { result } = renderHook(() => useFilesPage(), { wrapper: createQueryWrapper(queryClient) });
-    await waitFor(() => expect(result.current.items).toEqual([FILE]));
-
-    await act(async () => result.current.deleteFile(FILE.fileId));
+    const { result } = renderHook(() => useFileActions({ nodeId: "local" }), { wrapper: createQueryWrapper(queryClient) });
+    await act(async () => result.current.remove.mutateAsync(FILE.fileId));
 
     expect(useAppStore.getState().workspaceWindows).toEqual([
       { kind: "file", fileId: "other-file", nodeId: "local" },
     ]);
+    expect(queryClient.getQueryData(unresolved)).toBeUndefined();
+    expect(queryClient.getQueryData(remote)).toEqual({ file: FILE });
     expect(queryClient.getQueryData(fileMetadataKey("test-connection", FILE.fileId, { sessionId: undefined, nodeId: "local" }))).toBeUndefined();
     expect(fileApi.read).not.toHaveBeenCalled();
     queryClient.clear();

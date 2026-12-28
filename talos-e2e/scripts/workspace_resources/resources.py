@@ -261,6 +261,8 @@ def run(cluster):
             require('data' not in metadata and metadata.get('error', {}).get('code') == 'permissionDenied', f'Non-owner read private Markdown metadata: {metadata}')
             denied = context.request.get(cluster.url + '/v1/files/' + file_id + '/content', headers={'Authorization': 'Bearer ' + cluster.users['bob']['access_token'], 'x-talos-computer': node_id})
             require(denied.status == 403, f'Non-owner read private Markdown content: {denied.status}')
+            # Wait for the Markdown cover before observing the separate workspace grant.
+            expect(page.get_by_role('button', name='workspace-review.md', exact=True).get_by_text('Workspace acceptance', exact=True)).to_be_attached()
             prepared_responses = []
             def record_prepared(response):
                 if response.url.endswith('/v1/file-previews') and response.request.method == 'POST':
@@ -268,7 +270,7 @@ def run(cluster):
             page.on('response', record_prepared)
             try:
                 with page.expect_request(lambda request: request.url.endswith('/v1/file-previews/read') and request.method == 'POST') as content_request:
-                    page.get_by_role('button', name='Open file', exact=True).click()
+                    page.get_by_role('button', name='workspace-review.md', exact=True).click()
             finally:
                 page.remove_listener('response', record_prepared)
             # StrictMode can prepare and retire a grant before the live mount reads.

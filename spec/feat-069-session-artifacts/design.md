@@ -1,6 +1,6 @@
 # From Files to Session Artifacts
 
-**feat-069 · Draft · 2026-12-27** · [Baseline ddbf56afc](https://github.com/apilots/talos/commit/ddbf56afc89439b9ab1c2e1f3e294f86b15e5eaa) · [Registry](../REGISTRY.md)
+**feat-069 · Draft · 2026-12-28** · [Baseline ddbf56afc](https://github.com/apilots/talos/commit/ddbf56afc89439b9ab1c2e1f3e294f86b15e5eaa) · [Registry](../REGISTRY.md)
 
 [Talos Client Stage 4](../feat-070-talos-client/stage-4.md) implements
 explicit Session publication, listing and File retrieval. Its
@@ -10,16 +10,16 @@ separates that scope from the UI and capture features below.
 ## User outcome
 
 An Agent edits source files, creates a local HTML demo and delivers a PDF.
-The checkout stays local. The user can preview the demo and choose **Save
-to Artifacts** if its type and export policy allow it. Only the deliberately
-delivered PDF gets a saved card by default. In a chat without a Project the
+The checkout stays local. The user can preview the demo as a live path.
+Only the deliberately delivered PDF gets a saved card by default.
+A later manual save flow can offer **Save to Artifacts** for eligible types. In a chat without a Project the
 same delivery contract applies. Attachments that the user uploads remain
 available alongside saved outputs.
 
 A committed revision opens from Web or Desktop after the original changes
 or disappears. A live link can expire. The source Computer remains online.
 
-**Proposed decision.** Rename the user-facing Files library to **Artifacts**. Keep Files
+**Accepted library decision.** Rename the user-facing Files library to **Artifacts**. Keep Files
 as the authorized byte service and attachment API. Store an immutable snapshot
 for each delivered revision and index it by Session and generation.
 **Publish success is the archive commit.** The owner can list, preview
@@ -30,8 +30,8 @@ online for remote operations.
 
 FEAT-070 Stage 4 delivers the first slice of this proposal. It covers
 single-file publication, authorized listing and the existing File read
-path. The library redesign, explicit revisions, media rendering and
-manual save flow are later product work. See [rollout](verification.md#implementation-order).
+path. The [library redesign](library.md) consumes this contract in Web and Desktop.
+Explicit revision selection, linked media and manual save are later product work. See [rollout](verification.md#implementation-order).
 
 | Contract | Questions answered |
 | --- | --- |
@@ -39,6 +39,7 @@ manual save flow are later product work. See [rollout](verification.md#implement
 | [Capture](capture.md) | What counts as output, how each producer supplies it, and when Talos may read source bytes |
 | [Provider capture](provider-capture.md) | How the built-in `artifacts` Skill and CLI call the public API with Talos or native ACP Session IDs |
 | [Persistence](persistence.md) | How capture survives retries, how revisions are published, and what clear, fork and deletion mean |
+| [Library](library.md) | Web and Desktop views, shared components, routing and rollout |
 | [Verification](verification.md) | What must work before rollout, including the Project and non-Project test matrix |
 
 All behavior below is proposed unless marked current. Scope includes ordinary
@@ -47,7 +48,7 @@ and both configured storage backends. Offline access, replication, cross-Compute
 search, public links, collaborative editing, hosting executable apps and a new
 storage backend are outside this change.
 
-## Current behavior and the gap
+## Original baseline and the gap
 
 The review also checked [main at b3d4a9e95](https://github.com/apilots/talos/commit/b3d4a9e95cd0d868714f50048a29c20446afb415).
 Service references use the relocated modules from that revision. The same
@@ -144,36 +145,13 @@ The draft uses these defaults throughout the acceptance criteria.
 
 ## User experience
 
-1. **Artifacts library.** Replace the Files navigation label and page title.
-   Keep the existing `/files` route and saved links. Default to **Saved**
-   with one latest revision per Artifact. **All files** preserves the complete
-   old file list, upload, filters, tags, metadata, deletion and attachment
-   picker. Add a Project filter and a separate “No Project” filter.
-   Show authorized Project and Session links. Include a Turn link only
-   with verified provenance. Existing files with unknown origin stay
-   unclassified.
-2. **Session.** Add an Artifacts panel to ordinary chat and the bound Agent
-   conversation. Reuse [FileLibrary](../../talos-app/web/src/features/files/FileLibrary.tsx)
-   and preserve access to inputs. Show saved outputs newest first by
-   publication, including those without a Turn. Show name, type, size and
-   revision. A verified Turn can also display a pinned message card.
-   Keep inline tool images separate.
-3. **During generation.** Show upload progress to the submitting client.
-   On success show the saved revision immediately. Report a failed upload
-   to that caller and keep successful siblings available. Distinguish
-   “Open live file” from “Open saved version” and user saves from Agent
-   submissions. Ordinary links stay live.
-4. **Actions.** Preview, download, choose a version, attach to another compatible
-   Turn, request a revision in the original Session and delete a revision with confirmation. Use existing MIME and attachment
-   checks for reuse. A previewable file may exceed model input limits.
-   TUI displays the pinned name, revision, file ID or failure reason. CLI and SDK
-   clients can list results and download the same bytes.
-5. **Updates.** Refresh the caller's library and Session on commit.
-   Other clients can fetch immediately. Refetch on focus and reconnect.
-   Where live invalidation is supported, signal it after publication,
-   deletion or a Session change. No terminal Timeline event is required.
-   Fetch once per visible history page. Discard stale responses across
-   accounts, Computers and generations.
+The [library design and implementation plan](library.md) defines the accepted
+Web and Desktop scope. Replace the Files UI at its existing route. Use the
+Session overview menu and its right workspace for conversation access.
+Personal uploads remain available under ALL. The optional `attachmentsOnly` filter on `file/list` and `GET /v1/files` selects direct user attachments before pagination. See [library filters](library.md#navigation-and-collection-ownership).
+
+Explicit version selection, manual save, linked media and verified Turn
+cards are later extensions. Keep live paths distinct from saved file IDs.
 
 ## Public API contract
 
@@ -233,6 +211,11 @@ Use the current Session history generation from the authorized history
 response or cursor for batch requests. Expose it additively if needed.
 
 ### Source and occurrence
+
+`ArtifactInfo` composes a nullable `FileInfo` with the publication, revision
+and Session provenance. It is the shared Rust and TypeScript list item.
+An optional `fileId` filter resolves a specific publication for details using
+the same list permissions, without depending on previously loaded pages.
 
 Every output has a server-derived [origin](persistence.md#provenance).
 Use one typed `ArtifactOrigin` in list, versions and batch responses.

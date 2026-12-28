@@ -8,8 +8,8 @@
 | --- | --- | --- |
 | FEAT-070 Stage 4 | Session publication, FileService commit, authorized list, preview and download | Run the immediate archive scenario below across Project and non-Project Sessions. Cover the core portions of A1–A8 and A14. |
 | FEAT-070 Stages 5–6 | Built-in `artifacts` Skill, launch context, real harness and sandbox checks | A11–A12 and provider evidence on each supported configuration |
+| [Library rollout](library.md) | Artifacts library, Session overview, details and shared preview | A9–A10 for shipped features in Web and Desktop. Revision selection is deferred. |
 | Later Artifacts features | Manual save, verified generators, version selection, media dependencies and Turn cards | Complete A2–A8, A13 and A14 for these extensions |
-| Product rollout | Library rename, Session panel and revision picker | A9–A10 in Web and Desktop |
 
 Gate publish and list together. Keep a single FileService and one preview
 stack. Existing File reads and uploads remain available throughout.
@@ -91,7 +91,7 @@ are baseline observations only. Never certify a native launcher from a mock.
 | A6 | **Lifecycle.** Recheck clear versus delete, verified fork prefix membership and idempotent fork retry, independent revision branches, stale base, Project deletion rules and explicit file deletion from an old client. Deleting an image breaks only that dependency and never substitutes another file. |
 | A7 | **Authorization.** Deny another account on the same Computer, forged artifact and file IDs, mismatched Session, stale generation, cursor reuse under different filters and cross-Computer confusion. Check read, delete, preview, dependencies and attachment reuse. No paths, credentials or object keys in new responses. |
 | A8 | **Compatibility and scale.** Generated schemas, transport parity, legacy client uploads and live path preview still work. For a long history prove Artifact queries use indexes without journal scans, one batched query per history page, stable pagination during publication and bounded memory. |
-| A9 | **UI.** Empty, loading, partial failure, unavailable dependency, deleted and paginated states. Verify reconnect, account switch, revision selection, keyboard navigation, mobile-width layouts, dark and light themes, localized copy and the existing Files route. |
+| A9 | **UI.** Check ALL by default, direct user Attachments and published Artifacts in both the library and the Session panel. Verify a reused publication can be sent as an attachment. Empty, loading, partial failure, unavailable dependency, deleted and paginated states. Verify reconnect, account switch, revision selection, keyboard navigation, mobile-width layouts, dark and light themes, localized copy and the existing Files route. |
 | A10 | **End to end.** Complete the release scenario, including original checksums and media identity. A mocked S3 operator constructor alone is insufficient. |
 | A11 | **Artifacts Skill.** One built-in resource shared across harnesses. Verify independent on-demand activation, native discovery or a single fallback, and idle behavior during ordinary edits. An ID alone never authorizes upload. |
 | A12 | **Adapters.** Run the provider evidence suite. Verify the `talos-cli` library through `talos` with no second runtime or interactive login. |

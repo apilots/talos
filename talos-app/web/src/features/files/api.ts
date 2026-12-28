@@ -15,6 +15,11 @@ export interface UploadFileRequest {
   onProgress?: (progress: FileUploadProgress) => void;
 }
 
+// An open file stays on its original Computer even when the current Session route changes.
+export function fileTarget({ nodeId, sessionId }: { nodeId?: string; sessionId?: string }) {
+  return nodeId ? { nodeId } : { sessionId };
+}
+
 export function fileListQueryKey(connectionKey: string) {
   return ["talos", connectionKey, "files"] as const;
 }

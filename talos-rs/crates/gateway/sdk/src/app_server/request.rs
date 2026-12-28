@@ -408,6 +408,9 @@ impl super::ComputerHttpTransport {
         let mut url = self.origin.join("v1/artifacts").map_err(http_error)?;
         {
             let mut pairs = url.query_pairs_mut();
+            if let Some(file_id) = &request.file_id {
+                pairs.append_pair("fileId", file_id);
+            }
             if let Some(session_id) = &request.session_id {
                 pairs.append_pair("sessionId", session_id);
             }

@@ -1,8 +1,9 @@
 import { useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
-import { ChevronRight, GitBranch, List } from "lucide-react";
+import { ChevronRight, GitBranch, Layers, List } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { useArtifactCollection } from "@/features/artifacts";
 import { AgentAvatar } from "@/features/agents";
 import { isActiveSubagent, useConnectionKey, useSubagents } from "@/features/chat";
 import { sessionCheckoutQuery } from "@/shared/api/session-checkout";
@@ -18,19 +19,20 @@ export function SubagentAvatar({ id, small }: { id: string; small?: boolean }) {
     className={small ? "!size-5" : "!size-6"} />;
 }
 
-export function SubagentsMenu({ sessionId, project }: { sessionId: string; project?: string }) {
+export function SubagentsMenu({ sessionId, project, nodeId }: { sessionId: string; nodeId?: string; project?: string }) {
   const { t } = useTranslation("chat");
   const [open, setOpen] = useState(false);
   const scope = useConnectionKey();
   const openWindow = useAppStore(state => state.openWorkspaceWindow);
   const { agents, query } = useSubagents(sessionId, open);
+  const artifacts = useArtifactCollection({ sessionId, nodeId }, "artifacts", open);
   const checkout = useQuery({ ...sessionCheckoutQuery(scope, sessionId), enabled: open && Boolean(project) });
   const branch = checkout.data?.checkout?.currentBranch?.replace(/^refs\/heads\//, "");
   const active = agents.filter(isActiveSubagent);
   const avatars = (active.length ? active : agents).slice(0, 9);
   return <Popover.Root open={open} onOpenChange={setOpen}>
     <Popover.Trigger asChild>
-      <Button variant="ghost" className="shrink-0 p-2 data-[state=open]:bg-selected" aria-label={t("subagents.overview")} title={t("subagents.overview")}>
+      <Button variant="ghost" className="shrink-0 rounded-full p-2 data-[state=open]:bg-selected" aria-label={t("subagents.overview")} title={t("subagents.overview")}>
         <List size={17} aria-hidden="true" />
       </Button>
     </Popover.Trigger>
@@ -53,6 +55,16 @@ export function SubagentsMenu({ sessionId, project }: { sessionId: string; proje
               <ChevronRight aria-hidden="true" className="ml-auto text-muted" size={15} />
             </button>
           </Popover.Close> : <p className="px-2 py-2 text-xs text-muted">{t(query.isPending ? "subagents.loading" : "subagents.empty")}</p>}
+        <div className="mt-2 border-t border-divider pt-2">
+          <Popover.Close asChild>
+            <button type="button" aria-label={t("files:pageLabel")} onClick={() => openWindow({ kind: "artifacts", sessionId, nodeId })}
+              className="flex min-h-10 w-full items-center gap-2 rounded-lg px-2 text-left hover:bg-hover focus-visible:ring-2 focus-visible:ring-brand">
+              <Layers size={16} aria-hidden />{t("files:pageLabel")}
+              <span className="ml-auto text-xs text-muted">{artifacts.supported && artifacts.query.isSuccess && <>{artifacts.count}{artifacts.query.hasNextPage && "+"}</>}</span>
+              <ChevronRight size={15} aria-hidden className="text-muted" />
+            </button>
+          </Popover.Close>
+        </div>
       </Popover.Content>
     </Popover.Portal>
   </Popover.Root>;

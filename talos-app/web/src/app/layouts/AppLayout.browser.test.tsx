@@ -34,6 +34,11 @@ it("binds previews opened on a fresh Settings page to the general workspace", ()
     workspaceWindows: state.workspaceWindows, workspaceActiveKey: state.workspaceActiveKey, workspaceOpen: true,
   });
 });
+it.each(["computerId=remote", "sessionId=design"])("opens a scoped library link before Computer selection (%s)", query => {
+  fixture.selectedId = undefined;
+  show(`/files?${query}`);
+  expect(screen.getByText("Page content")).toBeVisible();
+});
 it("binds right tabs to sessions and Files while retaining hidden webpage instances", () => {
   show();
   act(() => { useAppStore.getState().createWorkspaceWebpage(); useAppStore.getState().navigateWorkspaceWebpage(workspaceOwnerKey(useAppStore.getState().workspaceOwner!),useAppStore.getState().workspaceActiveKey!, "https://one.test/"); });
@@ -140,11 +145,11 @@ it("keeps the single application navigation operable inside the narrow sidebar m
 
 it("uses the existing router history for application back and forward navigation", () => {
  show();fireEvent.click(screen.getByRole("link",{name:"Files page"}));
- expect(within(screen.getByRole("banner",{name:"Application navigation"})).getByText("Files")).toBeInTheDocument();
+ expect(within(screen.getByRole("banner",{name:"Application navigation"})).getByText("Artifacts")).toBeInTheDocument();
  fireEvent.click(screen.getByRole("button",{name:"Back"}));
  expect(screen.getByText("Bound session")).toBeInTheDocument();
  fireEvent.click(screen.getByRole("button",{name:"Forward"}));
- expect(within(screen.getByRole("banner",{name:"Application navigation"})).getByText("Files")).toBeInTheDocument();
+ expect(within(screen.getByRole("banner",{name:"Application navigation"})).getByText("Artifacts")).toBeInTheDocument();
 });
 
 it("uses browser-style tab keyboard navigation and one new-tab entry", () => {

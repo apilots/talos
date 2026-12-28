@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { expect, it, vi } from "vitest";
 import { AppProtocol, TalosApiError } from "@talos/sdk-core";
 import { loop } from "@/features/automation/automation.test-support";
+import { MemoryRouter } from "react-router-dom";
 import { AgentDetails } from "./AgentDetails";
 
 const api = vi.hoisted(() => ({
@@ -68,13 +69,13 @@ it("previews the selected Agent memory without editing controls", async () => {
 });
 
 function nativeDetails(cache: QueryClient, sessionId: string | null = "s1", active = true, agentId = "reviewer") {
-  return <QueryClientProvider client={cache}>
+  return <QueryClientProvider client={cache}><MemoryRouter>
     <AgentDetails active={active} computer={{ displayName: "Local", available: true }} agent={{
       agentRef: { agentId, nodeId: "local" }, conversationSessionId: sessionId,
       name: "Reviewer", providerKind: "codex", enabled: true, available: true,
       definitionRevision: 1, system: false, activity: null, metadata: null,
     }} />
-  </QueryClientProvider>;
+  </MemoryRouter></QueryClientProvider>;
 }
 
 it("shows native output, cancels only the selected work kind and reads history on demand", async () => {

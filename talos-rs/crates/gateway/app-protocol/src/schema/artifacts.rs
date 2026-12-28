@@ -11,7 +11,7 @@ fn declarations() -> Vec<(String, String)> {
         talos_types::ArtifactListResponse,
         talos_types::ArtifactProjectState,
         talos_types::ArtifactStatus,
-        talos_types::ArtifactEntry,
+        talos_types::ArtifactInfo,
         talos_types::ArtifactOccurrence,
         talos_types::ArtifactOrigin,
         talos_types::ArtifactMedia,

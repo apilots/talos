@@ -479,6 +479,7 @@ export class TalosClient {
       }),
     list: (request: AppProtocol.FileListRequest = {}): Promise<AppProtocol.FileListResponse> => {
       const query = new URLSearchParams();
+      if (request.attachmentsOnly) query.set("attachmentsOnly", "true");
       if (request.sessionId !== undefined) query.set("sessionId", request.sessionId);
       if (request.cursor !== undefined) query.set("cursor", request.cursor);
       if (request.limit !== undefined) query.set("limit", String(request.limit));
@@ -517,6 +518,7 @@ export class TalosClient {
       options?: RequestControlOptions,
     ): Promise<AppProtocol.ArtifactListResponse> => {
       const query = new URLSearchParams();
+      if (request.fileId != null) query.set("fileId", request.fileId);
       if (request.sessionId != null) query.set("sessionId", request.sessionId);
       if (request.projectId != null) query.set("projectId", request.projectId);
       if (request.withoutProject != null) query.set("withoutProject", String(request.withoutProject));

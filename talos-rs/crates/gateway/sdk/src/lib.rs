@@ -73,7 +73,7 @@ pub use talos_types::talos::{
 pub use talos_types::RecoverTimelineRequest;
 pub use talos_types::{
     AgentPath, AgentProviderKind, AgentRef, AgentSendRequest, AgentTreeNode, AgentTreeSnapshot,
-    AgentTurnRef, ArtifactEntry, ArtifactListRequest, ArtifactListResponse, ArtifactMedia,
+    AgentTurnRef, ArtifactInfo, ArtifactListRequest, ArtifactListResponse, ArtifactMedia,
     ArtifactOccurrence, ArtifactOrigin, ArtifactProducer, ArtifactProjectState,
     ArtifactPublishRequest, ArtifactPublishResponse, ArtifactPublishStatus, ArtifactStatus,
     ArtifactTarget, AuthLogoutRequest, AuthLogoutResponse, AuthSessionClearRequest,
