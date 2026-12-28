@@ -230,14 +230,9 @@ export function useSessionGeneration(scopeKey: string): number {
   );
 }
 
-export function resetSessionGenerationRegistry(scopeKey?: string): void {
-  if (scopeKey === undefined) {
-    sessionGenerations.clear();
-    for (const listeners of generationListeners.values()) {
-      for (const listener of listeners) listener();
-    }
-  } else {
-    sessionGenerations.delete(scopeKey);
-    for (const listener of generationListeners.get(scopeKey) ?? []) listener();
+export function resetSessionGenerationRegistry(): void {
+  sessionGenerations.clear();
+  for (const listeners of generationListeners.values()) {
+    for (const listener of listeners) listener();
   }
 }
