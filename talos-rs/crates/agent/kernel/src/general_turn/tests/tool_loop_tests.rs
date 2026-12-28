@@ -733,11 +733,11 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
                         "question continuation".to_string(),
                     )),
                 },
-                vec![FunctionCall::new(
-                    "call-question",
-                    "AskUserQuestion",
-                    execution_mode_question_args(),
-                )],
+                ["call-question", "call-question-2", "call-question-3"]
+                    .map(|id| {
+                        FunctionCall::new(id, "AskUserQuestion", execution_mode_question_args())
+                    })
+                    .into(),
             ))
         })),
         tool_registry.clone(),
@@ -780,24 +780,6 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
         "s-question",
         None,
     );
-    let deferred_calls = ["call-question-2", "call-question-3"]
-        .into_iter()
-        .map(|call_id| {
-            FunctionCall::new(call_id, "AskUserQuestion", execution_mode_question_args())
-        })
-        .collect::<Vec<_>>();
-    let second_call = deferred_calls[0].clone();
-    let third_call = deferred_calls[1].clone();
-    let Some(Entry::Model { message, .. }) = context.entries.last_mut() else {
-        panic!("missing assistant")
-    };
-    message
-        .tool_calls
-        .as_mut()
-        .unwrap()
-        .extend(deferred_calls.clone());
-    pending.deferred_tool_calls = deferred_calls;
-    context.tool_call_count = 3;
     let replay_steer = crate::UserInput {
         text: REPLAY_STEER.to_string(),
         file_ids: Vec::new(),
@@ -807,80 +789,29 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
         ..prepared
     };
     inputs.pending.lock().unwrap().push(replay_steer.clone());
-    let result = execute_general_turn_loop_with_resume(
-        prepared.clone(),
-        Arc::new(NoopLlmProvider),
-        tool_registry,
-        &config,
-        context,
-        Some(question_resume(pending)),
-    )
-    .await
-    .expect("first answer should advance to the second question");
-    assert_eq!(result.stop_reason, StopReason::WaitingUserAction);
-    let pending = result
-        .pending_user_action
-        .expect("second question should remain pending");
-    assert_eq!(pending.call_id, second_call.id);
-    assert!(inputs.prepared.lock().unwrap().is_empty());
-    assert_eq!(
-        pending.deferred_inputs,
-        vec![steer.clone(), replay_steer.clone()]
-    );
-    assert_eq!(pending.deferred_tool_calls, vec![third_call.clone()]);
-    assert_eq!(
-        result
-            .context
-            .messages()
-            .find(|m| m.tool_calls.is_some())
-            .unwrap()
-            .reasoning_continuation,
-        Some(ReasoningContinuation::Text(
-            "question continuation".to_string()
-        ))
-    );
-    let context = result.context;
+    for (expected, remaining) in [("call-question-2", 1), ("call-question-3", 0)] {
+        let result = execute_general_turn_loop_with_resume(
+            prepared.clone(),
+            Arc::new(NoopLlmProvider),
+            tool_registry.clone(),
+            &config,
+            context,
+            Some(question_resume(pending)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.stop_reason, StopReason::WaitingUserAction);
+        pending = result.pending_user_action.unwrap();
+        assert_eq!(pending.call_id, expected);
+        assert_eq!(pending.deferred_tool_calls.len(), remaining);
+        assert_eq!(
+            pending.deferred_inputs,
+            [steer.clone(), replay_steer.clone()]
+        );
+        assert!(inputs.prepared.lock().unwrap().is_empty());
+        context = result.context;
+    }
 
-    let result = execute_general_turn_loop_with_resume(
-        prepared.clone(),
-        Arc::new(NoopLlmProvider),
-        Arc::new({
-            let registry = ToolRegistry::new();
-            talos_tools::register_core_local_tools(&registry);
-            registry
-        }),
-        &config,
-        context,
-        Some(question_resume(pending)),
-    )
-    .await
-    .expect("second answer should advance to the third question");
-    assert_eq!(result.stop_reason, StopReason::WaitingUserAction);
-    let pending = result
-        .pending_user_action
-        .expect("third question should remain pending");
-    assert_eq!(pending.call_id, third_call.id);
-    assert_eq!(
-        pending.deferred_inputs,
-        vec![steer.clone(), replay_steer.clone()]
-    );
-    assert!(inputs.prepared.lock().unwrap().is_empty());
-    assert!(pending.deferred_tool_calls.is_empty());
-    assert_eq!(
-        result
-            .context
-            .messages()
-            .find(|m| m.tool_calls.is_some())
-            .unwrap()
-            .reasoning_continuation,
-        Some(ReasoningContinuation::Text(
-            "question continuation".to_string()
-        ))
-    );
-    let context = result.context;
-
-    let registry = Arc::new(ToolRegistry::new());
-    talos_tools::register_core_local_tools(registry.as_ref());
     let result = execute_general_turn_loop_with_resume(
         prepared,
         Arc::new(ScriptedProvider::new("question", |round, request| {
@@ -944,7 +875,7 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
             );
             Ok(stop_response(request.model, "Proceeding with a plan."))
         })),
-        registry,
+        tool_registry,
         &config,
         context,
         Some(question_resume(pending)),

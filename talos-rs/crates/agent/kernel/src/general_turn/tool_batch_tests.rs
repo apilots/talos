@@ -250,39 +250,6 @@ fn repeated_approvals_preserve_only_the_unexecuted_tool_suffix() {
             serde_json::json!({"path": "README.md"}),
         ),
     ];
-    // In parallel mode B can complete while A waits, leaving only C unstarted.
-    let finished = ToolExecutionOutput {
-        action_id: None,
-        metrics: None,
-        call_id: calls[1].id.clone(),
-        tool_name: calls[1].name.clone(),
-        arguments: calls[1].arguments.clone(),
-        outcome: ToolDispatchOutcome::executed(ToolOutputPayload::success_text("done")),
-        is_error: false,
-    };
-    let gap = collect_bounded_tool_batch(vec![output.clone(), finished], &calls, 1024).unwrap();
-    let waiting = gap.pending_user_action.as_ref().unwrap();
-    assert_eq!(waiting.deferred_tool_calls, [calls[2].clone()]);
-    let mut context = TurnContext::default();
-    context
-        .entries
-        .push(ChatMessage::assistant_with_tool_calls("", calls.clone()).into());
-    context
-        .entries
-        .extend(gap.tool_messages.into_iter().map(Entry::from));
-    context.check_batch(waiting).unwrap();
-    context
-        .entries
-        .push(ChatMessage::tool(&calls[0].id, "Bash", "approved").into());
-    context.order_resumed_results().unwrap();
-    assert_eq!(
-        context
-            .messages()
-            .filter_map(|m| m.tool_call_id.as_deref())
-            .collect::<Vec<_>>(),
-        [calls[0].id.as_str(), calls[1].id.as_str()]
-    );
-
     let batch =
         collect_bounded_tool_batch(vec![output], &calls, 1024).expect("collect first approval");
 

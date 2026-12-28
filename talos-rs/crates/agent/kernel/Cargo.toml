@@ -27,8 +27,5 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true, features = ["v4", "v7", "serde"] }
 
-[dev-dependencies]
-talos-tools-sandbox = { workspace = true, features = ["test-support"] }
-
 [lints]
 workspace = true

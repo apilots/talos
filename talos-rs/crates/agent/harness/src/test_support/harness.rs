@@ -29,7 +29,6 @@ pub enum FakeMode {
     LargeHistory,
     Input,
     PendingInput,
-    LiveApproval,
     RejectInput,
     Waiting,
     LiveWaiting,
@@ -80,10 +79,7 @@ impl FakeProvider {
                 dynamic_input: true,
                 user_actions: if matches!(
                     mode,
-                    FakeMode::Waiting
-                        | FakeMode::LiveWaiting
-                        | FakeMode::WaitingOnInterrupt
-                        | FakeMode::LiveApproval
+                    FakeMode::Waiting | FakeMode::LiveWaiting | FakeMode::WaitingOnInterrupt
                 ) {
                     vec![
                         AgentUserActionKind::Question,
@@ -323,70 +319,6 @@ impl AgentSession for FakeSession {
                     }
                     () = turn.control.cancellation().requested() => interrupted(),
                 }
-            }
-            FakeMode::LiveApproval => {
-                use talos_types::{
-                    SandboxApprovalDecision, SandboxApprovalParams, SandboxApprovalPresentation,
-                    SandboxApprovalReason,
-                };
-                let message = turn.events.start_message(AgentMessageRole::Agent).await?;
-                let block = turn
-                    .events
-                    .start_block(
-                        &message,
-                        AgentMessageBlockContent::ToolCall(talos_agent_api::AgentToolCall {
-                            name: "Bash".into(),
-                            call_id: "write".into(),
-                            progress: vec![],
-                            arguments: talos_agent_api::AgentToolCallArguments::Complete {
-                                value: serde_json::json!({}).into(),
-                            },
-                        }),
-                    )
-                    .await?;
-                let release = self.provider.release.clone();
-                let reader = turn
-                    .control
-                    .tasks()
-                    .spawn(move |cancel| async move {
-                        cancel.requested().await;
-                        release.notify_one();
-                        talos_run_control::RunTaskCompletion::Confirmed(())
-                    })
-                    .unwrap();
-                let (reply, mut replies) = tokio::sync::mpsc::channel(1);
-                turn.events
-                    .request_action(
-                        talos_types::PendingUserAction {
-                            action_id: "approval".into(),
-                            call_id: "write".into(),
-                            item_id: Some(block.block_id().into()),
-                            state: talos_types::UserActionState::Pending,
-                            params: talos_types::UserActionParams::SandboxApproval(
-                                SandboxApprovalParams {
-                                    tool_name: "Bash".into(),
-                                    reason: SandboxApprovalReason::RiskyCommand,
-                                    presentation: SandboxApprovalPresentation::Command {
-                                        command: "printf x".into(),
-                                        cwd: "/workspace".into(),
-                                        risk_summary: None,
-                                    },
-                                    available_decisions: vec![
-                                        SandboxApprovalDecision::AllowOnce,
-                                        SandboxApprovalDecision::Deny,
-                                        SandboxApprovalDecision::Cancel,
-                                    ],
-                                },
-                            ),
-                        },
-                        reply,
-                    )
-                    .await?;
-                if replies.recv().await.is_some() {
-                    self.provider.input_received.store(true, Ordering::Release);
-                }
-                reader.await.unwrap();
-                interrupted()
             }
             FakeMode::PendingInput => {
                 let _delivery = turn

@@ -550,25 +550,3 @@ async fn session_cache_isolates_owner_and_workspace_root() {
         .unwrap();
     assert_eq!(harness.cached_session_count(), 3);
 }
-
-#[tokio::test]
-async fn live_approval_cancel_stops_in_flight_work_without_replaying_the_tool() {
-    let provider = FakeProvider::new(FakeMode::LiveApproval);
-    let (_directory, harness) = harness_fixture(provider.clone()).await;
-    let identity = AgentTurnRef::new("session-1", "approval");
-    let (mut events, settlement) = harness.begin_turn(identity.clone()).await;
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !matches!(events.recv().await.unwrap().payload, AgentEventPayload::UserActionRequested(_)) {}
-        let mut cancel = input_params(&identity, "cancel");
-        cancel.input = super::test_support::response_params(identity, "cancel", "approval").input;
-        cancel.input.blocks[0].content = talos_agent_api::AgentMessageBlockContent::UserContent(
-            talos_agent_api::AgentUserContent::UserActionResponse {
-                action_id: "approval".into(),
-                response: talos_types::UserActionResponse::SandboxApproval(talos_types::SandboxApprovalDecision::Cancel),
-            });
-        harness.submit_input(cancel).await.unwrap().permit.consume().await.unwrap();
-        provider.release.notified().await;
-        assert!(matches!(settlement.recv().await.unwrap(), AgentRunSettlement::Finished {result: Err(e), ..} if e.is_code(talos_error::ErrorCode::Cancelled)));
-        assert!(!provider.input_received.load(Ordering::Acquire));
-    }).await.unwrap();
-}

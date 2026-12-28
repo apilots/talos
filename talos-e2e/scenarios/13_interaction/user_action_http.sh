@@ -14,15 +14,27 @@ build_binaries
 if is_e2e_mock_case; then
   # Compare full model requests against a fixed catalog. The optional browser
   # plugin can finish installation between the two server processes.
+  export REPORT_SKILL="${TALOS_E2E_TMP_ROOT}/test-skills/report-review/SKILL.md"
+  mkdir -p "$(dirname "$REPORT_SKILL")"
+  cat > "$REPORT_SKILL" <<'SKILL'
+---
+name: report-review
+description: Review a private report.
+---
+Keep the evidence tagged REPORT_REVIEW_POLICY_V1.
+SKILL
   template="${TALOS_TEST_CONFIG_TEMPLATE:-${REPO_ROOT}/conf/talos-dev.yaml}"
   export TALOS_TEST_CONFIG_TEMPLATE="${TALOS_E2E_TMP_ROOT}/interaction.yaml"
-  python3 - "$template" "$TALOS_TEST_CONFIG_TEMPLATE" <<'PY'
+  python3 - "$template" "$TALOS_TEST_CONFIG_TEMPLATE" "$REPORT_SKILL" <<'PY'
 import sys
 from pathlib import Path
 import yaml
 
 config = yaml.safe_load(Path(sys.argv[1]).read_text())
 config["agent"]["kernel"]["tools"]["enable_mcp_tools"] = False
+config["agent"]["kernel"]["plugins"]["roots"] = [
+    {"kind": "skill", "path": str(Path(sys.argv[3]).parent.parent), "read_only": True}
+]
 Path(sys.argv[2]).write_text(yaml.safe_dump(config, sort_keys=False))
 PY
 fi
@@ -83,7 +95,10 @@ text = (
     f"{os.environ['COMMAND']}. Do not call any other tool. "
     f"After the tool result, respond with exactly {os.environ['MARKER']}"
 )
-print(json.dumps({"input": {"content": [{"type": "text", "text": text}]}}))
+content = [{"type": "text", "text": text}]
+if os.environ["NOTE"]:
+    content.append({"type": "skillSelection", "name": "report-review", "path": os.environ["REPORT_SKILL"]})
+print(json.dumps({"input": {"content": content}}))
 PY
 }
 
@@ -169,9 +184,10 @@ assert messages, result
 if os.environ["CASE_NAME"] == "steer_across_approval":
     blocks = [block["content"] for message in messages for block in message["blocks"]]
     users = [b["data"] for b in blocks if b["type"] == "userContent"]
-    assert [item["type"] for item in users] == ["text", "text", "userActionResponse"]
+    assert [item["type"] for item in users] == ["text", "skillSelection", "text", "userActionResponse"]
     assert "PRIVATE_REPORT_OK" in users[0]["text"]
-    assert users[1]["text"] == "Keep the report private."
+    assert users[1]["name"] == "report-review"
+    assert users[2]["text"] == "Keep the report private."
     calls = [b["data"] for b in blocks if b["type"] == "toolCall"]
     results = [b["data"] for b in blocks if b["type"] == "toolResult"]
     assert [call["name"] for call in calls] == ["Read", "ToolSearch", "Bash"]
@@ -348,12 +364,11 @@ run_sandbox_approval() {
   local marker="$3"
   local side_effect="${APPROVAL_WORKSPACE}/${case_name}-marker"
   local command payload ack_json turn_id pending action_id waiting_event_id
-  local submit_payload note="${4:-}" redirect=">"
+  local submit_payload note="${4:-}"
 
   rm -f "${side_effect}"
   # Append so a replay would leave a second marker.
-  if [[ -n "$note" ]]; then redirect=">>"; fi
-  command="test ! -s '${TALOS_HOME}/.env' && printf '${case_name}' ${redirect} '${side_effect}'"
+  command="test ! -s '${TALOS_HOME}/.env' && printf '${case_name}' >> '${side_effect}'"
   if [[ -n "$note" ]]; then command+=" && echo approved"; fi
   payload="$(build_approval_payload "${command}" "${marker}" "$note")"
   start_user_action_turn "$case_name" "$payload" ack_json turn_id pending "$note"

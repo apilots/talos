@@ -287,9 +287,9 @@ image budget drops the image. Do not persist a second image list.
    A pending call has no result yet. Use the batch collector's actual outputs.
    Within the open assistant exchange every call belongs to exactly one of
    completed, waiting or never started. Validate the partition. Keep never
-   started calls in original order. In parallel mode a later Read may
-   finish while an earlier call waits. Slicing by the waiting index would
-   replay it. IDs may recur in later rounds.
+   started calls in original order. Earlier reads can finish while a
+   later call awaits a decision. That decision blocks new dispatches.
+   IDs may recur in later rounds.
 3. **Wait.** Keep the open assistant message and completed results in place.
    Ensure the unresolved calls agree with the pending execution work.
    Move input accepted behind that batch into existing `deferred_inputs`
@@ -387,7 +387,7 @@ and incidental timing. Preserve semantic ordering and call IDs.
 | Case | Required evidence |
 | --- | --- |
 | Report plus steer, Read and Bash approval | Inspect the original User task, already-applied steer and exact Read result before approval. After approval retain that order and add one matching Bash result. One command effect, same Turn and terminal history. |
-| Live interaction and handoff | Hold a parallel read open. Submit a question followed by a form before releasing it. Repeat with drain before the form reply, verify the same action ID after restart and one receipt per tool. Exercise an actual Bash approval overlapping a held read and verify one command effect. |
+| Live interaction and handoff | Hold a parallel read open. Submit a question followed by a form before releasing it. Repeat with drain before the form reply, verify the same action ID after restart and one receipt per tool. Approve a scoped Write while a read is active and verify isolation. Cancel a live Bash approval with a reader active and another tool queued. |
 | Multiple approvals, questions, forms and dynamic results | Two calls in one batch and separate rounds retain all receipts. Original assistant text and protocol fields survive. Cover streamed and collected dispatch, denial and cancellation. |
 | Files and Skills | Original and live File IDs resolve under current authority after restart. Deferred inputs appear only after the batch. Same-name Skills respect paths. Changed active sources fail before dispatch. No leakage to the next Turn. |
 | Budget and continuity | Trimming, expired memory, tool images, retained upload IDs, forced finalization, repeated IDs, metrics and guard behavior match the uninterrupted path. Boundaries produce durable outcomes. |
@@ -396,7 +396,8 @@ and incidental timing. Preserve semantic ordering and call IDs.
 
 ### Divide the proof between existing tests
 
-The HTTP case restarts Server before approval. It compares the full
+The HTTP case selects a local Skill by path, verifies its body appears
+exactly once, and restarts Server before approval. It compares the full
 model message prefix and tool definitions across the wait, checks the
 approved call and result, and verifies ordered terminal history and a
 single command effect. ToolSearch must activate a deferred tool and
@@ -413,7 +414,7 @@ Keep the fixture inputs stable including effective permissions. Use a real
 host process restart in the HTTP acceptance run to catch process-local
 state such as deferred tools that a second Provider in one process retains.
 
-Exercise a parallel gap (waiting A, completed B, untouched C), a ToolSearch
+Exercise a live approval (running A, waiting B, queued C), a ToolSearch
 activation across process restart, duplicate file references across trimmed
 inputs, file drift, forced finalization with expired memory and a resumed
 over-budget prompt followed by an independent small Turn. Reuse existing

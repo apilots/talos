@@ -1063,7 +1063,7 @@ async fn checkout_change_updates_later_tool_directory_and_sandbox_roots() {
 }
 
 #[tokio::test]
-async fn sandbox_approval_overlaps_an_active_read_and_replays_the_grant_once() {
+async fn approved_write_waits_for_the_active_reader_before_entering_the_handler() {
     struct ReadGate(Arc<Notify>);
     #[async_trait]
     impl Tool for ReadGate {
@@ -1086,9 +1086,7 @@ async fn sandbox_approval_overlaps_an_active_read_and_replays_the_grant_once() {
         }
     }
     let release = Arc::new(Notify::new());
-    let registry = Arc::new(ToolRegistry::new_with_sandbox(
-        talos_tools_sandbox::test_sandbox(),
-    ));
+    let registry = Arc::new(ToolRegistry::new());
     register_core_local_tools(&registry);
     registry.register(Arc::new(ReadGate(release.clone())));
     let mut context = test_execution_context();
@@ -1098,7 +1096,11 @@ async fn sandbox_approval_overlaps_an_active_read_and_replays_the_grant_once() {
     config.tools.sandbox_policy.user_permission_mode =
         talos_config::ToolUserPermissionModeConfig::AskForApproval;
     let workspace = Path::new(&config.workspace_dir).canonicalize().unwrap();
+    // A write outside the allowed root requires a real sandbox decision.
     let marker = workspace.join("approved");
+    let allowed = workspace.join("allowed");
+    std::fs::create_dir(&allowed).unwrap();
+    config.workspace_dir = allowed.display().to_string();
     let mode = crate::KernelExecutionSettings::try_from(&*config)
         .unwrap()
         .tool_execution_mode;
@@ -1107,11 +1109,7 @@ async fn sandbox_approval_overlaps_an_active_read_and_replays_the_grant_once() {
         StreamingToolScheduler::new(mode, config.tool_parallelism, context, registry, Some(tx));
     let calls = [
         tool_call("read", "echo_test", json!({})),
-        tool_call(
-            "write",
-            "Bash",
-            json!({"command": format!("printf x >> '{}'", marker.display())}),
-        ),
+        tool_call("write", "Write", json!({"path": marker, "content": "x"})),
     ];
     for (index, call) in calls.into_iter().enumerate() {
         scheduler
@@ -1119,6 +1117,7 @@ async fn sandbox_approval_overlaps_an_active_read_and_replays_the_grant_once() {
             .await
             .unwrap();
     }
+    let active = scheduler.active.clone();
     let respond = async {
         while let Some(event) = rx.recv().await {
             if let AgentKernelEventPayload::UserActionRequest(action) = event.payload {
@@ -1132,6 +1131,13 @@ async fn sandbox_approval_overlaps_an_active_read_and_replays_the_grant_once() {
                     ))
                     .await
                     .unwrap();
+                // Cross the live reply handoff first. Tokio grants this read
+                // after the pending action drops its queued write request.
+                drop(active.read().await);
+                while active.try_read().is_ok() {
+                    tokio::task::yield_now().await;
+                }
+                assert!(!marker.exists());
                 release.notify_one();
                 return;
             }

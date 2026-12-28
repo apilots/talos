@@ -193,26 +193,23 @@ def _interaction_handler(
                     return {"tool": {"id": "call_report_search", "name": "ToolSearch", "arguments": {"query": "TodoWrite"}}}
                 require_tool(case_id, body, "TodoWrite")
                 pending = state["pending_call_id"]
-                context = [
-                    msg for msg in body["messages"]
-                    if (msg["role"] == "user" and _message_text(msg["content"]) in (last_user, steer))
-                    or (msg["role"] == "tool" and msg.get("tool_call_id") in ("call_report_read", pending))
-                ]
                 if pending:
-                    if context[:-1] != state["report_context"]:
-                        raise AssertionError(f"{case_id}: approval changed the report context")
                     before = state["report_messages"]
                     if body["messages"][:-2] != before or body.get("tools") != state["report_tools"]:
                         raise AssertionError(f"{case_id}: model messages or available tools changed at resume")
-                    calls = body["messages"][-2].get("tool_calls", [])
-                    if [call["id"] for call in calls] != [pending]:
+                    assistant, result = body["messages"][-2:]
+                    if assistant["role"] != "assistant" or result["role"] != "tool":
+                        raise AssertionError(f"{case_id}: expected a completed assistant/tool exchange")
+                    if [call["id"] for call in assistant.get("tool_calls", [])] != [pending]:
                         raise AssertionError(f"{case_id}: missing approved assistant call")
-                    tool_results = context[-1:]
+                    tool_results = [result]
                 else:
-                    _, content = assert_file_read_ok(case_id, _match_tool_result(case_id, context, "call_report_read"))
-                    if len(context) != 3 or "PRIVATE_REPORT_17" not in content:
+                    reads = [m for m in body["messages"] if m["role"] == "tool" and m.get("tool_call_id") == "call_report_read"]
+                    _, content = assert_file_read_ok(case_id, _match_tool_result(case_id, reads, "call_report_read"))
+                    if len(reads) != 1 or "PRIVATE_REPORT_17" not in content:
                         raise AssertionError(f"{case_id}: expected one report read before approval")
-                    state["report_context"] = context
+                    if sum(_message_text(m.get("content")).count("REPORT_REVIEW_POLICY_V1") for m in body["messages"]) != 1:
+                        raise AssertionError(f"{case_id}: expected the selected Skill body exactly once")
                     state["report_messages"] = list(body["messages"])
                     state["report_tools"] = body.get("tools")
                     tool_results = []

@@ -325,7 +325,7 @@ class TuiAppServerAndInteractionTests(unittest.TestCase):
             self.assertEqual(h(_req([{"role": "user", "content": ap}, {"role": "tool", "tool_call_id": ac["tool"]["id"], "content": result_json}], tools=["Bash"])), {"text": marker})
         report = ("Read report.txt first. Then Call Bash exactly once with this exact command: "
                   "echo done. Do not call any other tool. After the tool result, respond with exactly PRIVATE_REPORT_OK")
-        messages = [{"role": "user", "content": report}]
+        messages = [{"role": "system", "content": "REPORT_REVIEW_POLICY_V1"}, {"role": "user", "content": report}]
         with TemporaryDirectory() as directory, patch.dict(os.environ, TALOS_E2E_TMP_ROOT=directory):
             (Path(directory) / "steer-admitted").touch()
             read = h(_req(messages, tools=["Read"]))["tool"]
