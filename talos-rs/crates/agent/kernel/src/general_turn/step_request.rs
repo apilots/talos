@@ -9,32 +9,24 @@ pub fn build_general_turn_step_request(
     retrieved_memory_max_items: usize,
     retrieved_memory_max_chars: usize,
 ) -> GeneralTurnStepRequest {
-    let mut messages = prepared.messages.clone();
-    messages.extend_from_slice(&state.messages);
-    // A tool result can expire between model rounds without triggering context trimming.
-    let now = Utc::now().timestamp();
-    for message in &mut messages {
-        if message.role == Role::Tool {
-            filter_expired_memory(message, now);
-        }
-    }
-    if let Some(retrieved) = talos_prompt::render_retrieved_memories(
-        &state.retrieved_memories,
+    let mut messages = model_messages(
+        prepared,
+        state,
         retrieved_memory_max_items,
         retrieved_memory_max_chars,
-    ) {
-        messages.push(retrieved);
-    }
+    );
 
     // Give a long tool-driven turn another chance to report meaningful progress.
-    if state.started_at.elapsed().as_secs() >= 30
+    if state.started_at.elapsed().as_millis() + u128::from(state.context.elapsed_duration_ms)
+        >= 30_000
         && state
-            .messages
-            .last()
+            .context
+            .messages()
+            .next_back()
             .is_some_and(|message| message.role == Role::Tool)
         && !state
-            .messages
-            .iter()
+            .context
+            .messages()
             .any(|message| message.role == Role::Assistant && !message.content.trim().is_empty())
     {
         messages.push(
@@ -49,7 +41,7 @@ pub fn build_general_turn_step_request(
             && window.effective_prompt_budget > 0
             && super::working_context::estimate_messages_tokens(&messages)
                 .saturating_add(prepared.attachment_tokens)
-                .saturating_add(state.active_turn_attachment_tokens)
+                .saturating_add(state.context.attachment_tokens())
                 > window.effective_prompt_budget
         {
             messages.pop();
@@ -58,7 +50,7 @@ pub fn build_general_turn_step_request(
 
     GeneralTurnStepRequest {
         trajectory: prepared.trajectory.clone(),
-        round: state.round,
+        round: state.context.round,
         call_mode: KernelModelCallMode::WorkingLoop,
         model: prepared.selected_model.clone(),
         max_tokens: prepared.max_output_tokens,
@@ -107,4 +99,30 @@ fn filter_expired_memory(message: &mut ChatMessage, now: i64) {
     // The original summary may itself contain a preview of the expired content.
     let payload = talos_tools::output_budget::model_payload_from_envelope(&output.envelope());
     message.content = talos_tools::output_budget::bounded_json(payload, message.content.len());
+}
+
+pub(super) fn model_messages(
+    prepared: &PreparedGeneralTurn,
+    state: &GeneralTurnLoopState,
+    retrieved_memory_max_items: usize,
+    retrieved_memory_max_chars: usize,
+) -> Vec<ChatMessage> {
+    let mut messages = prepared.messages.clone();
+    messages.extend(state.context.messages().cloned());
+    // A tool result can expire between model rounds without triggering context trimming.
+    let now = Utc::now().timestamp();
+    for message in &mut messages {
+        if message.role == Role::Tool {
+            filter_expired_memory(message, now);
+        }
+    }
+    if let Some(retrieved) = talos_prompt::render_retrieved_memories(
+        &state.context.retrieved_memories,
+        retrieved_memory_max_items,
+        retrieved_memory_max_chars,
+    ) {
+        messages.push(retrieved);
+    }
+
+    messages
 }

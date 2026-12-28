@@ -813,6 +813,25 @@
           "type": "object"
         },
         {
+          "description": "A live interaction while other tools still run. No invocation settlement.",
+          "properties": {
+            "data": {
+              "$ref": "#/definitions/AgentPendingInput"
+            },
+            "type": {
+              "enum": [
+                "userActionRequested"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "data": {
               "$ref": "#/definitions/AgentPendingInput"
@@ -17703,6 +17722,24 @@
             "method": {
               "enum": [
                 "timeline/message/completed"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/TimelineEventNotification"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "timeline/userActionRequested"
               ],
               "type": "string"
             },

@@ -517,6 +517,7 @@ async fn prepare_general_turn(
     ctx.memory_progress_store = dream_memory_store.clone();
     super::prepare_general_turn(
         ctx,
+        &mut TurnContext::default(),
         agent_name,
         agent_description,
         input,

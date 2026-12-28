@@ -123,6 +123,7 @@ pub struct ToolContext {
     command_risk_assessor: Option<Arc<dyn CommandRiskAssessor>>,
     cancellation: Option<InvocationCancellation>,
     parallel_execution: bool,
+    dispatch_gate: Option<Shared<BoxFuture<'static, ()>>>,
 }
 
 macro_rules! option_accessors {
@@ -229,6 +230,7 @@ impl ToolContext {
             command_risk_assessor: None,
             cancellation: None,
             parallel_execution: false,
+            dispatch_gate: None,
         }
     }
 
@@ -255,6 +257,25 @@ impl ToolContext {
         match self.tool_environment.as_deref() {
             Some(environment) => environment.search_path(&roots),
             None => ToolEnvironment::inherited().search_path(&roots),
+        }
+    }
+
+    /// Complete ordered policy admission before entering the handler.
+    pub fn with_dispatch_gate(mut self, gate: impl Future<Output = ()> + Send + 'static) -> Self {
+        self.dispatch_gate = Some(gate.boxed().shared());
+        self
+    }
+
+    pub(crate) async fn enter_handler(&mut self) -> talos_error::TalosResult<()> {
+        let Some(gate) = self.dispatch_gate.take() else {
+            return Ok(());
+        };
+        tokio::select! {
+            biased;
+            () = wait_for_cancellation(self.cancellation()) => Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::Cancelled, "Tool dispatch was cancelled",
+            )),
+            () = gate => Ok(()),
         }
     }
 

@@ -11,6 +11,21 @@ require_command python3
 require_e2e_llm_key "user_action_real_llm_precheck"
 
 build_binaries
+if is_e2e_mock_case; then
+  # Compare full model requests against a fixed catalog. The optional browser
+  # plugin can finish installation between the two server processes.
+  template="${TALOS_TEST_CONFIG_TEMPLATE:-${REPO_ROOT}/conf/talos-dev.yaml}"
+  export TALOS_TEST_CONFIG_TEMPLATE="${TALOS_E2E_TMP_ROOT}/interaction.yaml"
+  python3 - "$template" "$TALOS_TEST_CONFIG_TEMPLATE" <<'PY'
+import sys
+from pathlib import Path
+import yaml
+
+config = yaml.safe_load(Path(sys.argv[1]).read_text())
+config["agent"]["kernel"]["tools"]["enable_mcp_tools"] = False
+Path(sys.argv[2]).write_text(yaml.safe_dump(config, sort_keys=False))
+PY
+fi
 start_server
 
 APPROVAL_WORKSPACE="${TALOS_HOME}/workspace-talos/anonymous"
@@ -58,12 +73,13 @@ PY
 build_approval_payload() {
   local command="$1"
   local marker="$2"
-  COMMAND="${command}" MARKER="${marker}" python3 - <<'PY'
+  NOTE="${3:-}" COMMAND="${command}" MARKER="${marker}" python3 - <<'PY'
 import json
 import os
 
 text = (
-    "Call Bash exactly once with this exact command: "
+    (f"Read {os.environ['NOTE']} first. Discover the list writer via ToolSearch, without invoking it. Then " if os.environ['NOTE'] else "")
+    + "Call Bash exactly once with this exact command: "
     f"{os.environ['COMMAND']}. Do not call any other tool. "
     f"After the tool result, respond with exactly {os.environ['MARKER']}"
 )
@@ -133,7 +149,7 @@ assert_terminal_turn() {
   history_json="$(get_session_history_json)"
   history_file="$(scenario_report_path "${case_name}_history.json")"
   printf '%s' "${history_json}" > "${history_file}"
-  ACTIVE_JSON="${active_json}" HISTORY_JSON_FILE="${history_file}" TURN_ID="${turn_id}" EXPECTED_STATUS="${expected_status}" python3 - <<'PY'
+  CASE_NAME="$case_name" ACTIVE_JSON="${active_json}" HISTORY_JSON_FILE="${history_file}" TURN_ID="${turn_id}" EXPECTED_STATUS="${expected_status}" python3 - <<'PY'
 import json
 import os
 from pathlib import Path
@@ -150,6 +166,18 @@ result = turns[0]["result"]
 assert result["status"] == os.environ["EXPECTED_STATUS"], result
 messages = result["result"]["messages"]
 assert messages, result
+if os.environ["CASE_NAME"] == "steer_across_approval":
+    blocks = [block["content"] for message in messages for block in message["blocks"]]
+    users = [b["data"] for b in blocks if b["type"] == "userContent"]
+    assert [item["type"] for item in users] == ["text", "text", "userActionResponse"]
+    assert "PRIVATE_REPORT_OK" in users[0]["text"]
+    assert users[1]["text"] == "Keep the report private."
+    calls = [b["data"] for b in blocks if b["type"] == "toolCall"]
+    results = [b["data"] for b in blocks if b["type"] == "toolResult"]
+    assert [call["name"] for call in calls] == ["Read", "ToolSearch", "Bash"]
+    assert [item["callId"] for item in results] == [call["callId"] for call in calls]
+    assert all(not item["isError"] for item in results)
+    assert [b["data"]["text"] for b in blocks if b["type"] == "assistantText"] == ["PRIVATE_REPORT_OK"]
 assert all(message["status"] in ("completed", "failed", "cancelled") for message in messages)
 assert all(
     block["status"] in ("completed", "failed", "cancelled")
@@ -191,10 +219,27 @@ done
 # Assign the waiting Turn and pending action to variables local to the caller.
 start_user_action_turn() {
   local case_name="$1" payload="$2" ack_var="$3" turn_var="$4" pending_var="$5"
-  local request_ack request_turn waiting_events waiting_response waiting_action
+  local request_ack request_turn waiting_events waiting_response waiting_action note="${6:-}"
 
   request_ack="$(send_message_ack "${session_id}" "${payload}")"
   request_turn="$(api_json_get "${request_ack}" "turnId")"
+  if [[ -n "$note" ]]; then
+    local steer
+    steer="$(submit_user_action_json "$(cat <<JSON
+{
+  "identity": {"sessionId": "$session_id", "turnId": "$request_turn"},
+  "input": {"type": "message", "input": {"content": [{"type": "text", "text": "Keep the report private."}]}}
+}
+JSON
+)")"
+    if [[ "$(json_get "$steer" "identity.turnId")" != "$request_turn" || -z "$(json_get "$steer" "messageId")" ]]; then
+      echo "CASE ${case_name}_steer FAIL expected same-Turn admission"
+      return 1
+    fi
+    # The mock releases the first Read only after the steer is admitted.
+    printf 'PRIVATE_REPORT_17' > "$note"
+    touch "${TALOS_E2E_TMP_ROOT}/steer-admitted"
+  fi
   waiting_events="$(scenario_report_path "${case_name}_waiting_events.log")"
   collect_timeline_events "${session_id}" "${request_turn}" "${waiting_events}" "" "waitingForInput,turnFailed"
   waiting_response="$(message_response_from_events "${request_ack}" "${waiting_events}")"
@@ -294,12 +339,15 @@ run_sandbox_approval() {
   local marker="$3"
   local side_effect="${APPROVAL_WORKSPACE}/${case_name}-marker"
   local command payload ack_json turn_id pending action_id waiting_event_id
-  local submit_payload
+  local submit_payload note="${4:-}" redirect=">"
 
   rm -f "${side_effect}"
-  command="test ! -s '${TALOS_HOME}/.env' && printf '${case_name}' > '${side_effect}'"
-  payload="$(build_approval_payload "${command}" "${marker}")"
-  start_user_action_turn "$case_name" "$payload" ack_json turn_id pending
+  # Append so a replay would leave a second marker.
+  if [[ -n "$note" ]]; then redirect=">>"; fi
+  command="test ! -s '${TALOS_HOME}/.env' && printf '${case_name}' ${redirect} '${side_effect}'"
+  if [[ -n "$note" ]]; then command+=" && echo approved"; fi
+  payload="$(build_approval_payload "${command}" "${marker}" "$note")"
+  start_user_action_turn "$case_name" "$payload" ack_json turn_id pending "$note"
   PENDING="${pending}" RESPONSE_FILE="$(scenario_report_path "${case_name}_waiting.json")" COMMAND="${command}" python3 - <<'PY'
 import json
 import os
@@ -318,6 +366,12 @@ assert presentation["type"] == "command", presentation
 assert presentation["command"] == os.environ["COMMAND"], presentation
 PY
   assert_active_waiting "${turn_id}"
+  if [[ -n "$note" ]]; then
+    stop_server
+    start_server
+    assert_active_waiting "$turn_id"
+    echo "CASE ${case_name}_restart PASS"
+  fi
   if [[ -e "${side_effect}" ]]; then
     echo "CASE ${case_name}_waiting FAIL side_effect_ran_before_approval"
     exit 1
@@ -343,3 +397,7 @@ PY
 run_sandbox_approval "sandbox_approval_allow_once" "allowOnce" "SANDBOX_ALLOW_ONCE_OK"
 run_sandbox_approval "sandbox_approval_deny" "deny" "SANDBOX_DENY_OK"
 run_sandbox_approval "sandbox_approval_cancel" "cancel" "SANDBOX_CANCEL_UNUSED"
+
+if is_e2e_mock_case; then
+  run_sandbox_approval "steer_across_approval" "allowOnce" "PRIVATE_REPORT_OK" "${APPROVAL_WORKSPACE}/report.txt"
+fi

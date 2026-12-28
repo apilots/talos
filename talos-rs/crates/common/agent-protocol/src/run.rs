@@ -65,17 +65,7 @@ pub struct AgentRunParams {
 impl AgentRunParams {
     /// Return the one typed response without consulting any product projection.
     pub fn user_action_response(&self) -> Option<(&str, &talos_types::UserActionResponse)> {
-        let [block] = self.input.blocks.as_slice() else {
-            return None;
-        };
-        let AgentMessageBlockContent::UserContent(AgentUserContent::UserActionResponse {
-            action_id,
-            response,
-        }) = &block.content
-        else {
-            return None;
-        };
-        Some((action_id, response))
+        self.input.user_action_response()
     }
 
     /// Validate boundary invariants before Harness admission.

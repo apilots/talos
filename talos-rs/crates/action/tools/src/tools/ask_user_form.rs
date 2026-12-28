@@ -69,10 +69,7 @@ impl Tool for AskUserFormTool {
     }
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {
-        ToolBehaviorFlags {
-            requires_user_interaction: true,
-            ..Default::default()
-        }
+        ToolBehaviorFlags::user_interaction()
     }
 
     output_budget!(16 * 1024, preview_lines = 30, persist = false);

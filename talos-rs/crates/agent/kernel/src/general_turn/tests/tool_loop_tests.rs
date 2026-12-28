@@ -222,11 +222,10 @@ async fn test_run_general_turn_stops_on_pending_dynamic_tool_result() {
                         "dynamic provider continuation".to_string(),
                     )),
                 },
-                vec![FunctionCall::new(
-                    "call_dynamic",
-                    "echo_test",
-                    json!({ "message": "ping" }),
-                )],
+                vec![
+                    FunctionCall::new("call_dynamic", "echo_test", json!({ "message": "ping" })),
+                    FunctionCall::new("call_after", "echo_test", json!({ "message": "next" })),
+                ],
             )),
             _ => panic!("dynamic flow should stop before a second model round"),
         },
@@ -248,18 +247,23 @@ async fn test_run_general_turn_stops_on_pending_dynamic_tool_result() {
 
     assert!(result.output_text().is_empty());
     assert_eq!(result.stop_reason(), StopReason::WaitingUserAction);
-    assert_eq!(result.metrics().tool_calls, 1);
+    assert_eq!(result.metrics().tool_calls, 2);
     assert_eq!(result.metrics().tool_successes, 0);
     assert_eq!(result.metrics().tool_errors, 0);
     assert_eq!(result.metrics().model_rounds, 1);
     let GeneralTurnOutcome::Waiting {
-        ref pending_action, ..
+        ref context,
+        ref pending_action,
+        ..
     } = result.outcome
     else {
         panic!("dynamic tool result should remain pending");
     };
+    assert_eq!(pending_action.call_id, "call_dynamic");
+    assert_eq!(pending_action.deferred_tool_calls.len(), 1);
+    assert_eq!(pending_action.deferred_tool_calls[0].id, "call_after");
     assert_eq!(
-        pending_action.reasoning_continuation,
+        context.messages().last().unwrap().reasoning_continuation,
         Some(ReasoningContinuation::Text(
             "dynamic provider continuation".to_string()
         ))
@@ -435,6 +439,7 @@ async fn test_execute_general_turn_loop_uses_policy_step_hooks() {
         provider.clone(),
         tool_registry,
         &config,
+        Box::default(),
         None,
         policy.clone(),
     )
@@ -517,47 +522,46 @@ async fn test_execute_general_turn_loop_replays_dynamic_resume_before_model_step
         "s-dynamic-resume",
         Some(recorder.clone()),
     );
-    let resume = AgentKernelContinuation::UserAction(AgentKernelUserActionContinuation {
-        call_id: "call_dynamic".to_string(),
-        tool_name: "echo_test".to_string(),
+    let args = json!({"message":"ping"});
+    let message = ChatMessage::assistant_with_tool_calls(
+        "",
+        vec![FunctionCall::new("call_dynamic", "echo_test", args.clone())],
+    )
+    .with_reasoning_continuation(ReasoningContinuation::Text(
+        "dynamic provider continuation".into(),
+    ));
+    let context = Box::new(TurnContext {
+        round: 1,
+        tool_call_count: 1,
+        entries: vec![message.into()],
+        ..Default::default()
+    });
+    let resume = AgentKernelUserActionContinuation {
+        pending: Box::new(PendingUserActionRequest {
+            action_id: "action".into(),
+            call_id: "call_dynamic".into(),
+            tool_name: "echo_test".into(),
+            arguments: args,
+            params: None,
+            sandbox_request_fingerprint: None,
+            deferred_tool_calls: vec![],
+            deferred_inputs: vec![],
+        }),
         response: talos_types::UserActionResponse::DynamicToolResult(
             talos_types::DynamicToolResult {
-                output: "dynamic pong".to_string(),
+                output: "dynamic pong".into(),
                 success: true,
             },
         ),
-        sandbox_request_fingerprint: None,
-        original_call: Some(AgentKernelContinuationToolCall {
-            item_id: None,
-            call_id: "call_dynamic".to_string(),
-            tool_name: "echo_test".to_string(),
-            arguments: json!({ "message": "ping" }).into(),
-            reasoning_continuation: Some(ReasoningContinuation::Text(
-                "dynamic provider continuation".to_string(),
-            )),
-        }),
-        tool_calls: vec![FunctionCall::new(
-            "call_dynamic",
-            "echo_test",
-            json!({ "message": "ping" }),
-        )],
-        tool_messages: Vec::new(),
-        deferred_tool_calls: Vec::new(),
         deferred_inputs: None,
-        replay_dynamic_tool_results: HashMap::new(),
-        execution_metrics: TurnExecutionMetrics {
-            model_rounds: 1,
-            tool_calls: 1,
-            stop_reason: talos_types::talos::StopReason::WaitingUserAction,
-            ..TurnExecutionMetrics::default()
-        },
-    });
+    };
 
     let result = execute_general_turn_loop_with_resume(
         prepared,
         provider.clone(),
         tool_registry.clone(),
         &config,
+        context,
         Some(resume),
     )
     .await
@@ -605,7 +609,9 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
 
     let pending_delivery = Mutex::new(Some(crate::ActiveTurnInputDelivery::new(
         test_active_input(steer.clone()),
-        ack_tx,
+        move || {
+            let _ = ack_tx.send(());
+        },
     )));
     let initial = super::super::run_general_turn_with_resume(
         &mut ctx,
@@ -644,8 +650,12 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
     )
     .await
     .expect("question should suspend the turn");
-    let mut initial_metrics = initial.metrics().clone();
-    let GeneralTurnOutcome::Waiting { pending_action, .. } = initial.outcome else {
+    let GeneralTurnOutcome::Waiting {
+        pending_action,
+        mut context,
+        ..
+    } = initial.outcome
+    else {
         panic!("question should produce one pending user action");
     };
     let mut pending = *pending_action;
@@ -653,32 +663,12 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
         .await
         .expect("the waiting turn retained the admitted input");
     assert_eq!(pending.deferred_inputs, vec![steer.clone()]);
-    let session = memory_store
-        .load_session(
-            &ctx.session_id,
-            Some(&ctx.invocation_id),
-            Some(ExecutionBranch::ReactiveLoop),
-        )
-        .await
-        .unwrap();
-    let persisted = session
-        .events
-        .iter()
-        .find_map(|event| match &event.payload {
-            KernelTranscriptPayload::UserActionRequest { payload }
-                if payload.action_id == pending.action_id =>
-            {
-                Some(&payload.deferred_inputs)
-            }
-            _ => None,
-        });
-    assert_eq!(
-        persisted.map(Vec::as_slice),
-        Some(std::slice::from_ref(&steer))
-    );
+    let pending_bytes = serde_json::to_vec(&pending).unwrap();
+    let persisted: PendingUserActionRequest = serde_json::from_slice(&pending_bytes).unwrap();
+    assert_eq!(persisted.deferred_inputs, vec![steer.clone()]);
     assert!(matches!(
-        pending.params,
-        talos_types::UserActionParams::Question(ref params)
+        pending.params.as_ref().unwrap(),
+        talos_types::UserActionParams::Question(params)
             if params.options.len() == 2 && params.question == "How should the agent proceed?"
     ));
 
@@ -697,9 +687,16 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
         .collect::<Vec<_>>();
     let second_call = deferred_calls[0].clone();
     let third_call = deferred_calls[1].clone();
-    pending.tool_calls.extend(deferred_calls.clone());
+    let Some(Entry::Model { message, .. }) = context.entries.last_mut() else {
+        panic!("missing assistant")
+    };
+    message
+        .tool_calls
+        .as_mut()
+        .unwrap()
+        .extend(deferred_calls.clone());
     pending.deferred_tool_calls = deferred_calls;
-    initial_metrics.tool_calls = 3;
+    context.tool_call_count = 3;
     let replay_steer = crate::UserInput {
         text: REPLAY_STEER.to_string(),
         file_ids: Vec::new(),
@@ -709,7 +706,9 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
     sender
         .try_send(crate::ActiveTurnInputDelivery::new(
             test_active_input(replay_steer.clone()),
-            ack_tx,
+            move || {
+                let _ = ack_tx.send(());
+            },
         ))
         .unwrap();
     let result = execute_general_turn_loop_with_resume(
@@ -720,7 +719,8 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
         Arc::new(NoopLlmProvider),
         tool_registry,
         &config,
-        Some(question_resume(pending, initial_metrics)),
+        context,
+        Some(question_resume(pending)),
     )
     .await
     .expect("first answer should advance to the second question");
@@ -736,12 +736,17 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
     );
     assert_eq!(pending.deferred_tool_calls, vec![third_call.clone()]);
     assert_eq!(
-        pending.reasoning_continuation,
+        result
+            .context
+            .messages()
+            .find(|m| m.tool_calls.is_some())
+            .unwrap()
+            .reasoning_continuation,
         Some(ReasoningContinuation::Text(
             "question continuation".to_string()
         ))
     );
-    let first_resume_metrics = result.metrics.clone();
+    let context = result.context;
 
     let result = execute_general_turn_loop_with_resume(
         prepared.clone(),
@@ -752,7 +757,8 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
             registry
         }),
         &config,
-        Some(question_resume(pending, first_resume_metrics)),
+        context,
+        Some(question_resume(pending)),
     )
     .await
     .expect("second answer should advance to the third question");
@@ -764,12 +770,17 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
     assert_eq!(pending.deferred_inputs, vec![steer, replay_steer]);
     assert!(pending.deferred_tool_calls.is_empty());
     assert_eq!(
-        pending.reasoning_continuation,
+        result
+            .context
+            .messages()
+            .find(|m| m.tool_calls.is_some())
+            .unwrap()
+            .reasoning_continuation,
         Some(ReasoningContinuation::Text(
             "question continuation".to_string()
         ))
     );
-    let second_resume_metrics = result.metrics.clone();
+    let context = result.context;
 
     let registry = Arc::new(ToolRegistry::new());
     talos_tools::register_core_local_tools(registry.as_ref());
@@ -838,7 +849,8 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
         })),
         registry,
         &config,
-        Some(question_resume(pending, second_resume_metrics)),
+        context,
+        Some(question_resume(pending)),
     )
     .await
     .expect("third answer should continue the turn");
@@ -903,14 +915,18 @@ async fn ask_user_form_suspends_and_resumes_through_kernel_tool_loop() {
     )
     .await
     .expect("form should suspend the turn");
-    let initial_metrics = initial.metrics().clone();
-    let GeneralTurnOutcome::Waiting { pending_action, .. } = initial.outcome else {
+    let GeneralTurnOutcome::Waiting {
+        pending_action,
+        context,
+        ..
+    } = initial.outcome
+    else {
         panic!("form should produce one pending user action");
     };
     let pending = *pending_action;
     assert!(matches!(
-        pending.params,
-        talos_types::UserActionParams::Form(ref form) if form.title == "Deploy Form"
+        pending.params.as_ref().unwrap(),
+        talos_types::UserActionParams::Form(form) if form.title == "Deploy Form"
     ));
 
     let prepared = prepared_general_turn(
@@ -920,30 +936,16 @@ async fn ask_user_form_suspends_and_resumes_through_kernel_tool_loop() {
         "s-form",
         None,
     );
-    let resume = AgentKernelContinuation::UserAction(AgentKernelUserActionContinuation {
-        call_id: pending.call_id.clone(),
-        tool_name: pending.tool_name.clone(),
+    let resume = AgentKernelUserActionContinuation {
+        pending: Box::new(pending),
         response: talos_types::UserActionResponse::Form(talos_types::UserFormResponse::Submitted {
             values: std::collections::BTreeMap::from([(
                 "replicas".into(),
                 talos_types::UserFormValue::Number(talos_types::UserFormNumber::new(3.0).unwrap()),
             )]),
         }),
-        sandbox_request_fingerprint: None,
-        original_call: Some(AgentKernelContinuationToolCall {
-            item_id: None,
-            call_id: pending.call_id,
-            tool_name: pending.tool_name,
-            arguments: pending.arguments.into(),
-            reasoning_continuation: None,
-        }),
-        tool_calls: pending.tool_calls,
-        tool_messages: pending.tool_messages,
-        deferred_tool_calls: pending.deferred_tool_calls,
-        deferred_inputs: crate::DeferredTurnInputs::new(Vec::new(), |_| async { Ok(Vec::new()) }),
-        replay_dynamic_tool_results: HashMap::new(),
-        execution_metrics: initial_metrics,
-    });
+        deferred_inputs: None,
+    };
     let resumed = execute_general_turn_loop_with_resume(
         prepared,
         Arc::new(ScriptedProvider::new("form", |round, request| {
@@ -962,6 +964,7 @@ async fn ask_user_form_suspends_and_resumes_through_kernel_tool_loop() {
         })),
         tool_registry,
         &config,
+        context,
         Some(resume),
     )
     .await
@@ -981,47 +984,19 @@ fn execution_mode_question_args() -> serde_json::Value {
     })
 }
 
-fn question_resume(
-    pending: PendingUserActionRequest,
-    execution_metrics: TurnExecutionMetrics,
-) -> AgentKernelContinuation {
-    let PendingUserActionRequest {
-        call_id,
-        tool_name,
-        arguments,
-        sandbox_request_fingerprint,
-        reasoning_continuation,
-        tool_calls,
-        tool_messages,
-        deferred_tool_calls,
-        deferred_inputs,
-        ..
-    } = pending;
-    AgentKernelContinuation::UserAction(AgentKernelUserActionContinuation {
-        call_id: call_id.clone(),
-        tool_name: tool_name.clone(),
+fn question_resume(mut pending: PendingUserActionRequest) -> AgentKernelUserActionContinuation {
+    AgentKernelUserActionContinuation {
         response: talos_types::UserActionResponse::Question(
             talos_types::QuestionAnswer::SelectedOption {
-                option_id: "plan".to_string(),
+                option_id: "plan".into(),
             },
         ),
-        sandbox_request_fingerprint,
-        original_call: Some(AgentKernelContinuationToolCall {
-            item_id: None,
-            call_id,
-            tool_name,
-            arguments: arguments.into(),
-            reasoning_continuation,
-        }),
-        tool_calls,
-        tool_messages,
-        deferred_tool_calls,
-        deferred_inputs: crate::DeferredTurnInputs::new(deferred_inputs, |inputs| async {
-            Ok(inputs.into_iter().map(test_active_input).collect())
-        }),
-        replay_dynamic_tool_results: HashMap::new(),
-        execution_metrics,
-    })
+        deferred_inputs: crate::DeferredTurnInputs::new(
+            std::mem::take(&mut pending.deferred_inputs),
+            |inputs| async { Ok(inputs.into_iter().map(test_active_input).collect()) },
+        ),
+        pending: Box::new(pending),
+    }
 }
 
 fn test_active_input(input: crate::UserInput) -> crate::ActiveTurnInput {

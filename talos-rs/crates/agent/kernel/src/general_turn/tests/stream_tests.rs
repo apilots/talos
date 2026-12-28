@@ -648,6 +648,7 @@ async fn streamed_tool_blocks_execute_in_model_index_order() {
                 kernel_config: config,
                 dynamic_tool_results: HashMap::new(),
                 user_action_responses: HashMap::new(),
+                unavailable_tools: Default::default(),
                 sandbox_approval_fingerprints: HashMap::new(),
                 command_risk_assessor: None,
                 run_tasks: crate::test_run_tasks(),

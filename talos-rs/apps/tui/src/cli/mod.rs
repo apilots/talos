@@ -408,6 +408,7 @@ fn render_event(
         AgentEventPayload::TurnStarted(_)
         | AgentEventPayload::MessageStarted(_)
         | AgentEventPayload::MessageCompleted(_)
+        | AgentEventPayload::UserActionRequested(_)
         | AgentEventPayload::MetricsUpdated(_) => {}
     }
     Ok(false)

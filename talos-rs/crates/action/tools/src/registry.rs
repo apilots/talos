@@ -475,7 +475,9 @@ impl ToolRegistry {
         self.register_handler(tool_name, spec, handler);
     }
 
-    pub fn register_external_dynamic_tool(&self, spec: RegisteredToolSpec) {
+    pub fn register_external_dynamic_tool(&self, mut spec: RegisteredToolSpec) {
+        // The external handler can return Pending even for read-only calls.
+        spec.behavior_flags.requires_user_interaction = true;
         let tool_name = spec.internal_name.clone();
         let handler = Arc::new(DynamicToolHandler::external(spec.source));
         self.register_handler(tool_name, spec, handler);
@@ -608,10 +610,16 @@ impl ToolRegistry {
             Ok(preparation) => preparation,
             Err(error) => return Err(Self::sandbox_failure(error)),
         };
-        if let Some(ripgrep) = ripgrep.filter(|_| !matches!(preparation, ToolPreparation::Rejected))
-        {
+        // Interactive handlers return a request before doing work. Keep their
+        // FIFO position through that decision, as for a sandbox prompt.
+        let interactive = context.tool_context().is_parallel_execution()
+            && spec
+                .as_ref()
+                .is_some_and(|s| s.behavior_flags.requires_user_interaction);
+        let ripgrep = ripgrep.filter(|_| !matches!(preparation, ToolPreparation::Rejected));
+        if let Some(ripgrep) = ripgrep {
             if let Some(outcome) = ripgrep
-                .recover(&invocation, context.tool_context(), self)
+                .recover(&invocation, context.tool_context_mut(), self)
                 .await
                 .map_err(Self::execution_failure)?
             {
@@ -619,6 +627,13 @@ impl ToolRegistry {
             }
         }
         match preparation {
+            ToolPreparation::Ready if !interactive => {
+                context
+                    .tool_context_mut()
+                    .enter_handler()
+                    .await
+                    .map_err(Self::execution_failure)?;
+            }
             ToolPreparation::Ready => {}
             ToolPreparation::RequiresApproval {
                 params,

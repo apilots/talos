@@ -293,6 +293,30 @@ fn waiting_and_resumed_message_events_own_the_action_lifecycle() {
         }),
     );
     app.handle_stream_event(resumed);
+    assert_eq!(
+        app.pending_user_action.as_ref().unwrap().action.action_id,
+        "action-1"
+    );
+
+    let mut answer = crate::test_support::completed_text_message(
+        "message-resume",
+        talos_sdk::AgentMessageRole::User,
+        "",
+    );
+    answer.turn_id = "turn-test".into();
+    answer.blocks[0].content = talos_sdk::AgentMessageBlockContent::UserContent(
+        talos_sdk::AgentUserContent::UserActionResponse {
+            action_id: "action-1".into(),
+            response: UserActionResponse::Question(QuestionAnswer::FreeForm {
+                text: "Proceed".into(),
+            }),
+        },
+    );
+    app.handle_stream_event(timeline_event(
+        "sess-test",
+        3,
+        talos_sdk::AgentEventPayload::MessageCompleted(answer),
+    ));
     assert!(app.pending_user_action.is_none());
 }
 

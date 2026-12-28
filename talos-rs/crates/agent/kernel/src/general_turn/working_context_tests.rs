@@ -77,12 +77,12 @@ fn trim_with_one_protected_exchange(
 fn test_working_context_trim_preserves_recent_complete_tool_exchange() {
     let mut prepared = prepared_with_budget(80);
     prepared.attachment_tokens = 11;
-    let mut state = GeneralTurnLoopState::new(&prepared);
-    state.active_turn_attachment_tokens = 17;
+    let mut state = GeneralTurnLoopState::new(Box::default());
     let body = "The user prefers tea. ".repeat(80);
     let memory = tea_preference(body);
     let batch =
         super::tool_batch::collect_general_turn_tool_batch(vec![crate::ToolExecutionOutput {
+            action_id: None,
             metrics: None,
             call_id: "call-old".to_string(),
             tool_name: "MemoryGet".to_string(),
@@ -99,7 +99,7 @@ fn test_working_context_trim_preserves_recent_complete_tool_exchange() {
             is_error: false,
         }])
         .expect("collect retrieved memory batch");
-    state.messages = vec![
+    state.context.entries = vec![
         ChatMessage::assistant("old assistant text ".repeat(80)),
         ChatMessage::assistant_with_tool_calls(
             "old call",
@@ -119,18 +119,30 @@ fn test_working_context_trim_preserves_recent_complete_tool_exchange() {
             )],
         ),
         ChatMessage::tool("call-fresh", "Read", "fresh output"),
-    ];
+    ]
+    .into_iter()
+    .map(Entry::from)
+    .collect();
 
     let config = AgentKernelConfig::default();
-    let attachment_tokens = prepared.attachment_tokens + state.active_turn_attachment_tokens;
+    state
+        .context
+        .entries
+        .push(Entry::live(crate::ActiveTurnInput {
+            input: crate::UserInput::default(),
+            message: ChatMessage::user("live"),
+            attachment_tokens: 17,
+            browser_uploads: vec![],
+        }));
+    let attachment_tokens = prepared.attachment_tokens + 17;
     let mut original_prompt = prepared.messages.clone();
-    original_prompt.extend_from_slice(&state.messages);
+    original_prompt.extend(state.context.messages().cloned());
 
     let report = trim_with_one_protected_exchange(&prepared, &mut state, config.clone())
         .expect("working context should trim");
 
     let mut trimmed_prompt = prepared.messages.clone();
-    trimmed_prompt.extend_from_slice(&state.messages);
+    trimmed_prompt.extend(state.context.messages().cloned());
     trimmed_prompt.push(
         talos_prompt::render_retrieved_memories(
             std::slice::from_ref(&memory),
@@ -148,38 +160,42 @@ fn test_working_context_trim_preserves_recent_complete_tool_exchange() {
         attachment_tokens + working_context::estimate_messages_tokens(&trimmed_prompt),
     );
     assert_eq!(report.trimmed_messages, 3);
-    assert!(state.messages.iter().any(|message| {
+    assert!(state.context.messages().any(|message| {
         message.tool_call_id.as_deref() == Some("call-fresh")
             || message
                 .tool_calls
                 .as_ref()
                 .is_some_and(|calls| calls.iter().any(|call| call.id == "call-fresh"))
     }));
-    assert!(!state.messages.iter().any(|message| {
+    assert!(!state.context.messages().any(|message| {
         message.tool_call_id.as_deref() == Some("call-old")
             || message
                 .tool_calls
                 .as_ref()
                 .is_some_and(|calls| calls.iter().any(|call| call.id == "call-old"))
     }));
-    assert_eq!(state.retrieved_memories, vec![memory]);
+    assert_eq!(state.context.retrieved_memories, vec![memory]);
 }
 
 #[tokio::test]
 async fn working_context_stops_at_budget_before_evicting_another_group() {
     let config = AgentKernelConfig::default();
     let mut prepared = prepared_with_budget(0);
-    let mut state = GeneralTurnLoopState::new(&prepared);
-    state.messages = vec![
+    let mut state = GeneralTurnLoopState::new(Box::default());
+    state.context.entries = vec![
         ChatMessage::assistant("old"),
         ChatMessage::assistant("keep this earlier response"),
         ChatMessage::user("live input"),
-    ];
-    state.retrieved_memories = vec![tea_preference("The user prefers tea over coffee.".into())];
+    ]
+    .into_iter()
+    .map(Entry::from)
+    .collect();
+    state.context.retrieved_memories =
+        vec![tea_preference("The user prefers tea over coffee.".into())];
     let mut expected_prompt = prepared.messages.clone();
-    expected_prompt.extend_from_slice(&state.messages[1..]);
+    expected_prompt.extend(state.context.messages().skip(1).cloned());
     expected_prompt.extend(talos_prompt::render_retrieved_memories(
-        &state.retrieved_memories,
+        &state.context.retrieved_memories,
         config.compaction.retrieved_memories_keep,
         config.compaction.retrieved_memory_max_chars,
     ));
@@ -193,8 +209,8 @@ async fn working_context_stops_at_budget_before_evicting_another_group() {
         .expect("dropping only the oldest group should fit exactly");
     assert_eq!(
         state
-            .messages
-            .iter()
+            .context
+            .messages()
             .map(|message| message.content.as_str())
             .collect::<Vec<_>>(),
         ["keep this earlier response", "live input"],
@@ -204,9 +220,10 @@ async fn working_context_stops_at_budget_before_evicting_another_group() {
 #[test]
 fn test_working_context_trim_skips_failed_memory_get_result() {
     let prepared = prepared_with_budget(16);
-    let mut state = GeneralTurnLoopState::new(&prepared);
+    let mut state = GeneralTurnLoopState::new(Box::default());
     let batch =
         super::tool_batch::collect_general_turn_tool_batch(vec![crate::ToolExecutionOutput {
+            action_id: None,
             metrics: None,
             call_id: "call-memory".to_string(),
             tool_name: "MemoryGet".to_string(),
@@ -218,7 +235,7 @@ fn test_working_context_trim_skips_failed_memory_get_result() {
             is_error: true,
         }])
         .expect("collect failed memory batch");
-    state.messages = vec![
+    state.context.entries = vec![
         ChatMessage::assistant_with_tool_calls(
             "memory call",
             vec![FunctionCall::new(
@@ -237,35 +254,41 @@ fn test_working_context_trim_skips_failed_memory_get_result() {
             )],
         ),
         ChatMessage::tool("call-fresh", "Read", "fresh output"),
-    ];
+    ]
+    .into_iter()
+    .map(Entry::from)
+    .collect();
 
     let report =
         trim_with_one_protected_exchange(&prepared, &mut state, AgentKernelConfig::default())
             .expect("failed MemoryGet should be removable");
 
     assert!(report.trimmed_messages > 0);
-    assert!(state.retrieved_memories.is_empty());
+    assert!(state.context.retrieved_memories.is_empty());
 }
 
 #[test]
 fn test_working_context_trim_fails_when_latest_group_is_too_large() {
     let prepared = prepared_with_budget(16);
-    let mut state = GeneralTurnLoopState::new(&prepared);
-    state.messages = vec![ChatMessage::assistant("x".repeat(4_000))];
+    let mut state = GeneralTurnLoopState::new(Box::default());
+    state.context.entries = vec![ChatMessage::assistant("x".repeat(4_000))]
+        .into_iter()
+        .map(Entry::from)
+        .collect();
 
     let report =
         trim_with_one_protected_exchange(&prepared, &mut state, AgentKernelConfig::default())
             .expect("working context should report the exhausted budget");
 
     assert!(report.post_tokens > 16);
-    assert_eq!(state.messages.len(), 1);
+    assert_eq!(state.context.messages().count(), 1);
 }
 
 #[tokio::test]
 async fn working_context_rejects_over_budget_live_input_without_discarding_it() {
     let prepared = prepared_with_budget(80);
-    let mut state = GeneralTurnLoopState::new(&prepared);
-    state.messages = vec![
+    let mut state = GeneralTurnLoopState::new(Box::default());
+    state.context.entries = vec![
         ChatMessage::assistant("earlier output ".repeat(300)),
         ChatMessage::assistant_with_tool_calls(
             "",
@@ -274,7 +297,10 @@ async fn working_context_rejects_over_budget_live_input_without_discarding_it() 
         ChatMessage::tool("pending", "Read", "resolved"),
         ChatMessage::user("x".repeat(80)),
         ChatMessage::user("y".repeat(120)),
-    ];
+    ]
+    .into_iter()
+    .map(Entry::from)
+    .collect();
 
     let error = working_context::enforce_working_context_budget(
         &prepared,
@@ -285,30 +311,45 @@ async fn working_context_rejects_over_budget_live_input_without_discarding_it() 
     .expect_err("the original tool exchange and latest inputs do not fit together");
 
     assert!(error.is_code(talos_error::ErrorCode::ContextWindowExceeded));
-    assert_eq!(state.messages[1].tool_call_id.as_deref(), Some("pending"));
-    assert_eq!(state.messages[2].content, "x".repeat(80));
-    assert_eq!(state.messages[3].content, "y".repeat(120));
+    assert_eq!(
+        state
+            .context
+            .messages()
+            .nth(1)
+            .unwrap()
+            .tool_call_id
+            .as_deref(),
+        Some("pending")
+    );
+    assert_eq!(
+        state.context.messages().nth(2).unwrap().content,
+        "x".repeat(80)
+    );
+    assert_eq!(
+        state.context.messages().nth(3).unwrap().content,
+        "y".repeat(120)
+    );
 }
 
 #[test]
 fn test_working_context_budget_includes_untrimmed_attachment_tokens() {
     let mut prepared = prepared_with_budget(16);
     prepared.attachment_tokens = 16;
-    let mut state = GeneralTurnLoopState::new(&prepared);
+    let mut state = GeneralTurnLoopState::new(Box::default());
 
     let report =
         trim_with_one_protected_exchange(&prepared, &mut state, AgentKernelConfig::default())
             .expect("attachment budget should be reported without trimming the current input");
 
     assert!(report.post_tokens > 16);
-    assert_eq!(state.messages.len(), 0);
+    assert_eq!(state.context.messages().count(), 0);
 }
 
 #[test]
 fn test_working_context_trim_rejects_invalid_memory_get_result() {
     let prepared = prepared_with_budget(16);
-    let mut state = GeneralTurnLoopState::new(&prepared);
-    state.messages = vec![
+    let mut state = GeneralTurnLoopState::new(Box::default());
+    state.context.entries = vec![
         ChatMessage::assistant_with_tool_calls(
             "memory call",
             vec![FunctionCall::new(
@@ -327,7 +368,10 @@ fn test_working_context_trim_rejects_invalid_memory_get_result() {
             )],
         ),
         ChatMessage::tool("call-fresh", "Read", "fresh output"),
-    ];
+    ]
+    .into_iter()
+    .map(Entry::from)
+    .collect();
 
     let error =
         trim_with_one_protected_exchange(&prepared, &mut state, AgentKernelConfig::default())
@@ -477,34 +521,46 @@ async fn resumed_screenshots_share_request_limits_with_user_attachments() {
             false,
             talos_tools::default_governance_for_source(talos_tools::ToolSource::Dynamic),
         ));
-        let resume = AgentKernelContinuation::UserAction(AgentKernelUserActionContinuation {
-            call_id: call.id.clone(),
-            tool_name: call.name.clone(),
+        let calls = (0..6)
+            .map(|i| FunctionCall::new(format!("call-{i}"), "screenshot", serde_json::json!({})))
+            .chain([call.clone()])
+            .collect();
+        let mut context = Box::<TurnContext>::default();
+        context
+            .entries
+            .push(ChatMessage::assistant_with_tool_calls("", calls).into());
+        context.entries.extend(resumed.into_iter().map(Entry::from));
+        super::attachments::bind_wait_images(&prepared, &mut context.entries, &registry, false)
+            .await
+            .unwrap();
+        assert_eq!(images.0.lock().unwrap().len(), 6);
+        images.0.lock().unwrap().clear();
+        let context = serde_json::from_slice(&serde_json::to_vec(&context).unwrap()).unwrap();
+        let resume = AgentKernelUserActionContinuation {
+            pending: Box::new(PendingUserActionRequest {
+                action_id: "action".into(),
+                call_id: call.id,
+                tool_name: call.name,
+                arguments: serde_json::json!({}),
+                params: None,
+                sandbox_request_fingerprint: None,
+                deferred_tool_calls: vec![],
+                deferred_inputs: vec![],
+            }),
             response: talos_types::UserActionResponse::DynamicToolResult(
                 talos_types::DynamicToolResult {
                     output: "continue".into(),
                     success: true,
                 },
             ),
-            sandbox_request_fingerprint: None,
-            original_call: None,
-            tool_calls: (0..6)
-                .map(|i| {
-                    FunctionCall::new(format!("call-{i}"), "screenshot", serde_json::json!({}))
-                })
-                .chain([call])
-                .collect(),
-            tool_messages: resumed,
-            deferred_tool_calls: vec![],
             deferred_inputs: None,
-            replay_dynamic_tool_results: Default::default(),
-            execution_metrics: Default::default(),
-        });
+        };
         let result = execute_general_turn_loop_with_resume(
             prepared,
             Arc::new(Provider(expected)),
             Arc::new(registry),
             &AgentKernelConfig::default(),
+            context,
             Some(resume),
         )
         .await
@@ -512,7 +568,85 @@ async fn resumed_screenshots_share_request_limits_with_user_attachments() {
         assert_eq!(result.output_text, "Latest screenshots received");
         assert_eq!(
             *images.0.lock().unwrap(),
-            ["file-5", "file-4", "file-3", "file-2"]
+            [
+                "file-0", "file-1", "file-2", "file-3", "file-4", "file-5", "file-5", "file-4",
+                "file-3", "file-2"
+            ]
         );
     }
+}
+
+#[tokio::test]
+async fn trimmed_upload_groups_survive_a_wait_in_admission_order() {
+    use talos_llm_provider::{Attachment, AttachmentKind};
+    fn files(ids: &[String]) -> Vec<crate::ResolvedAttachment> {
+        ids.iter()
+            .map(|id| crate::ResolvedAttachment {
+                file_id: id.clone(),
+                filename: format!("{id}.pdf"),
+                media_type: "application/pdf".into(),
+                size_bytes: 4,
+                bytes: b"%PDF"[..].into(),
+            })
+            .collect()
+    }
+    fn live(input: crate::UserInput) -> crate::ActiveTurnInput {
+        let group = files(&input.file_ids);
+        let attachments = group
+            .iter()
+            .map(|f| Attachment {
+                file_id: Some(f.file_id.clone()),
+                filename: f.filename.clone(),
+                media_type: f.media_type.clone(),
+                kind: AttachmentKind::File,
+                bytes: f.bytes.clone(),
+            })
+            .collect();
+        crate::ActiveTurnInput {
+            message: ChatMessage::user_with_attachments(input.text.clone(), attachments).unwrap(),
+            input,
+            attachment_tokens: 11,
+            browser_uploads: attachments::browser_uploads(&group),
+        }
+    }
+    let mut context = TurnContext::default();
+    for (text, ids) in [("earlier", ["F1", "F2"]), ("latest", ["F3", "F1"])] {
+        context.entries.push(Entry::live(live(crate::UserInput {
+            text: text.into(),
+            file_ids: ids.map(String::from).to_vec(),
+        })));
+    }
+    assert_eq!(context.attachment_tokens(), 22);
+    context.trim(0..1);
+    let encoded = serde_json::to_string(&context).unwrap();
+    let mut restored: TurnContext = serde_json::from_str(&encoded).unwrap();
+    restored
+        .hydrate(
+            |input| async move {
+                assert_eq!(input.file_ids, ["F3", "F1"]);
+                Ok(live(input))
+            },
+            |ids| async move {
+                assert_eq!(ids, ["F1", "F2"]);
+                Ok(files(&ids))
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        restored
+            .messages()
+            .map(|m| m.content.as_str())
+            .collect::<Vec<_>>(),
+        ["latest"]
+    );
+    assert_eq!(restored.attachment_tokens(), 11);
+    assert_eq!(
+        restored
+            .uploads(&[])
+            .into_iter()
+            .map(|f| f.file_id)
+            .collect::<Vec<_>>(),
+        ["F1", "F2", "F3"]
+    );
 }

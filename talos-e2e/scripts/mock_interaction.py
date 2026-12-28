@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import re
+import time
 from typing import Any
 
 from mock_common import (
     HandlerFactory,
     _match_tool_result,
+    _message_text,
+    _offered_tool_names,
+    _role_texts,
     _tail_tool_results,
 )
 from mock_tool_helpers import (
@@ -156,6 +161,61 @@ def _interaction_handler(
         a_offset = q_offset - len(question_turns)
         if 0 <= a_offset < len(approval_turns):
             outcome, marker = approval_turns[a_offset]
+            if marker == "PRIVATE_REPORT_OK":
+                users = _role_texts(body, "user")
+                tasks = [text for text in users if marker in text]
+                if len(tasks) != 1:
+                    raise AssertionError(f"{case_id}: expected exactly one original report request")
+                last_user = tasks[0]
+                if "report_task" not in state:
+                    state["report_task"] = last_user
+                    require_tool(case_id, body, "Read")
+                    path = require_match(case_id, r"Read (.+?) first\.", last_user, "report path")
+                    admitted = Path(os.environ["TALOS_E2E_TMP_ROOT"]) / "steer-admitted"
+                    deadline = time.monotonic() + 15
+                    while not admitted.exists():
+                        if time.monotonic() >= deadline:
+                            raise AssertionError(f"{case_id}: steer admission timed out")
+                        time.sleep(0.05)
+                    return {"tool": {"id": "call_report_read", "name": "Read", "arguments": {"path": path}}}
+
+                # Inspect both model requests, immediately before and after approval.
+                steer = "Keep the report private."
+                if users[-2:] != [state["report_task"], steer] or users.count(steer) != 1:
+                    raise AssertionError(f"{case_id}: original request and steer must occur once in order")
+                # Steer may precede Read or arrive while it runs. Preserve that
+                # exact order and the prior result across the approval.
+                if "report_search" not in state:
+                    require_tool(case_id, body, "ToolSearch")
+                    if "TodoWrite" in _offered_tool_names(body):
+                        raise AssertionError(f"{case_id}: expected a deferred tool before discovery")
+                    state["report_search"] = True
+                    return {"tool": {"id": "call_report_search", "name": "ToolSearch", "arguments": {"query": "TodoWrite"}}}
+                require_tool(case_id, body, "TodoWrite")
+                pending = state["pending_call_id"]
+                context = [
+                    msg for msg in body["messages"]
+                    if (msg["role"] == "user" and _message_text(msg["content"]) in (last_user, steer))
+                    or (msg["role"] == "tool" and msg.get("tool_call_id") in ("call_report_read", pending))
+                ]
+                if pending:
+                    if context[:-1] != state["report_context"]:
+                        raise AssertionError(f"{case_id}: approval changed the report context")
+                    before = state["report_messages"]
+                    if body["messages"][:-2] != before or body.get("tools") != state["report_tools"]:
+                        raise AssertionError(f"{case_id}: model messages or available tools changed at resume")
+                    calls = body["messages"][-2].get("tool_calls", [])
+                    if [call["id"] for call in calls] != [pending]:
+                        raise AssertionError(f"{case_id}: missing approved assistant call")
+                    tool_results = context[-1:]
+                else:
+                    _, content = assert_file_read_ok(case_id, _match_tool_result(case_id, context, "call_report_read"))
+                    if len(context) != 3 or "PRIVATE_REPORT_17" not in content:
+                        raise AssertionError(f"{case_id}: expected one report read before approval")
+                    state["report_context"] = context
+                    state["report_messages"] = list(body["messages"])
+                    state["report_tools"] = body.get("tools")
+                    tool_results = []
             if not tool_results:
                 require_tool(case_id, body, "Bash")
                 if marker not in last_user:
@@ -209,6 +269,7 @@ HANDLERS: dict[str, HandlerFactory] = {
             ("allowOnce", "SANDBOX_ALLOW_ONCE_OK"),
             ("deny", "SANDBOX_DENY_OK"),
             ("cancel", "SANDBOX_CANCEL_UNUSED"),
+            ("allowOnce", "PRIVATE_REPORT_OK"),
         ],
     ),
     "13_interaction/user_action_tui": lambda: _interaction_handler(

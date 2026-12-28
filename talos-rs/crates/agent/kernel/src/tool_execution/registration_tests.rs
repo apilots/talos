@@ -137,7 +137,7 @@ async fn ordinary_user_turn_executes_tools_without_an_automation_registration_gu
         &[],
     )
     .unwrap();
-    let outputs = ParallelToolExecutor
+    let outputs = ToolExecutionMode::Parallel
         .execute(
             &context,
             registry,
@@ -146,6 +146,7 @@ async fn ordinary_user_turn_executes_tools_without_an_automation_registration_gu
                 tool_name: "Read".into(),
                 arguments: serde_json::json!({}),
             }],
+            None,
         )
         .await
         .unwrap();

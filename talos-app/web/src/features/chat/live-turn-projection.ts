@@ -43,6 +43,7 @@ export class LiveTurnProjection {
       case "turnStarted":
       case "turnCompleted":
       case "turnFailed":
+      case "userActionRequested":
       case "waitingForInput":
         break;
       case "messageStarted":

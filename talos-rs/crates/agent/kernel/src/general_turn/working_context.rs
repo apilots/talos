@@ -43,7 +43,7 @@ pub(crate) async fn enforce_working_context_budget(
         Some(build_working_context_metrics(
             pre_tokens,
             pre_tokens,
-            state.messages.len(),
+            state.context.messages().count(),
             0,
             0,
         )),
@@ -98,7 +98,7 @@ pub(super) fn trim_working_context_to_budget(
         .window_usage
         .effective_prompt_budget;
     let preserve_recent_exchanges = kernel_config.compaction.tool_output_keep_last.max(1);
-    let input_messages = state.messages.len();
+    let input_messages = state.context.messages().count();
     let mut current_tokens = pre_tokens;
     let mut preserved_recent_exchanges = 0;
 
@@ -108,26 +108,31 @@ pub(super) fn trim_working_context_to_budget(
                 pre_tokens,
                 post_tokens: current_tokens,
                 input_messages,
-                trimmed_messages: input_messages.saturating_sub(state.messages.len()),
+                trimmed_messages: input_messages.saturating_sub(state.context.messages().count()),
                 preserved_recent_exchanges,
             });
         }
 
-        let groups = group_working_messages(&state.messages);
+        let messages: Vec<_> = state.context.messages().collect();
+        let groups = group_working_messages(&messages);
         // Live inputs waiting for their next model request form the trailing User messages.
-        let live_input_start = state
-            .messages
+        let live_input_start = messages
             .iter()
             .rposition(|message| message.role != talos_llm_provider::Role::User)
             .map_or(0, |index| index + 1);
-        let Some(group_index) =
-            find_removable_group(&groups, preserve_recent_exchanges, live_input_start)
-        else {
+        let Some(group_index) = find_removable_group(
+            &groups,
+            preserve_recent_exchanges,
+            live_input_start,
+            messages
+                .iter()
+                .rposition(|message| message.role == talos_llm_provider::Role::User),
+        ) else {
             return Ok(WorkingContextTrimReport {
                 pre_tokens,
                 post_tokens: current_tokens,
                 input_messages,
-                trimmed_messages: input_messages.saturating_sub(state.messages.len()),
+                trimmed_messages: input_messages.saturating_sub(state.context.messages().count()),
                 preserved_recent_exchanges,
             });
         };
@@ -135,7 +140,7 @@ pub(super) fn trim_working_context_to_budget(
             count_preserved_recent_exchanges(&groups, preserve_recent_exchanges);
         let group = groups[group_index];
         let mut candidates = Vec::new();
-        for message in state.messages[group.start..group.end]
+        for message in messages[group.start..group.end]
             .iter()
             .filter(|message| matches!(message.name.as_deref(), Some("MemoryGet" | "memory_get")))
         {
@@ -166,23 +171,24 @@ pub(super) fn trim_working_context_to_budget(
                 value.as_inner(),
             )?);
         }
-        state.messages.drain(group.start..group.end);
+        state.context.trim(group.start..group.end);
         let now = Utc::now().timestamp();
         state
+            .context
             .retrieved_memories
             .retain(|memory| memory.source.is_active_at(now));
         candidates.retain(|memory| memory.source.is_active_at(now));
         let retrieved = super::tool_batch::take_new_retrieved_memories(
-            &state.retrieved_memories,
+            &state.context.retrieved_memories,
             &candidates,
             kernel_config.compaction.retrieved_memories_keep,
         );
-        state.retrieved_memories.extend(retrieved);
+        state.context.retrieved_memories.extend(retrieved);
         current_tokens = estimate_working_context_tokens(prepared, state, kernel_config);
     }
 }
 
-fn group_working_messages(messages: &[ChatMessage]) -> Vec<MessageGroup> {
+fn group_working_messages(messages: &[&ChatMessage]) -> Vec<MessageGroup> {
     let mut groups = Vec::new();
     let mut index = 0;
     while index < messages.len() {
@@ -239,6 +245,7 @@ fn find_removable_group(
     groups: &[MessageGroup],
     preserve_recent_exchanges: usize,
     live_input_start: usize,
+    latest_input: Option<usize>,
 ) -> Option<usize> {
     if groups.len() <= 1 {
         return None;
@@ -247,6 +254,7 @@ fn find_removable_group(
         recent_complete_exchange_indexes(groups, preserve_recent_exchanges);
     groups.iter().enumerate().find_map(|(index, group)| {
         if group.end > live_input_start
+            || latest_input == Some(group.start)
             || group.unresolved_tool_linkage
             || preserved_exchange_indexes.contains(&index)
         {
@@ -287,20 +295,20 @@ pub(super) fn estimate_working_context_tokens(
     kernel_config: &AgentKernelConfig,
 ) -> usize {
     let retrieved = talos_prompt::render_retrieved_memories(
-        &state.retrieved_memories,
+        &state.context.retrieved_memories,
         kernel_config.compaction.retrieved_memories_keep,
         kernel_config.compaction.retrieved_memory_max_chars,
     );
     let message_tokens = prepared
         .messages
         .iter()
-        .chain(&state.messages)
+        .chain(state.context.messages())
         .chain(&retrieved)
         .map(estimate_message_tokens)
         .sum();
     prepared
         .attachment_tokens
-        .saturating_add(state.active_turn_attachment_tokens)
+        .saturating_add(state.context.attachment_tokens())
         .saturating_add(message_tokens)
 }
 

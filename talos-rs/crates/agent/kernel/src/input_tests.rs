@@ -1,4 +1,5 @@
 use super::*;
+use tokio::sync::oneshot;
 
 #[tokio::test]
 async fn active_turn_delivery_reports_kernel_acceptance() {
@@ -13,7 +14,9 @@ async fn active_turn_delivery_reports_kernel_acceptance() {
             message: ChatMessage::user("focus on tests"),
             attachment_tokens: 0,
         },
-        accepted_tx,
+        move || {
+            let _ = accepted_tx.send(());
+        },
     );
 
     let input = delivery.acknowledge();
@@ -32,7 +35,9 @@ async fn dropped_active_turn_delivery_reports_rejection() {
             message: ChatMessage::user(String::new()),
             attachment_tokens: 0,
         },
-        accepted_tx,
+        move || {
+            let _ = accepted_tx.send(());
+        },
     );
 
     drop(delivery);

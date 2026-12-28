@@ -4,7 +4,6 @@ use std::pin::Pin;
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use talos_llm_provider::ChatMessage;
-use tokio::sync::oneshot;
 
 /// Normalized input for one Agent turn.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -76,16 +75,18 @@ impl DeferredTurnInputs {
 ///
 /// The Kernel acknowledges the delivery only after taking it at a safe model
 /// boundary. Callers must treat a dropped acknowledgement as a rejected input.
-#[derive(Debug)]
 pub struct ActiveTurnInputDelivery {
     input: ActiveTurnInput,
-    accepted_tx: oneshot::Sender<()>,
+    accept: Box<dyn FnOnce() + Send + Sync>,
 }
 
 impl ActiveTurnInputDelivery {
     /// Create a delivery whose acknowledgement is owned by the submitting caller.
-    pub fn new(input: ActiveTurnInput, accepted_tx: oneshot::Sender<()>) -> Self {
-        Self { input, accepted_tx }
+    pub fn new(input: ActiveTurnInput, accept: impl FnOnce() + Send + Sync + 'static) -> Self {
+        Self {
+            input,
+            accept: Box::new(accept),
+        }
     }
 
     /// Borrow the input before acknowledging its safe-boundary delivery.
@@ -95,7 +96,7 @@ impl ActiveTurnInputDelivery {
 
     /// Confirm that the Kernel took the input at a safe model boundary.
     pub fn acknowledge(self) -> ActiveTurnInput {
-        let _ = self.accepted_tx.send(());
+        (self.accept)();
         self.input
     }
 }

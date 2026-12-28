@@ -148,6 +148,29 @@ async fn user_admission_reservation_blocks_progress_until_commit() {
 }
 
 #[tokio::test]
+async fn concurrent_user_admissions_share_one_ordered_reservation() {
+    let (pipeline, _, _) = AgentEventPipeline::fresh(AgentTurnRef::new("session-1", "turn-1"));
+    pipeline
+        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
+        .await
+        .unwrap();
+    let (_, first) = pipeline
+        .reserve_user_message(completed_user_message())
+        .await
+        .unwrap();
+    let mut next = completed_user_message();
+    next.message_id = "message-user-2".into();
+    let (second, committed) = tokio::join!(biased;
+        pipeline.reserve_user_message(next),
+        first.commit()
+    );
+    committed.unwrap();
+    let (facts, receipt) = second.unwrap();
+    assert_eq!(facts[0].sequence, 4);
+    receipt.commit().await.unwrap();
+}
+
+#[tokio::test]
 async fn dropped_user_admission_restores_reducer_sequence() {
     let (pipeline, sink, mut progress) =
         AgentEventPipeline::fresh(AgentTurnRef::new("session-1", "turn-1"));

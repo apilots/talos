@@ -4,21 +4,12 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::PathBuf;
 use talos_skills::{SkillRoots, SkillSelector};
-use talos_types::talos::ToolArguments;
 use talos_types::{UserActionParams, UserActionResponse};
 
 pub(super) type PreparedSessionCompaction = Option<(
     Option<talos_prompt::PromptAssembly>,
     SessionHistoryCompaction,
 )>;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ToolCallRecord {
-    pub call_id: String,
-    pub name: String,
-    #[serde(default)]
-    pub arguments: ToolArguments,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompactionMemoryOutput {
@@ -205,8 +196,7 @@ pub struct ExecutedTurnArtifacts {
     pub usage: TokenUsage,
     pub last_model_usage: TokenUsage,
     pub metrics: TurnExecutionMetrics,
-    pub tool_call_log: Vec<ToolCallRecord>,
-    pub tool_result_log: Vec<ToolResultLog>,
+    pub context: Box<TurnContext>,
     pub pending_user_action: Option<PendingUserActionRequest>,
     pub final_answer_streamed: bool,
 }
@@ -222,37 +212,21 @@ pub enum GeneralTurnOutcome {
     Waiting {
         output_items: Vec<KernelRunItem>,
         pending_action: Box<PendingUserActionRequest>,
+        context: Box<TurnContext>,
         usage: TokenUsage,
         metrics: TurnExecutionMetrics,
     },
 }
 
-pub enum AgentKernelContinuation {
-    UserAction(AgentKernelUserActionContinuation),
+pub struct AgentKernelContinuation {
+    pub context: Box<TurnContext>,
+    pub action: AgentKernelUserActionContinuation,
 }
 
 pub struct AgentKernelUserActionContinuation {
-    pub call_id: String,
-    pub tool_name: String,
+    pub pending: Box<PendingUserActionRequest>,
     pub response: UserActionResponse,
-    pub sandbox_request_fingerprint: Option<String>,
-    pub original_call: Option<AgentKernelContinuationToolCall>,
-    pub tool_calls: Vec<FunctionCall>,
-    pub tool_messages: Vec<ChatMessage>,
-    pub deferred_tool_calls: Vec<FunctionCall>,
     pub deferred_inputs: Option<crate::DeferredTurnInputs>,
-    pub replay_dynamic_tool_results:
-        std::collections::HashMap<String, crate::execution::ReplayDynamicToolResult>,
-    pub execution_metrics: TurnExecutionMetrics,
-}
-
-#[derive(Debug, Clone)]
-pub struct AgentKernelContinuationToolCall {
-    pub item_id: Option<String>,
-    pub call_id: String,
-    pub tool_name: String,
-    pub arguments: DynamicToolArguments,
-    pub reasoning_continuation: Option<ReasoningContinuation>,
 }
 
 #[derive(Debug, Clone)]
@@ -323,26 +297,12 @@ pub enum GeneralTurnStepDisposition {
 
 #[derive(Debug, Clone)]
 pub struct GeneralTurnLoopState {
-    pub browser_uploads: Vec<talos_types::ToolInputFile>,
+    pub context: Box<TurnContext>,
     pub started_at: Instant,
-    pub messages: Vec<ChatMessage>,
-    /// Number of model requests attempted, including failed and finalization requests.
-    pub round: u32,
     pub output_items: Vec<KernelRunItem>,
-    pub usage: TokenUsage,
-    pub last_model_usage: TokenUsage,
-    pub reasoning_log: Vec<String>,
-    pub tool_call_log: Vec<ToolCallRecord>,
-    pub tool_result_log: Vec<ToolResultLog>,
-    pub(crate) retrieved_memories: Vec<talos_types::MemoryInfo>,
-    pub tool_call_count: usize,
-    pub tool_result_count: usize,
-    pub tool_error_count: usize,
     pub pending_user_action: Option<PendingUserActionRequest>,
     pub final_answer_streamed: bool,
     pub execution_summary_streamed: bool,
-    pub elapsed_duration_ms: u64,
-    pub active_turn_attachment_tokens: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -351,56 +311,33 @@ pub enum ForcedFinalizationCause {
     EmptyFinalResponseAfterTools,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolCallFingerprint {
     pub tool_name: String,
     pub canonical_arguments: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadOnlyRoundFingerprint {
     pub calls: Vec<ToolCallFingerprint>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ToolLoopGuardState {
     pub last_read_only_round: Option<ReadOnlyRoundFingerprint>,
     pub consecutive_equivalent_read_only_rounds: u32,
 }
 
 impl GeneralTurnLoopState {
-    pub fn new(prepared: &PreparedGeneralTurn) -> Self {
+    pub fn new(context: Box<TurnContext>) -> Self {
         Self {
             started_at: Instant::now(),
-            messages: Vec::new(),
-            round: 0,
+            context,
             output_items: Vec::new(),
-            usage: prepared.maintenance_usage.clone(),
-            last_model_usage: TokenUsage::default(),
-            reasoning_log: Vec::new(),
-            tool_call_log: Vec::new(),
-            tool_result_log: Vec::new(),
-            retrieved_memories: Vec::new(),
-            tool_call_count: 0,
-            tool_result_count: 0,
-            tool_error_count: 0,
             pending_user_action: None,
             final_answer_streamed: false,
             execution_summary_streamed: false,
-            elapsed_duration_ms: 0,
-            active_turn_attachment_tokens: 0,
-            browser_uploads: Vec::new(),
         }
-    }
-
-    pub fn restore_execution_metrics(&mut self, metrics: &TurnExecutionMetrics) {
-        self.round = metrics.model_rounds;
-        self.tool_call_count = metrics.tool_calls as usize;
-        self.tool_result_count =
-            metrics.tool_successes.saturating_add(metrics.tool_errors) as usize;
-        self.tool_error_count = metrics.tool_errors as usize;
-        self.usage = metrics.usage.clone();
-        self.elapsed_duration_ms = metrics.duration_ms.unwrap_or_default();
     }
 }
 
@@ -492,27 +429,25 @@ pub struct GeneralTurnToolBatch {
     pub tool_messages: Vec<ChatMessage>,
     pub pending_user_action: Option<PendingUserActionRequest>,
     pub logs: Vec<ToolResultLog>,
-    pub error_count: usize,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PendingUserActionRequest {
     pub action_id: String,
     pub tool_name: String,
     pub call_id: String,
     pub arguments: Value,
-    pub params: UserActionParams,
+    #[serde(skip)]
+    pub params: Option<UserActionParams>,
     pub sandbox_request_fingerprint: Option<String>,
-    pub reasoning_continuation: Option<ReasoningContinuation>,
-    pub tool_calls: Vec<FunctionCall>,
-    pub tool_messages: Vec<ChatMessage>,
     pub deferred_tool_calls: Vec<FunctionCall>,
     pub deferred_inputs: Vec<crate::UserInput>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolResultLog {
-    pub(crate) call_id: String,
+    pub(crate) path: Option<String>,
+    pub(crate) grep_pattern: Option<String>,
     pub(crate) tool: String,
     pub(crate) is_error: bool,
 }

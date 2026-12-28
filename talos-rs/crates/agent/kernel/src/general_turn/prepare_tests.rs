@@ -1,18 +1,13 @@
 use super::prepare_compaction::context_compaction_failure_outcome;
 use super::prepare_warnings::prompt_warning_key;
-use super::types::ToolCallRecord;
 use super::*;
 
 use crate::{KernelWarning, PromptDynamicSectionDroppedWarning};
-use serde_json::json;
 use talos_error::TalosError;
 use talos_prompt::PromptSectionKind;
 use talos_types::talos::ContextCompactionOutcome;
 
-fn build_executed_turn_artifacts(
-    tool_call_log: Vec<ToolCallRecord>,
-    tool_result_log: Vec<ToolResultLog>,
-) -> ExecutedTurnArtifacts {
+fn build_executed_turn_artifacts(tool_result_log: Vec<ToolResultLog>) -> ExecutedTurnArtifacts {
     ExecutedTurnArtifacts {
         output_text: "ok".to_string(),
         output_items: Vec::new(),
@@ -20,8 +15,10 @@ fn build_executed_turn_artifacts(
         usage: TokenUsage::default(),
         last_model_usage: TokenUsage::default(),
         metrics: TurnExecutionMetrics::default(),
-        tool_call_log,
-        tool_result_log,
+        context: Box::new(TurnContext {
+            tool_result_log,
+            ..Default::default()
+        }),
         pending_user_action: None,
         final_answer_streamed: false,
     }
@@ -29,18 +26,12 @@ fn build_executed_turn_artifacts(
 
 #[test]
 fn test_build_session_continuity_records_recent_goal_failure_and_retry_guidance() {
-    let executed = build_executed_turn_artifacts(
-        vec![ToolCallRecord {
-            call_id: "call-1".to_string(),
-            name: "Bash".to_string(),
-            arguments: json!({"path": "/tmp/project/src/lib.rs"}).into(),
-        }],
-        vec![ToolResultLog {
-            call_id: "call-1".to_string(),
-            tool: "Bash".to_string(),
-            is_error: true,
-        }],
-    );
+    let executed = build_executed_turn_artifacts(vec![ToolResultLog {
+        path: Some("/tmp/project/src/lib.rs".into()),
+        grep_pattern: None,
+        tool: "Bash".to_string(),
+        is_error: true,
+    }]);
 
     let continuity = build_session_continuity("Inspect the failing file update flow.", &executed)
         .expect("continuity should be built");
@@ -65,18 +56,12 @@ fn test_build_session_continuity_records_recent_goal_failure_and_retry_guidance(
 
 #[test]
 fn test_build_session_continuity_prefers_verified_evidence_guidance_without_failure() {
-    let executed = build_executed_turn_artifacts(
-        vec![ToolCallRecord {
-            call_id: "call-1".to_string(),
-            name: "Read".to_string(),
-            arguments: json!({"path": "/tmp/project/Cargo.toml"}).into(),
-        }],
-        vec![ToolResultLog {
-            call_id: "call-1".to_string(),
-            tool: "Read".to_string(),
-            is_error: false,
-        }],
-    );
+    let executed = build_executed_turn_artifacts(vec![ToolResultLog {
+        path: Some("/tmp/project/Cargo.toml".into()),
+        grep_pattern: None,
+        tool: "Read".to_string(),
+        is_error: false,
+    }]);
 
     let continuity = build_session_continuity("Summarize the package setup.", &executed)
         .expect("continuity should be built");

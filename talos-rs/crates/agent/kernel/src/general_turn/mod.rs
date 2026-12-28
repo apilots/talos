@@ -8,8 +8,7 @@ use crate::{
     KernelStreamItemKey, KernelThinkingSource, KernelThinkingStage, KernelWarning,
     PromptWarningEventData, SessionPromptContextConfig, SessionPromptMessageRole,
     SessionPromptRecentWindow, SessionToolExchangeOutcome, StopReason, ThinkingDeltaStreamData,
-    ToolCallStartStreamData, ToolExecutionInput, ToolExecutor, ToolResultStreamData,
-    UserActionRequestStreamData,
+    ToolCallStartStreamData, ToolExecutionInput, ToolResultStreamData, UserActionRequestStreamData,
 };
 use chrono::Utc;
 use serde_json::Value;
@@ -20,8 +19,8 @@ use talos_config::AgentKernelConfig;
 use talos_error::{TalosError, TalosResult};
 use talos_llm_provider::{
     ChatMessage, ChatRequest, FunctionCall, LlmProvider, ModelBlockDelta, ModelBlockKind,
-    ModelBlockStreamEvent, ModelOutputPhase, ModelSpeed, ReasoningContinuation, ReasoningEffort,
-    ReasoningOutput, ToolChoice, ToolDefinition,
+    ModelBlockStreamEvent, ModelOutputPhase, ModelSpeed, ReasoningEffort, ReasoningOutput,
+    ToolChoice, ToolDefinition,
 };
 use talos_memory::{DreamMemoryFormationStore, MemoryScope, MemoryWriteBatch};
 use talos_prompt::{
@@ -33,8 +32,7 @@ use talos_prompt::{
 use talos_tools::ToolOutputPayload;
 use talos_tools::{ToolDefinitionProvider, ToolDispatchOutcome, ToolExecutorPort, ToolPending};
 use talos_types::talos::{
-    DynamicToolArguments, StopReason as TalosApiStopReason, TalosContentItem, TokenUsage,
-    TurnExecutionMetrics,
+    StopReason as TalosApiStopReason, TalosContentItem, TokenUsage, TurnExecutionMetrics,
 };
 use talos_types::MemoryGetResponse;
 use tokio::sync::mpsc;
@@ -43,6 +41,15 @@ use types::{CompactionMemoryOutput, DreamMemoryModelOutput};
 use uuid::Uuid;
 
 mod attachments;
+mod context;
+use context::Entry;
+pub use context::TurnContext;
+
+const RUNTIME_ORIGIN: talos_llm_provider::MessageInputOrigin =
+    talos_llm_provider::MessageInputOrigin {
+        kind: talos_llm_provider::MessageInputKind::Context,
+        source: talos_llm_provider::MessageInputSource::Runtime,
+    };
 mod dream_memory;
 mod dream_memory_prompt;
 mod finalize;
@@ -85,7 +92,7 @@ pub(crate) use loop_run::{execute_general_turn_loop, execute_general_turn_loop_w
 pub use memory_summary::{
     compact_session_memory, MemoryCompactionPolicy, MemoryFormationParams, MemoryFormationReport,
 };
-pub use persist::persist_general_turn_state;
+
 pub(crate) use persist::stage_session_state_update;
 pub(crate) use prepare::next_session_compaction_state;
 pub use prepare::prepare_general_turn;
@@ -100,18 +107,19 @@ pub(crate) use step_output::{emit_assistant_text_stream_item, emit_stream_event}
 pub use step_request::build_general_turn_step_request;
 #[cfg(test)]
 pub(crate) use tool_batch::parse_retrieved_memory_items;
+pub(crate) use tool_batch::{action_params, emit_tool_result_stream_event};
 pub use tool_batch::{apply_general_turn_tool_batch, execute_general_turn_tool_batch};
 #[cfg(test)]
 pub(crate) use types::GeneralTurnPolicyStop;
 pub use types::{
-    AgentKernelContinuation, AgentKernelContinuationToolCall, AgentKernelUserActionContinuation,
-    BuiltInGeneralTurnPolicy, ExecutedTurnArtifacts, GeneralTurnLoopState, GeneralTurnOutcome,
-    GeneralTurnPolicy, GeneralTurnResult, GeneralTurnSkillOptions, GeneralTurnStepDisposition,
-    GeneralTurnStepRequest, GeneralTurnStepResult, GeneralTurnToolBatch, ModelFinishReason,
+    AgentKernelContinuation, AgentKernelUserActionContinuation, BuiltInGeneralTurnPolicy,
+    ExecutedTurnArtifacts, GeneralTurnLoopState, GeneralTurnOutcome, GeneralTurnPolicy,
+    GeneralTurnResult, GeneralTurnSkillOptions, GeneralTurnStepDisposition, GeneralTurnStepRequest,
+    GeneralTurnStepResult, GeneralTurnToolBatch, ModelFinishReason, PendingUserActionRequest,
     PreparedGeneralTurn, SessionCompactionState, StreamingToolExecutionConfig,
 };
 pub(crate) use types::{
-    ForcedFinalizationCause, PendingUserActionRequest, ReadOnlyRoundFingerprint,
-    ToolCallFingerprint, ToolLoopGuardState, ToolResultLog,
+    ForcedFinalizationCause, ReadOnlyRoundFingerprint, ToolCallFingerprint, ToolLoopGuardState,
+    ToolResultLog,
 };
 pub(crate) use working_context::enforce_working_context_budget;

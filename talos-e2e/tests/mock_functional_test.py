@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 import urllib.error
@@ -319,6 +320,22 @@ class TuiAppServerAndInteractionTests(unittest.TestCase):
             ap = f"Call Bash exactly once with this exact command: echo {marker}. Do not call any other tool. After the tool result, respond with exactly {marker}"
             ac = h(_req([{"role": "user", "content": ap}], tools=["Bash"]))
             self.assertEqual(h(_req([{"role": "user", "content": ap}, {"role": "tool", "tool_call_id": ac["tool"]["id"], "content": result_json}], tools=["Bash"])), {"text": marker})
+        report = ("Read report.txt first. Then Call Bash exactly once with this exact command: "
+                  "echo done. Do not call any other tool. After the tool result, respond with exactly PRIVATE_REPORT_OK")
+        messages = [{"role": "user", "content": report}]
+        with TemporaryDirectory() as directory, patch.dict(os.environ, TALOS_E2E_TMP_ROOT=directory):
+            (Path(directory) / "steer-admitted").touch()
+            read = h(_req(messages, tools=["Read"]))["tool"]
+        messages.extend([
+            {"role": "tool", "tool_call_id": read["id"], "content": _file_read("report.txt", "PRIVATE_REPORT_17")},
+            {"role": "user", "content": "Keep the report private."},
+        ])
+        search = h(_req(messages, tools=["ToolSearch"]))["tool"]
+        messages.append({"role": "tool", "tool_call_id": search["id"], "content": "TodoWrite"})
+        approval = h(_req(messages, tools=["Bash", "TodoWrite"]))["tool"]
+        messages.append({"role": "assistant", "tool_calls": [{"id": approval["id"]}]})
+        messages.append({"role": "tool", "tool_call_id": approval["id"], "content": _bash_ok()})
+        self.assertEqual(h(_req(messages, tools=["Bash", "TodoWrite"])), {"text": "PRIVATE_REPORT_OK"})
         self.assertEqual(v(), [])
 
         # Desktop interaction: mode 1 returns real markers; modes 2 and 3 return cached unchanged marker

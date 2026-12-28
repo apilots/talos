@@ -97,6 +97,13 @@ where
             .pipeline
             .reserve_user_message(input.clone())
             .await?;
+        if input.user_action_response().is_some() {
+            let persisted = events.clone();
+            let permit = AgentAdmissionPermit::new(async move {
+                reservation.commit_admitted(&command, persisted).await
+            });
+            return Ok(AgentAdmission { events, permit });
+        }
         let mut input = input;
         if let agent_protocol::AgentExecutionCommand::Input { params } = &command {
             if let Some(origin) = &params.agent_origin {

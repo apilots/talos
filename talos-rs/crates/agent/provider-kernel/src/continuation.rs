@@ -1,63 +1,96 @@
-use std::collections::HashMap;
-use std::path::Path;
-
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use talos_agent::{AgentContext, AgentResult};
 use talos_agent_api::AgentContinuationRef;
 use talos_agent_kernel::{
-    AgentKernelContinuation, AgentKernelContinuationToolCall, AgentKernelUserActionContinuation,
-    DeferredTurnInputs, EventAuthor, ExecutionBranch, KernelTranscriptEvent,
-    KernelTranscriptPayload, KernelTranscriptUserActionResponsePayload,
+    AgentKernelContinuation, AgentKernelPendingInput, AgentKernelUserActionContinuation,
+    DeferredTurnInputs, TurnContext,
 };
-use talos_error::TalosError;
-use talos_types::{TurnExecutionMetrics, UserActionResponse};
+use talos_error::{ErrorCode, TalosError};
+use talos_types::{
+    AgentTurnRef, ModelSelection, SessionHistoryCursor, SessionTreeIdentity, UserActionResponse,
+};
 
-use crate::{execution::prepare_live_input, KernelAgentProvider};
+use crate::{
+    execution::{prepare_live_input, resolve_attachments},
+    KernelAgentProvider,
+};
 
-const CONTINUATION_VERSION: u8 = 1;
+const CONTINUATION_VERSION: u8 = 2;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct KernelProviderContinuation {
     version: u8,
-    pub(crate) action_id: String,
-    pub(crate) call_id: String,
-    pub(crate) tool_name: String,
+    turn: AgentTurnRef,
+    history: Option<SessionHistoryCursor>,
+    project: Option<String>,
+    directory: Option<PathBuf>,
+    tree: SessionTreeIdentity,
+    model: ModelSelection,
+    pub(crate) pending: Box<AgentKernelPendingInput>,
+    pub(crate) context: Box<TurnContext>,
     pub(crate) message_id: String,
     pub(crate) block_id: String,
-    pub(crate) execution_metrics: TurnExecutionMetrics,
 }
 
 impl KernelProviderContinuation {
     pub(crate) fn new(
-        action_id: String,
-        call_id: String,
-        tool_name: String,
+        execution: &AgentContext,
+        context: Box<TurnContext>,
+        pending: Box<AgentKernelPendingInput>,
         message_id: String,
         block_id: String,
-        execution_metrics: TurnExecutionMetrics,
     ) -> Self {
         Self {
             version: CONTINUATION_VERSION,
-            action_id,
-            call_id,
-            tool_name,
+            turn: execution.identity(),
+            history: execution.history_cursor.clone(),
+            project: execution.project_id.clone(),
+            directory: execution.working_directory.clone(),
+            tree: execution.tree_identity.clone(),
+            model: execution.model_selection.clone(),
+            pending,
+            context,
             message_id,
             block_id,
-            execution_metrics,
         }
     }
 
+    fn validate(&self, execution: &AgentContext, action_id: &str) -> AgentResult<()> {
+        if self.turn != execution.identity()
+            || self.history != execution.history_cursor
+            || self.project != execution.project_id
+            || self.directory != execution.working_directory
+            || self.tree != execution.tree_identity
+            || self.model != execution.model_selection
+            || self.pending.action_id != action_id
+        {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Kernel continuation does not match the current Turn",
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) fn encode(&self) -> AgentResult<AgentContinuationRef> {
-        serde_json::to_string(self)
-            .map(|opaque_id| AgentContinuationRef { opaque_id })
-            .map_err(|error| {
-                TalosError::from_source(
-                    talos_error::ErrorCode::InternalError,
-                    "serialize Kernel continuation reference",
-                    error,
-                )
-            })
+        let encode_error = |e| {
+            TalosError::from_source(ErrorCode::InternalError, "serialize Kernel continuation", e)
+        };
+        let reference = AgentContinuationRef {
+            opaque_id: serde_json::to_string(self).map_err(encode_error)?,
+        };
+        // The Store bounds the escaped outer JSON, including the opaque string.
+        if serde_json::to_vec(&reference).map_err(encode_error)?.len()
+            > agent_protocol::MAX_EXECUTION_EVENT_BYTES
+        {
+            return Err(TalosError::new(
+                ErrorCode::SessionBudgetExceeded,
+                "Kernel continuation exceeds the execution storage limit",
+            ));
+        }
+        Ok(reference)
     }
 
     pub(crate) fn decode(reference: &AgentContinuationRef) -> AgentResult<Self> {
@@ -81,100 +114,39 @@ impl KernelProviderContinuation {
 pub(crate) async fn build_kernel_continuation(
     provider: &KernelAgentProvider,
     context: &AgentContext,
-    workspace_root: &Path,
-    reference: &KernelProviderContinuation,
+    mut reference: KernelProviderContinuation,
     action_id: &str,
     response: UserActionResponse,
 ) -> AgentResult<AgentKernelContinuation> {
-    if reference.action_id != action_id {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::Conflict,
-            "UserAction response does not match Kernel continuation",
-        ));
-    }
-    let store = provider.session_artifact_store.as_ref();
-    let session_id = &context.session.session_id;
-    let turn_id = &context.turn_id;
-    let records = store
-        .load_transcript_events(
-            workspace_root,
-            session_id,
-            Some(turn_id),
-            Some(ExecutionBranch::ReactiveLoop),
+    reference.validate(context, action_id)?;
+    reference
+        .context
+        .hydrate(
+            |input| prepare_live_input(provider, context, input),
+            |ids| async move { resolve_attachments(provider, context, &ids).await },
         )
         .await?;
-    let request = records
-        .into_iter()
-        .filter_map(|record| match record.payload {
-            KernelTranscriptPayload::UserActionRequest { payload }
-                if payload.action_id == action_id
-                    && payload.call_id == reference.call_id
-                    && payload.tool_name == reference.tool_name =>
-            {
-                Some((record.timestamp, payload))
-            }
-            _ => None,
-        })
-        .max_by_key(|(timestamp, _)| *timestamp)
-        .map(|(_, payload)| payload)
-        .ok_or_else(|| {
-            TalosError::new(
-                talos_error::ErrorCode::ResourceNotFound,
-                "Kernel continuation request was not found",
-            )
-        })?;
-
-    store
-        .append_transcript_event(
-            workspace_root,
-            &KernelTranscriptEvent::new(
-                session_id,
-                turn_id,
-                ExecutionBranch::ReactiveLoop,
-                EventAuthor::System,
-                KernelTranscriptPayload::UserActionResponse {
-                    payload: KernelTranscriptUserActionResponsePayload {
-                        call_id: reference.call_id.clone(),
-                        tool_name: reference.tool_name.clone(),
-                        response: response.clone(),
-                    },
-                },
-            ),
-        )
-        .await?;
-
     let provider = provider.clone();
     let context = context.clone();
-    let deferred_inputs =
-        DeferredTurnInputs::new(request.deferred_inputs, move |inputs| async move {
+    let deferred_inputs = DeferredTurnInputs::new(
+        std::mem::take(&mut reference.pending.deferred_inputs),
+        move |inputs| async move {
             let mut prepared = Vec::with_capacity(inputs.len());
             for input in inputs {
                 prepared.push(prepare_live_input(&provider, &context, input).await?);
             }
             Ok(prepared)
-        });
-
-    Ok(AgentKernelContinuation::UserAction(
-        AgentKernelUserActionContinuation {
-            call_id: reference.call_id.clone(),
-            tool_name: reference.tool_name.clone(),
-            response,
-            sandbox_request_fingerprint: request.sandbox_request_fingerprint,
-            original_call: Some(AgentKernelContinuationToolCall {
-                item_id: None,
-                call_id: reference.call_id.clone(),
-                tool_name: reference.tool_name.clone(),
-                arguments: request.arguments,
-                reasoning_continuation: request.reasoning_continuation,
-            }),
-            tool_calls: request.tool_calls,
-            tool_messages: request.tool_messages,
-            deferred_tool_calls: request.deferred_tool_calls,
-            deferred_inputs,
-            replay_dynamic_tool_results: HashMap::new(),
-            execution_metrics: reference.execution_metrics.clone(),
         },
-    ))
+    );
+
+    Ok(AgentKernelContinuation {
+        context: reference.context,
+        action: AgentKernelUserActionContinuation {
+            pending: reference.pending,
+            response,
+            deferred_inputs,
+        },
+    })
 }
 
 #[cfg(test)]

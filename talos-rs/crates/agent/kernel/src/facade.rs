@@ -9,9 +9,7 @@ use talos_prompt::UserWorkspaceMemoryPromptContext;
 use talos_run_control::{RunTask, RunTaskCompletion, RunTaskGroup, SpawnError};
 use talos_tools::{ToolDefinitionProvider, ToolExecutorPort};
 use talos_types::talos::TalosSessionEnvironment;
-use talos_types::{
-    ContextUsage, ModelInfo, ModelSelection, TurnExecutionMetrics, UserActionParams,
-};
+use talos_types::{ContextUsage, ModelInfo, ModelSelection};
 use tokio::sync::mpsc;
 
 use crate::{
@@ -299,20 +297,11 @@ pub enum AgentKernelResult {
     },
     WaitingForInput {
         pending: Box<AgentKernelPendingInput>,
-        metrics: TurnExecutionMetrics,
+        context: Box<crate::TurnContext>,
     },
 }
 
-/// Typed input requested by Kernel before the logical Turn can continue.
-#[derive(Debug, Clone, PartialEq)]
-pub enum AgentKernelPendingInput {
-    UserAction {
-        action_id: String,
-        call_id: String,
-        tool_name: String,
-        params: UserActionParams,
-    },
-}
+pub type AgentKernelPendingInput = crate::general_turn::PendingUserActionRequest;
 
 fn map_spawn_error(error: SpawnError) -> TalosError {
     match error {
@@ -331,16 +320,11 @@ fn map_result(result: GeneralTurnResult) -> AgentKernelResult {
         }
         GeneralTurnOutcome::Waiting {
             pending_action,
-            metrics,
+            context,
             ..
         } => AgentKernelResult::WaitingForInput {
-            pending: Box::new(AgentKernelPendingInput::UserAction {
-                action_id: pending_action.action_id,
-                call_id: pending_action.call_id,
-                tool_name: pending_action.tool_name,
-                params: pending_action.params,
-            }),
-            metrics,
+            pending: pending_action,
+            context,
         },
     }
 }

@@ -500,4 +500,4 @@ fn validate_rich_input(content_kinds: &[AgentUserContentKind]) -> AgentResult<()
 
 #[cfg(test)]
 #[path = "provider_tests.rs"]
-mod tests;
+pub(crate) mod tests;

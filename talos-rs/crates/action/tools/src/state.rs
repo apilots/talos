@@ -117,6 +117,12 @@ impl DeferredToolState {
         }
     }
 
+    pub fn deactivate(&self, name: &str) {
+        if let Ok(mut guard) = self.activated.write() {
+            guard.remove(name);
+        }
+    }
+
     pub fn list(&self) -> Vec<String> {
         self.activated
             .read()

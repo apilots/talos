@@ -169,6 +169,8 @@ async fn rebuild_prompt_assembly(
 
 #[allow(clippy::too_many_arguments)]
 async fn compact_session_history_if_needed(
+    trigger: Option<SessionHistoryCompactionTrigger>,
+    effective_policy: &mut PromptLoadPolicy,
     prompt_assembly: &talos_prompt::PromptAssembly,
     provider_kind: talos_types::AgentProviderKind,
     agent_name: &str,
@@ -194,7 +196,7 @@ async fn compact_session_history_if_needed(
     skill_options: Option<GeneralTurnSkillOptions>,
     automation_context: Option<&str>,
 ) -> TalosResult<super::types::PreparedSessionCompaction> {
-    let Some(trigger) = determine_history_compaction_trigger(prompt_assembly, kernel_config) else {
+    let Some(trigger) = trigger else {
         return Ok(None);
     };
 
@@ -254,6 +256,7 @@ async fn compact_session_history_if_needed(
     let compact_cursor =
         latest_compact_prompt_cursor(session_artifact_store.as_ref(), kernel_config, session_id)
             .await?;
+    let compacted_policy = build_compacted_prompt_load_policy(kernel_config, compact_cursor);
     let compacted_assembly = rebuild_prompt_assembly(
         agent_name,
         agent_description,
@@ -269,7 +272,7 @@ async fn compact_session_history_if_needed(
         project_root,
         session_continuity,
         user_workspace_memory,
-        build_compacted_prompt_load_policy(kernel_config, compact_cursor),
+        compacted_policy.clone(),
         DynamicTrimPolicy::PreserveAll,
         skill_options,
         automation_context,
@@ -285,6 +288,7 @@ async fn compact_session_history_if_needed(
     );
     let post_compaction_total_tokens = compacted_assembly.diagnostics.total_estimated_tokens;
     let outcome = if summary_sections_after > 0 && compaction_usage.covers_until_seq.is_some() {
+        *effective_policy = compacted_policy;
         SessionHistoryCompactionOutcome::Applied
     } else {
         SessionHistoryCompactionOutcome::RejectedMissingSummary
@@ -355,6 +359,7 @@ pub(crate) fn prompt_budget_still_exhausted_from_diagnostics(
 #[allow(clippy::too_many_arguments)]
 pub async fn prepare_general_turn(
     ctx: &mut InvocationContext,
+    turn: &mut TurnContext,
     agent_name: &str,
     agent_description: &str,
     input: &str,
@@ -392,8 +397,9 @@ pub async fn prepare_general_turn(
 
     let phase = ctx.phase;
 
-    let initial_load_policy =
-        build_initial_prompt_load_policy(kernel_config, session_compaction_state.as_ref());
+    let mut effective_policy = turn.load_policy.clone().unwrap_or_else(|| {
+        build_initial_prompt_load_policy(kernel_config, session_compaction_state.as_ref())
+    });
     let mut prompt_assembly = rebuild_prompt_assembly(
         agent_name,
         agent_description,
@@ -409,7 +415,7 @@ pub async fn prepare_general_turn(
         ctx.project_root.clone(),
         session_continuity.clone(),
         user_workspace_memory.clone(),
-        initial_load_policy.clone(),
+        effective_policy.clone(),
         DynamicTrimPolicy::PreserveAll,
         skill_options.clone(),
         automation_context.as_deref(),
@@ -417,8 +423,11 @@ pub async fn prepare_general_turn(
     .await?;
     super::attachments::reserve_prompt_attachment_tokens(&mut prompt_assembly, attachment_tokens)?;
     let mut session_history_compaction = None;
-    let history_compaction_trigger =
-        determine_history_compaction_trigger(&prompt_assembly, kernel_config);
+    let history_compaction_trigger = if turn.load_policy.is_none() {
+        determine_history_compaction_trigger(&prompt_assembly, kernel_config)
+    } else {
+        None
+    };
     let context_compaction_trigger = history_compaction_trigger
         .clone()
         .map(map_context_compaction_trigger);
@@ -443,6 +452,8 @@ pub async fn prepare_general_turn(
         .await;
     }
     let compaction_result = compact_session_history_if_needed(
+        history_compaction_trigger,
+        &mut effective_policy,
         &prompt_assembly,
         provider_kind,
         agent_name,
@@ -562,23 +573,6 @@ pub async fn prepare_general_turn(
                 .await;
             }
         }
-        let fallback_load_policy = if session_history_compaction
-            .as_ref()
-            .map(|report| report.outcome == SessionHistoryCompactionOutcome::Applied)
-            .unwrap_or(false)
-        {
-            build_compacted_prompt_load_policy(
-                kernel_config,
-                latest_compact_prompt_cursor(
-                    session_artifact_store.as_ref(),
-                    kernel_config,
-                    &session_id,
-                )
-                .await?,
-            )
-        } else {
-            initial_load_policy
-        };
         prompt_assembly = rebuild_prompt_assembly(
             agent_name,
             agent_description,
@@ -594,7 +588,7 @@ pub async fn prepare_general_turn(
             ctx.project_root.clone(),
             session_continuity,
             user_workspace_memory,
-            fallback_load_policy,
+            effective_policy.clone(),
             DynamicTrimPolicy::TrimToBudget,
             skill_options,
             automation_context.as_deref(),
@@ -666,6 +660,18 @@ pub async fn prepare_general_turn(
             .await;
         }
     }
+    if final_prompt_budget_exhausted && turn.load_policy.is_some() {
+        return Err(TalosError::new(
+            talos_error::ErrorCode::ContextWindowExceeded,
+            "The resumed prompt exceeds the available model context",
+        ));
+    }
+    turn.bind_prompt(
+        &prompt_assembly,
+        automation_context.as_deref(),
+        &ctx.resolved_attachments,
+        effective_policy,
+    )?;
     let prompt_diagnostics = prompt_assembly.diagnostics.clone();
     let (warnings, prompt_warning_state) = filter_prompt_warnings(
         ctx,

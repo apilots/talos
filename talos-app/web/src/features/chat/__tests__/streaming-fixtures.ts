@@ -322,6 +322,17 @@ export function turnCompleted(
   }, sequence);
 }
 
+export function actionResponse(sequence: number): AgentTimelineEvent {
+  const response = block("reply", {
+    type: "userContent",
+    data: {
+      type: "userActionResponse", actionId: "action-1",
+      response: { type: "dynamicToolResult", response: { success: true, output: "approved" } },
+    },
+  }, "completed", sequence, sequence);
+  return baseEvent({ type: "messageCompleted", data: message("msg-reply", "turn-1", "user", [response]) }, sequence);
+}
+
 export function waitingForUserAction(
   sequence: number,
   action: PendingUserAction = pendingUserAction(),
