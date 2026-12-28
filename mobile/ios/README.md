@@ -2,8 +2,8 @@
 
 The universal iPhone and iPad app starts at [Talos.xcodeproj](Talos.xcodeproj). Open
 the shared **Talos** scheme in Xcode with the iOS platform installed. The
-deployment target is iOS 17. The development identifier `love.talos.ios` and
-version 0.1.0 are provisional. No signing team or distribution credentials
+deployment target is iOS 17. The development identifier `love.talos.ios` is provisional.
+The initial version is 0.0.1 (build 1). No signing team or distribution credentials
 are included. Both app configurations target device families 1 and 2.
 Select the destination in Xcode. No device-family override is required.
 
