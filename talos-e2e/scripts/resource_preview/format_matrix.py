@@ -62,8 +62,7 @@ def exercise_formats(page, upload, *, native_pages=None, cases=CASES):
             file = upload(case)
             result['detectedMime'] = file['mimeType']
             require(file['mimeType'] == case['mime'], 'FileService detected a different MIME: ' + repr(file))
-            expect(page.get_by_role('heading', name=case['name'], exact=True)).to_be_visible()
-            page.get_by_role('button', name='Open file', exact=True).click()
+            page.get_by_role('button', name=case['name'], exact=True).click()
             settle_workspace(workspace)
             viewer = case['viewer']
             if viewer in ('image', 'html', 'audio', 'video'):

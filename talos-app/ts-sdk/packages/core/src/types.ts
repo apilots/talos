@@ -352,7 +352,7 @@ export interface PaginatedResponse<T> {
 
 export type {
   AgentProviderDefaults,
-  ArtifactEntry,
+  ArtifactInfo,
   ArtifactListRequest,
   ArtifactListResponse,
   ArtifactMedia,

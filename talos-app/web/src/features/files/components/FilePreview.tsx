@@ -1,17 +1,18 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { isLocalFileReference, parseFilePreviewReference, type FilePreviewSource } from "@talos/sdk-core";
 import type { FilePreviewPosition } from "@/shared/store/workspace-window";
-import { Download, FileText, RotateCw } from "lucide-react";
+import { Download, FileText, Info, RotateCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { useBrowserSurface } from "@/features/web-preview/useBrowserSurface";
 import { BrowserFrame, BrowserToolbar } from "@/features/web-preview/BrowserToolbar";
 import { MarkdownRenderer } from "@/widgets/message-list/MarkdownRenderer";
 import { openResource, openResourceLink } from "@/shared/lib/open-resource";
+import { useAppStore } from "@/shared/store/app-store";
 import { fileDisplay } from "../file-preview";
 import { useFilePreview, usePreviewContent } from "../hooks/useFilePreview";
 import { downloadFile } from "../hooks/useFileContent";
-import { formatFileSize } from "../hooks/useFilesPage";
+import { formatFileSize } from "../file-format";
 import { TextPreview } from "./TextPreview";
 const PdfPreview = lazy(() => import("./PdfPreview"));
 
@@ -86,6 +87,11 @@ export function FilePreview({ source, owner = {}, connectionKey, instanceKey, ch
         if (display?.kind === "text") onPositionChange(file.mimeType === "text/html" ? undefined : { kind: "markdown", resourcePath, scrollTop: 0 });
         else onPositionChange({ kind: "text", resourcePath, line: 1, encoding: "utf-8" });
       }}>{t(display?.kind === "text" ? "preview.rendered" : "preview.source")}</button> : null}
+      {source.kind === "file" && <button type="button" className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted hover:bg-hover"
+        aria-label={t("details")} title={t("details")}
+        onClick={() => useAppStore.getState().openWorkspaceWindow({ kind: "fileDetails", fileId: source.fileId, nodeId })}>
+        <Info size={16} aria-hidden />
+      </button>}
       <button aria-label={t("preview.download")} title={`${t("preview.download")}: ${file?.originalFilename ?? location}`} disabled={!file || !!error || downloading} onClick={() => void download()} type="button" className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted hover:bg-hover focus-visible:ring-2 focus-visible:ring-brand/40 disabled:opacity-35"><Download aria-hidden="true" size={15} /></button>
     </BrowserToolbar>
     {downloadError ? <p role="alert" className="px-5 py-2 text-xs text-danger">{userVisibleErrorMessage(downloadError, t("preview.downloadFailed"))}</p> : null}

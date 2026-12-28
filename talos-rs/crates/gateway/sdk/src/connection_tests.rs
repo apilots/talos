@@ -193,7 +193,7 @@ async fn explicit_gateway_publishes_lists_and_downloads_artifacts_over_http() {
                 assert_eq!(headers["authorization"], "Bearer fixture");
                 assert_eq!(
                     query.as_deref(),
-                    Some("sessionId=s7&withoutProject=true&cursor=c1&limit=10")
+                    Some("fileId=file-9&sessionId=s7&withoutProject=true&cursor=c1&limit=10")
                 );
                 Json(serde_json::json!({
                     "status": "success",
@@ -245,6 +245,7 @@ async fn explicit_gateway_publishes_lists_and_downloads_artifacts_over_http() {
 
     let listed = client
         .list_artifacts(talos_types::ArtifactListRequest {
+            file_id: Some("file-9".into()),
             session_id: Some("s7".into()),
             project_id: None,
             without_project: true,

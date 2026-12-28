@@ -102,7 +102,22 @@ impl FileService {
         let records = self
             .store
             .list_files_for_owner(FileListQuery {
-                session_file_ids: self.session_files(request.session_id.as_deref()).await?,
+                session_file_ids: if request.attachments_only {
+                    Some(match self.history.get() {
+                        Some(history) => {
+                            history
+                                .attachment_file_ids(
+                                    &actor.user_id,
+                                    request.session_id.as_deref(),
+                                    actor.request_origin.is_remote(),
+                                )
+                                .await?
+                        }
+                        None => Default::default(),
+                    })
+                } else {
+                    self.session_files(request.session_id.as_deref()).await?
+                },
                 session_id: request.session_id,
                 owner_user_id: actor.user_id.clone(),
                 scope: request.scope,

@@ -29,6 +29,8 @@ pub struct ManagedFileBytes {
 }
 #[derive(Debug, Clone, Default)]
 pub struct ManagedFileQuery {
+    /// Trusted Gateway provenance, never taken from the public list request.
+    pub remote: bool,
     pub request: talos_types::FileListRequest,
 }
 

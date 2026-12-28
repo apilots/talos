@@ -5,7 +5,7 @@ import { Monitor, Users } from "lucide-react";
 import type { AppProtocol } from "@talos/sdk-core";
 import { useTranslation } from "react-i18next";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
-import { FileLibrary } from "@/features/files/FileLibrary";
+import { ArtifactCollection } from "@/features/artifacts";
 import { AgentSessionActivity } from "./AgentSessionActivity";
 import { AgentNames, systemNoticeMessage } from "@/shared/i18n/systemNoticeMessage";
 import { AgentArchive } from "./AgentArchive";
@@ -144,7 +144,7 @@ export function AgentDetails({ agent, initialTab = "activity", inheritedSessionI
             reachable={reachable}
             onCreatedBeforeFirstContact={() => { void session.refetch(); }}
           />
-        ) : <FileLibrary active={active} nodeId={agent.agentRef.nodeId} sessionId={agent.conversationSessionId} available={reachable} />}
+        ) : reachable && <ArtifactCollection compact active={active} nodeId={agent.agentRef.nodeId} sessionId={agent.conversationSessionId} />}
     </section>}
   </>;
 }

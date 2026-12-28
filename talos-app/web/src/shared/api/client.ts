@@ -21,6 +21,7 @@ export type TalosWebClient = {
   agentTeams: BrowserTalosClient["agentTeams"];
   forComputer?: (computerId: string) => TalosWebClient;
   trajectory: BrowserTalosClient["trajectory"];
+  artifacts: Methods<BrowserTalosClient["artifacts"], "list">;
   swarm: BrowserTalosClient["swarm"];
   automation: BrowserTalosClient["automation"];
   builtinJobs: BrowserTalosClient["builtinJobs"];

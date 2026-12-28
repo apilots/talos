@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseFileMetadataInput } from "./FileDetailsPanel";
+import { parseFileMetadataInput } from "./file-format";
 
 describe("parseFileMetadataInput", () => {
   it("accepts a string map", () => {

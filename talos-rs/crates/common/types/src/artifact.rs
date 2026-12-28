@@ -63,6 +63,10 @@ pub struct ArtifactPublishResponse {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct ArtifactListRequest {
+    /// Resolve publication details for one registered file under normal list permissions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub file_id: Option<String>,
     #[serde(default)]
     pub session_id: Option<String>,
     #[serde(default)]
@@ -79,7 +83,7 @@ pub struct ArtifactListRequest {
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct ArtifactListResponse {
-    pub data: Vec<ArtifactEntry>,
+    pub data: Vec<ArtifactInfo>,
     pub next_cursor: Option<String>,
 }
 
@@ -110,7 +114,7 @@ pub enum ArtifactProjectState {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
-pub struct ArtifactEntry {
+pub struct ArtifactInfo {
     pub status: ArtifactStatus,
     pub artifact_id: String,
     pub revision: u32,

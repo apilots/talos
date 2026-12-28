@@ -247,6 +247,10 @@ async fn primary_file_ids_only_include_direct_attachments_and_explicit_replies()
         )
         .await
         .unwrap();
+    sqlx::query("UPDATE sessions SET settings='{}' WHERE session_key='session'")
+        .execute(&store.pool)
+        .await
+        .unwrap();
     for (kind, id) in [(Kind::Activity, "private"), (Kind::Reply, "shared")] {
         let notice = TimelineSystemNotice::primary_outcome(
             AgentTurnRef::new("session", "turn"),
@@ -269,6 +273,35 @@ async fn primary_file_ids_only_include_direct_attachments_and_explicit_replies()
         store.primary_file_ids(&scope).await.unwrap(),
         std::collections::BTreeSet::from(["sent".to_owned(), "shared".to_owned()])
     );
+    for filter in [None, Some("session")] {
+        assert_eq!(
+            store
+                .attachment_file_ids("alice", filter, true)
+                .await
+                .unwrap(),
+            ["sent".to_owned()].into()
+        );
+    }
+    sqlx::query("UPDATE sessions SET read_only=1 WHERE session_key='session'")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .attachment_file_ids("alice", None, false)
+            .await
+            .unwrap(),
+        ["sent".to_owned()].into()
+    );
+    assert!(store
+        .attachment_file_ids("alice", None, true)
+        .await
+        .unwrap()
+        .is_empty());
+    sqlx::query("UPDATE sessions SET read_only=0 WHERE session_key='session'")
+        .execute(&store.pool)
+        .await
+        .unwrap();
     sqlx::query("UPDATE turn_admissions SET request_json=json_set(request_json,'$.params.agent_origin',json('{}'))")
         .execute(&store.pool).await.unwrap();
     assert_eq!(

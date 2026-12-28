@@ -12,15 +12,19 @@ export type ArtifactPublishResponse = { status: ArtifactPublishStatus, clientReq
 
 export type ArtifactPublishStatus = "published";
 
-export type ArtifactListRequest = { sessionId: string | null, projectId: string | null, withoutProject: boolean, cursor: string | null, limit: number | null, };
+export type ArtifactListRequest = {
+/**
+ * Resolve publication details for one registered file under normal list permissions.
+ */
+fileId?: string, sessionId: string | null, projectId: string | null, withoutProject: boolean, cursor: string | null, limit: number | null, };
 
-export type ArtifactListResponse = { data: Array<ArtifactEntry>, nextCursor: string | null, };
+export type ArtifactListResponse = { data: Array<ArtifactInfo>, nextCursor: string | null, };
 
 export type ArtifactProjectState = "linked" | "none" | "unavailable";
 
 export type ArtifactStatus = "saved" | "deleted";
 
-export type ArtifactEntry = { status: ArtifactStatus, artifactId: string, revision: number, file: FileInfo | null, title: string | null, producer: ArtifactProducer, createdAt: number, origin: ArtifactOrigin, projectState: ArtifactProjectState, occurrence: ArtifactOccurrence | null, media: Array<ArtifactMedia>, notice: string | null, };
+export type ArtifactInfo = { status: ArtifactStatus, artifactId: string, revision: number, file: FileInfo | null, title: string | null, producer: ArtifactProducer, createdAt: number, origin: ArtifactOrigin, projectState: ArtifactProjectState, occurrence: ArtifactOccurrence | null, media: Array<ArtifactMedia>, notice: string | null, };
 
 export type ArtifactOccurrence = { sessionId: string, generation: number, turnId: string | null, };
 

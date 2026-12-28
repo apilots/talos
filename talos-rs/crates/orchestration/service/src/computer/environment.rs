@@ -105,9 +105,11 @@ impl NodeEnvironment for Manager {
         params: ManagedFileQuery,
     ) -> AgentFuture<'_, TalosResult<FileListResponse>> {
         Box::pin(async move {
-            let actor = actor(&context)?;
-            let files = self.files()?;
-            files.list(&actor, params.request).await
+            let mut actor = actor(&context)?;
+            if params.remote {
+                actor.request_origin = talos_auth::RequestOrigin::Remote;
+            }
+            self.files()?.list(&actor, params.request).await
         })
     }
     fn read_file(

@@ -29,6 +29,49 @@ def upload(page, name, mime, body, expected_mime=None):
     return file['fileId']
 
 
+def verify_publication(page, cluster, session_id, attachments):
+    filename = 'session-summary.md'
+    metadata = {'target': {'kind': 'talos', 'sessionId': session_id},
+                'clientRequestId': 'preview-' + session_id, 'filename': filename}
+    headers = {
+        'Authorization': 'Bearer ' + cluster.users['alice']['access_token'],
+        'x-talos-computer': cluster.nodes['preview']['node_id'],
+    }
+    response = page.request.post(cluster.url + '/v1/artifacts', headers=headers, multipart={
+        'metadata': {'name': 'metadata.json', 'mimeType': 'application/json', 'buffer': json.dumps(metadata).encode()},
+        'file': {'name': filename, 'mimeType': 'text/markdown', 'buffer': b'# Published session summary'},
+    })
+    require(response.ok and data(response.json())['sessionId'] == session_id, 'Session publication failed')
+    params = {'attachmentsOnly': 'true', 'limit': 1}
+    seen = []
+    for _ in attachments:
+        listing = data(page.request.get(cluster.url + '/v1/files', headers=headers, params=params).json())
+        seen.extend(item['fileId'] for item in listing['data'])
+        if not listing.get('nextCursor'):
+            break
+        params['cursor'] = listing['nextCursor']
+    require(not listing.get('nextCursor') and sorted(seen) == sorted(attachments),
+            'Global attachment pages must return reused inputs once and exclude other files')
+    page.get_by_text('Preview session B', exact=True).first.click()
+    page.get_by_role('button', name='Session overview', exact=True).click()
+    menu = page.get_by_role('button', name='Artifacts', exact=True)
+    expect(menu).to_contain_text('1')
+    menu.click()
+    workspace = page.get_by_role('dialog', name='Right workspace', exact=True)
+    expect(workspace.get_by_role('button', name='ALL', exact=True)).to_have_attribute('aria-pressed', 'true')
+    expect(workspace.get_by_role('button', name=filename, exact=True)).to_be_visible()
+    workspace.get_by_role('button', name='Attachments', exact=True).click()
+    expect(workspace.get_by_role('button', name='data.csv', exact=True)).to_be_visible()
+    expect(workspace.get_by_role('button', name=filename, exact=True)).to_have_count(0)
+    workspace.get_by_role('button', name=re.compile('^Artifacts')).click()
+    workspace.get_by_role('link', name='View in library').click()
+    library = page.get_by_role('region', name='Artifacts', exact=True)
+    expect(library.get_by_role('button', name='Artifacts', exact=True)).to_have_attribute('aria-pressed', 'true')
+    library.get_by_role('button', name=filename, exact=True).click()
+    expect(workspace.get_by_role('heading', name='Published session summary')).to_be_visible()
+    page.screenshot(path=str(REPORT / 'preview-session-artifact.png'), full_page=True)
+
+
 def start_web_ui(cluster, port):
     renderer = cluster.root / 'web-renderer'
     env = dict(os.environ, VITE_API_PROXY_TARGET=cluster.url, TALOS_WEB_BASE='/', VITE_TALOS_DESKTOP='0')
@@ -131,7 +174,7 @@ def run(cluster):
             # Real stored sessions/history are produced by a controlled model upstream, never seeded UI state.
             destination = f'http://127.0.0.1:{cluster.upstream.server_port}/'
             a = cluster.session(f'Preview session A\n\n[Preview report](talos-file://{html})\n\n[Local website]({destination})', (image, text))
-            b = cluster.session('Preview session B')
+            b = cluster.session('Preview session B', (text,))
             page.goto(url + '/sessions/' + a)
             expect(page.get_by_role('link', name='Preview report', exact=True)).to_be_visible(timeout=45_000)
             expect(workspace).not_to_be_visible()
@@ -169,7 +212,7 @@ def run(cluster):
             page.get_by_role('link', name='Local website', exact=True).click()
             expect(workspace.get_by_role('tab')).to_have_count(3)
             expect(workspace.get_by_role('textbox', name='Web address', exact=True)).to_have_value(destination)
-            page.get_by_role('link', name='Files', exact=True).click()
+            page.get_by_role('link', name='Artifacts', exact=True).click()
             expect(workspace.get_by_role('tab')).to_have_count(7)
             expect(workspace.get_by_role('tab', name='report.html')).to_have_attribute('aria-selected', 'true')
             settle_workspace(workspace)
@@ -186,10 +229,11 @@ def run(cluster):
             workspace.get_by_role('button', name='Refresh webpage', exact=True).click()
             expect(workspace.frame_locator('iframe[title="report.html"]:visible').get_by_role('textbox', name='Report draft')).to_have_value('')
             page.screenshot(path=str(REPORT / 'preview-session-restored.png'), full_page=True)
-            page.get_by_role('link', name='Files', exact=True).click()
+            page.get_by_role('link', name='Artifacts', exact=True).click()
             expect(workspace.get_by_role('tab')).to_have_count(7)
             expect(library_draft).to_have_value('Retained library draft')
             page.screenshot(path=str(REPORT / 'preview-files-retained.png'), full_page=True)
+            verify_publication(page, cluster, b, (image, text))
             # A real remote execution Computer serves file bytes/assets through the common grant.
             node = cluster.nodes['preview']['node_id']
             info = data(http(cluster.url + '/v1/workspace/info?' + urlencode({'nodeId': node}), token=cluster.users['alice']['access_token'], computer_id=node))
@@ -228,7 +272,7 @@ def run(cluster):
             expect(workspace.get_by_role('textbox', name='Line', exact=True)).to_have_value('27')
             expect(workspace.locator('.cm-content:visible')).to_contain_text('000027 Computer source line')
             page.screenshot(path=str(REPORT / 'computer-absolute-citation.png'), full_page=True)
-            page.get_by_role('link', name='Files', exact=True).click()
+            page.get_by_role('link', name='Artifacts', exact=True).click()
             # Existing outbound transport carries the same source contract without a source reader on Server.
             cluster.start_preview_node('outbound-preview', 'outbound')
             outbound = cluster.nodes['outbound-preview']['node_id']

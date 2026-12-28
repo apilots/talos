@@ -160,6 +160,7 @@ async fn execute_list(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let response = client
         .list_artifacts(ArtifactListRequest {
+            file_id: None,
             session_id: cmd.session,
             project_id: cmd.project,
             without_project: cmd.without_project,

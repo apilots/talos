@@ -27,7 +27,7 @@ export const resources = {
       navigation: {
         back: "Back", forward: "Forward", newChat: "New chat", history: "Navigation history",
         business: "Business area", sidebarControls: "Sidebar navigation", resizeSidebar: "Resize sidebar", sidebar: "Projects and chats", showSidebar: "Open sidebar", hideSidebar: "Collapse sidebar", settings: "Settings",
-        automation: "Automation", computers: "Computers", plugins: "Plugins", files: "Files", memory: "Memories",
+        automation: "Automation", computers: "Computers", plugins: "Plugins", files: "Artifacts", memory: "Memories",
       },
       workspace: {
         resize: "Resize workspace", create: "New workspace tab", controls: "Workspace controls", navigation: "Application navigation", title: "Right workspace", windows: "Open windows",
@@ -78,7 +78,7 @@ export const resources = {
       removeProjectUnconfirmed: "The computer did not confirm removal. Check the connection and try again.",
       plugins: "Plugins",
       memory: "Memories",
-      files: "Files",
+      files: "Artifacts",
       settings: "Settings",
       signedIn: "Signed in",
       logout: "Sign out",
@@ -490,7 +490,7 @@ export const resources = {
       navigation: {
         automation: "自动化", back: "后退", forward: "前进", newChat: "新会话", history: "页面导航",
         business: "业务区", sidebarControls: "侧栏导航", resizeSidebar: "调整侧栏宽度", sidebar: "项目与会话侧栏", showSidebar: "展开侧栏", hideSidebar: "收起侧栏", settings: "设置",
-        computers: "Computer", plugins: "插件", files: "文件", memory: "记忆",
+        computers: "Computer", plugins: "插件", files: "Artifacts", memory: "记忆",
       },
       workspace: {
         resize: "调整工作区宽度", create: "新建工作区标签页", controls: "工作区控制", navigation: "应用导航", title: "右工作区", windows: "已打开的窗口",
@@ -544,7 +544,7 @@ export const resources = {
       removeProjectUnconfirmed: "尚未收到电脑的移除确认。请检查连接后重试。",
       plugins: "插件",
       memory: "记忆",
-      files: "文件",
+      files: "Artifacts",
       settings: "设置",
       signedIn: "已登录",
       logout: "退出",

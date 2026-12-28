@@ -2,7 +2,7 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use talos_types::{
-    ArtifactEntry, ArtifactListRequest, ArtifactListResponse, ArtifactOccurrence, ArtifactOrigin,
+    ArtifactInfo, ArtifactListRequest, ArtifactListResponse, ArtifactOccurrence, ArtifactOrigin,
     ArtifactProducer, ArtifactProjectState, ArtifactStatus,
 };
 
@@ -71,6 +71,7 @@ impl SqliteExecutionStore {
                 owner,
                 &q.session_id,
                 generation,
+                &q.file_id,
                 &q.project_id,
                 q.without_project,
             ),
@@ -123,6 +124,9 @@ impl SqliteExecutionStore {
         if q.session_id.is_none() {
             sql.push(" AND r.deleted_at IS NULL");
         }
+        if let Some(file_id) = &q.file_id {
+            sql.push(" AND r.file_id=").push_bind(file_id);
+        }
         if let Some(project) = &q.project_id {
             sql.push(" AND p.project_id=").push_bind(project);
         }
@@ -166,7 +170,7 @@ impl SqliteExecutionStore {
                 ids.push(row.col("file_id")?);
                 ArtifactStatus::Saved
             };
-            data.push(ArtifactEntry {
+            data.push(ArtifactInfo {
                 status,
                 artifact_id: row.col("artifact_id")?,
                 revision: row.col("revision")?,

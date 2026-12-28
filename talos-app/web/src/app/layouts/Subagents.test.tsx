@@ -14,6 +14,7 @@ import { SubagentsMenu } from "./SubagentsMenu";
 import { SubagentsPanel } from "./SubagentsPanel";
 
 const api = vi.hoisted(() => ({
+  artifacts: vi.fn(),
   history: vi.fn(),
   events: vi.fn<(id: string, after: string | undefined, onEvent: unknown, signal: AbortSignal) => Promise<void>>(() => new Promise(() => undefined)),
   subagents: vi.fn(),
@@ -22,6 +23,8 @@ const api = vi.hoisted(() => ({
 vi.mock("@/shared/api/client", async original => ({
   ...await original<typeof import("@/shared/api/client")>(),
   getTalosClient: () => ({
+    capabilities: { read: () => ({ sessionArtifacts: true }) },
+    artifacts: { list: api.artifacts },
     fs: { gitCheckout: () => Promise.resolve({ checkout: { currentBranch: "refs/heads/main" } }) },
     models: { list: () => Promise.resolve({ models: [] }) },
     sessions: { ...api, activeTurn: () => Promise.resolve({ activeTurn: null, latestEventId: "ev_2", lastCompletedEventSeq: 2 }) },
@@ -45,6 +48,7 @@ it("opens a row of avatars, then the list and a read-only child transcript", asy
   store.setWorkspaceContext({ scope: "actor", context: { kind: "session", sessionId: "root" } }, true);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(chatKeys.conversation(connectionScope(store.connection), "root"), { session: { id: "root", nodeId: "local" } });
+  api.artifacts.mockResolvedValue({ data: [{ file: { fileId: "demo" }, status: "saved" }], nextCursor: "more" });
   api.subagents.mockResolvedValue({
     data: [{ subagent: { sessionId: "child", path: "/root/Verify" }, status: "completed",
       statusAt: 1, modelSelection: { modelRef: { provider: "deepseek", id: "deepseek-v4-pro" }, reasoningEffort: "high" } }],
@@ -54,6 +58,15 @@ it("opens a row of avatars, then the list and a read-only child transcript", asy
   render(<QueryClientProvider client={client}><Workspace /></QueryClientProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Session overview" }));
   expect(await screen.findByText("talos · main")).toBeVisible();
+  const artifacts = await screen.findByRole("button", { name: "Artifacts" });
+  await waitFor(() => expect(artifacts).toHaveTextContent("1+"));
+  expect(api.artifacts).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "root" }));
+  fireEvent.click(artifacts);
+  expect(useAppStore.getState().workspaceWindows).toContainEqual({ kind: "artifacts", sessionId: "root" });
+  act(() => useAppStore.getState().openWorkspaceWindow({ kind: "artifacts", sessionId: "root", nodeId: "local" }));
+  expect(useAppStore.getState().workspaceWindows.filter(w => w.kind === "artifacts"))
+    .toEqual([{ kind: "artifacts", sessionId: "root", nodeId: "local" }]);
+  fireEvent.click(screen.getByRole("button", { name: "Session overview" }));
   const avatars = await screen.findByRole("button", { name: "Open Subagents" });
   expect(avatars.textContent).toBe("");
   fireEvent.click(avatars);

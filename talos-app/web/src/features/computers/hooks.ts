@@ -21,23 +21,21 @@ export function useEnvironmentKey() {
 export function useSelectedComputerId() {
   return useAppStore((state) => state.selectedComputers[connectionScope(state.connection)]);
 }
-function useServerCapabilities(enabled: boolean) {
+export function useServerCapabilities(enabled: boolean, target?: { nodeId?: string; sessionId?: string }) {
   const scope = useProductScope();
   return useQuery({
-    queryKey: ["talos", scope, "server-capabilities"],
+    queryKey: ["talos", scope, "server-capabilities", target],
     queryFn: async (): Promise<AppProtocol.ServerCapabilities> => {
-      const server = await getTalosClient({ service: "server" });
-      if (typeof server.capabilities?.read !== "function") {
-        return { relay: false, sessionArtifacts: false, swarm: false };
-      }
       try {
-        return await server.capabilities.read();
-      } catch {
+        const server = await getTalosClient(target ? { service: "files", ...target } : { service: "server" });
+        return await server.capabilities?.read?.() ?? { relay: false, sessionArtifacts: false, swarm: false };
+      } catch (error) {
+        if (target) throw error;
         return { relay: false, sessionArtifacts: false, swarm: false };
       }
     },
     enabled,
-    staleTime: Infinity,
+    staleTime: target ? 60_000 : Infinity,
     retry: false,
   });
 }
