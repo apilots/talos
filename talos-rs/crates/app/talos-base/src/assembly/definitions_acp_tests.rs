@@ -319,7 +319,7 @@ async fn default_launch_definitions_follow_provider_availability_without_rewriti
 async fn external_definitions_share_execution_admission_and_keep_their_native_session() {
     use agent_protocol::{AttachmentReader, ResolvedAttachment, TurnFileScope};
     use talos_agent::AgentFuture;
-    use talos_agent_api::{AgentEventPayload, AgentMessageBlockContent, AgentUserContent};
+    use talos_agent_api::{AgentMessageBlockContent, AgentUserContent};
     use talos_error::TalosResult;
 
     fn provider_config(kind: AgentProviderKind) -> AgentProviderConfig {
@@ -559,29 +559,16 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             if index == 1 {
                 initial.input.blocks.push(file.clone());
             }
-            let exec = harness.start(initial).await.unwrap();
+            let mut exec = harness.start(initial).await.unwrap();
             exec.admission.permit.consume().await.unwrap();
             let settlement = exec.settlement;
             if index == 2 {
-                let identity = params.context.identity();
-                // The fixture keeps this prompt running until another input arrives.
-                tokio::time::timeout(std::time::Duration::from_secs(20), async {
-                    loop {
-                        let events = execution
-                            .execution_store
-                            .turn_events(&identity)
-                            .await
-                            .unwrap();
-                        if events.iter().any(|event| {
-                            matches!(event.payload, AgentEventPayload::MessageBlockStarted(_))
-                        }) {
-                            break;
-                        }
-                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-                    }
-                })
-                .await
-                .expect("native prompt must start before additional input");
+                // The journal already includes the admitted user block. Wait for Provider output.
+                super::acp_tests::wait_block_started(
+                    &mut exec.events,
+                    "native prompt must start before additional input",
+                )
+                .await;
                 let activity = |action| {
                     environment.session_activity(
                         context(),

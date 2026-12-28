@@ -264,7 +264,7 @@ async fn shutdown_harness(harness: &dyn AgentHarness) {
     harness.shutdown(Duration::from_secs(5)).await.unwrap();
 }
 
-async fn wait_block_started(events: &mut AgentProgressEventReceiver, label: &str) {
+pub(super) async fn wait_block_started(events: &mut AgentProgressEventReceiver, label: &str) {
     tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             let event = events.recv().await.unwrap();
