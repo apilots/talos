@@ -9,6 +9,7 @@ Run `python3 scripts/check_spec_registry.py --next feat` to display the next fea
 | ID | Directory | Status |
 | --- | --- | --- |
 | fix-014 | [Kernel Turn context across user actions](fix-014-kernel-turn-recovery/design.md) | active |
+| feat-071 | [Talos Mobile clients](feat-071-talos-mobile/design.md) | draft |
 | feat-070 | [Talos Client and the Gateway API](feat-070-talos-client/design.md) | draft |
 | feat-069 | [Session Artifacts and explicit delivery](feat-069-session-artifacts/design.md) | draft |
 | docs-001 | [ACP capability matrix](docs-001-acp-capability-matrix/design.md) | active |
