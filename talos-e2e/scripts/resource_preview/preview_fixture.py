@@ -1,5 +1,7 @@
 """Controlled Auth/model upstreams; all sessions/files use real product APIs and storage."""
 import json
+import os
+import shlex
 from pathlib import Path
 import sys
 import threading
@@ -28,6 +30,15 @@ class ModelReply:
     tool_plans = {}
 
     @classmethod
+    def worktree_switch(cls, prompt, session, action, *args, after=()):
+        command = shlex.join(['talos', 'worktree', action, '--session', session,
+                              *args, '--defer', '--continue'])
+        cls.tool_plans = {
+            prompt: [('Bash', {'command': command})],
+            'The switch is complete.': after,
+        }
+
+    @classmethod
     def handle(cls, req):
         request = req['body']
         if not request.get('stream', False):
@@ -47,6 +58,8 @@ class ModelReply:
             if name not in available:
                 raise AssertionError(f'Expected model tool {name} in {available}')
             return {'tool': {'id': f'preview-tool-{completed}', 'name': name, 'arguments': arguments}}
+        if plan and plan[0][0] == 'Bash':
+            return {'text': 'Worktree switch requested.'}
         return {'text': cls.text}
 
 
@@ -65,6 +78,8 @@ class PreviewCluster(ContractAuthCluster):
         path = Path(env['TALOS_CONFIG'])
         config = yaml.safe_load(path.read_text())
         config['agent']['inner_model'] = self.model
+        if cli := os.environ.get('TALOS_E2E_CLI_BIN'):
+            config['agent']['kernel']['tools']['environment']['path_prepend'] = [str(Path(cli).parent)]
         # Explicit disposable opt-in; product deployment defaults stay unchanged.
         if self.format_opt_ins:
             cases = json.loads((Path(__file__).resolve().parents[2] / 'fixtures/resource-preview/manifest.json').read_text())

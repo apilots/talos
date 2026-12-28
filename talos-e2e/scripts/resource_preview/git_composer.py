@@ -109,21 +109,20 @@ def exercise_git_composer(page, token, home, model, node):
     expect(workspace.get_by_role('heading', name='Main branch notes')).to_be_visible()
 
     expect(settings).to_have_count(0)
-    prompt = 'Implement this in a new worktree. Do not change the public API.'
-    ModelReply.tool_plans[prompt] = [
-        ('ToolSearch', {'query': 'worktree'}),
-        ('worktree', {'action': 'create', 'baseRef': None}),
-        ('Write', {'path': 'computer-context.txt', 'content': 'Written after binding in the same Turn.'}),
-    ]
-    ModelReply.text = 'Worktree tool completed.'
+    prompt = 'Create a new worktree and write computer-context.txt there.'
+    contents = 'Written after the worktree switch.'
+    ModelReply.worktree_switch(prompt, session, 'create', '--name', 'composer-followup', after=[
+        ('Write', {'path': 'computer-context.txt', 'content': contents}),
+    ])
+    ModelReply.text = 'Worktree follow-up completed.'
     send(prompt)
-    expect(page.get_by_text('Worktree tool completed.', exact=True)).to_be_visible(timeout=45_000)
+    expect(page.get_by_text(ModelReply.text, exact=True)).to_be_visible(timeout=45_000)
     expect(settings).to_have_count(0)
     second = invoke(page, token, 'git/checkout/read', source)['checkout']
-    require(first['checkoutRoot'] != second['checkoutRoot'], 'Model worktree tool did not rebind the same Session')
+    require(first['checkoutRoot'] != second['checkoutRoot'], 'Worktree CLI did not rebind the same Session')
     from pathlib import Path
-    require((Path(second['checkoutRoot']) / 'computer-context.txt').read_text() == 'Written after binding in the same Turn.',
-            'The next Write tool did not use the new Computer checkout')
+    require((Path(second['checkoutRoot']) / 'computer-context.txt').read_text() == contents,
+            'The continuation Write tool did not use the new Computer checkout')
     require(not (Path(first['checkoutRoot']) / 'computer-context.txt').exists(),
             'The tool wrote into the previous checkout')
     require(git(first['checkoutRoot'], 'branch', '--show-current') == first['currentBranch'].removeprefix('refs/heads/'),
@@ -132,5 +131,5 @@ def exercise_git_composer(page, token, home, model, node):
     expect(workspace.get_by_role('heading', name='Outside the Git project')).to_be_visible()
 
     page.reload()
-    expect(page.get_by_text('Worktree tool completed.', exact=True)).to_be_visible(timeout=45_000)
+    expect(page.get_by_text(ModelReply.text, exact=True)).to_be_visible(timeout=45_000)
     page.screenshot(path=str(REPORT / 'native-composer-git-timeline.png'), full_page=True)
