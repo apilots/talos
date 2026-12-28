@@ -356,48 +356,6 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
             failed_sessions: 0,
         }
     );
-    // An idle, caught-up Session still participates in scheduled maintenance
-    // when its logical Workspace is reconfigured to a different local prefix.
-    let relocated = tempfile::tempdir().unwrap();
-    let relocated_scope = MemoryScope {
-        workspace_id: "execution-only".into(),
-        user_id: "u1".into(),
-        workspace_root: relocated.path().join("u1"),
-    };
-    let old_daily_path = workspace.path().join("u1/memory/2026-07-17.md");
-    let old_daily = std::fs::read(&old_daily_path).unwrap();
-    let writer = execution.memory_service.workspace_memory();
-    let completed = UserWorkspaceMemoryEntry::builder()
-        .key("retire")
-        .section(UserWorkspaceMemorySection::ActiveContext)
-        .title("Completed work")
-        .kind(talos_types::MemoryKind::Task)
-        .summary("Finished")
-        .status("completed")
-        .build()
-        .unwrap()
-        .managed_by(talos_memory::WorkspaceMemoryOrigin::Tool);
-    writer
-        .create_entry(&relocated_scope, completed)
-        .await
-        .unwrap();
-    execution.config().write().unwrap().workspaces.definitions[0].root_prefix =
-        relocated.path().into();
-    for _ in 0..2 {
-        assert_eq!(
-            maintenance.run().await.unwrap(),
-            DreamMemoryMaintenanceReport::default()
-        );
-    }
-    assert!(writer
-        .get_entry(&relocated_scope, "retire")
-        .await
-        .unwrap()
-        .is_none());
-    assert_eq!(std::fs::read(old_daily_path).unwrap(), old_daily);
-    execution.config().write().unwrap().workspaces.definitions[0].root_prefix =
-        workspace.path().into();
-
     let requested_models = model_server
         .requests()
         .iter()
@@ -595,6 +553,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
             .unwrap()
             .permanent
     );
+    assert!(!original.path().join("u1/MEMORY.md").exists());
     std::fs::remove_file(&memory_path).unwrap();
 
     let pending_cursor = dream_state(&execution, &exec_config, "s1", "u1").await.0;

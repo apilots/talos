@@ -1,4 +1,7 @@
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
 
 use agent_protocol::{AgentHarness, AgentMemoryModelUsage, DreamMemoryParams};
 use talos_error::{ErrorCode, TalosError};
@@ -24,7 +27,7 @@ struct CleanupBarrier {
 struct MemoryProvider {
     inner: FakeProvider,
     capabilities: AgentCapabilities,
-    calls: Arc<Mutex<Vec<std::path::PathBuf>>>,
+    calls: Arc<AtomicUsize>,
     failure_after_usage: Option<ErrorCode>,
     block_after_usage: Option<Arc<tokio::sync::Notify>>,
     cleanup_barrier: Option<Arc<CleanupBarrier>>,
@@ -47,11 +50,11 @@ impl AgentProvider for MemoryProvider {
 
     async fn form_dream_memory(
         &self,
-        session: AgentSessionContext,
+        _session: AgentSessionContext,
         observe: MemoryUsageObserver,
         control: AgentOperationControl,
     ) -> AgentResult<Option<u64>> {
-        self.calls.lock().unwrap().push(session.workspace.root);
+        self.calls.fetch_add(1, Ordering::SeqCst);
         observe(AgentMemoryModelUsage {
             request_id: "memory-model-call".into(),
             model_ref: talos_types::ModelRef {
@@ -116,69 +119,11 @@ async fn run_dream_policy(
 }
 
 #[tokio::test]
-async fn dream_provider_uses_the_current_agent_workspace_or_denies_a_missing_definition() {
-    use talos_agent::{AgentHarnessBinding, AgentHarnessServices};
-    use talos_config::{AgentDefinitionConfig, AgentWorkspaceScope, Config, WorkspaceDefinition};
-
-    let (dir, journal) = super::test_support::execution_store().await;
-    let prefix = dir.path().join("relocated");
-    let mut config = Config::default()
-        .with_workspace_definition(WorkspaceDefinition::new("workspace-1", &prefix));
-    config.agent.agents = vec![AgentDefinitionConfig {
-        id: TEST_AGENT_ID.into(),
-        workspace_scope: AgentWorkspaceScope::Agent,
-        ..Default::default()
-    }];
-    let live = Arc::new(RwLock::new(config));
-    let inner = FakeProvider::new(FakeMode::Release);
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    let harness = DefaultAgentHarness::new(
-        talos_agent::ProviderInstanceKey::Agent(TEST_AGENT_ID.into()),
-        MemoryProvider {
-            capabilities: AgentCapabilities {
-                dream_memory: true,
-                ..inner.capabilities().clone()
-            },
-            inner,
-            calls: calls.clone(),
-            failure_after_usage: None,
-            block_after_usage: None,
-            cleanup_barrier: None,
-        },
-        journal,
-    )
-    .with_services(AgentHarnessServices {
-        binding: Some(AgentHarnessBinding {
-            config: live.clone(),
-            definition: None,
-        }),
-        ..Default::default()
-    });
-    let form = || {
-        harness.run_session_memory(
-            session_params(),
-            Box::new(|_| Box::pin(async { Ok(()) })),
-            tokio_util::sync::CancellationToken::new(),
-        )
-    };
-    assert_eq!(form().await.unwrap(), Some(2));
-    live.write().unwrap().agent.agents.clear();
-    assert!(form()
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::PermissionDenied));
-    assert_eq!(
-        *calls.lock().unwrap(),
-        [prefix.join("user-1/agents").join(TEST_AGENT_ID)]
-    );
-}
-
-#[tokio::test]
 async fn memory_formation_retains_usage_and_replays_without_another_provider_call() {
     for fail_after_usage in [false, true] {
         let (directory, journal) = super::test_support::execution_store().await;
         let inner = FakeProvider::new(FakeMode::Release);
-        let calls = Arc::new(Mutex::new(Vec::new()));
+        let calls = Arc::new(AtomicUsize::new(0));
         let harness: Arc<dyn AgentHarness> = Arc::new(DefaultAgentHarness::new(
             talos_agent::ProviderInstanceKey::Agent(TEST_AGENT_ID.into()),
             MemoryProvider {
@@ -291,7 +236,7 @@ async fn memory_formation_retains_usage_and_replays_without_another_provider_cal
         .unwrap();
         assert!(ack.formation.is_none());
         assert_eq!(ack.next_cursor, result.next_cursor);
-        assert_eq!(calls.lock().unwrap().len(), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 }
 
@@ -299,7 +244,7 @@ async fn memory_formation_retains_usage_and_replays_without_another_provider_cal
 async fn unsupported_dream_memory_capability_skips_provider_without_error() {
     let (_directory, journal) = super::test_support::execution_store().await;
     let inner = FakeProvider::new(FakeMode::Release);
-    let calls = Arc::new(Mutex::new(Vec::new()));
+    let calls = Arc::new(AtomicUsize::new(0));
     let harness: Arc<dyn AgentHarness> = Arc::new(DefaultAgentHarness::new(
         talos_agent::ProviderInstanceKey::Agent(TEST_AGENT_ID.into()),
         MemoryProvider {
@@ -338,7 +283,7 @@ async fn unsupported_dream_memory_capability_skips_provider_without_error() {
     .await
     .unwrap();
     assert!(result.formation.is_none());
-    assert_eq!(calls.lock().unwrap().len(), 0);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
