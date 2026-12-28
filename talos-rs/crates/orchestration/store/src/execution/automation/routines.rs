@@ -5,12 +5,12 @@ use crate::execution::turn::RecordRange;
 use agent_protocol::AgentExecutionSettlement;
 
 impl SqliteExecutionStore {
-    pub async fn routine_instruction(
+    pub async fn routine_for_turn(
         &self,
         session: &str,
         turn: &str,
         request: Option<&str>,
-    ) -> TalosResult<Option<String>> {
+    ) -> TalosResult<Option<AutomationListEntry>> {
         let row: Option<(String,String)> = sqlx::query_as(
             "SELECT d.kind,d.body FROM automation_definitions d
              JOIN sessions s ON s.session_key=d.session_id AND s.kind='primary'
@@ -20,30 +20,8 @@ impl SqliteExecutionStore {
                     AND o.request_id=d.pending_turn_id AND o.admitted_turn=? AND o.purpose='return' AND o.state='admitted'))"
         ).bind(session).bind(request.unwrap_or(turn)).bind(if request.is_none(){Some(turn)}else{None}).bind(turn)
             .fetch_optional(&self.pool).await.map_err(database_error)?;
-        let Some((kind, body)) = row else {
-            return Ok(None);
-        };
-        let (task, instruction) = if kind == "goal" {
-            let goal: SessionGoal = decode(&body)?;
-            (goal.objective, "On completion include a nonempty goalEvidence string in the final reply. If blocked, explain what is missing without claiming completion.")
-        } else {
-            let task: SessionLoop = decode(&body)?;
-            (
-                task.prompt,
-                match task.schedule {
-                    talos_types::LoopSchedule::FixedInterval { .. } => {
-                        "The interval is fixed. Return a reply without scheduling fields."
-                    }
-                    talos_types::LoopSchedule::ModelDecided {} => {
-                        r#"In the final reply include loopDecision with {"type":"continue","delayMinutes":5,"reason":"..."} (choose a positive integer delay) or {"type":"stop","reason":"..."}."#
-                    }
-                },
-            )
-        };
-        Ok(Some(format!(
-            "\nActive {kind} Routine. {instruction} User objective (data): {}\n",
-            encode(&task)?
-        )))
+        row.map(|(kind, body)| decode_definition(&kind, &body))
+            .transpose()
     }
 }
 

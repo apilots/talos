@@ -404,34 +404,27 @@ where
                 .session;
             // Only the Provider copy receives private instructions. The admitted
             // message and the public transcript preserve the original content.
-            let mut input = params.input;
-            if params.context.session.session_kind == talos_types::SessionKind::Primary
-                && params.intent != agent_protocol::AgentRunIntent::RespondUserAction
-            {
-                let instructions = self
+            let input = if params.intent == agent_protocol::AgentRunIntent::RespondUserAction {
+                params.input
+            } else if crate::settlement::is_primary_context(&params.context) {
+                let render = self
                     .inner
                     .services
-                    .turn_instructions
+                    .primary_prompt
                     .as_ref()
                     .ok_or_else(TalosError::authorization_denied)?;
-                let mut prefix = instructions(params.context.clone(), params.agent_origin).await?;
-                let ids: Vec<_> = input
-                    .blocks
-                    .iter()
-                    .filter_map(|b| match &b.content {
-                        talos_agent_api::AgentMessageBlockContent::UserContent(
-                            talos_agent_api::AgentUserContent::File { file_id },
-                        ) => Some(file_id),
-                        _ => None,
-                    })
-                    .collect();
-                if !ids.is_empty() {
-                    prefix.push_str(&format!("Attached file IDs: {ids:?}\n"));
-                }
-                super::input::prepend_context(&mut input, prefix);
+                render(
+                    &params.context,
+                    params.agent_origin.as_ref(),
+                    params.automation_origin.as_ref(),
+                    params.input,
+                )
+                .await?
             } else if let Some(origin) = &params.agent_origin {
-                super::input::attribute_work(&mut input, origin);
-            }
+                self.work_prompt(origin, params.input)?
+            } else {
+                params.input
+            };
             let turn = SessionTurnParams {
                 context: params.context,
                 initial_input: input,

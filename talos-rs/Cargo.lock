@@ -5487,8 +5487,10 @@ dependencies = [
 name = "talos-agents"
 version = "0.1.25-SNAPSHOT"
 dependencies = [
+ "agent-protocol",
  "serde",
  "serde_json",
+ "talos-agent-api",
  "talos-error",
  "talos-types",
 ]

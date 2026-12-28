@@ -144,8 +144,8 @@ impl Fixture {
             provider,
             journal.clone(),
             talos_agent::AgentHarnessServices {
-                turn_instructions: Some(Arc::new(|_, _| {
-                    Box::pin(async { Ok("Return a single Primary decision.\n".into()) })
+                primary_prompt: Some(Arc::new(|_, _, _, message| {
+                    Box::pin(async move { Ok(message) })
                 })),
                 ..Default::default()
             },

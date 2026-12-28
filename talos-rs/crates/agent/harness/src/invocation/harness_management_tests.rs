@@ -65,15 +65,15 @@ async fn losing_a_duplicate_input_admission_keeps_the_turn_running() {
     winner.permit.consume().await.unwrap();
 
     // Resume the second caller after its preflight missed the winning admission.
-    let loser = DefaultAgentHarness::<FakeProvider>::reserve_input(
-        invocation,
-        second.input.clone(),
-        agent_protocol::AgentExecutionCommand::Input {
-            params: Box::new(second),
-        },
-    )
-    .await
-    .unwrap();
+    let loser = harness
+        .reserve_input(
+            invocation,
+            agent_protocol::AgentExecutionCommand::Input {
+                params: Box::new(second),
+            },
+        )
+        .await
+        .unwrap();
     assert!(loser
         .permit
         .consume()

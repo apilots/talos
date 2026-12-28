@@ -1,7 +1,7 @@
 """Exercise peer clarification, revision-bound review, and authorization through app-server."""
 import json
 
-from agent_team import IMAGE, create, work, outcome, context
+from agent_team import IMAGE, create, work, outcome, region
 from e2e_net import require
 
 
@@ -24,18 +24,21 @@ async def coordination(rpc, steps):
     def reply(text):
         return {"action": "reply", "text": text}
 
-    def delegate_review(text):
-        scope = context(text)
-        require(scope["agentId"] == "maker" and scope["requester"] == "lead"
-                and scope["ancestors"] == ["lead"], "Incorrect delegation context")
-        require({p["agentId"] for p in scope["peers"]} == {"lead", "reviewer"},
+    def delegate_review(prompt):
+        team = region(prompt, "team")
+        source = region(prompt, "source")
+        require(team["agentId"] == "maker" and source["origin"] == "peer"
+                and source["sender"] == source["requester"] == "lead"
+                and source["ancestors"] == ["lead"], "Incorrect delegation context")
+        require({p["agentId"] for p in team["peers"]} == {"lead", "reviewer"},
                 "Wrong Team scope")
         return message("reviewer", "review-brief")
 
-    def clarify(text):
-        scope = context(text)
-        require(scope["agentId"] == "maker" and scope["questionFrom"] == "reviewer"
-                and not scope["recentWork"], "Incorrect clarification context")
+    def clarify(prompt):
+        team = region(prompt, "team")
+        source = region(prompt, "source")
+        require(team["agentId"] == "maker" and source["questionFrom"] == "reviewer"
+                and not region(prompt, "recent-work"), "Incorrect clarification context")
         return reply("color-blue")
 
     steps.extend([
@@ -67,8 +70,8 @@ async def coordination(rpc, steps):
     require(result["text"] == "draft-ready", "Initial Work did not finish")
     state = {}
 
-    def revise(text):
-        [previous] = context(text)["recentWork"]
+    def revise(prompt):
+        [previous] = region(prompt, "recent-work")
         require(previous["revision"] == 1 and previous["outcome"], "Missing initial revision")
         state["id"] = previous["workId"]
         return {"action": "continue", "tasks": [
@@ -79,23 +82,23 @@ async def coordination(rpc, steps):
     _, result = await send("revise-draft")
     require(result["text"] == "revision-ready", "Revision did not finish")
 
-    def review(text, revision):
-        [previous] = context(text)["recentWork"]
+    def review(prompt, revision):
+        [previous] = region(prompt, "recent-work")
         require(previous["workId"] == state["id"] and previous["revision"] == 2,
                 "Unexpected current revision")
         return message("reviewer", "review-draft", review={"workId": state["id"], "revision": revision})
 
-    steps.append(("stale-review", lambda text: review(text, 1)))
+    steps.append(("stale-review", lambda prompt: review(prompt, 1)))
     _, failed = await send("stale-review", "failed")
     require(failed["error"]["code"] == "invalidRequest", "Stale review was accepted")
 
-    def inspect_review(text):
-        require(state["id"] in text and '"revision":2' in text.replace(" ", ""),
+    def inspect_review(prompt):
+        require(region(prompt, "source")["review"] == {"workId": state["id"], "revision": 2},
                 "Reviewer did not receive the selected Work revision")
         return reply("review-findings-v2")
 
     steps.extend([
-        ("current-review", lambda text: review(text, 2)),
+        ("current-review", lambda prompt: review(prompt, 2)),
         ("review-draft", inspect_review),
         ("review-findings-v2", reply("review-complete")),
     ])

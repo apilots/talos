@@ -1,5 +1,5 @@
 """Run a Goal through Work and verify Routine ownership in the Primary Session."""
-from agent_team import create, finished, work
+from agent_team import create, finished, region, work
 from e2e_net import require
 
 
@@ -15,8 +15,10 @@ async def routines(rpc, steps):
         return await rpc("automation/execute", {"sessionId": session, "action": {
             "target": target, "action": {"type": action, **params}}})
 
-    def complete(text):
-        require("goalEvidence" in text and "routine-objective" in text,
+    def complete(prompt):
+        routine = region(prompt, "routine")
+        require(region(prompt, "source")["origin"] == "return"
+                and "goalEvidence" in routine["instruction"] and routine["objective"] == "routine-objective",
                 "Work return lost the active Goal context")
         return {"action": "reply", "text": "routine-finished", "goalEvidence": "verified-result"}
 

@@ -69,8 +69,8 @@ async fn execute_step(
     )
     .await
     .unwrap();
-    let prompt = db
-        .routine_instruction(
+    let routine = db
+        .routine_for_turn(
             &id.session_id,
             turn,
             delivery.as_ref().map(|d| d.request_id.as_str()),
@@ -78,7 +78,7 @@ async fn execute_step(
         .await
         .unwrap();
     assert_eq!(
-        prompt.is_some(),
+        routine.is_some(),
         !work && !stop && (source.is_some() || delivery.is_some())
     );
     let mut terminal = journal::event(

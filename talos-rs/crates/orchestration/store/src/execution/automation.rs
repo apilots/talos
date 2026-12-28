@@ -9,12 +9,24 @@ use talos_agent_api::{
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{
-    AutomationTurnOrigin, GoalStatus, LoopStatus, LoopWakeDecision, SessionAutomationSnapshot,
-    SessionGoal, SessionLoop, SessionTreeIdentity,
+    AutomationListEntry, AutomationTurnOrigin, GoalStatus, LoopStatus, LoopWakeDecision,
+    SessionAutomationSnapshot, SessionGoal, SessionLoop, SessionTreeIdentity,
 };
 mod definitions;
 mod facts;
 mod routines;
+
+fn decode_definition(kind: &str, body: &str) -> TalosResult<AutomationListEntry> {
+    Ok(if kind == "goal" {
+        AutomationListEntry::Goal {
+            goal: decode(body)?,
+        }
+    } else {
+        AutomationListEntry::Loop {
+            loop_task: decode(body)?,
+        }
+    })
+}
 
 #[derive(Clone)]
 pub struct SqliteExecutionAutomationStore {
@@ -178,7 +190,7 @@ impl SqliteExecutionAutomationStore {
         user_id: &str,
         request: &talos_types::AutomationListRequest,
     ) -> TalosResult<talos_types::AutomationListResponse> {
-        use talos_types::{AutomationListEntry, AutomationListResponse, AutomationListScope};
+        use talos_types::{AutomationListResponse, AutomationListScope};
         let ended = request.scope == AutomationListScope::Ended;
         let limit = request.limit.unwrap_or(50).clamp(1, 200) as usize;
         let mut rows:Vec<(String,String,String)>=sqlx::query_as("SELECT d.id,d.kind,d.body FROM automation_definitions d JOIN automation_sessions s USING(session_id)
@@ -196,17 +208,7 @@ impl SqliteExecutionAutomationStore {
         rows.truncate(limit);
         let data = rows
             .into_iter()
-            .map(|(_, kind, body)| {
-                Ok(if kind == "goal" {
-                    AutomationListEntry::Goal {
-                        goal: decode(&body)?,
-                    }
-                } else {
-                    AutomationListEntry::Loop {
-                        loop_task: decode(&body)?,
-                    }
-                })
-            })
+            .map(|(_, kind, body)| decode_definition(&kind, &body))
             .collect::<TalosResult<_>>()?;
         Ok(AutomationListResponse { data, next_cursor })
     }
