@@ -131,6 +131,7 @@ pub(crate) struct Work {
     children: BTreeMap<String, schema::SubagentUpdate>,
     last_terminal_stop: Option<tokio::time::Instant>,
     idle: bool,
+    pub(crate) idle_since: Option<tokio::time::Instant>,
     background_reported: bool,
 }
 
@@ -156,6 +157,7 @@ impl Work {
     // A permission may arrive before the corresponding RequiresAction update.
     pub(crate) fn permission(&mut self) {
         self.idle = false;
+        self.idle_since = None;
     }
 
     /// True means the update belongs only to the Session, never a Turn.
@@ -169,6 +171,14 @@ impl Work {
                 }
                 let was_idle = self.idle;
                 self.idle = matches!(state, schema::StateUpdate::Idle(_));
+                // Only an explicit, empty snapshot proves the absence of work.
+                // Unknown future work kinds must also prevent reclamation.
+                if self.idle && state.background().is_some_and(|items| items.is_empty()) {
+                    self.idle_since
+                        .get_or_insert_with(tokio::time::Instant::now);
+                } else {
+                    self.idle_since = None;
+                }
                 if self.idle {
                     self.tools
                         .retain(|id, _| self.listed.contains_key(&(Kind::Tool, id.clone())));

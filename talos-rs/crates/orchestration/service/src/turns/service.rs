@@ -21,6 +21,8 @@ pub(crate) struct TurnService {
     #[cfg(test)]
     pub(crate) test_runtime: crate::test_support::runtime::TestRuntimeSlot,
     pub(super) llm_provider_router: Option<Arc<dyn talos_llm_provider::LlmProviderRouter>>,
+    pub(crate) routines:
+        Arc<std::sync::OnceLock<std::sync::Weak<crate::automation::SessionAutomationService>>>,
     pub(super) title_locks: Arc<KeyedLocks>,
     pub(crate) delivery: DeliveryTracker,
     #[cfg(not(any(test, feature = "test-support")))]
@@ -35,6 +37,11 @@ pub(crate) struct TurnService {
 }
 
 impl TurnService {
+    pub(super) fn routine_service(
+        &self,
+    ) -> Option<Arc<crate::automation::SessionAutomationService>> {
+        self.routines.get()?.upgrade()
+    }
     pub(crate) async fn while_running<T>(
         &self,
         operation: impl std::future::Future<Output = TalosResult<T>>,
@@ -56,6 +63,7 @@ impl TurnService {
             #[cfg(test)]
             test_runtime: Default::default(),
             llm_provider_router,
+            routines: Default::default(),
             title_locks: Default::default(),
             delivery: DeliveryTracker::new(event_service),
             queue: TurnQueue::new(message_queue),
@@ -75,6 +83,7 @@ impl TurnService {
             core,
             test_runtime: self.test_runtime.clone(),
             llm_provider_router: self.llm_provider_router.clone(),
+            routines: self.routines.clone(),
             title_locks: self.title_locks.clone(),
             delivery: self.delivery.restarted(event_service),
             queue: self.queue.clone(),
@@ -257,7 +266,6 @@ impl TurnService {
             .await?
     }
 
-    #[cfg(test)]
     pub(crate) async fn interrupt(
         &self,
         params: agent_protocol::AgentInterruptParams,
@@ -270,6 +278,10 @@ impl TurnService {
     pub(crate) fn is_turn_execution_active(&self, identity: &AgentTurnRef) -> bool {
         self.core.session_gate.is_turn_active(identity)
             || self.delivery.has_stream_for_turn(identity)
+    }
+
+    pub(crate) fn merge_coordinator(&self) -> TalosResult<String> {
+        self.core.require_peer_id()
     }
 
     pub(crate) fn session_gate(&self) -> &super::session_gate::SessionGate {

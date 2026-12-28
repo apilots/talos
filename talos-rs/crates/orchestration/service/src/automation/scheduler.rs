@@ -183,7 +183,9 @@ impl SessionAutomationService {
             .load_binding(id)
             .await?
             .ok_or_else(|| TalosError::new(ErrorCode::SessionNotFound, "Session not found."))?;
-        if record.tree_root_session_id.is_some()
+        if record.session_kind == SessionKind::Work
+            || record.session_kind != context.session.session_kind
+            || record.tree_root_session_id.is_some()
             || record.user_id != owner
             || record.provider_kind != context.session.provider_kind
             || record.bound_agent_id != context.session.bound_agent_id
@@ -208,10 +210,11 @@ impl SessionAutomationService {
                     "This Agent is retired or unavailable for new Turns.",
                 ));
             }
-            if let Some(catalog) = self.agent_store() {
+            if let Some(catalog) = self.sessions.agent_store() {
                 let entries = catalog
                     .query_catalog(talos_store::agent::AgentCatalogParams {
                         agent_id: Some(agent_id.to_owned()),
+                        ..Default::default()
                     })
                     .await?;
                 let active_binding = entries.iter().any(|(node_id, binding)| {

@@ -13,6 +13,7 @@ fn shared_session_ctx(
     session_id: &str,
 ) -> AgentSessionContext {
     AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         workspace: talos_config::EffectiveWorkspace {
             workspace_id: workspace_id.into(),
             user_id: user_id.into(),
@@ -68,8 +69,7 @@ fn init_git_repo(repo: &Path) {
 }
 
 #[tokio::test]
-async fn shared_kind_reuses_harness_and_connection_while_isolating_owners_workspaces_scopes_and_cancellations(
-) {
+async fn shared_harness_isolates_processes_across_owners_and_reuses_them_across_turns() {
     let home1 = tempfile::tempdir().unwrap();
     let home2 = tempfile::tempdir().unwrap();
     let ws_a = home1.path().join("ws-alice");
@@ -175,7 +175,7 @@ async fn shared_kind_reuses_harness_and_connection_while_isolating_owners_worksp
     .await;
     finished(scope2_settlement);
 
-    // Verify single Connection initialize in scope 1 and separate session_cache entries.
+    // Alice and Bob have separate processes even when their Turns overlap.
     let calls1: Vec<serde_json::Value> = std::fs::read_to_string(&log1)
         .unwrap()
         .lines()
@@ -186,9 +186,15 @@ async fn shared_kind_reuses_harness_and_connection_while_isolating_owners_worksp
             .iter()
             .filter(|c| c["method"] == "initialize")
             .count(),
-        1,
-        "scope 1 must reuse one ACP Connection"
+        2,
     );
+    let pids: Vec<_> = calls1
+        .iter()
+        .filter(|c| c["method"] == "session/prompt")
+        .map(|c| c["pid"].as_u64().unwrap())
+        .collect();
+    assert_ne!(pids[0], pids[1]);
+    assert_eq!(pids[0], pids[2]);
     let new_cwds: Vec<&str> = calls1
         .iter()
         .filter(|c| c["method"] == "session/new")
@@ -331,6 +337,7 @@ async fn worktree_directory_check_enforces_original_bound_directory_offline_and_
         .join("../../agent/provider-acp/tests/fixtures/agent.py");
     let acp = AcpProvider::new(
         AcpProviderParams {
+            host: None,
             session_artifacts: false,
             provider_id: "codex".into(),
             command: "python3".into(),
@@ -357,6 +364,7 @@ async fn worktree_directory_check_enforces_original_bound_directory_offline_and_
     .with_terminal_stop_grace(Duration::ZERO);
     let harness = bind_harness_for_test(AgentProviderKind::Codex, None, acp, journal.clone());
     let mut ctx = AgentSessionContext::from_saved_ids(
+        talos_types::SessionKind::Standard,
         AgentProviderKind::Codex,
         None,
         "bound-codex".into(),
@@ -476,6 +484,7 @@ async fn durable_sqlite_bindings_enforce_isolation_fail_closed_cleanup_and_snaps
     let ws_root = root.join("ws");
     std::fs::create_dir_all(&ws_root).unwrap();
     let mut ctx = AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         workspace: talos_config::EffectiveWorkspace {
             workspace_id: "workspace-1".into(),
             user_id: "user-1".into(),
@@ -630,4 +639,185 @@ async fn durable_sqlite_bindings_enforce_isolation_fail_closed_cleanup_and_snaps
         .unwrap()
         .is_none());
     shutdown_harness(reopened.as_ref()).await;
+}
+
+#[tokio::test]
+async fn acp_session_close_is_isolated_and_native_restart_resumes() {
+    let fixture = Fixture::new().await;
+    for (session, turn, input) in [
+        ("session-1", "first", "before-echo"),
+        ("session-2", "second", "fast"),
+    ] {
+        fixture.run_ok(session, turn, input).await;
+    }
+    fixture
+        .harness
+        .close_session(
+            fixture.session.clone(),
+            fixture.cursor(&fixture.session).await,
+        )
+        .await
+        .unwrap();
+    fixture.run_ok("session-2", "third", "still running").await;
+    assert_eq!(fixture.method_count("initialize"), 2);
+    let calls = fixture.requests();
+    let pids: Vec<_> = calls
+        .iter()
+        .filter(|c| c["method"] == "session/prompt")
+        .map(|c| c["pid"].as_u64().unwrap())
+        .collect();
+    assert_ne!(pids[0], pids[1]);
+    assert_eq!(pids[1], pids[2]);
+    assert!(calls
+        .iter()
+        .any(|c| c["event"] == "stdin_eof" && c["pid"] == pids[0]));
+    assert!(!calls
+        .iter()
+        .any(|c| c["event"] == "stdin_eof" && c["pid"] == pids[1]));
+    fixture.shutdown().await;
+    let reopened = fixture.reopen();
+    // Cold close preserves a binding. Retirement clears the other one locally.
+    let before = fixture.methods();
+    reopened
+        .close_session(
+            fixture.session.clone(),
+            fixture.cursor(&fixture.session).await,
+        )
+        .await
+        .unwrap();
+    let other = AgentSessionContext {
+        session_id: "session-2".into(),
+        ..fixture.session.clone()
+    };
+    let other_cursor = fixture.cursor(&other).await;
+    reopened.retire_session(other, other_cursor).await.unwrap();
+    assert_eq!(fixture.methods(), before);
+    finished(
+        invoke(
+            reopened.as_ref(),
+            fixture.params("session-1", "resumed", "after restart"),
+        )
+        .await
+        .1,
+    );
+    assert!(fixture
+        .methods()
+        .iter()
+        .any(|method| method == "session/resume"));
+
+    // Another process can clear the same home while this handle is idle.
+    let peer = fixture.reopen();
+    let cursor = fixture
+        .journal
+        .execution_state(&fixture.session)
+        .await
+        .unwrap()
+        .unwrap()
+        .history_cursor;
+    AgentHarness::clear_session(peer.as_ref(), fixture.session.clone(), cursor)
+        .await
+        .unwrap();
+    shutdown_harness(peer.as_ref()).await;
+    let before = fixture.methods().len();
+    let mut next = fixture.params("session-1", "after-clear", "new conversation");
+    next.context.history_cursor = Some(
+        fixture
+            .journal
+            .execution_state(&fixture.session)
+            .await
+            .unwrap()
+            .unwrap()
+            .history_cursor,
+    );
+    finished(invoke(reopened.as_ref(), next).await.1);
+    assert_eq!(
+        fixture.methods()[before..]
+            .iter()
+            .filter(|m| *m == "session/new")
+            .count(),
+        1
+    );
+    shutdown_harness(reopened.as_ref()).await;
+}
+
+#[tokio::test]
+async fn disconnected_session_resumes_without_restarting_its_neighbor() {
+    let fixture = Fixture::new().await;
+    fixture.run_ok("session-1", "first", "fast").await;
+    fixture.run_ok("session-2", "second", "fast").await;
+    let failure = invoke(
+        fixture.harness.as_ref(),
+        fixture.params("session-1", "lost", "disconnect"),
+    )
+    .await
+    .1;
+    assert!(matches!(
+        failure,
+        AgentRunSettlement::Finished { result: Err(_), .. }
+    ));
+    fixture.run_ok("session-2", "still-live", "fast").await;
+    fixture.run_ok("session-1", "restored", "fast").await;
+    let calls = fixture.requests();
+    let prompts: Vec<_> = calls
+        .iter()
+        .filter(|c| c["method"] == "session/prompt")
+        .collect();
+    assert_eq!(prompts.len(), 5);
+    assert_eq!(prompts[0]["pid"], prompts[2]["pid"]);
+    assert_eq!(prompts[1]["pid"], prompts[3]["pid"]);
+    assert_ne!(prompts[0]["pid"], prompts[4]["pid"]);
+    assert_eq!(
+        prompts[0]["params"]["sessionId"],
+        prompts[4]["params"]["sessionId"]
+    );
+    assert_eq!(fixture.method_count("session/new"), 2);
+    assert_eq!(fixture.method_count("session/resume"), 1);
+    fixture.shutdown().await;
+}
+
+#[tokio::test]
+async fn crashed_process_does_not_fail_subsequent_session_cleanup() {
+    let fixture = Fixture::new().await;
+    let harness = fixture.harness.as_ref();
+    for operation in ["close", "clear", "retire", "shutdown"] {
+        let params = fixture.params(operation, operation, "crash");
+        let session = params.context.session.clone();
+        let failure = invoke(harness, params).await.1;
+        assert!(matches!(
+            failure,
+            AgentRunSettlement::Finished { result: Err(_), .. }
+        ));
+        let cursor = fixture.cursor(&session).await;
+        match operation {
+            "close" => harness
+                .close_session(session.clone(), cursor)
+                .await
+                .unwrap(),
+            "clear" => harness
+                .clear_session(session.clone(), cursor)
+                .await
+                .unwrap(),
+            "retire" => harness
+                .retire_session(session.clone(), cursor)
+                .await
+                .unwrap(),
+            "shutdown" => fixture.shutdown().await,
+            _ => unreachable!(),
+        }
+        let binding = fixture
+            .journal
+            .load_native_binding(talos_store::NativeBindingKey {
+                provider_id: "fixture",
+                provider_kind: session.provider_kind,
+                workspace_id: &session.workspace.workspace_id,
+                user_id: &session.workspace.user_id,
+                bound_agent_id: session.bound_agent_id.as_deref(),
+                session_id: &session.session_id,
+            })
+            .await
+            .unwrap();
+        assert_eq!(binding.is_some(), matches!(operation, "close" | "shutdown"));
+    }
+    assert_eq!(fixture.method_count("initialize"), 4);
+    assert_eq!(fixture.method_count("session/close"), 0);
 }

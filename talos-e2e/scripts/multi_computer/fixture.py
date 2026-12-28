@@ -683,7 +683,7 @@ class Cluster:
             and block["content"]["data"]["phase"] == "finalAnswer"
         )
 
-    def events(self, user, session, turn, timeout=90, after=None, node_id=None, via=None):
+    def events(self, user, session, turn, timeout=90, after=None, node_id=None, via=None, *, primary=False):
         token = self.users[user]["access_token"]
         base = (via or self.url).rstrip("/")
         url = f"{base}/v1/sessions/{urllib.parse.quote(session)}/events?limit=10000&turn_id={urllib.parse.quote(turn)}"
@@ -743,10 +743,28 @@ class Cluster:
                                 + "\n"
                             )
                             log.flush()
-                            if record.get("event", {}).get("type") != "agent":
+                            timeline = record.get("event", {})
+                            if primary and timeline.get("type") == "systemNotice":
+                                notice = timeline["data"]
+                                content = notice["notice"]["content"]
+                                if content["type"] == "primaryOutcome":
+                                    require(
+                                        notice["identity"] == {"sessionId": session, "turnId": turn},
+                                        "Unexpected Primary outcome identity in SSE",
+                                    )
+                                    return events, content["data"]
+                            if timeline.get("type") != "agent":
                                 continue
-                            event = record["event"]["data"]
+                            event = timeline["data"]
                             require(event["identity"]["turnId"] == turn, "Unexpected Turn in SSE")
+                            if primary:
+                                payload = event["payload"]
+                                require(
+                                    event["identity"]["sessionId"] == session
+                                    and payload["type"] == "messageCompleted"
+                                    and payload["data"]["role"] == "user",
+                                    "Unexpected public Primary event",
+                                )
                             events.append(event)
                             if event["payload"]["type"] in ("turnCompleted", "turnFailed", "waitingForInput"):
                                 return events

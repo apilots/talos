@@ -131,6 +131,7 @@ async fn stale_parent_or_child_activity_cannot_substitute_for_execution_verifica
             .unwrap();
         let config = configured_test_config();
         let session = AgentSessionContext::from_saved_ids(
+            record.session_kind,
             record.provider_kind,
             record.bound_agent_id.clone(),
             record.id.clone(),
@@ -173,6 +174,7 @@ async fn stale_parent_or_child_activity_cannot_substitute_for_execution_verifica
             root_context.tree_identity = talos_types::SessionTreeIdentity::Primary;
             root_context.turn_id = root_id.turn_id.clone();
             root_context.session = AgentSessionContext::from_saved_ids(
+                root_record.session_kind,
                 root_record.provider_kind,
                 root_record.bound_agent_id,
                 root_record.id,

@@ -174,13 +174,65 @@ impl UserWorkspaceMemoryReader for MissingUserWorkspaceMemory {
 }
 
 impl SkillRootsResolver for TestSkillRootsResolver {
+    fn publication_available(&self) -> bool {
+        true
+    }
+
     fn skill_roots(&self, kernel_config: &AgentKernelConfig) -> TalosResult<SkillRoots> {
         Ok(SkillRoots {
-            roots: Vec::new(),
+            roots: vec![talos_skills::SkillRoot {
+                path: Path::new(&kernel_config.workspace_dir).join(".system"),
+                scope: talos_skills::SkillScope::System,
+                read_only: true,
+                source_plugin: None,
+                source_install: None,
+            }],
             state_path: Path::new(&kernel_config.workspace_dir).join("skills-state.json"),
             max_skill_md_bytes: kernel_config.skills.max_skill_md_bytes,
             max_available_summary_bytes: kernel_config.skills.max_available_summary_bytes,
         })
+    }
+}
+
+#[tokio::test]
+async fn running_turn_projects_the_portable_skill_into_model_input_only() {
+    let home = tempfile::tempdir().unwrap();
+    let directory = home.path().join(".system/artifacts");
+    std::fs::create_dir_all(&directory).unwrap();
+    let resource = talos_skills::builtin_skills()
+        .find(|s| s.name == "artifacts")
+        .unwrap();
+    std::fs::write(directory.join("SKILL.md"), resource.contents).unwrap();
+    let provider = provider(home.path());
+    let mut context = context(AgentTurnRef::new("current", "active"), home.path());
+    let input = talos_agent_kernel::UserInput {
+        text: "Deliver with $artifacts".into(),
+        file_ids: Vec::new(),
+    };
+    let active = crate::execution::prepare_live_input(&provider, &context, input.clone())
+        .await
+        .unwrap();
+    assert_eq!(active.input, input);
+    assert_eq!(
+        active
+            .message
+            .content
+            .matches("talos artifacts publish --session current")
+            .count(),
+        1
+    );
+    for kind in [
+        talos_types::SessionKind::Primary,
+        talos_types::SessionKind::Work,
+    ] {
+        context.session.session_kind = kind;
+        let active = crate::execution::prepare_live_input(&provider, &context, input.clone())
+            .await
+            .unwrap();
+        assert!(!active
+            .message
+            .content
+            .contains("talos artifacts publish --session current"));
     }
 }
 
@@ -304,6 +356,7 @@ fn context(identity: AgentTurnRef, workspace_root: &Path) -> AgentContext {
         tree_identity: talos_types::SessionTreeIdentity::Primary,
         history_cursor: None,
         session: AgentSessionContext {
+            session_kind: talos_types::SessionKind::Standard,
             definition: None,
             provider_kind: talos_types::AgentProviderKind::Kernel,
             bound_agent_id: Some("agent-1".into()),
@@ -348,6 +401,7 @@ async fn ordinary_and_dedicated_kernel_sessions_keep_provider_kind_separate_from
     let dedicated_provider = provider(temp_dir.path());
 
     let ordinary_ctx = AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         definition: None,
         provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: None,
@@ -355,6 +409,7 @@ async fn ordinary_and_dedicated_kernel_sessions_keep_provider_kind_separate_from
         workspace: workspace(temp_dir.path()),
     };
     let dedicated_ctx = AgentSessionContext {
+        session_kind: talos_types::SessionKind::Primary,
         definition: None,
         provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: Some("agent-1".into()),
@@ -366,4 +421,30 @@ async fn ordinary_and_dedicated_kernel_sessions_keep_provider_kind_separate_from
     assert!(shared_provider.validate_session(&dedicated_ctx).is_err());
     assert!(dedicated_provider.validate_session(&dedicated_ctx).is_ok());
     assert!(dedicated_provider.validate_session(&ordinary_ctx).is_err());
+}
+
+#[tokio::test]
+async fn primary_disabled_tools_rejects_definitions_and_execution() {
+    let disabled = PrimaryDisabledTools;
+    assert!(disabled.get_tool_definitions().is_empty());
+    assert!(disabled
+        .get_tool_definitions_for_request(&ToolSelectionRequest::default())
+        .is_empty());
+    let catalog = disabled.prompt_tools(&ToolSelectionRequest::default());
+    assert!(catalog.active.is_empty() && catalog.deferred.is_empty());
+
+    let invoke_err = disabled
+        .build_function_invocation("call-1".into(), "bash".into(), serde_json::json!({}))
+        .unwrap_err();
+    assert!(invoke_err.is_code(ErrorCode::PermissionDenied));
+
+    let invocation = ToolInvocation::function("call-1", "bash", serde_json::json!({}));
+    let exec_err = disabled
+        .execute_invocation_with_context(
+            invocation,
+            disabled.build_context("s1".into(), "u1".into(), None),
+        )
+        .await
+        .unwrap_err();
+    assert!(exec_err.error().is_code(ErrorCode::PermissionDenied));
 }

@@ -3,12 +3,15 @@ mod artifacts;
 mod automation;
 mod model;
 mod plugin;
+mod swarm;
 mod types;
 
 use clap::{CommandFactory, Parser};
 use std::io::Write;
-use talos_sdk::{GatewayClient, SessionConf, SessionGetRequest, SessionPatchRequest};
-use types::{Cli, Commands, ModelsCmd, SessionCommands};
+use talos_sdk::{
+    AgentRef, AgentSendRequest, GatewayClient, SessionConf, SessionGetRequest, SessionPatchRequest,
+};
+use types::{AgentCommands, AgentsCmd, Cli, Commands, ModelsCmd, SessionCommands};
 
 pub use model::{model_key, selection_for_key};
 pub use types::ExecCmd;
@@ -28,6 +31,16 @@ pub fn parse(
     args: impl IntoIterator<Item = impl Into<std::ffi::OsString> + Clone>,
 ) -> Result<Mode, clap::Error> {
     let cli = Cli::try_parse_from(args)?;
+    select_mode(cli, std::env::var_os("TALOS_SYSTEM_TOKEN").is_some())
+}
+
+fn select_mode(cli: Cli, has_system_token: bool) -> Result<Mode, clap::Error> {
+    if has_system_token && matches!(cli.command, Some(Commands::Swarm(_))) {
+        return Err(Cli::command().error(
+            clap::error::ErrorKind::ArgumentConflict,
+            "Swarm cannot use system credentials.",
+        ));
+    }
     if let Some(url) = &cli.gateway {
         talos_sdk::GatewayClientConfig::parse_origin(url).map_err(|_| {
             Cli::command().error(
@@ -70,9 +83,11 @@ pub async fn run_api(
     out: &mut impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let result = match api.command {
+        Commands::Swarm(command) => return swarm::execute(client, command, out).await,
         Commands::Plugin(command) => plugin::execute(client, command).await?,
         Commands::Models(cmd) => return execute_models_command(client, out, cmd).await,
         Commands::Session(cmd) => return execute_session_command(client, out, cmd).await,
+        Commands::Agents(cmd) => execute_agents_command(client, cmd).await?,
         Commands::Status => return execute_status_command(client, out).await,
         Commands::Goal(cmd) => {
             let output = automation::goal(client, cmd).await?;
@@ -102,6 +117,32 @@ async fn print_and_observe(
         automation::observe(client, session, object).await?;
     }
     Ok(())
+}
+
+async fn execute_agents_command(
+    client: &mut impl GatewayClient,
+    cmd: AgentsCmd,
+) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let node_id = cmd
+        .node
+        .unwrap_or_else(|| talos_types::LOCAL_COMPUTER_ID.to_string());
+    match cmd.command {
+        AgentCommands::Send {
+            agent_id,
+            text,
+            request_id,
+        } => {
+            let client_request_id = request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            let response = client
+                .send_agent_message(AgentSendRequest {
+                    agent_ref: AgentRef { node_id, agent_id },
+                    client_request_id,
+                    text,
+                })
+                .await?;
+            Ok(serde_json::to_value(response)?)
+        }
+    }
 }
 
 async fn execute_models_command(

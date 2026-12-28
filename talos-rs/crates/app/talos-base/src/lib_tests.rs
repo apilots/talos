@@ -453,10 +453,13 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "server-eligibility");
     config.gateway.auth = false;
-    config.storage.connection_string = workspace.join("server.sqlite").to_string_lossy().into();
-    config.llm.model = "global-model".to_string();
-    config.llm.anthropic.models = vec![provider_model("global-model")];
-    config.llm.anthropic.api_key = None;
+    config.apply_derived_paths();
+    let (llm, _upstream) = spawn_local_chat_llm_fixture(
+        "Review session",
+        r#"{"v":1,"action":"reply","text":"Reviewed."}"#,
+    )
+    .await;
+    config.llm = llm;
     config.connections.registration = None;
     std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
     persist_fixture_config(&config);
@@ -478,45 +481,31 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
         shape: AgentAvatarShape::Orbit,
         color: AgentAvatarColor::Blue,
     };
-    let reviewer_ref = AgentRef {
-        node_id: LOCAL_COMPUTER_ID.into(),
-        agent_id: "reviewer".into(),
+    let create = |id: &str, name: &str, description: &str| AgentCreateRequest {
+        agent_ref: AgentRef {
+            node_id: LOCAL_COMPUTER_ID.into(),
+            agent_id: id.into(),
+        },
+        name: name.into(),
+        enabled: true,
+        description: description.into(),
+        provider_kind: AgentProviderKind::Kernel,
+        avatar: avatar.clone(),
+        model_selection: None,
+        team_id: None,
     };
+    // The first Agent leads the Team. Retire a member in this history test.
+    runtime
+        .service
+        .create_agent(&alice, create("other-agent", "Other", ""))
+        .await
+        .unwrap();
     let reviewer = runtime
         .service
-        .create_agent(
-            &alice,
-            AgentCreateRequest {
-                agent_ref: reviewer_ref.clone(),
-                name: "Reviewer".into(),
-                enabled: true,
-                description: "Review code".into(),
-                provider_kind: AgentProviderKind::Kernel,
-                avatar: avatar.clone(),
-                model_selection: None,
-            },
-        )
+        .create_agent(&alice, create("reviewer", "Reviewer", "Review code"))
         .await
         .unwrap();
-    let _other_agent = runtime
-        .service
-        .create_agent(
-            &alice,
-            AgentCreateRequest {
-                agent_ref: AgentRef {
-                    node_id: LOCAL_COMPUTER_ID.into(),
-                    agent_id: "other-agent".into(),
-                },
-                name: "Other".into(),
-                enabled: true,
-                description: String::new(),
-                provider_kind: AgentProviderKind::Kernel,
-                avatar: avatar.clone(),
-                model_selection: None,
-            },
-        )
-        .await
-        .unwrap();
+    let reviewer_ref = reviewer.summary.agent_ref.clone();
 
     let session_id = reviewer
         .summary
@@ -572,56 +561,27 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
         )
         .await
         .unwrap();
-    let session_record = runtime
-        .session_store
-        .get_session_record(&session_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let workspace_user_id = runtime
-        .session_store
-        .get_workspace_user_id(&session_record.id)
-        .await
-        .unwrap()
-        .unwrap_or_else(|| session_record.user_id.clone());
-    let session_context = agent_protocol::AgentSessionContext::from_saved_ids(
-        session_record.provider_kind,
-        session_record.bound_agent_id.clone(),
-        session_record.id.clone(),
-        session_record.workspace_id.clone(),
-        workspace_user_id,
-    );
+    // Execution may finish before the Primary outcome is public. Wait for the
+    // same history entry that must survive disabling and retiring the Agent.
+    let history = || {
+        runtime.service.get_session_history(
+            &alice,
+            SessionHistoryRequest {
+                passive: false,
+                session_id: session_id.clone(),
+                cursor: None,
+                limit: Some(50),
+                sort: None,
+            },
+        )
+    };
     tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let active_cleared = runtime
-                .service
-                .get_active_turn(&alice, &session_id)
-                .await
-                .unwrap()
-                .active_turn
-                .is_none();
-            let store = runtime
-                .execution
-                .as_ref()
-                .expect("execution runtime")
-                .execution_store();
-            let state = match store.saved_session(&session_context).await.unwrap() {
-                Some(saved) => store.execution_state(&saved).await.unwrap(),
-                None => None,
-            };
-            let settled = state.is_some_and(|state| {
-                state.active_turn.is_none()
-                    && state.history_cursor.completed_turn_id.as_deref()
-                        == Some(first_turn.turn_id.as_str())
-            });
-            if active_cleared && settled {
-                break;
-            }
+        while history().await.unwrap().data.is_empty() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await
-    .unwrap();
+    .expect("Primary outcome was not published");
 
     // Wrong-user requests fail for both session reads and turn submission.
     assert!(runtime
@@ -762,21 +722,10 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
         .await
         .unwrap();
     assert_eq!(loaded.id, session_id);
-    let history = runtime
-        .service
-        .get_session_history(
-            &alice,
-            SessionHistoryRequest {
-                passive: false,
-                session_id: session_id.clone(),
-                cursor: None,
-                limit: Some(50),
-                sort: None,
-            },
-        )
-        .await
-        .unwrap();
-    assert!(!history.data.is_empty());
+    assert_eq!(
+        history().await.unwrap().data[0].identity.turn_id,
+        first_turn.turn_id
+    );
     let recovered = runtime
         .service
         .recover_timeline(

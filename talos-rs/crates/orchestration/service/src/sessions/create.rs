@@ -96,3 +96,90 @@ impl TalosService {
         Ok(())
     }
 }
+
+impl super::SessionService {
+    // ACP can discover a mandatory thought level only after the first run of a model.
+    // Fill only inherited omissions, leaving explicit and native choices to validation.
+    pub(super) fn inherited_selection(
+        catalog: &talos_types::ModelListResponse,
+        mut selection: ModelSelection,
+    ) -> ModelSelection {
+        if let (None, Some(options)) = (selection.reasoning_effort, &selection.agent_options) {
+            let native = catalog.agent_options.iter().any(|o| {
+                o.category.as_deref() == Some("thought_level") && options.contains_key(&o.id)
+            });
+            if !native {
+                selection.reasoning_effort = catalog
+                    .models
+                    .iter()
+                    .find(|m| {
+                        m.provider == selection.model_ref.provider
+                            && m.model.id == selection.model_ref.id
+                            && m.reasoning_reset == Some(talos_types::ReasoningReset::Required)
+                    })
+                    .and_then(|m| m.selection_capabilities.default_reasoning_effort);
+            }
+        }
+        selection
+    }
+
+    /// First contact is allowed only for a reserved delivery target.
+    pub(crate) async fn delivery_session(
+        &self,
+        d: &talos_store::work::Delivery,
+    ) -> TalosResult<SessionRecord> {
+        let kind = if d.work_id.is_some() {
+            talos_types::SessionKind::Work
+        } else {
+            talos_types::SessionKind::Primary
+        };
+        let env = self
+            .local_environment(talos_types::LOCAL_COMPUTER_ID, &d.user_id)
+            .await?;
+        let ctx = Self::environment_context(&d.user_id, None);
+        let definition = env
+            .read_agent_definition(
+                ctx.clone(),
+                agent_protocol::AgentDefinitionReadParams {
+                    agent_id: d.recipient.clone(),
+                },
+            )
+            .await?;
+        if !definition.enabled
+            || definition.agent_id != d.recipient
+            || (d.work_id.is_none()
+                && definition.conversation_session_id.as_ref() != Some(&d.target_session))
+        {
+            return Err(talos_error::TalosError::authorization_denied());
+        }
+        if let Some(record) = self.load_record(&d.target_session).await? {
+            if record.bound_agent_id.as_deref() != Some(&d.recipient)
+                || record.provider_kind != definition.provider_kind
+                || record.user_id != d.user_id
+                || record.session_kind != kind
+                || record.project_id != d.project_id
+            {
+                return Err(talos_error::TalosError::authorization_denied());
+            }
+            return Ok(record);
+        }
+        let workspace = env.workspace_info(ctx).await?;
+        self.create_session_with_tree_identity(
+            CreateSessionParams {
+                session_id: Some(d.target_session.clone()),
+                source: talos_types::talos::SessionSource::system(),
+                user_id: d.user_id.clone(),
+                provider_kind: definition.provider_kind,
+                bound_agent_id: Some(d.recipient.clone()),
+                workspace_id: workspace.workspace_id,
+                project_id: d.project_id.clone(),
+                current_directory: None,
+                model_selection: None,
+                conf: None,
+            },
+            talos_types::SessionTreeIdentity::Primary,
+            kind,
+        )
+        .await
+    }
+}

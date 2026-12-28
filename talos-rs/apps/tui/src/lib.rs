@@ -27,6 +27,7 @@ mod stream;
 mod stream_events;
 mod stream_lifecycle;
 mod stream_updates;
+mod swarm;
 mod terminal_adapter;
 mod terminal_surface;
 mod turn_request;
@@ -74,6 +75,7 @@ pub(crate) const PASTED_BLOCK_CHAR_THRESHOLD: usize = 800;
 
 /// Main TUI app.
 pub struct TuiApp {
+    pub(crate) swarm: swarm::SwarmState,
     pub(crate) submitted_draft: Option<types::ComposerDraft>,
     pub(crate) input_buffer: String,
     pub(crate) cursor_index: usize,

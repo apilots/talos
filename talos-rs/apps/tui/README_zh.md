@@ -46,6 +46,27 @@ TUI 支持聊天与 Timeline streaming、模型选择、Session history、工具
 
 TUI 和 Exec 在进程内运行嵌入式 Talos Runtime，无需启动 app-server 子进程。它们在本机回环地址的临时端口上提供经过身份验证的 TLS 接口，供同一 Talos Home 下的管理命令使用。
 
+## Swarm
+
+在支持 Swarm 的 Session 中输入 `/swarm <目标>` 预览计划。使用原生 Provider 时，
+按 **T** 选择 Talos，按 **P** 将原始命令发送给 Provider，按 Esc 取消。
+若 Swarm 不可用，原生命令直接交给 Provider。`talos exec` 始终按原文发送。
+
+核对分工、依赖和成本提示后，在输入框为空时按 **Ctrl+Y** 确认所示版本，
+按 **Ctrl+N** 拒绝，或按 **Esc** 暂不决定。用 `/swarms` 列出任务，
+用 `/swarms <任务 ID>` 重新打开计划，查看成员进度和最近五条看板消息。
+重新打开运行中的任务后，可按 **Ctrl+N** 取消。
+
+CLI 使用同一个 Gateway。只在重试同一操作时复用请求 ID，确认前请将示例中的
+版本号换成实际核对过的版本号。
+
+```bash
+talos swarm start --session SESSION_ID --request-id start-1 "验证发布"
+talos swarm list --session SESSION_ID
+talos swarm confirm --session SESSION_ID --task TASK_ID --objective-revision 1 --plan-revision 1 --request-id confirm-1
+talos swarm board --session SESSION_ID --task TASK_ID --limit 20
+```
+
 ## Goal、Loop 与 Automation
 
 `/goal`、`/loop` 复用其他客户端的同一命令合同。slash 建议展开时 Enter / Tab

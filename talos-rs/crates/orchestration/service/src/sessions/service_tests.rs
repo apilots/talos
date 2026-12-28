@@ -123,6 +123,7 @@ async fn agent_context_is_built_once_from_session_authorities() {
             completed_event_sequence: 0,
         }),
         session: AgentSessionContext {
+            session_kind: session.session_kind,
             definition: None,
             provider_kind: talos_types::AgentProviderKind::Kernel,
             bound_agent_id: Some("agent-1".into()),
@@ -151,6 +152,7 @@ async fn agent_context_is_built_once_from_session_authorities() {
             .await
             .unwrap(),
         AgentSessionContext {
+            session_kind: session.session_kind,
             definition: None,
             provider_kind: session.provider_kind,
             bound_agent_id: session.bound_agent_id.clone(),

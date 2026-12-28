@@ -1,5 +1,4 @@
-import type { AutomationMode } from "@talos/sdk-browser";
-import { apiErrorMessage, userVisibleError } from "@/shared/i18n/apiErrorMessage";
+import { apiErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { AutomationEditDialog } from "@/features/automation/AutomationEditDialog";
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -21,13 +20,14 @@ import { useComposerSuggestionActions } from "./composer-input/useComposerSugges
 import { useComposerInputHistory } from "./composer-input/useComposerInputHistory";
 import type * as Composer from "./ChatComposer.types";
 import { useChatComposerAttachmentDraft } from "./useChatComposerAttachmentDraft";
+import { useComposerSubmission } from "./useComposerSubmission";
 import { WaitingMessages } from "./WaitingMessages";
 import { WorktreeWarning } from "./WorktreeWarning";
 import { ComposerCommandResponse } from "./command-response";
 
 export function ChatComposer({
   placeholder, draft, initialMode, initialFileIds, onInputChange,
-  nodeId, automationCommands, nativeSlashPassthrough,
+  nodeId, automationCommands, nativeSlashPassthrough, onSwarm, checkingSwarm,
   onDraftChange, onSend, onCommand,
   commandResponse, commandStatus, onDismissCommandResponse,
   onCancel, inputHistory,
@@ -43,17 +43,13 @@ export function ChatComposer({
   gitReadError, gitSettings, worktreeRecovery,
   compact = false,
   supportedAttachmentKinds,
-  messageQueue, automation,
+  messageQueue, automation, hideAutomationRows = false,
 }: Composer.ChatComposerProps) {
   const { t } = useTranslation(["chat", "common", "settings"]);
   const selectionCapabilities = models.find((model) => model.id === selectedModel)?.selectionCapabilities;
   const reasoningLevel = configuredReasoningLevel ?? reasoningLevelForEffort(selectionCapabilities?.default_reasoning_effort ?? null);
   const commandRunning = commandResponse?.kind === "compact" && commandResponse.state === "running";
   const isBusy = Boolean(isStreaming || isCancelling || commandRunning);
-  const [pendingMode, setPendingMode] = useState<AutomationMode | undefined>(initialMode);
-  const editMode = (mode: AutomationMode | undefined) => { if (mode === pendingMode) return; onInputChange?.(); setPendingMode(mode); };
-  const [sendError, setSendError] = useState<ReturnType<typeof userVisibleError>>();
-  const [submitting, setSubmitting] = useState(false);
   const [cursorIndex, setCursorIndex] = useState(() => draft.length);
   const [isComposing, setIsComposing] = useState(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
@@ -98,6 +94,12 @@ export function ChatComposer({
     onDraftChange,
     value: draft,
   });
+  const { pendingMode, editMode, canSubmit, submitting, sendError, handleSend, swarmCommand, commandDialog } =
+    useComposerSubmission({
+      draft, initialMode, onInputChange, onSend, onSwarm, checkingSwarm, nativeSlashPassthrough,
+      disabled, modelSetupRequired, submitDisabled, attachmentDraft, inputHistoryNavigation,
+      cancelTrigger: composerSuggestions.cancelCurrentTrigger,
+    });
   const suggestionActions = useComposerSuggestionActions({
     draft, nativeSlashPassthrough,
     modelTriggerRef,
@@ -109,22 +111,9 @@ export function ChatComposer({
     session: composerSuggestions,
   });
 
-  const canSubmit = !modelSetupRequired && !submitDisabled && !submitting && attachmentDraft.canSubmit(draft);
-  const handleSend = async () => {
-    if (disabled || !canSubmit) return;
-    inputHistoryNavigation.reset();
-    composerSuggestions.cancelCurrentTrigger();
-    setSubmitting(true); setSendError(undefined);
-    try {
-      await attachmentDraft.submit(draft, (attachments) => onSend(attachments, pendingMode));
-      setPendingMode((current) => current === pendingMode ? undefined : current);
-    } catch (failure) {
-      setSendError(userVisibleError(failure, "The message could not be sent."));
-    } finally { setSubmitting(false); }
-  };
-
   return (
     <div className="relative">
+      {commandDialog}
       {automation?.editing ? <AutomationEditDialog fallbackFocusRef={editorRef} task={automation.editing} pending={automation.pending} error={automation.error} onClose={() => automation.setEditing(undefined)} onSave={automation.execute} /> : null}
       {!composerSuggestions.open && !modelPickerOpen ? (
         <ComposerCommandResponse
@@ -138,7 +127,7 @@ export function ChatComposer({
       {gitReadError ? <p role="status" className="mb-2 text-xs text-danger">{gitReadError}</p> : null}
       {worktreeRecovery ? <WorktreeWarning key={worktreeRecovery.path} {...worktreeRecovery} /> : null}
       <Panel className={cn("overflow-visible rounded-[22px] border-border bg-card p-0 shadow-none", worktreeRecovery && "rounded-t-none")}>
-        {messageQueue || automation ? <WaitingMessages controller={messageQueue} automation={automation} /> : null}
+        {messageQueue || automation ? <WaitingMessages controller={messageQueue} automation={automation} hideAutomationRows={hideAutomationRows} /> : null}
         {sendError ? <p role="alert" className="px-5 pt-3 text-xs text-danger">{apiErrorMessage(sendError)}</p> : null}
         {showProjectSelector && compact ? <ComposerCompactContext {...{ disabled, isBusy, modelTriggerRef, models, onModelChange, setModelPickerOpen, onReasoningLevelChange, reasoningLevel, selectedModel, onProjectChange, activeProjectId, projects }} /> : null}
 
@@ -169,7 +158,8 @@ export function ChatComposer({
             onClick={(event) => setCursorIndex(event.currentTarget.selectionStart)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && (isComposing || event.nativeEvent.isComposing)) return;
-              if (suggestionActions.handleKeyDown(event)) return;
+              const explicitSwarm = swarmCommand && event.key === "Enter" && !composerSuggestions.explicitSelection;
+              if (!explicitSwarm && suggestionActions.handleKeyDown(event)) return;
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
                 if (!commandRunning) void handleSend();

@@ -117,6 +117,7 @@ fn test_harness(
     });
     let provider = crate::AcpProvider::new(
         crate::AcpProviderParams {
+            host: None,
             session_artifacts: false,
             provider_id: "fixture".into(),
             command: PathBuf::from("/bin/echo"),
@@ -135,6 +136,7 @@ fn test_harness(
     )
     .unwrap();
     let context = AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         workspace: talos_config::EffectiveWorkspace {
             workspace_id: "ws-1".into(),
             user_id: "user-1".into(),

@@ -34,16 +34,20 @@ SERVICE_DIRECT_FORBIDDEN = SERVICE_TRANSITIVE_FORBIDDEN | {"talos-tools-sandbox"
 TRANSPORT_IMPLEMENTATIONS = {"talos-gateway-http", "talos-app-server", "talos-sdk-embedded"}
 STATELESS_AGENTS = {"talos-agent", "talos-agent-kernel", "talos-agent-provider-kernel"} | ACP_PROVIDERS
 EXECUTION_LAYERS = STATELESS_AGENTS | {"talos-harness"}
-GATEWAY_FORBIDDEN = EXECUTION_LAYERS | {"talos-store", "agent-protocol", "sqlx"}
+GATEWAY_FORBIDDEN = EXECUTION_LAYERS | {"talos-agents", "talos-store", "agent-protocol", "sqlx"}
 PRODUCT_LAYERS = TRANSPORT_IMPLEMENTATIONS | {
-    "talos-service", "talos-gateway", "talos-base", "talos-sdk", "talos-app-protocol",
+    "talos-agents", "talos-service", "talos-gateway", "talos-base", "talos-sdk", "talos-app-protocol",
     "talos-connections", "talos-relay-server", "talos-tui",
+    "talos-swarm",
 }
 MODEL_LAYERS = CONCRETE_LLM_PROVIDERS | {"talos-llm-provider"}
 EVENT_CONTRACTS = {"talos-agent-api", "agent-protocol", "talos-types"}
 DIRECT_FORBIDDEN = {
+    "talos-swarm": (PRODUCT_LAYERS - {"talos-swarm"}) | EXECUTION_LAYERS | MODEL_LAYERS
+    | {"talos-store", "sqlx", "agent-protocol", "talos-tools", "tokio", "reqwest"},
     **{package: GATEWAY_FORBIDDEN | {"talos-service"} for package in TRANSPORT_IMPLEMENTATIONS},
     "talos-gateway": GATEWAY_FORBIDDEN,
+    "talos-agents": (PRODUCT_LAYERS - {"talos-agents"}) | EXECUTION_LAYERS | MODEL_LAYERS | {"sqlx"},
     "talos-store": PRODUCT_LAYERS | EXECUTION_LAYERS | MODEL_LAYERS,
     "talos-harness": PRODUCT_LAYERS | MODEL_LAYERS | (STATELESS_AGENTS - {"talos-agent"})
     | {"sqlx", "talos-files", "talos-memory"},
@@ -59,6 +63,9 @@ def check_direct_boundaries() -> None:
     # A transport reaches Service transitively through Gateway. Only direct
     # production edges matter here, including optional host integrations.
     for package, forbidden in sorted(DIRECT_FORBIDDEN.items()):
+        # Gateway and its transports must reach Swarm rules through Service.
+        if package in TRANSPORT_IMPLEMENTATIONS | {"talos-gateway"}:
+            forbidden = forbidden | {"talos-swarm"}
         unexpected = dependencies(package, "--depth", "1", "--all-features") & forbidden
         if unexpected:
             raise SystemExit(f"{package} crosses a product boundary: {', '.join(sorted(unexpected))}")

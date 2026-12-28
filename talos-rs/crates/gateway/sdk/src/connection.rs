@@ -120,11 +120,14 @@ pub async fn connect_gateway(config: GatewayClientConfig) -> TalosResult<AppServ
             )
         }
         (None, None) => {
-            let system_token = std::env::var_os("TALOS_SYSTEM_TOKEN")
-                .map(validate_system_token)
-                .transpose()?;
             let origin = std::env::var_os("TALOS_GATEWAY_URL")
                 .map(|s| s.into_string().map_err(|_| invalid_address()))
+                .transpose()?;
+            // ACP can mask an inherited secret only with an empty value.
+            // A pinned Server origin still rejects user login in connect_local.
+            let system_token = std::env::var_os("TALOS_SYSTEM_TOKEN")
+                .filter(|value| !value.is_empty() || origin.is_none())
+                .map(validate_system_token)
                 .transpose()?;
             if system_token.is_some() && origin.is_none() {
                 return Err(TalosError::new(
@@ -133,6 +136,10 @@ pub async fn connect_gateway(config: GatewayClientConfig) -> TalosResult<AppServ
                 ));
             }
             let home = talos_config::resolve_talos_home();
+            // An empty profile would resolve registration and credentials against the project.
+            if home.as_os_str().is_empty() {
+                return Err(unavailable());
+            }
             tokio::task::spawn_blocking(move || match (system_token, origin) {
                 (Some(token), Some(origin)) => connect_local_system(&home, &origin, token),
                 (None, origin) => connect_local(&home, origin.as_deref()),

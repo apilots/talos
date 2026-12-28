@@ -159,6 +159,7 @@ async fn disabled_reflection_does_not_call_the_model() {
             .unwrap(),
     );
     let scope = agent_protocol::AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         definition: None,
         provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: Some("agent-1".into()),
@@ -222,6 +223,7 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
             .unwrap(),
     );
     let scope = agent_protocol::AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         definition: None,
         provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: Some("agent-1".into()),
@@ -299,6 +301,7 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
             &scope,
             &agent_protocol::AgentExecutionCommand::Input {
                 params: Box::new(agent_protocol::AgentInputParams {
+                    agent_origin: None,
                     session_input: None,
                     provider_kind: scope.provider_kind,
                     bound_agent_id: scope.bound_agent_id.clone(),
@@ -360,7 +363,7 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
     let observer = kernel_memory_observer(
         Arc::new(std::sync::RwLock::new(config)),
         Arc::new(ReflectionRouter(provider.clone())),
-        history,
+        history.clone(),
         Arc::new(crate::workspace::UserWorkspaceMemoryService::new()),
     );
     let event = AgentEvent {
@@ -387,7 +390,16 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
     stale.identity.turn_id = "another-turn".into();
     assert!(observer(context.clone(), stale).await.is_empty());
     assert!(provider.0.lock().unwrap().is_empty());
-    let usage = observer(context, event).await;
+    let usage = observer(context.clone(), event.clone()).await;
+    if !successful_memory_tool {
+        // With the same eligible transcript, private execution must skip the model.
+        crate::test_support::service_fixture::mark_private_member(
+            &history,
+            &event.identity.session_id,
+        )
+        .await;
+        assert!(observer(context, event).await.is_empty());
+    }
     let requests = provider.0.lock().unwrap();
     if successful_memory_tool {
         assert!(requests.is_empty());

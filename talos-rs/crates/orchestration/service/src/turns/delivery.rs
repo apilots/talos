@@ -61,7 +61,7 @@ impl DeliveryTracker {
         self.tasks.close();
     }
 
-    fn is_stopping(&self) -> bool {
+    pub(super) fn is_stopping(&self) -> bool {
         self.delivery_stop.is_cancelled()
     }
 
@@ -418,7 +418,9 @@ impl TurnService {
                         .release_before_publish(active, terminal_finished);
                 }
             }
-            self.delivery.event_service.publish_committed(events);
+            if session.session_kind != talos_types::SessionKind::Primary {
+                self.delivery.event_service.publish_committed(events);
+            }
             if changed {
                 if let Err(error) = self
                     .delivery

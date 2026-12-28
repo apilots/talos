@@ -52,6 +52,47 @@ pub struct TimelineSystemNotice {
     pub notice: crate::AgentSystemNotice,
 }
 
+impl TimelineSystemNotice {
+    /// Construct the typed public terminal outcome notice for one Primary Turn.
+    pub fn primary_outcome(
+        identity: AgentTurnRef,
+        occurred_at: i64,
+        outcome: crate::PrimaryTurnOutcomeNotice,
+    ) -> Self {
+        let level = match outcome.kind {
+            crate::PrimaryTurnOutcomeKind::Failed => talos_types::TalosTimelineNoticeLevel::Error,
+            crate::PrimaryTurnOutcomeKind::Stopped => {
+                talos_types::TalosTimelineNoticeLevel::Warning
+            }
+            crate::PrimaryTurnOutcomeKind::Reply
+            | crate::PrimaryTurnOutcomeKind::Handoff
+            | crate::PrimaryTurnOutcomeKind::Activity => {
+                talos_types::TalosTimelineNoticeLevel::Info
+            }
+        };
+        Self {
+            identity,
+            occurred_at,
+            notice: crate::AgentSystemNotice {
+                level,
+                content: crate::SystemNoticeContent::PrimaryOutcome(outcome),
+            },
+        }
+    }
+
+    pub fn primary_outcome_notice(&self) -> Option<&crate::PrimaryTurnOutcomeNotice> {
+        match &self.notice.content {
+            crate::SystemNoticeContent::PrimaryOutcome(outcome) => Some(outcome),
+            _ => None,
+        }
+    }
+
+    /// Whether this product notice terminates its Turn in the public Timeline.
+    pub fn is_terminal(&self) -> bool {
+        self.primary_outcome_notice().is_some()
+    }
+}
+
 impl TimelineEventPayload {
     /// Identity used for Session authorization and Turn filtering across all facts.
     pub fn identity(&self) -> &AgentTurnRef {
@@ -66,6 +107,14 @@ impl TimelineEventPayload {
         match self {
             Self::Agent(event) => Some(event),
             Self::SystemNotice(_) => None,
+        }
+    }
+
+    /// Whether this Timeline event ends its Turn (execution terminal or public Primary outcome).
+    pub fn is_terminal(&self) -> bool {
+        match self {
+            Self::Agent(event) => event.payload.is_terminal(),
+            Self::SystemNotice(notice) => notice.is_terminal(),
         }
     }
 }

@@ -208,7 +208,9 @@ impl TalosService {
                 crate::automation::local_skills(environment),
             );
             automation.live = live;
-            Arc::new(automation)
+            let automation = Arc::new(automation);
+            let _ = turns.routines.set(Arc::downgrade(&automation));
+            automation
         });
         let files = Arc::new(FileGateway::new(
             base_config.storage.files.limits.clone(),

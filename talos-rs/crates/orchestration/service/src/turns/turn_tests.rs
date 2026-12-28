@@ -452,6 +452,81 @@ async fn complete_held_turn(service: &TurnService, execution: &RecordingAgentExe
 }
 
 #[tokio::test]
+async fn direct_primary_settles_cancellation_and_retries_incomplete_answers() {
+    use talos_agent_api::PrimaryTurnOutcomeKind as Kind;
+    use talos_error::ErrorCode;
+    let execution = Arc::new(RecordingAgentExecution::default());
+    let (service, _, store, _) = test_service(execution.clone()).await;
+    let timeline = &service.delivery.event_service;
+    let journal = execution_journal(&execution);
+    let pool = talos_store::test_fixtures::pool(&journal);
+    let mut session = test_session();
+    session.session_kind = talos_types::SessionKind::Primary;
+    session.bound_agent_id = Some("g1".into());
+    sqlx::query("INSERT INTO agents(agent_id,user_id,conversation_session_id) VALUES('g1',?,'s1')")
+        .bind(&session.user_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    store.insert_session_record(&session).await.unwrap();
+
+    for (turn, code, kind) in [
+        ("cancelled", Some(ErrorCode::Cancelled), Kind::Stopped),
+        ("failed", Some(ErrorCode::InternalError), Kind::Failed),
+        ("empty", None, Kind::Failed),
+    ] {
+        let identity = talos_agent_api::AgentTurnRef::new("s1", turn);
+        let input = completed_agent_user_input(turn, turn, test_user_input("hello"), 1).unwrap();
+        let mut events = canonical_user_admission(identity.clone(), input, 1, true);
+        events.push(CanonicalAgentEvent {
+            identity,
+            sequence: events.last().unwrap().sequence + 1,
+            occurred_at: 2,
+            payload: match code {
+                Some(code) => CanonicalAgentEventPayload::TurnFailed(AgentTurnFailed {
+                    error: TalosError::new(code, "Terminal error").to_api_error(),
+                    retryable: false,
+                }),
+                None => CanonicalAgentEventPayload::TurnCompleted(AgentTurnCompleted {
+                    stop_reason: AgentStopReason::EndTurn,
+                }),
+            },
+        });
+        seed_execution_fixture(&service, &store, &execution, events).await;
+        let mut fact = timeline
+            .pending_settlements("s1")
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+        if fact.completed {
+            // Simulate a checkpoint one event behind the terminal delivery.
+            fact.sequence += 1;
+            let error = service
+                .settle_agent_terminal(&session.binding(), &fact)
+                .await
+                .unwrap_err();
+            assert!(error.is_code(ErrorCode::Conflict));
+            fact.sequence -= 1;
+        }
+        service
+            .settle_agent_terminal(&session.binding(), &fact)
+            .await
+            .unwrap();
+        let saved: String =
+            sqlx::query_scalar("SELECT public_outcome FROM agent_decisions WHERE source_offset=?")
+                .bind(fact.cursor.offset)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        let outcome: talos_agent_api::PrimaryTurnOutcomeNotice =
+            serde_json::from_str(&saved).unwrap();
+        assert_eq!(outcome.kind, kind);
+        assert_eq!(outcome.error.is_none(), kind == Kind::Stopped);
+    }
+}
+
+#[tokio::test]
 async fn provider_default_without_model_id_settles_the_turn() {
     let execution = Arc::new(RecordingAgentExecution::default());
     let (service, _, store, _) = test_service(execution.clone()).await;

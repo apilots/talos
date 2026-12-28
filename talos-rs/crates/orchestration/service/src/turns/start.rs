@@ -53,7 +53,16 @@ impl TalosService {
                     .await?;
                 Some(session)
             }
-            Err(error) if error.is_code(talos_error::ErrorCode::ResourceNotFound) => None,
+            Err(error) if error.is_code(talos_error::ErrorCode::ResourceNotFound) => {
+                // An invisible member or child still owns its ID. Never retry it as a
+                // new primary Session, even before the child has a product record.
+                if let Some(store) = &self.sessions.execution_store {
+                    if store.is_swarm_private_session(&session_id).await? {
+                        return Err(error);
+                    }
+                }
+                None
+            }
             Err(error) => return Err(error),
         };
         let (resolved_provider_kind, resolved_bound_agent_id) = match &existing_session {
@@ -199,7 +208,7 @@ impl TalosService {
                 "Session providerKind binding is immutable.",
             ));
         }
-        if session.bound_agent_id.is_some()
+        if session.session_kind == talos_types::SessionKind::Primary
             && (request.project_id.is_some() || request.current_directory.is_some())
         {
             return Err(TalosError::new(
@@ -559,7 +568,7 @@ impl TurnService {
             })?;
             let prepared_patch = if let Some(start_patch) = submission.start_patch {
                 let patch = Self::start_turn_patch(&session, &start_patch)?;
-                self.settle_pending_if_idle(&session_id).await?;
+                Box::pin(self.settle_pending_if_idle(&session_id)).await?;
                 if patch == SessionPatch::default() {
                     None
                 } else {
@@ -608,6 +617,7 @@ impl TurnService {
                 }
             }
             Ok(AgentRunParams {
+                agent_origin: None,
                 session_input: None,
                 subagent_limit: None,
                 command,

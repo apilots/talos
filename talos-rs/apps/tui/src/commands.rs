@@ -33,6 +33,12 @@ impl TuiApp {
             }
             return Ok(false);
         }
+        if self.is_swarm_input() {
+            if let Err(error) = self.submit_swarm().await {
+                self.report_input_failure(error);
+            }
+            return Ok(false);
+        }
         let text = self.input_buffer.trim().to_string();
         if matches!(text.split_whitespace().next(), Some("/goal" | "/loop")) {
             if let Err(error) = self.handle_automation_command(&text).await {
@@ -639,6 +645,7 @@ impl TuiApp {
         self.permission_picker = None;
         self.apply_session_snapshot(&session);
         // Reset chat and input history for the new session
+        self.swarm = Default::default();
         self.render_runtime.reset_transcript();
         self.rendered_chat_lines.clear();
         self.rendered_chat_cache_key = None;

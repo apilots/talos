@@ -29,10 +29,12 @@ async fn session_projection_preserves_ordinary_wire_and_retired_personal_identit
         node_id: LOCAL_COMPUTER_ID.into(),
         agent_id: "reviewer".into(),
     };
+    let mut params = create_session_params(source(), &target.agent_id, None);
+    params.session_id = Some("reviewer-primary".into());
     catalog
         .observe(&[AgentDefinitionObservation {
             agent_id: target.agent_id.clone(),
-            conversation_session_id: Some(session.id.clone()),
+            conversation_session_id: params.session_id.clone(),
             name: "Agent".into(),
             enabled: true,
             provider_kind: AgentProviderKind::Kernel,
@@ -42,13 +44,18 @@ async fn session_projection_preserves_ordinary_wire_and_retired_personal_identit
         }])
         .await
         .unwrap();
+    let session = service.create_session(params).await.unwrap();
     catalog.retire_definition(&target).await.unwrap();
 
     let personal_record = service.load_record(&session.id).await.unwrap().unwrap();
     let personal = service.session_info(&personal_record).await.unwrap();
     assert_eq!(personal.bound_agent_id, Some(target.agent_id.clone()));
     let listed = service
-        .list_sessions(SessionQuery::default())
+        .list_sessions(SessionQuery {
+            bound_agent_id: Some(target.agent_id),
+            tree_scope: talos_store::session::SessionTreeScope::Primary,
+            ..Default::default()
+        })
         .await
         .unwrap();
     assert_eq!(
@@ -62,6 +69,7 @@ async fn session_projection_preserves_ordinary_wire_and_retired_personal_identit
 
 #[test]
 fn ordinary_acp_selection_uses_the_bound_catalog_and_its_default() {
+    use crate::sessions::SessionService;
     use talos_config::ReasoningEffort;
     use talos_types::{ModelInfo, ModelListResponse, ReasoningReset};
 
@@ -108,6 +116,21 @@ fn ordinary_acp_selection_uses_the_bound_catalog_and_its_default() {
             .unwrap_err()
             .is_code(talos_error::ErrorCode::InvalidRequest));
     }
+
+    // A saved Agent selection may predate discovery of the model's mandatory effort.
+    let inherited = SessionService::inherited_selection(&catalog, selection("two", None));
+    assert_eq!(inherited, selection("two", Some(ReasoningEffort::High)));
+    assert!(resolve(catalog.clone(), &inherited).is_ok());
+    let explicit = selection("two", Some(ReasoningEffort::Max));
+    assert_eq!(
+        SessionService::inherited_selection(&catalog, explicit.clone()),
+        explicit
+    );
+
+    // An absent options map is not a Provider-managed choice, even with a matching ID.
+    let foreign = ModelSelection::without_reasoning(inherited.model_ref);
+    let foreign = SessionService::inherited_selection(&catalog, foreign);
+    assert!(resolve(catalog.clone(), &foreign).is_err());
 
     catalog.models.clear();
     assert!(resolve(catalog.clone(), &catalog.default_model_selection).is_ok());

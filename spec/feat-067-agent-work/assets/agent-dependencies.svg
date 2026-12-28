@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 974" width="1200" height="974" role="img" aria-labelledby="title desc" lang="en">
+<title id="title">Agent Work · selected direct Cargo dependencies</title>
+<desc id="desc">Base assembles Gateway, Service and Provider adapters. Service calls the new Agents crate for business rules and the existing Harness for execution. Agents, Service and Harness all use Store. Harness and the adapters use the Provider contracts in Agent Core.</desc>
+<defs>
+  <marker id="end" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#395672"/></marker>
+  <style>
+    text{font-family:Inter,Arial,sans-serif;fill:#162f48;text-anchor:middle}
+    .left{text-anchor:start}.title{font-size:36px;font-weight:bold}
+    .tag{font-size:17px;letter-spacing:2px;font-weight:bold;fill:#08796e}
+    .name{font-size:25px;font-weight:bold}.sub{font-size:20px;fill:#405972}
+    .white{fill:white}.light{fill:#daedf6}.teal{fill:#08796e}
+    .card{fill:#f4f7fb;stroke:#bccddd;stroke-width:2}
+    .new{fill:#e2f5f1;stroke:#299788;stroke-width:2}
+    .dep{stroke:#395672;stroke-width:2.6;fill:none;marker-end:url(#end)}
+  </style>
+</defs>
+
+<rect width="1200" height="974" rx="20" fill="#fff"/>
+<text class="left tag" x="44" y="42">FEAT-067   /   #295   ·   AFTER REFACTOR-058</text>
+<text class="left title" x="44" y="93">Rust module boundaries</text>
+<rect class="new" x="879" y="26" width="29" height="20" rx="5"/>
+<text class="left sub" x="924" y="44">Proposed crate</text>
+<path class="dep" d="M858 84h50"/><text class="left sub" x="924" y="90">Direct dependency</text>
+<g>
+<rect x="448" y="137" width="304" height="122" rx="14" fill="#193852"/>
+<text x="600" y="176" class="name white">talos-base</text>
+<text x="600" y="210" class="sub light">Host assembly</text>
+<text x="600" y="236" class="sub light">Server · Desktop · TUI</text>
+</g>
+<g>
+<rect x="52" y="280" width="304" height="122" rx="14" class="card"/>
+<text x="204" y="319" class="name">talos-gateway</text>
+<text x="204" y="353" class="sub">Client entry points</text>
+<text x="204" y="379" class="sub">Protocol adapters</text>
+</g>
+<g>
+<rect x="844" y="280" width="304" height="122" rx="14" class="card"/>
+<text x="996" y="319" class="name">Provider adapters</text>
+<text x="996" y="353" class="sub">Kernel · ACP</text>
+<text x="996" y="379" class="sub">Concrete implementations</text>
+</g>
+<g>
+<rect x="448" y="483" width="304" height="122" rx="14" class="card"/>
+<text x="600" y="522" class="name">talos-service</text>
+<text x="600" y="556" class="sub">Access · Dispatch</text>
+<text x="600" y="582" class="sub">Timeline · Automation</text>
+</g>
+<g>
+<rect x="52" y="483" width="304" height="122" rx="14" class="new"/>
+<text x="204" y="522" class="name teal">talos-agents</text>
+<text x="204" y="556" class="sub">Agent · Team · Work</text>
+<text x="204" y="582" class="sub">Collaboration rules</text>
+</g>
+<g>
+<rect x="448" y="698" width="304" height="122" rx="14" class="card"/>
+<text x="600" y="737" class="name">talos-harness</text>
+<text x="600" y="771" class="sub">Session · Turn · Subagent</text>
+<text x="600" y="797" class="sub">Stateful execution</text>
+</g>
+<g>
+<rect x="52" y="698" width="304" height="122" rx="14" class="card"/>
+<text x="204" y="737" class="name">talos-store</text>
+<text x="204" y="771" class="sub">Product records</text>
+<text x="204" y="797" class="sub">Execution journal</text>
+</g>
+<g>
+<rect x="844" y="698" width="304" height="122" rx="14" class="card"/>
+<text x="996" y="737" class="name">talos-agent</text>
+<text x="996" y="771" class="sub">Provider SPI</text>
+<text x="996" y="797" class="sub">Stateless contracts</text>
+</g>
+<path d="M448 199H204V278" class="dep"/>
+<path d="M752 199H996V278" class="dep"/>
+<path d="M600 259V481" class="dep"/>
+<path d="M356 341H402V508H446" class="dep"/>
+<path d="M448 561H358" class="dep"/>
+<path d="M600 605V696" class="dep"/>
+<path d="M506 605V651H301V696" class="dep"/>
+<path d="M694 605V651H899V696" class="dep"/>
+<path d="M204 605V696" class="dep"/>
+<path d="M448 759H358" class="dep"/>
+<path d="M752 759H842" class="dep"/>
+<path d="M996 402V696" class="dep"/>
+
+<text x="617" y="350" class="left sub">Assembly</text>
+<path d="M44 864H1156" stroke="#bccddd" stroke-width="2"/>
+<text class="sub" x="600" y="906">Selected production edges. Base also uses Store and the Provider contracts directly.</text>
+<text class="sub" x="600" y="939">Service owns dispatch. Agents and Harness have no dependency on each other.</text>
+</svg>

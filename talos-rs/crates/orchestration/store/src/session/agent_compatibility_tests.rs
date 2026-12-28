@@ -71,3 +71,96 @@ async fn custom_static_route_keeps_ordinary_session_identity() {
         .unwrap();
     assert!(!sessions.is_agent_conversation(&session).await.unwrap());
 }
+
+#[tokio::test]
+async fn reserved_work_root_keeps_its_executor_and_project_out_of_ordinary_pages() {
+    use talos_types::SessionKind;
+    let sessions = with_projects().await;
+    let mut work = record("work-root", "user-1", Some("project-1".into()), None);
+    work.session_kind = SessionKind::Work;
+    work.bound_agent_id = Some("linus".into());
+    assert!(sessions.insert_session_record(&work).await.is_err());
+    for statement in [
+        "INSERT INTO agents(agent_id,user_id,conversation_session_id) VALUES('linus','user-1','primary')",
+        "INSERT INTO agent_work(work_id,owner_id,request_id,current_root,project_id,objective,updated_at)
+         VALUES('task','linus','request','work-root','project-1','Implement',1)",
+        "INSERT INTO agent_work_roots VALUES('work-root','task','linus')",
+    ] {
+        sessions.storage.execute(statement, &[]).await.unwrap();
+    }
+    let mut mismatch = work.clone();
+    mismatch.project_id = None;
+    assert!(sessions.insert_session_record(&mismatch).await.is_err());
+    sessions.insert_session_record(&work).await.unwrap();
+    let binding = sessions
+        .get_session_record(&work.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(binding, work.binding());
+    let hydrated = sessions
+        .load_hydrated_session(&work.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(hydrated.binding(), binding);
+    let page = SessionQuery {
+        tree_scope: SessionTreeScope::Primary,
+        ..Default::default()
+    };
+    assert_eq!(sessions.count_session_records(&page).await.unwrap(), 0);
+    assert!(sessions
+        .list_hydrated_sessions(&page)
+        .await
+        .unwrap()
+        .is_empty());
+    let mut query = SessionQuery {
+        tree_scope: SessionTreeScope::Work,
+        user_id: Some(work.user_id.clone()),
+        bound_agent_id: work.bound_agent_id.clone(),
+        limit: Some(1),
+        ..Default::default()
+    };
+    let original = sessions.list_hydrated_sessions(&query).await.unwrap();
+    assert_eq!(original[0].0.title, talos_types::DEFAULT_SESSION_TITLE);
+    for sql in [
+        "INSERT INTO agents(agent_id,user_id,conversation_session_id) VALUES('g1','user-1','next')",
+        "UPDATE agent_work SET current_root=NULL,owner_id='g1',title='Review'",
+        "UPDATE sessions SET read_only=1 WHERE session_key='work-root'",
+        "INSERT INTO agent_work(work_id,owner_id,request_id,current_root,objective,updated_at)
+          VALUES('new','g1','next','new-root','Private',1)",
+        "INSERT INTO agent_work_roots VALUES('new-root','new','g1')",
+    ] {
+        sessions.storage.execute(sql, &[]).await.unwrap();
+    }
+    assert!(sessions
+        .list_hydrated_sessions(&query)
+        .await
+        .unwrap()
+        .is_empty());
+    let mut next = work.clone();
+    next.id = "new-root".into();
+    next.title = "New".into();
+    next.project_id = None;
+    next.bound_agent_id = Some("g1".into());
+    sessions.insert_session_record(&next).await.unwrap();
+    query.bound_agent_id = next.bound_agent_id.clone();
+    let first = sessions.list_hydrated_sessions(&query).await.unwrap();
+    assert_eq!(first[0].0.id, next.id);
+    query.after = Some(SessionPageCursor {
+        timestamp: first[0].0.last_activity,
+        session_id: next.id,
+    });
+    let inherited = sessions.list_hydrated_sessions(&query).await.unwrap();
+    assert_eq!(inherited[0].0.id, work.id);
+    assert_eq!(inherited[0].0.title, "Review");
+    assert_eq!(inherited[0].0.bound_agent_id, query.bound_agent_id);
+    assert_eq!(
+        sessions
+            .get_session_record(&work.id)
+            .await
+            .unwrap()
+            .unwrap(),
+        binding
+    );
+}

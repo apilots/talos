@@ -6,8 +6,10 @@ import { useAppStore } from "@/shared/store/app-store";
 import { Button } from "@/shared/ui/Button";
 import { cn } from "@/shared/lib/cn";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { useProjectsQuery, useSessionQuery } from "@/features/chat";
+import type { SessionInfo } from "@talos/sdk-browser";
+import { useProjectsQuery } from "@/features/chat";
 import { SubagentsMenu } from "./SubagentsMenu";
+import { SwarmMenu } from "./SwarmMenu";
 import { SessionDesktopShortcut } from "@/features/computers";
 import { normalizeProjects } from "@/shared/store/ui-slice";
 
@@ -29,14 +31,11 @@ export function AppNavigation({ sidebarAvailable, sidebarToggleRef, sidebarVisib
 }
 
 /** Session/project context and Computer actions belong to the main business column. */
-export function AppSessionContext() {
+export function AppSessionContext({ session }: { session: SessionInfo | undefined }) {
   const { t } = useTranslation("common");
   const location = useLocation();
   const navigate = useNavigate();
   const setActiveProject = useAppStore(state => state.setActiveProjectId);
-  const sessionId = location.pathname.startsWith("/sessions/") ? location.pathname.slice("/sessions/".length) : "";
-  // The Session page owns loading/admission; navigation only observes its cache.
-  const { data: session } = useSessionQuery(sessionId, false);
   const { data: projects } = useProjectsQuery(session?.nodeId, Boolean(session?.projectId));
   const project = session?.projectId ? normalizeProjects(projects).find(entry => entry.id === session.projectId) : undefined;
   const page = location.pathname.startsWith("/settings") ? "settings" : location.pathname.startsWith("/computers") ? "computers"
@@ -50,6 +49,7 @@ export function AppSessionContext() {
       <span className="truncate font-medium text-ink" title={title}>{title}</span>
     </div>
     {session ? <SessionDesktopShortcut nodeId={session.nodeId} /> : null}
+    {session?.sessionKind === "standard" ? <SwarmMenu key={`swarm:${session.id}`} sessionId={session.id} /> : null}
     {session?.sessionKind === "standard" ? <SubagentsMenu key={session.id} sessionId={session.id} project={project?.name} /> : null}
   </div>;
 }

@@ -23,6 +23,11 @@ fn main() {
     )
     .expect("Agent typescript fixture should be written");
     fs::write(
+        ts_path.with_file_name("artifacts.ts"),
+        talos_app_protocol::schema::generate_artifacts_typescript(),
+    )
+    .expect("Artifact typescript fixture should be written");
+    fs::write(
         ts_path.with_file_name("automation.ts"),
         talos_app_protocol::schema::generate_automation_typescript(),
     )
@@ -52,6 +57,11 @@ fn main() {
         talos_app_protocol::schema::generate_subagents_typescript(),
     )
     .expect("subagents typescript fixture should be written");
+    fs::write(
+        ts_path.with_file_name("swarm.ts"),
+        talos_app_protocol::schema::generate_swarm_typescript(),
+    )
+    .expect("swarm typescript fixture should be written");
     fs::write(
         ts_path.with_file_name("user-action.ts"),
         talos_app_protocol::schema::generate_user_action_typescript(),

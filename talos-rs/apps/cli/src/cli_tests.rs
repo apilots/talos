@@ -405,6 +405,69 @@ mod gateway_behavior {
     }
 
     #[tokio::test]
+    async fn agents_send_forwards_agent_ref_text_and_request_id() {
+        let cli = Cli::try_parse_from([
+            "talos",
+            "agents",
+            "--node",
+            "computer-1",
+            "send",
+            "linus",
+            "hello primary",
+            "--request-id",
+            "req-42",
+        ])
+        .unwrap();
+        let Some(Commands::Agents(types::AgentsCmd {
+            node,
+            command:
+                types::AgentCommands::Send {
+                    agent_id,
+                    text,
+                    request_id,
+                },
+        })) = cli.command
+        else {
+            panic!("expected Agents send command");
+        };
+        assert_eq!(node.as_deref(), Some("computer-1"));
+        assert_eq!(agent_id, "linus");
+        assert_eq!(text, "hello primary");
+        assert_eq!(request_id.as_deref(), Some("req-42"));
+
+        let (origin, server) = gateway(vec![(
+            "agent/send",
+            json!({
+                "requestId": "req_1",
+                "messageId": "msg_1",
+                "sessionId": "primary-linus",
+                "turnId": "turn_1",
+                "status": "accepted"
+            }),
+        )]);
+        let mut client = client(&origin).await;
+        let Mode::Gateway(api) = parse([
+            "talos",
+            "agents",
+            "send",
+            "linus",
+            "hello primary",
+            "--request-id",
+            "req-42",
+        ])
+        .unwrap() else {
+            panic!("expected Gateway command");
+        };
+        let mut output = Vec::new();
+        run_api(api, &mut client, &mut output).await.unwrap();
+        let rendered: Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(rendered["sessionId"], "primary-linus");
+        assert_eq!(rendered["turnId"], "turn_1");
+        assert_eq!(rendered["status"], "accepted");
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
     async fn status_prints_primary_session_count_to_injected_writer() {
         let (origin, server) = gateway(vec![
             ("session/count", json!({"count": 7})),

@@ -374,6 +374,15 @@ impl AgentDefinitions {
         _context: EnvironmentContext,
         params: AgentDefinitionCreateParams,
     ) -> AgentFuture<'_, TalosResult<AgentDefinitionInfo>> {
+        self.create_with_primary(params, String::new(), true)
+    }
+
+    pub(crate) fn create_with_primary(
+        &self,
+        params: AgentDefinitionCreateParams,
+        session_id: String,
+        publish: bool,
+    ) -> AgentFuture<'_, TalosResult<AgentDefinitionInfo>> {
         Box::pin(async move {
             let mut params = params;
             params.name = params.name.trim().to_owned();
@@ -391,6 +400,11 @@ impl AgentDefinitions {
             let resolved = self.resolve_definitions(&previous)?;
             if let Some(existing) = self.match_existing_create(&params)? {
                 definition_index(&resolved, &params.agent_id, existing.definition_revision)?;
+                if !session_id.is_empty()
+                    && existing.conversation_session_id.as_ref() != Some(&session_id)
+                {
+                    return Err(disk_conflict());
+                }
                 if !existing.provider_available {
                     return Err(provider_unavailable());
                 }
@@ -410,12 +424,30 @@ impl AgentDefinitions {
                 enabled: params.enabled,
                 description: nonempty_description(params.description),
                 workspace_scope: AgentWorkspaceScope::Agent,
-                conversation_session_id: Some(uuid::Uuid::new_v4().to_string()),
+                conversation_session_id: Some(if session_id.is_empty() {
+                    uuid::Uuid::new_v4().to_string()
+                } else {
+                    session_id
+                }),
                 provider: (params.provider_kind != AgentProviderKind::Kernel)
                     .then(|| provider_config(params.provider_kind)),
             };
             next.push(definition);
             let plan = self.prepare_definitions(&next)?;
+            if !publish {
+                let mut candidate = self
+                    .factory
+                    .config()
+                    .read()
+                    .expect("Execution config lock")
+                    .clone();
+                candidate.agent.agents = candidate.resolve_agent_definitions(&next)?;
+                return AgentDefinitionLoader::load(&candidate.agent)?
+                    .into_iter()
+                    .find(|definition| definition.id == params.agent_id)
+                    .map(|definition| definition.info(true))
+                    .ok_or_else(disk_conflict);
+            }
             store.save_agent_definition(&previous, previous.len(), next.last())?;
             plan.publish();
             self.read_definition(&params.agent_id)

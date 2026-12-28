@@ -20,6 +20,7 @@ pub fn run_params(config: &Config, scope: AgentSessionContext, message_id: &str)
         })
         .unwrap();
     AgentRunParams {
+        agent_origin: None,
         session_input: None,
         subagent_limit: None,
         command: None,

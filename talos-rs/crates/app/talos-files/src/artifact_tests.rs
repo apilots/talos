@@ -6,9 +6,10 @@ use talos_auth::Actor;
 use talos_config::{
     FileStorageBackendConfig, FileStorageConfig, FsFileStorageConfig, S3FileStorageConfig,
 };
+use talos_error::ErrorCode;
 use talos_storage::SqliteStorage;
 use talos_store::{file::SqliteFileStore, SqliteExecutionStore};
-use talos_types::{ArtifactPublishRequest, ArtifactTarget, FileReadRequest};
+use talos_types::{ArtifactListRequest, ArtifactPublishRequest, ArtifactTarget, FileReadRequest};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 
@@ -63,6 +64,7 @@ async fn native_publication_replays_after_binding_replacement_and_restart() {
                 ("chat", Some("root")),
             ] {
                 let binding = agent_protocol::AgentSessionContext::from_saved_ids(
+                    talos_types::SessionKind::Primary,
                     talos_types::AgentProviderKind::Codex,
                     Some("system-agent".into()),
                     id.into(),
@@ -71,8 +73,8 @@ async fn native_publication_replays_after_binding_replacement_and_restart() {
                 );
                 sqlx::query(
                     "INSERT INTO sessions(session_key,user_id,provider_kind,workspace_user_id,
-                     settings,tree_root_session_id,binding_json)
-                     VALUES(?,'owner','codex','original','{}',?,?)",
+                     settings,tree_root_session_id,binding_json,kind)
+                     VALUES(?,'owner','codex','original','{}',?,?,'primary')",
                 )
                 .bind(id)
                 .bind(parent)
@@ -89,12 +91,18 @@ async fn native_publication_replays_after_binding_replacement_and_restart() {
                    INSERT INTO child_sessions(session_id,root_id,agent_path,provider_kind,user_id,
                      workspace_id,parent_json,created_at,last_activity)
                    VALUES('chat','root','/root/chat','codex','original','default','{}',1,1);
+                   INSERT INTO sessions(session_key,user_id,provider_kind,workspace_user_id,settings)
+                   VALUES('worker','owner','codex','original','{}');
+                   INSERT INTO swarm_private_roots(session_id,task_id,assignment_id)
+                   VALUES('worker','task','worker');
                    INSERT INTO native_session_bindings(provider_id,provider_kind,workspace_id,
                      user_id,bound_agent_id,session_id,binding_json)
-                   VALUES('codex','codex','default','original','system-agent','earlier',
+                   VALUES('codex','codex','default','original','','worker',
                      '{"session_id":"native","cwd":"/tmp"}'),
+                     ('codex','codex','default','original','system-agent','earlier',
+                     '{"session_id":"native","cwd":"/tmp","policy":{"kind":"primary","isolated_process":true}}'),
                      ('codex','codex','default','original','system-agent','chat',
-                     '{"session_id":"native","cwd":"/tmp"}');"#,
+                     '{"session_id":"native","cwd":"/tmp","policy":{"kind":"primary","isolated_process":true}}');"#,
             )
             .execute(&mut *db)
             .await
@@ -140,6 +148,16 @@ async fn native_publication_replays_after_binding_replacement_and_restart() {
             .unwrap();
         assert_eq!(content.bytes.as_ref(), PNG);
         assert_eq!(response.session_id, "chat");
+        assert_eq!(
+            files.session_files(Some("chat")).await.unwrap().unwrap(),
+            [response.file_id.clone()].into()
+        );
+        assert!(files
+            .session_files(Some("root"))
+            .await
+            .unwrap()
+            .unwrap()
+            .is_empty());
         let listing = files
             .list_artifacts(&actor, Default::default())
             .await
@@ -150,6 +168,60 @@ async fn native_publication_replays_after_binding_replacement_and_restart() {
         assert_eq!(origin.agent_id.as_deref(), Some("system-agent"));
         if let Some(previous) = &saved {
             assert_eq!(&response, previous);
+            assert!(journal
+                .session_artifact_files("chat")
+                .await
+                .unwrap()
+                .contains(&response.file_id));
+            // Simulate a retained publication whose origin tree is now private.
+            sqlx::query(
+                "INSERT INTO swarm_private_roots(session_id,task_id,assignment_id)
+                 VALUES('root','task','other')",
+            )
+            .execute(storage.pool())
+            .await
+            .unwrap();
+            for id in ["worker", "chat"] {
+                let direct = ArtifactPublishRequest {
+                    target: ArtifactTarget::Talos {
+                        session_id: id.into(),
+                    },
+                    client_request_id: "direct".into(),
+                    ..request.clone()
+                };
+                assert!(journal
+                    .artifact_destination("server:local", &direct)
+                    .await
+                    .unwrap_err()
+                    .is_code(ErrorCode::ResourceNotFound));
+                let filter = ArtifactListRequest {
+                    session_id: Some(id.into()),
+                    ..Default::default()
+                };
+                assert!(journal
+                    .artifact_page("owner", &filter)
+                    .await
+                    .unwrap_err()
+                    .is_code(ErrorCode::ResourceNotFound));
+            }
+            assert!(journal
+                .artifact_destination("user:owner", &request)
+                .await
+                .unwrap_err()
+                .is_code(ErrorCode::ResourceNotFound));
+            assert!(journal
+                .session_artifact_files("chat")
+                .await
+                .unwrap()
+                .is_empty());
+            let catalog = files
+                .list_artifacts(&actor, Default::default())
+                .await
+                .unwrap();
+            let origin = &catalog.data[0].origin;
+            assert!(origin.session_id.is_none());
+            assert!(origin.generation.is_none());
+            assert!(origin.agent_id.is_none());
         }
         saved = Some(response);
     }

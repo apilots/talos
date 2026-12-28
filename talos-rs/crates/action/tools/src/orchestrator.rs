@@ -130,13 +130,14 @@ impl RegistryOrchestrator {
                 "sandbox policy is unavailable for a local tool",
             ));
         };
-        let environment = context
+        let mut environment = context
             .tool_context()
             .sandbox_environment()
             .cloned()
             .ok_or_else(|| {
                 sandbox_permission_failure("sandbox environment is unavailable for a local tool")
             })?;
+        environment.session_kind = context.tool_context().session_kind().copied();
         let cwd = context
             .tool_context()
             .project_root()

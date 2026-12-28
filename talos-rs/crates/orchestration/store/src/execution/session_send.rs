@@ -46,7 +46,11 @@ impl SqliteExecutionStore {
         id: &str,
         generation: u64,
     ) -> TalosResult<AgentContext> {
-        if let Some(raw) = latest_context(&self.pool, id, generation).await? {
+        let mut tx = self.pool.begin().await.map_err(database_error)?;
+        if Self::is_swarm_private_on(&mut *tx, id).await? {
+            return Err(TalosError::authorization_denied());
+        }
+        if let Some(raw) = latest_context(&mut *tx, id, generation).await? {
             return decode(&raw);
         }
         let raw: Option<String> = sqlx::query_scalar(
@@ -58,7 +62,7 @@ impl SqliteExecutionStore {
         )
         .bind(id)
         .bind(generation as i64)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(database_error)?;
         decode(&raw.ok_or_else(TalosError::authorization_denied)?)
@@ -73,6 +77,7 @@ impl SqliteExecutionStore {
         let _reader = self.session_gate(&turn.session_id)?.read_owned().await;
         let row:Option<(i64,i64)>=sqlx::query_as("SELECT body_offset,body_bytes FROM execution_events e
             WHERE session_id=? AND generation=? AND turn_id=? AND message_id=? AND event_kind='messageCompleted'
+            AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=e.session_id)
             AND EXISTS (SELECT 1 FROM execution_events t WHERE t.session_id=e.session_id AND t.generation=e.generation
             AND t.turn_id=e.turn_id AND json_extract(t.settlement_json,'$.type')='finished') LIMIT 1")
             .bind(&turn.session_id).bind(generation as i64).bind(&turn.turn_id).bind(id)
@@ -136,15 +141,32 @@ impl SqliteExecutionStore {
             return Ok(false);
         };
         if origin.target_session_id != target
+            || Self::is_swarm_private_on(&mut **tx, target).await?
             || origin.target_generation != generation
             || input.message_id != origin.history.message_id
         {
             return Err(TalosError::authorization_denied());
         }
+        // Recheck all participants under the same writer that admits the input.
+        let invalid: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sessions s WHERE s.session_key IN (?, ?, ?)
+             AND (s.kind <> 'standard' OR s.tree_root_session_id IS NOT NULL OR
+                  EXISTS(SELECT 1 FROM child_sessions WHERE session_id=s.session_key)))",
+        )
+        .bind(target)
+        .bind(origin.source.as_ref().map(|(turn, _)| &turn.session_id))
+        .bind(origin.caller.as_ref().map(|(turn, _)| &turn.session_id))
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(database_error)?;
+        if invalid {
+            return Err(TalosError::authorization_denied());
+        }
         if let Some((turn, generation)) = &origin.source {
             let live: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM sessions
-                 WHERE session_key=? AND generation=? AND retired=0 AND binding_json IS NOT NULL)",
+                 WHERE session_key=? AND generation=? AND retired=0 AND binding_json IS NOT NULL
+                   AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key))",
             )
             .bind(&turn.session_id)
             .bind(*generation as i64)
@@ -156,6 +178,9 @@ impl SqliteExecutionStore {
             }
         }
         if let Some((caller, generation)) = &origin.caller {
+            if Self::is_swarm_private_on(&mut **tx, &caller.session_id).await? {
+                return Err(TalosError::authorization_denied());
+            }
             let active = self.active_turn_on(&mut **tx, &caller.session_id).await?;
             if !matches!(active, Some((current, turn, ActiveTurnState::Running)) if current == *generation && turn == *caller)
             {

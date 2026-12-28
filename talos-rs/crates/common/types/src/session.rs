@@ -45,6 +45,28 @@ pub struct NativeHistoryMessage {
     pub text: String,
 }
 
+/// A public handoff contains no execution text or peer history.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentDelegation {
+    pub id: String,
+    pub request_id: String,
+    pub agent_id: String,
+    pub queued: bool,
+    /// Original responders only while a delegated Work is waiting for user input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waiting_session_ids: Option<Vec<String>>,
+}
+
+/// A message intentionally shared between peers. Internal decisions stay private.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+pub struct AgentExchangeMessage {
+    pub sender: String,
+    pub recipient: String,
+    pub text: String,
+}
+
 /// Public Session operations never accept a Computer, owner or Agent selector.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -59,6 +81,14 @@ pub struct SessionActivityParams {
 pub enum SessionActivityAction {
     AccountStatus,
     NativeHistory,
+    Delegations,
+    Exchange {
+        #[serde(rename = "requestId")]
+        request_id: String,
+    },
+    CancelDelegation {
+        id: String,
+    },
     BackgroundWork,
     CancelWork {
         kind: crate::AgentWorkKind,
@@ -69,6 +99,7 @@ pub enum SessionActivityAction {
 /// Execution request bound to the Provider and optional owning Agent of the authorized Session record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionActivityRequest {
+    pub session_kind: SessionKind,
     pub provider_kind: crate::AgentProviderKind,
     pub bound_agent_id: Option<String>,
     pub session_id: String,
@@ -83,6 +114,12 @@ pub enum SessionActivityResponse {
     },
     NativeHistory {
         messages: Vec<crate::NativeHistoryMessage>,
+    },
+    Exchange {
+        items: Vec<AgentExchangeMessage>,
+    },
+    Delegations {
+        items: Vec<AgentDelegation>,
     },
     BackgroundWork {
         items: Vec<crate::AgentWorkItem>,
@@ -233,6 +270,10 @@ pub struct SessionCountResponse {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct SessionListRequest {
+    /// Omitted preserves the standard or bound Primary list. Work requires an Agent binding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, inline)]
+    pub kind: Option<SessionKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub after: Option<String>,
@@ -285,17 +326,31 @@ pub struct SessionListEntry {
 }
 
 /// Product purpose assigned when a Session is created.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub enum SessionKind {
+    #[default]
     Standard,
+    Primary,
+    Work,
 }
 
 impl SessionKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Standard => "standard",
+            Self::Primary => "primary",
+            Self::Work => "work",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, TalosError> {
+        match raw.trim() {
+            "standard" => Ok(Self::Standard),
+            "primary" => Ok(Self::Primary),
+            "work" => Ok(Self::Work),
+            _ => Err(TalosError::internal("Unsupported Session kind.")),
         }
     }
 }

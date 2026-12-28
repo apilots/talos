@@ -110,6 +110,7 @@ pub(crate) fn provider_environment(
 
 #[derive(Clone)]
 pub(crate) struct DefinitionFactory {
+    pub harness_gateway: talos_types::harness_gateway::HarnessGateway,
     pub provider_env: BTreeMap<String, String>,
     pub config: Arc<RwLock<Config>>,
     pub llm_provider_router: Arc<dyn LlmProviderRouter>,
@@ -138,6 +139,7 @@ impl DefinitionFactory {
             };
             env.insert(key.to_owned(), value.clone());
         }
+        talos_types::harness_gateway::HarnessGateway::clear_overrides(&mut env);
         env
     }
 
@@ -264,6 +266,23 @@ impl DefinitionFactory {
             env
         };
         let params = AcpProviderParams {
+            host: Some(talos_agent_provider_acp::AcpHost {
+                gateway: self.harness_gateway.clone(),
+                skill_roots: Arc::new({
+                    let plugins = self.plugin_manager.clone();
+                    let current = self.config.clone();
+                    move || {
+                        let skills = current
+                            .read()
+                            .expect("Execution config lock")
+                            .agent
+                            .kernel
+                            .skills
+                            .clone();
+                        plugins.skill_roots(&skills)
+                    }
+                }),
+            }),
             session_artifacts: crate::SESSION_ARTIFACTS,
             provider_id: provider_id.into(),
             command: launch.command.clone().unwrap_or_default(),
@@ -288,7 +307,7 @@ impl DefinitionFactory {
             }),
             memory_reader: self.user_workspace_memory.clone(),
         };
-        create(params).map(Some)
+        create(params).map(|provider| Some(provider.with_idle_limits(config.agent.acp)))
     }
 
     fn build_kernel_provider(
@@ -307,6 +326,7 @@ impl DefinitionFactory {
         let memory_service = &self.memory_service;
         let user_workspace_memory = &self.user_workspace_memory;
         let skill_roots_resolver = Arc::new(PluginSkillRootsResolver {
+            gateway: self.harness_gateway.clone(),
             plugins: plugin_manager.clone(),
         });
         let session_artifact_store: Arc<

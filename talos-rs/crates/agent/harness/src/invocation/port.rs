@@ -77,6 +77,18 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
                 talos_agent::ProviderInstanceKey::Agent(agent_id) => Some(agent_id.as_str()),
             };
             self.start_provider().await?;
+            let cached = session_id.as_ref().and_then(|id| {
+                let key = super::SessionCacheKey {
+                    owner_user_id: workspace.user_id.clone(),
+                    workspace_root: workspace.root.clone(),
+                    session_id: id.clone(),
+                };
+                self.inner
+                    .sessions
+                    .get(&key)
+                    .filter(|s| s.context.workspace == workspace)
+                    .map(|s| s.session.clone())
+            });
             let mut catalog = self
                 .inner
                 .provider
@@ -85,6 +97,7 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
                     provider_kind,
                     bound_agent_id,
                     session_id.as_deref(),
+                    cached.as_deref(),
                     refresh,
                 )
                 .await?;
@@ -286,7 +299,16 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
                 return Ok(None);
             }
             let session = self.resolve_session(session).await?;
-            self.inner.provider.native_session_title(&session).await
+            let cached = self
+                .inner
+                .sessions
+                .get(&super::SessionCacheKey::from(&session))
+                .filter(|s| s.context == session)
+                .map(|s| s.session.clone());
+            match cached {
+                Some(handle) => handle.native_session_title().await,
+                None => Ok(None),
+            }
         })
     }
 }

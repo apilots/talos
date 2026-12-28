@@ -142,6 +142,7 @@ fn request(
         approval_grant: None,
         command_risk_assessment: None,
         environment: ToolSandboxEnvironment {
+            session_kind: Some(talos_types::SessionKind::Standard),
             readable_roots: vec![workspace.clone()],
             workspace_roots: vec![workspace],
             denied_roots: vec![denied],
@@ -180,11 +181,74 @@ fn process_command(cwd: &std::path::Path) -> ToolProcessCommand {
     }
 }
 
+#[test]
+fn private_bash_commands_never_receive_gateway_authority() {
+    use talos_types::SessionKind;
+    let root = tempfile::tempdir().unwrap();
+    let sandbox = sandbox(Arc::new(FakeProvider::available()));
+    sandbox
+        .harness_gateway()
+        .attach(root.path(), 32100, Some("test-host-token"));
+    for kind in [None, Some(SessionKind::Work), Some(SessionKind::Primary)] {
+        for (mode, access) in [
+            (
+                UserPermissionMode::AskForApproval,
+                FileSystemPermissionLevel::ReadOnly,
+            ),
+            (
+                UserPermissionMode::FullAccess,
+                FileSystemPermissionLevel::FullAccess,
+            ),
+        ] {
+            let mut req = request(
+                &root,
+                mode,
+                access,
+                BTreeSet::from([ToolSandboxOperationKind::SpawnProcess]),
+            );
+            if mode == UserPermissionMode::FullAccess {
+                req.requested_permissions.network = NetworkSandboxPolicy::Enabled;
+            }
+            let standard = sandbox.approval_request(&req);
+            req.environment.session_kind = kind;
+            assert_ne!(
+                standard.fingerprint(),
+                sandbox.approval_request(&req).fingerprint()
+            );
+            let ToolSandboxDecision::Allowed(permit) = sandbox.evaluate(req).unwrap() else {
+                panic!("expected allowed Bash invocation");
+            };
+            let binding = permit.binding().unwrap();
+            assert_eq!(
+                binding.context.is_noop(),
+                mode == UserPermissionMode::FullAccess
+            );
+            let mut command = process_command(root.path());
+            command
+                .env
+                .insert("talos_system_token".into(), "override".into());
+            let prepared = binding
+                .execution
+                .manager()
+                .prepare_command(command, &binding.context)
+                .unwrap();
+            assert!(!prepared.command.env().keys().any(|key| {
+                talos_types::harness_gateway::HarnessGateway::RESERVED
+                    .iter()
+                    .any(|name| key.eq_ignore_ascii_case(name))
+            }));
+        }
+    }
+}
+
 #[tokio::test]
 async fn evaluate_spawn_uses_provider_and_cached_probe_snapshot() {
     let root = tempfile::tempdir().expect("temporary workspace must be created");
     let provider = Arc::new(FakeProvider::available());
     let sandbox = sandbox(provider.clone());
+    sandbox
+        .harness_gateway()
+        .attach(root.path(), 32100, Some("test-host-token"));
     assert_eq!(provider.probe_count.load(Ordering::SeqCst), 1);
 
     let decision = sandbox
@@ -278,6 +342,14 @@ async fn evaluate_spawn_uses_provider_and_cached_probe_snapshot() {
             .get("JAVA_HOME")
             .map(String::as_str),
         Some("/fixture/java")
+    );
+    assert_eq!(
+        prepared.command().env()["TALOS_GATEWAY_URL"],
+        "https://127.0.0.1:32100"
+    );
+    assert_eq!(
+        prepared.command().env()["TALOS_SYSTEM_TOKEN"],
+        "test-host-token"
     );
     assert!(prepared.runtime().private_tmp);
     assert_eq!(prepared_home, host_home);

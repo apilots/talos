@@ -189,48 +189,62 @@ impl SessionAutomationService {
                     {
                         return Ok(());
                     }
-                    let mut next = task.clone();
-                    next.updated_at = now;
-                    match task.schedule {
-                        LoopSchedule::FixedInterval { minutes } => {
-                            next.next_due_at = Some(next_due(event.occurred_at, minutes)?);
-                            self.store.replace_loop(&task, &next).await?;
-                        }
-                        LoopSchedule::ModelDecided {}
-                            if config_revision != task.config_revision =>
-                        {
-                            next.next_due_at = Some(now);
-                            self.store.replace_loop(&task, &next).await?;
-                            // The owner scan will claim this immediately due occurrence.
-                        }
-                        LoopSchedule::ModelDecided {} => match self
-                            .store
-                            .loop_decision(&event.identity)
-                            .await?
-                        {
-                            Some(LoopWakeDecision::Continue {
-                                delay_minutes,
-                                reason,
-                            }) => {
-                                next.next_due_at =
-                                    Some(next_due(event.occurred_at, delay_minutes)?);
-                                next.reason = Some(reason);
-                                self.store.replace_loop(&task, &next).await?;
-                            }
-                            Some(LoopWakeDecision::Stop { reason }) => {
-                                self.stop(&task, LoopStopReason::ModelStopped, Some(reason), now)
-                                    .await?;
-                            }
-                            _ if metrics.is_some() => {
-                                self.stop(&task, LoopStopReason::MissingDecision, None, now)
-                                    .await?
-                            }
-                            _ => {} // Recovered records do not prove the live model omitted a decision.
-                        },
-                    }
+                    let decision = self.store.loop_decision(&event.identity).await?;
+                    self.finish_loop(
+                        &task,
+                        config_revision,
+                        event.occurred_at,
+                        decision,
+                        metrics.is_some(),
+                        now,
+                    )
+                    .await?;
                 }
             }
             _ => {}
+        }
+        Ok(())
+    }
+    pub(super) async fn finish_loop(
+        &self,
+        task: &SessionLoop,
+        config_revision: u64,
+        completed_at: i64,
+        decision: Option<LoopWakeDecision>,
+        decision_required: bool,
+        now: i64,
+    ) -> TalosResult<()> {
+        let mut next = task.clone();
+        next.updated_at = now;
+        match task.schedule {
+            LoopSchedule::FixedInterval { minutes } => {
+                next.next_due_at = Some(next_due(completed_at, minutes)?);
+                self.store.replace_loop(task, &next).await?;
+            }
+            LoopSchedule::ModelDecided {} if config_revision != task.config_revision => {
+                next.next_due_at = Some(now);
+                self.store.replace_loop(task, &next).await?;
+                // The owner scan will claim this immediately due occurrence.
+            }
+            LoopSchedule::ModelDecided {} => match decision {
+                Some(LoopWakeDecision::Continue {
+                    delay_minutes,
+                    reason,
+                }) => {
+                    next.next_due_at = Some(next_due(completed_at, delay_minutes)?);
+                    next.reason = Some(reason);
+                    self.store.replace_loop(task, &next).await?;
+                }
+                Some(LoopWakeDecision::Stop { reason }) => {
+                    self.stop(task, LoopStopReason::ModelStopped, Some(reason), now)
+                        .await?;
+                }
+                _ if decision_required => {
+                    self.stop(task, LoopStopReason::MissingDecision, None, now)
+                        .await?
+                }
+                _ => {} // Recovered records do not prove the live model omitted a decision.
+            },
         }
         Ok(())
     }
@@ -296,6 +310,7 @@ impl SessionAutomationService {
             if target.is_some_and(|id| id != task.id)
                 || task.status != LoopStatus::Active
                 || task.next_due_at.is_some()
+                || self.store.routine_pending(&task.id).await?
             {
                 continue;
             }

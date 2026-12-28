@@ -200,3 +200,11 @@ it("keeps a single subagents tab inside its originating session", () => {
   expect(restored[ownerKey].workspaceWindows).toEqual([computer("local")]);
   expect(restored[workspaceOwnerKey(session)].workspaceWindows).toEqual([childList, computer("local")]);
 });
+
+it("drops stale Swarm tabs when restoring a workspace without an adapter", () => {
+  const session = workspaceOwnerKey({ scope: "actor", context: { kind: "session", sessionId: "s1" } });
+  const restored = restoreWorkspaces({
+    [session]: { workspaceOpen: true, workspaceWindows: [{ kind: "swarm", sessionId: "s1" }] },
+  });
+  expect(restored[session]).toEqual({ workspaceWindows: [], workspaceActiveKey: null, workspaceOpen: false });
+});

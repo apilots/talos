@@ -5384,6 +5384,7 @@ dependencies = [
  "base64 0.22.1",
  "infer",
  "moka",
+ "process-wrap",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -5397,10 +5398,13 @@ dependencies = [
  "talos-memory",
  "talos-prompt",
  "talos-run-control",
+ "talos-skills",
  "talos-types",
  "tempfile",
  "tokio",
+ "tokio-util",
  "tracing",
+ "windows",
 ]
 
 [[package]]
@@ -5455,6 +5459,7 @@ dependencies = [
  "talos-logging",
  "talos-memory",
  "talos-prompt",
+ "talos-run-control",
  "talos-skills",
  "talos-tools",
  "talos-types",
@@ -5476,6 +5481,16 @@ dependencies = [
  "talos-fs",
  "talos-types",
  "tokio",
+]
+
+[[package]]
+name = "talos-agents"
+version = "0.1.25-SNAPSHOT"
+dependencies = [
+ "serde",
+ "serde_json",
+ "talos-error",
+ "talos-types",
 ]
 
 [[package]]
@@ -6331,6 +6346,7 @@ dependencies = [
  "sqlx",
  "talos-agent",
  "talos-agent-api",
+ "talos-agents",
  "talos-auth",
  "talos-browser",
  "talos-config",
@@ -6350,6 +6366,7 @@ dependencies = [
  "talos-skills",
  "talos-storage",
  "talos-store",
+ "talos-swarm",
  "talos-tools",
  "talos-types",
  "tempfile",
@@ -6414,6 +6431,15 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "talos-swarm"
+version = "0.1.25-SNAPSHOT"
+dependencies = [
+ "serde_json",
+ "talos-error",
+ "talos-types",
 ]
 
 [[package]]

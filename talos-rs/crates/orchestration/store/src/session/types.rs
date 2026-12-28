@@ -77,6 +77,8 @@ impl SessionRecord {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum SessionTreeScope {
     Primary,
+    /// Current and inherited Work roots for one owner.
+    Work,
     SubagentTree {
         tree_root_session_id: String,
     },

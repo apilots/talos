@@ -1,5 +1,5 @@
-pub(crate) use agent_protocol::acp_binding::Binding;
 pub use agent_protocol::acp_binding::{provider_id, AcpBindingKey, AcpBindingStore};
+pub(crate) use agent_protocol::acp_binding::{Binding, SessionPolicy};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -127,6 +127,7 @@ mod tests {
         user_id: &str,
     ) -> AgentSessionContext {
         AgentSessionContext::from_saved_ids(
+            talos_types::SessionKind::Standard,
             provider_kind,
             bound_agent_id.map(str::to_owned),
             session_id.into(),
@@ -258,6 +259,58 @@ mod tests {
                 .session_id,
             "native-base"
         );
+    }
+
+    #[tokio::test]
+    async fn primary_policy_binding_guards_resume_and_preserves_standard() {
+        let store = InMemoryAcpBindingStore::new();
+        let ctx = session_ctx(AgentProviderKind::Codex, None, "s-pol", "ws-1", "alice");
+        let key = AcpBindingKey::from_context("codex", &ctx);
+
+        // Legacy/Standard binding (no policy field) remains valid for Standard/Work
+        // but cannot authorize a Primary resume.
+        let standard = Binding::new(PathBuf::from("/work/s"), "native-std".into());
+        let encoded = standard.encode().unwrap();
+        assert!(!encoded.contains("policy"));
+        standard.save(&store, &key).await.unwrap();
+        let loaded = Binding::load(&store, &key).await.unwrap().unwrap();
+        assert!(loaded.require_policy(false, false, &["read-only"]).is_ok());
+        assert!(loaded
+            .require_policy(true, false, &["read-only"])
+            .unwrap_err()
+            .is_code(ErrorCode::Conflict));
+
+        // Primary binding persists its applied policy and guards against mismatches.
+        let primary = Binding::new(PathBuf::from("/work/s"), "native-pri".into()).with_policy(
+            Some(SessionPolicy::Primary {
+                mode: Some("read-only".into()),
+                isolated_process: false,
+            }),
+        );
+        primary.save(&store, &key).await.unwrap();
+        let loaded = Binding::load(&store, &key).await.unwrap().unwrap();
+        assert_eq!(
+            loaded
+                .require_policy(true, false, &["read-only", "workspace-write"])
+                .unwrap()
+                .as_deref(),
+            Some("read-only")
+        );
+        // Process isolation mismatch rejected.
+        assert!(loaded
+            .require_policy(true, true, &["read-only", "workspace-write"])
+            .unwrap_err()
+            .is_code(ErrorCode::Conflict));
+        // Incompatible restrictive mode rejected.
+        assert!(loaded
+            .require_policy(true, false, &["plan", "default"])
+            .unwrap_err()
+            .is_code(ErrorCode::Conflict));
+        // Non-Primary session cannot resume a Primary binding.
+        assert!(loaded
+            .require_policy(false, false, &["read-only"])
+            .unwrap_err()
+            .is_code(ErrorCode::Conflict));
     }
 
     #[tokio::test]

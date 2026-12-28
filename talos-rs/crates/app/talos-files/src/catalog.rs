@@ -28,13 +28,25 @@ impl FileService {
         &self,
         id: Option<&str>,
     ) -> TalosResult<Option<BTreeSet<String>>> {
-        let (Some(history), Some(id)) = (self.history.get(), id) else {
+        let Some(id) = id else {
             return Ok(None);
+        };
+        let Some(history) = self.history.get() else {
+            return Ok(Some(BTreeSet::new()));
         };
         let mut ids = history.session_artifact_files(id).await?;
         let Some(session) = history.session_scope(id).await? else {
             return Ok(Some(ids));
         };
+        if session.session_kind == talos_types::SessionKind::Work {
+            // Work delivers selected files through its owner's public reply.
+            return Ok(Some(BTreeSet::new()));
+        }
+        if session.session_kind == talos_types::SessionKind::Primary {
+            // Only explicit publications, user attachments and public replies are visible.
+            ids.extend(history.primary_file_ids(&session).await?);
+            return Ok(Some(ids));
+        }
         let mut after_cursor = None;
         loop {
             let page = history

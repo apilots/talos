@@ -720,6 +720,7 @@ fn skill_options_from_config_with_selected(
         .collect();
 
     GeneralTurnSkillOptions {
+        publication_available: false,
         selected,
         roots: Some(SkillRoots {
             roots,

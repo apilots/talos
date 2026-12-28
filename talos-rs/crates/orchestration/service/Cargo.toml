@@ -11,6 +11,7 @@ test-support = ["dep:tempfile", "talos-harness/test-support"]
 [dependencies]
 talos-harness.workspace = true
 talos-agent.workspace = true
+talos-agents.workspace = true
 talos-memory.workspace = true
 talos-fs.workspace = true
 talos-run-control.workspace = true
@@ -47,6 +48,7 @@ talos-browser.workspace = true
 talos-guard-task = { workspace = true }
 talos-llm-provider = { workspace = true }
 talos-skills = { workspace = true }
+talos-swarm.workspace = true
 talos-tools = { workspace = true }
 
 [dev-dependencies]

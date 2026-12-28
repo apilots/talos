@@ -133,6 +133,14 @@ impl TuiApp {
             return Ok(false);
         }
 
+        match self.handle_swarm_key(key_event).await {
+            Ok(false) => {}
+            Ok(true) => return Ok(false),
+            Err(error) => {
+                self.report_input_failure(error);
+                return Ok(false);
+            }
+        }
         if self.handle_automation_input(key_event).await? {
             return Ok(false);
         }
@@ -223,6 +231,11 @@ impl TuiApp {
                 self.show_command_autocomplete = false;
                 self.command_input_buffer.clear();
                 return Ok(false);
+            }
+            if key_event.code == KeyCode::Enter && self.is_swarm_input() {
+                self.show_command_autocomplete = false;
+                self.command_input_buffer.clear();
+                return Ok(self.submit_input().await?);
             }
             // A prefix can itself be a native command. Tab still accepts a suggestion.
             if self.native_session
@@ -444,6 +457,8 @@ impl TuiApp {
     }
 
     pub(crate) fn reset_input(&mut self) {
+        self.swarm.reset_draft();
+        self.input_history.reset_selection();
         self.pending_image_upload = None;
         self.input_buffer.clear();
         self.cursor_index = 0;

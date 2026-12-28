@@ -245,6 +245,16 @@ fn parse_kind(value: &str) -> SessionOwnerKind {
     }
 }
 
+#[cfg(windows)]
+fn current_host() -> String {
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "localhost".to_owned())
+}
+
+#[cfg(not(windows))]
 fn current_host() -> String {
     let mut buffer = [0u8; 256];
     let rc = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };

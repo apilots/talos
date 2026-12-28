@@ -8,10 +8,17 @@ use talos_types::{PendingUserAction, UserActionParams, UserActionState};
 
 impl LiveSession {
     pub(super) fn discard_disconnected(state: &mut Option<Self>) {
-        state.take_if(|live| live.native.disconnected() || live.connection.disconnected());
+        state.take_if(|live| {
+            live.native.disconnected()
+                || live.connection.disconnected()
+                || live.idle_close_completed()
+        });
     }
 
     pub(super) fn require_idle_prompt(&mut self) -> AgentResult<()> {
+        if self.idle_close.is_some() {
+            return Err(busy());
+        }
         self.prompt.abandon();
         while !self.prompt.is_idle() {
             let Some(event) = self.prompt.try_next(&mut self.native) else {
@@ -211,12 +218,21 @@ impl AcpSession {
         let blocks = match prompt::user_input(
             delivery.input(),
             &turn.context,
-            &self.provider.attachment_reader,
+            &self.provider,
             &live.connection.prompt_capabilities(),
         )
         .await
         {
-            Ok(blocks) => blocks,
+            Ok((mut blocks, skills)) => {
+                if let Some(skills) = skills {
+                    prompt::append_context(
+                        &mut blocks,
+                        skills,
+                        &live.connection.prompt_capabilities(),
+                    );
+                }
+                blocks
+            }
             Err(error) => {
                 delivery.reject(error);
                 return Ok(None);
@@ -273,6 +289,9 @@ impl AcpSession {
                     .await
             }
             Event::Update(update) => {
+                if self.is_primary() {
+                    validate_primary_update(&update)?;
+                }
                 foreground.boundary.observe(&update);
                 foreground
                     .output
@@ -284,6 +303,13 @@ impl AcpSession {
                 if self.is_cancelled(&turn.control) || interaction.cancelled() {
                     interaction.cancel().map_err(crate::sdk_error)?;
                     return Ok(None);
+                }
+                if self.is_primary() && matches!(interaction, Interaction::Permission { .. }) {
+                    let _ = interaction.deny_permission();
+                    return Err(TalosError::new(
+                        ErrorCode::PermissionDenied,
+                        "Primary ACP Session denied execution permission request",
+                    ));
                 }
                 let (id, call_id, params) = match &interaction {
                     Interaction::Permission { request, responder } => {
@@ -364,3 +390,21 @@ impl Foreground {
         }
     }
 }
+
+pub(super) fn validate_primary_update(update: &schema::SessionUpdate) -> AgentResult<()> {
+    use schema::SessionUpdate::*;
+    match update {
+        ToolCallUpdate(_)
+        | ToolCallContentChunk(_)
+        | TerminalUpdate(_)
+        | TerminalOutputChunk(_) => Err(TalosError::new(
+            ErrorCode::PermissionDenied,
+            "Primary ACP Session rejected native tool execution",
+        )),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+#[path = "turn_tests.rs"]
+mod tests;

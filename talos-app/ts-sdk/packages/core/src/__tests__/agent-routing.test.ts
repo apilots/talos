@@ -14,6 +14,8 @@ it("attaches x-talos-computer when scoped via forComputer and preserves public i
   const update: AgentUpdateRequest = { ...create, expectedDefinitionRevision: 2, expectedMetadataRevision: 3 };
   const read = { agentRef };
   const removal = { agentRef, expectedDefinitionRevision: 4 };
+  const send = { agentRef, clientRequestId: "req-1", text: "hello primary" };
+  const merge = { agentRef, expectedMetadataRevision: 2, successorAgentId: "two", expectedSuccessorRevision: 1, confirm: false };
   const request = vi.fn<HttpAdapter["request"]>().mockResolvedValue({});
   const stream: StreamAdapter = { stream: vi.fn().mockResolvedValue(undefined) };
   const root = new TalosClient({ request: request as HttpAdapter["request"] }, stream, "https://talos.test");
@@ -28,6 +30,8 @@ it("attaches x-talos-computer when scoped via forComputer and preserves public i
     await client.agents.create(create);
     await client.agents.update(update);
     await client.agents.delete(removal);
+    await client.agents.send(send);
+    await client.agents.merge(merge);
   }
   const base = "https://talos.test/v1/agents";
   const route = `${base}/reviewer%2Fone`;
@@ -39,17 +43,21 @@ it("attaches x-talos-computer when scoped via forComputer and preserves public i
     [base, { method: "POST", body: JSON.stringify(create) }],
     [route, { method: "PUT", body: JSON.stringify(update) }],
     [route, { method: "DELETE", body: JSON.stringify(removal) }],
+    [`${route}/send`, { method: "POST", body: JSON.stringify(send) }],
+    [`${route}/merge`, { method: "POST", body: JSON.stringify(merge) }],
     ["https://talos.test/v1/computers/personal%2Fcomputer/agent-providers", { headers }],
     [`${base}?nodeId=personal%2Fcomputer`, { headers }],
     [`${route}?nodeId=personal%2Fcomputer`, { headers }],
     [base, { method: "POST", body: JSON.stringify(create), headers }],
     [route, { method: "PUT", body: JSON.stringify(update), headers }],
     [route, { method: "DELETE", body: JSON.stringify(removal), headers }],
+    [`${route}/send`, { method: "POST", body: JSON.stringify(send), headers }],
+    [`${route}/merge`, { method: "POST", body: JSON.stringify(merge), headers }],
   ]);
   expect(rpcRequest.mock.calls).toEqual([
     ["agentProvider/list", { nodeId: agentRef.nodeId }],
     ["agent/list", { nodeId: agentRef.nodeId }], ["agent/read", read], ["agent/create", create],
-    ["agent/update", update], ["agent/delete", removal],
+    ["agent/update", update], ["agent/delete", removal], ["agent/send", send], ["agent/merge", merge],
   ]);
 });
 

@@ -135,9 +135,7 @@ impl TurnService {
                 self.retry_execution_delivery(id, true).await;
                 return Ok(());
             }
-            if !self.delivery.has_stream(id) {
-                self.recover_pending_settlements(id).await?;
-            }
+            self.settle_pending_if_idle(id).await?;
             if !reply.active && !reply.queue.messages.is_empty() && !idle_with_pending {
                 idle_with_pending = true;
                 continue;

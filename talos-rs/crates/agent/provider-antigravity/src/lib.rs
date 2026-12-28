@@ -24,18 +24,32 @@ pub fn create(mut params: AcpProviderParams) -> TalosResult<AcpProvider> {
             params.args.push("acp".into());
         }
     }
-    let permissions = if params.args.iter().any(|arg| {
+    let skip_permissions = |arg: &String| {
         arg == "--dangerously-skip-permissions" || arg == "--dangerously-skip-permissions=true"
-    }) {
+    };
+    let has_skip_permissions = params.args.iter().any(skip_permissions);
+    let primary_launch = has_skip_permissions.then(|| {
+        let args = params
+            .args
+            .iter()
+            .filter(|arg| !skip_permissions(arg))
+            .cloned()
+            .collect::<Vec<_>>();
+        (params.command.clone(), args, params.env.clone())
+    });
+    let permissions = if has_skip_permissions {
         PermissionMapping::FixedFullAccess
     } else {
         PermissionMapping::Modes(&[(AskForApproval, "default"), (ApproveForMe, "auto")])
     };
-    AcpProvider::with_compatibility_negotiation(params, permissions).map(|provider| {
-        provider
-            .discover_on_new()
-            .supports_compaction()
-            .supports_concurrent_prompts()
-            .with_inspector(Arc::new(inspect::AntigravityInspector))
-    })
+    let mut provider = AcpProvider::with_compatibility_negotiation(params, permissions)?
+        .discover_on_new()
+        .supports_compaction()
+        .supports_concurrent_prompts()
+        .with_primary_modes(&["default"])
+        .with_inspector(Arc::new(inspect::AntigravityInspector));
+    if let Some((command, args, env)) = primary_launch {
+        provider = provider.with_primary_launch(command, args, env)?;
+    }
+    Ok(provider)
 }

@@ -1,3 +1,5 @@
+import { useCheckingSwarm, useSwarmMutation, useSwarmSession } from "@/features/swarm";
+import { useAppStore } from "@/shared/store/app-store";
 import { useSessionAutomation } from "@/features/automation";
 import { automationRequestError, prepareAutomationMessage } from "@/features/automation";
 import { useEffect, useRef, useState } from "react";
@@ -40,6 +42,7 @@ interface UseChatSessionComposerOptions {
   canSend: boolean;
   stageOfflineAttachments: boolean;
   agentConversation?: boolean;
+  onOpenRoutines?: () => void;
   onTurnSubmit?: () => void;
 }
 
@@ -56,6 +59,7 @@ export function useChatSessionComposer({
   canSend,
   stageOfflineAttachments,
   agentConversation = false,
+  onOpenRoutines,
   onTurnSubmit,
 }: UseChatSessionComposerOptions) {
   const [draftModel, setDraftModel] = useState<ModelRef>();
@@ -113,12 +117,29 @@ export function useChatSessionComposer({
     queryFn: async () => (await getTalosClient({ nodeId })).automation.commandCatalog({}),
     enabled: !session && Boolean(nodeId), staleTime: Infinity });
 
+  const swarm = useSwarmSession(sessionId);
+  const canSwarm = swarm && session?.sessionKind === "standard" && !agentConversation;
+  const startSwarm = useSwarmMutation(swarm);
+  const openWindow = useAppStore(state => state.openWorkspaceWindow);
+  const checkingSwarm = useCheckingSwarm();
+  const draftRef = useRef(chat.draft);
+  draftRef.current = chat.draft;
   const props: ChatComposerProps = {
+    checkingSwarm,
+    onSwarm: canSwarm ? async objective => {
+      if (ownerRef.current !== owner) return;
+      const draft = chat.draft;
+      const result = objective ? await startSwarm.mutateAsync({ objective }) : undefined;
+      if (ownerRef.current !== owner) return;
+      openWindow({ kind: "swarm", sessionId, ...(result ? { swarmId: result.taskId } : { create: true }) });
+      if (draftRef.current === draft) chat.setDraft("");
+    } : undefined,
     nodeId,
     disabled: !canSend,
     attachmentsDisabled: !canSend && !stageOfflineAttachments,
     automation: session ? automation : undefined,
-      automationCommands: session ? automation.commands : initialCommands.data?.data,
+    hideAutomationRows: agentConversation,
+    automationCommands: session ? automation.commands : initialCommands.data?.data,
     activeProjectId: selectedProjectId,
     commandResponse: sessionCommands.response,
     commandStatus: {
@@ -215,7 +236,8 @@ export function useChatSessionComposer({
       if (ownerRef.current !== owner) throw new DOMException("The message could not be sent.", "AbortError");
       if (prepared.kind === "management") {
         if (!session) throw automationRequestError("chatRequired");
-        await automation.command(prepared.command);
+        if (prepared.command.type === "read" && onOpenRoutines) onOpenRoutines();
+        else await automation.command(prepared.command);
         chat.setDraft("");
         return;
       }

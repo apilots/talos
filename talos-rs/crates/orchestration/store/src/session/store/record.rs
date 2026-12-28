@@ -15,20 +15,23 @@ use talos_types::{
     DEFAULT_SESSION_TITLE,
 };
 
-pub(super) const SESSION_COLUMNS: &str = "sessions.session_key, sessions.provider_kind, agents.agent_id AS bound_agent_id, sessions.tree_root_session_id, sessions.user_id, sessions.source_type, sessions.source_provider, sessions.created_at, sessions.workspace_id, sessions.project_id";
+pub(super) const SESSION_COLUMNS: &str = "sessions.session_key, sessions.kind, sessions.provider_kind, agents.agent_id AS bound_agent_id, sessions.tree_root_session_id, sessions.user_id, sessions.source_type, sessions.source_provider, sessions.created_at, sessions.workspace_id, sessions.project_id";
 
-pub(super) const SESSION_AGENT_JOIN: &str = "LEFT JOIN agents ON agents.pending = 0 AND agents.conversation_session_id = COALESCE(sessions.tree_root_session_id, sessions.session_key)";
+pub(super) const SESSION_AGENT_JOIN: &str = "LEFT JOIN agent_session_roots agents ON agents.session_id = COALESCE(sessions.tree_root_session_id, sessions.session_key) AND agents.kind = sessions.kind";
 
-pub(super) const HYDRATED_SESSION_SELECT: &str = "sessions.session_key, sessions.provider_kind, agents.agent_id AS bound_agent_id, sessions.tree_root_session_id, sessions.user_id, sessions.source_type, sessions.source_provider, sessions.created_at, sessions.workspace_id, sessions.project_id,
+pub(super) const HYDRATED_SESSION_SELECT: &str = "sessions.session_key, sessions.kind, sessions.provider_kind, agents.agent_id AS bound_agent_id, sessions.tree_root_session_id, sessions.user_id, sessions.source_type, sessions.source_provider, sessions.created_at, sessions.workspace_id, sessions.project_id,
     COALESCE(sessions.workspace_user_id, sessions.user_id) AS namespace,
     COALESCE(
         NULLIF(sessions.title, ''),
-        (SELECT json_extract(t.result_json, '$.outcome.title')
+        CASE WHEN sessions.kind='work' THEN
+            (SELECT w.title FROM agent_work_roots r JOIN agent_work w USING(work_id)
+             WHERE r.session_id=sessions.session_key)
+        ELSE (SELECT json_extract(t.result_json, '$.outcome.title')
          FROM session_title_results t
          WHERE t.session_id = sessions.session_key
            AND t.generation = sessions.generation
            AND json_extract(t.result_json, '$.outcome.type') = 'generated'
-         ORDER BY t.rowid LIMIT 1),
+         ORDER BY t.rowid LIMIT 1) END,
         ''
     ) AS resolved_title,
     COALESCE(sessions.pinned, 0) AS pinned,
@@ -40,13 +43,19 @@ pub(super) const HYDRATED_SESSION_SELECT: &str = "sessions.session_key, sessions
         SELECT 1 FROM execution_events e
         WHERE e.session_id = sessions.session_key
           AND e.generation = sessions.generation
+          AND (sessions.kind <> 'primary' OR e.event_offset <= sessions.primary_legacy_offset)
           AND e.event_kind = 'turnCompleted'
           AND json_extract(e.settlement_json, '$.type') = 'finished'
-    ) AS has_history,
+    ) OR (sessions.kind='primary' AND EXISTS (
+        SELECT 1 FROM timeline t WHERE t.session_id=sessions.session_key
+            AND t.generation=sessions.generation
+            AND json_extract(t.notice_json,'$.notice.content.type')='primaryOutcome'
+    )) AS has_history,
     (SELECT COUNT(*) * 2 FROM execution_events e
      WHERE e.session_id = sessions.session_key
        AND e.generation = sessions.generation
-       AND e.event_kind = 'turnCompleted'
+       AND (sessions.kind <> 'primary' OR e.event_offset <= sessions.primary_legacy_offset)
+          AND e.event_kind = 'turnCompleted'
        AND json_extract(e.settlement_json, '$.type') = 'finished'
        AND EXISTS(
            SELECT 1 FROM execution_events u
@@ -56,7 +65,21 @@ pub(super) const HYDRATED_SESSION_SELECT: &str = "sessions.session_key, sessions
              AND u.event_kind = 'messageCompleted'
              AND u.message_role = 'user'
              AND u.event_offset < e.event_offset
-       )) AS live_message_count,
+       ))
+    + CASE WHEN sessions.kind='primary' THEN (
+        SELECT COUNT(*) FROM primary_user_inputs u
+         WHERE u.session_id=sessions.session_key AND u.generation=sessions.generation
+           AND u.event_offset > sessions.primary_legacy_offset
+           AND EXISTS (SELECT 1 FROM timeline t WHERE t.session_id=u.session_id
+                AND t.generation=u.generation AND t.turn_id=u.turn_id
+                AND json_extract(t.notice_json,'$.notice.content.type')='primaryOutcome')
+    ) + (
+        SELECT COUNT(*) FROM timeline t
+         WHERE t.session_id=sessions.session_key AND t.generation=sessions.generation
+           AND json_extract(t.notice_json,'$.notice.content.type')='primaryOutcome'
+           AND json_extract(t.notice_json,'$.notice.content.data.kind')='reply'
+           AND COALESCE(json_extract(t.notice_json,'$.notice.content.data.text'),'')<>''
+    ) ELSE 0 END AS live_message_count,
     (SELECT json_extract(e.settlement_json, '$.metrics.context')
      FROM execution_events e
      WHERE e.session_id = sessions.session_key
@@ -132,6 +155,11 @@ impl SqliteSessionStore {
         if tree_root_session_id.as_deref() == Some(id.as_str()) {
             return Err(TalosError::internal("Session cannot be its own tree root."));
         }
+        let kind_raw = row.opt_trimmed("kind").ok_or_else(|| {
+            TalosError::internal("Session is missing its kind.")
+                .context(format!("session '{id}' is missing its kind"))
+        })?;
+        let session_kind = SessionKind::parse(&kind_raw)?;
         let provider_raw = row.opt_trimmed("provider_kind").ok_or_else(|| {
             TalosError::internal("Session is missing its provider kind.")
                 .context(format!("session '{id}' is missing its provider kind"))
@@ -145,7 +173,7 @@ impl SqliteSessionStore {
         let created_at = non_negative_i64_as(row, "created_at");
         Ok(SessionBinding {
             id,
-            session_kind: SessionKind::Standard,
+            session_kind,
             provider_kind,
             bound_agent_id,
             tree_root_session_id,
@@ -248,9 +276,37 @@ impl SqliteSessionStore {
         Ok((record, has_active_turn, namespace))
     }
 
+    /// File binding only. A private root never becomes a public Session or
+    /// gains the source's automation control. Admission rechecks under lock.
+    pub async fn swarm_resource_source(&self, id: &str) -> TalosResult<Option<SessionBinding>> {
+        let sql = format!(
+            "SELECT {SESSION_COLUMNS} FROM sessions {SESSION_AGENT_JOIN}
+             JOIN swarm_tasks t ON t.source_id=sessions.session_key AND t.source_generation=sessions.generation
+             JOIN swarm_assignments a ON a.task_id=t.task_id
+             JOIN swarm_private_roots r ON r.task_id=t.task_id AND r.assignment_id=a.assignment_id
+             JOIN sessions m ON m.session_key=r.session_id AND m.session_key=a.session_id
+             WHERE m.session_key=? AND m.generation=a.generation AND m.user_id=t.account_id
+             AND m.workspace_id=sessions.workspace_id AND m.provider_kind=sessions.provider_kind
+             AND m.read_only=0 AND m.retired=0 AND sessions.user_id=t.account_id
+             AND COALESCE(sessions.workspace_user_id,sessions.user_id)=t.account_id
+             AND sessions.settings IS NOT NULL AND sessions.tree_root_session_id IS NULL
+             AND sessions.read_only=0 AND sessions.retired=0 AND agents.agent_id IS NULL
+             AND t.status='active'
+             AND a.revoked=0 AND a.state='pending' AND a.objective_revision=t.objective_revision
+             AND a.plan_revision=t.plan_revision"
+        );
+        self.storage
+            .query_opt(&sql, &[id])
+            .await?
+            .as_ref()
+            .map(Self::parse_session_record)
+            .transpose()
+    }
+
     pub(super) async fn fetch_session_row(&self, session_key: &str) -> TalosResult<Option<Row>> {
         let sql = format!(
-            "SELECT {SESSION_COLUMNS} FROM sessions {SESSION_AGENT_JOIN} WHERE sessions.session_key = ? AND sessions.settings IS NOT NULL"
+            "SELECT {SESSION_COLUMNS} FROM sessions {SESSION_AGENT_JOIN} WHERE sessions.session_key = ? AND sessions.settings IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key)"
         );
         self.storage.query_opt(&sql, &[session_key]).await
     }
@@ -260,7 +316,8 @@ impl SqliteSessionStore {
         session_key: &str,
     ) -> TalosResult<Option<Row>> {
         let sql = format!(
-            "SELECT {HYDRATED_SESSION_SELECT} FROM sessions {SESSION_AGENT_JOIN} WHERE sessions.session_key = ? AND sessions.settings IS NOT NULL AND sessions.retired = 0"
+            "SELECT {HYDRATED_SESSION_SELECT} FROM sessions {SESSION_AGENT_JOIN} WHERE sessions.session_key = ? AND sessions.settings IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key) AND sessions.retired = 0"
         );
         self.storage.query_opt(&sql, &[session_key]).await
     }

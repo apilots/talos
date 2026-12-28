@@ -120,7 +120,7 @@ impl HostFixture {
         mode: FakeMode,
         agents_cfg: &[(&str, &str, bool)],
     ) -> Self {
-        Self::open_with_product_database(home, mode, agents_cfg, "product.sqlite").await
+        Self::open_with_product_database(home, mode, agents_cfg, "execution.sqlite").await
     }
 
     async fn open_with_product_database(
@@ -276,6 +276,8 @@ impl HostFixture {
             &ctx.model_selection,
         );
         if let Some(aid) = agent_id {
+            rec.session_kind = SessionKind::Primary;
+            ctx.session.session_kind = SessionKind::Primary;
             self.agents
                 .save_binding(
                     &AgentRef {

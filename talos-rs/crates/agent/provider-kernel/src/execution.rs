@@ -16,31 +16,35 @@ use tokio::sync::{mpsc, oneshot};
 use crate::continuation::{build_kernel_continuation, KernelProviderContinuation};
 use crate::event_mapper::KernelAgentEventMapper;
 use crate::input::{project_input, KernelInputProjection};
+use crate::provider::is_primary_session;
 use crate::KernelAgentProvider;
 
 pub(crate) async fn execute(
     provider: &KernelAgentProvider,
     mut turn: SessionTurnParams,
 ) -> AgentResult<SessionTurnResult> {
+    let primary = is_primary_session(&turn.context.session);
     let kernel_config = provider.effective_kernel_config(&turn.context);
-    let tool_context = provider.tool_executor.build_context(
-        turn.context.session.session_id.clone(),
-        turn.context.session.workspace.user_id.clone(),
-        Some(kernel_config.clone().into()),
-    );
-    if let Some(control) = tool_context.worktree_control() {
-        let owner = match &turn.context.tree_identity {
-            talos_types::SessionTreeIdentity::Primary => &turn.context.session.session_id,
-            talos_types::SessionTreeIdentity::Subagent {
-                tree_root_session_id,
-                ..
-            } => tree_root_session_id,
-        };
-        if let Some(checkout) = control
-            .current_checkout(&turn.context.session.workspace.user_id, owner)
-            .await?
-        {
-            turn.context.working_directory = checkout.verified.then_some(checkout.path);
+    if !primary {
+        let tool_context = provider.tool_executor.build_context(
+            turn.context.session.session_id.clone(),
+            turn.context.session.workspace.user_id.clone(),
+            Some(kernel_config.clone().into()),
+        );
+        if let Some(control) = tool_context.worktree_control() {
+            let owner = match &turn.context.tree_identity {
+                talos_types::SessionTreeIdentity::Primary => &turn.context.session.session_id,
+                talos_types::SessionTreeIdentity::Subagent {
+                    tree_root_session_id,
+                    ..
+                } => tree_root_session_id,
+            };
+            if let Some(checkout) = control
+                .current_checkout(&turn.context.session.workspace.user_id, owner)
+                .await?
+            {
+                turn.context.working_directory = checkout.verified.then_some(checkout.path);
+            }
         }
     }
     let capture = crate::trajectory::Capture::new(
@@ -177,6 +181,15 @@ async fn execute_mapped(
     map_result(mapper, result).await
 }
 
+fn publication_available(provider: &KernelAgentProvider, context: &AgentContext) -> bool {
+    context.session.session_kind == talos_types::SessionKind::Standard
+        && matches!(
+            context.tree_identity,
+            talos_types::SessionTreeIdentity::Primary
+        )
+        && provider.skill_roots_resolver.publication_available()
+}
+
 async fn build_request(
     provider: &KernelAgentProvider,
     invocation: &SessionTurnParams,
@@ -196,7 +209,32 @@ async fn build_request(
         },
     )
     .await?;
-    let skill_roots = provider.skill_roots_resolver.skill_roots(&kernel_config)?;
+    let skill_options = if is_primary_session(&context.session) {
+        if !projection.skills.is_empty() {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Primary Sessions do not support skill execution",
+            ));
+        }
+        GeneralTurnSkillOptions {
+            publication_available: false,
+            selected: Vec::new(),
+            roots: Some(talos_skills::SkillRoots {
+                roots: Vec::new(),
+                state_path: std::path::Path::new(&kernel_config.workspace_dir)
+                    .join("skills-state.json"),
+                max_skill_md_bytes: kernel_config.skills.max_skill_md_bytes,
+                max_available_summary_bytes: kernel_config.skills.max_available_summary_bytes,
+            }),
+        }
+    } else {
+        let skill_roots = provider.skill_roots_resolver.skill_roots(&kernel_config)?;
+        GeneralTurnSkillOptions {
+            publication_available: publication_available(provider, context),
+            selected: projection.skills,
+            roots: Some(skill_roots),
+        }
+    };
 
     Ok(AgentKernelRequest {
         session_id: context.session.session_id.clone(),
@@ -213,10 +251,7 @@ async fn build_request(
         environment: context.environment.clone(),
         kernel_config,
         continuation,
-        skill_options: GeneralTurnSkillOptions {
-            selected: projection.skills,
-            roots: Some(skill_roots),
-        },
+        skill_options,
         user_workspace_memory,
     })
 }
@@ -279,12 +314,30 @@ pub(crate) async fn prepare_live_input(
     let llm_provider = provider
         .llm_provider_router
         .provider_for(&context.model_selection.model_ref)?;
-    build_active_turn_input(
+    let mut active = build_active_turn_input(
         input,
         resolved,
         context.configured_model()?,
         llm_provider.as_ref(),
-    )
+    )?;
+    // Live input accepts text and files. Keep the original text for history and
+    // deferred delivery, and add selected documents only to the model projection.
+    if !is_primary_session(&context.session)
+        && talos_skills::catalog::mentions_portable_skill(&active.input.text)
+    {
+        let config = provider.effective_kernel_config(context);
+        let roots = provider.skill_roots_resolver.skill_roots(&config)?;
+        let mut skills = talos_skills::LocalSkillProvider::new(roots);
+        if publication_available(provider, context) {
+            skills = skills.with_publication_target(&context.session.session_id);
+        }
+        let injections = skills.portable_injections(active.input.text.clone(), Vec::new())?;
+        if let Some(body) = talos_prompt::build_skill_injection_payload(&injections) {
+            active.message.content.push_str("\n\n");
+            active.message.content.push_str(&body);
+        }
+    }
+    Ok(active)
 }
 
 async fn resolve_attachments(

@@ -12,6 +12,7 @@ use tokio::sync::{watch, Notify, OnceCell};
 mod context;
 mod dream;
 mod harness;
+mod idle;
 mod input;
 mod maintenance;
 mod port;
@@ -146,6 +147,7 @@ struct SessionOperationOutcome {
 }
 
 struct CachedSession<S> {
+    last_turn: tokio::time::Instant,
     context: AgentSessionContext,
     session: Arc<S>,
     control: Arc<ActiveRunControl>,
@@ -154,6 +156,7 @@ struct CachedSession<S> {
 impl<S> Clone for CachedSession<S> {
     fn clone(&self) -> Self {
         Self {
+            last_turn: self.last_turn,
             context: self.context.clone(),
             session: self.session.clone(),
             control: self.control.clone(),
@@ -185,6 +188,7 @@ struct DefaultAgentHarnessInner<P: AgentProvider> {
     provider: P,
     provider_control: Arc<ActiveRunControl>,
     provider_started: OnceCell<()>,
+    idle_stop: tokio_util::sync::CancellationToken,
     execution_store: Arc<talos_store::SqliteExecutionStore>,
     accepting: AtomicBool,
     admission_gate: tokio::sync::Mutex<()>,
@@ -229,6 +233,7 @@ where
                     },
                 )),
                 provider_started: OnceCell::new(),
+                idle_stop: Default::default(),
                 execution_store,
                 accepting: AtomicBool::new(true),
                 admission_gate: tokio::sync::Mutex::new(()),
@@ -402,18 +407,27 @@ where
         if self
             .inner
             .active
-            .remove_if(key, |_, active| match active {
-                ActiveOperation::Reserved {
-                    identity: current,
-                    invocation_id: current_id,
-                    ..
-                } => current == identity && *current_id == invocation_id,
-                ActiveOperation::Running(invocation) => {
-                    invocation.identity == *identity && invocation.invocation_id == invocation_id
+            .remove_if(key, |_, active| {
+                let matches = match active {
+                    ActiveOperation::Reserved {
+                        identity: current,
+                        invocation_id: current_id,
+                        ..
+                    } => current == identity && *current_id == invocation_id,
+                    ActiveOperation::Running(invocation) => {
+                        invocation.identity == *identity
+                            && invocation.invocation_id == invocation_id
+                    }
+                    ActiveOperation::CleanupPending { .. }
+                    | ActiveOperation::Maintenance { .. }
+                    | ActiveOperation::MaintenanceCleanupPending { .. } => false,
+                };
+                if matches {
+                    if let Some(mut cached) = self.inner.sessions.get_mut(key) {
+                        cached.last_turn = tokio::time::Instant::now();
+                    }
                 }
-                ActiveOperation::CleanupPending { .. }
-                | ActiveOperation::Maintenance { .. }
-                | ActiveOperation::MaintenanceCleanupPending { .. } => false,
+                matches
             })
             .is_some()
         {

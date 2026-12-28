@@ -5,7 +5,9 @@ use crate::turns::TurnService;
 use agent_protocol::AgentContext;
 use futures_util::future::BoxFuture;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, RwLock, Weak};
+#[cfg(test)]
+use std::sync::RwLock;
+use std::sync::{Arc, Mutex, Weak};
 use talos_agent_api::AgentTurnRef;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::{SqliteExecutionAutomationStore, SqliteExecutionStore};
@@ -36,7 +38,6 @@ pub struct SessionAutomationService {
     pub(crate) execution: Arc<SqliteExecutionStore>,
     pub(crate) sessions: Arc<SessionService>,
     pub(crate) turns: Arc<TurnService>,
-    pub(crate) agent_metadata: Arc<RwLock<Option<Arc<dyn talos_store::agent::AgentStore>>>>,
     pub(crate) mutations: Arc<tokio::sync::RwLock<()>>,
     #[cfg(not(test))]
     resolver: Arc<dyn AutomationSkillResolver>,
@@ -61,7 +62,6 @@ impl SessionAutomationService {
             execution,
             sessions,
             turns,
-            agent_metadata: Default::default(),
             mutations: Default::default(),
             #[cfg(not(test))]
             resolver,
@@ -71,20 +71,6 @@ impl SessionAutomationService {
             gates: Default::default(),
             explicit_dispatch: Default::default(),
         }
-    }
-
-    pub(crate) fn set_agent_metadata(&self, store: Arc<dyn talos_store::agent::AgentStore>) {
-        *self
-            .agent_metadata
-            .write()
-            .expect("automation agent metadata lock") = Some(store);
-    }
-
-    pub(crate) fn agent_store(&self) -> Option<Arc<dyn talos_store::agent::AgentStore>> {
-        self.agent_metadata
-            .read()
-            .expect("automation agent metadata lock")
-            .clone()
     }
 
     #[cfg(test)]
@@ -230,6 +216,11 @@ impl SessionAutomationService {
         mode: AutomationMode,
         text: String,
     ) -> TalosResult<AgentUserInput> {
+        if session.session.session_kind == SessionKind::Primary {
+            return Ok(AgentUserInput {
+                content: vec![AgentUserContent::Text { text }],
+            });
+        }
         let resolver = self.skill_resolver();
         let selector = resolver.resolve(session, mode).await?;
         if selector.name.as_deref() != Some(mode.skill_name()) {
@@ -263,6 +254,9 @@ impl SessionAutomationService {
         mut input: AgentUserInput,
     ) -> TalosResult<AgentUserInput> {
         if let Some(mode) = explicit_automation_mode(&input)? {
+            if session.session.session_kind != SessionKind::Standard {
+                return Err(invalid("Use Routine controls to activate a Goal or Loop."));
+            }
             let selected = self.skill_input(session, mode, String::new()).await?;
             input.content.retain(|c|!matches!(c,AgentUserContent::SkillSelection{name,..} if name=="goal" || name=="loop"));
             input.content.extend(
@@ -421,7 +415,9 @@ impl SessionAutomationService {
         idle_refresh: bool,
     ) -> TalosResult<()> {
         let id = &context.session.session_id;
-        if !matches!(context.tree_identity, SessionTreeIdentity::Primary) {
+        if context.session.session_kind == SessionKind::Work
+            || !matches!(context.tree_identity, SessionTreeIdentity::Primary)
+        {
             return Ok(());
         }
         let Some((owner, previous, saved_peer)) = self.store.binding(id).await? else {

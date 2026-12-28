@@ -208,6 +208,7 @@ impl ExecutionCore {
         self.session_gate.check_session_identity(root)?;
         for child in children {
             let session = AgentSessionContext {
+                session_kind: root.session_kind,
                 session_id: child.subagent.session_id.clone(),
                 provider_kind: child.provider_kind,
                 bound_agent_id: child.bound_agent_id.clone(),

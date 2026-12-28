@@ -29,6 +29,36 @@ use talos_store::SqliteExecutionStore;
 
 type Store = Arc<SqliteExecutionStore>;
 
+pub(super) async fn register_agent_roots(
+    path: &Path,
+    user: &str,
+    agent: &str,
+    primary: &str,
+    work: Option<&str>,
+) {
+    let db = talos_storage::SqliteStorage::new(path.to_str().unwrap())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO agents(agent_id,user_id,conversation_session_id) VALUES(?,?,?)")
+        .bind(agent)
+        .bind(user)
+        .bind(primary)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    if let Some(root) = work {
+        sqlx::query("INSERT INTO agent_work(work_id,owner_id,request_id,current_root,objective,updated_at) VALUES(?,?,'req',?,'report',1)")
+            .bind(root).bind(agent).bind(root).execute(db.pool()).await.unwrap();
+        sqlx::query("INSERT INTO agent_work_roots(session_id,work_id,agent_id) VALUES(?,?,?)")
+            .bind(root)
+            .bind(root)
+            .bind(agent)
+            .execute(db.pool())
+            .await
+            .unwrap();
+    }
+}
+
 async fn drain_finished(
     mut events: AgentProgressEventReceiver,
     settlement: AgentRunSettlementReceiver,
@@ -44,10 +74,17 @@ async fn drain_finished(
 mod capability;
 #[path = "acp_file_tests.rs"]
 mod files;
+#[path = "acp_fixture.rs"]
+mod fixture;
+use fixture::*;
+#[path = "acp_idle_tests.rs"]
+mod idle;
 #[path = "acp_isolation_tests.rs"]
 mod isolation;
 #[path = "acp_replay_tests.rs"]
 mod replay;
+#[path = "acp_skill_tests.rs"]
+mod skills;
 #[cfg(feature = "acp-codex")]
 #[path = "acp_worktree_tests.rs"]
 mod worktree;
@@ -101,11 +138,17 @@ impl Fixture {
         let db = home.path().join("execution.sqlite");
         let journal = Arc::new(SqliteExecutionStore::open(&db).await.unwrap());
         let provider = setup(home.path(), &log, journal.clone());
-        let harness = bind_harness_for_test(
+        let harness = talos_service::test_support::harness::bind_harness_with_services_for_test(
             talos_types::AgentProviderKind::Kernel,
             bound_agent_id,
             provider,
             journal.clone(),
+            talos_agent::AgentHarnessServices {
+                turn_instructions: Some(Arc::new(|_, _| {
+                    Box::pin(async { Ok("Return a single Primary decision.\n".into()) })
+                })),
+                ..Default::default()
+            },
         );
         let mut session = session_params();
         session.bound_agent_id = bound_agent_id.map(str::to_owned);
@@ -190,6 +233,14 @@ impl Fixture {
         )
     }
 
+    // Order delayed native notifications before the status response on this same transport.
+    async fn signal(&self, command: &str) {
+        std::fs::write(self.log.with_extension("signal"), command).unwrap();
+        self.activity(talos_types::SessionActivityAction::AccountStatus)
+            .await;
+        assert!(!self.log.with_extension("signal").exists());
+    }
+
     async fn activity(
         &self,
         action: talos_types::SessionActivityAction,
@@ -239,81 +290,6 @@ fn user_action_reply(
         response,
     })];
     params
-}
-
-fn make_provider(home: &Path, log: &Path, journal: Store, script: &str) -> AcpProvider {
-    make_provider_with(home, log, journal, script, &[], false)
-}
-
-fn make_provider_with(
-    home: &Path,
-    log: &Path,
-    journal: Store,
-    script: &str,
-    extra_args: &[&str],
-    strict_files: bool,
-) -> AcpProvider {
-    let create = if script == "agy.py" {
-        AcpProvider::with_compatibility_negotiation
-    } else {
-        AcpProvider::new
-    };
-    let script = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../agent/provider-acp/tests/fixtures")
-        .join(script);
-    let mut args = vec![
-        script.to_string_lossy().into_owned(),
-        log.to_string_lossy().into_owned(),
-    ];
-    args.extend(extra_args.iter().map(|s| (*s).to_owned()));
-    let params = AcpProviderParams {
-        session_artifacts: false,
-        provider_id: "fixture".into(),
-        command: "python3".into(),
-        args,
-        env: BTreeMap::new(),
-        state_root: home.join("native-bindings"),
-        binding_store: Arc::new(SqliteAcpBindingStore(journal)),
-        file_limits: Default::default(),
-        save_file: if strict_files {
-            Arc::new(|_, _, _| panic!("unexpected file save"))
-        } else {
-            Arc::new({
-                let saved = home.join("saved");
-                move |context, file, mime| {
-                    assert_eq!(context.session_id, "session-1");
-                    let path = saved.join(&file.filename);
-                    Box::pin(async move {
-                        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                        std::fs::File::create_new(&path).expect("save each artifact once");
-                        std::fs::write(path, &file.bytes).unwrap();
-                        Ok(talos_types::FileInfo {
-                            file_id: format!("saved-{}", file.filename),
-                            original_filename: file.filename,
-                            scope: talos_types::FileScope::Personal,
-                            mime_type: mime,
-                            size_bytes: file.bytes.len() as u64,
-                            tags: vec![],
-                            metadata: Default::default(),
-                            created_at: 1,
-                            updated_at: 1,
-                        })
-                    })
-                }
-            })
-        },
-        attachment_reader: Arc::new(|_| panic!("unexpected file access")),
-        memory_reader: Arc::new(talos_service::workspace::UserWorkspaceMemoryService::new()),
-    };
-    create(
-        params,
-        talos_agent_provider_acp::PermissionMapping::Modes(&[
-            (UserPermissionMode::AskForApproval, "default"),
-            (UserPermissionMode::ApproveForMe, "auto"),
-        ]),
-    )
-    .unwrap()
-    .with_terminal_stop_grace(Duration::ZERO)
 }
 
 fn block(content: AgentUserContent) -> AgentMessageBlock {
@@ -655,11 +631,7 @@ async fn acp_withdrawn_approval_expires_and_releases_the_session() {
         panic!("expected a permission request");
     };
 
-    // A round trip on the shared connection orders the Agent's withdrawal
-    // before the late user reply without relying on a timer.
-    fixture
-        .run_ok("session-2", "barrier", "withdraw-approval")
-        .await;
+    fixture.signal("withdraw-approval").await;
 
     let params = user_action_reply(
         params,
@@ -683,91 +655,6 @@ async fn acp_withdrawn_approval_expires_and_releases_the_session() {
 }
 
 #[tokio::test]
-async fn acp_shared_connection_survives_session_close_and_native_restart_resume() {
-    let fixture = Fixture::new().await;
-    for (session, turn, input) in [
-        ("session-1", "first", "before-echo"),
-        ("session-2", "second", "fast"),
-    ] {
-        fixture.run_ok(session, turn, input).await;
-    }
-    fixture
-        .harness
-        .close_session(
-            fixture.session.clone(),
-            fixture.cursor(&fixture.session).await,
-        )
-        .await
-        .unwrap();
-    fixture.run_ok("session-2", "third", "still running").await;
-    assert_eq!(fixture.method_count("initialize"), 1);
-    fixture.shutdown().await;
-    let reopened = fixture.reopen();
-    // Cold close preserves a binding. Retirement clears the other one locally.
-    let before = fixture.methods();
-    reopened
-        .close_session(
-            fixture.session.clone(),
-            fixture.cursor(&fixture.session).await,
-        )
-        .await
-        .unwrap();
-    let other = AgentSessionContext {
-        session_id: "session-2".into(),
-        ..fixture.session.clone()
-    };
-    let other_cursor = fixture.cursor(&other).await;
-    reopened.retire_session(other, other_cursor).await.unwrap();
-    assert_eq!(fixture.methods(), before);
-    finished(
-        invoke(
-            reopened.as_ref(),
-            fixture.params("session-1", "resumed", "after restart"),
-        )
-        .await
-        .1,
-    );
-    assert!(fixture
-        .methods()
-        .iter()
-        .any(|method| method == "session/resume"));
-
-    // Another process can clear the same home while this handle is idle.
-    let peer = fixture.reopen();
-    let cursor = fixture
-        .journal
-        .execution_state(&fixture.session)
-        .await
-        .unwrap()
-        .unwrap()
-        .history_cursor;
-    AgentHarness::clear_session(peer.as_ref(), fixture.session.clone(), cursor)
-        .await
-        .unwrap();
-    shutdown_harness(peer.as_ref()).await;
-    let before = fixture.methods().len();
-    let mut next = fixture.params("session-1", "after-clear", "new conversation");
-    next.context.history_cursor = Some(
-        fixture
-            .journal
-            .execution_state(&fixture.session)
-            .await
-            .unwrap()
-            .unwrap()
-            .history_cursor,
-    );
-    finished(invoke(reopened.as_ref(), next).await.1);
-    assert_eq!(
-        fixture.methods()[before..]
-            .iter()
-            .filter(|m| *m == "session/new")
-            .count(),
-        1
-    );
-    shutdown_harness(reopened.as_ref()).await;
-}
-
-#[tokio::test]
 async fn acp_cancellation_leaves_other_sessions_and_the_connection_usable() {
     check_cancellation(Fixture::new().await).await;
 }
@@ -787,8 +674,8 @@ async fn check_cancellation(fixture: Fixture) {
         "native prompt must start before cancellation",
     )
     .await;
-    let before = fixture.methods();
     fixture.run_ok("session-2", "parallel", "fast").await;
+    let before = fixture.methods();
     let outcome = fixture
         .harness
         .interrupt(interrupt_params(identity))
@@ -985,7 +872,7 @@ async fn lost_terminal_is_unknown_after_resume_and_cannot_be_stopped() {
     fixture.run_ok("session-1", "start", "background").await;
     let _ = invoke(
         harness,
-        fixture.params("session-2", "disconnect", "disconnect"),
+        fixture.params("session-1", "disconnect", "disconnect"),
     )
     .await;
     let Response::BackgroundWork { items } = fixture.activity(Action::BackgroundWork).await else {
@@ -1134,7 +1021,7 @@ async fn agy_v1_rejects_dynamic_input_without_recording_or_stopping_the_prompt()
         .await
         .unwrap_err();
     assert!(err.is_code(ErrorCode::InternalError));
-    fixture.run_ok("session-2", "release", "finish-input").await;
+    fixture.signal("finish-input").await;
     drain_finished(execution.events, execution.settlement)
         .await
         .unwrap();

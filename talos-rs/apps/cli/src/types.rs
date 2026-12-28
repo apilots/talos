@@ -23,6 +23,10 @@ pub(crate) struct Cli {
 /// Terminal command mode commands.
 #[derive(Subcommand)]
 pub(crate) enum Commands {
+    /// Plan and review coordinated work in a Session.
+    #[command(subcommand)]
+    Swarm(crate::swarm::SwarmCommand),
+
     /// Launch interactive TUI mode.
     Tui,
 
@@ -32,6 +36,9 @@ pub(crate) enum Commands {
     /// Session management commands.
     #[command(subcommand)]
     Session(SessionCommands),
+
+    /// Agent messaging commands.
+    Agents(AgentsCmd),
 
     /// Available models.
     Models(ModelsCmd),
@@ -117,6 +124,29 @@ pub(crate) enum SessionCommands {
         session_id: String,
         /// Provider-qualified model (`provider:model`).
         model: String,
+    },
+}
+
+#[derive(Args)]
+pub(crate) struct AgentsCmd {
+    /// Target Computer ID. Defaults to the local computer.
+    #[arg(long, global = true)]
+    pub(crate) node: Option<String>,
+    #[command(subcommand)]
+    pub(crate) command: AgentCommands,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum AgentCommands {
+    /// Send a message to an Agent's fixed Primary conversation.
+    Send {
+        /// Target Agent ID.
+        agent_id: String,
+        /// Message text to send.
+        text: String,
+        /// Stable client request ID for idempotent replay. Generated when omitted.
+        #[arg(long)]
+        request_id: Option<String>,
     },
 }
 

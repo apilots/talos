@@ -8,11 +8,17 @@ export interface GatewayRpcTransport {
 
 interface GatewayRpcResults {
   "agentProvider/list": AppProtocol.AgentProviderListResponse;
+  "agentTeam/list": AppProtocol.AgentTeamListResponse;
+  "agentTeam/create": AppProtocol.AgentTeam;
   "agent/list": AppProtocol.AgentListResponse;
   "agent/read": AppProtocol.AgentInfo;
   "agent/create": AppProtocol.AgentInfo;
   "agent/update": AppProtocol.AgentInfo;
   "agent/delete": AppProtocol.AgentDeleteResponse;
+  "agent/handoff": AppProtocol.AgentLeaderHandoffResponse;
+  "agent/merge": AppProtocol.AgentMergeResponse;
+  "agent/moveTeam": AppProtocol.AgentMoveTeamResponse;
+  "agent/send": AppProtocol.StartTurnResponse;
   "automation/read": AppProtocol.SessionAutomationSnapshot;
   "automation/execute": AppProtocol.AutomationControlResult;
   "automation/list": AppProtocol.AutomationListResponse;
@@ -52,6 +58,11 @@ interface GatewayRpcResults {
   "session/send": AppProtocol.SessionSendResponse;
   "session/rebuildView": AppProtocol.SessionRebuildViewResponse;
   "session/activity": AppProtocol.SessionActivityResponse;
+  "swarm/start": AppProtocol.SwarmTaskSnapshot;
+  "swarm/list": AppProtocol.SwarmListResponse;
+  "swarm/get": AppProtocol.SwarmTaskSnapshot;
+  "swarm/board/list": AppProtocol.SwarmBoardPage;
+  "swarm/decide": AppProtocol.SwarmTaskSnapshot;
   "session/subagents": AppProtocol.SessionSubagentsResponse;
   "session/active_turn": AppProtocol.SessionActiveTurnResponse;
   "session/history": AppProtocol.SessionHistoryResponse;
@@ -188,10 +199,16 @@ type GatewayHttpRoute = readonly [
 
 export const GATEWAY_HTTP_ROUTES = {
   "agentProvider/list": ["GET", "/v1/computers/{nodeId}/agent-providers", "none", "computer"],
+  "agentTeam/list": ["GET", "/v1/agent-teams", "query", "computer"],
+  "agentTeam/create": ["POST", "/v1/agent-teams", "json", "computer"],
   "agent/list": ["GET", "/v1/agents", "query", "computer"],
   "agent/create": ["POST", "/v1/agents", "json"],
   "agent/update": ["PUT", "/v1/agents/{agentRef.agentId}", "json"],
   "agent/delete": ["DELETE", "/v1/agents/{agentRef.agentId}", "json"],
+  "agent/handoff": ["POST", "/v1/agents/{agentRef.agentId}/handoff", "json"],
+  "agent/merge": ["POST", "/v1/agents/{agentRef.agentId}/merge", "json"],
+  "agent/moveTeam": ["POST", "/v1/agents/{agentRef.agentId}/move-team", "json"],
+  "agent/send": ["POST", "/v1/agents/{agentRef.agentId}/send", "json"],
   "automation/read": ["POST", "/v1/automation/read", "json"],
   "automation/execute": ["POST", "/v1/automation/execute", "json"],
   "automation/list": ["POST", "/v1/automation/list", "json"],
@@ -294,6 +311,14 @@ export abstract class GeneratedGatewayClient {
     return this.call("agentProvider/list", request);
   }
 
+  listAgentTeams(request: GatewayRpcMethodMap["agentTeam/list"]["params"] = {}) {
+    return this.call("agentTeam/list", request);
+  }
+
+  createAgentTeam(request: GatewayRpcMethodMap["agentTeam/create"]["params"]) {
+    return this.call("agentTeam/create", request);
+  }
+
   listAgents(request: GatewayRpcMethodMap["agent/list"]["params"] = {}) {
     return this.call("agent/list", request);
   }
@@ -312,6 +337,22 @@ export abstract class GeneratedGatewayClient {
 
   deleteAgent(request: GatewayRpcMethodMap["agent/delete"]["params"]) {
     return this.call("agent/delete", request);
+  }
+
+  handoffAgentLeader(request: GatewayRpcMethodMap["agent/handoff"]["params"]) {
+    return this.call("agent/handoff", request);
+  }
+
+  mergeAgent(request: GatewayRpcMethodMap["agent/merge"]["params"]) {
+    return this.call("agent/merge", request);
+  }
+
+  moveAgentTeam(request: GatewayRpcMethodMap["agent/moveTeam"]["params"]) {
+    return this.call("agent/moveTeam", request);
+  }
+
+  sendAgentMessage(request: GatewayRpcMethodMap["agent/send"]["params"]) {
+    return this.call("agent/send", request);
   }
 
   sessionAutomation(request: GatewayRpcMethodMap["automation/read"]["params"]) {
@@ -468,6 +509,26 @@ export abstract class GeneratedGatewayClient {
 
   sessionActivity(request: GatewayRpcMethodMap["session/activity"]["params"]) {
     return this.call("session/activity", request);
+  }
+
+  startSwarm(request: GatewayRpcMethodMap["swarm/start"]["params"]) {
+    return this.call("swarm/start", request);
+  }
+
+  listSwarms(request: GatewayRpcMethodMap["swarm/list"]["params"]) {
+    return this.call("swarm/list", request);
+  }
+
+  getSwarm(request: GatewayRpcMethodMap["swarm/get"]["params"]) {
+    return this.call("swarm/get", request);
+  }
+
+  listSwarmBoard(request: GatewayRpcMethodMap["swarm/board/list"]["params"]) {
+    return this.call("swarm/board/list", request);
+  }
+
+  decideSwarm(request: GatewayRpcMethodMap["swarm/decide"]["params"]) {
+    return this.call("swarm/decide", request);
   }
 
   getSessionSubagents(request: GatewayRpcMethodMap["session/subagents"]["params"]) {
@@ -806,6 +867,10 @@ export function createAgentRpc(call: GatewayGroupCall<"agent">) {
     create: (request: GatewayRpcMethodMap["agent/create"]["params"]) => call("agent/create", request),
     update: (request: GatewayRpcMethodMap["agent/update"]["params"]) => call("agent/update", request),
     delete: (request: GatewayRpcMethodMap["agent/delete"]["params"]) => call("agent/delete", request),
+    handoff: (request: GatewayRpcMethodMap["agent/handoff"]["params"]) => call("agent/handoff", request),
+    merge: (request: GatewayRpcMethodMap["agent/merge"]["params"]) => call("agent/merge", request),
+    moveTeam: (request: GatewayRpcMethodMap["agent/moveTeam"]["params"]) => call("agent/moveTeam", request),
+    send: (request: GatewayRpcMethodMap["agent/send"]["params"]) => call("agent/send", request),
   };
 }
 
@@ -815,12 +880,23 @@ export function createAgentHttpRpc(call: GatewayHttpGroupCall<"agent">) {
     create: (request: GatewayRpcMethodMap["agent/create"]["params"]) => call("agent/create", request),
     update: (request: GatewayRpcMethodMap["agent/update"]["params"]) => call("agent/update", request),
     delete: (request: GatewayRpcMethodMap["agent/delete"]["params"]) => call("agent/delete", request),
+    handoff: (request: GatewayRpcMethodMap["agent/handoff"]["params"]) => call("agent/handoff", request),
+    merge: (request: GatewayRpcMethodMap["agent/merge"]["params"]) => call("agent/merge", request),
+    moveTeam: (request: GatewayRpcMethodMap["agent/moveTeam"]["params"]) => call("agent/moveTeam", request),
+    send: (request: GatewayRpcMethodMap["agent/send"]["params"]) => call("agent/send", request),
   };
 }
 
 export function createAgentProviderRpc(call: GatewayGroupCall<"agentProvider">) {
   return {
     list: (request: GatewayRpcMethodMap["agentProvider/list"]["params"]) => call("agentProvider/list", request),
+  };
+}
+
+export function createAgentTeamRpc(call: GatewayGroupCall<"agentTeam">) {
+  return {
+    list: (request: GatewayRpcMethodMap["agentTeam/list"]["params"] = {}) => call("agentTeam/list", request),
+    create: (request: GatewayRpcMethodMap["agentTeam/create"]["params"]) => call("agentTeam/create", request),
   };
 }
 

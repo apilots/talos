@@ -1,3 +1,4 @@
+import { createSwarmClient } from "./swarm";
 import { createTrajectoryClient } from "./trajectory";
 import { createFilePreviewClient } from "./file-preview";
 import { decodeFileContent } from "./file-content";
@@ -6,6 +7,7 @@ import {
   GeneratedGatewayClient,
   createAgentRpc,
   createAgentProviderRpc,
+  createAgentTeamRpc,
   createAutomationRpc,
   createBuiltinJobRpc,
   createComputerRpc,
@@ -137,6 +139,8 @@ export class AppServerClient extends GeneratedGatewayClient {
       super.readFileContent(request).then(decodeFileContent),
   };
 
+  swarm = createSwarmClient((method, params) => this.call(method, params));
+
   artifacts = {
     publish: async (
       request: AppProtocol.ArtifactPublishRequest,
@@ -253,6 +257,7 @@ export class AppServerClient extends GeneratedGatewayClient {
 
   trajectory = createTrajectoryClient(createTrajectoryRpc(this.call));
   agentProviders = createAgentProviderRpc(this.call);
+  agentTeams = createAgentTeamRpc(this.call);
   agents = createAgentRpc(this.call);
 
   computers = createComputerRpc(this.call);

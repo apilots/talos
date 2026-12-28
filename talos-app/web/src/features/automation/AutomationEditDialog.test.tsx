@@ -33,3 +33,18 @@ it("keeps an unsuccessful edit open", async () => {
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Concurrent edit"));
   expect(close).not.toHaveBeenCalled();
 });
+
+it("creates a scheduled Loop without carrying over Goal validation or edit fields", async () => {
+  const save = vi.fn().mockResolvedValue(undefined);
+  render(<AutomationEditDialog task={undefined} pending={false} onSave={save} onClose={vi.fn()} />);
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Check CI" } });
+  fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "0" } });
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  fireEvent.change(screen.getByRole("combobox", { name: "Type" }), { target: { value: "loop" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Next runs" }), { target: { value: "fixedInterval" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(save).toHaveBeenCalledWith({
+    target: "loop",
+    action: { type: "create", prompt: "Check CI", schedule: { type: "fixedInterval", minutes: 5 } },
+  }));
+});

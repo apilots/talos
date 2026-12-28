@@ -1,0 +1,97 @@
+"""Exercise parallel Work admission, cancellation and peer failure through the product API."""
+import asyncio
+import json
+import threading
+import time
+
+from agent_team import context, create, finished, outcome, work
+from e2e_net import require
+
+
+async def execution(rpc, steps):
+    lead = await create(rpc, "lead")
+    await create(rpc, "maker")
+    await create(rpc, "broken")
+    session = lead["conversationSessionId"]
+
+    async def send(text):
+        return await rpc("agent/send", {"agentRef": lead["agentRef"],
+                                        "text": text, "clientRequestId": text})
+
+    def gate(entered, release, answer):
+        def respond(_):
+            entered.set()
+            require(release.wait(15), "Model gate was not released")
+            return answer
+        return respond
+
+    entered, release = threading.Event(), threading.Event()
+
+    def summarize(text):
+        require("parallel-result-a" in text and "parallel-result-b" in text,
+                "The join lost a Work result")
+        return {"action": "reply", "text": "parallel-complete"}
+
+    steps.extend([
+        ("parallel-start", {"action": "assign", "tasks": [
+            {"title": "Parallel A", "objective": "parallel-task-a"},
+            {"title": "Parallel B", "objective": "parallel-task-b"}]}),
+        ("parallel-task-a", gate(entered, release, "parallel-result-a")),
+        ("parallel-task-b", gate(entered, release, "parallel-result-b")),
+        ("parallel-result-a", summarize),
+    ])
+    await send("parallel-start")
+    try:
+        require(await asyncio.to_thread(entered.wait, 10), "Work did not reach the model")
+        deadline = time.monotonic() + 10
+        while True:
+            roots = await work(rpc, "lead")
+            if len(roots) == 2 and all(root["hasActiveTurn"] for root in roots):
+                break
+            require(time.monotonic() < deadline, "Both Work turns were not admitted")
+            await asyncio.sleep(.1)
+    finally:
+        release.set()
+    await finished(rpc, session, "parallel-complete")
+    roots = await work(rpc, "lead")
+    require(len(roots) == 2 and not any(root["hasActiveTurn"] for root in roots),
+            "Parallel Work did not settle")
+
+    entered, release = threading.Event(), threading.Event()
+    steps.extend([
+        ("cancel-start", {"action": "assign", "tasks": [
+            {"title": "Cancelable", "objective": "cancel-task"}]}),
+        ("cancel-task", gate(entered, release, "cancel-result")),
+    ])
+    await send("cancel-start")
+    try:
+        require(await asyncio.to_thread(entered.wait, 10), "Cancelable Work did not start")
+        delegations = await rpc("session/activity", {"sessionId": session, "action": {"type": "delegations"}})
+        [branch] = delegations["items"]
+        cancelled = await rpc("session/activity", {
+            "sessionId": session, "action": {"type": "cancelDelegation", "id": branch["id"]}})
+        require(not cancelled["items"], "Cancelled Work still has a live delegation")
+    finally:
+        release.set()
+    require(not any(root["hasActiveTurn"] for root in await work(rpc, "lead")),
+            "Cancelled Work still has an active Turn")
+
+    def failure_summary(text):
+        require(context(text)["agentId"] == "lead", "Results went to the wrong Agent")
+        records = json.loads(text.strip().splitlines()[-1])
+        require([(r["agentId"], r["status"]) for r in records] ==
+                [("maker", "completed"), ("broken", "failed")], "Peer statuses were lost")
+        require(records[0]["result"] == "peer-success", "Missing successful result")
+        return {"action": "reply", "text": "failure-reported"}
+
+    steps.extend([
+        ("failure-start", {"action": "message", "requests": [
+            {"agentId": "maker", "text": "peer-good"},
+            {"agentId": "broken", "text": "peer-bad"}]}),
+        ("peer-good", {"action": "reply", "text": "peer-success"}),
+        ("peer-bad", "invalid decision"),
+        ("peer-success", failure_summary),
+    ])
+    turn = await send("failure-start")
+    reply = await outcome(rpc, session, turn["turnId"], "reply")
+    require(reply["text"] == "failure-reported", "Wrong final reply")

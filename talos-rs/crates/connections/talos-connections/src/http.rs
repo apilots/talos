@@ -535,6 +535,7 @@ async fn capabilities_handler() -> Json<ApiResponse<ServerCapabilities>> {
     api_success(ServerCapabilities {
         relay: true,
         session_artifacts: false,
+        swarm: false,
     })
 }
 

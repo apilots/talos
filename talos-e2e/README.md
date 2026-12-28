@@ -316,6 +316,22 @@ interruption during a held model response, and a rejected model request.
 A fresh client compares canonical history with the first client's results
 and verifies a single durable terminal event per Turn.
 
+### Agent Team
+
+Run `just e2e-group 26_agent_team` against the real stdio app-server in isolated
+homes. Scripted MockLLM responses require no Provider credentials.
+
+- `01_lifecycle` checks Team boundaries, leader handoff, retries and inherited history.
+- `02_collaboration` checks delegated image content, private Work, final replies and exchange history after restart.
+- `03_topics` checks that follow-ups reuse Work and independent topics get separate Sessions.
+- `04_management` checks updates, stale revisions, moves, deletion and transfer of Work and Routines to an existing Agent.
+- `05_coordination` checks clarification, review revisions, Team boundaries and attachment authorization.
+- `06_execution` checks parallel Work admission, cancellation and partial failures.
+- `07_routines` checks Goal settlement through Work and Loop control on the Primary Session.
+- `08_approval` checks delegated Bash approvals, invalid action IDs, late approvals after cancellation, allow-once and denial side effects, and Work privacy.
+
+Live ACP interoperability requires separate acceptance.
+
 ### Session automation group
 
 `just e2e-group 24_automation` owns Goal/Loop product acceptance. The existing

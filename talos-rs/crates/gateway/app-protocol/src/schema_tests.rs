@@ -22,6 +22,11 @@ fn json_schema_fixture_is_current() {
         assert!(results.contains_key(method), "missing result for {method}");
     }
     for (method, name) in [
+        ("swarm/start", "SwarmTaskSnapshot"),
+        ("swarm/list", "SwarmListResponse"),
+        ("swarm/get", "SwarmTaskSnapshot"),
+        ("swarm/board/list", "SwarmBoardPage"),
+        ("swarm/decide", "SwarmTaskSnapshot"),
         ("session/delete", "SessionDeleteResponse"),
         ("model/list", "ModelListResponse"),
         ("config/get", "ConfigResponse"),
@@ -51,12 +56,14 @@ fn typescript_fixture_is_current() {
     for (name, expected) in [
         ("app-protocol.ts", generate_typescript()),
         ("agents.ts", generate_agents_typescript()),
+        ("artifacts.ts", generate_artifacts_typescript()),
         ("automation.ts", generate_automation_typescript()),
         ("browser.ts", generate_browser_typescript()),
         ("desktop.ts", generate_desktop_typescript()),
         ("file-preview.ts", generate_file_preview_typescript()),
         ("gateway-client.ts", generate_gateway_client_typescript()),
         ("subagents.ts", generate_subagents_typescript()),
+        ("swarm.ts", generate_swarm_typescript()),
         ("user-action.ts", generate_user_action_typescript()),
     ] {
         let actual = std::fs::read_to_string(typescript_fixture_path().with_file_name(name))

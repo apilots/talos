@@ -12,7 +12,9 @@ import {
   useChatSession, useConversationBlocks, useModelsQuery, useProjectsView,
   useSessionQuery, useSubmitUserActionMutation,
 } from "@/features/chat";
+import { agentPath } from "@/features/agents";
 import { useComputer, useLocalComputer, useProductScope } from "@/features/computers";
+import { SessionSwarmTodoBar } from "@/features/swarm";
 import { useAppStore } from "@/shared/store/app-store";
 import { sessionMessageSendPolicyOptions } from "@/shared/api/session-message-send-policy";
 import { isDesktopRuntime } from "@/shared/api/desktop-client";
@@ -34,8 +36,9 @@ export function ChatSessionPage() {
   return <ChatSessionContent key={JSON.stringify([sessionId, search.get("computerId")])} sessionId={sessionId} />;
 }
 
-export function ChatSessionContent({ sessionId, agentRef, executionAvailable = true, composerPlaceholder }: {
+export function ChatSessionContent({ sessionId, agentRef, delegatedActions, executionAvailable = true, composerPlaceholder }: {
   agentRef?: AppProtocol.AgentRef;
+  delegatedActions?: React.ReactNode;
   composerPlaceholder?: string;
   executionAvailable?: boolean;
   sessionId: string;
@@ -112,7 +115,8 @@ export function ChatSessionContent({ sessionId, agentRef, executionAvailable = t
     activeTurnId,
     pendingUserAction,
   } = chat;
-  const blocks = useConversationBlocks(sessionId, allBlocks, Boolean(session && !agentRef));
+  const isAgentConversation = Boolean(agentRef || session?.sessionKind === "primary");
+  const blocks = useConversationBlocks(sessionId, allBlocks, Boolean(session && !isAgentConversation));
   const submitUserAction = useSubmitUserActionMutation(sessionId);
   const sessionHistoryError = sessionHistoryQuery.error;
   const shouldShowMessageList =
@@ -137,7 +141,10 @@ export function ChatSessionContent({ sessionId, agentRef, executionAvailable = t
     observeSession,
     canSend,
     stageOfflineAttachments,
-    agentConversation: Boolean(agentRef),
+    agentConversation: isAgentConversation,
+    onOpenRoutines: isAgentConversation && nodeId && boundAgentId
+      ? () => void navigate(agentPath({ nodeId, agentId: boundAgentId }), { state: { tab: "routines" } })
+      : undefined,
     onTurnSubmit: autoScroll.followLatest,
   });
 
@@ -155,7 +162,7 @@ export function ChatSessionContent({ sessionId, agentRef, executionAvailable = t
           retrying={sessionQuery.isFetching}
         />
       ) : null}
-      {agentRef ? null : <TraceTabs
+      {isAgentConversation ? null : <TraceTabs
         className="session-view-tabs"
         label={t("title")}
         value={view}
@@ -169,10 +176,10 @@ export function ChatSessionContent({ sessionId, agentRef, executionAvailable = t
       />}
       <div
         id="session-panel-conversation"
-        role={agentRef ? undefined : "tabpanel"}
-        aria-labelledby={agentRef ? undefined : "session-view-conversation"}
+        role={isAgentConversation ? undefined : "tabpanel"}
+        aria-labelledby={isAgentConversation ? undefined : "session-view-conversation"}
         className={
-          view === "conversation" ? `relative flex min-h-0 flex-1 flex-col ${conversationInsets}` : "hidden"
+          isAgentConversation || view === "conversation" ? `relative flex min-h-0 flex-1 flex-col ${conversationInsets}` : "hidden"
         }
       >
         {!blocks.length && (sessionQuery.isLoading || (session && sessionHistoryQuery.isLoading)) ? (
@@ -180,6 +187,7 @@ export function ChatSessionContent({ sessionId, agentRef, executionAvailable = t
         ) : null}
         <ChatSessionTimeline
           blocks={blocks}
+          presentation={isAgentConversation ? "agent" : "standard"}
           hasOlderHistory={sessionHistoryQuery.hasNextPage}
           isLoadingOlderHistory={sessionHistoryQuery.isFetching}
           olderHistoryError={sessionHistoryQuery.olderPageError}
@@ -220,7 +228,7 @@ export function ChatSessionContent({ sessionId, agentRef, executionAvailable = t
           view === "tracing" ? "flex min-h-0 flex-1 flex-col" : "hidden"
         }
       >
-        {tracingOpened ? (
+        {!isAgentConversation && tracingOpened ? (
           <SessionTracingPanel
             key={sessionId}
             sessionId={sessionId}
@@ -229,8 +237,10 @@ export function ChatSessionContent({ sessionId, agentRef, executionAvailable = t
           />
         ) : null}
       </div>
-      <div className={view === "conversation" ? `mt-4 shrink-0 ${conversationInsets}` : "hidden"}>
+      <div className={isAgentConversation || view === "conversation" ? `mt-4 shrink-0 ${conversationInsets}` : "hidden"}>
         <div className={composerColumn}>
+          {!agentRef && session?.sessionKind === "standard" ? <SessionSwarmTodoBar sessionId={sessionId} /> : null}
+          {delegatedActions}
           <UserActionDock
             action={pendingUserAction}
             disabled={submitUserAction.isPending || pendingUserAction?.state !== "pending"}

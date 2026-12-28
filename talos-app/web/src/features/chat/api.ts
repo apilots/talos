@@ -205,8 +205,8 @@ export async function updateSessionPinned(sessionId: string, pinned: boolean) {
   return (await patchSession(sessionId, { pinned })).session;
 }
 
-export async function submitTurnInput(request: SubmitTurnInputRequest): Promise<SubmitTurnInputResponse> {
-  return (await getTalosClient({ sessionId: request.identity.sessionId })).turns.input(request);
+export async function submitTurnInput(request: SubmitTurnInputRequest, nodeId?: string): Promise<SubmitTurnInputResponse> {
+  return (await getTalosClient(nodeId ? { nodeId } : { sessionId: request.identity.sessionId })).turns.input(request);
 }
 
 export async function cancelActiveTurn(sessionId: string, turnId: string) {

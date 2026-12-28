@@ -137,6 +137,17 @@ pub fn valid_environment_context(context: &EnvironmentContext) -> bool {
 /// Callers authorize the selected node; network adapters additionally verify its lease
 /// and actor. Implementations own path validation and I/O, never product persistence.
 pub trait NodeEnvironment: Send + Sync {
+    /// Validate a successor without publication, or publish the committed fixed Primary.
+    fn prepare_successor(
+        &self,
+        _context: EnvironmentContext,
+        _params: crate::AgentDefinitionCreateParams,
+        _session_id: String,
+        _publish: bool,
+    ) -> AgentFuture<'_, AgentResult<talos_types::AgentDefinitionInfo>> {
+        Box::pin(async { Err(talos_error::TalosError::authorization_denied()) })
+    }
+
     /// Host-only candidates for local registration retirement. Never exposed over RPC.
     fn local_active_session_ids(&self) -> AgentFuture<'_, AgentResult<Vec<String>>> {
         Box::pin(async { Err(talos_error::TalosError::authorization_denied()) })

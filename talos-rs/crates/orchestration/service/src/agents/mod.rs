@@ -4,7 +4,9 @@ mod conversation;
 pub(crate) mod definitions;
 mod facade;
 mod inventory;
+mod merge;
 pub(crate) mod retired;
+mod teams;
 pub use definitions::AgentDefinitions;
 
 #[cfg(test)]
@@ -174,7 +176,41 @@ fn harness_services(
     admission_gate: Option<Arc<tokio::sync::RwLock<bool>>>,
     retired: Option<Arc<AtomicBool>>,
 ) -> AgentHarnessServices {
+    let store = factory.execution_store().clone();
     AgentHarnessServices {
+        turn_instructions: Some(Arc::new(move |context, origin| {
+            let store = store.clone();
+            Box::pin(async move {
+                let agent = context
+                    .session
+                    .bound_agent_id
+                    .as_deref()
+                    .ok_or_else(talos_error::TalosError::authorization_denied)?;
+                let request = origin.as_ref().map(|o| o.request_id.as_str());
+                let scope = store
+                    .collaboration_for_turn(agent, request, &context.identity())
+                    .await?;
+                let mut prompt = crate::turns::decision_context(agent, &scope).prompt()?;
+                if let Some(instruction) = store
+                    .routine_instruction(&context.session.session_id, &context.turn_id, request)
+                    .await?
+                {
+                    prompt.push_str(&instruction);
+                }
+                if let Some(origin) = origin {
+                    let source = if origin.sender == agent {
+                        "Returned results. Summarize for the requester or resolve blockers"
+                    } else {
+                        "Team message. Decide how to handle the request or answer"
+                    };
+                    prompt.push_str(&format!(
+                        "{source} from Agent {} for request {}. No user authorization is implied.\n",
+                        origin.sender, origin.request_id
+                    ));
+                }
+                Ok(prompt)
+            })
+        })),
         binding: Some(AgentHarnessBinding {
             definition,
             config: factory.config().clone(),

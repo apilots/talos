@@ -202,3 +202,102 @@ async fn timeline_notice_is_deduplicated_and_cleared_with_generation() {
         .positions
         .is_empty());
 }
+
+#[tokio::test]
+async fn primary_file_ids_only_include_direct_attachments_and_explicit_replies() {
+    use talos_agent_api::{AgentTurnRef, PrimaryTurnOutcomeKind as Kind, PrimaryTurnOutcomeNotice};
+    use talos_types::{AgentUserContent, AgentUserInput, SessionKind};
+    let directory = tempfile::tempdir().unwrap();
+    let store = SqliteExecutionStore::open(&directory.path().join("execution.sqlite"))
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO agents(agent_id,user_id,conversation_session_id) VALUES('g1','alice','session')")
+        .execute(&store.pool).await.unwrap();
+    let scope = AgentSessionContext {
+        session_kind: SessionKind::Primary,
+        bound_agent_id: Some("g1".into()),
+        ..session()
+    };
+    let input = agent_protocol::completed_agent_user_input(
+        "turn",
+        "message",
+        AgentUserInput {
+            content: vec![
+                AgentUserContent::File {
+                    file_id: "sent".into(),
+                },
+                AgentUserContent::Text {
+                    text: r#"{"fileId":"scratch"}"#.into(),
+                },
+            ],
+        },
+        1,
+    )
+    .unwrap();
+    let run = crate::execution::test_fixtures::run_command(&scope, None, input.clone());
+    store
+        .admit(
+            &scope,
+            &run,
+            vec![
+                event(1, AgentEventPayload::TurnStarted(AgentTurnStarted {})),
+                event(2, AgentEventPayload::MessageCompleted(input.clone())),
+            ],
+            &checkpoint(2),
+        )
+        .await
+        .unwrap();
+    for (kind, id) in [(Kind::Activity, "private"), (Kind::Reply, "shared")] {
+        let notice = TimelineSystemNotice::primary_outcome(
+            AgentTurnRef::new("session", "turn"),
+            2,
+            PrimaryTurnOutcomeNotice {
+                kind,
+                request_id: Some("turn".into()),
+                agent_ids: vec![],
+                file_ids: Some(vec![id.into(), id.into()]),
+                text: Some("Result".into()),
+                error: None,
+            },
+        );
+        store
+            .append_notice(&scope, 0, notice, Some(id.into()))
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        store.primary_file_ids(&scope).await.unwrap(),
+        std::collections::BTreeSet::from(["sent".to_owned(), "shared".to_owned()])
+    );
+    sqlx::query("UPDATE turn_admissions SET request_json=json_set(request_json,'$.params.agent_origin',json('{}'))")
+        .execute(&store.pool).await.unwrap();
+    assert_eq!(
+        store.primary_file_ids(&scope).await.unwrap(),
+        std::collections::BTreeSet::from(["shared".to_owned()])
+    );
+
+    // A successor inherits only the same public subset, even before its first reply.
+    sqlx::query("INSERT INTO agents(agent_id,user_id,conversation_session_id) VALUES('next','alice','successor')")
+        .execute(&store.pool).await.unwrap();
+    let next = AgentSessionContext {
+        session_id: "successor".into(),
+        bound_agent_id: Some("next".into()),
+        ..scope
+    };
+    let mut start = event(1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
+    start.identity.session_id.clone_from(&next.session_id);
+    let run = crate::execution::test_fixtures::run_command(&next, None, input);
+    store
+        .admit(&next, &run, vec![start], &checkpoint(1))
+        .await
+        .unwrap();
+    assert!(store.primary_file_ids(&next).await.unwrap().is_empty());
+    sqlx::query("UPDATE agents SET retired=1,merged_into_agent_id='next' WHERE agent_id='g1'")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.primary_file_ids(&next).await.unwrap(),
+        std::collections::BTreeSet::from(["shared".to_owned()])
+    );
+}

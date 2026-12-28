@@ -53,7 +53,12 @@ fn skills_service_lists_suggests_reads_and_resolves_from_configured_roots() {
         .map(|skill| skill.name.as_str())
         .collect();
     names.sort_unstable();
-    assert_eq!(names, vec!["goal", "loop", "review"]);
+    let mut expected = talos_skills::builtin_skills()
+        .map(|skill| skill.name)
+        .collect::<Vec<_>>();
+    expected.push("review");
+    expected.sort_unstable();
+    assert_eq!(names, expected);
     let review = listed
         .skills
         .iter()
@@ -61,11 +66,11 @@ fn skills_service_lists_suggests_reads_and_resolves_from_configured_roots() {
         .unwrap();
     assert_eq!(review.scope, talos_types::SkillScope::External);
     assert_eq!(review.path, skill_root.join("SKILL.md"));
-    for builtin in talos_skills::builtin_automation_skills() {
+    for builtin in talos_skills::builtin_skills() {
         let skill = listed
             .skills
             .iter()
-            .find(|skill| skill.name == builtin.mode.skill_name())
+            .find(|skill| skill.name == builtin.name)
             .unwrap();
         assert_eq!(skill.scope, talos_types::SkillScope::System);
         assert!(skill.read_only && skill.enabled);
@@ -83,7 +88,7 @@ fn skills_service_lists_suggests_reads_and_resolves_from_configured_roots() {
     assert_eq!(suggestions[0].path, skill_root.join("SKILL.md"));
     assert!(suggestions
         .iter()
-        .all(|skill| ["goal", "loop", "review"].contains(&skill.name.as_str())));
+        .all(|skill| expected.contains(&skill.name.as_str())));
 
     let document = service
         .read_document(&SkillSelector::by_path(skill_root.join("SKILL.md")))

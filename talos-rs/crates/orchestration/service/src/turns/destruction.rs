@@ -14,6 +14,11 @@ impl TurnService {
             .ensure_execution_supported(&session.id)
             .await?;
         let (context, source) = self.ensure_session_idle(session).await?;
+        if let Some(store) = &self.core.execution_store {
+            store
+                .ensure_swarm_source_idle(&session.id, source.history_generation)
+                .await?;
+        }
         self.deliver_events(&context).await?;
         self.settle_product_before_destruction(&session.id).await?;
         Ok(source)

@@ -42,9 +42,9 @@ pub use port::{AgentFuture, AgentHarness, MemoryUsageObserver};
 pub use reducer::AgentEventReducer;
 pub use run::{
     AgentAdmission, AgentAdmissionPermit, AgentAdmissionUnconfirmed, AgentCommandIdentity,
-    AgentInputParams, AgentInterruptParams, AgentProgressEventReceiver, AgentRunExecution,
-    AgentRunIntent, AgentRunParams, AgentRunSettlement, AgentRunSettlementReceiver,
-    SessionInputOrigin,
+    AgentInputOrigin, AgentInputParams, AgentInterruptParams, AgentProgressEventReceiver,
+    AgentRunExecution, AgentRunIntent, AgentRunParams, AgentRunSettlement,
+    AgentRunSettlementReceiver, SessionInputOrigin,
 };
 
 #[derive(Debug, Default, Clone)]

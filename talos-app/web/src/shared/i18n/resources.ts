@@ -11,6 +11,7 @@ import { errorResources } from "./errorResources";
 import { filesResources } from "./filesResources";
 import { mcpResources } from "./mcpResources";
 import { modelSettingsResources } from "./modelSettings";
+import { swarmResources } from "./swarmResources";
 import { settingsResources } from "./settingsResources";
 import { sessionSendApprovalResources, userActionDockResources, userFormResources } from "./userActionResources";
 import { webPreviewResources } from "./webPreviewResources";
@@ -18,6 +19,7 @@ import { webPreviewResources } from "./webPreviewResources";
 export const resources = {
   en: {
     agents: agentResources.en,
+    swarm: swarmResources.en,
     automation: automationResources.en,
     tracing: tracingResources.en,
     computers: computerResources.en,
@@ -480,6 +482,7 @@ export const resources = {
   },
   "zh-CN": {
     agents: agentResources.zh,
+    swarm: swarmResources.zh,
     automation: automationResources.zh,
     tracing: tracingResources.zh,
     computers: computerResources["zh-CN"],

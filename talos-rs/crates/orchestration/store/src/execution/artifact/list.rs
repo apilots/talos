@@ -21,8 +21,15 @@ impl SqliteExecutionStore {
              o.owner_user_id=s.user_id AND o.generation=s.generation
              JOIN artifact_revisions r ON r.publication=o.publication AND
              r.owner_user_id=o.owner_user_id
-             WHERE s.session_key=? AND s.settings IS NOT NULL AND s.retired=0 AND
-             r.deleted_at IS NULL",
+             WHERE s.session_key IN (
+                 SELECT ?1 UNION ALL
+                 SELECT i.session_id FROM agents a
+                 JOIN inherited_agent_sessions i ON i.owner=a.agent_id AND i.user_id=a.user_id
+                 JOIN sessions source ON source.session_key=i.session_id AND source.user_id=i.user_id
+                 WHERE a.conversation_session_id=?1 AND source.kind='primary'
+             ) AND s.settings IS NOT NULL AND s.retired=0 AND
+             NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=s.session_key)
+             AND r.deleted_at IS NULL",
         )
         .bind(session_id)
         .fetch_all(&self.pool)
@@ -46,7 +53,8 @@ impl SqliteExecutionStore {
             Some(
                 sqlx::query_scalar(
                     "SELECT generation FROM sessions
-             WHERE session_key=? AND user_id=? AND retired=0 AND settings IS NOT NULL",
+                     WHERE session_key=? AND user_id=? AND retired=0 AND settings IS NOT NULL
+                     AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key)",
                 )
                 .bind(id)
                 .bind(owner)
@@ -91,10 +99,13 @@ impl SqliteExecutionStore {
              p.user_id=a.owner_user_id
              LEFT JOIN sessions s ON s.session_key=a.session_id AND
              s.generation=a.generation AND s.user_id=a.owner_user_id
-             AND s.settings IS NOT NULL AND s.retired=0 AND s.read_only=0
+             AND s.settings IS NOT NULL AND s.retired=0
+             AND (s.read_only=0 OR (s.kind='primary' AND EXISTS (
+                 SELECT 1 FROM inherited_agent_sessions i
+                 WHERE i.session_id=s.session_key AND i.user_id=s.user_id)))
              LEFT JOIN agents ag ON ag.agent_id=a.agent_id AND ag.user_id IN ('',a.owner_user_id)
              AND ag.conversation_session_id=COALESCE(s.tree_root_session_id,s.session_key)
-             AND ag.pending=0 AND ag.retired=0 ",
+             AND ag.pending=0 AND (ag.retired=0 OR (s.read_only=1 AND ag.merged_into_agent_id IS NOT NULL)) ",
         );
         if let Some(id) = &q.session_id {
             sql.push(

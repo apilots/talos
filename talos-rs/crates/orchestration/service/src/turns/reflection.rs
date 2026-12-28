@@ -92,6 +92,7 @@ impl UserWorkspaceMemoryReflection {
                     definition.provider_kind != talos_types::AgentProviderKind::Kernel
                 })
             || context.identity() != event.identity
+            || context.session.session_kind != talos_types::SessionKind::Standard
             || !matches!(context.tree_identity, SessionTreeIdentity::Primary)
             || !reflection_is_eligible(event)
         {
@@ -103,7 +104,12 @@ impl UserWorkspaceMemoryReflection {
             .expect("Execution config lock poisoned")
             .memory
             .reflection_enabled;
-        if !reflection_enabled {
+        if !reflection_enabled
+            || self
+                .history
+                .is_swarm_private_session(&event.identity.session_id)
+                .await?
+        {
             return Ok(());
         }
         if self

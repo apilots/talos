@@ -52,3 +52,37 @@ it("shows initial waiting only for the Loop's exact original queue item without 
   fireEvent.click(screen.getByRole("button", { name: "Cancel Loop" }));
   expect(automation.execute).toHaveBeenCalledExactlyOnceWith({ target: "loop", action: { type: "clear", loopId: "loop-1" } });
 });
+
+it("hides automation rows and queued Loop placeholders in Agent chat while preserving user queue rows and canonical reorder IDs", async () => {
+  const reorder = vi.fn().mockResolvedValue(undefined);
+  const automation = automationController({ tasks: [{ type: "loop", value: loop() }], error: "Hidden automation error" });
+  const loopOnlyQueue: MessageQueue = {
+    revision: 1,
+    maxMessages: 10,
+    messages: [{ id: "auto-1", source: { type: "loop", loopId: "loop-1", occurrenceId: "occ-1" }, input: { content: [{ type: "text", text: "Check CI" }] } }],
+  };
+  const baseController = { activeTurnId: "turn-1", reorder, steer: vi.fn(), start: vi.fn(), update: vi.fn(), delete: vi.fn() };
+  const view = render(<WaitingMessages hideAutomationRows automation={automation} controller={{ ...baseController, queue: loopOnlyQueue }} />);
+  expect(screen.queryByTestId("waiting-messages")).not.toBeInTheDocument();
+
+  view.rerender(<WaitingMessages hideAutomationRows automation={automation} controller={{
+    ...baseController,
+    queue: {
+      revision: 3,
+      maxMessages: 10,
+      messages: [
+        { id: "human-1", source: { type: "user" }, input: { content: [{ type: "text", text: "First user note" }] } },
+        { id: "auto-1", source: { type: "loop", loopId: "loop-1", occurrenceId: "occ-1" }, input: { content: [{ type: "text", text: "Check CI" }] } },
+        { id: "human-2", source: { type: "user" }, input: { content: [{ type: "text", text: "Second user note" }] } },
+      ],
+    },
+  }} />);
+  expect(screen.queryByText("Check CI")).not.toBeInTheDocument();
+  expect(screen.queryByText("Hidden automation error")).not.toBeInTheDocument();
+  expect(screen.getByText("First user note")).toBeVisible();
+  expect(screen.getByText("Second user note")).toBeVisible();
+  expect(screen.getByText("2/10")).toBeVisible();
+  fireEvent.pointerDown(screen.getAllByRole("button", { name: "More message actions" })[0], { button: 0, ctrlKey: false });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Move down" }));
+  expect(reorder).toHaveBeenCalledWith(["human-2", "auto-1", "human-1"]);
+});

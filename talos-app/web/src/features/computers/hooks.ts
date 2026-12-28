@@ -28,12 +28,12 @@ function useServerCapabilities(enabled: boolean) {
     queryFn: async (): Promise<AppProtocol.ServerCapabilities> => {
       const server = await getTalosClient({ service: "server" });
       if (typeof server.capabilities?.read !== "function") {
-        return { relay: false, sessionArtifacts: false };
+        return { relay: false, sessionArtifacts: false, swarm: false };
       }
       try {
         return await server.capabilities.read();
       } catch {
-        return { relay: false, sessionArtifacts: false };
+        return { relay: false, sessionArtifacts: false, swarm: false };
       }
     },
     enabled,

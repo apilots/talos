@@ -1,155 +1,66 @@
-# 3 · Outcome rules and user decisions
+# 3 · Work outcomes and Session continuity
 
-[Agent Work](design.md) · [Owner #295](https://github.com/apilots/talos/issues/295) · [Events](events.md) · [Persistence](recovery.md)
+[Overview](design.md) · [Primary Turns](events.md) · [Recovery](recovery.md)
 
-A `WorkOutcomeRule` tells `AgentWorkService` what to do once a specific work revision reaches a given outcome. It binds that condition to one authorized action. For example, when B completes the proposal, wake A once to review it. Only `Wake` asks `TurnService` for a **new Turn in the source Session**.
+## Execution and settlement
 
-The existing [`AgentContinuationRef`](../../talos-rs/crates/common/agent-api/src/continuation.rs) stays private to the Worker. It lets the Provider resume the **same Turn** after user input. Never store that reference on the work.
+Only the deciding Primary can reserve its own Work. Service resolves the Agent’s Workspace, Provider, authorized project and permissions. The [shared Harness](modules.md#execution-boundary) admits the Turn under the same capacity and execution rules as a Standard Session. A peer receives the agreed result without owning a mirror Session. Subagent outcomes stay within the Work tree until its root settles.
 
-## A can finish its Turn before B starts
+Use the [settled root checkpoint](modules.md#settlement-order) and verify the Work revision. Share only the pure, bounded final-text extraction from [Subagent projection](../../talos-rs/crates/agent/harness/src/subagent/projection.rs) via common message types. Keep Subagent snapshots private. Check the stop reason separately. Work output supplies evidence and never issues commands.
 
-```mermaid
-sequenceDiagram
-    actor U as User
-    participant A as Agent A
-    participant W as AgentWorkService
-    participant T as TurnService
-    participant B as Agent B
-    participant C as Agent C
-    U->>A: Propose a fix, review evidence and report
-    A->>W: Propose delegation to B and review
-    W-->>U: Request exact approval via A’s pending action
-    U->>T: Approve the pending action
-    T->>A: Resume the same Tool call
-    A->>W: Retry with the committed decision
-    W-->>A: Work and outcome rule saved
-    Note over A: A1 ends
-    W->>T: Submit B's delivery
-    T->>B: Start Turn in B's execution Session
-    B-->>T: Committed proposal and evidence
-    T-->>W: Reconcile B's result
-    W->>T: Claim review once and submit Wake
-    T->>A: Start A2 in the source Session
-    A->>W: Propose delegation to C and summary
-    W-->>U: Request new approval via A’s pending action
-    U->>T: Approve the pending action
-    T->>A: Resume the same Tool call
-    A->>W: Retry with the committed decision
-    W-->>A: Work and outcome rule saved
-    Note over A: A2 ends
-    W->>T: Submit C's delivery
-    T->>C: Review supplied regression results
-    C-->>T: Committed test assessment
-    T-->>W: Reconcile C's result
-    W->>T: Claim summary once and submit Wake
-    T->>A: Start A3 in the source Session
-    A-->>U: Report the fix and test outcome
-```
+| Evidence | Effect |
+| --- | --- |
+| Running or live UserAction | Show progress or waiting. Resume the original responder only. Keep sensitive input private |
+| Settled answer | Save the bounded outcome and selected file references. Preserve full details in Work |
+| Failure, refusal, missing output, limit or uncertain external effect | Report the blocker. Check actual effects before retry or reassignment |
+| Stop requested | Cancel pending steps. Request active Turn interruption. Report cancellation only after confirmation and preserve completed effects |
 
-The user authorized both delegations and both wakes. A1, A2 and A3 are distinct Turns in the same Session. The original `AgentTurnRef` records where the delegation began. A1 can end without keeping a model connection open or polling B. The fixed conversation can show a card where permitted. It cannot replace the source Session.
+[ACP completion](../../talos-rs/crates/agent/provider-acp/src/output.rs) can collapse a refusal and a normal stop into the same signal. A completed Turn alone proves neither external success nor approval. Retain available evidence and report uncertainty.
 
-## Registration and response policy
+## Returning to Primary
 
-The `create` action of `agent_work` takes a target Agent, bounded brief, completion criteria, selected evidence and proposed outcome actions. The Tool takes `AgentCaller` and the call ID from `ToolContext`. `AgentWorkService` checks the selected Agent against the committed mention and requests approval for the complete operation. Without a mention, the user must confirm the resolved Agent in that approval. Never infer an ID from a name. A retry returns the original work ID and execution Session. A saved delegation confirms the objective and chosen action. A [delivery receipt](communication.md) confirms enqueue. Worker admission confirms the Turn.
+Commit each outcome once by original request, branch, revision and settled Turn. The last outstanding branch reserves one summary Turn on the coordinating Primary in that same write. Local Work always returns to its owner first. Only the Primary decides what to report to a peer or user. Use [trusted delivery](events.md#trusted-origin) for every return. Activity reads committed state.
 
-Use `list` and `read` for passive inspection. An `objective` change via `revise` checks the work ID and expected revision. In one transaction increment the objective revision, expire old decisions and rules, record `Revised`, register the newly authorized actions and reserve [delivery](communication.md) to the same execution Session. A plain send cannot revise work. Never carry over a consumed wake. A card choice that requests review in A targets the saved origin instead.
+- Reuse [TurnBeforeCommit](../../talos-rs/crates/agent/harness/src/context.rs) as [automation does](../../talos-rs/crates/orchestration/service/src/automation/goals.rs). Under destination ownership recheck scope, generation, route, open request, revision, stop and user priority before admission. [Replay](../../talos-rs/crates/agent/harness/src/admission.rs) can precede this hook. Check current authority before returning a receipt or disclosing a result.
+- Respect [settlement order](modules.md#settlement-order). Leave busy, waiting or user-queued destinations pending. Never steer a Primary with peer input or Work output. Recheck on release, queue drain and recovery. Missing a wake cannot lose a result.
+- An unavailable recipient or definitive rejection closes that branch with a visible blocker. Reconcile uncertain effects before another decision. A revoked route returns only the disposition.
 
-The example asks B for a proposal using supplied evidence, without repository access. The client passes the same fields without the Tool action tag. Optional `evidence` contains authorized message references. Optional `onCompleted`, `onFailed` and `onCancelled` select actions. Require `instruction` for `wake` and reject it for other actions. A reviews the patch and test evidence. The [completion criterion](events.md#deriving-a-business-outcome) identifies what B owes.
+### Work input
 
-```json
-{
-  "action": "create",
-  "agent": { "nodeId": "embedded", "agentId": "developer-b" },
-  "completion": "reply",
-  "task": "Return a proposed login fix and the available test evidence.",
-  "onCompleted": {
-    "action": "wake",
-    "instruction": "Review the patch. If it satisfies the request, ask C to assess the supplied regression results."
-  },
-  "onFailed": { "action": "askUser" }
-}
-```
+Steer is the default for `continue` on running Work. Only its owning Primary can direct it. Peer requests still go to the recipient's Primary. Bind each brief to its originating request, ordered input IDs, action index and expected Work revision. Coalesce only unclaimed changes to that same brief. Once claimed, freeze the command payload. Later changes get a new revision. Preserve original messages and attribution in Primary.
 
-| Action | User-visible effect | Model execution in A |
-| --- | --- | --- |
-| `Record` | Update accessible work state quietly | None |
-| `Notify` (default) | Highlight the attributed result or blocker on the card | None |
-| `AskUser` | Show the result and offer review or a request for changes | Only a later explicit choice may submit new work |
-| `Wake` | Queue the authorized next instruction with bounded evidence | One fresh Turn when eligible |
+- **Running.** Use the existing [Turn input path](../../talos-rs/crates/orchestration/service/src/turns/input.rs) for the exact Work Session, generation and Turn. Share [`admit_input`](../../talos-rs/crates/agent/harness/src/settlement.rs) with the existing Steer path. Revalidate ownership, revision, stop and the exact active Turn under the input reservation. Serialize with stop and revision changes through the durable admission commit. Release before waiting for Provider delivery. Use the [stable TurnInput identity](events.md#trusted-origin). Send one combined update without interrupting or creating another Turn. Record admission against that Turn. [Durable admission](../../talos-rs/crates/agent/harness/src/invocation/input.rs) precedes Provider delivery. A replay proves admission only. Keep [Kernel](../../talos-rs/crates/agent/provider-kernel/src/execution.rs) and [ACP](../../talos-rs/crates/agent/provider-acp/src/session/turn.rs) input checks. Never impersonate a user or change the user's chat settings.
+- **Idle or unsupported.** Start one Turn in the same Session when idle. If capability checks reject Steer before admission or the Turn ends before admission, retain the undelivered brief on the existing pending action until idle. Check the original TurnInput command before switching to TurnSubmission. Record the choice on the same pending revision before starting. An uncertain acknowledgement never justifies a duplicate start.
+- **Rejected after admission.** If the [Provider rejects delivery](../../talos-rs/crates/agent/provider-acp/src/session/turn.rs) or receipt is uncertain, preserve the original effects and report the failed or uncertain update. Reconcile the Turn before a fresh decision. Never mark the revision executed or replay the brief automatically.
+- **Waiting or stopped.** While a delegated Work waits for input, expose its responder Session ID through the existing delegation query. Show the pending action in the requesting Primary via the redacted active Turn snapshot. Submit the answer against the original Session, Turn and action ID. Never replay the private transcript. Stop takes precedence and invalidates pending updates. Never batch controls or automation activation with task text.
 
-Store one `WorkOutcomeRule` value per terminal outcome on `WorkRecord` for the current objective revision. Each has an immutable ID and one authorized action. Omission defaults to `Notify` where allowed, otherwise `Record`. At settlement select the matching rule once. Record the applied rule ID against the terminal event and reserve any wake atomically. If capacity is exhausted, retain the terminal event and [retry the unapplied rule](recovery.md#local-ownership-and-atomicity). Refreshing a card has no side effects.
+Only a result covering the latest accepted instructions can finish the revised task. Preserve earlier outcomes while an update is pending. A completed deliverable can continue in its original Session under a new request.
 
-`TalosService` resolves `AgentRef` on the authorized local Computer before [exact approval](communication.md#one-boundary-for-reads-and-sends).
+### Parallel work and review
 
-A claimed `Wake` creates an automatic execution request with [`WorkTriggerSource::OutcomeRule`](events.md). Its `outcomeRuleId` identifies the rule that requested the Turn. If A2 then delegates to C, C's request has source `Agent` with A’s identity. A user choosing a follow-up on an `AskUser` card initiates a `User` request.
+- Track each recipient or local brief by its index in the accepted action. Only the latest revision of each branch contributes. Show blockers promptly. Record each outcome once. A clarification needs an immediate response and leaves the branch open. A failed branch can be retried or reassigned through a fresh authorized decision. Preserve successful results and ignore late replies from replaced branches.
+- For independent review, send an ordinary request with the exact completed revision and permitted evidence. The reviewer decides how to inspect it. Return findings along the same path. If the user required review, report missing or failed review and require fresh findings after changes. A result never authorizes publication. Keep any required user approval on its existing live action. No separate review state machine.
 
-A separate B → A message that passes [cycle checks](communication.md#causal-limits) can arrive before or after the wake. Preserve each operation's own identity and deduplication key. A message cannot claim an outcome rule, and handling a completion must never synthesize a second send on B's behalf. If the user only wants automatic review, register one wake and skip any redundant executable completion message.
+### Cancellation
 
-`AskUser` is a card prompt. To request review in A, issue an explicit `turn/start` in the saved source Session. To request changes from B, use `agentWork/revise` with `objective`. Reuse the request ID on retry. Neither operation answers a suspended Tool call or accepts a proposal.
+Accept an authenticated stop by request ID and optional branch even when the initiating Primary has no active Turn. Only a verified user control can interrupt a request. A model cannot infer permission to stop from text. Persist the stop first. Invalidate outstanding starts, updates and returns for that scope. Follow existing request links to cancel only unfinished dependent work. A peer receives a scoped cancellation for the original request, never authority over another Agent's Session.
 
-```mermaid
-flowchart TD
-    E["Verified work change"] --> R{"Is there an approved action for this outcome?"}
-    R -->|"No"| P["Update work view only"]
-    R -->|"Yes"| D{"Approved action"}
-    D -->|"Record"| P
-    D -->|"Notify"| N["Highlight the card once"]
-    D -->|"AskUser"| Q["Show decision card"]
-    Q -->|"User selects review"| U["Explicit turn/start in A"]
-    D -->|"Wake"| G{"Source Session still authorized?"}
-    G -->|"No"| S["Block or cancel with reason"]
-    G -->|"Yes"| B["Build input within the token limit"]
-    B -->|"OutcomeRule"| T["Submit through TalosService"]
-    U -->|"User"| T
-```
+Use [Turn interruption](../../talos-rs/crates/orchestration/service/src/turns/interrupt.rs) only for a matching active Turn. A newly admitted unrelated Turn is untouched. If admission raced the stop, reconcile its command before reporting the outcome. Confirm interruption or surface uncertainty. Preserve completed effects, close cancelled branches once and let unaffected siblings finish. A repeated stop returns the recorded disposition.
 
-### Two different kinds of waiting
+## Recall after compaction
 
-Render the [`PendingUserAction`](../../talos-rs/crates/common/types/src/user_action.rs) from `AgentPendingInput::UserAction`. Show the controls defined by its parameters. The card sends [`SubmitTurnInput::UserActionResponse`](../../talos-rs/crates/common/agent-api/src/turn_api.rs) for the original Session, Turn and action. [TurnService](../../talos-rs/crates/orchestration/service/src/turn/user_action_resume.rs) validates the response and the Worker resumes that Turn via `RespondUserAction`. For [`Message` waits](../../talos-rs/crates/agent/harness/src/invocation/recording.rs), show a blocker with the original Session link and no approval controls. Other work can continue. Use forms for non-secret parameters and trusted sign-in for credentials, codes and passkeys.
+- **Primary.** Reuse [history paging](../../talos-rs/crates/orchestration/service/src/sessions/history.rs), normal Session compaction and [Workspace Memory](../../docs/architecture/MEMORY_ARCHITECTURE.md). Retain user constraints, attribution and task references in the bounded context. Read current state from Store after compaction. Do not rebuild a second transcript.
+- **History lookup.** Resolve explicit references, then combine recent tasks with bounded Store matches on titles, objectives and summaries. Reuse [catalog filtering](../../talos-rs/crates/orchestration/store/src/execution/catalog/session_list.rs) within authorized Work queries. Deduplicate by Work ID. If evidence is insufficient, ask for a selection. The owner can read a bounded history page. Peers get only shared results.
+- **Memory scope.** Reuse [Session-scoped search](../../talos-rs/crates/orchestration/service/src/workspace/memory/session_search.rs) and [`memory_session`](../../talos-rs/crates/orchestration/store/src/execution/catalog/session_list.rs) for authorized workspace memory. Derive user, workspace and project from the Session. A project-free Primary cannot borrow a Work project for ranking or access. Keep optional query rewriting separate from decisions. Never send private briefs or peer transcripts to it. Work recall uses explicit Work history and summaries. No Team memory or separate Agent index.
+- **Provider limits.** Respect [native compaction](../../talos-rs/crates/agent/provider-acp/src/session.rs) and [reflection support](../../talos-rs/crates/app/talos-base/src/assembly/hooks.rs). [Reflection](../../talos-rs/crates/orchestration/service/src/turns/reflection.rs) and [Dream](../../talos-rs/crates/orchestration/store/src/execution/dream.rs) must skip Work trees. For Primary consume only the [settled user-facing conversation](recovery.md#primary-history). Skip any reader limited to raw execution events. Apply these rules before [Dream selection and consolidation](../../talos-rs/crates/orchestration/service/src/sessions/dream.rs), including a direct Session request. Never send ACP transcripts to a Kernel model for reflection.
+- **Attachments.** Use existing Session attachment handling and respect Provider input capabilities. Reference authorized files when delegating. Reuse [file listing](../../talos-rs/crates/app/talos-files/src/service.rs) with [session file IDs](../../talos-rs/crates/orchestration/store/src/file/store.rs) for public Primary attachments and explicitly delivered outputs, including authorized inherited results. Supply that set directly. The [raw event scan](../../talos-rs/crates/app/talos-files/src/catalog.rs) also collects private references. Filter and deduplicate before paging. Recheck access on read. Never publish scratch files.
 
-```mermaid
-sequenceDiagram
-    actor U as User
-    participant Card as Work card
-    participant W as AgentWorkService
-    participant T as TurnService
-    participant B as Worker
-    alt B has a live user action
-        B-->>T: WaitingForInput
-        T-->>W: PendingUserAction and AgentTurnRef
-        W-->>Card: Show original request
-        U->>Card: Approve or deny
-        Card->>T: SubmitTurnInput via TalosService
-        T->>B: RespondUserAction after validation
-        B->>B: Verify action and resume the same Turn
-    else B finished and a decision is optional
-        W-->>Card: Show result and choices
-        U->>Card: Request changes from B
-        Card->>W: Revise objective via TalosService
-        W->>T: Submit a new authorized delivery
-        T->>B: Start a new Turn when eligible
-    end
-```
+## Goal and Loop
 
-## What survives history compaction
+[Global Automation and Agent Routines](design.md#routines) use the same [SessionAutomationService](../../talos-rs/crates/orchestration/service/src/automation/session.rs), definitions, controls and budgets. Keep Standard behavior. Only the fixed Primary owns an Agent's Routines. Exclude Work, archived roots and children from [list and binding validation](../../talos-rs/crates/orchestration/store/src/automation/goal_loop.rs), creation and scheduling. A root identity alone cannot establish eligibility.
 
-Keep the source `AgentRef`, Session ID and generation, originating `AgentTurnRef` if any, objective, evidence and [delivery chain](communication.md#causal-limits) on the work. Each rule retains just its ID, outcome, action, optional instruction and approval with its cancellation boundary. Reuse the work binding when constructing a wake.
-
-An `outcome` change via `revise` compares the existing rule ID and replaces it with a fresh ID after authorization. Change `Wake` to `Record` to suppress it. Reject stale rules and edits after a terminal outcome. This never restarts B. A new objective invalidates unadmitted wakes from previous revisions. Unrelated messages change neither the objective nor its rules.
-
-```mermaid
-flowchart TD
-    O["Original objective and next instruction"] --> Build["Assemble input for the new Turn"]
-    S["Current work state and user corrections"] --> Build
-    E["Attributed result and evidence references"] --> Build
-    H["Selected canonical history"] --> Build
-    Build --> Validate["Check scope, revision and token budget"]
-    Validate --> New["New Turn in source Session"]
-    New -->|"Read Tool available"| Read["Authorized read without waking B"]
-```
-
-Keep instructions separate from quoted Agent or external data. Proposed starting limits are 4,000 UTF-8 bytes per brief and 1,000 per result summary, subject to the total model input budget. Truncate with authorized evidence links only where the recipient can read them. If an Agent cannot read the linked evidence and needs it to proceed, keep the result on the card and explain why no Turn started. A's other conversation does not flow into B. If A is busy or waiting for approval, keep the wake queued without steering. Revalidate user corrections and cancellation after that wait. Stop if the source Session history generation changed.
-
-## Waiting for several Agents in a later milestone
-
-Phase one accepts a single target per delegation. Reject `All` until a batch registration API can atomically bind a nonempty set of work revisions to one action. The future rule must wait for all terminal results, including failure and cancellation, and expire on a revision change. No aggregate table, public variant or coordinator is required today.
+1. **Activate explicitly.** Use existing user [automation actions](../../talos-rs/crates/orchestration/service/src/automation/user.rs) from Routines. In Agent chat route explicit Goal or Loop shortcuts to those controls. If parameters need clarification, show the prefilled form for user confirmation. Honor busy checks, one unfinished Goal and Goal/Loop exclusion. Ordinary delegation, peer input and Work results cannot create automation.
+2. **Trigger.** Bind the originating Primary Turn to the Goal ID and objective revision or Loop ID, configuration revision and occurrence. Supply the trusted instruction as decision context. Do not inject the [Goal](../../talos-rs/crates/action/skills/builtins/goal/SKILL.md) or [Loop](../../talos-rs/crates/action/skills/builtins/loop/SKILL.md) Skill instructions requiring native Tool calls into a restricted Primary. Keep the same decision schema for Kernel and ACP.
+3. **Defer.** Reserve [Primary receipts](../../talos-rs/crates/orchestration/store/src/execution/automation/receipts.rs) for Primary settlement. Exclude them before pagination in the generic receipt scan, including manual resume. Under the existing automation lock consume each receipt once, recording a direct disposition, failure or a link to the committed delegated request. Save the link on the existing definition before clearing the receipt and make the handoff replayable. [Goal continuation](../../talos-rs/crates/orchestration/service/src/automation/goals.rs), Loop repair and [scheduling](../../talos-rs/crates/orchestration/service/src/automation/scheduler.rs) skip that occurrence while either receipt or link exists. A handoff cannot trigger `NoProgress`, `MissingDecision` or an early wake. Release the Turn lease for user input.
+4. **Resolve once.** Only the originating Primary's final `reply` may provide Goal evidence or a model-decided Loop delay or stop. Extend [automation settlement](../../talos-rs/crates/orchestration/service/src/automation/settlement.rs) to validate the original occurrence, current revision and exact settled return Turn against the saved request. Share [validation](../../talos-rs/crates/orchestration/service/src/automation/actions.rs) while retaining the live Tool's running-caller requirement. Clear the pending reference with the disposition. Compute fixed intervals from logical completion.
+5. **Account and interrupt.** Extend [usage accounting](../../talos-rs/crates/orchestration/store/src/execution/automation/facts.rs) to resolve the Goal's owning Session and ID from the trusted link. Apply only the unaccounted token delta per linked Primary and local Work Turn. A peer summary never charges reported usage again. Honor budget, waiting, failure and cancellation rules. Resolve invalid decisions visibly. Edit, stop and clear invalidate the old link and prevent stale returns from advancing the schedule.

@@ -91,9 +91,10 @@ impl SqliteExecutionAutomationStore {
             }
         }
         let update = sqlx::query(
-            "UPDATE automation_definitions SET body=? WHERE id=? AND kind='goal' AND body=?",
+            "UPDATE automation_definitions SET body=?,pending_turn_id=CASE WHEN ? THEN NULL ELSE pending_turn_id END WHERE id=? AND kind='goal' AND body=?",
         )
         .bind(encode(next)?)
+        .bind(next.status != GoalStatus::Active || next.objective_revision != previous.objective_revision)
         .bind(&previous.id)
         .bind(encode(previous)?)
         .execute(&mut *tx)
@@ -101,6 +102,27 @@ impl SqliteExecutionAutomationStore {
         .map_err(database_error)?;
         if update.rows_affected() != 1 {
             return Err(conflict());
+        }
+        // The terminal decision has already committed its branches. If that
+        // Turn spent the remaining budget, fence them before acknowledging
+        // the source event makes them dispatchable.
+        if next.pause_reason == Some(talos_types::GoalPauseReason::BudgetExhausted) {
+            sqlx::query(
+                "UPDATE agent_operations SET state='stopped' WHERE state='pending'
+                 AND source_offset IN (
+                     SELECT d.source_offset FROM agent_decisions d
+                     JOIN execution_events e ON e.event_offset=d.source_offset
+                     JOIN sessions s ON s.session_key=e.session_id AND s.generation=e.generation
+                     JOIN agent_session_roots r ON r.session_id=s.session_key
+                     JOIN agents a ON a.agent_id=r.agent_id
+                     WHERE d.request_id=? AND a.conversation_session_id=? AND e.settled=0
+                 )",
+            )
+            .bind(&previous.latest_turn_id)
+            .bind(&previous.session_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
         }
         tx.commit().await.map_err(database_error)
     }
@@ -118,10 +140,21 @@ impl SqliteExecutionAutomationStore {
         if next.status == LoopStatus::Active {
             ensure_mode(&mut tx, &next.session_id, "loop").await?;
         }
-        let update=sqlx::query("UPDATE automation_definitions SET body=?,pending_turn_id=CASE WHEN ? THEN NULL ELSE pending_turn_id END WHERE id=? AND kind='loop' AND body=? AND cleared=0")
-            .bind(encode(next)?).bind(next.next_due_at.is_some() || next.status!=LoopStatus::Active)
-            .bind(&previous.id).bind(encode(previous)?)
-            .execute(&mut *tx).await.map_err(database_error)?;
+        let update = sqlx::query(
+            "UPDATE automation_definitions SET body=?,pending_turn_id=CASE
+             WHEN ? OR (? AND EXISTS(SELECT 1 FROM sessions
+                 WHERE session_key=automation_definitions.session_id AND kind='primary'))
+             THEN NULL ELSE pending_turn_id END
+             WHERE id=? AND kind='loop' AND body=? AND cleared=0",
+        )
+        .bind(encode(next)?)
+        .bind(next.next_due_at.is_some() || next.status != LoopStatus::Active)
+        .bind(next.config_revision != previous.config_revision)
+        .bind(&previous.id)
+        .bind(encode(previous)?)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
         if update.rows_affected() != 1 {
             return Err(conflict());
         }
@@ -172,10 +205,11 @@ pub(in crate::execution) async fn admit(
 ) -> TalosResult<()> {
     let changed=match origin {
         AutomationTurnOrigin::Goal{goal_id,objective_revision}=>{
-            sqlx::query("UPDATE automation_definitions SET body=json_set(body,'$.latestTurnId',?)
-                WHERE id=? AND session_id=? AND kind='goal' AND status='active'
+            sqlx::query("UPDATE automation_definitions SET body=json_set(body,'$.latestTurnId',?),
+                pending_turn_id=CASE WHEN EXISTS(SELECT 1 FROM sessions WHERE session_key=automation_definitions.session_id AND kind='primary') THEN ? END
+                WHERE id=? AND session_id=? AND kind='goal' AND status='active' AND pending_turn_id IS NULL
                 AND json_extract(body,'$.objectiveRevision')=?")
-                .bind(&turn.turn_id).bind(goal_id).bind(&turn.session_id)
+                .bind(&turn.turn_id).bind(&turn.turn_id).bind(goal_id).bind(&turn.session_id)
                 .bind(i64::try_from(*objective_revision).map_err(|_|conflict())?)
                 .execute(&mut **tx).await.map_err(database_error)?
         }

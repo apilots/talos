@@ -95,6 +95,7 @@ enum ProjectRoot {
 pub struct ToolContext {
     session_id: String,
     turn_id: Option<String>,
+    session_kind: Option<talos_types::SessionKind>,
     provider_kind: Option<talos_types::AgentProviderKind>,
     bound_agent_id: Option<String>,
     user_id: String,
@@ -200,6 +201,7 @@ impl ToolContext {
         Self {
             session_id: session_id.clone(),
             turn_id: None,
+            session_kind: None,
             provider_kind: None,
             bound_agent_id: None,
             user_id: user_id.into(),
@@ -291,6 +293,7 @@ impl ToolContext {
             cancellation => with_cancellation : InvocationCancellation;
         }
         ref {
+            session_kind => with_session_kind : talos_types::SessionKind;
             provider_kind => with_provider_kind : talos_types::AgentProviderKind;
             memory_scope => with_memory_scope : MemoryScope;
             /// Attaches the Runtime-resolved filesystem and execution boundary for Sandbox policy.

@@ -170,7 +170,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         nodes: node_store.clone(),
     });
     execution.use_local_resources(talos_service::local_session_resources(
-        session_store.clone(),
+        session_store_impl.clone(),
         file_service,
     ));
     service.reconcile_interrupted_deliveries().await?;
@@ -287,6 +287,9 @@ pub(crate) async fn build_application_runtime_with_policy(
         ))?;
         let management: Arc<dyn talos_service::ManagementHost> = host.clone();
         service.set_management_host(Arc::downgrade(&management));
+        // Attach before any runner, scheduler or relay can start a shared ACP process.
+        // Listener failure leaves the host usable without publication.
+        crate::local_gateway::attach(&host, &host_id, &resource_stop).await;
         if let Some(session) = saved_session {
             service.resume_account_host(
                 &talos_service::Actor::regular(session.user.user_id)
@@ -314,9 +317,6 @@ pub(crate) async fn build_application_runtime_with_policy(
                 }
             }
         }
-        if host_maintenance_enabled {
-            host.start_background_reconciliation().await;
-        }
         if let Some(mut updates) = embedded_inventory_updates {
             let stop = resource_stop.clone();
             let service = service.clone();
@@ -337,6 +337,12 @@ pub(crate) async fn build_application_runtime_with_policy(
             host.install_remote_management();
             #[cfg(feature = "relay-client")]
             host.refresh_product_relay().await?;
+        }
+        // Recover pending assignments only after the shared provider launch
+        // environment is ready. Early delivery repair must not start Turns.
+        service.recover_swarms().await?;
+        if host_maintenance_enabled {
+            host.start_background_reconciliation().await;
         }
         Ok(())
     }

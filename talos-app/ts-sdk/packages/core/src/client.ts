@@ -1,7 +1,9 @@
+import { createSwarmClient } from "./swarm";
 import {
   GATEWAY_HTTP_ROUTES,
   createAgentHttpRpc,
   createAgentProviderRpc,
+  createAgentTeamRpc,
   createAutomationRpc,
   createBuiltinJobRpc,
   createComputerRpc,
@@ -293,13 +295,14 @@ export class TalosClient {
   sessions = {
     ...this.sessionRpc,
     list: async (query?: AppProtocol.SessionListRequest, signal?: AbortSignal): Promise<AppProtocol.SessionListResponse> => {
-      if (!query?.nodeId && !this.computerId && await this.isRelayPlane()) {
+      // Agent identities are local to one Computer. Only aggregate ordinary Sessions.
+      const ordinary = query?.boundAgentId == null && (query?.kind ?? "standard") === "standard";
+      if (ordinary && !query?.nodeId && !this.computerId && await this.isRelayPlane()) {
         const result = await this.sessions.listAllComputers({
           pinned: query?.pinned,
           withoutProject: query?.withoutProject,
           cursor: query?.after,
           providerKind: query?.providerKind ?? null,
-          boundAgentId: query?.boundAgentId ?? null,
           projectId: query?.projectId ?? null,
           limit: query?.limit ?? null,
           offset: query?.offset ?? null,
@@ -369,6 +372,8 @@ export class TalosClient {
   };
 
   agentProviders = createAgentProviderRpc(this.httpCall);
+
+  agentTeams = createAgentTeamRpc(this.httpCall);
 
   agents = {
     ...createAgentHttpRpc(this.httpCall),
@@ -492,6 +497,8 @@ export class TalosClient {
     content: (request: AppProtocol.FileReadRequest): Promise<FileDownloadResponse> =>
       this.getJson<AppProtocol.FileContentResponse>(`/v1/files/${encodeURIComponent(request.fileId)}/content`).then(decodeFileContent),
   };
+
+  swarm = createSwarmClient((method, params) => this.jsonRequest("POST", "/v1/app/request", { method, params }));
 
   artifacts = {
     publish: (
@@ -779,5 +786,6 @@ function normalizeSubscriptionTerminatedEvent(
 }
 
 function isTerminalTimelineEvent(event: AppProtocol.TimelineEvent): boolean {
-  return event.event.type === "agent" && (event.event.data.payload.type === "turnCompleted" || event.event.data.payload.type === "turnFailed");
+  if (event.event.type === "systemNotice") return event.event.data.notice.content.type === "primaryOutcome";
+  return (event.event.data.payload.type === "turnCompleted" || event.event.data.payload.type === "turnFailed");
 }

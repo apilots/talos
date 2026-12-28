@@ -104,7 +104,10 @@ for line in sys.stdin:
             })
             continue
         update(sid, {"sessionUpdate": "state_update", "state": "running", "background": []})
-        if mode == "native":
+        if mode == "tool":
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "tool", "name": "write", "status": "completed"})
+            update(sid, {"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn", "background": []})
+        elif mode == "native":
             update(sid, {"sessionUpdate": "compaction_update", "compactionId": "c-1", "status": "in_progress"})
             update(sid, {"sessionUpdate": "compaction_summary_chunk", "compactionId": "c-1", "content": {"type": "text", "text": "Kept "}})
             update(sid, {"sessionUpdate": "compaction_summary_chunk", "compactionId": "c-1", "content": {"type": "text", "text": "decisions"}})
@@ -270,7 +273,7 @@ async fn rejects_when_live_available_commands_omit_compact() {
     let (_c1, cancel) = new_cancellation();
     let (_c2, session_cancel) = new_cancellation();
 
-    let err = compact_live(&mut fixture.live, &events, &cancel, &session_cancel)
+    let err = compact_live(&mut fixture.live, false, &events, &cancel, &session_cancel)
         .await
         .unwrap_err();
     assert!(err.is_code(ErrorCode::InvalidRequest));
@@ -281,6 +284,23 @@ async fn rejects_when_live_available_commands_omit_compact() {
             .any(|req| req["method"] == "session/prompt"),
         "must never send /compact when command is not advertised"
     );
+    fixture.shutdown().await;
+}
+
+#[tokio::test]
+async fn primary_compaction_rejects_native_tool_updates() {
+    let mut fixture = CompactFixture::start("tool").await;
+    let (pipeline, events, _rx) = AgentEventPipeline::fresh(AgentTurnRef::new("s", "t"));
+    pipeline
+        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
+        .await
+        .unwrap();
+    let (_c1, cancel) = new_cancellation();
+    let (_c2, session_cancel) = new_cancellation();
+    let error = compact_live(&mut fixture.live, true, &events, &cancel, &session_cancel)
+        .await
+        .unwrap_err();
+    assert!(error.is_code(ErrorCode::PermissionDenied));
     fixture.shutdown().await;
 }
 
@@ -296,7 +316,7 @@ async fn compact_dispatches_raw_command_and_updates_context_usage_and_summary() 
     let (_c1, cancel) = new_cancellation();
     let (_c2, session_cancel) = new_cancellation();
 
-    let result = compact_live(&mut fixture.live, &events, &cancel, &session_cancel)
+    let result = compact_live(&mut fixture.live, false, &events, &cancel, &session_cancel)
         .await
         .unwrap();
     assert_eq!(result.usage.total_tokens, 15);
@@ -347,7 +367,7 @@ async fn compact_rejection_after_activity_wins_over_idle_and_allows_reuse() {
             fixture.live.require_idle_prompt().unwrap();
             let result = tokio::time::timeout(
                 Duration::from_secs(3),
-                compact_live(&mut fixture.live, &events, &cancel, &session_cancel),
+                compact_live(&mut fixture.live, false, &events, &cancel, &session_cancel),
             )
             .await
             .unwrap();
@@ -385,7 +405,7 @@ async fn compact_uses_assistant_summary_fallback_when_no_compaction_update_arriv
     let (_c1, cancel) = new_cancellation();
     let (_c2, session_cancel) = new_cancellation();
 
-    compact_live(&mut fixture.live, &events, &cancel, &session_cancel)
+    compact_live(&mut fixture.live, false, &events, &cancel, &session_cancel)
         .await
         .unwrap();
 
@@ -413,7 +433,7 @@ async fn compact_surfaces_failed_compaction_update_and_handles_cancellation_drai
         .unwrap();
     let (_c1, cancel) = new_cancellation();
     let (_c2, session_cancel) = new_cancellation();
-    let err = compact_live(&mut failed.live, &events, &cancel, &session_cancel)
+    let err = compact_live(&mut failed.live, false, &events, &cancel, &session_cancel)
         .await
         .unwrap_err();
     assert!(err.is_code(ErrorCode::ContextCompactionFailed));
@@ -445,9 +465,15 @@ async fn compact_surfaces_failed_compaction_update_and_handles_cancellation_drai
             .await;
     });
 
-    let err = compact_live(&mut cancelling.live, &events, &cancel, &session_cancel)
-        .await
-        .unwrap_err();
+    let err = compact_live(
+        &mut cancelling.live,
+        false,
+        &events,
+        &cancel,
+        &session_cancel,
+    )
+    .await
+    .unwrap_err();
     assert!(err.is_code(ErrorCode::Cancelled));
     assert!(cancelling.live.prompt.is_idle());
     assert!(cancelling
@@ -474,7 +500,7 @@ async fn compact_interaction_before_running_cancels_cleanly_without_deadlock() {
 
     let err = tokio::time::timeout(
         Duration::from_secs(5),
-        compact_live(&mut fixture.live, &events, &cancel, &session_cancel),
+        compact_live(&mut fixture.live, false, &events, &cancel, &session_cancel),
     )
     .await
     .expect("compact must not deadlock when interaction precedes Running")
@@ -505,7 +531,7 @@ async fn compact_rejects_refusal_and_max_tokens_without_marking_applied() {
         let (_c1, cancel) = new_cancellation();
         let (_c2, session_cancel) = new_cancellation();
 
-        let err = compact_live(&mut fixture.live, &events, &cancel, &session_cancel)
+        let err = compact_live(&mut fixture.live, false, &events, &cancel, &session_cancel)
             .await
             .unwrap_err();
         assert!(err.is_code(ErrorCode::ContextCompactionFailed));
@@ -623,7 +649,7 @@ async fn v1_compact_tracks_in_flight_prompts_across_overflow_and_recovers_on_v1_
         }
     });
 
-    let err = compact_live(&mut live, &events, &cancel, &session_cancel)
+    let err = compact_live(&mut live, false, &events, &cancel, &session_cancel)
         .await
         .unwrap_err();
     assert!(err.is_code(ErrorCode::ProviderUnavailable));
@@ -648,7 +674,7 @@ async fn v1_compact_tracks_in_flight_prompts_across_overflow_and_recovers_on_v1_
         .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
         .await
         .unwrap();
-    let err = compact_live(&mut live, &events, &cancel, &session_cancel)
+    let err = compact_live(&mut live, false, &events, &cancel, &session_cancel)
         .await
         .unwrap_err();
     assert!(err.is_code(ErrorCode::Cancelled));

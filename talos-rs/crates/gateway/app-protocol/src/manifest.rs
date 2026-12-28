@@ -7,11 +7,17 @@ macro_rules! gateway_api_manifest {
     ($cb:ident) => {
         $cb! {
             (AgentProviderList, "agentProvider/list", list_agent_providers, $crate::__reexports::talos_types::GetNodeRequest, $crate::__reexports::talos_types::AgentProviderListResponse, [], obj, normal, req_node_id);
+            (AgentTeamList, "agentTeam/list", list_agent_teams, $crate::__reexports::talos_types::AgentTeamListRequest, $crate::__reexports::talos_types::AgentTeamListResponse, [], obj, normal, opt_node_id);
+            (AgentTeamCreate, "agentTeam/create", create_agent_team, $crate::__reexports::talos_types::AgentTeamCreateRequest, $crate::__reexports::talos_types::AgentTeam, [], obj, normal, opt_node_id);
             (AgentList, "agent/list", list_agents, $crate::__reexports::talos_types::AgentListRequest, $crate::__reexports::talos_types::AgentListResponse, [], obj, normal, opt_node_id);
             (AgentRead, "agent/read", read_agent, $crate::__reexports::talos_types::AgentReadRequest, $crate::__reexports::talos_types::AgentInfo, [], obj, normal, agent_ref_node_id);
             (AgentCreate, "agent/create", create_agent, $crate::__reexports::talos_types::AgentCreateRequest, $crate::__reexports::talos_types::AgentInfo, [], obj, normal, agent_ref_node_id);
             (AgentUpdate, "agent/update", update_agent, $crate::__reexports::talos_types::AgentUpdateRequest, $crate::__reexports::talos_types::AgentInfo, [], obj, normal, agent_ref_node_id);
             (AgentDelete, "agent/delete", delete_agent, $crate::__reexports::talos_types::AgentDeleteRequest, $crate::__reexports::talos_types::AgentDeleteResponse, [], obj, normal, agent_ref_node_id);
+            (AgentLeaderHandoff, "agent/handoff", handoff_agent_leader, $crate::__reexports::talos_types::AgentLeaderHandoffRequest, $crate::__reexports::talos_types::AgentLeaderHandoffResponse, [], obj, normal, agent_ref_node_id);
+            (AgentMerge, "agent/merge", merge_agent, $crate::__reexports::talos_types::AgentMergeRequest, $crate::__reexports::talos_types::AgentMergeResponse, [], obj, normal, agent_ref_node_id);
+            (AgentMoveTeam, "agent/moveTeam", move_agent_team, $crate::__reexports::talos_types::AgentMoveTeamRequest, $crate::__reexports::talos_types::AgentMoveTeamResponse, [], obj, normal, agent_ref_node_id);
+            (AgentSend, "agent/send", send_agent_message, $crate::__reexports::talos_types::AgentSendRequest, $crate::__reexports::talos_types::StartTurnResponse, [], obj, normal, agent_ref_node_id);
             (AutomationRead, "automation/read", session_automation, $crate::__reexports::talos_types::SessionAutomationReadRequest, $crate::__reexports::talos_types::SessionAutomationSnapshot, [], obj, normal, none);
             (AutomationExecute, "automation/execute", execute_automation, $crate::__reexports::talos_types::AutomationRequest, $crate::__reexports::talos_types::AutomationControlResult, [], obj, normal, none);
             (AutomationList, "automation/list", list_automation, $crate::__reexports::talos_types::AutomationListRequest, $crate::__reexports::talos_types::AutomationListResponse, [], obj, normal, none);
@@ -51,6 +57,11 @@ macro_rules! gateway_api_manifest {
             (SessionSend, "session/send", send_session_message, $crate::__reexports::talos_types::SessionSendRequest, $crate::__reexports::talos_types::SessionSendResponse, [], obj, normal, none);
             (SessionRebuildView, "session/rebuildView", rebuild_session_view, $crate::__reexports::talos_types::SessionRebuildViewRequest, $crate::__reexports::talos_types::SessionRebuildViewResponse, [], obj, normal, none);
             (SessionActivity, "session/activity", session_activity, $crate::__reexports::talos_types::SessionActivityParams, $crate::__reexports::talos_types::SessionActivityResponse, [], obj, normal, none);
+            (SwarmStart, "swarm/start", start_swarm, $crate::__reexports::talos_types::swarm::SwarmStartRequest, $crate::__reexports::talos_types::swarm::TaskSnapshot, [], obj, normal, none);
+            (SwarmList, "swarm/list", list_swarms, $crate::__reexports::talos_types::swarm::SwarmListRequest, $crate::__reexports::talos_types::swarm::SwarmListResponse, [], obj, normal, none);
+            (SwarmGet, "swarm/get", get_swarm, $crate::__reexports::talos_types::swarm::SwarmGetRequest, $crate::__reexports::talos_types::swarm::TaskSnapshot, [], obj, normal, none);
+            (SwarmBoardList, "swarm/board/list", list_swarm_board, $crate::__reexports::talos_types::swarm::SwarmBoardListRequest, $crate::__reexports::talos_types::swarm::BoardPage, [], obj, normal, none);
+            (SwarmDecide, "swarm/decide", decide_swarm, $crate::__reexports::talos_types::swarm::SwarmDecideRequest, $crate::__reexports::talos_types::swarm::TaskSnapshot, [], obj, normal, none);
             (SessionSubagents, "session/subagents", get_session_subagents, $crate::__reexports::talos_types::SessionSubagentsRequest, $crate::__reexports::talos_types::SessionSubagentsResponse, [], obj, normal, none);
             (SessionActiveTurn, "session/active_turn", get_active_turn, $crate::__reexports::talos_types::SessionActiveTurnRequest, $crate::__reexports::talos_agent_api::SessionActiveTurnResponse, [], obj, normal, none);
             (SessionHistory, "session/history", get_session_history, $crate::__reexports::talos_types::SessionHistoryRequest, $crate::__reexports::talos_agent_api::SessionHistoryResponse, [], obj, normal, none);

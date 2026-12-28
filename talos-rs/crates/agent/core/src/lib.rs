@@ -36,7 +36,7 @@ pub use provider::{
 };
 pub use services::{
     AgentHarnessBinding, AgentHarnessServices, AgentTurnFinalizer, AgentWorkspaceLock,
-    AgentWorkspacePreparation, LocalTerminalObserver,
+    AgentWorkspacePreparation, LocalTerminalObserver, TurnInstructions,
 };
 
 /// Internal runtime lookup key separating shared Provider instances from dedicated Agent instances.

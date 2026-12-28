@@ -164,6 +164,8 @@ pub struct ServerCapabilities {
     pub relay: bool,
     #[serde(default)]
     pub session_artifacts: bool,
+    #[serde(default)]
+    pub swarm: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]

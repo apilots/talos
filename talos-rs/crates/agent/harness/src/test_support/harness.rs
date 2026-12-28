@@ -19,6 +19,7 @@ use talos_error::TalosError;
 
 #[derive(Debug, Clone, Copy)]
 pub enum FakeMode {
+    Respond(fn(&SessionTurnParams) -> String),
     Immediate,
     Release,
     ProgressThenRelease,
@@ -262,8 +263,20 @@ impl AgentSession for FakeSession {
                     _ => unreachable!("progress mode"),
                 }
             }
-            FakeMode::LargeHistory => {
-                for _ in 0..12 {
+            FakeMode::LargeHistory | FakeMode::Respond(_) => {
+                let (phase, text, count) = match mode {
+                    FakeMode::Respond(reply) => (
+                        talos_agent_api::AgentAssistantTextPhase::FinalAnswer,
+                        reply(&turn),
+                        1,
+                    ),
+                    _ => (
+                        talos_agent_api::AgentAssistantTextPhase::Commentary,
+                        "x".repeat(384 * 1024),
+                        12,
+                    ),
+                };
+                for _ in 0..count {
                     let message = turn.events.start_message(AgentMessageRole::Agent).await?;
                     let block = turn
                         .events
@@ -271,8 +284,8 @@ impl AgentSession for FakeSession {
                             &message,
                             AgentMessageBlockContent::AssistantText(
                                 talos_agent_api::AgentAssistantText {
-                                    phase: talos_agent_api::AgentAssistantTextPhase::Commentary,
-                                    text: "x".repeat(384 * 1024),
+                                    phase,
+                                    text: text.clone(),
                                 },
                             ),
                         )
@@ -470,6 +483,7 @@ pub fn context(identity: AgentTurnRef) -> AgentContext {
         tree_identity: talos_types::SessionTreeIdentity::Primary,
         history_cursor: None,
         session: AgentSessionContext {
+            session_kind: talos_types::SessionKind::Standard,
             definition: None,
             provider_kind: talos_types::AgentProviderKind::Kernel,
             bound_agent_id: Some("agent-1".into()),
@@ -491,6 +505,7 @@ pub fn context(identity: AgentTurnRef) -> AgentContext {
 
 pub fn session_params() -> AgentSessionContext {
     AgentSessionContext {
+        session_kind: talos_types::SessionKind::Standard,
         definition: None,
         provider_kind: talos_types::AgentProviderKind::Kernel,
         bound_agent_id: Some("agent-1".into()),
@@ -534,11 +549,21 @@ pub fn bind_harness_for_test<P: AgentProvider>(
     provider: P,
     journal: Arc<talos_store::SqliteExecutionStore>,
 ) -> Arc<dyn agent_protocol::AgentHarness> {
-    crate::create_agent_harness(
+    bind_harness_with_services_for_test(
         provider_kind,
         bound_agent_id,
         provider,
         journal,
         Default::default(),
     )
+}
+
+pub fn bind_harness_with_services_for_test<P: AgentProvider>(
+    provider_kind: talos_types::AgentProviderKind,
+    bound_agent_id: Option<&str>,
+    provider: P,
+    journal: Arc<talos_store::SqliteExecutionStore>,
+    services: talos_agent::AgentHarnessServices,
+) -> Arc<dyn agent_protocol::AgentHarness> {
+    crate::create_agent_harness(provider_kind, bound_agent_id, provider, journal, services)
 }

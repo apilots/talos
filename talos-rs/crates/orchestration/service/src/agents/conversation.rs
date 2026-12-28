@@ -4,6 +4,57 @@ use std::path::PathBuf;
 use talos_error::{TalosError, TalosResult};
 
 impl TalosService {
+    /// Creating a Routine may be the first use of an owned Agent's fixed Primary.
+    pub(crate) async fn initialize_routine_primary(
+        &self,
+        actor: &Actor,
+        session_id: &str,
+    ) -> TalosResult<()> {
+        let Some((agent_id, false)) = self.sessions.find_agent_conversation(session_id).await?
+        else {
+            return Ok(());
+        };
+        let target = self
+            .agent_target(
+                actor,
+                &talos_types::AgentRef {
+                    node_id: talos_types::LOCAL_COMPUTER_ID.into(),
+                    agent_id,
+                },
+            )
+            .await?;
+        self.ensure_agent_definition_management(actor, &target.node_id)
+            .await?;
+        let _inventory = self.lock_agent_inventory(&target.node_id).await;
+        let catalog = self.agent_metadata_store()?;
+        if catalog
+            .read_agent_membership(&target.agent_id, &actor.user_id)
+            .await?
+            .team_id
+            .is_none()
+            || self.sessions.load_binding(session_id).await?.is_some()
+        {
+            return Ok(());
+        }
+        // First contact is a mutation. Validate the owner before checking scheduler availability.
+        self.require_automation_scheduler(actor)?;
+        self.create_session_record(
+            actor,
+            crate::sessions::CreateSessionRequest {
+                session_id: session_id.into(),
+                provider_kind: None,
+                node_id: Some(target.node_id),
+                source: talos_types::talos::SessionSource::system(),
+                model_selection: None,
+                user_permission_mode: None,
+                project_id: None,
+                current_directory: None,
+            },
+        )
+        .await?;
+        Ok(())
+    }
+
     pub(crate) async fn resolve_new_session_ownership(
         &self,
         actor: &Actor,
@@ -113,14 +164,8 @@ impl TalosService {
             .access
             .local_environment(actor, talos_types::LOCAL_COMPUTER_ID)
             .await?;
-        let definition = environment
-            .read_agent_definition(
-                crate::access::environment_context(actor),
-                agent_protocol::AgentDefinitionReadParams {
-                    agent_id: agent_id.to_owned(),
-                },
-            )
-            .await?;
+        let definition =
+            super::facade::read_definition(environment.as_ref(), actor, agent_id).await?;
         if definition.conversation_session_id.as_deref() != Some(session_id) {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
@@ -156,14 +201,8 @@ impl TalosService {
             .access
             .local_environment(actor, talos_types::LOCAL_COMPUTER_ID)
             .await?;
-        let definition = environment
-            .read_agent_definition(
-                crate::access::environment_context(actor),
-                agent_protocol::AgentDefinitionReadParams {
-                    agent_id: agent_id.to_owned(),
-                },
-            )
-            .await?;
+        let definition =
+            super::facade::read_definition(environment.as_ref(), actor, agent_id).await?;
         if !definition.enabled {
             return Err(TalosError::new(
                 talos_error::ErrorCode::Conflict,
@@ -191,14 +230,7 @@ impl TalosService {
             .access
             .local_environment(actor, talos_types::LOCAL_COMPUTER_ID)
             .await?;
-        let info = environment
-            .read_agent_definition(
-                crate::access::environment_context(actor),
-                agent_protocol::AgentDefinitionReadParams {
-                    agent_id: agent_id.to_owned(),
-                },
-            )
-            .await?;
+        let info = super::facade::read_definition(environment.as_ref(), actor, agent_id).await?;
         if info.provider_kind != provider_kind {
             return Err(TalosError::new(
                 talos_error::ErrorCode::PermissionDenied,

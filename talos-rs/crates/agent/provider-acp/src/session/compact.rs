@@ -20,7 +20,6 @@ use super::{busy, AcpSession, CancelOnDrop, LiveSession};
 use crate::binding::Binding;
 use crate::connection::prompt::Event;
 use crate::output::{content_text, token_usage, unix_timestamp_secs, Compactions};
-use crate::prompt;
 
 #[derive(Default)]
 struct CompactRun {
@@ -77,6 +76,7 @@ pub(super) async fn emit_no_changes(
 
 pub(super) async fn compact_live(
     live: &mut LiveSession,
+    primary: bool,
     events: &AgentEventSink,
     cancellation: &Cancellation,
     session_cancellation: &Cancellation,
@@ -113,8 +113,15 @@ pub(super) async fn compact_live(
         session: live.native.session.clone(),
         armed: true,
     };
-    let (cancel_sent, loop_result) =
-        run_compact_loop(live, events, cancellation, session_cancellation, &mut run).await;
+    let (cancel_sent, loop_result) = run_compact_loop(
+        live,
+        primary,
+        events,
+        cancellation,
+        session_cancellation,
+        &mut run,
+    )
+    .await;
     cancel_guard.armed = !live.prompt.is_idle();
 
     if let Err(error) = loop_result {
@@ -224,6 +231,7 @@ fn stop_reason_failure(stop_reason: Option<&schema::StopReason>) -> Option<Strin
 
 async fn run_compact_loop(
     live: &mut LiveSession,
+    primary: bool,
     events: &AgentEventSink,
     cancellation: &Cancellation,
     session_cancellation: &Cancellation,
@@ -254,6 +262,11 @@ async fn run_compact_loop(
                 );
             }
             Ok(Event::Update(update)) => {
+                if primary {
+                    if let Err(error) = super::turn::validate_primary_update(&update) {
+                        return (cancel_sent, Err(error));
+                    }
+                }
                 live.observe_update(&update);
                 if let Err(error) = project_update(events, run, *update).await {
                     return (cancel_sent, Err(error));
@@ -331,6 +344,7 @@ impl AcpSession {
             .as_deref()
             .unwrap_or(&self.context.workspace.root);
         binding.require_cwd(cwd)?;
+        self.check_binding_policy(&binding)?;
 
         if let Some(live) = state.as_mut() {
             if live.foreground.is_some() || live.pending.is_some() {
@@ -345,7 +359,23 @@ impl AcpSession {
             *state = Some(attached);
         }
         let live = state.as_mut().expect("native Session");
-        compact_live(live, &params.events, &cancellation, &session_cancellation).await
+        if self.is_primary() {
+            crate::permissions::apply_primary(
+                &live.native,
+                &params.context,
+                &self.provider,
+                live.binding.primary_mode(),
+            )
+            .await?;
+        }
+        compact_live(
+            live,
+            self.is_primary(),
+            &params.events,
+            &cancellation,
+            &session_cancellation,
+        )
+        .await
     }
 
     async fn resume_for_compact(
@@ -361,26 +391,7 @@ impl AcpSession {
             _ = session_cancellation.requested() => return Err(crate::cancelled()),
             connection = self.handle() => connection?,
         };
-        let instructions =
-            prompt::session_instructions(&self.context, connection.supports_system_prompt())
-                .await?;
-        let delivered_instructions = instructions
-            .as_deref()
-            .map(prompt::instructions_fingerprint);
-        let native = connection
-            .resume(
-                &binding.session_id,
-                &binding.cwd,
-                self.work.clone(),
-                instructions,
-            )
-            .await?;
-        Ok(LiveSession::new(
-            connection,
-            binding.clone(),
-            native,
-            delivered_instructions,
-        ))
+        self.resume_native(connection, binding).await
     }
 }
 

@@ -528,6 +528,12 @@
         },
         "providerKind": {
           "$ref": "#/definitions/AgentProviderKind"
+        },
+        "teamId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -581,6 +587,40 @@
         "name",
         "providerKind",
         "system"
+      ],
+      "type": "object"
+    },
+    "AgentDelegation": {
+      "description": "A public handoff contains no execution text or peer history.",
+      "properties": {
+        "agentId": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "queued": {
+          "type": "boolean"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "waitingSessionIds": {
+          "description": "Original responders only while a delegated Work is waiting for user input.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agentId",
+        "id",
+        "queued",
+        "requestId"
       ],
       "type": "object"
     },
@@ -846,6 +886,26 @@
         }
       ]
     },
+    "AgentExchangeMessage": {
+      "description": "A message intentionally shared between peers. Internal decisions stay private.",
+      "properties": {
+        "recipient": {
+          "type": "string"
+        },
+        "sender": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "recipient",
+        "sender",
+        "text"
+      ],
+      "type": "object"
+    },
     "AgentExecutionSummary": {
       "additionalProperties": false,
       "description": "Bounded execution summary produced during one Agent Turn.",
@@ -864,6 +924,15 @@
       "properties": {
         "definition": {
           "$ref": "#/definitions/AgentDefinitionInfo"
+        },
+        "inheritedSessionIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "summary": {
           "$ref": "#/definitions/AgentSummary"
@@ -928,6 +997,68 @@
         }
       ]
     },
+    "AgentLeaderHandoffRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "agentRef": {
+          "$ref": "#/definitions/AgentRef"
+        },
+        "expectedLeaderRevision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "expectedSuccessorRevision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "newSuccessor": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentNewSuccessorSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "successorAgentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agentRef",
+        "expectedLeaderRevision"
+      ],
+      "type": "object"
+    },
+    "AgentLeaderHandoffResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "newLeader": {
+          "$ref": "#/definitions/AgentSummary"
+        },
+        "previousLeader": {
+          "$ref": "#/definitions/AgentSummary"
+        },
+        "teamId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "newLeader",
+        "previousLeader",
+        "teamId"
+      ],
+      "type": "object"
+    },
     "AgentListRequest": {
       "additionalProperties": false,
       "properties": {
@@ -959,6 +1090,13 @@
           ]
         },
         "query": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "teamId": {
+          "default": null,
           "type": [
             "string",
             "null"
@@ -1028,6 +1166,102 @@
           "type": "object"
         }
       ]
+    },
+    "AgentMergeRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "agentRef": {
+          "$ref": "#/definitions/AgentRef"
+        },
+        "confirm": {
+          "type": "boolean"
+        },
+        "expectedMetadataRevision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "expectedSuccessorRevision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "newSuccessor": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentNewSuccessorSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "successorAgentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agentRef",
+        "confirm",
+        "expectedMetadataRevision"
+      ],
+      "type": "object"
+    },
+    "AgentMergeResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "committed": {
+          "type": "boolean"
+        },
+        "conflicts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "historySessionIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "leaderAgentId": {
+          "type": "string"
+        },
+        "routineCount": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "sourceAgentId": {
+          "type": "string"
+        },
+        "targetAgentId": {
+          "type": "string"
+        },
+        "workCount": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "committed",
+        "conflicts",
+        "historySessionIds",
+        "leaderAgentId",
+        "routineCount",
+        "sourceAgentId",
+        "targetAgentId",
+        "workCount"
+      ],
+      "type": "object"
     },
     "AgentMessage": {
       "additionalProperties": false,
@@ -1493,6 +1727,107 @@
       ],
       "type": "object"
     },
+    "AgentMoveTeamRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "agentRef": {
+          "$ref": "#/definitions/AgentRef"
+        },
+        "expectedMetadataRevision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "expectedSuccessorRevision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "successorAgentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "targetTeamId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agentRef",
+        "expectedMetadataRevision",
+        "targetTeamId"
+      ],
+      "type": "object"
+    },
+    "AgentMoveTeamResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "$ref": "#/definitions/AgentSummary"
+        },
+        "newSourceLeader": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
+    },
+    "AgentNewSuccessorSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "agentId": {
+          "type": "string"
+        },
+        "avatar": {
+          "$ref": "#/definitions/AgentAvatar"
+        },
+        "description": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "modelSelection": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ModelSelection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "name": {
+          "type": "string"
+        },
+        "providerKind": {
+          "$ref": "#/definitions/AgentProviderKind"
+        }
+      },
+      "required": [
+        "agentId",
+        "avatar",
+        "description",
+        "enabled",
+        "name",
+        "providerKind"
+      ],
+      "type": "object"
+    },
     "AgentPath": {
       "description": "Canonical logical address of one node inside a Primary Session Agent tree.\n\nThis type owns path parsing and ancestry rules. Session IDs remain the durable execution identity and must not be inferred from this path.",
       "type": "string"
@@ -1798,6 +2133,13 @@
       ],
       "type": "object"
     },
+    "AgentRole": {
+      "enum": [
+        "leader",
+        "member"
+      ],
+      "type": "string"
+    },
     "AgentRunFailure": {
       "description": "Canonical failed Turn result preserving visible partial output.",
       "properties": {
@@ -1941,6 +2283,27 @@
         }
       ]
     },
+    "AgentSendRequest": {
+      "additionalProperties": false,
+      "description": "Authenticated user request to send a text message to an Agent's fixed Primary conversation.",
+      "properties": {
+        "agentRef": {
+          "$ref": "#/definitions/AgentRef"
+        },
+        "clientRequestId": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agentRef",
+        "clientRequestId",
+        "text"
+      ],
+      "type": "object"
+    },
     "AgentSessionCapabilities": {
       "properties": {
         "accountStatus": {
@@ -2022,8 +2385,24 @@
         "providerKind": {
           "$ref": "#/definitions/AgentProviderKind"
         },
+        "role": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "system": {
           "type": "boolean"
+        },
+        "teamId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -2051,6 +2430,93 @@
       "required": [
         "content",
         "level"
+      ],
+      "type": "object"
+    },
+    "AgentTeam": {
+      "additionalProperties": false,
+      "properties": {
+        "createdAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "nodeId": {
+          "type": "string"
+        },
+        "teamId": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "createdAt",
+        "isDefault",
+        "name",
+        "nodeId",
+        "teamId",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "AgentTeamCreateRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "nodeId": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "teamId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "AgentTeamListRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "nodeId": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "AgentTeamListResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "items": {
+            "$ref": "#/definitions/AgentTeam"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "data"
       ],
       "type": "object"
     },
@@ -5158,6 +5624,42 @@
           "properties": {
             "method": {
               "enum": [
+                "agentTeam/list"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/AgentTeamListRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "agentTeam/create"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/AgentTeamCreateRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "agent/list"
               ],
               "type": "string"
@@ -5236,6 +5738,78 @@
             },
             "params": {
               "$ref": "#/definitions/AgentDeleteRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "agent/handoff"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/AgentLeaderHandoffRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "agent/merge"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/AgentMergeRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "agent/moveTeam"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/AgentMoveTeamRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "agent/send"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/AgentSendRequest"
             }
           },
           "required": [
@@ -5938,6 +6512,96 @@
             },
             "params": {
               "$ref": "#/definitions/SessionActivityParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "swarm/start"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SwarmStartRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "swarm/list"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SwarmListRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "swarm/get"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SwarmGetRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "swarm/board/list"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SwarmBoardListRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "swarm/decide"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SwarmDecideRequest"
             }
           },
           "required": [
@@ -9830,17 +10494,35 @@
         "agent/delete": {
           "$ref": "#/definitions/AgentDeleteResponse"
         },
+        "agent/handoff": {
+          "$ref": "#/definitions/AgentLeaderHandoffResponse"
+        },
         "agent/list": {
           "$ref": "#/definitions/AgentListResponse"
         },
+        "agent/merge": {
+          "$ref": "#/definitions/AgentMergeResponse"
+        },
+        "agent/moveTeam": {
+          "$ref": "#/definitions/AgentMoveTeamResponse"
+        },
         "agent/read": {
           "$ref": "#/definitions/AgentInfo"
+        },
+        "agent/send": {
+          "$ref": "#/definitions/StartTurnResponse"
         },
         "agent/update": {
           "$ref": "#/definitions/AgentInfo"
         },
         "agentProvider/list": {
           "$ref": "#/definitions/AgentProviderListResponse"
+        },
+        "agentTeam/create": {
+          "$ref": "#/definitions/AgentTeam"
+        },
+        "agentTeam/list": {
+          "$ref": "#/definitions/AgentTeamListResponse"
         },
         "artifact/list": {
           "$ref": "#/definitions/ArtifactListResponse"
@@ -10160,6 +10842,21 @@
         "skills/suggest": {
           "$ref": "#/definitions/SkillsSuggestResponse"
         },
+        "swarm/board/list": {
+          "$ref": "#/definitions/SwarmBoardPage"
+        },
+        "swarm/decide": {
+          "$ref": "#/definitions/SwarmTaskSnapshot"
+        },
+        "swarm/get": {
+          "$ref": "#/definitions/SwarmTaskSnapshot"
+        },
+        "swarm/list": {
+          "$ref": "#/definitions/SwarmListResponse"
+        },
+        "swarm/start": {
+          "$ref": "#/definitions/SwarmTaskSnapshot"
+        },
         "timeline/recover": {
           "$ref": "#/definitions/RecoverTimelineResponse"
         },
@@ -10209,10 +10906,16 @@
       "required": [
         "agent/create",
         "agent/delete",
+        "agent/handoff",
         "agent/list",
+        "agent/merge",
+        "agent/moveTeam",
         "agent/read",
+        "agent/send",
         "agent/update",
         "agentProvider/list",
+        "agentTeam/create",
+        "agentTeam/list",
         "artifact/list",
         "artifact/publish",
         "auth/login/cancel",
@@ -10319,6 +11022,11 @@
         "skills/refresh",
         "skills/resolve",
         "skills/suggest",
+        "swarm/board/list",
+        "swarm/decide",
+        "swarm/get",
+        "swarm/list",
+        "swarm/start",
         "timeline/recover",
         "trajectory/capabilities",
         "trajectory/readPayload",
@@ -15449,6 +16157,99 @@
       ],
       "type": "string"
     },
+    "PrimaryTurnOutcomeKind": {
+      "description": "Public terminal outcome classification for a finished Primary Turn.",
+      "oneOf": [
+        {
+          "description": "Public assistant reply rendered once as an assistant message.",
+          "enum": [
+            "reply"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Work or peer handoff accepted; the outer request remains open.",
+          "enum": [
+            "handoff"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Internal peer-only exchange settled without an assistant chat bubble.",
+          "enum": [
+            "activity"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Turn stopped or cancelled.",
+          "enum": [
+            "stopped"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Turn failed with a safe public error.",
+          "enum": [
+            "failed"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "PrimaryTurnOutcomeNotice": {
+      "additionalProperties": false,
+      "description": "Validated public terminal outcome published for one finished Primary Turn.",
+      "properties": {
+        "agentIds": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ApiError"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Safe public error when `kind == Failed`."
+        },
+        "fileIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/definitions/PrimaryTurnOutcomeKind"
+        },
+        "requestId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "Safe public text. Rendered as an assistant reply only when `kind == Reply`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
     "ProfileDailyUsage": {
       "description": "Represents finalized usage attributed to one calendar day.",
       "properties": {
@@ -16711,6 +17512,10 @@
         "sessionArtifacts": {
           "default": false,
           "type": "boolean"
+        },
+        "swarm": {
+          "default": false,
+          "type": "boolean"
         }
       },
       "required": [
@@ -17278,6 +18083,59 @@
           "properties": {
             "type": {
               "enum": [
+                "delegations"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "exchange"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "requestId",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "cancelDelegation"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
                 "backgroundWork"
               ],
               "type": "string"
@@ -17367,6 +18225,48 @@
           },
           "required": [
             "messages",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "items": {
+              "items": {
+                "$ref": "#/definitions/AgentExchangeMessage"
+              },
+              "type": "array"
+            },
+            "type": {
+              "enum": [
+                "exchange"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "items",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "items": {
+              "items": {
+                "$ref": "#/definitions/AgentDelegation"
+              },
+              "type": "array"
+            },
+            "type": {
+              "enum": [
+                "delegations"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "items",
             "type"
           ],
           "type": "object"
@@ -18027,7 +18927,9 @@
     "SessionKind": {
       "description": "Product purpose assigned when a Session is created.",
       "enum": [
-        "standard"
+        "standard",
+        "primary",
+        "work"
       ],
       "type": "string"
     },
@@ -18174,6 +19076,17 @@
             "string",
             "null"
           ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SessionKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Omitted preserves the standard or bound Primary list. Work requires an Agent binding."
         },
         "limit": {
           "default": null,
@@ -20151,6 +21064,419 @@
       ],
       "type": "string"
     },
+    "SwarmBoardListRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "page": {
+          "$ref": "#/definitions/SwarmBoardPageRequest"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "taskId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "page",
+        "sessionId",
+        "taskId"
+      ],
+      "type": "object"
+    },
+    "SwarmBoardPage": {
+      "additionalProperties": false,
+      "properties": {
+        "hasMore": {
+          "type": "boolean"
+        },
+        "latestSeq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "posts": {
+          "items": {
+            "$ref": "#/definitions/SwarmBoardPost"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "hasMore",
+        "latestSeq",
+        "posts"
+      ],
+      "type": "object"
+    },
+    "SwarmBoardPageRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "afterSeq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "beforeSeq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "limit": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SwarmBoardPost": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "sender": {
+          "type": "string"
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "body",
+        "sender",
+        "seq"
+      ],
+      "type": "object"
+    },
+    "SwarmDecideRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "decision": {
+          "$ref": "#/definitions/SwarmPlanDecision"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "decision",
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SwarmGetRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "taskId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "taskId"
+      ],
+      "type": "object"
+    },
+    "SwarmListRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SwarmListResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/definitions/SwarmTaskSnapshot"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "enabled",
+        "tasks"
+      ],
+      "type": "object"
+    },
+    "SwarmMemberProgress": {
+      "additionalProperties": false,
+      "properties": {
+        "memberId": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/definitions/SwarmMemberState"
+        }
+      },
+      "required": [
+        "memberId",
+        "state"
+      ],
+      "type": "object"
+    },
+    "SwarmMemberRole": {
+      "enum": [
+        "worker",
+        "verifier",
+        "integrator"
+      ],
+      "type": "string"
+    },
+    "SwarmMemberState": {
+      "enum": [
+        "pending",
+        "running",
+        "completed",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "SwarmOwnerAction": {
+      "oneOf": [
+        {
+          "enum": [
+            "confirm",
+            "reject",
+            "cancel"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "edit": {
+              "$ref": "#/definitions/SwarmPlan"
+            }
+          },
+          "required": [
+            "edit"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SwarmPlan": {
+      "additionalProperties": false,
+      "properties": {
+        "costWarning": {
+          "type": "string"
+        },
+        "members": {
+          "items": {
+            "$ref": "#/definitions/SwarmPlanMember"
+          },
+          "type": "array"
+        },
+        "successCriteria": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "costWarning",
+        "members",
+        "successCriteria"
+      ],
+      "type": "object"
+    },
+    "SwarmPlanDecision": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/SwarmOwnerAction"
+        },
+        "clientRequestId": {
+          "type": "string"
+        },
+        "expectedRevision": {
+          "$ref": "#/definitions/SwarmRevision"
+        },
+        "taskId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "clientRequestId",
+        "expectedRevision",
+        "taskId"
+      ],
+      "type": "object"
+    },
+    "SwarmPlanMember": {
+      "additionalProperties": false,
+      "properties": {
+        "dependsOn": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "responsibility": {
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/definitions/SwarmMemberRole"
+        }
+      },
+      "required": [
+        "dependsOn",
+        "memberId",
+        "name",
+        "responsibility",
+        "role"
+      ],
+      "type": "object"
+    },
+    "SwarmReservation": {
+      "additionalProperties": false,
+      "properties": {
+        "assignmentId": {
+          "type": "string"
+        },
+        "memberId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "assignmentId",
+        "memberId"
+      ],
+      "type": "object"
+    },
+    "SwarmRevision": {
+      "additionalProperties": false,
+      "properties": {
+        "objectiveRevision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "planRevision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "objectiveRevision",
+        "planRevision"
+      ],
+      "type": "object"
+    },
+    "SwarmStartRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "clientRequestId": {
+          "type": "string"
+        },
+        "objective": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "clientRequestId",
+        "objective",
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SwarmTaskSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "latestSeq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "objective": {
+          "type": "string"
+        },
+        "plan": {
+          "$ref": "#/definitions/SwarmPlan"
+        },
+        "progress": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/SwarmMemberProgress"
+          },
+          "type": "array"
+        },
+        "reservations": {
+          "items": {
+            "$ref": "#/definitions/SwarmReservation"
+          },
+          "type": "array"
+        },
+        "revision": {
+          "$ref": "#/definitions/SwarmRevision"
+        },
+        "status": {
+          "$ref": "#/definitions/SwarmTaskStatus"
+        },
+        "taskId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "latestSeq",
+        "objective",
+        "plan",
+        "reservations",
+        "revision",
+        "status",
+        "taskId"
+      ],
+      "type": "object"
+    },
+    "SwarmTaskStatus": {
+      "enum": [
+        "pendingConfirmation",
+        "active",
+        "cancelling",
+        "cancelled",
+        "completed",
+        "failed"
+      ],
+      "type": "string"
+    },
     "SystemNoticeContent": {
       "description": "Notice presentation retains text, nonfatal prompt warnings, or the shared error contract. Add variants only for distinct presentation semantics, never domain error categories.",
       "oneOf": [
@@ -20216,6 +21542,24 @@
             "type": {
               "enum": [
                 "gitPlacement"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
+              "$ref": "#/definitions/PrimaryTurnOutcomeNotice"
+            },
+            "type": {
+              "enum": [
+                "primaryOutcome"
               ],
               "type": "string"
             }
@@ -22696,11 +24040,26 @@
     "agent_info": {
       "$ref": "#/definitions/AgentInfo"
     },
+    "agent_leader_handoff_response": {
+      "$ref": "#/definitions/AgentLeaderHandoffResponse"
+    },
     "agent_list_response": {
       "$ref": "#/definitions/AgentListResponse"
     },
+    "agent_merge_response": {
+      "$ref": "#/definitions/AgentMergeResponse"
+    },
+    "agent_move_team_response": {
+      "$ref": "#/definitions/AgentMoveTeamResponse"
+    },
     "agent_provider_list_response": {
       "$ref": "#/definitions/AgentProviderListResponse"
+    },
+    "agent_team": {
+      "$ref": "#/definitions/AgentTeam"
+    },
+    "agent_team_list_response": {
+      "$ref": "#/definitions/AgentTeamListResponse"
     },
     "artifact_list_response": {
       "$ref": "#/definitions/ArtifactListResponse"
@@ -23146,6 +24505,15 @@
     "subscribe_timeline_response": {
       "$ref": "#/definitions/SubscribeTimelineResponse"
     },
+    "swarm_board_page": {
+      "$ref": "#/definitions/SwarmBoardPage"
+    },
+    "swarm_list_response": {
+      "$ref": "#/definitions/SwarmListResponse"
+    },
+    "swarm_task_snapshot": {
+      "$ref": "#/definitions/SwarmTaskSnapshot"
+    },
     "timeline_event": {
       "$ref": "#/definitions/TimelineEvent"
     },
@@ -23189,8 +24557,13 @@
   "required": [
     "agent_delete_response",
     "agent_info",
+    "agent_leader_handoff_response",
     "agent_list_response",
+    "agent_merge_response",
+    "agent_move_team_response",
     "agent_provider_list_response",
+    "agent_team",
+    "agent_team_list_response",
     "artifact_list_response",
     "artifact_publish_response",
     "auth_logout_response",
@@ -23339,6 +24712,9 @@
     "submit_turn_input_response",
     "subscribe_timeline_request",
     "subscribe_timeline_response",
+    "swarm_board_page",
+    "swarm_list_response",
+    "swarm_task_snapshot",
     "timeline_event",
     "timeline_recovery_response",
     "trajectory_capabilities_response",

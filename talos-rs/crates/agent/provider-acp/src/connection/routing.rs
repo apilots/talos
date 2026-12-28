@@ -18,6 +18,7 @@ pub(super) type SessionConfigOptions = Arc<Mutex<Vec<schema::SessionConfigOption
 
 #[derive(Clone)]
 pub(super) struct Route {
+    startup: Option<Arc<str>>,
     pub(super) work: Option<SessionWork>,
     // Serialize admission across route clones; sending a reserved reply costs no new slot.
     sender: Arc<Mutex<mpsc::Sender<Incoming>>>,
@@ -25,6 +26,27 @@ pub(super) struct Route {
     pub(super) title_checked: bool,
     pub(super) fallback_title: Option<String>,
     pub(super) config_options: SessionConfigOptions,
+}
+
+impl Route {
+    // Only the first anonymous message chunk may echo session metadata.
+    // A mismatch belongs to the model and ends the startup window.
+    fn consume_startup(&mut self, update: &schema::SessionUpdate) -> bool {
+        use schema::SessionUpdate::*;
+        match update {
+            AgentMessageChunk(chunk) => {
+                let startup = self.startup.take();
+                chunk.message_id.0.is_empty()
+                    && matches!(&chunk.content, schema::ContentBlock::Text(text)
+                        if Some(text.text.as_str()) == startup.as_deref())
+            }
+            AgentThoughtChunk(_) | ToolCallUpdate(_) => {
+                self.startup = None;
+                false
+            }
+            _ => false,
+        }
+    }
 }
 
 // The options Arc identifies this attachment even if the driver cleared the map.
@@ -141,6 +163,7 @@ pub(super) fn register(
     id: &schema::SessionId,
     options: Vec<schema::SessionConfigOption>,
     work: Option<SessionWork>,
+    startup: Option<Arc<str>>,
 ) -> Result<(mpsc::Receiver<Incoming>, SessionConfigOptions, RouteGuard), Error> {
     let mut entries = routes.lock().unwrap();
     if entries.contains_key(id.0.as_ref()) {
@@ -154,6 +177,7 @@ pub(super) fn register(
     entries.insert(
         id.0.to_string(),
         Route {
+            startup,
             work,
             sender: Arc::new(Mutex::new(sender)),
             title: None,
@@ -203,7 +227,17 @@ pub(super) async fn route(
     id: &schema::SessionId,
     incoming: Incoming,
 ) -> Result<(), Error> {
-    let Some(route) = routes.lock().unwrap().get(id.0.as_ref()).cloned() else {
+    let route = {
+        let mut entries = routes.lock().unwrap();
+        let mut route = entries.get_mut(id.0.as_ref());
+        if let (Some(route), Incoming::Update(update)) = (route.as_deref_mut(), &incoming) {
+            if route.startup.is_some() && route.consume_startup(update) {
+                return Ok(());
+            }
+        }
+        route.cloned()
+    };
+    let Some(route) = route else {
         // Notifications can still arrive after detach.
         if let Incoming::Interaction(interaction) = incoming {
             interaction.cancel()?;

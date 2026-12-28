@@ -1,135 +1,123 @@
 # Agent Work and authorized Session communication
 
-**feat-067 · Draft · 2026-12-17** · [Baseline 6c349f707](https://github.com/apilots/talos/commit/6c349f707) · [Registry](../REGISTRY.md)
+**feat-067 · Draft** · [Registry](../REGISTRY.md) · [Runtime baseline](https://github.com/apilots/talos/commit/7a14390cf70d67bff55a303c0c729c5e20b82225)
 
-**Current scope · #292.** The default Worker `session` Tool and authenticated client `session/send` share [direct admission](communication.md) on one machine, embedded or standalone. [S1–S5](recovery.md#verification-contract) define acceptance. Agent Work and its persistence are separate future work.
+[Session communication #292](https://github.com/apilots/talos/issues/292) shipped for [ordinary Sessions](communication.md). [Agent Work #295](https://github.com/apilots/talos/issues/295) proposes the behavior below on the [single-node runtime](../refactor-056-server-worker-boundary/design.md).
 
-In #295, an Agent can delegate work, end its Turn, and later act on a result in the right conversation. The user can still ask unrelated questions, correct the objective or cancel while the other Agent works. No model polls for completion. The design below describes proposed behavior.
+[refactor-058](../refactor-058-harness-extraction/design.md) shipped in [#367](https://github.com/apilots/talos/pull/367). #295 adds Agent collaboration rules, two Session kinds and their storage changes to that runtime. Keep one execution path and preserve #292 for Standard Sessions.
 
-## Ownership and delivery order
+## Module boundary
 
-| Issue | Owns | Dependency |
-| --- | --- | --- |
-| [#292 · Session communication](https://github.com/apilots/talos/issues/292) | List, read and directly message ordinary primary Sessions on the same account and machine | Worker execution store and existing input and start operations. Ships independently. |
-| [#295 · Agent Work](https://github.com/apilots/talos/issues/295) | Bind independent work Sessions, delegate, decide completion, attribute events, apply outcome rules, report results and route approvals | Uses the Session operations from #292. Does not depend on model Tool availability or Swarm. |
-| [#279 · Swarm](https://github.com/apilots/talos/issues/279) | Team membership, coordination, board visibility, ownership, integration and independent verification | Parallel design. Integration consumes #295 work bindings, events and wake-ups over #292 delivery. |
+The selected **Talos Computer** runs the full product runtime. A local client or a direct connection enters its Gateway. Remote access can go through Talos Connections for authentication, Computer discovery and Relay. All Agent decisions, execution and business data stay on the selected Computer.
 
-### Which Talos operation fits the request?
+![Target runtime calls on a Talos Computer](assets/agent-execution.svg)
 
-| Request | Use | Lifetime |
-| --- | --- | --- |
-| Ask in the current conversation or inspect another Session | Ordinary Turn or checked history read | A read produces no target Turn. |
-| Send a bounded input to an existing Session | #292 delivery | Returns on acceptance or reports failure after bounded attempts. |
-| Split the current Turn into child tasks | [SubagentService](../../talos-rs/crates/orchestration/service/src/subagent/service.rs) | The parent Turn owns the subtree. Its children inherit the Agent and environment. |
-| Keep pursuing a Session goal or run periodically | [Goal or Loop](../feat-053-session-goal-loop/design.md) | [`SessionAutomationService`](../../talos-rs/crates/orchestration/service/src/automation/goal_loop.rs) manages the Goal or Loop in that Session. |
-| Delegate an objective that outlives the calling Turn | #295 `WorkRecord` | The work ID survives multiple Turns. A return can be passive. |
+[Service and Agents](modules.md#crate-ownership) are sibling product modules. Service checks access and submits authorized commands. The Agents module owns collaboration rules. The shared [`talos-harness`](modules.md#execution-boundary) runs Standard, Primary, Work and child Turns. Kernel and ACP are alternative Providers behind the [`talos-agent` contracts](modules.md#cargo-dependencies).
 
-Only the last case needs an internal `WorkRecord`. It links an objective to the Agent and Session responsible for the result. A [`WorkOutcomeRule`](outcome-rules.md) can request a new Turn in the delegating Session when a particular outcome occurs. Session and Turn retain their [existing meanings](../../docs/architecture/DOMAIN_MODEL.md).
+Standard and Work can use Subagent control where supported. Swarm is an independent consumer outside #295. Primary delegates through Service and never spawns a child.
 
-Start with Agent A delegating to B during Turn A1. First verify that B can return a result after A1 ends without starting another Turn in A. Add a single authorized wake through the same delivery path. Multi-work aggregation is deferred. Configured jobs and external observations are a later integration milestone. Swarm owns team workflow.
+## Product model
 
-### Reading guide
+Each active Personal Agent has one long-lived writable **Primary Session** and can own many **Work Sessions**. Reserve the Primary ID at creation and initialize the Session on first use. The Team Leader is the default addressee. A user can address any member. Every member can answer, consult a peer, delegate, review or run its own Work with its own Provider, model, memory and permissions.
 
-| Sub-spec | Questions and diagrams |
-| --- | --- |
-| [1 · Session communication](communication.md) | Who can read or send? How do both entry points handle active Turns and retries? |
-| [2 · Work triggers and lifecycle events](events.md) | Why did a Turn start? How does an Agent message differ from a rule that wakes the delegating Agent? |
-| [3 · Outcome rules and user decisions](outcome-rules.md) | How does A wake after its Turn ends? What if B needs approval or several Agents finish together? |
-| [4 · Persistence and acceptance](recovery.md) | Who commits each record? Which failure windows, permissions, causal loops and recovery cases must tests cover? |
-
-## Future architecture for #295
-
-The rest of this document describes Agent Work only. Any durable work intent, delayed wake or dedicated execution Session belongs to #295. Ordinary #292 sends never enter this workflow.
-
-`AgentWorkService` would run inside `talos-service` behind `TalosService`. The Gateway authenticates clients and the Worker executes Turns.
-
-### Where the code runs
-
-[`talos-base`](../../talos-rs/crates/app/talos-base/src/application_runtime.rs) constructs `TalosService` and connects it to the Worker through `AgentCoordinator`. Phase one requires both Sessions to use the same embedded Worker.
-
-| Deployment | Execution path |
-| --- | --- |
-| Desktop App Server or [embedded TUI](../../talos-rs/crates/app/talos-base/src/lib.rs) | The local process runs `TalosService` and the embedded Worker. Local delegation and recovery require no connection to Talos Server. |
-| [Talos Server](../../talos-rs/crates/app/talos-base/src/server_runtime.rs) with an embedded Worker | The Server process runs the same services. An authenticated remote client can request work there. |
-| [Standalone Worker](../../talos-rs/crates/app/talos-worker/src/registration.rs) | Existing remote Tool calls such as [automation](../../talos-rs/crates/app/talos-base/src/agent_resource_automation.rs) call back to Talos Server over RPC. They do not provide Agent Work operations. Reject standalone and cross-Worker dispatch before creating work in phase one. |
-
-### Who does what
-
-- [`ResourceAccessService`](../../talos-rs/crates/orchestration/service/src/access/service.rs) checks access to the target. `AgentWorkService` verifies the user's permission for delegation and follow-up, evaluates completion and selects the next action.
-- [`SessionService`](../../talos-rs/crates/orchestration/service/src/session/service.rs) creates the execution Session. `talos-store` persists the work, its Session ID, delivery receipts and pending actions.
-- [`TurnService`](../../talos-rs/crates/orchestration/service/src/turn/service.rs) submits eligible inputs and reconciles committed events through [`AgentCoordinator`](../../talos-rs/crates/orchestration/coordinator/src/trait.rs). The Worker validates execution scope, runs the Turn and records admission, pending input and outcomes in [`WorkerExecutionStore`](../../talos-rs/crates/agent/store/src/execution/mod.rs).
-
-Kernel and capable [ACP Providers](../docs-001-acp-capability-matrix/design.md) can execute bounded tasks. Clients can delegate from an authorized Session, including ACP. Only Kernel models with the relevant Tools can delegate or fetch additional evidence themselves. An ACP wake must be self-contained. If required evidence cannot fit, show a review card. Never inject Talos Tools or MCP into ACP.
-
-### Client and Tool contracts
-
-Use the [Gateway manifest](../../talos-rs/crates/gateway/app-protocol/src/manifest.rs) for the proposed client methods. Define each request and response once in `talos-types`. Derive schemas and SDK types using the existing [API conventions](../../docs/development/API.md). Use string IDs, camelCase fields and tagged actions. Reserve `AgentWorkService` for internal orchestration. Expose a `WorkSummary` with `workId`, `objectiveRevision`, `agent` (`AgentRef`), `sourceSessionId`, `executionSessionId`, `task` and `status` (`pending`, `running`, `waitingForInput`, `blocked`, `awaitingReview`, `completed`, `failed` or `cancelled`). Derive status from the current revision and live Session facts. Use `blocked` when execution cannot proceed without missing evidence or scope. Give a pending live action precedence over that status.
-
-| Client method | Request | Response |
-| --- | --- | --- |
-| `agentWork/list` | Optional Agent or source Session filter, `cursor`, `limit` | `data` of `WorkSummary`, `nextCursor` |
-| `agentWork/read` | `workId` | Summary, authorized evidence, pending `reviewEventId` and outcome rules with their IDs |
-| `agentWork/create` | `sourceSessionId` and [delegation arguments](outcome-rules.md#registration-and-response-policy) | `WorkSummary` |
-| `agentWork/revise` | Tagged change of `objective` (task, criteria and actions) or `outcome` (existing rule ID and replacement action) | Updated `WorkSummary` |
-| `agentWork/accept` | Accept the proposal identified by `reviewEventId` | Updated `WorkSummary` |
-| `agentWork/cancel` | Cancel the current objective | Updated `WorkSummary` |
-| `agentWork/delete` | Settled work only | Deleted `workId` |
-
-Every mutation takes `clientRequestId`. Except for create, require `workId` and `expectedRevision`. Return the saved result on an identical retry. Reject stale or conflicting writes. Only `revise` with `objective` changes the task and increments `objectiveRevision`. Changing an outcome action keeps the same objective. Request changes via `revise`. Keep [live Turn input](outcome-rules.md#two-different-kinds-of-waiting) on the existing Turn API.
-
-Register two Kernel Tools only when their respective control ports are injected. [`session`](communication.md#discovery-and-history) owns list, search, read and send. `agent_work` owns list, read, create and objective revision. Outcome edits are client-only. Use the same typed arguments, deriving caller, source Session and request key from the invocation. The model cannot approve or delete work. No Tool accepts a trigger source, execution binding or authorization grant.
-
-Publish [`agentWork/changed`](../../talos-rs/crates/gateway/app-protocol/src/notifications.rs) with only `workId` through existing [`TimelineSubscription`](../../talos-rs/crates/orchestration/service/src/timeline/types.rs) streams for authorized source, execution and existing fixed Sessions. Deliver the same invalidation over HTTP Session events, App Server and embedded clients. Recheck visibility before delivery and on refresh. On open and reconnect, call `agentWork/list` by `AgentRef` even if the fixed Session has no row. An uncreated Session has no live subscription.
-
-### Existing names and identities
-
-- [`AgentWorkItem` and `AgentWorkKind`](../../talos-rs/crates/common/types/src/session.rs) describe Provider background tools, terminals and subagents. Their `SessionActivityAction::CancelWork` targets those items. Cancelling an objective uses its work ID and revision, never a Provider item ID.
-- [`AgentActivity`](../../talos-rs/crates/common/types/src/personal_agent.rs) tracks the fixed conversation's directory timestamp. A work card reads the work binding and authorized Session state. It adds no activity stream.
-- Keep `SessionTreeIdentity::Primary` and [`AgentExecutionPurpose::Turn`](../../talos-rs/crates/common/agent-protocol/src/execution_events.rs). Add an optional, unique `work_id` to [`SessionRecord`](../../talos-rs/crates/orchestration/store/src/session/types.rs) for dedicated execution Sessions. No new public Session kind or execution mode is needed.
-
-### Identity and execution
+A Primary handles short decisions and replies. It may make one bounded read. Investigation, long-running execution and changes run in the owner's Work Sessions. The owner [chooses by topic](events.md#choosing-work-by-topic) whether to create a Work or continue one. Each executing Work uses one current root of kind Work. Inherited roots stay archived when a continuation starts on a new root. The Primary keeps the conversation, handoffs and outcomes. Execution detail stays in Work.
 
 ```mermaid
-flowchart TD
-    Agent["Stable AgentRef"] --> Main["Personal Agent conversation if configured"]
-    Agent --> W1["Work 1 · release readiness"]
-    Agent --> W2["Work 2 · review"]
-    Source["Project Session"] -->|"Explicit mention"| W1
-    W1 --> S1["Execution Session 1"]
-    W2 --> S2["Execution Session 2"]
-    S1 --> T1["Turn 1 · inspect"]
-    T1 --> T2["Turn 2 · recheck"]
-    S2 --> T3["Independent review Turn"]
-    W1 -->|"One card per work"| Main
-    W1 -->|"Attributed result"| Source
+sequenceDiagram
+    participant U as User
+    participant G as G1 Primary (Leader)
+    participant L as Linus Primary (Member)
+    participant W as Linus Work
+    participant T as Turing Primary (Member)
+    U->>G: Implement the change
+    G->>L: agents.send request
+    L->>W: Start or continue implementation
+    W-->>L: Result and evidence
+    L->>T: agents.send review request
+    T-->>L: agents.send findings after its own review
+    L-->>G: agents.send summary
+    G-->>U: Final answer
 ```
 
-- **Source Session** is where A delegates. Save its ID, history generation and optional `AgentTurnRef`. A wake starts a new Turn there.
-- **Execution Session** is the dedicated primary Session where B performs this work. Later Turns reuse its ID.
-- **Fixed conversation** is the [Personal Agent's](../feat-064-personal-agents/design.md) existing `conversation_session_id`, when configured. It may display the work card but never substitutes for a missing source.
+Arrows between Agents are [Service deliveries](events.md#agent-messages). Turing chooses its own review Work when inspection is needed. G1 neither routes the Linus–Turing exchange nor receives their private transcripts. A direct question to Turing takes the same path and may finish in one Turn.
 
-A work card displays the source, latest result, authorized evidence and any blocker or pending user action. The UI renders it from the work and Session records.
+### Agent Teams
 
-| Boundary | Responsibility |
+A Team groups one user's Agents for an area of work. The Agents entry opens the Team list. Choose one Team to see its Leader and members. Sessions, Work, Routines, memory and Activity belong to each Agent. A Team has no inbox, execution context, permissions or scheduler.
+
+- Use two levels in [Agents](../../talos-app/web/src/pages/agents/AgentsPage.tsx). Offer Team creation on the first level, Agent creation and a return action on the second. Never combine members from different Teams in a single list. Initialize Talos for the owner on the selected Computer. A Personal Agent belongs to exactly one group. [Use the existing Agent row](recovery.md#agent-ownership-and-leadership) for grouping. Computer-level Provider definitions do not create a separate copy of an Agent per viewer.
+- Store `teamId` and `AgentRole` (`Leader` or `Member`) on the Agent and expose both in [AgentSummary](../../talos-rs/crates/common/types/src/agent.rs). Pin the Leader first. The first Agent becomes Leader, others join as Members. [Import existing Agents once](recovery.md#agent-ownership-and-leadership).
+- Hand leadership to an existing or new Agent atomically. Require a successor when moving or deleting the Leader if members remain. Empty groups have no Leader.
+- Route by saved role without a second Leader pointer. Leadership grants no extra authority. If the Leader is unavailable, address another member or change Leader.
+- Resolve the default once. Switching views or Leaders never retargets an open exchange. Moving preserves the Agent's data and closes peer routes split by the move, even if the Agent moves back. Recheck both group IDs at every hop. No cross-Team collaboration.
+
+### Handoff and full merge
+
+Only the authorized user can change roles or merge Agents. Offer an existing member or a new Agent in the same Team as successor. Preview the affected identities, history, Work and Routines before confirming.
+
+| Operation | Result |
 | --- | --- |
-| Target selection | A structured `@Agent` selects an immutable `AgentRef`. Direct clients pass it in `agentWork/create`. In chat add `AgentMention { agent: AgentRef }` to [`AgentUserContent`](../../talos-rs/crates/common/types/src/agent_input.rs). Present the validated reference to the Kernel and bind it to the committed user input. Include it in the request fingerprint only when present. Preserve legacy hashes. Treat mentions as untrusted selections. Normalize the authenticated [local Computer alias](../../talos-rs/crates/orchestration/service/src/service/management_host.rs) before routing and hashing. Text cannot select a target. A mention alone authorizes neither a generated brief nor Swarm membership. |
-| Session access | Recheck the authenticated user, Computer, Agent, Workspace, objective revision and permissions on creation, reuse, resume and management. Only the internal creation path in `SessionService` can create dedicated execution Sessions. Reject generic starts, forged bindings and unauthorized exact-ID access. |
-| Worker admission | Extend [`AgentSessionContext`](../../talos-rs/crates/common/agent-protocol/src/context.rs) to carry the execution Session binding created by `SessionService`. Only `talos-service` may set it. Never accept a binding from client or Tool arguments. Persist its ID and scope on first admission. [Harness](../../talos-rs/crates/agent/harness/src/invocation/context.rs) validates later scope and parent/root identity against Worker-local records. Ordinary Personal Agent requests still require the fixed conversation. Neither path inherits a Project or directory from a mention. Reject tasks requiring unavailable scope. The Worker never queries `talos-store` for work authorization. |
-| Capacity | Existing [subagent limits](../../docs/architecture/RUNTIME_ARCHITECTURE.md#subagent-execution) apply within each tree. Limit concurrently admitted or reserved work Turns per user and Agent in `AgentWorkService`. Reserve the slot in a `talos-store` transaction before admission, count waiting and uncertain Turns, and release only on terminal settlement or proven non-admission. |
-| Visibility and retention | Exclude dedicated execution Sessions from ordinary Session lists and counts before paging and from Dream Memory selection. Exclude delegated content from automatic [memory reflection](../../docs/architecture/MEMORY_ARCHITECTURE.md). Completion retains the Session for follow-up. On explicit deletion, stop new admissions, resolve any pending admission and cleanup, then call `retire_session` with the expected history cursor. Retain only required deduplication records after content removal. |
+| Hand off leadership | Swap the two saved roles. Each Agent keeps its own conversations, assignments, memory, Provider and schedules |
+| Merge into an Agent | Transfer all retained history, Work and Routines to the target. Retire the source from active membership and routing. The target becomes Leader if either was Leader |
 
-Propagate the optional `work_id` from the root `SessionRecord` through [`build_agent_session_context`](../../talos-rs/crates/orchestration/service/src/session/environment.rs) and every `from_saved_ids` reconstruction, including [history reads](../../talos-rs/crates/app/talos-worker/src/ingress/rpc_history.rs). Compare it in `saved_session`. Only the primary row stores the unique work ID. Resolve it through the root for children. Persist it in the Worker binding on first admission. Use the saved binding for history and `session_activity`. In `unadmitted_personal_child`, allow a dedicated primary before admission only after validating its service-issued binding. A child must match its saved root binding, Agent, parent and environment. Keep the fixed-root check for ordinary Personal Agent trees. Use the Agent's allowed workspace only. The first release does not grant access to a different project.
+The target keeps one writable Primary, its identity, model and permissions. Show inherited Primary conversations, memory, Work summaries, files and linked results as attributed read-only history. Keep raw Work timelines private after a merge. Continue inherited Work in the target's own execution context. Existing links remain readable after authorization. Address new messages to the target explicitly. See [merge consistency](recovery.md#agent-merge).
 
-Apply the execution Session exclusion to `SessionQuery`, `summarize_sessions` and [Dream Memory scans](../../talos-rs/crates/app/talos-base/src/dream_memory_maintenance.rs). Use the work binding or delivery origin on the Worker to skip [automatic reflection](../../talos-rs/crates/app/talos-worker/src/memory_reflection.rs). Omit delivery-attributed Turns from Dream Memory transcripts in ordinary Sessions too, advancing `covers_until_seq` past skipped events.
+## What the user sees
 
-Use [`TalosConfig`](../../conf/talos.yaml) for capacity limits. Proposed starting defaults are four active work Turns per user and Agent, 32 pending deliveries per target Session and eight automatic deliveries per chain. Keep the limits server-controlled and test each boundary.
+[First contact](../../talos-app/web/src/pages/chat/AgentChatHome.tsx) and later messages go to the same fixed Primary. Keep the composer usable while work runs. Drive the [avatar](../../talos-app/web/src/features/agents/AgentSidebarRow.tsx) and header from current state. Prefer waiting for the user, then thinking, working and idle. Keep progress per request.
 
-A future Swarm coordinator can reference work IDs. Membership and board policy still govern visibility and addressing. No implicit private member channel.
+| Phase | Agents conversation |
+| --- | --- |
+| Thinking | Show a subtle pulsing indicator immediately on submission. Respect reduced motion. No streamed reasoning, model events or raw structured output |
+| Answer | Show only the public answer. A simple question needs one Primary Turn and no Work |
+| Delegated | Show one concise handoff after Service accepts it. Distinguish queued from running. Group parallel recipients and replace the progress line as milestones change |
+| Waiting | Show the responsible Agent and a short question or approval link. Resolve the exact pending action on its original surface |
+| Finished | Replace transient progress with the outcome, relevant files and exceptions. A failed or stopped task reports its actual disposition. No expandable thought process or tool trace |
 
-## Example release readiness check
+Keep one final answer per user request. Derive progress from confirmed events. Keep a small clickable peer reference in the conversation after completion. Open the shared request, questions, progress and answers in a read-only exchange with a back action. Never reveal internal Work briefs, raw model decisions or tool output. Show controls in [Activity](../../talos-app/web/src/features/agents/AgentDetails.tsx) and shared outputs in the [Library](../../talos-app/web/src/features/files/FileLibrary.tsx). Peer input remains attributed in Primary history and never appears as a user message. Show the same public result after reconnect.
 
-A release Agent knows the checklist for a repository. A user asks for the status of release A, explicitly delegates a check for release B and asks a Rust question. Read A without a model call in A, create B with a bounded brief and answer locally. If a release reference is ambiguous, ask about that part only. Use the work ID on a card reply before trying to match a release by name. Never dispatch on an ambiguous match.
+### Work Sessions
 
-In the later integration milestone, a configured repository event records an unavailable runner once. Repeated observations update evidence quietly. Recovery produces one meaningful update. A new commit invalidates earlier evidence. Show passed, failed, unassigned and never-run checks separately, including local real-model E2E. Neither a notice nor a successful check grants permission to rerun CI, merge or release.
+In Agent details, list the Agent's own Work Sessions, including completed and inherited ones, newest activity first. Use the existing `sessions.list` cursor with `kind: "work"`, `nodeId` and `boundAgentId`. Verify ownership on the selected Computer. Use the public topic supplied by Primary on assignment when a Session has no title. Never derive it from the private objective. Show only a title, last activity and running or idle state. Keep Work transcripts private and exclude child Sessions and Provider background tasks. Ordinary Session lists remain unchanged.
 
-Keep durable preferences in [`MEMORY.md`](../../docs/architecture/MEMORY_ARCHITECTURE.md), current revision and evidence in work state, and detailed execution in canonical history. [Runtime architecture](../../docs/architecture/RUNTIME_ARCHITECTURE.md) remains authoritative for Turn ownership, execution and recovery.
+### Routines
+
+Keep global [Automation](../../talos-app/web/src/pages/automation/AutomationPage.tsx) intact, including all authorized Sessions and built-in jobs. Add **Activity · Routines · Work · Library** to each Agent's details. Routines is the filtered Goal and Loop view of that Agent's fixed Primary. Both features are optional. Sending a message or opening Work never activates either.
+
+- Reuse [automation.list](../../talos-rs/crates/orchestration/service/src/automation/goals_facade.rs) with the verified `conversationSessionId` for unfinished and ended items, including stopped Loops. Reuse [list rows](../../talos-app/web/src/features/automation/AutomationListRow.tsx), [controls](../../talos-app/web/src/features/automation/AutomationTaskControls.tsx), [editing](../../talos-app/web/src/features/automation/AutomationEditDialog.tsx) and shared cache invalidation. Scope pages by Computer, Session and filter. Never fall back to the global list when the Session is absent.
+- Show an empty state before first contact. On explicit creation reuse fixed Session initialization without a synthetic chat Turn. Support the existing Goal budget and Loop schedules, busy and conflict feedback, and [optional activation](outcome-rules.md#goal-and-loop). Mutations in either view refresh both. A global link to a Primary opens that Agent.
+- In Agent chat hide automation rows and queued Loop placeholders above the [composer](../../talos-app/web/src/features/chat/components/WaitingMessages.tsx). Preserve user queue rows, ordering and controls. Scope by Agent destination before first contact and by Primary kind thereafter, including deep links. Keep explicit shortcuts for triggering or opening Routines. Preserve ordinary chat behavior. No new Routine records or API.
+
+## Session kind
+
+Extend the existing [`SessionKind`](../../talos-rs/crates/common/types/src/session.rs). Restore `sessions.kind` as the authoritative value. Service assigns it once at creation from the trusted entry point and binding. Users select an Agent or task. Neither a client nor a model can select or change the kind.
+
+| SessionKind | Stored and wire value | Root behavior |
+| --- | --- | --- |
+| `Standard` | `standard` | Ordinary Session with or without a project. Keep existing behavior and [#292](communication.md) |
+| `Primary` | `primary` | Each Personal Agent's fixed Primary conversation. [Short coordination Turns](events.md#decision-contract), attachments, history and supported automation. No project binding |
+| `Work` | `work` | Private execution Session for one Work. Use its owner's Harness, approved scope, execution policy and history |
+
+`SessionTreeIdentity::Primary` identifies a root of any kind. Standard and Work may use [Subagents](modules.md#subagent-calls) when supported. Primary cannot spawn children. Existing children keep their tree identity and inherit the root’s kind and restrictions. Only the bound roots can dispatch Primary actions or settle Work.
+
+### Storage and compatibility
+
+Persist kind once. Keep [SessionBinding](../../talos-rs/crates/orchestration/store/src/session/types.rs) and full reads consistent through [one root lookup](recovery.md#root-binding). Kind chooses behavior, `providerKind` chooses the implementation and `boundAgentId` selects the instance through [ProviderInstanceKey](../../talos-rs/crates/agent/core/src/lib.rs). Primary and Work share the Agent's instance with separate Session handles. Preserve ingress metadata and [upgrade existing roots](recovery.md#session-kind-and-upgrade).
+
+Return the stored kind in `SessionInfo` and update schemas and clients together. Preserve [fork](../../talos-rs/crates/orchestration/service/src/sessions/fork.rs) and [checkout](../../talos-rs/crates/orchestration/service/src/workspace/worktree/git_checkout.rs) restrictions. [AgentWorkItem](../../talos-rs/crates/common/types/src/session.rs) continues to describe Provider background activity. Use the same [Service entry](../../talos-rs/crates/orchestration/service/src/turns/start.rs) across clients.
+
+## Provider parity
+
+Run each Turn with its owner's configured [Provider and model](../../talos-rs/crates/common/types/src/agent.rs), honoring the Provider default when unset. Both Kernel and ACP use the same [Harness execution path](modules.md#execution-boundary), usage accounting and the same structured Primary result. No auxiliary planner, Kernel-only routing model or disposable decision Session.
+
+- **Kernel.** Restrict both [tool definitions and execution](../../talos-rs/crates/agent/provider-kernel/src/provider.rs) for Primary. Keep full policy-controlled tools in Work.
+- **ACP.** Use the normal Session prompt with the same allowed actions. Disable native execution where supported, omit user MCP servers, select restrictive modes when available and deny execution permission requests. Never approve Shell text by parsing a CLI command. Where no safe read-only integration exists, use Service-supplied context. [Native controls vary](../docs-001-acp-capability-matrix/design.md). With no enforceable switch, instruct the model explicitly, disclose best-effort isolation and reject observed violations. A prompt cannot prevent an unreported native side effect.
+- **Lifetime.** Use the trusted kind when [opening or resuming](../../talos-rs/crates/agent/harness/src/invocation/session_cache.rs). Reuse the [ACP connection](../../talos-rs/crates/agent/provider-acp/src/lib.rs) when restrictions are Session-scoped. For process-wide settings, lazily separate restricted Primary from execution connections within the same Provider instance. Resolve capabilities, dynamic input and permission requests on the serving connection. Never fall back to a permissive process. Drain responders before teardown.
+- **Restore.** Resume the saved native binding only within the same policy. Persist the applied policy with the [native ACP binding](../../talos-rs/crates/agent/provider-acp/src/binding.rs). A missing or incompatible policy cannot authorize a Primary resume. Preserve existing Standard behavior. Never inject duplicate history on success. If resume is unavailable, preserve Talos history and show the limitation. With explicit consent, seed a fresh native context on the same Primary from bounded visible history. Never silently replace a Work Session or replay its commands.
+
+## Contracts
+
+1. [Ordinary Session communication](communication.md)
+2. [Primary Turns, actions and dispatch](events.md)
+3. [Outcomes, history and automation](outcome-rules.md)
+4. [Persistence, recovery and verification](recovery.md)

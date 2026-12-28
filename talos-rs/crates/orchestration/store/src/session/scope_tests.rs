@@ -536,3 +536,70 @@ async fn activity_pages_filter_before_limiting_and_break_ties_by_session_id() {
     assert_eq!(tail.len(), 1);
     assert_eq!(tail[0].0.id, "b");
 }
+
+#[tokio::test]
+async fn swarm_private_tree_is_excluded_before_count_and_paging() {
+    let storage = crate::in_memory_storage().await.unwrap();
+    let store = SqliteSessionStore::new(storage.clone()).await.unwrap();
+    for (id, at) in [("member", 4), ("child", 3), ("first", 2), ("second", 1)] {
+        let mut row = record(id, "alice", None, None);
+        row.created_at = at;
+        row.last_activity = at;
+        if id == "child" {
+            row.tree_root_session_id = Some("member".into());
+        }
+        store.insert_session_record(&row).await.unwrap();
+    }
+    sqlx::query("INSERT INTO swarm_private_roots VALUES ('member','task','assignment')")
+        .execute(storage.pool())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO child_sessions(session_id,root_id,agent_path,provider_kind,user_id,workspace_id,parent_json,created_at,last_activity)
+                 VALUES ('pending','member','/worker','kernel','alice','workspace-alpha','{}',1,1)")
+        .execute(storage.pool()).await.unwrap();
+    let mut query = SessionQuery {
+        limit: Some(1),
+        ..Default::default()
+    };
+    assert_eq!(store.count_session_records(&query).await.unwrap(), 2);
+    for (offset, id) in [(0, "first"), (1, "second")] {
+        query.offset = Some(offset);
+        assert_eq!(store.list_session_records(&query).await.unwrap()[0].id, id);
+        assert_eq!(
+            store.list_hydrated_sessions(&query).await.unwrap()[0].0.id,
+            id
+        );
+    }
+    query.tree_scope = SessionTreeScope::SubagentTree {
+        tree_root_session_id: "member".into(),
+    };
+    assert_eq!(store.count_session_records(&query).await.unwrap(), 0);
+    for id in ["member", "child", "pending"] {
+        assert!(store.get_session_record(id).await.unwrap().is_none());
+        assert!(store.load_hydrated_session(id).await.unwrap().is_none());
+        assert!(store.get_workspace_user_id(id).await.unwrap().is_none());
+        assert!(store.ensure_execution_session(id).await.is_err());
+        assert!(!store.set_session_pinned(id, true).await.unwrap());
+        assert!(!store.delete_session_record(id).await.unwrap());
+        assert!(!store.delete_session_tree(id).await.unwrap());
+        assert!(!store.discard_unstarted_session(id).await.unwrap());
+        assert!(store
+            .insert_session_record(&record(id, "alice", None, None))
+            .await
+            .is_err());
+    }
+    assert_eq!(
+        store
+            .automation_store()
+            .list_binding("alice", None)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("first")
+    );
+    assert!(store
+        .automation_store()
+        .validate_bindings("alice", &["member".into()])
+        .await
+        .is_err());
+}

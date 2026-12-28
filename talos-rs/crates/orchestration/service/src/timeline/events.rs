@@ -91,15 +91,84 @@ impl TimelineEventService {
         let after_event_seq = match after_event_id {
             Some(event_id) => {
                 let event_seq = event_id.event_seq()?;
-                self.get_event(session_id, event_seq)
-                    .await?
-                    .ok_or_else(expired_cursor_error)?;
-                Some(event_seq)
+                if event_seq == 0
+                    && self.history_source(session_id).await?.session_kind
+                        == talos_types::SessionKind::Primary
+                {
+                    None
+                } else {
+                    self.get_event(session_id, event_seq)
+                        .await?
+                        .ok_or_else(expired_cursor_error)?;
+                    Some(event_seq)
+                }
             }
             None => None,
         };
         self.committed_events_after(session_id, after_event_seq.unwrap_or_default(), limit)
             .await
+    }
+
+    /// Read completed visible direct-user messages for the requested Turns through `through_event_seq`.
+    pub(crate) async fn turn_visible_messages(
+        &self,
+        scope: &agent_protocol::AgentSessionContext,
+        turn_ids: &[String],
+        through_event_seq: i64,
+    ) -> TalosResult<std::collections::HashMap<String, Vec<talos_agent_api::AgentMessage>>> {
+        if turn_ids.is_empty() || through_event_seq <= 0 {
+            return Ok(std::collections::HashMap::new());
+        }
+        let rows = self
+            .positions(
+                &scope.session_id,
+                Query {
+                    through: Some(through_event_seq),
+                    filter: PositionFilter::TurnVisibleEvents(turn_ids.to_vec()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let events = self.read_replay_bodies(scope, rows).await?;
+        let mut by_turn =
+            std::collections::HashMap::<String, Vec<talos_agent_api::AgentMessage>>::new();
+        for event in events {
+            let talos_agent_api::TimelineEventPayload::Agent(agent_event) = event.event else {
+                continue;
+            };
+            let talos_agent_api::AgentEventPayload::MessageCompleted(message) = agent_event.payload
+            else {
+                continue;
+            };
+            if message.role == talos_agent_api::AgentMessageRole::User {
+                by_turn
+                    .entry(agent_event.identity.turn_id)
+                    .or_default()
+                    .push(message);
+            }
+        }
+        Ok(by_turn)
+    }
+
+    /// Read only the latest pending input for a waiting Turn without reducing raw messages.
+    pub(super) async fn active_waiting_input(
+        &self,
+        scope: &agent_protocol::AgentSessionContext,
+        identity: &AgentTurnRef,
+    ) -> TalosResult<Option<talos_agent_api::AgentPendingInput>> {
+        let mut pending_input = None;
+        self.scan_history(scope, identity, 1, |fact| {
+            if fact.event.identity != *identity {
+                return Ok(false);
+            }
+            if let talos_agent_api::AgentEventPayload::WaitingForInput(pending) = fact.event.payload
+            {
+                pending_input = Some(pending);
+            }
+            Ok(false)
+        })
+        .await?;
+        Ok(pending_input)
     }
 
     pub(super) async fn committed_events_after(
@@ -171,6 +240,7 @@ impl TimelineEventService {
                 .await?
                 .unwrap_or_else(|| binding.user_id.clone());
             return Ok(agent_protocol::AgentSessionContext::from_saved_ids(
+                binding.session_kind,
                 binding.provider_kind,
                 binding.bound_agent_id,
                 binding.id,

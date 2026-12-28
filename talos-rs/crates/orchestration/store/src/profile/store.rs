@@ -63,10 +63,7 @@ impl SqliteProfileStore {
     /// Creates an isolated migrated SQLite `:memory:` Profile repository for tests.
     pub async fn in_memory() -> TalosResult<Self> {
         let storage = talos_storage::SqliteStorage::new("sqlite::memory:").await?;
-        sqlx::raw_sql(crate::EXECUTION_SCHEMA)
-            .execute(storage.pool())
-            .await
-            .map_err(talos_storage::storage_error("initialize runtime profile"))?;
+        crate::migration::run_embedded_migrations(storage.pool()).await?;
         Ok(Self::new(&storage))
     }
 }

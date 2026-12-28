@@ -39,21 +39,26 @@ impl SqliteExecutionStore {
         self.event_page(params, BindingCheck::History).await
     }
 
-    /// Includes waiting Turns: removing their definition would strand a live interaction.
+    /// Recheck under the Agent admission gate. A terminal Turn can have released
+    /// its active slot before settlement has committed its delivery operations.
     pub async fn has_unfinished_agent_turns(&self, agent_id: &str) -> TalosResult<bool> {
-        let exists: i64 = sqlx::query_scalar(
-            "SELECT EXISTS(
+        use crate::agent::{OUTSTANDING_EVENTS, UNRESOLVED_OPERATIONS};
+        sqlx::query_scalar(&format!(
+            "SELECT EXISTS({UNRESOLVED_OPERATIONS}) OR EXISTS(
                 SELECT 1 FROM sessions
-                WHERE binding_json IS NOT NULL
-                  AND active_turn_id IS NOT NULL
-                  AND json_extract(binding_json, '$.bound_agent_id') = ?
-            )",
-        )
+                WHERE binding_json IS NOT NULL AND active_turn_id IS NOT NULL
+                  AND json_extract(binding_json, '$.bound_agent_id') = ?1
+            ) OR EXISTS(
+                SELECT 1 FROM sessions s
+                LEFT JOIN child_sessions c ON c.session_id=s.session_key
+                JOIN agent_session_roots r ON r.session_id=COALESCE(s.tree_root_session_id,c.root_id,s.session_key)
+                WHERE r.agent_id=?1 AND (s.active_turn_id IS NOT NULL OR {OUTSTANDING_EVENTS})
+            )"
+        ))
         .bind(agent_id)
         .fetch_one(&self.pool)
         .await
-        .map_err(database_error)?;
-        Ok(exists != 0)
+        .map_err(database_error)
     }
 
     pub async fn history_generation(
@@ -483,6 +488,35 @@ impl SqliteExecutionStore {
         Ok(Some((event, decode(&settlement)?)))
     }
 
+    /// Check the journal directly for any unsettled finished terminal in this generation,
+    /// even before the internal delivery cursor catches up.
+    pub async fn has_unsettled_terminal(&self, session: &AgentSessionContext) -> TalosResult<bool> {
+        let _reader = self.session_gate(&session.session_id)?.read_owned().await;
+        let mut tx = self.pool.begin().await.map_err(database_error)?;
+        let Some((generation, _)) =
+            Self::binding_snapshot(&mut tx, session, BindingCheck::History).await?
+        else {
+            return Ok(false);
+        };
+        Self::unsettled_terminal_in(&mut tx, &session.session_id, generation).await
+    }
+
+    pub(super) async fn unsettled_terminal_in(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        id: &str,
+        generation: u64,
+    ) -> TalosResult<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM execution_events WHERE session_id=? AND generation=?
+             AND settled=0 AND json_extract(settlement_json,'$.type')='finished')",
+        )
+        .bind(id)
+        .bind(generation as i64)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(database_error)
+    }
+
     pub async fn turn_events(&self, identity: &AgentTurnRef) -> TalosResult<Vec<AgentEvent>> {
         let _reader = self.session_gate(&identity.session_id)?.read_owned().await;
         let generation = self.current_generation(&identity.session_id).await?;
@@ -576,7 +610,8 @@ impl SqliteExecutionStore {
 
     pub async fn memory_progress(&self, session_id: &str) -> TalosResult<u64> {
         let value: Option<i64> = sqlx::query_scalar(
-            "SELECT memory_processed_until FROM sessions WHERE session_key = ? AND binding_json IS NOT NULL",
+            "SELECT memory_processed_until FROM sessions WHERE session_key = ? AND binding_json IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key)",
         )
         .bind(session_id)
         .fetch_optional(&self.pool)

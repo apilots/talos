@@ -13,6 +13,31 @@ impl SqliteExecutionStore {
     ) -> TalosResult<Option<AgentRunCheckpoint>> {
         let _reader = self.session_gate(&identity.session_id)?.read_owned().await;
         let generation = self.current_generation(&identity.session_id).await?;
+        self.checkpoint_locked(identity, generation).await
+    }
+
+    /// Recover a checkpoint for one exact Session generation.
+    /// Rejects stale generations so cleared history cannot produce new effects.
+    pub async fn checkpoint_for_generation(
+        &self,
+        identity: &AgentTurnRef,
+        generation: u64,
+    ) -> TalosResult<Option<AgentRunCheckpoint>> {
+        let _reader = self.session_gate(&identity.session_id)?.read_owned().await;
+        if self.current_generation(&identity.session_id).await? != generation {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::EventCursorExpired,
+                "Execution checkpoint targets a stale Session generation.",
+            ));
+        }
+        self.checkpoint_locked(identity, generation).await
+    }
+
+    async fn checkpoint_locked(
+        &self,
+        identity: &AgentTurnRef,
+        generation: u64,
+    ) -> TalosResult<Option<AgentRunCheckpoint>> {
         let row: Option<(i64, String, Option<i64>, Option<i64>)> = sqlx::query_as(
             "SELECT last_sequence,metrics_json,anchor_offset,anchor_bytes FROM turn_checkpoints
              WHERE session_id=? AND generation=? AND turn_id=?",

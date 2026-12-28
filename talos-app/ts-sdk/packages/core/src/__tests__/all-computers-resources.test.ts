@@ -134,6 +134,11 @@ describe("TalosClient omitted-nodeId aggregation on relay connection planes", ()
     expect([...first.sessions, ...second.sessions].map(session => session.id)).toEqual(["s3", "s1", "s4", "s2"]);
     expect(request.mock.calls.some(([url]) => url.includes("withoutProject=true") && url.includes("pinned=false"))).toBe(true);
 
+    // A missing Computer must not turn one Agent lookup into a cross-Computer search.
+    await expect(client.sessions.list({
+      kind: "work", boundAgentId: "reviewer", projectId: null, limit: 20, offset: null,
+    })).rejects.toThrow();
+
     const allSessions = await client.sessions.list();
     expect(allSessions.sessions.map((item) => `${item.nodeId}:${item.id}`)).toEqual([
       "comp-b:s3",
@@ -172,7 +177,7 @@ describe("TalosClient omitted-nodeId aggregation on relay connection planes", ()
       return Promise.reject(new Error(`Unexpected ${url}`));
     });
 
-    const client = createClient(request as HttpAdapter["request"], { relay: true, sessionArtifacts: false });
+    const client = createClient(request as HttpAdapter["request"], { relay: true, sessionArtifacts: false, swarm: false });
     const projects = await client.projects.listAllComputers();
     expect(projects.items.map((entry) => entry.item.project_id)).toEqual(["p1"]);
     expect(projects.unavailableComputers).toEqual([
@@ -210,7 +215,7 @@ describe("TalosClient omitted-nodeId aggregation on relay connection planes", ()
     await expect(localClient.projects.list({})).resolves.toMatchObject({ projects: [{ project_id: "p1" }] });
     await expect(localClient.sessions.list()).resolves.toMatchObject({ sessions: [{ id: "s1" }] });
 
-    const relayClient = createClient(request as HttpAdapter["request"], { relay: true, sessionArtifacts: false });
+    const relayClient = createClient(request as HttpAdapter["request"], { relay: true, sessionArtifacts: false, swarm: false });
     await relayClient.agents.list({ nodeId: "comp-a" });
     await relayClient.projects.list({ nodeId: "comp-a" });
     await relayClient.forComputer("comp-a").sessions.list();

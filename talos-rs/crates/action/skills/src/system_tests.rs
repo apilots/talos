@@ -25,11 +25,8 @@ fn write(path: &Path, text: &str) {
 
 fn roots(temp: &tempfile::TempDir) -> SkillRoots {
     let system = temp.path().join("system");
-    for skill in builtin_automation_skills() {
-        write(
-            &system.join(skill.mode.skill_name()).join("SKILL.md"),
-            skill.contents,
-        );
+    for skill in builtin_skills() {
+        write(&system.join(skill.name).join("SKILL.md"), skill.contents);
     }
     SkillRoots {
         roots: vec![
@@ -126,5 +123,34 @@ fn admitted_continuation_can_inject_each_protected_system_skill() {
         assert_eq!(context.injections.len(), 1);
         assert_eq!(context.injections[0].name, skill.mode.skill_name());
         assert_eq!(context.injections[0].contents, skill.contents);
+    }
+}
+
+#[test]
+fn swarm_document_uses_the_existing_catalog_and_explicit_selection() {
+    let temp = tempfile::tempdir().unwrap();
+    let roots = roots(&temp);
+    let doc = include_str!("../builtins/swarm/SKILL.md");
+    let selected = system_skill_selector(&roots, "swarm").unwrap();
+    let provider = LocalSkillProvider::new(roots);
+    for (text, selectors, count) in [
+        ("How does Swarm work?", vec![], 0),
+        ("The last message mentioned /swarm.", vec![], 0),
+        ("Review the patch", vec![selected.clone(), selected], 1),
+        ("Continue ordinary chat", vec![], 0),
+        ("$swarm", vec![], 1),
+    ] {
+        let context = provider
+            .prompt_context(SkillPromptRequest {
+                text: text.into(),
+                selected: selectors,
+                budget: SkillPromptBudget::default(),
+            })
+            .unwrap();
+        assert!(context.available_summary.contains("swarm [system]"));
+        assert_eq!(context.injections.len(), count);
+        if let Some(skill) = context.injections.first() {
+            assert_eq!(skill.contents, doc);
+        }
     }
 }

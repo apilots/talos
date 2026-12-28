@@ -14,6 +14,7 @@ interface ChatSessionTimelineProps {
   olderHistoryError?: unknown;
   onLoadOlderHistory?: () => void;
   blocks: ComponentProps<typeof MessageList>["blocks"];
+  presentation?: ComponentProps<typeof MessageList>["presentation"];
   canRetryResponse: boolean;
   contentRef: RefObject<HTMLDivElement | null>;
   endRef: RefObject<HTMLDivElement | null>;
@@ -34,6 +35,7 @@ interface ChatSessionTimelineProps {
 
 export function ChatSessionTimeline({
   blocks,
+  presentation = "standard",
   hasOlderHistory = false,
   isLoadingOlderHistory = false,
   olderHistoryError,
@@ -85,6 +87,7 @@ export function ChatSessionTimeline({
             emptyDetail={t("emptyReadyDetail")}
             emptyTitle={t("emptyReadyTitle")}
             liveUpdatesPaused={isCancelling || isReconnecting || showReconnectControls}
+            presentation={presentation}
             renderTurnActions={renderTurnActions}
           />
         ) : null}
