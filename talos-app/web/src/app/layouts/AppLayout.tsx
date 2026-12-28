@@ -46,7 +46,9 @@ export function AppLayout() {
     if (location.pathname.startsWith("/settings") && useAppStore.getState().workspaceOwner?.scope === scope) return;
     setWorkspaceContext({ scope, context: workspaceContextForPath(location.pathname) }, window.matchMedia("(min-width: 1024px)").matches);
   }, [scope, location.pathname, setWorkspaceContext]);
-  const choosingComputer = !computerId && !standalonePage && !location.pathname.startsWith("/sessions/");
+  const params = new URLSearchParams(location.search);
+  const scopedLibrary = location.pathname === "/files" && (params.get("computerId")?.trim() || params.get("sessionId")?.trim());
+  const choosingComputer = !computerId && !scopedLibrary && !standalonePage && !location.pathname.startsWith("/sessions/");
   const contentKey = choosingComputer ? "chooser"
     : location.pathname.startsWith("/sessions/") ? "session"
     : computerId ?? "pending";
@@ -68,7 +70,9 @@ export function AppLayout() {
     update(); viewport.addEventListener("change", update);window.addEventListener("resize", update);
     return () => { viewport.removeEventListener("change", update);window.removeEventListener("resize", update); };
   }, []);
-  const sizes = layoutWidths(viewport.width - 56, wide && sidebarVisible, workspaceVisible && !workspaceModal, sidebarWidth, workspaceWidth);
+  const browsingFiles = windows.some(tab => tab.kind === "artifacts" || tab.kind === "fileDetails" || tab.kind === "file");
+  const initialWidth = browsingFiles ? Math.min(820, Math.round(viewport.width * 0.46)) : null;
+  const sizes = layoutWidths(viewport.width - 56, wide && sidebarVisible, workspaceVisible && !workspaceModal, sidebarWidth, workspaceWidth ?? initialWidth);
   useEffect(() => {
     // Retain the admitted width so closing the sidebar does not snap the outer boundary.
     if (workspaceVisible && !workspaceModal && workspaceWidth !== Math.round(sizes.workspace)) setWorkspaceWidth(sizes.workspace);

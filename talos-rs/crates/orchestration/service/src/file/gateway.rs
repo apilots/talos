@@ -90,7 +90,13 @@ impl FileGateway {
             .await?;
         self.environment(actor, &node)
             .await?
-            .list_files(context(actor), ManagedFileQuery { request })
+            .list_files(
+                context(actor),
+                ManagedFileQuery {
+                    request,
+                    remote: actor.request_origin.is_remote(),
+                },
+            )
             .await
     }
 

@@ -49,7 +49,7 @@ describe("useProjectsQuery", () => {
   });
 
   it("keeps pending removals in the sidebar without offering them for selection", async () => {
-    const { wrapper } = createQueryHarness();
+    const { wrapper, queryClient } = createQueryHarness();
     const pending = {
       id: "pending", name: "pending", directory: "", createdAt: 1, updatedAt: 1,
       status: { state: "missing", reason: null },
@@ -57,12 +57,18 @@ describe("useProjectsQuery", () => {
     const available = { ...pending, id: "available", name: "available", directory: "/repo", status: null };
     const missing = { ...pending, id: "missing", name: "missing", status: { state: "missing", reason: "path_not_found" } } as const;
     apiMocks.listProjects.mockResolvedValue([pending, available, missing]);
-    const { result } = renderHook(() => ({
+    const { result, rerender } = renderHook((enabled: boolean) => ({
       sidebar: useProjectsQuery("computer-a", true, "sidebar").data,
-      selection: useProjectsQuery("computer-a").data,
-    }), { wrapper });
+      selection: useProjectsQuery("computer-a", enabled).data,
+    }), { wrapper, initialProps: true });
     await waitFor(() => expect(result.current.sidebar).toEqual([pending, available, missing]));
     expect(result.current.selection).toEqual([available, missing]);
+
+    // Switching the library to All files hides its Project filter. The sidebar remains live.
+    rerender(false);
+    apiMocks.listProjects.mockResolvedValue([available]);
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() => expect(result.current.sidebar).toEqual([available]));
   });
 
   it("does not request the account-wide list before a Computer is known", async () => {

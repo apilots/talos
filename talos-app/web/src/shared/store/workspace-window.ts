@@ -7,6 +7,8 @@ export type WorkspaceWindow =
   | ({ kind: "browser" } & import("@talos/sdk-app-server/desktop").DesktopBrowserTab)
   | { kind: "computer"; nodeId: string }
   | { kind: "file"; fileId: string; nodeId?: string; position?: FilePreviewPosition }
+  | { kind: "artifacts"; sessionId: string; nodeId?: string }
+  | { kind: "fileDetails"; fileId: string; nodeId?: string }
   | { kind: "subagents"; sessionId: string; listRevision?: number }
   | { kind: "swarm"; sessionId: string; swarmId?: string; create?: boolean }
   | { kind: "sessionFile"; sessionId: string; path: string; position?: FilePreviewPosition }
@@ -23,8 +25,10 @@ export function workspaceWindowKey(window: WorkspaceWindow): string {
   switch (window.kind) {
     case "browser": return JSON.stringify([window.kind, window.id]);
     case "computer": return JSON.stringify([window.kind, window.nodeId]);
+    case "fileDetails":
     case "file": return JSON.stringify(window.nodeId ? [window.kind, window.fileId, window.nodeId] : [window.kind, window.fileId]);
-    case "subagents": return JSON.stringify([window.kind, window.sessionId]);
+    case "artifacts":
+    case "subagents":
     case "swarm": return JSON.stringify([window.kind, window.sessionId]);
     case "sessionFile": return JSON.stringify([window.kind, window.sessionId, window.path]);
     case "webpage": return JSON.stringify([window.kind, window.id]);

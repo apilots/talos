@@ -455,6 +455,10 @@ pub struct FileUploadResponse {
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct FileListRequest {
+    /// Only files sent as direct user attachments in visible Session history.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub attachments_only: bool,
     /// Limit files to canonical references in one authorized Session.
     #[serde(default)]
     #[ts(optional)]

@@ -39,6 +39,7 @@ fn file_info_serializes_the_shared_camel_case_contract() {
 #[test]
 fn optional_file_request_fields_preserve_omitted_and_empty_semantics() {
     let list = FileListRequest {
+        attachments_only: false,
         session_id: None,
         cursor: None,
         limit: None,

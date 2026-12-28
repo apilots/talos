@@ -6,6 +6,17 @@ use super::*;
 use crate::session::{agent_execution::TimelinePosition, TimelineEventRecord};
 use talos_agent_api::{TimelineActiveTurn, TimelineEventPayload, TimelineSystemNotice};
 
+// The admission view covers direct Run and Steer messages and excludes automation and delegated inputs.
+const DIRECT_ATTACHMENTS: &str = "SELECT json_extract(b.value,'$.content.data.fileId')
+             FROM primary_user_inputs u JOIN turn_admissions a
+               ON a.session_id=u.session_id AND a.generation=u.generation AND a.turn_id=u.turn_id
+              AND u.event_offset BETWEEN a.first_offset AND a.last_offset
+             JOIN json_each(a.request_json,'$.params.input.blocks') b
+             WHERE (u.session_id,u.generation) IN (SELECT * FROM roots)
+               AND json_extract(b.value,'$.content.type')='userContent'
+               AND json_extract(b.value,'$.content.data.type')='file'
+               AND json_type(b.value,'$.content.data.fileId')='text'";
+
 #[derive(Default)]
 pub struct PositionQuery {
     pub after: Option<i64>,
@@ -261,6 +272,46 @@ impl SqliteExecutionStore {
         tx.commit().await.map_err(database_error)?;
         Ok(result)
     }
+    /// Resolve visible direct inputs before applying the File catalog's owner, tags and cursor.
+    pub async fn attachment_file_ids(
+        &self,
+        owner: &str,
+        session_id: Option<&str>,
+        remote: bool,
+    ) -> TalosResult<std::collections::BTreeSet<String>> {
+        let ids: Vec<String> = sqlx::query_scalar(&format!(
+            "WITH visible(id,generation) AS (
+                SELECT s.session_key,s.generation FROM sessions s
+                WHERE s.user_id=?1 AND (?2 IS NULL OR s.session_key=?2)
+                AND s.settings IS NOT NULL AND s.retired=0 AND s.kind IN ('standard','primary')
+                AND (NOT ?3 OR s.read_only=0 OR (s.kind='primary' AND EXISTS (
+                    SELECT 1 FROM inherited_agent_sessions h
+                    WHERE h.session_id=coalesce(s.tree_root_session_id,s.session_key)
+                    AND h.user_id=s.user_id)))
+                AND (s.project_id IS NULL OR EXISTS(
+                    SELECT 1 FROM projects p WHERE p.project_id=s.project_id AND p.user_id=s.user_id))
+                AND NOT EXISTS(SELECT 1 FROM swarm_private_sessions WHERE session_id=s.session_key)
+             ), roots(id,generation) AS (
+                SELECT * FROM visible UNION ALL
+                SELECT s.session_key,s.generation FROM visible v
+                JOIN agents a ON a.conversation_session_id=v.id AND a.user_id=?1
+                JOIN inherited_agent_sessions i ON i.owner=a.agent_id AND i.user_id=a.user_id
+                JOIN sessions s ON s.session_key=i.session_id AND s.user_id=i.user_id
+                WHERE s.kind='primary' AND s.settings IS NOT NULL
+                AND (s.project_id IS NULL OR EXISTS(
+                    SELECT 1 FROM projects p WHERE p.project_id=s.project_id AND p.user_id=s.user_id))
+             )
+             {DIRECT_ATTACHMENTS}"
+        ))
+        .bind(owner)
+        .bind(session_id)
+        .bind(remote)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(database_error)?;
+        Ok(ids.into_iter().collect())
+    }
+
     /// Only direct attachments and explicitly delivered replies enter a Primary Library.
     /// Read public sources in one generation without opening private journal bodies.
     pub async fn primary_file_ids(
@@ -274,7 +325,7 @@ impl SqliteExecutionStore {
         let (mut tx, _) = self
             .timeline_transaction(scope, generation, Access::Read)
             .await?;
-        let ids: Vec<String> = sqlx::query_scalar(
+        let ids: Vec<String> = sqlx::query_scalar(&format!(
             "WITH roots(id,generation) AS (
                 SELECT ?1, ?2 UNION ALL
                 SELECT s.session_key,s.generation FROM agents a
@@ -282,15 +333,7 @@ impl SqliteExecutionStore {
                 JOIN sessions s ON s.session_key=i.session_id AND s.user_id=a.user_id
                 WHERE a.conversation_session_id=?1 AND s.kind='primary'
              )
-             SELECT json_extract(b.value,'$.content.data.fileId')
-             FROM primary_user_inputs u JOIN turn_admissions a
-               ON a.session_id=u.session_id AND a.generation=u.generation AND a.turn_id=u.turn_id
-              AND u.event_offset BETWEEN a.first_offset AND a.last_offset
-             JOIN json_each(a.request_json,'$.params.input.blocks') b
-             WHERE (u.session_id,u.generation) IN (SELECT * FROM roots)
-               AND json_extract(b.value,'$.content.type')='userContent'
-               AND json_extract(b.value,'$.content.data.type')='file'
-               AND json_type(b.value,'$.content.data.fileId')='text'
+             {DIRECT_ATTACHMENTS}
              UNION
              SELECT f.value FROM timeline t
              JOIN json_each(t.notice_json,'$.notice.content.data.fileIds') f
@@ -300,7 +343,7 @@ impl SqliteExecutionStore {
                AND json_extract(t.notice_json,'$.notice.content.type')='primaryOutcome'
                AND json_extract(t.notice_json,'$.notice.content.data.kind')='reply'
                AND json_type(t.notice_json,'$.notice.content.data.fileIds')='array'",
-        )
+        ))
         .bind(&scope.session_id)
         .bind(generation as i64)
         .fetch_all(&mut *tx)

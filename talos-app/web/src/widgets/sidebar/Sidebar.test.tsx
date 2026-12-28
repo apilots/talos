@@ -17,7 +17,7 @@ describe("Sidebar", () => {
     expect(screen.getByText("New chat")).toBeTruthy();
     expect(screen.getByText("Memories")).toBeTruthy();
     expect(screen.getByText("Plugins")).toBeTruthy();
-    expect(screen.getByText("Files")).toBeTruthy();
+    expect(screen.getByText("Artifacts")).toBeTruthy();
     expect(screen.getByText("Projects")).toBeTruthy();
     expect(screen.getByText("Chats")).toBeTruthy();
     expect(screen.getByText("talos")).toBeTruthy();

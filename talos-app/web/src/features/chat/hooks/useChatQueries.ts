@@ -42,7 +42,9 @@ export function useProjectsQuery(nodeId?: string, available?: boolean, view: "se
   const scope = useProductScope();
   return useQuery({
     queryKey: chatKeys.projects(JSON.stringify([scope, target])),
-    queryFn: available !== false && target ? () => listProjects(target) : skipToken,
+    // A hidden picker must not replace the active sidebar's shared fetch function.
+    enabled: available !== false && !!target,
+    queryFn: target ? () => listProjects(target) : skipToken,
     select: projects => view === "sidebar" ? projects : projects.filter(project => !isProjectRemovalPending(project)),
     // A local Computer may still be registering when it first appears.
     refetchInterval: query => available && isServiceUnavailable(query.state.error) ? 5_000 : false,

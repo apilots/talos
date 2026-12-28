@@ -34,6 +34,8 @@ enum FileListHttpScope {
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FileListHttpQuery {
+    #[serde(default)]
+    attachments_only: bool,
     session_id: Option<String>,
     cursor: Option<String>,
     limit: Option<u32>,
@@ -281,6 +283,7 @@ fn file_list_request(query: FileListHttpQuery) -> Result<FileListRequest, ApiErr
         }
     };
     Ok(FileListRequest {
+        attachments_only: query.attachments_only,
         session_id: query.session_id,
         cursor: query.cursor,
         limit: query.limit,

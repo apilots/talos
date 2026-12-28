@@ -46,11 +46,11 @@ export function AppSessionContext({ session }: { session: SessionInfo | undefine
     <div className="flex min-w-0 flex-1 items-center gap-2 text-xs">
       <FileText aria-hidden="true" size={14} className="hidden shrink-0 text-muted sm:block" />
       {project ? <><button type="button" className="hidden max-w-40 truncate text-muted hover:text-ink sm:block" onClick={() => { setActiveProject(project.id); void navigate("/"); }}>{project.name}</button><span aria-hidden="true" className="hidden text-muted/40 sm:block">/</span></> : null}
-      <span className="truncate font-medium text-ink" title={title}>{title}</span>
+      <span className={cn("truncate font-medium text-ink", page === "files" && "sm:text-base")} title={title}>{title}</span>
     </div>
     {session ? <SessionDesktopShortcut nodeId={session.nodeId} /> : null}
     {session?.sessionKind === "standard" ? <SwarmMenu key={`swarm:${session.id}`} sessionId={session.id} /> : null}
-    {session?.sessionKind === "standard" ? <SubagentsMenu key={session.id} sessionId={session.id} project={project?.name} /> : null}
+    {session?.sessionKind === "standard" ? <SubagentsMenu key={session.id} sessionId={session.id} nodeId={session.nodeId} project={project?.name} /> : null}
   </div>;
 }
 
@@ -72,7 +72,7 @@ export function WorkspaceControls({ toggleRef }: { toggleRef: Ref<HTMLButtonElem
   const creation = useWorkspaceWebpageCreation();
   const toggleLabel = browserHint ? t("workspace.viewBrowser") : windows.length ? t(visible ? "workspace.hide" : "workspace.show", { count: windows.length }) : t("workspace.create");
   return <div role="group" aria-label={t("workspace.controls")} className="ml-auto flex shrink-0 items-center gap-1">
-    <Button variant="ghost" className="p-2" disabled={!visible} aria-label={t(expanded ? "workspace.restore" : "workspace.expand")} title={t(expanded ? "workspace.restore" : "workspace.expand")} onClick={() => setExpanded(!expanded)}>
+    <Button variant="ghost" className="p-2 max-sm:disabled:hidden" disabled={!visible} aria-label={t(expanded ? "workspace.restore" : "workspace.expand")} title={t(expanded ? "workspace.restore" : "workspace.expand")} onClick={() => setExpanded(!expanded)}>
       {expanded ? <Minimize2 aria-hidden="true" size={16} /> : <Maximize2 aria-hidden="true" size={16} />}
     </Button>
     <Button ref={toggleRef} id="talos-workspace-toggle" variant="ghost" className="gap-1.5 p-2" disabled={!windows.length && creation.disabled} aria-controls="talos-right-workspace" aria-expanded={visible} aria-label={toggleLabel} title={creation.error ? t("webPreview:browserFailed") : toggleLabel} onClick={() => windows.length ? setOpen(!visible) : creation.create()}>

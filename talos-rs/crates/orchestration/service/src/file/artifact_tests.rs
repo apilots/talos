@@ -52,6 +52,29 @@ async fn publish_before_first_turn_is_immediately_listed_and_previewable() {
     assert_eq!(page.data.len(), 1);
     let entry = &page.data[0];
     assert_eq!(entry.artifact_id, result.artifact_id);
+    let details = ArtifactListRequest {
+        file_id: Some(result.file_id.clone()),
+        ..Default::default()
+    };
+    let lookup = service
+        .list_artifacts(&viewer, details.clone())
+        .await
+        .unwrap();
+    assert_eq!(lookup.data.len(), 1);
+    assert_eq!(lookup.data[0].artifact_id, entry.artifact_id);
+    assert_eq!(lookup.data[0].origin, entry.origin);
+    let unrelated = ArtifactListRequest {
+        file_id: Some("unrelated".into()),
+        ..Default::default()
+    };
+    let unmatched = service.list_artifacts(&viewer, unrelated).await.unwrap();
+    assert!(unmatched.data.is_empty());
+    let other = Actor::regular("other");
+    let hidden = service
+        .list_artifacts(&other, details.clone())
+        .await
+        .unwrap();
+    assert!(hidden.data.is_empty());
     assert_eq!(
         entry.origin,
         ArtifactOrigin {
@@ -122,6 +145,8 @@ async fn publish_before_first_turn_is_immediately_listed_and_previewable() {
         .await
         .unwrap();
     assert_eq!(page.data[0].status, ArtifactStatus::Deleted);
+    let lookup = service.list_artifacts(&viewer, details).await.unwrap();
+    assert!(lookup.data.is_empty());
 }
 
 #[tokio::test]

@@ -7,7 +7,7 @@ import type { AppProtocol } from "@talos/sdk-browser";
 import { MemoryRouter } from "react-router-dom";
 import { ChatSessionContent } from "../chat/ChatSessionPage";
 import "@/shared/i18n/setup";
-import { FilesPage } from "./FilesPage";
+import { ArtifactsPage } from "./ArtifactsPage";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { productQueries } from "@/shared/api/computer-queries";
@@ -66,7 +66,7 @@ function offlineLocalComputer(localComputer: boolean = true) {
 
 it("lists and uploads Files for a current Computer after an offline restart", async () => {
   const { file, wrapper, invoke, http } = offlineLocalComputer(true);
-  const { container } = render(<MemoryRouter><FilesPage /></MemoryRouter>, { wrapper });
+  const { container } = render(<MemoryRouter><ArtifactsPage /></MemoryRouter>, { wrapper });
   await screen.findByText(file.originalFilename);
   fireEvent.click(screen.getByRole("button", { name: "Upload" }));
   fireEvent.change(container.querySelector("input[type=file]")!, { target: { files: [new File(["notes"], "notes.txt")] } });
@@ -93,7 +93,7 @@ it("stages a project attachment in a saved standard chat without prior online Co
 
 it("does not serve a remote Computer's files from a local copy when Server is offline", async () => {
  const {http,invoke,wrapper}=offlineLocalComputer(false);
- render(<MemoryRouter><FilesPage /></MemoryRouter>,{wrapper});
+ render(<MemoryRouter><ArtifactsPage /></MemoryRouter>,{wrapper});
  await waitFor(()=>expect(http).toHaveBeenCalled());
  expect(invoke.mock.calls.some(([method])=>method==="file/list")).toBe(false);
 });

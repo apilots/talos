@@ -21,8 +21,8 @@ const ChatSessionPage = lazy(() =>
 const MemoryPage = lazy(() =>
   import("@/pages/memory/MemoryPage").then((module) => ({ default: module.MemoryPage })),
 );
-const FilesPage = lazy(() =>
-  import("@/pages/files/FilesPage").then((module) => ({ default: module.FilesPage })),
+const ArtifactsPage = lazy(() =>
+  import("@/pages/artifacts/ArtifactsPage").then((module) => ({ default: module.ArtifactsPage })),
 );
 const PluginsPage = lazy(() =>
   import("@/pages/plugins/PluginsPage").then((module) => ({ default: module.PluginsPage })),
@@ -106,7 +106,7 @@ export const router = createRouter([
       },
       {
         path: "files",
-        element: withSuspense(<FilesPage />),
+        element: withSuspense(<ArtifactsPage />),
       },
       {
         path: "plugins",

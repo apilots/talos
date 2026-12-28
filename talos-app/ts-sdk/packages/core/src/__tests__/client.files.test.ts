@@ -24,6 +24,7 @@ describe("TalosClient files", () => {
       onProgress,
     });
     await client.files.list({
+      attachmentsOnly: true,
       cursor: "cursor-1",
       limit: 20,
       scope: { type: "project", projectId: "project-1" },
@@ -49,7 +50,7 @@ describe("TalosClient files", () => {
     expect(uploadOptions.onUploadProgress).toBe(onProgress);
     expect(request).toHaveBeenNthCalledWith(
       2,
-      "http://localhost:8080/v1/files?cursor=cursor-1&limit=20&scope=project&projectId=project-1&tag=diagram&tag=review",
+      "http://localhost:8080/v1/files?attachmentsOnly=true&cursor=cursor-1&limit=20&scope=project&projectId=project-1&tag=diagram&tag=review",
     );
     expect(request).toHaveBeenNthCalledWith(3, "http://localhost:8080/v1/files/file%2F1");
     expect(request).toHaveBeenNthCalledWith(4, "http://localhost:8080/v1/files/file%2F1", {

@@ -3072,7 +3072,7 @@
       ],
       "type": "integer"
     },
-    "ArtifactEntry": {
+    "ArtifactInfo": {
       "properties": {
         "artifactId": {
           "type": "string"
@@ -3159,6 +3159,13 @@
             "null"
           ]
         },
+        "fileId": {
+          "description": "Resolve publication details for one registered file under normal list permissions.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "limit": {
           "default": null,
           "format": "uint32",
@@ -3193,7 +3200,7 @@
       "properties": {
         "data": {
           "items": {
-            "$ref": "#/definitions/ArtifactEntry"
+            "$ref": "#/definitions/ArtifactInfo"
           },
           "type": "array"
         },
@@ -9878,6 +9885,10 @@
     "FileListRequest": {
       "description": "Filters one authenticated user's files with opaque cursor pagination.",
       "properties": {
+        "attachmentsOnly": {
+          "description": "Only files sent as direct user attachments in visible Session history.",
+          "type": "boolean"
+        },
         "cursor": {
           "default": null,
           "type": [
