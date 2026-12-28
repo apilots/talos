@@ -2,7 +2,7 @@
 
 import "@testing-library/jest-dom/vitest";
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "@/shared/i18n/setup";
@@ -10,6 +10,7 @@ import { ChatComposer } from "../components/ChatComposer";
 import { ComposerContextUsageIndicator } from "../components/ComposerContextUsageIndicator";
 import { createDefaultProjects, UNBOUND_PROJECT_ID } from "@/shared/types/domain";
 import {
+  getComposerInput,
   renderComposer,
   renderWithQueryClient,
 } from "./ChatComposer.test-utils";
@@ -24,6 +25,13 @@ vi.mock("../api", () => ({
   readFsDirectory: apiMocks.readFsDirectory,
   suggestSkills: apiMocks.suggestSkills,
 }));
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 describe("ChatComposer controls", () => {
   beforeEach(() => {
@@ -49,12 +57,6 @@ describe("ChatComposer controls", () => {
         setItem: vi.fn(),
       },
     });
-  });
-
-  afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
   });
 
   it("keeps context usage visible while a changed model awaits a fresh measurement", () => {
@@ -171,7 +173,7 @@ describe("ChatComposer controls", () => {
   });
 });
 
-it("offers the remote-tracking branch as the base only in worktree mode", async () => {
+it.each(["trigger", "composer"])("stages a remote worktree branch and leaves focus on the %s", (target) => {
   const stage = vi.fn();
   const settings = {
     context: {
@@ -185,11 +187,17 @@ it("offers the remote-tracking branch as the base only in worktree mode", async 
     onChange: stage,
   };
   renderComposer({ gitSettings: { ...settings, placement: { kind: "createWorktree" } } });
-  fireEvent.click(screen.getByRole("button", { name: "Additional settings" }));
+  const trigger = screen.getByRole("button", { name: "Additional settings" });
+  const editor = getComposerInput();
+  fireEvent.click(trigger);
   expect(screen.getByRole("switch", { name: "New worktree" })).toHaveAttribute("aria-checked", "true");
   fireEvent.click(screen.getByRole("button", { name: "Branch main" }));
   expect(screen.queryByRole("button", { name: "Create and checkout new branch…" })).toBeNull();
+  vi.useFakeTimers();
   fireEvent.click(screen.getByRole("button", { name: "origin/release" }));
   expect(stage).toHaveBeenCalledWith({ kind: "createWorktree", baseRef: "refs/remotes/origin/release" });
-  await waitFor(() => expect(screen.getByRole("button", { name: "Additional settings" })).toHaveFocus());
+  // Radix restores focus on the next task. The user can focus the editor first.
+  if (target === "composer") editor.focus();
+  act(() => { vi.advanceTimersByTime(0); });
+  expect(target === "composer" ? editor : trigger).toHaveFocus();
 });
