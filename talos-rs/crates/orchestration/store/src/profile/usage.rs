@@ -7,11 +7,16 @@ use crate::sqlite_helpers::SqliteRowExt;
 pub(super) const USAGE_AGGREGATE_COLUMNS: &str = "SUM(input_tokens) AS input_tokens,
     SUM(output_tokens) AS output_tokens, SUM(total_tokens) AS total_tokens,
     SUM(reasoning_tokens) AS reasoning_tokens,
-    CASE WHEN COUNT(cache_creation_input_tokens) = COUNT(*)
-         THEN SUM(cache_creation_input_tokens) END AS cache_creation_input_tokens,
-    CASE WHEN COUNT(cache_read_input_tokens) = COUNT(*)
-         THEN SUM(cache_read_input_tokens) END AS cache_read_input_tokens,
-    MIN(usage_available) AS usage_available";
+    SUM(cache_creation_input_tokens) AS cache_creation_input_tokens,
+    SUM(cache_read_input_tokens) AS cache_read_input_tokens,
+    COUNT(*) > 0 AS usage_available";
+
+/// Profile counts missing cache counters as zero.
+pub(super) fn profile_usage(mut usage: TokenUsage) -> TokenUsage {
+    usage.cache_creation_input_tokens.get_or_insert(0);
+    usage.cache_read_input_tokens.get_or_insert(0);
+    usage
+}
 
 pub(super) fn usage_from_row(row: &SqliteRow, aggregate: bool) -> TalosResult<TokenUsage> {
     let required = |col: &str| -> TalosResult<u32> {

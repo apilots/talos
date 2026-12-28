@@ -161,7 +161,15 @@ async fn explicit_compaction_records_execution_usage_and_accounting() {
     assert_eq!(reloaded.usage, compacted.usage);
     assert_eq!(stored, before);
     let profile = service.read_profile(&actor).await.unwrap();
-    assert_eq!(profile.usage, compaction_usage);
+    assert!(profile.usage_available);
+    assert_eq!(
+        profile.usage,
+        TokenUsage {
+            cache_creation_input_tokens: Some(0),
+            cache_read_input_tokens: Some(0),
+            ..compaction_usage
+        }
+    );
     assert_eq!(profile.usage_session_count, 0);
     assert_eq!(profile.model_usage[0].turn_count, 0);
 }
