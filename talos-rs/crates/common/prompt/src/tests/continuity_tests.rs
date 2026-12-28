@@ -5,7 +5,6 @@ use super::*;
 async fn test_prompt_builder_includes_recent_task_continuity_section_with_xml_envelope() {
     let assembly = PromptBuilder::new()
         .session_continuity(Some(SessionContinuity {
-            recent_goal: "inspect the prompt builder continuity output".to_string(),
             verified_paths: vec![VerifiedPathEvidence {
                 path: "/tmp/project/Cargo.toml".to_string(),
                 source_tool: "Read".to_string(),
@@ -46,9 +45,7 @@ async fn test_prompt_builder_includes_recent_task_continuity_section_with_xml_en
     assert!(dynamic_block
         .text
         .contains("<region-name>recent_task_continuity</region-name>"));
-    assert!(dynamic_block
-        .text
-        .contains("- recent_goal: inspect the prompt builder continuity output"));
+    assert!(dynamic_block.text.contains("/tmp/project/Cargo.toml"));
     assert!(dynamic_block
         .text
         .contains("- pending_tasks: complete the answer from the verified evidence"));
@@ -65,7 +62,6 @@ async fn test_prompt_builder_includes_recent_task_continuity_section_with_xml_en
 #[test]
 fn test_session_continuity_round_trips_with_pending_tasks() {
     let continuity = SessionContinuity {
-        recent_goal: "inspect the staged continuity payload".to_string(),
         verified_paths: vec![VerifiedPathEvidence {
             path: "/tmp/project/Cargo.toml".to_string(),
             source_tool: "Read".to_string(),
@@ -85,7 +81,9 @@ fn test_session_continuity_round_trips_with_pending_tasks() {
         ),
     };
 
-    let value = serde_json::to_value(&continuity).expect("continuity should serialize");
+    let mut value = serde_json::to_value(&continuity).expect("continuity should serialize");
+    assert!(value.get("recent_goal").is_none());
+    value["recent_goal"] = "legacy task text".into();
     let decoded: SessionContinuity =
         serde_json::from_value(value).expect("continuity should deserialize");
     assert_eq!(decoded, continuity);

@@ -299,7 +299,6 @@ pub struct InvocationContext {
     pub workspace_id: String,
     pub project_root: Option<PathBuf>,
     pub input: UserInput,
-    pub continuity_goal: Option<String>,
     pub resolved_attachments: Vec<ResolvedAttachment>,
     pub model_selection: ModelSelection,
     pub selected_model_info: ModelInfo,

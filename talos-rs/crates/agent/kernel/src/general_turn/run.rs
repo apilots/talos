@@ -154,17 +154,14 @@ pub async fn run_general_turn_with_resume(
         crate::SessionStateUpdate::Compaction(next_session_compaction_state(&prompt_diagnostics)),
     )
     .await?;
-    let goal = ctx.continuity_goal.as_deref().unwrap_or(input);
-    if let Some(session_continuity) = build_session_continuity(goal, &executed) {
-        stage_session_state_update(
-            ctx,
-            &prepared.session_id,
-            &prepared.invocation_id,
-            ExecutionBranch::ModelThinking,
-            crate::SessionStateUpdate::Continuity(session_continuity),
-        )
-        .await?;
-    }
+    stage_session_state_update(
+        ctx,
+        &prepared.session_id,
+        &prepared.invocation_id,
+        ExecutionBranch::ModelThinking,
+        crate::SessionStateUpdate::Continuity(build_session_continuity(&executed)),
+    )
+    .await?;
     persist_general_turn_state(&prepared, &executed, ctx.transcript_service.clone()).await?;
     let outcome = general_turn_outcome_from_artifacts(&executed);
 

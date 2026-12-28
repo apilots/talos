@@ -25,24 +25,6 @@ use talos_agent::{
     AgentSession, SessionTurnInputReceiver, SessionTurnParams, SessionTurnResult,
 };
 
-fn continuity_text(input: &talos_agent_api::AgentMessage) -> String {
-    use talos_agent_api::{AgentMessageBlockContent, AgentUserContent};
-
-    input
-        .blocks
-        .iter()
-        .filter_map(|block| match &block.content {
-            AgentMessageBlockContent::UserContent(AgentUserContent::Text { text }) => {
-                Some(text.as_str())
-            }
-            _ => None,
-        })
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 pub(super) struct PausedExecution {
     pub(super) invocation_id: u64,
     pub(super) control: Arc<ActiveRunControl>,
@@ -422,18 +404,9 @@ where
                 .session;
             // Only the Provider copy receives private instructions. The admitted
             // message and the public transcript preserve the original content.
-            let mut continuity_goal = None;
             let input = if params.intent == agent_protocol::AgentRunIntent::RespondUserAction {
                 params.input
             } else if crate::settlement::is_primary_context(&params.context) {
-                // Internal deliveries (including joined results) are not user goals.
-                continuity_goal = Some(
-                    if params.agent_origin.is_none() && params.automation_origin.is_none() {
-                        continuity_text(&params.input)
-                    } else {
-                        String::new()
-                    },
-                );
                 let render = self
                     .inner
                     .services
@@ -448,7 +421,6 @@ where
                 )
                 .await?
             } else if let Some(origin) = &params.agent_origin {
-                continuity_goal = Some(continuity_text(&params.input));
                 self.work_prompt(origin, params.input)?
             } else {
                 params.input
@@ -456,7 +428,6 @@ where
             let turn = SessionTurnParams {
                 context: params.context,
                 initial_input: input,
-                continuity_goal,
                 continuation: continuation.clone(),
                 input: input_receiver,
                 events: provider_sink,

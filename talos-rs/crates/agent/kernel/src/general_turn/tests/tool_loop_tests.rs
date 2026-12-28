@@ -67,7 +67,6 @@ async fn test_run_general_turn_bash_completes_directly() {
     let mut config = workspace_kernel_config(&workspace_dir);
     config.prompt.bootstrap.enabled = false;
     let mut ctx = build_ctx_with_stream_for_session("tool-loop-bash-direct", None);
-    ctx.continuity_goal = Some("Use Bash".into());
 
     let result = run_general_turn(
         &mut ctx,
@@ -84,9 +83,6 @@ async fn test_run_general_turn_bash_completes_directly() {
     .await
     .expect("general turn should succeed");
 
-    let continuity = ctx.session.state.continuity.as_ref().unwrap();
-    assert_eq!(continuity.recent_goal, "Use Bash");
-    assert_eq!(continuity.tool_summaries[0].tool_name, "Bash");
     assert!(result.output_text().contains("done:ok"));
     assert_eq!(result.metrics().tool_calls, 1);
     assert_eq!(result.metrics().tool_successes, 1);
