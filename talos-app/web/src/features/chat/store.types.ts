@@ -13,7 +13,6 @@ export interface ChatSlice {
   sessionAliases: Record<string, string>;
   transientStatuses: Record<string, SessionUiStatus>;
   streams: Record<string, StreamSessionState>;
-  renameSessionLocal: (sessionId: string, title: string) => void;
   deleteSessionAlias: (sessionId: string) => void;
   setSessionStatus: (sessionId: string, status: SessionUiStatus | undefined) => void;
   resetStream: (sessionId: string, options?: { clearIdentities?: boolean; historyGeneration?: number }) => void;

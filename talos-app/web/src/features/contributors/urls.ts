@@ -28,16 +28,12 @@ function localePrefix(locale: string): string {
   return locale === "zh-CN" ? "/zh" : "";
 }
 
-export function buildContributorsWallUrl(locale: string, baseUrl = getOfficialBaseUrl()): string {
-  return `${baseUrl}${localePrefix(locale)}/contributors`;
+export function buildContributorsWallUrl(locale: string): string {
+  return `${getOfficialBaseUrl()}${localePrefix(locale)}/contributors`;
 }
 
-export function buildContributorCardUrl(
-  handle: string,
-  locale: string,
-  baseUrl = getOfficialBaseUrl(),
-): string {
-  return `${baseUrl}${localePrefix(locale)}/c/${encodeURIComponent(handle)}`;
+export function buildContributorCardUrl(handle: string, locale: string): string {
+  return `${getOfficialBaseUrl()}${localePrefix(locale)}/c/${encodeURIComponent(handle)}`;
 }
 
 export function withEmbedTheme(url: string, theme: "dark" | "light"): string {

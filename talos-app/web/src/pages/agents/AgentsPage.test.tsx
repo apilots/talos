@@ -158,7 +158,7 @@ it("loads a disabled Agent definition while its Computer is reachable", () => {
 
 it("scopes a deep link to the addressed Agent even with conflicting Team parameters", () => {
   renderPage(undefined, "/agents/computer/reviewer?computerId=other&teamId=beta");
-  expect(mocks.useAgents).toHaveBeenLastCalledWith("computer", "", true, undefined, "alpha");
+  expect(mocks.useAgents).toHaveBeenLastCalledWith("computer", "", true, "alpha");
 });
 
 it.each([
@@ -169,7 +169,7 @@ it.each([
   renderPage(undefined, path);
   expect(screen.getByText(prompt)).toBeTruthy();
   expect(mocks.useSessionQuery).not.toHaveBeenCalled();
-  expect(mocks.useAgents).toHaveBeenLastCalledWith(selected ? "computer" : undefined, "", selected, undefined, selected ? "alpha" : undefined);
+  expect(mocks.useAgents).toHaveBeenLastCalledWith(selected ? "computer" : undefined, "", selected, selected ? "alpha" : undefined);
 });
 
 it("keeps conversation participant names when sidebar search excludes the peer", () => {
@@ -178,6 +178,6 @@ it("keeps conversation participant names when sidebar search excludes the peer",
   renderPage();
   expect(screen.getByText("Linus")).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Search agents"), { target: { value: "Reviewer" } });
-  expect(mocks.useAgents).toHaveBeenCalledWith("computer", "Reviewer", true, undefined, "alpha");
+  expect(mocks.useAgents).toHaveBeenCalledWith("computer", "Reviewer", true, "alpha");
   expect(screen.getByText("Linus")).toBeTruthy();
 });
