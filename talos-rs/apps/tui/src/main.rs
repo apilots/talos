@@ -57,8 +57,9 @@ async fn run(
     };
     let (kind, exec) = match mode {
         talos_cli::Mode::Gateway(command) => {
+            // ACP masks inherited Gateway variables with empty strings.
             if std::env::var_os(talos_types::harness_gateway::HarnessGateway::WORKTREE_STDIO)
-                .is_some()
+                .is_some_and(|value| value == "1")
             {
                 // No credentials or socket in this mode. The caller must independently
                 // authorize the exact argv before executing it with its own attachment.
