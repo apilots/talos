@@ -55,6 +55,7 @@ async fn login_bash_restores_tool_path_after_startup_files() {
         },
         home.path(),
         &context,
+        None,
     )
     .unwrap();
     command
@@ -118,7 +119,7 @@ async fn tool_path_resolves_the_selected_shell_and_child_command() {
         tty: true,
         ..bash_case("tool-path-fixture")
     };
-    let command = build_command(&request, workspace.path(), &context).unwrap();
+    let command = build_command(&request, workspace.path(), &context, None).unwrap();
     assert_eq!(command.program, shell);
     assert_eq!(
         command.env.get("PATH").map(String::as_str),
@@ -135,10 +136,19 @@ async fn tool_path_resolves_the_selected_shell_and_child_command() {
     assert_eq!(response.output, "tool-path-ok");
 
     request.shell = Some("./fixture-shell".into());
-    let Err(error) = build_command(&request, bin.path(), &context) else {
+    let Err(error) = build_command(&request, bin.path(), &context, None) else {
         panic!("Bash must not substitute another shell for a relative request");
     };
     assert_eq!(error.error_code(), talos_error::ErrorCode::ResourceNotFound);
+
+    // Approved argv runs directly even when the requested shell cannot be resolved.
+    let cli = bin.path().join("talos");
+    symlink("/bin/sh", &cli).unwrap();
+    request.cmd = "talos worktree status --session current".into();
+    let args = worktree_args(&request.cmd).unwrap();
+    let direct = build_command(&request, workspace.path(), &context, Some(&args)).unwrap();
+    assert_eq!(direct.program, cli);
+    assert_eq!(direct.args, args);
 }
 
 fn completed_session(capture: OutputCapture) -> Arc<BashSession> {
@@ -631,4 +641,42 @@ async fn test_bash_runtime_separates_stdout_stderr_and_classifies_command() {
 
     assert_eq!(classified.command_kind, Some(BashCommandKind::ReadOnly));
     assert_eq!(classified.risk, Some(BashCommandRisk::Low));
+}
+
+#[test]
+fn worktree_handoff_only_accepts_a_single_literal_command() {
+    let args =
+        worktree_args("talos worktree bind --session s --checkout '/tmp/feature one' --defer")
+            .unwrap();
+    assert_eq!(
+        args,
+        [
+            "worktree",
+            "bind",
+            "--session",
+            "s",
+            "--checkout",
+            "/tmp/feature one",
+            "--defer"
+        ]
+    );
+    assert!(worktree_args(&format!(
+        "talos worktree status --session {}",
+        "s".repeat(4096)
+    ))
+    .is_none());
+    for source in [
+        "talos worktree status --session $SESSION",
+        "talos worktree status --session s && echo next",
+        "talos worktree list --session s\ntrue",
+        "talos worktree status --session s > reply",
+        "talos worktree status --session $(id)",
+        "talos worktree status --session 'missing",
+        "talos --gateway https://example.invalid worktree status",
+        "other worktree status",
+        "talos worktree --help",
+        "talos artifacts list",
+    ] {
+        assert!(worktree_args(source).is_none(), "{source}");
+    }
 }

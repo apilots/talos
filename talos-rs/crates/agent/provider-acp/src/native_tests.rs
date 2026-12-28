@@ -251,3 +251,20 @@ fn turn_boundary_and_before_cursor_cut_excludes_next_user_message() {
     assert_eq!(child_history[1].id, "m1");
     assert!(child_history.iter().all(|m| m.id != "u2" && m.id != "m2"));
 }
+
+#[test]
+fn worktree_fork_prefers_the_latest_verified_copy_of_the_turn() {
+    let mut binding = Binding::new("/old".into(), "old".into());
+    binding.turn_ends.insert("t".into(), "old-end".into());
+    binding.archive();
+    binding.cwd = "/new".into();
+    binding.session_id = "new".into();
+    binding.turn_ends.insert("t".into(), "new-end".into());
+    select_fork_source(&mut binding, "t");
+    assert_eq!(binding.session_id, "new");
+    binding.archive();
+    binding.session_id = "third".into();
+    select_fork_source(&mut binding, "t");
+    assert_eq!(binding.session_id, "new");
+    assert_eq!(binding.turn_ends["t"], "new-end");
+}

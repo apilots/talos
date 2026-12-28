@@ -952,13 +952,6 @@ async fn checkout_change_updates_later_tool_directory_and_sandbox_roots() {
     use talos_tools::CheckoutSnapshot;
     struct Checkout(std::sync::RwLock<CheckoutSnapshot>);
     impl talos_tools::WorktreeControl for Checkout {
-        fn execute(
-            &self,
-            _: String,
-            _: talos_types::WorktreeRequest,
-        ) -> talos_tools::WorktreeUpdateStream {
-            unreachable!("This regression observes checkout snapshots before dispatch.");
-        }
         fn current_checkout<'a>(
             &'a self,
             _: &'a str,

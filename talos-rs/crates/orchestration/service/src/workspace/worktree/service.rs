@@ -1,5 +1,6 @@
 //! Execution-owned Git operations. All entrypoints share this exact state and lock.
 use super::{git, git_identity, linked_checkout, naming, placement, remove as removal};
+mod admission;
 use agent_protocol::WorktreeUpdateStream;
 use futures_util::stream::BoxStream;
 use std::{
@@ -10,6 +11,15 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::{SqliteExecutionStore, WorktreeOperationRecord, WorktreeRemoval};
 use talos_types::*;
 use tokio::sync::{mpsc, Mutex};
+
+async fn uses_checkout(request: &WorktreeRequest, root: &Path) -> TalosResult<bool> {
+    let Some(dir) = &request.directory else {
+        return Ok(false);
+    };
+    Ok(super::target::canonicalize_existing_ancestor(dir)
+        .await?
+        .starts_with(root))
+}
 
 fn is_read_only(command: &WorktreeCommand) -> bool {
     matches!(
@@ -24,6 +34,7 @@ pub struct WorktreeService {
     home: PathBuf,
     mutation: Arc<Mutex<()>>,
     pub(super) naming: Option<Arc<naming::Generator>>,
+    pub(super) relocation: Option<super::relocation::Relocation>,
     directory_change_check: Option<crate::workspace::worktree::DirectoryChangeCheck>,
 }
 
@@ -34,6 +45,7 @@ impl WorktreeService {
             home,
             mutation: Arc::new(Mutex::new(())),
             naming: None,
+            relocation: None,
             directory_change_check: None,
         }
     }
@@ -78,207 +90,12 @@ impl WorktreeService {
         .map_err(|error| TalosError::internal_with_source("Acquire worktree lock.", error))?
     }
 
-    /// Called under the admission guard, before the invocation can start tools.
-    pub async fn prepare_admission(
-        &self,
-        context: &agent_protocol::AgentContext,
-        provider: AgentProviderKind,
-    ) -> TalosResult<()> {
-        let owner = checkout_owner(&context.tree_identity, &context.session.session_id);
-        let user = &context.session.workspace.user_id;
-        if let Some(binding) = self.store.worktree_binding(user, owner).await? {
-            // Kernel can chat and repair without a checkout. External agents
-            // start directly in the supplied working directory.
-            if provider != AgentProviderKind::Kernel {
-                Self::validate(Some(&binding)).await?;
-                if context.working_directory.as_ref() != Some(&binding.checkout_root) {
-                    return Err(TalosError::new(
-                        ErrorCode::Conflict,
-                        "The Session worktree changed. Retry with the current checkout.",
-                    ));
-                }
-            }
-            return Ok(());
-        }
-        if matches!(context.tree_identity, SessionTreeIdentity::Primary) {
-            if let Some(directory) = &context.working_directory {
-                let checkout = super::inspect(directory).await?.checkout;
-                if let Some(checkout) = checkout {
-                    let root = PathBuf::from(checkout.checkout_root);
-                    if tokio::fs::metadata(root.join(".git"))
-                        .await
-                        .is_ok_and(|metadata| metadata.is_file())
-                    {
-                        let binding = linked_checkout(&root).await?;
-                        // A binding overrides the project directory for the prompt, tools and
-                        // preview. A nested project uses the checkout without selecting its root.
-                        if tokio::fs::canonicalize(directory)
-                            .await
-                            .map_err(super::path_error)?
-                            == root
-                        {
-                            self.ensure_available(&root, Some(owner)).await?;
-                            self.store.claim_worktree(user, owner, &binding).await?;
-                        } else {
-                            self.ensure_not_owned(&root, Some(owner)).await?;
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) async fn authorize(
-        &self,
-        user: &str,
-        request: &WorktreeRequest,
-    ) -> TalosResult<Option<SessionWorktreeBinding>> {
-        let read_only = is_read_only(&request.command);
-        if self.store.is_retired(&request.session_id).await? {
-            return Err(TalosError::new(
-                ErrorCode::SessionNotFound,
-                "This Session has been retired.",
-            ));
-        }
-        let scope = self.store.session_scope(&request.session_id).await?;
-        let binding = self
-            .store
-            .worktree_binding(user, &request.session_id)
-            .await?;
-        if let Some(scope) = scope {
-            if scope.workspace.user_id != user {
-                return Err(TalosError::authorization_denied());
-            }
-            let state = self.store.execution_state(&scope).await?;
-            match &request.caller {
-                Some(caller)
-                    if caller.session_id == request.session_id
-                        && caller.provider_kind == scope.provider_kind
-                        && caller.bound_agent_id == scope.bound_agent_id
-                        && state
-                            .as_ref()
-                            .and_then(|state| state.active_turn.as_ref())
-                            .is_some_and(|turn| turn.turn_id == caller.turn_id) => {}
-                None if read_only
-                    || state
-                        .as_ref()
-                        .is_none_or(|state| state.active_turn.is_none()) => {}
-                _ => {
-                    return Err(TalosError::new(
-                        ErrorCode::ActiveTurnRunning,
-                        "The worktree caller does not own the current Turn.",
-                    ))
-                }
-            }
-            if Self::is_directory_changing(&request.command) {
-                match &self.directory_change_check {
-                    None => {
-                        if scope.provider_kind != AgentProviderKind::Kernel {
-                            return Err(TalosError::new(
-                                ErrorCode::ServiceUnavailable,
-                                "Directory change validation is unavailable for this Agent Provider.",
-                            ));
-                        }
-                    }
-                    Some(check) => {
-                        let target = self
-                            .resolve_directory_change_target(
-                                user,
-                                request,
-                                &scope,
-                                binding.as_ref(),
-                            )
-                            .await?;
-                        check(scope.clone(), target).await?;
-                    }
-                }
-            }
-        } else if request.caller.is_some() {
-            return Err(TalosError::authorization_denied());
-        }
-        if !read_only {
-            for active in self.store.active_worktree_contexts().await? {
-                match active.tree_identity {
-                    SessionTreeIdentity::Subagent {
-                        tree_root_session_id,
-                        ..
-                    } if tree_root_session_id == request.session_id
-                        || active.session.session_id == request.session_id =>
-                    {
-                        return Err(TalosError::new(ErrorCode::ActiveTurnRunning,
-                            "Worktree mutation requires the primary Session and finished child Turns."));
-                    }
-                    SessionTreeIdentity::Primary | SessionTreeIdentity::Subagent { .. } => {}
-                }
-            }
-        }
-        Ok(binding)
-    }
-
-    async fn resolve_directory_change_target(
-        &self,
-        user: &str,
-        request: &WorktreeRequest,
-        scope: &agent_protocol::AgentSessionContext,
-        binding: Option<&SessionWorktreeBinding>,
-    ) -> TalosResult<Option<PathBuf>> {
-        match &request.command {
-            WorktreeCommand::Unbind => {
-                if let Some(dir) = &request.directory {
-                    Ok(Some(
-                        super::target::canonicalize_existing_ancestor(dir).await?,
-                    ))
-                } else if !scope.workspace.root.as_os_str().is_empty() {
-                    Ok(Some(
-                        super::target::canonicalize_existing_ancestor(&scope.workspace.root)
-                            .await?,
-                    ))
-                } else {
-                    Ok(None)
-                }
-            }
-            WorktreeCommand::Place {
-                placement: GitPlacement::BindWorktree { checkout },
-            } => Ok(Some(linked_checkout(checkout).await?.checkout_root)),
-            WorktreeCommand::Place {
-                placement: GitPlacement::CreateWorktree { branch_name, .. },
-            } => {
-                if !request.operation_id.trim().is_empty() {
-                    if let Some(record) = self.store.worktree_operation(user, request).await? {
-                        if let Some(committed) =
-                            record.result.as_ref().and_then(|res| res.binding.as_ref())
-                        {
-                            return Ok(Some(committed.checkout_root.clone()));
-                        }
-                    }
-                }
-                let repo = match binding {
-                    Some(saved) => {
-                        Self::validate(Some(saved)).await?;
-                        saved.checkout_root.as_path()
-                    }
-                    None => required_directory(request)?,
-                };
-                let candidate = super::target::preview_checkout(
-                    &self.home,
-                    repo,
-                    branch_name.as_deref(),
-                    &self.store,
-                )
-                .await?;
-                Ok(Some(candidate))
-            }
-            _ => unreachable!("only directory-changing commands resolve a target"),
-        }
-    }
-
-    async fn run(
+    pub(super) async fn run(
         &self,
         user: &str,
         mut request: WorktreeRequest,
         updates: &mpsc::Sender<TalosResult<WorktreeUpdate>>,
-    ) -> TalosResult<()> {
+    ) -> TalosResult<WorktreeResult> {
         // Model I/O precedes the global lock. Recheck authorization and receipts
         // below: another delivery may have allocated the name in the meantime.
         let suggested = self.suggest_branch(user, &mut request).await?;
@@ -308,8 +125,9 @@ impl WorktreeService {
                 }
             }
             WorktreeCommand::Unbind => {
+                let native = self.prepare_move(&request, None).await?;
                 self.store
-                    .unbind_worktree(user, &request.session_id)
+                    .unbind_with_native(user, &request.session_id, native.as_ref())
                     .await?;
                 WorktreeResult {
                     binding: None,
@@ -322,7 +140,7 @@ impl WorktreeService {
                     .await?
             }
         };
-        send(updates, WorktreeUpdate::Completed(result)).await
+        Ok(result)
     }
 
     async fn list_for_session(
@@ -347,6 +165,76 @@ impl WorktreeService {
         self.list(&common).await
     }
 
+    /// Capture the exact deletion target under the same lock as placement. Waiting for
+    /// the owner holds neither the mutation lock nor a Turn reservation.
+    pub(super) async fn request_removal(
+        &self,
+        user: &str,
+        request: &WorktreeRequest,
+        merged_into: String,
+    ) -> TalosResult<GitWorktreeRemoval> {
+        let _guard = self.execution_guard().await?;
+        let binding = self
+            .store
+            .worktree_binding(user, &request.session_id)
+            .await?;
+        let directory = match &binding {
+            Some(saved) => &saved.checkout_root,
+            None => required_directory(request)?,
+        };
+        let mut record = self
+            .prepare_operation(request, directory, binding.as_ref(), None)
+            .await?;
+        let target = record
+            .removal
+            .as_mut()
+            .ok_or_else(TalosError::authorization_denied)?;
+        let root = &target.binding.checkout_root;
+        let WorktreeCommand::Remove { checkout } = &request.command else {
+            return Err(TalosError::authorization_denied());
+        };
+        if root != checkout
+            || root == &record.source.checkout_root
+            || uses_checkout(request, root).await?
+        {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Select the exact root of a released linked checkout.",
+            ));
+        }
+        self.ensure_available(root, None).await?;
+        if let Some(previous) = self
+            .store
+            .latest_worktree_removal(user, &request.session_id)
+            .await?
+        {
+            if matches!(
+                previous.state,
+                GitWorktreeRemovalState::PendingApproval | GitWorktreeRemovalState::Approved
+            ) {
+                if previous.checkout == *root && previous.merged_into == merged_into {
+                    return Ok(previous);
+                }
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "Another worktree removal is pending.",
+                ));
+            }
+        }
+        let approval = removal::snapshot(
+            target,
+            request.operation_id.clone(),
+            merged_into,
+            chrono::Utc::now().timestamp() + 900,
+        )
+        .await?;
+        target.approval = Some(approval.clone());
+        self.store
+            .begin_worktree_operation(user, request, &record)
+            .await?;
+        Ok(approval)
+    }
+
     async fn run_mutation(
         &self,
         user: &str,
@@ -364,6 +252,14 @@ impl WorktreeService {
                     placement: GitPlacement::BindWorktree { checkout },
                 },
             ) => checkout.clone(),
+            (
+                _,
+                WorktreeCommand::Place {
+                    placement: GitPlacement::CreateWorktree { .. },
+                },
+            ) => Self::creation_source(request, binding.as_ref())
+                .await?
+                .to_owned(),
             (Some(saved), _) => {
                 Self::validate(Some(saved)).await?;
                 saved.checkout_root.clone()
@@ -400,7 +296,13 @@ impl WorktreeService {
         let mut notice = record.notice.clone();
         let action = notice.action;
         let directory = &record.source.checkout_root;
-        let applied = self.apply(user, request, &record).await;
+        let mut native = None;
+        let applied = async {
+            let result = self.apply(user, request, &record).await?;
+            native = self.prepare_move(request, result.binding.as_ref()).await?;
+            Ok::<_, TalosError>(result)
+        }
+        .await;
         notice.status = match &applied {
             Ok(result) => GitPlacementStatus::Succeeded {
                 branch: if action == GitPlacementAction::Remove {
@@ -429,7 +331,13 @@ impl WorktreeService {
             },
         };
         self.store
-            .finish_worktree_operation(user, request, &notice, applied.as_ref().ok())
+            .finish_worktree_operation(
+                user,
+                request,
+                &notice,
+                native.as_ref(),
+                applied.as_ref().ok(),
+            )
             .await?;
         send(updates, WorktreeUpdate::Notice(notice)).await?;
         applied
@@ -495,7 +403,7 @@ impl WorktreeService {
                 };
                 (action, None)
             }
-            WorktreeCommand::Remove { checkout, .. } => {
+            WorktreeCommand::Remove { checkout } => {
                 let binding = linked_checkout(checkout).await?;
                 if binding.git_common_directory != source.git_common_directory {
                     return Err(TalosError::authorization_denied());
@@ -506,7 +414,11 @@ impl WorktreeService {
                     .into();
                 (
                     GitPlacementAction::Remove,
-                    Some(WorktreeRemoval { binding, branch }),
+                    Some(WorktreeRemoval {
+                        binding,
+                        branch,
+                        approval: None,
+                    }),
                 )
             }
             _ => return Err(TalosError::internal("Expected a placement or removal.")),
@@ -581,14 +493,23 @@ impl WorktreeService {
                     self.store.worktree_binding(user, session_id).await?
                 }
             }
-            WorktreeCommand::Remove { delete_branch, .. } => {
+            WorktreeCommand::Remove { .. } => {
                 let target = record
                     .removal
                     .as_ref()
                     .ok_or_else(|| TalosError::internal("The removal target is missing."))?;
+                if target.approval.is_some() {
+                    let root = &target.binding.checkout_root;
+                    if uses_checkout(request, root).await? {
+                        return Err(TalosError::new(
+                            ErrorCode::Conflict,
+                            "The Session now uses this checkout as its original directory.",
+                        ));
+                    }
+                }
                 self.ensure_available(&target.binding.checkout_root, None)
                     .await?;
-                removal::remove(&source.git_common_directory, target, *delete_branch).await?;
+                removal::remove(&source.git_common_directory, target).await?;
                 self.store.worktree_binding(user, session_id).await?
             }
             _ => return Err(TalosError::internal("Expected a placement or removal.")),
@@ -702,9 +623,8 @@ impl WorktreeService {
         let (sender, receiver) = mpsc::channel(4);
         let owner = self.clone();
         tokio::spawn(async move {
-            if let Err(error) = owner.run(&user_id, request, &sender).await {
-                let _ = sender.send(Err(error)).await;
-            }
+            let result = owner.run(&user_id, request, &sender).await;
+            let _ = sender.send(result.map(WorktreeUpdate::Completed)).await;
         });
         Box::pin(futures_util::stream::unfold(
             receiver,

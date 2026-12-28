@@ -23,6 +23,11 @@ fn main() {
     )
     .expect("Agent typescript fixture should be written");
     fs::write(
+        ts_path.with_file_name("git.ts"),
+        talos_app_protocol::schema::generate_git_typescript(),
+    )
+    .expect("Git typescript fixture should be written");
+    fs::write(
         ts_path.with_file_name("artifacts.ts"),
         talos_app_protocol::schema::generate_artifacts_typescript(),
     )

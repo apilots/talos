@@ -11396,8 +11396,229 @@
         }
       ]
     },
+    "GitWorktreeRemoval": {
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "checkout": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "head": {
+          "type": "string"
+        },
+        "mergeCommit": {
+          "type": "string"
+        },
+        "mergedInto": {
+          "type": "string"
+        },
+        "operationId": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/definitions/GitWorktreeRemovalState"
+        }
+      },
+      "required": [
+        "branch",
+        "checkout",
+        "expiresAt",
+        "head",
+        "mergeCommit",
+        "mergedInto",
+        "operationId",
+        "state"
+      ],
+      "type": "object"
+    },
+    "GitWorktreeRemovalState": {
+      "enum": [
+        "pendingApproval",
+        "approved",
+        "cancelled",
+        "expired",
+        "removed",
+        "failed"
+      ],
+      "type": "string"
+    },
     "GitWorktreeRequest": {
       "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "enum": [
+                "defer"
+              ],
+              "type": "string"
+            },
+            "change": {
+              "$ref": "#/definitions/WorktreeSwitch"
+            },
+            "clientRequestId": {
+              "type": "string"
+            },
+            "continueTask": {
+              "type": "boolean"
+            },
+            "sessionId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "change",
+            "clientRequestId",
+            "continueTask",
+            "sessionId"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "enum": [
+                "create"
+              ],
+              "type": "string"
+            },
+            "baseRef": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "branchName": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sessionId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "sessionId"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "enum": [
+                "remove"
+              ],
+              "type": "string"
+            },
+            "checkout": {
+              "type": "string"
+            },
+            "mergedInto": {
+              "type": "string"
+            },
+            "sessionId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "checkout",
+            "mergedInto",
+            "sessionId"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Authenticated fallback after a failed native transfer, never a CLI option.",
+          "properties": {
+            "action": {
+              "enum": [
+                "recoverWithFreshContext"
+              ],
+              "type": "string"
+            },
+            "checkout": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "expected": {
+              "$ref": "#/definitions/NativeWorktreeRecovery"
+            },
+            "sessionId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "expected",
+            "sessionId"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "enum": [
+                "respondRemoval"
+              ],
+              "type": "string"
+            },
+            "operationId": {
+              "type": "string"
+            },
+            "response": {
+              "$ref": "#/definitions/UserActionResponse"
+            },
+            "sessionId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "operationId",
+            "response",
+            "sessionId"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "enum": [
+                "switchStatus"
+              ],
+              "type": "string"
+            },
+            "operationId": {
+              "type": "string"
+            },
+            "sessionId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "operationId",
+            "sessionId"
+          ],
+          "type": "object"
+        },
         {
           "additionalProperties": false,
           "properties": {
@@ -11487,6 +11708,36 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "deferred": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WorktreeSwitchStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nativeRecovery": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/NativeWorktreeRecovery"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "removal": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GitWorktreeRemoval"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "unavailable": {
@@ -14573,6 +14824,24 @@
         "id",
         "role",
         "text"
+      ],
+      "type": "object"
+    },
+    "NativeWorktreeRecovery": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "revision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "revision"
       ],
       "type": "object"
     },
@@ -24077,6 +24346,101 @@
       },
       "required": [
         "checkout"
+      ],
+      "type": "object"
+    },
+    "WorktreeSwitch": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "enum": [
+                "create"
+              ],
+              "type": "string"
+            },
+            "baseRef": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "branchName": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "enum": [
+                "bind"
+              ],
+              "type": "string"
+            },
+            "checkout": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "checkout"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "enum": [
+                "unbind"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WorktreeSwitchState": {
+      "enum": [
+        "pending",
+        "applied",
+        "failed",
+        "cancelled"
+      ],
+      "type": "string"
+    },
+    "WorktreeSwitchStatus": {
+      "properties": {
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "operationId": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/definitions/WorktreeSwitchState"
+        }
+      },
+      "required": [
+        "operationId",
+        "state"
       ],
       "type": "object"
     }

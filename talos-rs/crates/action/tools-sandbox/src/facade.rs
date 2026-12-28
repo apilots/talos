@@ -131,16 +131,27 @@ impl ToolSandbox {
         let invocation = request.invocation.clone();
         let user_mode = request.user_mode;
         let session_kind = request.environment.session_kind;
+        let approved = request
+            .approval_grant
+            .as_ref()
+            .is_some_and(|grant| grant.covers(&request.invocation, &request.requested_permissions));
         let decision = match self.resolver.resolve(request) {
             ToolSandboxDecision::Allowed(permit) => {
                 let effective_policy = permit.effective_policy().clone();
-                let context = ToolSandboxContext::new(
+                let mut context = ToolSandboxContext::new(
                     permit.invocation().clone(),
                     session_kind,
                     effective_policy.clone(),
                     user_mode,
                     self.execution.manager().platform(),
                 )?;
+                context.approved_worktree = cfg!(any(target_os = "macos", target_os = "linux"))
+                    && approved
+                    && user_mode == talos_types::UserPermissionMode::AskForApproval
+                    && session_kind == Some(talos_types::SessionKind::Standard)
+                    && invocation.tool_name.eq_ignore_ascii_case("bash")
+                    && effective_policy.permissions.network
+                        == crate::NetworkSandboxPolicy::Restricted;
                 ToolSandboxDecision::Allowed(permit.bind(ToolSandboxPermitBinding {
                     context: Arc::new(context),
                     execution: self.execution.clone(),

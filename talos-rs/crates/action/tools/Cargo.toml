@@ -8,6 +8,7 @@ description = "Talos - tools"
 repository.workspace = true
 
 [dependencies]
+shell-words = "1.1.1"
 talos-browser.workspace = true
 base64 = { workspace = true }
 serde.workspace = true

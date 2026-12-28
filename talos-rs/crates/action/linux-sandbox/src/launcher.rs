@@ -100,12 +100,8 @@ fn build_bubblewrap_options(request: &LauncherRequest) -> Result<Vec<String>, St
         push_mount(&mut args, "--ro-bind", root);
     }
     // A readable host root must not shadow the private pseudo-filesystems.
-    args.extend([
-        "--dev".to_string(),
-        "/dev".to_string(),
-        "--proc".to_string(),
-        "/proc".to_string(),
-    ]);
+    args.extend(["--dev".to_string(), "/dev".to_string()]);
+    args.extend(crate::proc_mount().iter().map(|arg| arg.to_string()));
     for root in &request.file_system.writable_roots {
         push_mount(&mut args, "--bind", root);
     }

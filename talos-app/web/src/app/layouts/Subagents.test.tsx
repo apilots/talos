@@ -16,6 +16,7 @@ import { SubagentsPanel } from "./SubagentsPanel";
 const api = vi.hoisted(() => ({
   artifacts: vi.fn(),
   history: vi.fn(),
+  gitCheckout: vi.fn(),
   events: vi.fn<(id: string, after: string | undefined, onEvent: unknown, signal: AbortSignal) => Promise<void>>(() => new Promise(() => undefined)),
   subagents: vi.fn(),
 }));
@@ -23,9 +24,9 @@ const api = vi.hoisted(() => ({
 vi.mock("@/shared/api/client", async original => ({
   ...await original<typeof import("@/shared/api/client")>(),
   getTalosClient: () => ({
+    fs: { gitCheckout: api.gitCheckout },
     capabilities: { read: () => ({ sessionArtifacts: true }) },
     artifacts: { list: api.artifacts },
-    fs: { gitCheckout: () => Promise.resolve({ checkout: { currentBranch: "refs/heads/main" } }) },
     models: { list: () => Promise.resolve({ models: [] }) },
     sessions: { ...api, activeTurn: () => Promise.resolve({ activeTurn: null, latestEventId: "ev_2", lastCompletedEventSeq: 2 }) },
     turns: { events: api.events },
@@ -48,6 +49,8 @@ it("opens a row of avatars, then the list and a read-only child transcript", asy
   store.setWorkspaceContext({ scope: "actor", context: { kind: "session", sessionId: "root" } }, true);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(chatKeys.conversation(connectionScope(store.connection), "root"), { session: { id: "root", nodeId: "local" } });
+  const checkoutRoot = "/Users/developer/.talos/worktrees/talos/payment-fix";
+  api.gitCheckout.mockResolvedValue({ checkout: { checkoutRoot, currentBranch: "refs/heads/feature/payment-fix", branches: [] } });
   api.artifacts.mockResolvedValue({ data: [{ file: { fileId: "demo" }, status: "saved" }], nextCursor: "more" });
   api.subagents.mockResolvedValue({
     data: [{ subagent: { sessionId: "child", path: "/root/Verify" }, status: "completed",
@@ -57,7 +60,9 @@ it("opens a row of avatars, then the list and a read-only child transcript", asy
   api.history.mockResolvedValue(sessionHistory([historyTextItem("answer", "assistant_text", "final_answer", "Checks passed")]));
   render(<QueryClientProvider client={client}><Workspace /></QueryClientProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Session overview" }));
-  expect(await screen.findByText("talos · main")).toBeVisible();
+  expect(await screen.findByText("talos · feature/payment-fix")).toBeVisible();
+  expect(screen.getByText(checkoutRoot)).toBeVisible();
+  expect(api.gitCheckout).toHaveBeenCalledWith({ source: { kind: "session", sessionId: "root" } });
   const artifacts = await screen.findByRole("button", { name: "Artifacts" });
   await waitFor(() => expect(artifacts).toHaveTextContent("1+"));
   expect(api.artifacts).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "root" }));
@@ -118,4 +123,34 @@ it("keeps actionable collaboration errors and ordinary tools, with a fallback fo
   api.subagents.mockRejectedValueOnce(new Error("Unsupported"));
   await act(async () => { await client.invalidateQueries(); });
   await waitFor(() => expect(result.current).toEqual(blocks));
+});
+
+it("shows a detached checkout without a named project and clears its path after a failed refresh", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const checkoutRoot = "/tmp/linked checkout";
+  api.subagents.mockResolvedValue({ data: [], nextCursor: null });
+  api.gitCheckout.mockResolvedValue({ checkout: { checkoutRoot, currentBranch: null, branches: [] } });
+  render(<QueryClientProvider client={client}><SubagentsMenu sessionId="terminal" /></QueryClientProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Session overview" }));
+  expect(await screen.findByText("Detached HEAD")).toBeVisible();
+  expect(screen.getByText(checkoutRoot)).toBeVisible();
+  api.gitCheckout.mockRejectedValueOnce(new Error("Checkout unavailable"));
+  await act(async () => { await client.invalidateQueries(); });
+  await waitFor(() => expect(screen.queryByText(checkoutRoot)).toBeNull());
+  expect(screen.queryByText("Detached HEAD")).toBeNull();
+});
+
+it.each(["Notes", undefined])("omits Git details without a checkout for project %s", async project => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  api.subagents.mockResolvedValue({ data: [], nextCursor: null });
+  api.gitCheckout.mockResolvedValue({ checkout: null });
+  render(<QueryClientProvider client={client}><SubagentsMenu sessionId="plain" project={project} /></QueryClientProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Session overview" }));
+  await screen.findByText("No subagents yet");
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  if (project) expect(screen.getByText(project)).toBeVisible();
+  else expect(screen.queryByText("Current project")).toBeNull();
+  expect(screen.queryByText("Detached HEAD")).toBeNull();
 });

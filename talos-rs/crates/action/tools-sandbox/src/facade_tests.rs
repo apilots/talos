@@ -343,14 +343,9 @@ async fn evaluate_spawn_uses_provider_and_cached_probe_snapshot() {
             .map(String::as_str),
         Some("/fixture/java")
     );
-    assert_eq!(
-        prepared.command().env()["TALOS_GATEWAY_URL"],
-        "https://127.0.0.1:32100"
-    );
-    assert_eq!(
-        prepared.command().env()["TALOS_SYSTEM_TOKEN"],
-        "test-host-token"
-    );
+    for name in talos_types::harness_gateway::HarnessGateway::RESERVED {
+        assert!(!prepared.command().env().contains_key(name));
+    }
     assert!(prepared.runtime().private_tmp);
     assert_eq!(prepared_home, host_home);
     assert_eq!(
@@ -754,4 +749,94 @@ fn default_facade_assembles_the_macos_provider() {
         diagnostics.providers[0].platform,
         SandboxProviderPlatform::MacosSeatbelt
     );
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn restricted_worktree_requires_standard_bash_approval_and_withholds_credentials() {
+    use talos_types::harness_gateway::HarnessGateway;
+    let root = tempfile::tempdir().unwrap();
+    let sandbox = sandbox(Arc::new(FakeProvider::available()));
+    let gateway = sandbox.harness_gateway();
+    gateway.attach(root.path(), 32100, Some("test-host-token"));
+    gateway.install_worktree_handler(|_, _, _| unreachable!());
+    for (standard, approved) in [(true, false), (false, true), (true, true)] {
+        let mut req = request(
+            &root,
+            UserPermissionMode::AskForApproval,
+            FileSystemPermissionLevel::WorkspaceWrite,
+            BTreeSet::from([ToolSandboxOperationKind::SpawnProcess]),
+        );
+        if !standard {
+            req.environment.session_kind = Some(talos_types::SessionKind::Work);
+        }
+        if approved {
+            let approval = sandbox.approval_request(&req);
+            req.approval_grant = Some(approval.allow_once(approval.fingerprint()).unwrap());
+        }
+        let ToolSandboxDecision::Allowed(permit) = sandbox.evaluate(req).unwrap() else {
+            panic!("expected Bash permit")
+        };
+        assert_eq!(
+            permit.approved_worktree_gateway().is_some(),
+            standard && approved
+        );
+        if approved && standard {
+            let binding = permit.binding().unwrap();
+            let mut cmd = process_command(root.path());
+            cmd.program = root.path().join("talos");
+            std::fs::copy("/bin/sh", &cmd.program).unwrap();
+            cmd.args = vec!["worktree".into(), "status".into()];
+            let prepared = binding
+                .execution
+                .manager()
+                .prepare_command(cmd, &binding.context)
+                .unwrap();
+            let env = prepared.command.env();
+            assert_eq!(
+                env.get(HarnessGateway::WORKTREE_STDIO).map(String::as_str),
+                Some("1")
+            );
+            for key in ["TALOS_SYSTEM_TOKEN", "TALOS_HOME", "TALOS_GATEWAY_URL"] {
+                assert!(!env.contains_key(key));
+            }
+        }
+    }
+}
+
+#[test]
+fn network_enabled_standard_bash_keeps_the_artifact_attachment() {
+    let root = tempfile::tempdir().unwrap();
+    let sandbox = sandbox(Arc::new(FakeProvider::available()));
+    sandbox
+        .harness_gateway()
+        .attach(root.path(), 32100, Some("test-host-token"));
+    let mut req = request(
+        &root,
+        UserPermissionMode::ApproveForMe,
+        FileSystemPermissionLevel::WorkspaceWrite,
+        BTreeSet::from([ToolSandboxOperationKind::SpawnProcess]),
+    );
+    req.requested_permissions.network = NetworkSandboxPolicy::Enabled;
+    let ToolSandboxDecision::Allowed(permit) = sandbox.evaluate(req).unwrap() else {
+        panic!("expected enabled Bash permit")
+    };
+    let binding = permit.binding().unwrap();
+    let prepared = binding
+        .execution
+        .manager()
+        .prepare_command(process_command(root.path()), &binding.context)
+        .unwrap();
+    assert_eq!(
+        prepared.command.env()["TALOS_GATEWAY_URL"],
+        "https://127.0.0.1:32100"
+    );
+    assert_eq!(
+        prepared.command.env()["TALOS_SYSTEM_TOKEN"],
+        "test-host-token"
+    );
+    assert!(!prepared
+        .command
+        .env()
+        .contains_key(talos_types::harness_gateway::HarnessGateway::WORKTREE_STDIO));
 }

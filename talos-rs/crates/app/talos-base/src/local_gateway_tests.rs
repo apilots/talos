@@ -73,3 +73,36 @@ async fn local_gateway_slot_retains_server_system_token_for_host_access() {
     let rotated = restarted.system_token().await.unwrap();
     assert_ne!(first.expose_secret(), rotated.expose_secret());
 }
+
+#[test]
+fn restricted_worktree_reparses_only_local_current_session_commands() {
+    let parse = |args: &str| {
+        local_worktree(
+            args.split_whitespace().map(str::to_owned).collect(),
+            "current",
+        )
+    };
+    assert!(matches!(
+        parse("worktree create --session current --name fix --defer --continue"),
+        Ok(talos_types::GitWorktreeRequest::Defer {
+            continue_task: true,
+            ..
+        })
+    ));
+    let remote = "--gateway https://example.org --token-stdin worktree status --session current";
+    assert!(matches!(
+        talos_cli::parse(std::iter::once("talos").chain(remote.split_whitespace())),
+        Ok(talos_cli::Mode::Gateway(_))
+    ));
+    for args in [
+        "worktree unbind --session other --defer",
+        "worktree status",
+        "worktree status --session current --session other",
+        remote,
+        "status",
+    ] {
+        assert!(parse(args)
+            .unwrap_err()
+            .is_code(talos_error::ErrorCode::PermissionDenied));
+    }
+}

@@ -127,9 +127,14 @@ fn pseudo_filesystems_override_readable_host_root() {
         .windows(2)
         .position(|window| window == ["--dev", "/dev"])
         .expect("private dev must be mounted");
+    let expected_proc: &[&str] = if Path::new("/.dockerenv").exists() {
+        &["--tmpfs", "/proc", "--remount-ro", "/proc"]
+    } else {
+        &["--proc", "/proc"]
+    };
     let proc_mount = args
-        .windows(2)
-        .position(|window| window == ["--proc", "/proc"])
+        .windows(expected_proc.len())
+        .position(|window| window == expected_proc)
         .expect("private proc must be mounted");
     let denied_mount = args
         .windows(2)

@@ -388,6 +388,14 @@ pub trait AgentSession: Send + Sync + 'static {
         async { Ok(None) }
     }
 
+    fn relocate(
+        &self,
+        _placement: agent_protocol::acp_binding::NativePlacement,
+    ) -> impl Future<Output = AgentResult<Option<agent_protocol::acp_binding::NativeMove>>> + Send
+    {
+        async { Err(talos_error::TalosError::authorization_denied()) }
+    }
+
     /// Create the native counterpart of a verified canonical fork.
     fn fork(
         &self,

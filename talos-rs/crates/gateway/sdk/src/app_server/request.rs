@@ -328,15 +328,23 @@ impl super::ComputerHttpTransport {
     }
 
     async fn request<P: serde::Serialize>(&self, method: &str, params: P) -> TalosResult<Value> {
-        self.require_user_auth()?;
+        use talos_app_protocol::requests::ClientRequestParams;
+
+        let system = self.auth_mode == super::HttpAuthMode::LocalSystem;
         let params = serde_json::to_value(params).map_err(http_error)?;
         let mut request = talos_app_protocol::requests::ClientRequest::decode(method, Some(params))
             .map_err(super::response::map_app_server_error)?;
         if let Some(id) = &self.computer_id {
+            self.require_user_auth()?;
             request.params.bind_computer_target(id)?;
         }
         let (path, body) = match &request.params {
-            talos_app_protocol::requests::ClientRequestParams::DesktopOpen(params) => (
+            ClientRequestParams::GitWorktreeManage(params) if system => (
+                "v1/git/worktree/manage",
+                serde_json::to_value(params).map_err(http_error)?,
+            ),
+            _ if system => return Err(TalosError::authorization_denied()),
+            ClientRequestParams::DesktopOpen(params) => (
                 "v1/desktop/open",
                 serde_json::to_value(params).map_err(http_error)?,
             ),

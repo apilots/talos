@@ -39,6 +39,15 @@ pub trait AgentHarness: Send + Sync {
         refresh: bool,
     ) -> AgentFuture<'_, AgentResult<Option<talos_types::ModelListResponse>>>;
 
+    /// Only idle checkout management may prepare a native relocation.
+    fn relocate_native_session(
+        &self,
+        _session: AgentSessionContext,
+        _placement: crate::acp_binding::NativePlacement,
+    ) -> AgentFuture<'_, AgentResult<Option<crate::acp_binding::NativeMove>>> {
+        Box::pin(async { Err(talos_error::TalosError::authorization_denied()) })
+    }
+
     /// Create the native Provider counterpart of a verified canonical Fork.
     fn fork_native_session(
         &self,

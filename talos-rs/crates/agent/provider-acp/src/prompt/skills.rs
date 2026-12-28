@@ -1,4 +1,4 @@
-//! Only explicit portable System selections cross the ACP boundary.
+//! Project verified portable Skills for the current Talos Session.
 use talos_agent::AgentResult;
 use talos_agent_api::{AgentMessage, AgentMessageBlockContent};
 use talos_skills::{LocalSkillProvider, SkillSelector};
@@ -34,18 +34,22 @@ pub(super) fn project(
             }
         }
     }
-    if selected.is_empty() && mentions.is_empty() {
+    let eligible = matches!(
+        context.tree_identity,
+        talos_types::SessionTreeIdentity::Primary
+    ) && provider.session_artifacts
+        && host.gateway.available();
+    let worktree =
+        eligible && LocalSkillProvider::git_directory(context.working_directory.as_deref());
+    if selected.is_empty() && mentions.is_empty() && !worktree {
         return Ok(None);
     }
 
     let mut skills = LocalSkillProvider::new((host.skill_roots)()?);
-    if matches!(
-        context.tree_identity,
-        talos_types::SessionTreeIdentity::Primary
-    ) && provider.session_artifacts
-        && host.gateway.available()
-    {
-        skills = skills.with_publication_target(&context.session.session_id);
+    if eligible {
+        skills = skills
+            .with_publication_target(&context.session.session_id)
+            .with_worktree(worktree);
     }
     let injections = skills.portable_injections(mentions.join("\n"), selected)?;
     Ok(talos_prompt::build_skill_injection_payload(&injections))

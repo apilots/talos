@@ -326,7 +326,7 @@ impl AcpSession {
         if let Some(live) = state.as_mut() {
             if let Some(current) = binding
                 .as_ref()
-                .filter(|b| b.session_id == live.binding.session_id)
+                .filter(|b| b.matches_attachment(&live.binding))
             {
                 live.binding = current.clone();
             } else {
@@ -334,7 +334,7 @@ impl AcpSession {
                 state.take();
             }
         }
-        let Some(binding) = binding else {
+        let Some(binding) = binding.filter(|b| !b.fresh) else {
             return emit_no_changes(&params.events).await;
         };
 

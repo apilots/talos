@@ -296,7 +296,11 @@ pub(crate) async fn prepare_live_input(
         let roots = provider.skill_roots_resolver.skill_roots(&config)?;
         let mut skills = talos_skills::LocalSkillProvider::new(roots);
         if publication_available(provider, context) {
-            skills = skills.with_publication_target(&context.session.session_id);
+            skills = skills
+                .with_publication_target(&context.session.session_id)
+                .with_worktree(talos_skills::LocalSkillProvider::git_directory(
+                    context.working_directory.as_deref(),
+                ));
         }
         let injections = skills.portable_injections(active.input.text.clone(), Vec::new())?;
         if let Some(body) = talos_prompt::build_skill_injection_payload(&injections) {

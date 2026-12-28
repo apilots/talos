@@ -102,6 +102,16 @@ async fn git_context_is_scoped_to_the_project_owner_and_uses_the_session_checkou
         },
     )
     .await;
+    let status = service
+        .manage_system_worktree(
+            "host",
+            GitWorktreeRequest::Status {
+                session_id: session_id.into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(status.checkout.as_ref(), Some(&linked));
     let context = service
         .read_git_checkout(
             &actor,
@@ -770,4 +780,144 @@ async fn place(
         .worktree_result(session, WorktreeCommand::Place { placement })
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn system_worktree_uses_each_local_sessions_saved_owner_and_existing_checkout_service() {
+    use GitWorktreeRequest as Request;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let repo = root.join("repository");
+    initialize_repository(&repo);
+    let (mut service, _) = test_application_mode(TestAgentExecutionMode::Accepted).await;
+    for (name, id) in [("alice", "session-a"), ("bob", "session-b")] {
+        let owner = Actor::regular(name);
+        let checkout = root.join(id);
+        git(&repo, &["worktree", "add", checkout.to_str().unwrap()]);
+        service
+            .create_session(
+                &owner,
+                create_session_params(id, request_source(), Some(repo.clone())),
+            )
+            .await
+            .unwrap();
+        let status = Request::Status {
+            session_id: id.into(),
+        };
+        let list = service
+            .manage_system_worktree(
+                "host",
+                Request::List {
+                    session_id: id.into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(list
+            .worktrees
+            .iter()
+            .any(|entry| entry.checkout == checkout));
+        let bound = service
+            .manage_system_worktree(
+                "host",
+                Request::Rebind {
+                    session_id: id.into(),
+                    checkout: checkout.clone(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(bound.checkout.as_ref(), Some(&checkout));
+        assert_eq!(
+            service
+                .manage_git_worktree(&owner, status.clone())
+                .await
+                .unwrap(),
+            bound
+        );
+        assert_eq!(
+            service
+                .manage_system_worktree("host", status)
+                .await
+                .unwrap(),
+            bound
+        );
+        let unbound = service
+            .manage_system_worktree(
+                "host",
+                Request::Unbind {
+                    session_id: id.into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(unbound.checkout.is_none());
+        assert!(checkout.join("plan.md").is_file());
+    }
+    let status = Request::Status {
+        session_id: "session-a".into(),
+    };
+    assert!(service
+        .manage_system_worktree(" ", status.clone())
+        .await
+        .is_err());
+    service.runtime_policy = RuntimePolicy::PersonalDesktop;
+    assert!(service
+        .manage_system_worktree("host", status)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+}
+
+#[tokio::test]
+async fn system_worktree_rejects_nonstandard_private_and_inherited_sessions() {
+    let (service, _, journal) = test_application_with_execution(
+        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
+        configured_test_config(),
+    )
+    .await;
+    let actor = Actor::regular("owner");
+    for id in ["parent", "child", "private", "primary", "work", "history"] {
+        service
+            .create_session(&actor, create_session_params(id, request_source(), None))
+            .await
+            .unwrap();
+    }
+    mark_private_member(&journal, "private").await;
+    let pool = talos_store::test_fixtures::pool(&journal);
+    for sql in [
+        "UPDATE sessions SET tree_root_session_id = 'parent' WHERE session_key = 'child'",
+        "UPDATE sessions SET kind = session_key WHERE session_key IN ('primary','work')",
+        "UPDATE sessions SET read_only = 1 WHERE session_key = 'history'",
+    ] {
+        sqlx::query(sql).execute(pool).await.unwrap();
+    }
+    assert!(service
+        .manage_git_worktree(
+            &actor,
+            GitWorktreeRequest::Unbind {
+                session_id: "child".into()
+            }
+        )
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::InvalidRequest));
+    for id in ["child", "private", "primary", "work", "history", "absent"] {
+        let error = service
+            .manage_system_worktree(
+                "host",
+                GitWorktreeRequest::Status {
+                    session_id: id.into(),
+                },
+            )
+            .await
+            .unwrap_err();
+        let code = if id == "history" {
+            ErrorCode::InvalidRequest
+        } else {
+            ErrorCode::PermissionDenied
+        };
+        assert!(error.is_code(code), "{id}: {error}");
+    }
 }

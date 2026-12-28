@@ -129,7 +129,7 @@ export function ChatSessionContent({ sessionId, agentRef, delegatedActions, exec
     isLoadingOlderHistory: sessionHistoryQuery.isFetchingNextPage,
   });
 
-  const worktreeRecovery = useSessionWorktree(scope, sessionId, Boolean(ready && session?.sessionKind === "standard"));
+  const { recovery: worktreeRecovery, confirmation, error: worktreeError } = useSessionWorktree(scope, sessionId, Boolean(ready && session?.sessionKind === "standard"));
   const sessionComposer = useChatSessionComposer({
     chat,
     modelCatalog,
@@ -241,6 +241,10 @@ export function ChatSessionContent({ sessionId, agentRef, delegatedActions, exec
         <div className={composerColumn}>
           {!agentRef && session?.sessionKind === "standard" ? <SessionSwarmTodoBar sessionId={sessionId} /> : null}
           {delegatedActions}
+          {worktreeError ? <p className="mb-2 text-xs text-danger" role="alert">{worktreeError}</p> : null}
+          {confirmation && !pendingUserAction ? (
+            <UserActionDock key={confirmation.action.actionId} permissionBadge="Git" {...confirmation} />
+          ) : null}
           <UserActionDock
             action={pendingUserAction}
             disabled={submitUserAction.isPending || pendingUserAction?.state !== "pending"}

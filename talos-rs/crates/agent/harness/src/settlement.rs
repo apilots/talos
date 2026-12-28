@@ -111,6 +111,14 @@ impl TurnCleanupState {
             .map(|binding| is_primary_context(&binding.context))
             .or(is_primary)
             .unwrap_or(false);
+        let defer_queue_advance = defer_queue_advance
+            || match &execution.core.execution_store {
+                Some(store) => store
+                    .pending_switch(&identity.session_id)
+                    .await
+                    .map_or(true, |p| p.is_some_and(|p| p.turn == identity.turn_id)),
+                None => false,
+            };
         drop(owned);
         drop(ingress);
         if matches!(settlement, AgentRunSettlement::Finished { .. }) && !defer_queue_advance {

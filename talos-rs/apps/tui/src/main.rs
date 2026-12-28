@@ -57,6 +57,21 @@ async fn run(
     };
     let (kind, exec) = match mode {
         talos_cli::Mode::Gateway(command) => {
+            // ACP masks inherited Gateway variables with empty strings.
+            if std::env::var_os(talos_types::harness_gateway::HarnessGateway::WORKTREE_STDIO)
+                .is_some_and(|value| value == "1")
+            {
+                // No credentials or socket in this mode. The caller must independently
+                // authorize the exact argv before executing it with its own attachment.
+                command
+                    .local_worktree()
+                    .ok_or("Expected a local worktree command.")?;
+                println!(
+                    "{}",
+                    serde_json::to_string(&std::env::args().skip(1).collect::<Vec<_>>())?
+                );
+                return Ok(());
+            }
             let config = match &command.gateway {
                 Some(endpoint) => {
                     use std::io::{IsTerminal, Read};

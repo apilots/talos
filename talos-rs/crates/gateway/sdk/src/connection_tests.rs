@@ -271,7 +271,7 @@ async fn explicit_gateway_publishes_lists_and_downloads_artifacts_over_http() {
 }
 
 #[tokio::test]
-async fn local_system_client_publishes_artifact_with_system_bearer() {
+async fn local_system_client_only_publishes_artifacts_and_manages_worktrees() {
     use axum::{http::HeaderMap, routing::post, Json, Router};
 
     let token = validate_system_token(std::ffi::OsString::from("talos_sys_secret123")).unwrap();
@@ -296,6 +296,22 @@ async fn local_system_client_publishes_artifact_with_system_bearer() {
                 }
             }))
         }),
+    );
+    let router = router.route(
+        "/v1/git/worktree/manage",
+        post(
+            |headers: HeaderMap, Json(body): Json<serde_json::Value>| async move {
+                assert_eq!(headers["authorization"], "Bearer talos_sys_secret123");
+                assert!(!headers.contains_key("x-talos-computer"));
+                assert_eq!(
+                    body,
+                    serde_json::json!({"action":"status","sessionId":"s7"})
+                );
+                Json(serde_json::json!({"status":"success","data":{
+                    "checkout":"/repo/B","unavailable":false,"worktrees":[]
+                }}))
+            },
+        ),
     );
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let mut client = AppServerClient::connect_http(
@@ -323,6 +339,21 @@ async fn local_system_client_publishes_artifact_with_system_bearer() {
         .await
         .unwrap();
     assert_eq!(published.artifact_id, "art-sys");
+    let status = client
+        .manage_git_worktree(talos_types::GitWorktreeRequest::Status {
+            session_id: "s7".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        status.checkout.as_deref(),
+        Some(std::path::Path::new("/repo/B"))
+    );
+    assert!(client
+        .local_computer()
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::PermissionDenied));
     client.shutdown().await.unwrap();
     server.abort();
 }

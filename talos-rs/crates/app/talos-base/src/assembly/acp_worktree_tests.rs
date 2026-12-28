@@ -1,6 +1,5 @@
 use crate::assembly::runtime_tests::{
-    admit_turn, configured_test_config, init_git_worktrees, service_from_caps, start_turn_request,
-    UnusedFiles,
+    configured_test_config, init_git_worktrees, service_from_caps, start_turn_request, UnusedFiles,
 };
 use crate::assembly::{ExecutionHost, ExecutionManagement, ExecutionRuntime, SessionResources};
 use futures_util::StreamExt;
@@ -12,7 +11,7 @@ use talos_service::workspace::WorktreeService;
 use talos_service::{Actor, ServiceResult, TalosService};
 use talos_storage::SqliteStorage;
 use talos_store::session::{SessionStore, SqliteSessionStore};
-use talos_tools::{ToolDispatchOutcome, ToolRegistry};
+
 use talos_types::talos::SessionSource;
 use talos_types::{
     AgentProviderKind, GitPlacement, GitWorktreeRequest, ModelRef, ModelSelection,
@@ -314,7 +313,6 @@ async fn direct_create(
                     base_ref: None,
                 },
             },
-            caller: None,
             turn_text: vec!["fix worktree test".into()],
         },
     );
@@ -324,29 +322,6 @@ async fn direct_create(
         }
     }
     panic!("worktree stream ended without result");
-}
-
-async fn call_tool(
-    registry: &ToolRegistry,
-    repo: &Path,
-    id: &str,
-    name: &str,
-    args: serde_json::Value,
-) -> serde_json::Value {
-    let inv = registry.build_function_invocation(id, name, args).unwrap();
-    let ctx = registry
-        .build_context("kernel-in-turn", "alice", None)
-        .with_turn_id("turn-0")
-        .with_provider_kind(AgentProviderKind::Kernel)
-        .with_project_root(repo);
-    let ToolDispatchOutcome::Executed { payload } = registry
-        .execute_invocation_with_context(inv, ctx)
-        .await
-        .unwrap()
-    else {
-        panic!("expected executed {name}")
-    };
-    payload.structured_content().cloned().unwrap_or_default()
 }
 
 async fn assert_bound_codex_matrix(e: &Env, svc: &TalosService, wt_svc: &WorktreeService) {
@@ -400,7 +375,7 @@ async fn r01_runtime_and_management_enforce_worktree_and_directory_immutability_
     // 1. Live ExecutionRuntime::build
     let (rt, host, svc, sessions) = e.open_live().await;
 
-    // (a) Kernel session + in-Turn WorktreeTool.
+    // (a) Kernel uses the same management surface as ACP.
     seed(
         &sessions,
         "kernel-s",
@@ -421,61 +396,20 @@ async fn r01_runtime_and_management_enforce_worktree_and_directory_immutability_
         Some(&e.wt1)
     );
 
-    let mut k_ctx = agent_protocol::AgentSessionContext::from_saved_ids(
-        talos_types::SessionKind::Standard,
-        AgentProviderKind::Kernel,
-        None,
-        "kernel-in-turn".into(),
-        "default".into(),
-        "alice".into(),
-    );
-    k_ctx.workspace.root = e.repo.clone();
-    admit_turn(&rt.execution_store(), &k_ctx, 0, 10, false).await;
-    let reg = rt.tool_registry();
-    call_tool(
-        &reg,
-        &e.repo,
-        "wt-s",
-        "ToolSearch",
-        serde_json::json!({"query": "worktree"}),
+    let created = wt(
+        &svc,
+        GitWorktreeRequest::Create {
+            session_id: "kernel-s".into(),
+            branch_name: Some("kernel-test".into()),
+            base_ref: None,
+        },
     )
     .await;
-    let created = call_tool(
-        &reg,
-        &e.repo,
-        "wt-1",
-        "worktree",
-        serde_json::json!({"action": "create", "branchName": "kernel-in-turn"}),
-    )
-    .await;
-    let created_wt = PathBuf::from(created["binding"]["checkoutRoot"].as_str().unwrap());
-    assert!(created_wt.starts_with(e.home.join("worktrees/repo")));
-    let wt_extra = e
-        ._temp
-        .path()
-        .canonicalize()
+    assert!(created
+        .checkout
         .unwrap()
-        .join("wt-kernel-bind");
-    git_out(
-        &e.repo,
-        &["worktree", "add", "--detach", wt_extra.to_str().unwrap()],
-    );
-    call_tool(
-        &reg,
-        &e.repo,
-        "wt-2",
-        "worktree",
-        serde_json::json!({"action": "bind", "checkout": wt_extra}),
-    )
-    .await;
-    call_tool(
-        &reg,
-        &e.repo,
-        "wt-3",
-        "worktree",
-        serde_json::json!({"action": "remove", "checkout": created_wt, "deleteBranch": true}),
-    )
-    .await;
+        .starts_with(e.home.join("worktrees/repo")));
+    wt(&svc, unbind("kernel-s")).await;
 
     // (b) Unbound Codex session: mutable before binding, including after clear_session.
     seed(
@@ -637,7 +571,7 @@ async fn r01_runtime_and_management_enforce_worktree_and_directory_immutability_
         .unwrap_err()
         .is_code(ErrorCode::ServiceUnavailable));
     rt.shutdown().await.unwrap();
-    drop((reg, svc, host, rt));
+    drop((svc, host, rt));
     let spawns_before_offline = e.spawns();
 
     // 2. Management ExecutionManagement::open (offline ACP)
@@ -789,6 +723,190 @@ async fn bound_acp_rejects_combined_model_and_checkout_change_without_partial_wr
         .checkout,
         Some(e.wt1.clone())
     );
+    host.shutdown().await.unwrap();
+    rt.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn worktree_switch_uses_each_latest_native_turn_and_fences_an_interrupted_fork() {
+    let e = Env::new().await;
+    let script = e.home.parent().unwrap().join("bin/codex-acp");
+    let launcher = std::fs::read_to_string(&script).unwrap();
+    std::fs::write(
+        &script,
+        launcher.replace("\"$@\"", "--worktree-fork \"$@\""),
+    )
+    .unwrap();
+    let (rt, host, svc, sessions) = e.open_live().await;
+    let sid = "move-codex";
+    let mut model = ModelSelection::without_reasoning(ModelRef {
+        provider: "codex".into(),
+        id: "opaque-small".into(),
+    });
+    model.agent_options = Some(Default::default());
+    seed(&sessions, sid, AgentProviderKind::Codex, &model, &e.repo).await;
+    let binding = || async {
+        let json: String = sqlx::query_scalar(
+            "SELECT binding_json FROM native_session_bindings WHERE session_id=?",
+        )
+        .bind(sid)
+        .fetch_one(e.storage.pool())
+        .await
+        .unwrap();
+        agent_protocol::acp_binding::Binding::decode(&json).unwrap()
+    };
+    let first = start_codex(&svc, sid, &model, None, None).await.unwrap();
+    e.wait_idle(&svc, sid, &first.turn_id).await;
+    let a = binding().await;
+    assert!(
+        a.turn_ends.contains_key(&first.turn_id),
+        "{:?}",
+        a.turn_ends
+    );
+    assert_eq!(a.cwd, e.repo);
+    wt(&svc, rebind(sid, &e.wt1)).await;
+    let b = binding().await;
+    assert_ne!(b.session_id, a.session_id);
+    assert_eq!(b.cwd, e.wt1);
+    wt(&svc, rebind(sid, &e.wt1_link)).await;
+    let second = start_codex(&svc, sid, &model, None, None).await.unwrap();
+    e.wait_idle(&svc, sid, &second.turn_id).await;
+    wt(&svc, unbind(sid)).await;
+    let back = binding().await;
+    assert_eq!(back.cwd, e.repo);
+    assert_ne!(back.session_id, a.session_id);
+    assert_eq!(back.revision, 2);
+    assert!(back.segments[0].turn_ends.contains_key(&first.turn_id));
+    assert!(back.segments[1].turn_ends.contains_key(&second.turn_id));
+    assert_eq!(
+        e.native_sessions_for("session/fork"),
+        [a.session_id.clone(), b.session_id.clone()]
+    );
+    let key = talos_store::NativeBindingKey {
+        provider_id: "codex",
+        provider_kind: AgentProviderKind::Codex,
+        workspace_id: "default",
+        user_id: "alice",
+        bound_agent_id: None,
+        session_id: sid,
+    };
+    assert!(rt
+        .execution_store()
+        .save_native_binding(key, &a.encode().unwrap())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+    assert_eq!(binding().await.session_id, back.session_id);
+
+    // Simulate a lost response after the adapter has created the remote fork.
+    std::fs::write(e.acp_log.with_extension("interrupt"), "").unwrap();
+    assert!(svc
+        .manage_git_worktree(&actor(), rebind(sid, &e.wt2))
+        .await
+        .is_err());
+    assert_eq!(binding().await.moving_to.as_ref(), Some(&e.wt2));
+    let branches = || {
+        git_out(
+            &e.repo,
+            &["for-each-ref", "--format=%(refname)", "refs/heads/"],
+        )
+    };
+    let before = branches();
+    wt_err(
+        &svc,
+        GitWorktreeRequest::Create {
+            session_id: sid.into(),
+            branch_name: Some("must-not-exist".into()),
+            base_ref: None,
+        },
+        ErrorCode::Conflict,
+    )
+    .await;
+    assert_eq!(branches(), before);
+    let status = wt(
+        &svc,
+        GitWorktreeRequest::Status {
+            session_id: sid.into(),
+        },
+    )
+    .await;
+    assert!(status.unavailable && status.checkout.is_none());
+    assert!(svc
+        .manage_git_worktree(&actor(), rebind(sid, &e.wt2))
+        .await
+        .is_err());
+    assert_eq!(e.native_sessions_for("session/fork").len(), 3);
+    wt(&svc, unbind(sid)).await;
+    let restored = binding().await;
+    assert!(restored.moving_to.is_none());
+    assert_eq!(restored.session_id, back.session_id);
+    assert_eq!(e.native_sessions_for("session/fork").len(), 3);
+    host.shutdown().await.unwrap();
+    rt.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn missing_worktree_context_reset_is_owner_confirmed_and_lazy() {
+    let e = Env::new().await;
+    let (rt, host, svc, sessions) = e.open_live().await;
+    let sid = "missing-codex";
+    let mut model = ModelSelection::without_reasoning(ModelRef {
+        provider: "codex".into(),
+        id: "opaque-small".into(),
+    });
+    model.agent_options = Some(Default::default());
+    seed(&sessions, sid, AgentProviderKind::Codex, &model, &e.repo).await;
+    wt(&svc, rebind(sid, &e.wt1)).await;
+    let first = start_codex(&svc, sid, &model, None, None).await.unwrap();
+    e.wait_idle(&svc, sid, &first.turn_id).await;
+    let binding = || async {
+        let json: String = sqlx::query_scalar(
+            "SELECT binding_json FROM native_session_bindings WHERE session_id=?",
+        )
+        .bind(sid)
+        .fetch_one(e.storage.pool())
+        .await
+        .unwrap();
+        agent_protocol::acp_binding::Binding::decode(&json).unwrap()
+    };
+    let old = binding().await;
+    git_out(&e.repo, &["worktree", "remove", e.wt1.to_str().unwrap()]);
+    let expected = wt(
+        &svc,
+        GitWorktreeRequest::Status {
+            session_id: sid.into(),
+        },
+    )
+    .await
+    .native_recovery
+    .unwrap();
+    let reset = |expected| GitWorktreeRequest::RecoverWithFreshContext {
+        session_id: sid.into(),
+        expected,
+        checkout: None,
+    };
+    assert!(svc
+        .manage_system_worktree("server", reset(expected.clone()))
+        .await
+        .is_err());
+    let mut stale = expected.clone();
+    stale.revision += 1;
+    assert!(svc
+        .manage_git_worktree(&actor(), reset(stale))
+        .await
+        .is_err());
+    assert_eq!(binding().await.session_id, old.session_id);
+    wt(&svc, reset(expected)).await;
+    let pending = binding().await;
+    assert!(pending.fresh);
+    assert_eq!(pending.cwd, e.repo);
+    assert_eq!(pending.session_id, old.session_id);
+    let next = start_codex(&svc, sid, &model, None, None).await.unwrap();
+    e.wait_idle(&svc, sid, &next.turn_id).await;
+    let current = binding().await;
+    assert!(!current.fresh);
+    assert_eq!(current.cwd, e.repo);
+    assert_ne!(current.session_id, old.session_id);
     host.shutdown().await.unwrap();
     rt.shutdown().await.unwrap();
 }

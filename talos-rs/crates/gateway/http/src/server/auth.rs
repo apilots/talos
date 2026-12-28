@@ -15,7 +15,7 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 
 const SYSTEM_TOKEN_RANDOM_BYTES: usize = 32;
 
-/// Ephemeral Server-only system bearer credential for local private artifact publication.
+/// Ephemeral Server-only system bearer credential for allowlisted private Gateway operations.
 #[derive(Clone)]
 pub struct SystemToken(Arc<str>);
 
@@ -68,9 +68,9 @@ impl LocalSystemAuth {
 }
 
 /// Strictly in-process marker attached only when `auth_middleware` authenticates
-/// the issuing Server's ephemeral system bearer token on `POST /v1/artifacts`.
+/// the issuing Server's ephemeral bearer on an allowlisted private route.
 #[derive(Clone)]
-pub(super) struct SystemArtifactPrincipal {
+pub(super) struct LocalSystemPrincipal {
     pub(super) host_id: Arc<str>,
 }
 
@@ -137,7 +137,7 @@ pub(super) async fn auth_middleware(
     next: Next,
 ) -> Result<Response, StatusCode> {
     req.extensions_mut().remove::<RelayDelegatedAuth>();
-    req.extensions_mut().remove::<SystemArtifactPrincipal>();
+    req.extensions_mut().remove::<LocalSystemPrincipal>();
     let local_attachment = req.extensions_mut().remove::<LocalAttachment>();
     let local_system_auth = req.extensions_mut().remove::<LocalSystemAuth>();
     let path = req.uri().path().to_string();
@@ -150,7 +150,7 @@ pub(super) async fn auth_middleware(
         if has_system_bearer_prefix(req.headers()) {
             let authorized = local_system_auth.filter(|auth| {
                 req.method() == Method::POST
-                    && path == "/v1/artifacts"
+                    && matches!(path.as_str(), "/v1/artifacts" | "/v1/git/worktree/manage")
                     && !auth.host_id.trim().is_empty()
                     && bearer_token(req.headers()).is_some_and(|token| auth.token.matches(token))
             });
@@ -167,7 +167,7 @@ pub(super) async fn auth_middleware(
                 .into_response());
             }
             req.headers_mut().remove(axum::http::header::AUTHORIZATION);
-            req.extensions_mut().insert(SystemArtifactPrincipal {
+            req.extensions_mut().insert(LocalSystemPrincipal {
                 host_id: system_auth.host_id,
             });
             return Ok(next.run(req).await);

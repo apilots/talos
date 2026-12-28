@@ -67,6 +67,16 @@ impl SqliteExecutionStore {
         {
             return Err(conflict());
         }
+        if active.is_none() && session.session_kind == talos_types::SessionKind::Standard {
+            let blocked:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM worktree_operations WHERE session_id=? AND operation_id GLOB 'switch:*' AND result_json IS NULL AND 'turn_switch_'||git_operation_id<>?)")
+                .bind(&session.session_id).bind(&identity.turn_id).fetch_one(&mut *tx).await.map_err(database_error)?;
+            if blocked {
+                return Err(TalosError::new(
+                    ErrorCode::ActiveTurnRunning,
+                    "A worktree switch is settling.",
+                ));
+            }
+        }
         let is_session_send = self
             .validate_session_send(&mut tx, command, &session.session_id, generation, &input_id)
             .await?;

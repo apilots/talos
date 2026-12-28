@@ -80,6 +80,29 @@ impl Handle {
         }
     }
 
+    pub(crate) fn supports_move(&self, kind: talos_types::AgentProviderKind) -> bool {
+        use talos_types::AgentProviderKind::*;
+        match (&self.peer, kind) {
+            (Peer::V2(_, init), Codex | Claude) => {
+                let adapter = if kind == Codex {
+                    crate::provisioning::CODEX
+                } else {
+                    crate::provisioning::CLAUDE
+                };
+                self.can_fork() && adapter.matches(&init.info.name, &init.info.version)
+            }
+            (Peer::V1(peer), Antigravity) => {
+                peer.can_close()
+                    && peer.capabilities.load_session
+                    && peer.capabilities.session_capabilities.resume.is_some()
+                    && peer.info.as_ref().is_some_and(|info| {
+                        info.name == "Antigravity ACP Server" && info.version == "1.6.4"
+                    })
+            }
+            _ => false,
+        }
+    }
+
     pub(crate) fn can_fork(&self) -> bool {
         match &self.peer {
             Peer::V1(peer) => {

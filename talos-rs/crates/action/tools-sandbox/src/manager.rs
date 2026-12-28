@@ -7,7 +7,7 @@ use talos_sandbox_spi::{
     SandboxExecutionCommand, SandboxExecutionRequest, SandboxIsolationCapability, SandboxProvider,
     SandboxProviderPlatform, SandboxProviderSnapshot, SandboxRuntimeRequirements,
 };
-use talos_types::UserPermissionMode;
+use talos_types::{harness_gateway::HarnessGateway, UserPermissionMode};
 use tempfile::TempDir;
 
 use crate::environment::allowed_sandbox_environment;
@@ -29,6 +29,7 @@ pub(crate) enum LocalSandboxTarget {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ToolSandboxContext {
+    pub(crate) approved_worktree: bool,
     session_kind: Option<talos_types::SessionKind>,
     pub(crate) invocation: ToolInvocationIdentity,
     pub(crate) effective_policy: EffectiveToolPermissionPolicy,
@@ -60,6 +61,7 @@ impl ToolSandboxContext {
         }
         Ok(Self {
             invocation,
+            approved_worktree: false,
             session_kind,
             effective_policy,
             user_mode,
@@ -79,7 +81,7 @@ struct SandboxProviderRegistration {
 }
 
 pub(crate) struct SandboxManager {
-    pub(crate) gateway: talos_types::harness_gateway::HarnessGateway,
+    pub(crate) gateway: HarnessGateway,
     platform: Option<SandboxProviderPlatform>,
     providers: Vec<SandboxProviderRegistration>,
     unavailable: Option<ToolSandboxProviderDiagnostic>,
@@ -152,12 +154,22 @@ impl SandboxManager {
                 .env
                 .retain(|name, _| allowed_sandbox_environment(name));
         }
-        if context.session_kind == Some(talos_types::SessionKind::Standard)
+        if context.effective_policy.permissions.network == NetworkSandboxPolicy::Enabled
+            && context.session_kind == Some(talos_types::SessionKind::Standard)
             && context.invocation.tool_name.eq_ignore_ascii_case("bash")
         {
             self.gateway.apply(&mut command.env);
         } else {
-            talos_types::harness_gateway::HarnessGateway::clear_overrides(&mut command.env);
+            // A disconnected shell cannot use this attachment but could print its token.
+            HarnessGateway::clear_overrides(&mut command.env);
+            if context.approved_worktree
+                && command.args.first().is_some_and(|arg| arg == "worktree")
+                && command.program.ends_with("talos")
+            {
+                command
+                    .env
+                    .insert(HarnessGateway::WORKTREE_STDIO.into(), "1".into());
+            }
         }
         match context.target {
             LocalSandboxTarget::Noop => NoopBackend::prepare(command, context),

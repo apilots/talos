@@ -23,6 +23,10 @@ pub(crate) struct Cli {
 /// Terminal command mode commands.
 #[derive(Subcommand)]
 pub(crate) enum Commands {
+    /// Inspect or change the Git worktree bound to a Talos Session.
+    #[command(subcommand)]
+    Worktree(WorktreeCommand),
+
     /// Plan and review coordinated work in a Session.
     #[command(subcommand)]
     Swarm(crate::swarm::SwarmCommand),
@@ -465,4 +469,155 @@ pub(crate) struct FileDownloadCmd {
     /// Destination path for the new local file.
     #[arg(long, value_name = "PATH")]
     pub(crate) output: std::path::PathBuf,
+}
+
+#[derive(Args)]
+pub(crate) struct WorktreeSession {
+    /// Talos Session ID, including for external Agents.
+    #[arg(long, value_parser = parse_session_id)]
+    session: String,
+}
+
+fn parse_session_id(value: &str) -> Result<String, String> {
+    if value.trim().is_empty() {
+        return Err("--session must not be empty".into());
+    }
+    Ok(value.to_owned())
+}
+
+fn parse_checkout(value: &str) -> Result<std::path::PathBuf, String> {
+    let path = std::path::PathBuf::from(value);
+    if !path.is_absolute() {
+        return Err("--checkout must be an absolute path on the execution Computer".into());
+    }
+    Ok(path)
+}
+
+#[derive(clap::Args)]
+pub(crate) struct SwitchOptions {
+    #[command(flatten)]
+    target: WorktreeSession,
+    /// Schedule the switch after the active Turn succeeds.
+    #[arg(long)]
+    defer: bool,
+    /// Resume the remaining user task once in the verified destination.
+    #[arg(long = "continue", requires = "defer")]
+    continue_task: bool,
+}
+
+impl SwitchOptions {
+    fn request(self, change: talos_types::WorktreeSwitch) -> talos_types::GitWorktreeRequest {
+        use talos_types::{GitWorktreeRequest as Request, WorktreeSwitch as Change};
+        let session_id = self.target.session;
+        if self.defer {
+            return Request::Defer {
+                session_id,
+                client_request_id: uuid::Uuid::new_v4().to_string(),
+                continue_task: self.continue_task,
+                change,
+            };
+        }
+        match change {
+            Change::Create {
+                branch_name,
+                base_ref,
+            } => Request::Create {
+                session_id,
+                branch_name,
+                base_ref,
+            },
+            Change::Bind { checkout } => Request::Rebind {
+                session_id,
+                checkout,
+            },
+            Change::Unbind => Request::Unbind { session_id },
+        }
+    }
+}
+
+#[derive(Subcommand)]
+pub(crate) enum WorktreeCommand {
+    /// Show the saved binding, including an unavailable checkout.
+    Status {
+        #[command(flatten)]
+        target: WorktreeSession,
+        /// Read a specific deferred operation instead of the most recent one.
+        #[arg(long)]
+        operation: Option<String>,
+    },
+    /// List the repository's worktrees and branches.
+    List(WorktreeSession),
+    /// Create a linked checkout and bind it to the Session.
+    Create {
+        #[command(flatten)]
+        target: SwitchOptions,
+        /// Short kebab-case task name. Talos allocates the final branch.
+        #[arg(long)]
+        name: Option<String>,
+        /// Local or remote-tracking branch. Defaults to HEAD.
+        #[arg(long)]
+        base: Option<String>,
+    },
+    /// Request owner approval to remove a released checkout, retaining its branch.
+    Remove {
+        #[command(flatten)]
+        target: WorktreeSession,
+        #[arg(long, value_parser = parse_checkout)]
+        checkout: std::path::PathBuf,
+        /// Fully qualified integration branch, e.g. refs/heads/main.
+        #[arg(long)]
+        merged_into: String,
+    },
+    /// Bind the Session to an existing linked worktree.
+    Bind {
+        #[command(flatten)]
+        target: SwitchOptions,
+        /// Absolute checkout path on the execution Computer.
+        #[arg(long, value_parser = parse_checkout)]
+        checkout: std::path::PathBuf,
+    },
+    /// Return the Session to its original directory and keep the files.
+    Unbind(SwitchOptions),
+}
+
+impl From<WorktreeCommand> for talos_sdk::GitWorktreeRequest {
+    fn from(command: WorktreeCommand) -> Self {
+        match command {
+            WorktreeCommand::Create { target, name, base } => {
+                target.request(talos_types::WorktreeSwitch::Create {
+                    branch_name: name,
+                    base_ref: base,
+                })
+            }
+            WorktreeCommand::Remove {
+                target,
+                checkout,
+                merged_into,
+            } => Self::Remove {
+                session_id: target.session,
+                checkout,
+                merged_into,
+            },
+            WorktreeCommand::Status {
+                target,
+                operation: Some(operation_id),
+            } => Self::SwitchStatus {
+                session_id: target.session,
+                operation_id,
+            },
+            WorktreeCommand::Status {
+                target,
+                operation: None,
+            } => Self::Status {
+                session_id: target.session,
+            },
+            WorktreeCommand::List(target) => Self::List {
+                session_id: target.session,
+            },
+            WorktreeCommand::Bind { target, checkout } => {
+                target.request(talos_types::WorktreeSwitch::Bind { checkout })
+            }
+            WorktreeCommand::Unbind(target) => target.request(talos_types::WorktreeSwitch::Unbind),
+        }
+    }
 }

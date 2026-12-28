@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 pub enum LocalInputSource<'a> {
     Queue(Option<&'a str>),
+    Worktree(&'a str),
     Session(&'a agent_protocol::SessionInputOrigin),
     Agent {
         origin: &'a agent_protocol::AgentInputOrigin,
@@ -35,6 +36,9 @@ impl Execution {
             return Ok(None);
         }
         if let Some(store) = &self.core.execution_store {
+            if store.pending_switch(session_id).await?.is_some() {
+                return Ok(None);
+            }
             if crate::settlement::is_primary_context(binding.context())
                 && store
                     .has_unsettled_terminal(&binding.context().session)
@@ -83,6 +87,14 @@ impl Execution {
                 ErrorCode::ActiveTurnRunning,
                 format!("session `{session_id}` already has an active turn"),
             ));
+        }
+        if let Some(store) = &self.core.execution_store {
+            if store.pending_switch(session_id).await?.is_some() {
+                return Err(TalosError::new(
+                    ErrorCode::ActiveTurnRunning,
+                    "Wait for the pending checkout change before starting queued input.",
+                ));
+            }
         }
         let reservation = match message_id {
             Some(id) => self.queue.messages.reserve(session_id, id)?,
@@ -137,13 +149,32 @@ impl Execution {
         before_commit: Option<crate::TurnBeforeCommit>,
     ) -> TalosResult<StartTurnResponse> {
         let session_id = binding.context().session.session_id.clone();
-        let mut request_id = format!("req_{}", Uuid::new_v4().simple());
-        let mut turn_id = format!("turn_{}", Uuid::new_v4().simple());
+        let (request_id, turn_id);
+        let fresh_ids = || {
+            (
+                format!("req_{}", Uuid::new_v4().simple()),
+                format!("turn_{}", Uuid::new_v4().simple()),
+            )
+        };
         let mut timestamp = chrono::Utc::now().timestamp();
         let mut session_input = None;
         let mut agent_origin = None;
         let (message_id, command) = match source {
+            LocalInputSource::Worktree(operation) => {
+                turn_id = format!("turn_switch_{operation}");
+                request_id = format!("switch_{operation}");
+                (
+                    format!("msg_switch_{operation}"),
+                    Some(AgentCommandIdentity {
+                        command: talos_types::IdempotentCommand::TurnSubmission,
+                        idempotency_key: format!("switch:{operation}"),
+                        request_id: request_id.clone(),
+                        request_hash: operation.to_owned(),
+                    }),
+                )
+            }
             LocalInputSource::Queue(id) => {
+                (request_id, turn_id) = fresh_ids();
                 let command = id.map(|message_id| AgentCommandIdentity {
                     command: talos_types::IdempotentCommand::TurnSubmission,
                     idempotency_key: format!("queued:{message_id}"),
@@ -157,6 +188,7 @@ impl Execution {
                 )
             }
             LocalInputSource::Session(source) => {
+                (request_id, turn_id) = fresh_ids();
                 session_input = Some(source.clone());
                 (source.history.message_id.clone(), None)
             }

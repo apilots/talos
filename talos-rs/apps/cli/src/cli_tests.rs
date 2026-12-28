@@ -324,6 +324,33 @@ fn parses_artifact_and_file_commands() {
     }
 }
 
+#[test]
+fn worktree_requires_a_talos_session_and_an_absolute_bind_target() {
+    for args in [
+        vec!["status"],
+        vec!["create", "--base", "main"],
+        vec!["remove", "--session", "s7", "--checkout", "/repo/B"],
+        vec![
+            "remove",
+            "--session",
+            "s7",
+            "--checkout",
+            "/repo/B",
+            "--merged-into",
+            "refs/heads/main",
+            "--yes",
+        ],
+        vec!["respond-removal", "--session", "s7"],
+        vec!["list", "--session", "  "],
+        vec!["unbind", "--acp-session", "native"],
+        vec!["bind", "--session", "s7"],
+        vec!["bind", "--session", "s7", "--checkout", "../B"],
+        vec!["unbind", "--session", "s7", "--checkout", "/repo/B"],
+    ] {
+        assert!(parse(["talos", "worktree"].into_iter().chain(args)).is_err());
+    }
+}
+
 mod gateway_behavior {
     use super::*;
     use serde_json::{json, Value};
@@ -621,6 +648,100 @@ mod gateway_behavior {
     }
 
     #[tokio::test]
+    async fn worktree_commands_forward_the_exact_target_and_print_the_binding() {
+        let path = std::env::temp_dir().join("linked checkout");
+        let checkout = path.to_str().unwrap();
+        for (verb, action) in [
+            ("status", "status"),
+            ("list", "list"),
+            ("bind", "rebind"),
+            ("create", "create"),
+            ("remove", "remove"),
+            ("unbind", "unbind"),
+        ] {
+            let mut args = vec!["talos", "worktree", verb, "--session", "s7"];
+            let mut params = json!({"action":action, "sessionId":"s7"});
+            if verb == "create" {
+                args.extend(["--name", "fix-test", "--base", "main"]);
+                params["branchName"] = json!("fix-test");
+                params["baseRef"] = json!("main");
+            }
+            if verb == "remove" {
+                args.extend(["--merged-into", "refs/heads/main"]);
+                params["mergedInto"] = json!("refs/heads/main");
+            }
+            if matches!(verb, "bind" | "remove") {
+                args.extend(["--checkout", checkout]);
+                params["checkout"] = json!(checkout);
+            }
+            let data = json!({
+                "checkout": (verb != "unbind").then_some(checkout),
+                "unavailable": verb == "status",
+                "worktrees": if verb == "list" {
+                    json!([{"checkout":checkout,"branch":null,"sessionId":"s7"}])
+                } else {
+                    json!([])
+                }
+            });
+            let (origin, server) = raw_http_fixture(
+                "POST /v1/app/request ",
+                move |body| {
+                    assert_eq!(
+                        serde_json::from_slice::<Value>(body).unwrap(),
+                        json!({"method":"git/worktree/manage", "params":params})
+                    );
+                },
+                "application/json",
+                json!({"status":"success","data":data})
+                    .to_string()
+                    .into_bytes(),
+            );
+            let Mode::Gateway(api) = parse(args).unwrap() else {
+                panic!("expected API command")
+            };
+            let mut client = client(&origin).await;
+            let mut output = Vec::new();
+            run_api(api, &mut client, &mut output).await.unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&output).unwrap(), data);
+            server.join().unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn worktree_rejection_never_reports_a_successful_switch() {
+        use talos_error::{ErrorCode, TalosError};
+
+        for (code, message) in [
+            (ErrorCode::ActiveTurnRunning, "Session is busy."),
+            (ErrorCode::PermissionDenied, "Access denied."),
+        ] {
+            let response = json!({
+                "status": "error",
+                "error": {"code": code, "message": message, "localization": null}
+            });
+            let (origin, server) = raw_http_fixture(
+                "POST /v1/app/request ",
+                |_| {},
+                "application/json",
+                response.to_string().into_bytes(),
+            );
+            let Mode::Gateway(api) =
+                parse(["talos", "worktree", "unbind", "--session", "s7"]).unwrap()
+            else {
+                panic!("expected API command")
+            };
+            let mut client = client(&origin).await;
+            let mut output = Vec::new();
+            let error = run_api(api, &mut client, &mut output).await.unwrap_err();
+            let error = error.downcast_ref::<TalosError>().unwrap();
+            assert!(error.is_code(code));
+            assert_eq!(error.to_api_error().message, message);
+            assert!(output.is_empty());
+            server.join().unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn artifacts_publish_sends_multipart_and_prints_json_result() {
         let dir = std::env::temp_dir().join(format!("talos-cli-pub-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -771,5 +892,41 @@ mod gateway_behavior {
 
         server.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn worktree_continuation_requires_a_deferred_switch() {
+    for verb in ["status", "list", "unbind", "create"] {
+        assert!(
+            Cli::try_parse_from(["talos", "worktree", verb, "--session", "s", "--continue"])
+                .is_err()
+        );
+    }
+    for verb in ["create", "unbind"] {
+        let cli = Cli::try_parse_from([
+            "talos",
+            "worktree",
+            verb,
+            "--session",
+            "s",
+            "--defer",
+            "--continue",
+        ])
+        .unwrap();
+        let Some(Commands::Worktree(command)) = cli.command else {
+            panic!()
+        };
+        let talos_types::GitWorktreeRequest::Defer {
+            session_id,
+            client_request_id,
+            continue_task,
+            ..
+        } = command.into()
+        else {
+            panic!()
+        };
+        assert_eq!(session_id, "s");
+        assert!(continue_task && !client_request_id.is_empty());
     }
 }

@@ -53,6 +53,15 @@ seccomp profile and `no-new-privileges`. Their default profile path refers to
 files elsewhere, copy that profile too and set `TALOS_CHROMIUM_SECCOMP_PROFILE`
 to its absolute deployed path. Do not use privileged mode or disable the sandbox.
 
+Refresh this profile with the Server image for restricted Kernel tools.
+The Docker profile allows Bubblewrap to set up mounts in its own namespaces
+with the default Docker capability set. No `CAP_SYS_ADMIN` is needed.
+Inside Docker the launcher masks `/proc` with an empty read-only filesystem
+because Docker masks parts of the parent procfs. Commands that depend on
+procfs may fail. The restricted child filter denies mount changes and network
+connections. An approved standalone `talos worktree` command uses the host's
+existing private Gateway attachment.
+
 The profiles do not impose a fixed process memory limit. Set a measured deployment
 budget that accommodates Talos Server and the browser workload. Browser/CDP/VNC listeners remain private;
 installing their resources does not change authentication defaults. Talos Server

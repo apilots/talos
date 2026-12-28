@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 
 log_path = Path(sys.argv[1])
+move_enabled = "--worktree-fork" in sys.argv
 sessions = {}
 active = set()
 pending_permissions = {}
@@ -136,7 +137,7 @@ for line in sys.stdin:
     params = request.get("params", {})
     log({"method": method, "params": params})
     if method == "initialize":
-        respond(request, {"protocolVersion": 2, "info": {"name": "talos-acp-fixture", "version": "1"},
+        respond(request, {"protocolVersion": 2, "info": ({"name": "@agentclientprotocol/codex-acp", "version": "2.14.1"} if move_enabled else {"name": "talos-acp-fixture", "version": "1"}),
                           "capabilities": {"auth": {"status": {}}, "quota": {}, "session": {"prompt": {"image": {}, "audio": {}, "embeddedContext": {}}, "options": {}, "fork": {}, "systemPrompt": {}}}})
     elif method == "auth/status":
         signal = log_path.with_suffix(".signal")
@@ -199,12 +200,14 @@ for line in sys.stdin:
         respond(request, {"sessionId": session_id, "configOptions": options(session_id), "availableCommands": cmds})
     elif method == "session/fork":
         source = sessions[params["sessionId"]]
-        assert params["cwd"] == source["cwd"]
+        assert move_enabled or params["cwd"] == source["cwd"]
         boundary = next(i for i, (mid, _) in enumerate(source["history"]) if "after-" + mid == params["cursorId"])
         session_id = allocate()
-        sessions[session_id] = {**source, "history": source["history"][:boundary + 1]}
+        sessions[session_id] = {**source, "cwd": params["cwd"], "history": source["history"][:boundary + 1]}
         active.add(session_id)
         persist()
+        if move_enabled and log_path.with_suffix(".interrupt").exists():
+            sys.exit(0)
         cmds = [] if "--no-compact" in sys.argv else [{"type": "command", "name": "compact", "description": "Compact context"}]
         respond(request, {"sessionId": session_id, "configOptions": options(session_id), "availableCommands": cmds})
     elif method == "session/resume":
@@ -218,7 +221,7 @@ for line in sys.stdin:
         # A resumed native session can retain a long transcript independently of
         # Talos canonical history. Ordinary resume must not import that transcript.
         history = sessions[session_id]["history"]
-        if len(history) <= 256:
+        if not move_enabled and len(history) <= 256:
             history.extend([["retained-" + str(index), "retained native history"] for index in range(300)])
             persist()
         replay_from = params.get("replayFrom")

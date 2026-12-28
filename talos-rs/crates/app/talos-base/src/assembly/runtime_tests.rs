@@ -814,7 +814,6 @@ async fn default_build_allows_kernel_and_fails_closed_for_external_provider_work
                             base_ref: None,
                         },
                     },
-                    caller: None,
                     turn_text: Vec::new(),
                 },
             );
