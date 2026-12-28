@@ -30,7 +30,7 @@ online for remote operations.
 
 FEAT-070 Stage 4 delivers the first slice of this proposal. It covers
 single-file publication, authorized listing and the existing File read
-path. The [library redesign](library.md) consumes this contract in Web and Desktop.
+path. The [Artifacts library](#user-experience) consumes this contract in Web and Desktop.
 Explicit revision selection, linked media and manual save are later product work. See [rollout](verification.md#implementation-order).
 
 | Contract | Questions answered |
@@ -39,7 +39,6 @@ Explicit revision selection, linked media and manual save are later product work
 | [Capture](capture.md) | What counts as output, how each producer supplies it, and when Talos may read source bytes |
 | [Provider capture](provider-capture.md) | How the built-in `artifacts` Skill and CLI call the public API with Talos or native ACP Session IDs |
 | [Persistence](persistence.md) | How capture survives retries, how revisions are published, and what clear, fork and deletion mean |
-| [Library](library.md) | Web and Desktop views, shared components, routing and rollout |
 | [Verification](verification.md) | What must work before rollout, including the Project and non-Project test matrix |
 
 All behavior below is proposed unless marked current. Scope includes ordinary
@@ -145,10 +144,25 @@ The draft uses these defaults throughout the acceptance criteria.
 
 ## User experience
 
-The [library design and implementation plan](library.md) defines the accepted
-Web and Desktop scope. Replace the Files UI at its existing route. Use the
-Session overview menu and its right workspace for conversation access.
-Personal uploads remain available under ALL. The optional `attachmentsOnly` filter on `file/list` and `GET /v1/files` selects direct user attachments before pagination. See [library filters](library.md#navigation-and-collection-ownership).
+Web and Desktop share one Artifacts collection at `/files`, in Agent details
+and in the Session overview menu alongside branch and Subagents. Opening the
+library from a Session keeps the Computer, Session and selected filter.
+
+| Filter | Files shown |
+| --- | --- |
+| **ALL** (default) | All accessible files in scope, including personal uploads and historical files. |
+| **Attachments** | Files sent by users in Session messages, including additional input and reused files. |
+| **Artifacts** | Explicit Session publications, optionally filtered by Project or No Project. |
+
+An upload becomes an attachment when sent. A published file sent as input
+appears in both filtered views. `attachmentsOnly` on `file/list` and
+`GET /v1/files` selects distinct visible user inputs before pagination.
+
+Grid and list views group files by date. Search and type filters apply to
+loaded pages. Open files in the existing workspace preview and reuse File
+permissions for details, downloads, edits and deletion. Link to the original
+Session and Project only when authorized. If a Session's Computer cannot be
+resolved, prompt the user to reopen the library from that conversation.
 
 Explicit version selection, manual save, linked media and verified Turn
 cards are later extensions. Keep live paths distinct from saved file IDs.
