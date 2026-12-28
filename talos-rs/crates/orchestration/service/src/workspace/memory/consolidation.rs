@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use chrono::Utc;
 use serde::Deserialize;
 use serde_json::json;
-use talos_error::{TalosError, TalosResult};
+use talos_error::TalosResult;
 use talos_llm_provider::ChatMessage;
 use talos_memory::{DreamMemoryDate, DreamMemoryEntry, MemoryScope};
 use talos_store::memory::DreamMerge;
@@ -41,27 +41,9 @@ impl MemoryService {
         let Some(session) = runtime.history.saved_session(context).await? else {
             return Ok(());
         };
-        let workspace = &session.workspace;
         let snapshot = config.read().expect("Execution config lock").clone();
-        // The saved binding owns execution identity and usage accounting, but
-        // its filesystem root may predate a Workspace relocation.
-        let effective = match session.bound_agent_id.as_deref() {
-            None => snapshot.resolve_workspace(&workspace.workspace_id, &workspace.user_id)?,
-            Some(agent_id) => {
-                let definition = snapshot
-                    .agent
-                    .agents
-                    .iter()
-                    .find(|definition| definition.id.trim() == agent_id)
-                    .ok_or_else(TalosError::authorization_denied)?;
-                snapshot.resolve_scoped_agent_workspace(
-                    &workspace.workspace_id,
-                    &workspace.user_id,
-                    agent_id,
-                    definition.workspace_scope,
-                )?
-            }
-        };
+        let effective = snapshot
+            .resolve_bound_workspace(&session.workspace, session.bound_agent_id.as_deref())?;
         if !visited.insert(effective.root.clone()) {
             return Ok(());
         }

@@ -91,10 +91,17 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
 
     async fn call_memory_provider(
         &self,
-        context: AgentSessionContext,
+        mut context: AgentSessionContext,
         observe: MemoryUsageObserver,
         control: Arc<ActiveRunControl>,
     ) -> AgentResult<Option<u64>> {
+        // Only the Provider's working copy follows relocation. The operation key
+        // and usage receipt stay bound to the originally admitted Session.
+        if let Some(binding) = &self.inner.services.binding {
+            let config = binding.config.read().expect("Execution config lock");
+            context.workspace = config
+                .resolve_bound_workspace(&context.workspace, context.bound_agent_id.as_deref())?;
+        }
         let provider = self.inner.provider.clone();
         let provider_control = AgentOperationControl::from_run_control(&control);
         let task = control.tasks().spawn(move |cancellation| async move {

@@ -1,6 +1,7 @@
 use super::*;
 use std::sync::{Arc, RwLock};
 use talos_config::{AgentWorkspaceScope, WorkspaceDefinition};
+use talos_error::TalosError;
 use talos_llm_provider::{
     ChatRequest, ChatResponse, ChatStream, LlmProvider, LlmProviderRouter, Usage,
 };
