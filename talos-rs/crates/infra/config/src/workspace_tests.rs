@@ -42,41 +42,59 @@ fn resolves_anonymous_as_a_regular_persistent_user_scope() {
 
 #[test]
 fn agent_binds_complete_workspace_below_the_user_container() {
-    let config = crate::Config::default().with_runtime_paths(paths());
-
+    let mut config = crate::Config::default().with_runtime_paths(paths());
+    let admitted = config
+        .resolve_scoped_agent_workspace(
+            DEFAULT_WORKSPACE_ID,
+            "alice",
+            "reviewer",
+            crate::AgentWorkspaceScope::Agent,
+        )
+        .unwrap();
     assert_eq!(
-        config
-            .resolve_scoped_agent_workspace(
-                DEFAULT_WORKSPACE_ID,
-                "alice",
-                "reviewer",
-                crate::AgentWorkspaceScope::Agent,
-            )
-            .unwrap(),
+        admitted,
         EffectiveWorkspace {
             workspace_id: DEFAULT_WORKSPACE_ID.into(),
             user_id: "alice".into(),
             root: PathBuf::from("/tmp/talos-home/workspace-talos/alice/agents/reviewer"),
         }
     );
+
+    config.workspaces.definitions[0].root_prefix = "moved".into();
+    config.agent.agents = vec![crate::AgentDefinitionConfig {
+        id: "reviewer".into(),
+        workspace_scope: crate::AgentWorkspaceScope::Agent,
+        ..Default::default()
+    }];
+    let current = config
+        .resolve_bound_workspace(&admitted, Some("reviewer"))
+        .unwrap();
+    assert_eq!(
+        current.root,
+        paths().talos_home.join("moved/alice/agents/reviewer")
+    );
+    config.agent.agents.clear();
+    assert!(config
+        .resolve_bound_workspace(&admitted, Some("reviewer"))
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
 }
 
 #[test]
 fn existing_default_agent_retains_the_user_workspace_binding() {
-    let config = crate::Config::default().with_runtime_paths(paths());
-
+    let mut config = crate::Config::default().with_runtime_paths(paths());
+    config.agent.agents = vec![crate::AgentDefinitionConfig {
+        id: "default".into(),
+        ..Default::default()
+    }];
+    let user = config
+        .resolve_workspace(DEFAULT_WORKSPACE_ID, "alice")
+        .unwrap();
     assert_eq!(
         config
-            .resolve_scoped_agent_workspace(
-                DEFAULT_WORKSPACE_ID,
-                "alice",
-                "default",
-                crate::AgentWorkspaceScope::User,
-            )
+            .resolve_bound_workspace(&user, Some("default"))
             .unwrap(),
-        config
-            .resolve_workspace(DEFAULT_WORKSPACE_ID, "alice")
-            .unwrap()
+        user
     );
 }
 

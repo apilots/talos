@@ -61,7 +61,7 @@ impl AuthService for TestAuthService {
 
 #[tokio::test]
 async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
-    let workspace = tempfile::tempdir().expect("Execution workspace");
+    let original = tempfile::tempdir().expect("Admitted workspace");
     let server_workspace = tempfile::tempdir().expect("Server workspace");
     let mut config =
         TalosConfig::default().with_workspace_definition(talos_config::WorkspaceDefinition::new(
@@ -183,7 +183,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
             .clone()
             .with_workspace_definition(talos_config::WorkspaceDefinition::new(
                 "execution-only",
-                workspace.path(),
+                original.path(),
             ));
     exec_config.agent.kernel.timezone = agent_kernel.timezone.clone();
     exec_config.llm = serde_json::from_value(serde_json::json!({
@@ -267,6 +267,12 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     )
     .with_memory_service(execution.memory_service.clone());
 
+    // Move after admission but before either Session has formed its first daily memory.
+    // Keep exec_config at the original prefix for exact journal binding checks.
+    let workspace = tempfile::tempdir().expect("Current execution workspace");
+    execution.config().write().unwrap().workspaces.definitions[0].root_prefix =
+        workspace.path().into();
+
     // Each scheduled run has room for just one of the two bindings.
     for _ in 0..2 {
         assert_eq!(
@@ -280,6 +286,11 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     assert!(!dream_state(&execution, &exec_config, "s1", "u1").await.1);
     assert!(!dream_state(&execution, &exec_config, "s2", "u2").await.1);
     for user_id in ["u1", "u2"] {
+        let previous = original.path().join(user_id);
+        assert!(
+            !previous.join("memory/2026-07-17.md").exists(),
+            "Dream formation wrote to the previous workspace for {user_id}"
+        );
         let user_workspace = workspace.path().join(user_id);
         assert!(
             !user_workspace.join("MEMORY.md").exists(),
@@ -542,6 +553,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
             .unwrap()
             .permanent
     );
+    assert!(!original.path().join("u1/MEMORY.md").exists());
     std::fs::remove_file(&memory_path).unwrap();
 
     let pending_cursor = dream_state(&execution, &exec_config, "s1", "u1").await.0;
