@@ -14,6 +14,8 @@ late_echo_prompts = {}
 failed_imports = set()
 held_replay = None
 held_close = None
+held_cancel = None
+background_jobs = [{"type": "terminal", "terminalId": "term-1"}, {"type": "tool_call", "toolCallId": "job-1"}]
 close_policy = {}
 probe_count = log_path.with_suffix(".probes")
 
@@ -142,6 +144,11 @@ for line in sys.stdin:
         value = signal.read_text() if signal.exists() else None
         if value:
             signal.unlink()
+        if value == "finish-cancel":
+            assert held_cancel is not None
+            update(held_cancel, {"sessionUpdate": "state_update", "state": "idle",
+                                 "stopReason": "cancelled", "background": background_jobs})
+            held_cancel = None
         if value == "flood-replay":
             for _ in range(300):
                 text(held_replay["params"]["sessionId"], "earlier", "late")
@@ -302,6 +309,17 @@ for line in sys.stdin:
         if value != "fast":
             respond(request, {"messageId": user_id})
         update(session_id, {"sessionUpdate": "user_message", "messageId": user_id, "content": prompt})
+        if value in ("cancel-with-background", "continue-with-background"):
+            update(session_id, {"sessionUpdate": "state_update", "state": "running", "background": background_jobs})
+            if value == "cancel-with-background":
+                held_cancel = session_id
+                text(session_id, message_id, "waiting for cancellation")
+            else:
+                update(session_id, {"sessionUpdate": "terminal_output_chunk", "terminalId": "term-1", "data": "ZA=="})
+                text(session_id, message_id, "continued")
+                update(session_id, {"sessionUpdate": "state_update", "state": "idle",
+                                    "stopReason": "end_turn", "background": background_jobs})
+            continue
         update(session_id, {"sessionUpdate": "state_update", "state": "running", "background": []})
         if value == "bad-mime":
             failed_imports.add(session_id)
@@ -426,8 +444,7 @@ for line in sys.stdin:
             text(session_id, message_id, "started")
             update(session_id, {"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn",
                                 "usage": {"totalTokens": 10, "inputTokens": 6, "outputTokens": 4},
-                                "background": [{"type": "terminal", "terminalId": "term-1"},
-                                               {"type": "tool_call", "toolCallId": "job-1"}]})
+                                "background": background_jobs})
             update(session_id, {"sessionUpdate": "terminal_output_chunk", "terminalId": "term-1", "data": "Yg=="})
             continue
         if value == "snapshot":
@@ -466,6 +483,9 @@ for line in sys.stdin:
     elif method == "session/cancel":
         session_id = params["sessionId"]
         assert session_id in active, request
+        if session_id == held_cancel:
+            update(session_id, {"sessionUpdate": "terminal_output_chunk", "terminalId": "term-1", "data": "Yw=="})
+            continue
         if session_id in failed_imports:
             # Defer cancellation until the fixture explicitly releases it.
             continue

@@ -215,6 +215,75 @@ async fn shutdown_reaps_all_processes_even_if_one_native_close_fails() {
         .iter()
         .any(|c| c["event"] == "stdin_eof" && c["pid"] == pids[1]));
     #[cfg(unix)]
+    wait_for_process_exit(pids).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn shutdown_reaps_processes_when_foreground_cancel_exhausts_the_deadline() {
+    check_shutdown_deadline(Duration::from_secs(5)).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn shutdown_reaps_processes_with_no_remaining_budget() {
+    check_shutdown_deadline(Duration::ZERO).await;
+}
+
+#[cfg(unix)]
+async fn check_shutdown_deadline(timeout: Duration) {
+    let fixture = Fixture::new().await;
+    fixture.run_ok("session-1", "start", "background").await;
+    fixture.run_ok("session-2", "idle", "fast").await;
+    let params = fixture.params("session-1", "foreground", "cancel-with-background");
+    let mut execution = fixture.harness.start(params).await.unwrap();
+    execution.admission.permit.consume().await.unwrap();
+    wait_block_started(&mut execution.events, "foreground prompt started").await;
+    let pids = fixture
+        .requests()
+        .into_iter()
+        .filter(|call| call["method"] == "session/new")
+        .map(|call| call["pid"].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(pids.len(), 2);
+    assert_ne!(pids[0], pids[1]);
+
+    let mut shutdown = fixture.harness.shutdown(timeout);
+    if !timeout.is_zero() {
+        tokio::select! {
+            result = &mut shutdown => panic!("shutdown returned before native cancellation: {result:?}"),
+            _ = async {
+                while fixture.method_count("session/cancel") == 0 {
+                    tokio::task::yield_now().await;
+                }
+            } => {}
+        }
+        tokio::time::pause();
+        tokio::time::advance(timeout).await;
+        tokio::time::resume();
+    }
+    let error = shutdown.await.unwrap_err();
+    assert!(matches!(
+        error.error_code(),
+        ErrorCode::Timeout | ErrorCode::RunCleanupUnconfirmed
+    ));
+    // Losing the connection alone must not settle the Turn as a transport failure.
+    drop(execution.events);
+    match tokio::time::timeout(Duration::from_secs(5), execution.settlement.recv())
+        .await
+        .expect("shutdown must settle the active Turn")
+    {
+        Err(error) => assert_eq!(error.error_code(), ErrorCode::RunCleanupUnconfirmed),
+        Ok(AgentRunSettlement::Finished { result, .. }) => {
+            assert_eq!(result.unwrap_err().error_code(), ErrorCode::Cancelled);
+        }
+        Ok(_) => panic!("expected a cancelled Turn"),
+    }
+    wait_for_process_exit(pids).await;
+}
+
+#[cfg(unix)]
+async fn wait_for_process_exit(pids: Vec<u64>) {
     for pid in pids {
         tokio::time::timeout(Duration::from_secs(5), async {
             while std::process::Command::new("kill")

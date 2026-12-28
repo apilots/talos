@@ -820,3 +820,73 @@ async fn crashed_process_does_not_fail_subsequent_session_cleanup() {
     assert_eq!(fixture.method_count("initialize"), 4);
     assert_eq!(fixture.method_count("session/close"), 0);
 }
+
+#[tokio::test]
+async fn unacknowledged_foreground_interrupt_blocks_new_turns_without_stopping_background_work() {
+    let fixture = Fixture::new().await;
+    fixture.run_ok("session-1", "start", "background").await;
+    interrupt_foreground(&fixture, /* acknowledge */ false).await;
+    assert_background_jobs(&fixture).await;
+
+    // A late idle notification cannot confirm cleanup of the force-aborted task.
+    fixture.signal("finish-cancel").await;
+    assert_background_jobs(&fixture).await;
+    let next = fixture
+        .harness
+        .start(fixture.params("session-1", "blocked", "fast"))
+        .await;
+    assert!(matches!(next, Err(error) if error.is_code(ErrorCode::RunCleanupUnconfirmed)));
+    assert_eq!(fixture.method_count("session/prompt"), 2);
+    assert_eq!(fixture.method_count("terminal/cancel"), 0);
+    assert_eq!(fixture.method_count("tool_call/cancel"), 0);
+
+    // Shutdown must also stop a live sibling and reap an independent idle process.
+    fixture.run_ok("session-2", "sibling", "fast").await;
+    let params = fixture.params("session-3", "active-sibling", "cancel");
+    let mut sibling = fixture.harness.start(params).await.unwrap();
+    sibling.admission.permit.consume().await.unwrap();
+    wait_block_started(&mut sibling.events, "sibling prompt started").await;
+    assert!(fixture
+        .harness
+        .stop_execution(Duration::from_secs(5))
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::RunCleanupUnconfirmed));
+    let error = tokio::time::timeout(
+        Duration::from_secs(5),
+        drain_finished(sibling.events, sibling.settlement),
+    )
+    .await
+    .expect("stop_execution must cancel the live sibling")
+    .unwrap_err();
+    assert!(error.is_code(ErrorCode::Cancelled));
+    assert_eq!(fixture.method_count("session/close"), 0);
+    assert!(!fixture
+        .requests()
+        .iter()
+        .any(|call| call["event"] == "stdin_eof"));
+    assert!(fixture
+        .harness
+        .shutdown(Duration::from_secs(5))
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::RunCleanupUnconfirmed));
+    let calls = fixture.requests();
+    let pids: Vec<_> = calls
+        .iter()
+        .filter(|call| call["method"] == "session/new")
+        .map(|call| &call["pid"])
+        .collect();
+    assert_eq!(pids.len(), 3);
+    assert_ne!(pids[0], pids[1]);
+    assert_ne!(pids[0], pids[2]);
+    assert_ne!(pids[1], pids[2]);
+    for pid in pids {
+        assert!(calls
+            .iter()
+            .any(|call| call["method"] == "session/close" && &call["pid"] == pid));
+        assert!(calls
+            .iter()
+            .any(|call| call["event"] == "stdin_eof" && &call["pid"] == pid));
+    }
+}
