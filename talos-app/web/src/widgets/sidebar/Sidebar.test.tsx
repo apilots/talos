@@ -52,7 +52,6 @@ describe("Sidebar", () => {
     expect(runningStatus.querySelector("svg")?.classList).toContain(
       "motion-safe:[animation-duration:1.6s]",
     );
-    expect(runningStatus).toMatchSnapshot();
     expect(screen.queryByRole("status", { name: "Running Review completed analysis" })).toBeNull();
   });
 

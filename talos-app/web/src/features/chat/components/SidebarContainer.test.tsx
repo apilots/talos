@@ -20,7 +20,6 @@ const mocks = vi.hoisted(() => ({
   toggleSessionPin: vi.fn(),
   listSessions: vi.fn(),
   listProjects: vi.fn(),
-  deleteSessionAlias: vi.fn(),
   resetStream: vi.fn(),
   setSessionStatus: vi.fn(),
 }));
@@ -50,7 +49,6 @@ function showSidebar(path = "/", pinnedIds: string[] = []) {
   state.selectComputer(scope, "local");
   for (const id of ["session-known-project", "session-chat"]) state.setStreamMeta(id, { isStreaming: true });
   useAppStore.setState({
-    deleteSessionAlias: mocks.deleteSessionAlias,
     resetStream: mocks.resetStream,
     setSessionStatus: mocks.setSessionStatus,
   });
@@ -216,17 +214,33 @@ describe("SidebarContainer", () => {
       .toBe("running");
   });
 
-  it("deletes the active session and clears its local state", async () => {
+  it("displays saved aliases and clears only the deleted session in the current connection", async () => {
+    const { connection, setConnection } = useAppStore.getState();
+    const current = connectionScope({ ...connection, userId: "user" });
+    const other = connectionScope({ ...connection, userId: "other" });
+    const sessionAliasesByScope = {
+      [current]: { "session-chat": "Saved title", unrelated: "Keep me" },
+      [other]: { "session-chat": "Other title" },
+    };
+    localStorage.setItem("talos-web-ui", JSON.stringify({ version: 0, state: { sessionAliasesByScope } }));
+    await useAppStore.persist.rehydrate();
+    setConnection({ userId: "other" });
+    expect(useAppStore.getState().sessionAliases).toEqual(sessionAliasesByScope[other]);
+
     showSidebar("/sessions/session-chat");
+    expect(mocks.sidebarProps?.chats.map(({ label }) => label)).toEqual(["Missing project session", "Saved title"]);
 
-    await mocks.sidebarProps?.onDeleteSession("session-chat");
-
-    await waitFor(() => {
-      expect(mocks.deleteSession).toHaveBeenCalledWith("session-chat");
-      expect(mocks.deleteSessionAlias).toHaveBeenCalledWith("session-chat");
-      expect(mocks.resetStream).toHaveBeenCalledWith("session-chat");
-      expect(mocks.setSessionStatus).toHaveBeenCalledWith("session-chat", undefined);
+    await act(async () => { await mocks.sidebarProps?.onDeleteSession("session-chat"); });
+    expect(mocks.deleteSession).toHaveBeenCalledWith("session-chat");
+    expect(mocks.resetStream).toHaveBeenCalledWith("session-chat");
+    expect(mocks.setSessionStatus).toHaveBeenCalledWith("session-chat", undefined);
+    expect(useAppStore.getState().sessionAliases).toEqual({ unrelated: "Keep me" });
+    const saved = JSON.parse(localStorage.getItem("talos-web-ui") ?? "{}") as { state: { sessionAliasesByScope: unknown } };
+    expect(saved.state.sessionAliasesByScope).toMatchObject({
+      [current]: { unrelated: "Keep me" },
+      [other]: sessionAliasesByScope[other],
     });
+    expect(saved.state.sessionAliasesByScope).not.toHaveProperty([current, "session-chat"]);
   });
 
   it("moves pinned sessions out of projects and chats into pinnedSessions and toggles pin", async () => {

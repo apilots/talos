@@ -20,6 +20,10 @@ describe("filterAppServerEnvironment", () => {
         AWS_ACCESS_KEY_ID: "ignored",
         github_token: "ignored",
         ANTHROPIC_API_KEY: "ignored",
+        SHELL: "/bin/zsh",
+        TMPDIR: "/tmp",
+        USER: "example",
+        APPLE_INTERNAL: "ignored",
         npm_config_user_agent: "ignored",
       }),
     ).toEqual({
@@ -30,6 +34,10 @@ describe("filterAppServerEnvironment", () => {
       ZDOTDIR: "/Users/example/.config/zsh",
       JAVA_HOME: "/opt/java",
       NVM_DIR: "/Users/example/.nvm",
+      SHELL: "/bin/zsh",
+      TMPDIR: "/tmp",
+      USER: "example",
+      APPLE_INTERNAL: "ignored",
       npm_config_user_agent: "ignored",
     });
   });
