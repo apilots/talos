@@ -4,8 +4,8 @@
 
 ## SDK-first target
 
-Every Talos product client uses a supported SDK. The TypeScript SDK, Rust SDK, and
-embedded Rust SDK must expose the same product capability families and shared
+Every Talos product client uses a supported SDK. The TypeScript, Rust, Swift and
+embedded Rust SDKs must expose the same product capability families and shared
 domain semantics. A client selects a transport implementation; it must not
 select a smaller or different product API. This is the required target contract,
 not a substitute for parity tests.
@@ -17,6 +17,7 @@ Remote / relayed requests
   Web     ─┐
            ├─ TalosClient (HTTP/SSE) → talos-connections / Relay → owning Computer (talos-server / app-server)
   Desktop ─┘
+  iOS     → Swift GatewayClient (HTTP/SSE) → talos-connections / Relay → owning Computer
 Cloud desktop media
   Web viewer or native viewer ↔ talos-connections (WS ticket + Relay Media Stream) ↔ Computer framebuffer and input
 Local execution
@@ -53,6 +54,17 @@ The Gateway manifest supplies each method's result type to both the JSON
 Schema `GatewayRpcResults` index and TypeScript clients. Transport adapters
 own encoded file payloads. Applications use byte-oriented SDK operations with
 progress and cancellation.
+
+## Swift SDK
+
+The [Swift package](../../sdk/swift/README.md) is an independent consumer of
+the [shared Gateway contract](../../sdk/README.md). It separates account and
+directory calls from Computer-bound product operations. Its generated
+[method matrix](../../sdk/swift/METHODS.md) maps the Gateway manifest to
+Swift requests, results and transport support. The HTTP, SSE and desktop
+media adapters share these types with the App Server JSON-RPC adapter.
+New SDKs should use the same schema, HTTP table and cross-language examples
+and test observable behavior against the owning Gateway.
 
 ## TypeScript SDK
 

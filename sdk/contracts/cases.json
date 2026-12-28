@@ -1,0 +1,157 @@
+[
+  {
+    "case": "project-first-turn",
+    "type": "StartTurnRequest",
+    "value": {
+      "nodeId": "demo-mac",
+      "providerKind": "kernel",
+      "sessionId": "demo-session",
+      "projectId": "demo-project",
+      "currentDirectory": null,
+      "clientRequestId": "demo-admission-1",
+      "modelSelection": {
+        "modelRef": {"provider": "demo", "id": "example"},
+        "reasoningEffort": "high"
+      },
+      "userPermissionMode": "askForApproval",
+      "input": {"content": [
+        {"type": "text", "text": "Summarize the attached report."},
+        {"type": "file", "fileId": "demo-file"}
+      ]}
+    }
+  },
+  {
+    "case": "accepted-is-not-completed",
+    "type": "StartTurnResponse",
+    "value": {
+      "requestId": "demo-admission-1",
+      "sessionId": "demo-session",
+      "turnId": "demo-turn",
+      "messageId": "demo-message",
+      "status": "accepted"
+    }
+  },
+  {
+    "case": "restore-computer-default",
+    "type": "SessionPatchRequest",
+    "value": {
+      "sessionId": "demo-session",
+      "conf": null,
+      "currentDirectory": null,
+      "resetPermissionMode": true
+    }
+  },
+  {
+    "case": "steer-running-turn",
+    "type": "SubmitTurnInputRequest",
+    "value": {
+      "identity": {"sessionId": "demo-session", "turnId": "demo-turn"},
+      "clientRequestId": null,
+      "input": {
+        "type": "message",
+        "input": {"content": [{"type": "text", "text": "Include the totals."}]}
+      }
+    }
+  },
+  {
+    "case": "queue-while-waiting",
+    "type": "MessageQueueAddRequest",
+    "value": {
+      "sessionId": "demo-session",
+      "input": {"content": [{"type": "text", "text": "Include the totals."}]}
+    }
+  },
+  {
+    "case": "empty-history",
+    "type": "SessionHistoryResponse",
+    "value": {"historyGeneration": 3, "data": [], "nextCursor": null, "lastStableEventId": null}
+  },
+  {
+    "case": "empty-recovery",
+    "type": "RecoverTimelineResponse",
+    "value": {
+      "activeTurn": null,
+      "replay": {
+        "cursorStatus": "fromBeginning",
+        "events": [],
+        "highWaterMarkEventId": null,
+        "lastEventSeq": 0,
+        "nextCursor": null
+      }
+    }
+  },
+  {
+    "case": "agent-inherit-provider-default",
+    "type": "AgentCreateRequest",
+    "value": {
+      "agentRef": {"nodeId": "demo-mac", "agentId": "demo-agent"},
+      "name": "Rowan",
+      "enabled": true,
+      "description": "",
+      "avatar": {"type": "preset", "shape": "orbit", "color": "ink"},
+      "providerKind": "codex",
+      "modelSelection": null
+    }
+  },
+  {
+    "case": "new-provider-catalog",
+    "type": "ModelListRequest",
+    "value": {"nodeId": "demo-mac", "providerKind": "codex"}
+  },
+  {
+    "case": "bound-agent-catalog",
+    "type": "ModelListRequest",
+    "value": {"nodeId": "demo-mac", "agentId": "demo-agent"}
+  },
+  {
+    "case": "explicit-loop-turn",
+    "type": "StartTurnRequest",
+    "value": {
+      "nodeId": "demo-mac",
+      "sessionId": "demo-session",
+      "clientRequestId": "demo-request",
+      "modelSelection": null,
+      "userPermissionMode": null,
+      "input": {"content": [
+        {"type": "skillSelection", "name": "loop", "path": "/system/loop/SKILL.md"},
+        {"type": "text", "text": "5m Check CI"}
+      ]}
+    }
+  },
+  {
+    "case": "pause-specific-goal",
+    "type": "AutomationRequest",
+    "value": {"sessionId": "demo-session", "action": {"target": "goal", "action": {"type": "pause", "goalId": "demo-goal"}}}
+  },
+  {
+    "case": "stop-specific-loop",
+    "type": "AutomationRequest",
+    "value": {"sessionId": "demo-session", "action": {"target": "loop", "action": {"type": "stop", "loopId": "demo-loop"}}}
+  },
+  {
+    "case": "create-host-project",
+    "type": "ProjectCreateRequest",
+    "value": {"nodeId": "demo-mac", "name": "Demo", "directory": "/workspace/demo"}
+  },
+  {
+    "case": "rename-host-project",
+    "type": "ProjectPatchRequest",
+    "value": {"project_id": "demo-project", "name": "Renamed"}
+  },
+  {
+    "case": "consume-queued-message",
+    "type": "SubmitTurnInputRequest",
+    "value": {
+      "identity": {"sessionId": "demo-session", "turnId": "demo-turn"},
+      "input": {"type": "queuedMessage", "messageId": "demo-message"}
+    }
+  },
+  {
+    "case": "deny-pending-action",
+    "type": "SubmitTurnInputRequest",
+    "value": {
+      "identity": {"sessionId": "demo-session", "turnId": "demo-turn"},
+      "input": {"type": "userActionResponse", "actionId": "demo-action", "response": {"type": "sandboxApproval", "response": "deny"}}
+    }
+  }
+]

@@ -1,0 +1,716 @@
+[
+  {
+    "wire": "agentProvider/list",
+    "verb": "GET",
+    "path": "/v1/computers/{nodeId}/agent-providers",
+    "mode": "none",
+    "scope": "computer"
+  },
+  {
+    "wire": "agentTeam/list",
+    "verb": "GET",
+    "path": "/v1/agent-teams",
+    "mode": "query",
+    "scope": "computer"
+  },
+  {
+    "wire": "agentTeam/create",
+    "verb": "POST",
+    "path": "/v1/agent-teams",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "agent/list",
+    "verb": "GET",
+    "path": "/v1/agents",
+    "mode": "query",
+    "scope": "computer"
+  },
+  {
+    "wire": "agent/create",
+    "verb": "POST",
+    "path": "/v1/agents",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "agent/update",
+    "verb": "PUT",
+    "path": "/v1/agents/{agentRef.agentId}",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "agent/delete",
+    "verb": "DELETE",
+    "path": "/v1/agents/{agentRef.agentId}",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "agent/handoff",
+    "verb": "POST",
+    "path": "/v1/agents/{agentRef.agentId}/handoff",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "agent/merge",
+    "verb": "POST",
+    "path": "/v1/agents/{agentRef.agentId}/merge",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "agent/moveTeam",
+    "verb": "POST",
+    "path": "/v1/agents/{agentRef.agentId}/move-team",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "agent/send",
+    "verb": "POST",
+    "path": "/v1/agents/{agentRef.agentId}/send",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "automation/read",
+    "verb": "POST",
+    "path": "/v1/automation/read",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "automation/execute",
+    "verb": "POST",
+    "path": "/v1/automation/execute",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "automation/list",
+    "verb": "POST",
+    "path": "/v1/automation/list",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "automation/commandCatalog",
+    "verb": "POST",
+    "path": "/v1/automation/command-catalog",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "automation/resolveCommand",
+    "verb": "POST",
+    "path": "/v1/automation/resolve-command",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "builtinJob/list",
+    "verb": "POST",
+    "path": "/v1/builtin-job/list",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "builtinJob/control",
+    "verb": "POST",
+    "path": "/v1/builtin-job/control",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "computer/local",
+    "verb": "GET",
+    "path": "/v1/computers/local",
+    "mode": "none",
+    "scope": "none"
+  },
+  {
+    "wire": "computer/list",
+    "verb": "GET",
+    "path": "/v1/computers",
+    "mode": "query",
+    "scope": "none"
+  },
+  {
+    "wire": "computer/read",
+    "verb": "GET",
+    "path": "/v1/computers/{nodeId}",
+    "mode": "none",
+    "scope": "none"
+  },
+  {
+    "wire": "computer/create",
+    "verb": "POST",
+    "path": "/v1/computers",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "computer/rename",
+    "verb": "PATCH",
+    "path": "/v1/computers/{nodeId}/name",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "computer/delete",
+    "verb": "DELETE",
+    "path": "/v1/computers/{nodeId}",
+    "mode": "none",
+    "scope": "none"
+  },
+  {
+    "wire": "computer/setStatus",
+    "verb": "PUT",
+    "path": "/v1/computers/{nodeId}/status",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "computer/rotateCredential",
+    "verb": "POST",
+    "path": "/v1/computers/{nodeId}/credential",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "profile/read",
+    "verb": "GET",
+    "path": "/v1/profile",
+    "mode": "query",
+    "scope": "computer"
+  },
+  {
+    "wire": "trajectory/capabilities",
+    "verb": "GET",
+    "path": "/v1/trajectory/capabilities",
+    "mode": "none",
+    "scope": "none"
+  },
+  {
+    "wire": "trajectory/readTurn",
+    "verb": "POST",
+    "path": "/v1/trajectory/turn/read",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "trajectory/readRequest",
+    "verb": "POST",
+    "path": "/v1/trajectory/request/read",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "trajectory/readTool",
+    "verb": "POST",
+    "path": "/v1/trajectory/tool/read",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "trajectory/readPayload",
+    "verb": "POST",
+    "path": "/v1/trajectory/payload/read",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "session/count",
+    "verb": "GET",
+    "path": "/v1/session/count",
+    "mode": "query",
+    "scope": "none"
+  },
+  {
+    "wire": "session/list",
+    "verb": "GET",
+    "path": "/v1/sessions",
+    "mode": "query",
+    "scope": "computer"
+  },
+  {
+    "wire": "session/get",
+    "verb": "GET",
+    "path": "/v1/sessions/{sessionId}",
+    "mode": "queryRest",
+    "scope": "none"
+  },
+  {
+    "wire": "session/patch",
+    "verb": "PATCH",
+    "path": "/v1/sessions/{sessionId}",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "session/delete",
+    "verb": "DELETE",
+    "path": "/v1/sessions/{sessionId}",
+    "mode": "none",
+    "scope": "none"
+  },
+  {
+    "wire": "session/close",
+    "verb": "POST",
+    "path": "/v1/sessions/{sessionId}/close",
+    "mode": "none",
+    "scope": "none"
+  },
+  {
+    "wire": "session/compact",
+    "verb": "POST",
+    "path": "/v1/sessions/{sessionId}/compact",
+    "mode": "none",
+    "scope": "none"
+  },
+  {
+    "wire": "session/clear",
+    "verb": "POST",
+    "path": "/v1/sessions/{sessionId}/clear",
+    "mode": "none",
+    "scope": "none"
+  },
+  {
+    "wire": "session/fork",
+    "verb": "POST",
+    "path": "/v1/sessions/{sessionId}/fork",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "session/send",
+    "verb": "POST",
+    "path": "/v1/sessions/{sessionId}/send",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "session/rebuildView",
+    "verb": "POST",
+    "path": "/v1/sessions/{sessionId}/rebuild-view",
+    "mode": "none",
+    "scope": "none"
+  },
+  {
+    "wire": "session/subagents",
+    "verb": "GET",
+    "path": "/v1/sessions/{sessionId}/subagents",
+    "mode": "queryRest",
+    "scope": "none"
+  },
+  {
+    "wire": "session/active_turn",
+    "verb": "GET",
+    "path": "/v1/sessions/{sessionId}/active-turn",
+    "mode": "none",
+    "scope": "none"
+  },
+  {
+    "wire": "session/history",
+    "verb": "GET",
+    "path": "/v1/sessions/{sessionId}/history",
+    "mode": "queryRest",
+    "scope": "none"
+  },
+  {
+    "wire": "project/create",
+    "verb": "POST",
+    "path": "/v1/projects",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "project/list",
+    "verb": "GET",
+    "path": "/v1/projects",
+    "mode": "query",
+    "scope": "computer"
+  },
+  {
+    "wire": "project/read",
+    "verb": "GET",
+    "path": "/v1/projects/{project_id}",
+    "mode": "none",
+    "scope": "none"
+  },
+  {
+    "wire": "project/patch",
+    "verb": "PATCH",
+    "path": "/v1/projects/{project_id}",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "project/delete",
+    "verb": "DELETE",
+    "path": "/v1/projects/{project_id}",
+    "mode": "none",
+    "scope": "none"
+  },
+  {
+    "wire": "git/worktree/manage",
+    "verb": "POST",
+    "path": "/v1/git/worktree/manage",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "git/checkout/read",
+    "verb": "POST",
+    "path": "/v1/git/checkout/read",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "fs/directory/read",
+    "verb": "GET",
+    "path": "/v1/fs/directory",
+    "mode": "query",
+    "scope": "computer"
+  },
+  {
+    "wire": "fs/directory/create",
+    "verb": "POST",
+    "path": "/v1/fs/directory",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "turn/interrupt",
+    "verb": "POST",
+    "path": "/v1/turns/interrupt",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "turn/input",
+    "verb": "POST",
+    "path": "/v1/turns/input",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "messageQueue/add",
+    "verb": "POST",
+    "path": "/v1/message-queue/add",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "messageQueue/list",
+    "verb": "POST",
+    "path": "/v1/message-queue/list",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "messageQueue/update",
+    "verb": "POST",
+    "path": "/v1/message-queue/update",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "messageQueue/delete",
+    "verb": "POST",
+    "path": "/v1/message-queue/delete",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "messageQueue/reorder",
+    "verb": "POST",
+    "path": "/v1/message-queue/reorder",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "messageQueue/start",
+    "verb": "POST",
+    "path": "/v1/message-queue/start",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
+    "wire": "model/list",
+    "verb": "GET",
+    "path": "/v1/models",
+    "mode": "query",
+    "scope": "computer"
+  },
+  {
+    "wire": "config/reload",
+    "verb": "POST",
+    "path": "/v1/config/reload",
+    "mode": "query",
+    "scope": "computer"
+  },
+  {
+    "wire": "file/read",
+    "verb": "GET",
+    "path": "/v1/files/{fileId}",
+    "mode": "none",
+    "scope": "none"
+  },
+  {
+    "wire": "file/update",
+    "verb": "PATCH",
+    "path": "/v1/files/{fileId}",
+    "mode": "jsonRest",
+    "scope": "none"
+  },
+  {
+    "wire": "file/delete",
+    "verb": "DELETE",
+    "path": "/v1/files/{fileId}",
+    "mode": "none",
+    "scope": "none"
+  },
+  {
+    "wire": "memory/file/list",
+    "verb": "GET",
+    "path": "/v1/memory/files",
+    "mode": "query",
+    "scope": "computer"
+  },
+  {
+    "wire": "memory/file/read",
+    "verb": "GET",
+    "path": "/v1/memory/files/{date}",
+    "mode": "queryRest",
+    "scope": "computer"
+  },
+  {
+    "wire": "memory/file/write",
+    "verb": "PUT",
+    "path": "/v1/memory/files/{date}",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "workspace/info",
+    "verb": "GET",
+    "path": "/v1/workspace/info",
+    "mode": "query",
+    "scope": "computer"
+  },
+  {
+    "wire": "workspace/doc/list",
+    "verb": "GET",
+    "path": "/v1/workspace/docs",
+    "mode": "query",
+    "scope": "computer"
+  },
+  {
+    "wire": "skills/list",
+    "verb": "GET",
+    "path": "/v1/skills",
+    "mode": "query",
+    "scope": "computer"
+  },
+  {
+    "wire": "skills/refresh",
+    "verb": "POST",
+    "path": "/v1/skills/refresh",
+    "mode": "query",
+    "scope": "computer"
+  },
+  {
+    "wire": "skills/suggest",
+    "verb": "GET",
+    "path": "/v1/skills/suggest",
+    "mode": "query",
+    "scope": "computer"
+  },
+  {
+    "wire": "skills/read",
+    "verb": "POST",
+    "path": "/v1/skills/read",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "skills/resolve",
+    "verb": "POST",
+    "path": "/v1/skills/resolve",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "plugin/source/list",
+    "verb": "GET",
+    "path": "/v1/plugin/sources",
+    "mode": "query",
+    "scope": "computer"
+  },
+  {
+    "wire": "plugin/source/add",
+    "verb": "POST",
+    "path": "/v1/plugin/sources",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "plugin/source/refresh",
+    "verb": "POST",
+    "path": "/v1/plugin/sources/refresh",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "plugin/source/remove",
+    "verb": "POST",
+    "path": "/v1/plugin/sources/remove",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "plugin/search",
+    "verb": "POST",
+    "path": "/v1/plugin/search",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "browser/operate",
+    "verb": "POST",
+    "path": "/v1/browser",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "desktop/open",
+    "verb": "POST",
+    "path": "/v1/desktop/open",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "mcp/server/list",
+    "verb": "GET",
+    "path": "/v1/mcp/servers",
+    "mode": "query",
+    "scope": "computer"
+  },
+  {
+    "wire": "mcp/server/credentials/update",
+    "verb": "PUT",
+    "path": "/v1/mcp/servers/credentials",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "mcp/server/auth/start",
+    "verb": "POST",
+    "path": "/v1/mcp/servers/auth/start",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "mcp/server/auth/read",
+    "verb": "POST",
+    "path": "/v1/mcp/servers/auth/read",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "mcp/server/import",
+    "verb": "POST",
+    "path": "/v1/mcp/servers/import",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "plugin/list",
+    "verb": "POST",
+    "path": "/v1/plugin/list",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "plugin/read",
+    "verb": "POST",
+    "path": "/v1/plugin/read",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "plugin/install",
+    "verb": "POST",
+    "path": "/v1/plugin/install",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "plugin/update",
+    "verb": "POST",
+    "path": "/v1/plugin/update",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "plugin/uninstall",
+    "verb": "POST",
+    "path": "/v1/plugin/uninstall",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "plugin/enable",
+    "verb": "POST",
+    "path": "/v1/plugin/enable",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "plugin/disable",
+    "verb": "POST",
+    "path": "/v1/plugin/disable",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "auth/logout",
+    "verb": "POST",
+    "path": "/v1/auth/logout",
+    "mode": "none",
+    "scope": "none"
+  },
+  {
+    "wire": "user/current",
+    "verb": "GET",
+    "path": "/v1/user",
+    "mode": "none",
+    "scope": "none"
+  },
+  {
+    "wire": "memory/entry/list",
+    "verb": "GET",
+    "path": "/v1/memory/entries",
+    "mode": "query",
+    "scope": "computer"
+  },
+  {
+    "wire": "memory/search",
+    "verb": "GET",
+    "path": "/v1/memory/search",
+    "mode": "query",
+    "scope": "computer"
+  },
+  {
+    "wire": "memory/get",
+    "verb": "GET",
+    "path": "/v1/memory/entries/{memoryId}",
+    "mode": "queryRest",
+    "scope": "computer"
+  }
+]

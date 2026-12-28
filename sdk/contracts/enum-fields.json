@@ -1,0 +1,50 @@
+{
+  "AgentInterruptOutcome": {
+    "task_count": "taskCount"
+  },
+  "BrowserAction": {
+    "delta_x": "deltaX",
+    "delta_y": "deltaY",
+    "file_id": "fileId",
+    "tab_id": "tabId"
+  },
+  "BrowserControlOwner": {
+    "controller_id": "controllerId",
+    "session_id": "sessionId",
+    "turn_id": "turnId"
+  },
+  "BrowserDisplayCapability": {
+    "target_id": "targetId"
+  },
+  "BrowserHostOperation": {
+    "target_id": "targetId"
+  },
+  "BrowserHostResponse": {
+    "loader_id": "loaderId"
+  },
+  "BrowserOperation": {
+    "controller_id": "controllerId",
+    "expected_revision": "expectedRevision",
+    "target_id": "targetId"
+  },
+  "FilePreviewSource": {
+    "file_id": "fileId",
+    "node_id": "nodeId",
+    "session_id": "sessionId"
+  },
+  "GitCheckoutSource": {
+    "project_id": "projectId",
+    "session_id": "sessionId"
+  },
+  "McpDefinitionRef": {
+    "install_id": "installId"
+  },
+  "McpServerSource": {
+    "install_id": "installId",
+    "plugin_id": "pluginId"
+  },
+  "SubmitTurnInput": {
+    "action_id": "actionId",
+    "message_id": "messageId"
+  }
+}

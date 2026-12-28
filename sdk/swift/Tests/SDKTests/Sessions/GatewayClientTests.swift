@@ -1,0 +1,277 @@
+import TalosModels
+import Foundation
+@testable import TalosSDK
+import Testing
+
+private final class SessionProtocol: URLProtocol, @unchecked Sendable {
+    static let history = #"""
+    {"historyGeneration":3,"lastStableEventId":"old","data":[
+      {"identity":{"sessionId":"s","turnId":"prior"},"completedEventSeq":5,
+       "result":{"status":"completed","result":{"messages":[
+         {"messageId":"q","turnId":"prior","role":"user","blocks":[
+           {"blockId":"b","content":{"type":"userContent","data":{"type":"text","text":"Hi"}}}
+         ]}
+       ]}}}
+    ]}
+    """#
+    static let active = #"""
+    {"historyGeneration":3,"lastCompletedEventSeq":5,"activeTurn":{
+      "identity":{"sessionId":"s","turnId":"t"},"state":"running","lastEventSeq":8,
+      "lastEventId":"offset+8","messages":[
+        {"messageId":"m","turnId":"t","role":"agent","blocks":[
+          {"blockId":"secret","content":{"type":"reasoning","data":{"text":"hidden"}}},
+          {"blockId":"b","content":{"type":"assistantText","data":{"text":"Hel"}}}
+        ]}
+      ]
+    }}
+    """#
+    static let delta = #"{"eventId":"offset+9","eventSeq":9,"event":{"type":"agent","data":{"identity":{"sessionId":"s","turnId":"t"},"payload":{"type":"messageBlockDelta","data":{"messageId":"m","blockId":"b","delta":{"type":"text","data":"lo"}}}}}}"#
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url, request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture",
+              request.value(forHTTPHeaderField: "x-talos-computer") == "mac" else { return reject() }
+        let payload: String
+        switch (request.httpMethod, url.path) {
+        case ("GET", "/v1/sessions"):
+            guard url.query == "nodeId=mac&withoutProject=true&limit=20&after=page%2B" else { return reject() }
+            payload = #"""
+            {"sessions":[
+              {"id":"s","userId":"user","title":"First","nodeId":"mac","lastActivity":32000,"providerKind":"kernel","hasActiveTurn":true},
+              {"id":"a","userId":"user","title":"Agent","nodeId":"mac","lastActivity":30000,"providerKind":"kernel","boundAgentId":"bot","hasActiveTurn":false}
+            ],"nextCursor":"next"}
+            """#
+        case ("GET", "/v1/sessions/s/history") where url.host == "small.test" && url.query == "sort=desc&limit=2":
+            payload = Self.history.replacingOccurrences(of: #""data":["#, with: #""nextCursor":"before+","data":["#)
+        case ("GET", "/v1/sessions/s/history") where url.host == "small.test" && url.query == "sort=desc&limit=2&cursor=before%2B":
+            payload = Self.history
+        case ("GET", "/v1/sessions/s/history") where url.query == "sort=desc&limit=20":
+            payload = Self.history
+        case ("GET", "/v1/sessions/s/history") where url.query == "sort=desc&limit=20&cursor=before%2B":
+            payload = Self.history.replacingOccurrences(of: #""data":["#, with: #""nextCursor":"older","data":["#)
+        case ("POST", "/v1/message-queue/list"), ("POST", "/v1/message-queue/add"):
+            payload = #"{"revision":1,"maxMessages":10,"messages":[{"id":"q","input":{"content":[{"type":"text","text":"Hi"}]}}]}"#
+        case ("POST", "/v1/message-queue/delete"):
+            guard let body = request.httpBody.map(InputStream.init(data:)) ?? request.httpBodyStream else { return reject() }
+            body.open()
+            defer { body.close() }
+            guard let fields = try? JSONSerialization.jsonObject(with: body) as? [String: String],
+                  fields == ["sessionId": "s", "messageId": "q"] else { return reject() }
+            payload = #"{"revision":2,"maxMessages":10,"messages":[]}"#
+        case ("POST", "/v1/turns/input"):
+            let turn = url.host == "mismatch.test" ? "other" : "t"
+            let requestID = url.host == "wrong-receipt.test" ? "other" : "req"
+            payload = #"{"identity":{"sessionId":"s","turnId":"\#(turn)"},"requestId":"\#(requestID)","messageId":"sent"}"#
+        case ("GET", "/v1/sessions/s/active-turn"):
+            if url.host == "waiting.test" {
+                payload = Self.active.replacingOccurrences(of: #""state":"running""#, with: #""state":"waitingForInput""#)
+            } else if url.host == "cancel.test" {
+                payload = Self.active.replacingOccurrences(of: #""state":"running""#, with: #""state":"running","cancellationRequested":true"#)
+            } else {
+                payload = Self.active
+            }
+        case ("GET", "/v1/sessions/s/events") where url.host == "expired.test" && url.query != nil:
+            let body = #"{"status":"error","error":{"code":"eventCursorExpired"}}"#
+            send(body, type: "application/json", status: 410)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        case ("GET", "/v1/sessions/s/events") where url.query == "after_event_id=offset%2B8" ||
+            (url.host == "expired.test" && url.query == nil):
+            send("event: timeline/message/block/delta\ndata: \(Self.delta)\n\n", type: "text/event-stream")
+            // Keep the stream alive until the observer cancels.
+            return
+        case ("POST", "/v1/turns/start") where request.value(forHTTPHeaderField: "idempotency-key") == "req":
+            payload = #"{"sessionId":"s","turnId":"t","status":"accepted"}"#
+        case ("POST", "/v1/turns/interrupt"):
+            payload = #"{"identity":{"sessionId":"s","turnId":"t"},"outcome":{"type":"cancelled"}}"#
+        case ("GET", "/v1/computers/mac/agent-providers"):
+            payload = #"{"data":[{"providerKind":"kernel","available":false},{"providerKind":"codex","available":true}]}"#
+        case ("GET", "/v1/models") where url.query == "nodeId=mac&providerKind=codex":
+            payload = #"""
+            {"models":[{"id":"m","provider":"engine","name":"Example",
+              "selection_capabilities":{"reasoning":"effort","reasoning_efforts":["high"],"default_reasoning_effort":"high"}
+            },{"id":"minimal","provider":"engine"}],"defaultModelSelection":{"agentOptions":{}}}
+            """#
+        default: return reject()
+        }
+        send(#"{"status":"success","data":\#(payload)}"#, type: "application/json")
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    private func reject() { client?.urlProtocol(self, didFailWithError: URLError(.badURL)) }
+
+    private func send(_ body: String, type: String, status: Int = 200) {
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil,
+                                       headerFields: ["Content-Type": type])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+    }
+}
+
+struct GatewayClientTests {
+    private func service(user: String = "user", host: String = "sessions.test") -> GatewayClient {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SessionProtocol.self]
+        let http = HTTPClient(origin: URL(string: "https://" + host)!, configuration: config)
+        return GatewayClient(http: http, token: "fixture", userID: user, nodeID: "mac")
+    }
+
+    @Test func reducedPageSizeScopesBothReadsAndDoesNotChangeDefaultClient() async throws {
+        let base = service(host: "small.test")
+        for size in [0, 1, 21] {
+            #expect(throws: ServiceError.invalidRequest) { try base.withHistoryPageSize(size) }
+        }
+        let client = try base.withHistoryPageSize(2)
+        let latest = try await client.snapshot(sessionID: "s")
+        let cursor = try #require(latest.olderCursor)
+        let older = try await client.olderHistory(sessionID: "s", cursor: cursor)
+        #expect(older.olderCursor == nil)
+        let original = try await base.snapshot(sessionID: "s")
+        #expect(original.olderCursor == nil)
+    }
+
+    @Test func olderCursorPreservesGenerationAndUsesOpaqueQuery() async throws {
+        let page = try await service().olderHistory(sessionID: "s", cursor: "before+")
+        #expect(page.olderCursor == "older")
+        #expect(page.historyGeneration == 3)
+        #expect(page.messages.map(\.text) == ["Hi"])
+    }
+
+    @Test func followUpsAreBoundToTheActiveTurnAndCannotStartAnother() async throws {
+        let client = service()
+        let input = TurnSubmission(sessionID: "s", requestID: "req", text: "Hi", followUpTurnID: "t")
+        let queue = [QueuedInput(id: "q", text: "Hi")]
+        #expect(try await client.followUp(input, route: .queue) == .queued(queue))
+        #expect(try await client.queuedInputs(sessionID: "s") == queue)
+        #expect(try await client.deleteQueuedInput(sessionID: "s", messageID: "q").isEmpty)
+        await #expect(throws: ServiceError.invalidRequest) {
+            try await client.deleteQueuedInput(sessionID: "s", messageID: "")
+        }
+        #expect(try await client.followUp(input, route: .steer) == .steered(messageID: "sent"))
+        await #expect(throws: ServiceError.invalidRequest) { try await client.start(input) }
+        await #expect(throws: ServiceError.invalidResponse) {
+            try await service(host: "mismatch.test").followUp(input, route: .steer)
+        }
+        await #expect(throws: ServiceError.invalidResponse) {
+            try await service(host: "wrong-receipt.test").followUp(input, route: .steer)
+        }
+        let stale = TurnSubmission(sessionID: "s", requestID: "req", text: "Hi", followUpTurnID: "other")
+        await #expect(throws: ServiceError.invalidRequest) { try await client.followUp(stale, route: .queue) }
+    }
+
+    @Test(arguments: ["waiting.test", "cancel.test"])
+    func recheckBeforeDispatchRejectsSteering(host: String) async throws {
+        let client = service(host: host)
+        let state = try await client.snapshot(sessionID: "s")
+        #expect(!state.acceptsSteering)
+        let input = TurnSubmission(sessionID: "s", requestID: "req", text: "Hi", followUpTurnID: "t")
+        await #expect(throws: ServiceError.invalidRequest) { try await client.followUp(input, route: .steer) }
+        #expect(try await client.followUp(input, route: .queue) == .queued([QueuedInput(id: "q", text: "Hi")]))
+    }
+
+    @Test func scopedOrdinarySessions() async throws {
+        let page = try await service().list(cursor: "page+")
+        #expect(page.nextCursor == "next")
+        #expect(page.sessions.map(\.id) == ["s"])
+        #expect(page.sessions.first?.lastActivity.timeIntervalSince1970 == 32)
+        await #expect(throws: ServiceError.forbidden) { try await service(user: "other").list(cursor: "page+") }
+    }
+
+    @Test func firstTurnAndStableReplay() async throws {
+        let client = service()
+        let providers = try await client.providers()
+        #expect(providers.map(\.id) == ["codex"])
+        let options = try await client.models(provider: "codex")
+        #expect(options.last?.name == "minimal")
+        #expect(options.last?.efforts == [])
+        let model = try #require(options.first)
+        let submission = TurnSubmission(sessionID: "s", requestID: "req", text: "Hi", providerKind: "codex", model: model)
+        let body = try GatewayClient.startBody(submission, nodeID: "mac")
+        let retry = try JSONDecoder().decode(TurnSubmission.self, from: JSONEncoder().encode(submission))
+        #expect(try GatewayClient.startBody(retry, nodeID: "mac") == body)
+        let object = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(object["providerKind"] as? String == "codex")
+        #expect(object["clientRequestId"] as? String == "req")
+        let selection = try #require(object["modelSelection"] as? [String: Any])
+        #expect(selection["reasoningEffort"] as? String == "high")
+        #expect(selection["agentOptions"] is [String: Any])
+        let ack = try await client.start(submission)
+        #expect(ack == TurnAdmission(turnID: "t", status: .accepted))
+        try await client.interrupt(sessionID: "s", turnID: ack.turnID)
+    }
+
+    @Test func continuationInheritsSessionSettings() throws {
+        let send = TurnSubmission(sessionID: "s", requestID: "req", text: "follow up")
+        let body = try GatewayClient.startBody(send, nodeID: "mac")
+        let object = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(object["providerKind"] == nil)
+        #expect(object["modelSelection"] is NSNull)
+        #expect(object["userPermissionMode"] is NSNull)
+        #expect(throws: ServiceError.invalidRequest) { try GatewayClient.component("..") }
+        #expect(try GatewayClient.component("a/b") == "a%2Fb")
+        let bad = TurnSubmission(sessionID: "s", requestID: "req", text: " ")
+        #expect(throws: ServiceError.invalidRequest) { try GatewayClient.startBody(bad, nodeID: "mac") }
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: ["sessions.test", "expired.test"])
+    func restoresAndStreamsText(host: String) async throws {
+        let client = service(host: host)
+        let snapshot = try await client.snapshot(sessionID: "s")
+        #expect(snapshot.messages.map(\.text) == ["Hi", "Hel"])
+        #expect(snapshot.activeTurnID == "t")
+        #expect(snapshot.completedTurnIDs == ["prior"])
+        for try await update in client.updates(sessionID: "s", after: snapshot.lastEventID) {
+            guard update.lastEventID == "offset+9" else { continue }
+            #expect(update.messages.map(\.text) == ["Hi", "Hello"])
+            return
+        }
+        Issue.record("No visible text delta")
+    }
+
+    @Test func replacementWaitingAndTerminalRequireAuthoritativeHistory() throws {
+        let active: ActiveResponse = try GatewayClient.decode(Data(SessionProtocol.active.utf8))
+        let history: HistoryPage = try GatewayClient.decode(Data(SessionProtocol.history.utf8))
+        var state = try #require(try SessionProjection(sessionID: "s", history: history, current: active))
+        func event(_ sequence: Int, _ type: String, _ data: String, session: String = "s") throws -> TimelineRecord {
+            let json = #"""
+            {"eventId":"e\#(sequence)","eventSeq":\#(sequence),"event":{"type":"agent","data":{
+              "identity":{"sessionId":"\#(session)","turnId":"t"},
+              "payload":{"type":"\#(type)","data":\#(data)}
+            }}}
+            """#
+            return try GatewayClient.decode(Data(json.utf8))
+        }
+        let message = #"""
+        {"messageId":"m","turnId":"t","role":"agent","blocks":[
+          {"blockId":"b","content":{"type":"assistantText","data":{"text":"Final"}}}
+        ]}
+        """#
+        #expect(try state.apply(event(9, "messageCompleted", message)) == .publish)
+        #expect(try state.snapshot.messages.map(\.text) == ["Hi", "Final"])
+        #expect(try state.apply(event(10, "waitingForInput", "{}")) == .publish)
+        #expect(try state.snapshot.waitingForInput)
+        let wrong = try event(11, "turnCompleted", "{}", session: "other")
+        #expect(throws: ServiceError.invalidResponse) { try state.apply(wrong) }
+        #expect(try state.apply(event(11, "turnCompleted", "{}")) == .refresh)
+        #expect(state.cursor == "e10")
+    }
+
+    @Test func replayGapsAndRacingSnapshots() throws {
+        let active: ActiveResponse = try GatewayClient.decode(Data(SessionProtocol.active.utf8))
+        let history: HistoryPage = try GatewayClient.decode(Data(SessionProtocol.history.utf8))
+        var state = try #require(try SessionProjection(sessionID: "s", history: history, current: active))
+        let event: TimelineRecord = try GatewayClient.decode(Data(SessionProtocol.delta.utf8))
+        #expect(try state.apply(event) == .publish)
+        #expect(try state.apply(event) == .ignore)
+        let gap = TimelineRecord(eventId: "e11", eventSeq: 11, event: event.event)
+        #expect(try state.apply(gap) == .refresh)
+        #expect(try state.snapshot.messages.last?.text == "Hello")
+        let stale = ActiveResponse(historyGeneration: 4, activeTurn: nil, lastCompletedEventSeq: 5)
+        #expect(try SessionProjection(sessionID: "s", history: history, current: stale) == nil)
+        let newer = ActiveResponse(historyGeneration: 3, activeTurn: nil, lastCompletedEventSeq: 8)
+        #expect(try SessionProjection(sessionID: "s", history: history, current: newer) == nil)
+    }
+}

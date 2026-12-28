@@ -1,0 +1,262 @@
+import TalosModels
+import Foundation
+
+/// The credential and route are immutable for the lifetime of one request or stream.
+public struct HTTPClient: Sendable {
+    public static let production = URL(string: "https://connections.talos.love")!
+
+    private let origin: URL
+    private let transport: SessionTransport
+    var session: URLSession { transport.session }
+    private let actor: Actor?
+    var desktopAccessToken: String? { actor?.token }
+    let nodeID: String?
+    var detailedErrors = false
+    var externalModelCatalog = false
+    var directEndpoint = false
+
+    private struct Actor: Sendable, CustomStringConvertible {
+        var description: String { "HTTP actor (redacted)" }
+        let token: String
+        let userID: String
+    }
+
+    public init(origin: URL = production, configuration: URLSessionConfiguration = .ephemeral) {
+        self.init(origin: origin, configuration: configuration, delegate: RejectRedirects())
+    }
+
+    init(origin: URL, configuration: URLSessionConfiguration, delegate: any URLSessionTaskDelegate) {
+        self.origin = origin
+        let options = configuration.copy() as? URLSessionConfiguration ?? .ephemeral
+        options.httpCookieStorage = nil
+        options.urlCredentialStorage = nil
+        options.urlCache = nil
+        options.requestCachePolicy = .reloadIgnoringLocalCacheData
+        options.httpAdditionalHeaders = nil
+        transport = SessionTransport(options, delegate: delegate)
+        actor = nil
+        nodeID = nil
+    }
+
+    private init(root: HTTPClient, actor: Actor, nodeID: String?) {
+        origin = root.origin
+        transport = root.transport
+        self.actor = actor
+        self.nodeID = nodeID
+    }
+
+    func scoped(token: String, userID: String, nodeID: String? = nil) -> HTTPClient {
+        HTTPClient(root: self, actor: Actor(token: token, userID: userID), nodeID: nodeID)
+    }
+
+    func request(_ route: GatewayRoute, query: [URLQueryItem] = [], body: Data? = nil) async throws -> Data {
+        guard route.scope != .computer || nodeID != nil || directEndpoint, route.scope != .root || nodeID == nil else {
+            throw ServiceError.invalidRequest
+        }
+        switch route.mode {
+        case .none: guard body == nil, query.isEmpty else { throw ServiceError.invalidRequest }
+        case .query, .queryRest: guard body == nil else { throw ServiceError.invalidRequest }
+        case .json, .jsonRest: guard body != nil, query.isEmpty else { throw ServiceError.invalidRequest }
+        }
+        return try await request(route.verb, route.path, query: query, body: body)
+    }
+
+    func request(
+        _ method: String, _ path: String, query: [URLQueryItem] = [],
+        body: Data? = nil, headers: [String: String] = [:]
+    ) async throws -> Data {
+        let request = try makeRequest(method, path, query, body, headers)
+        do {
+            let (bytes, response) = try await send(request) { try await session.data(for: request) }
+            try Task.checkCancellation()
+            return try payload(bytes, response, raw: path == "/health")
+        } catch {
+            throw Self.failure(error)
+        }
+    }
+
+    func events(_ path: String, query: [URLQueryItem] = []) -> AsyncThrowingStream<ServerEvent, Error> {
+        AsyncThrowingStream(bufferingPolicy: .bufferingOldest(256)) { continuation in
+            let producer = Task {
+                do {
+                    var request = try makeRequest("GET", path, query, nil, [:])
+                    request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                    let (bytes, response) = try await send(request) { try await session.bytes(for: request) }
+                    defer { bytes.task.cancel() }
+                    guard (200..<300).contains(response.statusCode) else {
+                        var errorBody = Data()
+                        for try await byte in bytes {
+                            guard errorBody.count < 65536 else { break }
+                            errorBody.append(byte)
+                        }
+                        throw Self.statusError(response.statusCode, code: Self.errorCode(errorBody))
+                    }
+                    guard response.mimeType == "text/event-stream" else { throw ServiceError.invalidResponse }
+                    var parser = EventParser()
+                    for try await byte in bytes {
+                        try Task.checkCancellation()
+                        if let event = try parser.consume(byte) {
+                            // Never silently discard a delta. Resume from the consumer's last applied cursor.
+                            switch continuation.yield(event) {
+                            case .enqueued: break
+                            case .terminated: return
+                            case .dropped: throw ServiceError.network
+                            @unknown default: throw ServiceError.invalidResponse
+                            }
+                        }
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: Self.failure(error))
+                }
+            }
+            continuation.onTermination = { _ in producer.cancel() }
+        }
+    }
+
+    /// Connections can forget a verified actor during a restart.
+    /// Re-establish it once before retrying a read. A write requires reconciliation.
+    func send<T>(_ request: URLRequest, perform: () async throws -> (T, URLResponse)) async throws
+        -> (T, HTTPURLResponse) {
+        try Task.checkCancellation()
+        let (result, response) = try await perform()
+        guard let http = response as? HTTPURLResponse else { throw ServiceError.invalidResponse }
+        guard http.statusCode == 401, let actor, request.httpMethod == "GET",
+              request.url?.path != GatewayRoute.userCurrent.path else { return (result, http) }
+        (result as? URLSession.AsyncBytes)?.task.cancel()
+        let root = scoped(token: actor.token, userID: actor.userID)
+        _ = try await root.verifiedAccount(expectedID: actor.userID)
+        try Task.checkCancellation()
+        let (retry, retryResponse) = try await perform()
+        guard let http = retryResponse as? HTTPURLResponse else { throw ServiceError.invalidResponse }
+        // An ACP catalog can still require provider login after Talos verified this account.
+        if externalModelCatalog, http.statusCode == 401, request.url?.path == GatewayRoute.modelList.path {
+            throw ServiceError.server(code: "providerAuthenticationRequired")
+        }
+        return (retry, http)
+    }
+
+    func makeRequest(
+        _ method: String, _ path: String, _ query: [URLQueryItem], _ body: Data?, _ headers: [String: String]
+    ) throws -> URLRequest {
+        guard var parts = URLComponents(url: origin, resolvingAgainstBaseURL: false),
+              parts.scheme == "https", parts.host?.isEmpty == false, parts.user == nil, parts.password == nil,
+              parts.query == nil, parts.fragment == nil, parts.path == "" || parts.path == "/",
+              let route = URLComponents(string: path), route.scheme == nil, route.host == nil,
+              route.query == nil, route.fragment == nil, path.hasPrefix("/"), !path.hasPrefix("//"),
+              !route.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }) else {
+            throw ServiceError.invalidRequest
+        }
+        parts.percentEncodedPath = route.percentEncodedPath
+        if !query.isEmpty {
+            parts.queryItems = query
+            parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
+        guard let url = parts.url else { throw ServiceError.invalidRequest }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        if path == "/v1/plugin/install" || path == "/v1/plugin/update" {
+            request.timeoutInterval = 900
+        }
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        for (field, value) in headers {
+            guard field.lowercased() == "idempotency-key", Self.safeHeader(value) else {
+                throw ServiceError.invalidRequest
+            }
+            request.setValue(value, forHTTPHeaderField: field)
+        }
+        if let actor {
+            guard Self.safeHeader(actor.token), !actor.userID.isEmpty else { throw ServiceError.invalidRequest }
+            request.setValue("Bearer " + actor.token, forHTTPHeaderField: "Authorization")
+        }
+        if let nodeID {
+            guard Self.safeHeader(nodeID), nodeID.count <= 128,
+                  query.allSatisfy({ $0.name != "nodeId" || $0.value == nodeID }) else {
+                throw ServiceError.invalidRequest
+            }
+            if let body, let fields = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+               let target = fields["nodeId"], target as? String != nodeID {
+                throw ServiceError.invalidRequest
+            }
+            request.setValue(nodeID, forHTTPHeaderField: "x-talos-computer")
+        }
+        return request
+    }
+
+    static func safeHeader(_ value: String) -> Bool {
+        !value.isEmpty && value.utf8.allSatisfy { (33...126).contains($0) }
+    }
+
+    func payload(_ data: Data, _ response: HTTPURLResponse, raw: Bool) throws -> Data {
+        let success = (200..<300).contains(response.statusCode)
+        if raw && success { return data }
+        let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let status = object?["status"] as? String
+        if !success || status == "error" {
+            if detailedErrors, let envelope = try? JSONDecoder().decode(GatewayValue.self, from: data),
+               let failure = GatewayAPIError.decode(envelope["error"], status: response.statusCode) {
+                throw failure
+            }
+            throw Self.statusError(response.statusCode, code: Self.errorCode(data))
+        }
+        guard status == "success", let result = object?["data"],
+              let bytes = try? JSONSerialization.data(withJSONObject: result, options: [.fragmentsAllowed])
+        else { throw ServiceError.invalidResponse }
+        return bytes
+    }
+
+    static func errorCode(_ body: Data) -> String? {
+        let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+        return (object?["error"] as? [String: Any])?["code"] as? String
+    }
+
+    static func statusError(_ status: Int, code: String?) -> ServiceError {
+        switch status {
+        case 400 where code == nil: return .invalidRequest
+        case 401: return .unauthorized
+        case 403: return .forbidden
+        case 404 where code == nil: return .server(code: "resourceNotFound")
+        case 502...504: return .unavailable
+        default: break
+        }
+        switch code {
+        case "unauthenticated": return .unauthorized
+        case "permissionDenied": return .forbidden
+        case "serviceUnavailable": return .unavailable
+        case let code? where code.count <= 96 && code.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }):
+            return .server(code: code)
+        default: return .invalidResponse
+        }
+    }
+
+    static func failure(_ error: Error) -> Error {
+        if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+            return CancellationError()
+        }
+        if let failure = error as? GatewayAPIError { return failure }
+        return error as? ServiceError ?? .network
+    }
+}
+
+private final class SessionTransport: Sendable {
+    let session: URLSession
+
+    init(_ configuration: URLSessionConfiguration, delegate: any URLSessionTaskDelegate) {
+        session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+    }
+
+    deinit { session.invalidateAndCancel() }
+}
+
+private final class RejectRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
