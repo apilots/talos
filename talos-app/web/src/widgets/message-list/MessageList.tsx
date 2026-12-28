@@ -56,7 +56,7 @@ export function MessageList({
   return (
     <div className="space-y-5 md:space-y-6">
       {blocks.map((block, index) => {
-        if (block.kind === "notice") return <SystemNotice key={block.id} notice={block.notice} />;
+        if (block.kind === "notice") return <SystemNotice key={block.id} notice={block.notice} occurredAt={block.occurredAt} />;
         if (block.kind === "timeline") {
           const turnId = block.completedTurnId;
           return (

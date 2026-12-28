@@ -237,6 +237,10 @@ impl TurnService {
             notice.request_id = Some(terminal.request.into());
             for action in &actions {
                 let target = match action {
+                    // An answer belongs to the existing exchange. Its branch ID cannot open a new one.
+                    Action::Send {
+                        purpose: "answer", ..
+                    } => continue,
                     Action::Send { recipient, .. } => recipient.as_str(),
                     Action::Assign { .. } | Action::Continue { .. } => agent,
                     Action::Finish(..) | Action::Fail(..) => context.requester.unwrap_or(agent),

@@ -3,9 +3,11 @@ import type { AppProtocol } from "@talos/sdk-core";
 import { apiErrorMessage } from "./apiErrorMessage";
 import { i18n } from "./setup";
 
+export type AgentContact = { requestId: string; peerId: string; date?: Date };
+
 export const AgentConversationContext = createContext<{
   agentId: string;
-  openExchange: (requestId: string, trigger: HTMLButtonElement) => void;
+  openExchange: (contact: AgentContact, trigger: HTMLButtonElement) => void;
 } | undefined>(undefined);
 
 export const AgentNames = createContext<ReadonlyMap<string, string>>(new Map());
