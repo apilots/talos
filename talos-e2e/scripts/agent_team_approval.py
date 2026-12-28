@@ -12,6 +12,7 @@ from mock_tool_helpers import assert_bash_ok, assert_tool_error
 
 async def approval(rpc, steps):
     lead = await create(rpc, "lead")
+    await create(rpc, "maker")
     session = lead["conversationSessionId"]
 
     async def delegations():
@@ -34,13 +35,20 @@ async def approval(rpc, steps):
             return (result + ": command executed" if decision == "allowOnce"
                     else result + ": approval denied; command was not executed")
 
+        # Keep direct allow and cancellation. Exercise denial across a peer boundary.
+        peer = decision == "deny"
+        if peer:
+            steps.append((start, {"action": "message", "requests": [
+                {"agentId": "maker", "text": "peer-approval", "purpose": "request"}]}))
         steps.extend([
-            (start, {"action": "assign", "tasks": [{"title": "Approval check", "objective": private}]}),
+            ("peer-approval" if peer else start, {"action": "assign", "tasks": [{"title": "Approval check", "objective": private}]}),
             (private, {"tool": {"id": f"call-work-{decision}", "name": "Bash", "arguments": {"command": command}},
                        "complete": complete if decision != "cancel" else None}),
         ])
+        if peer:
+            steps.append((result, {"action": "reply", "text": "peer-blocked"}))
         if decision != "cancel":
-            steps.append((result, {"action": "reply", "text": public}))
+            steps.append(("peer-blocked" if peer else result, {"action": "reply", "text": public}))
         await rpc("agent/send", {"agentRef": lead["agentRef"], "text": start, "clientRequestId": start})
         deadline = time.monotonic() + TIMEOUT
         while True:
@@ -52,6 +60,8 @@ async def approval(rpc, steps):
             await asyncio.sleep(.1)
         require(len(waiting) == 1, "Expected exactly one original approval responder")
         [work_id] = waiting
+        owner = "maker" if peer else "lead"
+        require(work_id in {w["id"] for w in await work(rpc, owner)}, "Approval routed to the wrong Agent")
         snapshot = (await rpc("session/active_turn", {"sessionId": work_id}))["activeTurn"]
         require(snapshot and snapshot["state"] == "waitingForInput", "Work is not waiting")
         require(not snapshot["messages"] and not snapshot["notices"], "Private Work transcript exposed")
@@ -91,4 +101,4 @@ async def approval(rpc, steps):
         if output.exists():
             require(output.read_text() == decision, "Wrong command output")
         require(not await delegations(), "Completed delegation still visible")
-        require(not any(root["hasActiveTurn"] for root in await work(rpc, "lead")), "Work did not settle")
+        require(not any(root["hasActiveTurn"] for root in await work(rpc, owner)), "Work did not settle")
