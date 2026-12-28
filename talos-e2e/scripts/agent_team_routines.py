@@ -15,16 +15,25 @@ async def routines(rpc, steps):
         return await rpc("automation/execute", {"sessionId": session, "action": {
             "target": target, "action": {"type": action, **params}}})
 
+    def wake(prompt):
+        routine = region(prompt, "routine")
+        require(region(prompt, "source")["origin"] == "routine" and routine["kind"] == "goal"
+                and "goalEvidence" in routine["instruction"] and "objective" not in routine
+                and prompt.findtext("agent-message") == "routine-objective"
+                and "".join(prompt.itertext()).count("routine-objective") == 1,
+                "Expected one Goal objective in the Routine wake message")
+        return {"action": "assign", "tasks": [{"title": "Verify Routine", "objective": "routine-inspect"}]}
+
     def complete(prompt):
         routine = region(prompt, "routine")
         require(region(prompt, "source")["origin"] == "return"
-                and "goalEvidence" in routine["instruction"] and routine["objective"] == "routine-objective",
+                and "goalEvidence" in routine["instruction"] and routine["objective"] == "routine-objective"
+                and "".join(prompt.itertext()).count("routine-objective") == 1,
                 "Work return lost the active Goal context")
         return {"action": "reply", "text": "routine-finished", "goalEvidence": "verified-result"}
 
     steps.extend([
-        ("routine-objective", {"action": "assign", "tasks": [
-            {"title": "Verify Routine", "objective": "routine-inspect"}]}),
+        ("routine-objective", wake),
         ("routine-inspect", "verified-result"),
         ("verified-result", complete),
     ])

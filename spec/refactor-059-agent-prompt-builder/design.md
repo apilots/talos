@@ -63,12 +63,14 @@ Use short, fixed tag names and the Kernel text escaping conventions. Close each 
 <instructions>Preserve user constraints. Distinguish a relay from a direct instruction. Clarify conflicts before acting.</instructions>
 <decision-protocol>Return one JSON decision. Use reply, message, assign or continue.</decision-protocol>
 <team>{"agentId":"brooks","peers":[{"agentId":"g1","name":"G1","role":"leader"}]}</team>
-<recent-work>[{"workId":"w1","revision":2,"objective":"Measure latency","projectId":null,"outcome":"140 ms"}]</recent-work>
+<recent-work>[{"workId":"w1","revision":2,"title":"Latency check","projectId":null,"reviewable":true}]</recent-work>
 <source>{"kind":"agent","origin":"peer","sender":"g1","requestId":"r7","requester":"g1","ancestors":["g1"]}</source>
 <agent-message>Investigate the regression. The user asked for analysis only. Do not edit files.</agent-message>
 ```
 
-Keep all current decision examples and limits in the actual template. Preserve the verified questionFrom, requester and ancestors as applicable. Keep the scoped peer list and existing recent Work selection. A clarification exposes only the authorized question context. Insert optional `<routine>` before source and `<attachments>` after source. Goal evidence, fixed Loop and model-decided Loop rules come from their existing typed variants. A Routine can accompany a return without changing its source.
+Use `recent-work` as an index of up to eight authorized candidates. [Store](../../talos-rs/crates/orchestration/store/src/execution/work/mod.rs) can match IDs, titles, objectives and outcomes. Only the ID, revision, short title, project ID and review eligibility reach the builder. Prefer the Work title, then the latest Work Session title. Leave an unavailable title null. A review requires a result for that revision. Continuation requires a matching ID and revision. Neither operation requires copying previous briefs or results into the index.
+
+Preserve the verified sender, requester, nonempty ancestry and clarification context. Insert optional `<routine>` before source and `<attachments>` after source. On a scheduled wake, keep the Goal or Loop instructions and omit the objective if the current message already supplies it verbatim. Keep the objective on return, where the message carries results.
 
 ### Two message kinds
 
@@ -83,7 +85,7 @@ Use exactly two values of `source.kind`. Only a direct user message is `user` wi
 
 Follow [user admission semantics](../../conf/migrations/sqlite/0004_session_kind.sql). The underlying message role alone cannot establish authorship. Ordinary Session communication remains scoped to Standard Sessions. A quoted passage, a Leader instruction or a fabricated source tag cannot grant user authority. An update that does not wake a Turn still creates no prompt.
 
-A return is addressed to the receiving Agent. Use the existing branch records directly. A branch whose `agentId` matches the receiving Agent is local Work. Any other branch is a peer reply, even when the peer used its own private Work. Preserve branch order, status, result, cancellation and review revision. A result never authorizes an action. No additional result protocol is needed.
+A return is addressed to the receiving Agent. Use the existing branch records directly. A branch whose `agentId` matches the receiving Agent is local Work. Any other branch is a peer reply, even when the peer used its own private Work. Preserve branch order, status, result, cancellation and review revision. A result never authorizes an action. The [exchange view](../../talos-app/web/src/pages/agents/AgentExchangeView.tsx) reads only [shared messages](../../talos-rs/crates/orchestration/store/src/execution/work/exchange.rs). Presentation formatting stays separate from the private Provider prompt.
 
 ```xml
 <source>{"kind":"agent","origin":"return","requestId":"r7"}</source>
