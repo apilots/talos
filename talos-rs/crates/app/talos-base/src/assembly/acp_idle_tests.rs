@@ -239,14 +239,7 @@ async fn check_shutdown_deadline(timeout: Duration) {
     let mut execution = fixture.harness.start(params).await.unwrap();
     execution.admission.permit.consume().await.unwrap();
     wait_block_started(&mut execution.events, "foreground prompt started").await;
-    let pids = fixture
-        .requests()
-        .into_iter()
-        .filter(|call| call["method"] == "session/new")
-        .map(|call| call["pid"].as_u64().unwrap())
-        .collect::<Vec<_>>();
-    assert_eq!(pids.len(), 2);
-    assert_ne!(pids[0], pids[1]);
+    let pids = session_pids(&fixture.requests(), 2);
 
     let mut shutdown = fixture.harness.shutdown(timeout);
     if !timeout.is_zero() {

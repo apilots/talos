@@ -198,6 +198,14 @@ impl Fixture {
         self.methods().iter().filter(|m| *m == method).count()
     }
 
+    fn assert_method_counts(&self, expected: &[(&str, usize)]) {
+        let methods = self.methods();
+        for &(name, count) in expected {
+            let actual = methods.iter().filter(|m| *m == name).count();
+            assert_eq!(actual, count, "{name}");
+        }
+    }
+
     async fn run_ok(&self, session: &str, turn: &str, text: &str) -> Vec<AgentEvent> {
         let (events, settlement) =
             invoke(self.harness.as_ref(), self.params(session, turn, text)).await;
@@ -250,6 +258,17 @@ impl Fixture {
             .await
             .unwrap()
     }
+}
+
+fn session_pids(calls: &[serde_json::Value], expected: usize) -> Vec<u64> {
+    let mut pids = Vec::new();
+    for call in calls.iter().filter(|call| call["method"] == "session/new") {
+        let pid = call["pid"].as_u64().unwrap();
+        assert!(!pids.contains(&pid), "sessions shared process {pid}");
+        pids.push(pid);
+    }
+    assert_eq!(pids.len(), expected);
+    pids
 }
 
 fn prompt_blocks(calls: &[serde_json::Value]) -> Vec<&[serde_json::Value]> {
@@ -926,10 +945,12 @@ async fn session_background_output_and_cancellation_survive_turn_settlement() {
     fixture
         .run_ok("session-1", "continue", "continue-with-background")
         .await;
-    assert_eq!(fixture.method_count("initialize"), 1);
-    assert_eq!(fixture.method_count("session/cancel"), 1);
-    assert_eq!(fixture.method_count("terminal/cancel"), 0);
-    assert_eq!(fixture.method_count("tool_call/cancel"), 0);
+    fixture.assert_method_counts(&[
+        ("initialize", 1),
+        ("session/cancel", 1),
+        ("terminal/cancel", 0),
+        ("tool_call/cancel", 0),
+    ]);
 
     let Response::CancelWork { item } = fixture
         .activity(Action::CancelWork {
@@ -957,11 +978,13 @@ async fn session_background_output_and_cancellation_survive_turn_settlement() {
         })
         .await;
     fixture.run_ok("session-1", "after-stop", "fast").await;
-    assert_eq!(fixture.method_count("session/cancel"), 1);
-    assert_eq!(fixture.method_count("terminal/cancel"), 1);
-    assert_eq!(fixture.method_count("tool_call/cancel"), 1);
-    assert_eq!(fixture.method_count("session/new"), 1);
-    assert_eq!(fixture.method_count("session/resume"), 0);
+    fixture.assert_method_counts(&[
+        ("session/cancel", 1),
+        ("terminal/cancel", 1),
+        ("tool_call/cancel", 1),
+        ("session/new", 1),
+        ("session/resume", 0),
+    ]);
     fixture.shutdown().await;
 }
 
