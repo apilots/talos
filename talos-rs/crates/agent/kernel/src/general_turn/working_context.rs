@@ -17,6 +17,53 @@ pub(super) struct WorkingContextTrimReport {
     pub(super) preserved_recent_exchanges: usize,
 }
 
+/// Reject a smaller window before replaying a side effect. Count only the
+/// base prompt, open exchange and latest retained input. Older exchanges
+/// may be trimmed after the batch closes. Deferred files remain unresolved.
+pub(super) fn check_resume_budget(
+    prepared: &PreparedGeneralTurn,
+    context: &TurnContext,
+    pending: &PendingUserActionRequest,
+) -> TalosResult<()> {
+    let window = &prepared.prompt_diagnostics.window_usage;
+    if !window.window_resolved || window.effective_prompt_budget == 0 {
+        return Ok(());
+    }
+    let mut required =
+        estimate_messages_tokens(&prepared.messages).saturating_add(prepared.attachment_tokens);
+    for message in context.messages().rev() {
+        // Tool images can still be elided by the normal attachment limits.
+        required = required.saturating_add(estimate_message_text_tokens(message));
+        if message.role != talos_llm_provider::Role::Tool {
+            break;
+        }
+    }
+    if pending.deferred_inputs.is_empty() {
+        let latest = context.entries.iter().rev().find_map(|entry| match entry {
+            Entry::User {
+                message: Some(message),
+                tokens,
+                ..
+            } => Some(estimate_message_tokens(message).saturating_add(*tokens)),
+            _ => None,
+        });
+        required = required.saturating_add(latest.unwrap_or_default());
+    } else {
+        for input in &pending.deferred_inputs {
+            required = required.saturating_add(estimate_message_text_tokens(&ChatMessage::user(
+                input.text.clone(),
+            )));
+        }
+    }
+    if required > window.effective_prompt_budget {
+        return Err(TalosError::new(
+            talos_error::ErrorCode::ContextWindowExceeded,
+            "The required Turn context no longer fits the model window",
+        ));
+    }
+    Ok(())
+}
+
 /// Keeps the active run working context within the model prompt budget before provider calls.
 ///
 /// This guard owns only in-memory loop messages. It must not mutate completed session history,
@@ -25,13 +72,16 @@ pub(crate) async fn enforce_working_context_budget(
     prepared: &PreparedGeneralTurn,
     state: &mut GeneralTurnLoopState,
     kernel_config: &AgentKernelConfig,
+    instruction: Option<&ChatMessage>,
 ) -> TalosResult<()> {
     let window_usage = &prepared.prompt_diagnostics.window_usage;
     if !window_usage.window_resolved || window_usage.effective_prompt_budget == 0 {
         return Ok(());
     }
 
-    let pre_tokens = estimate_working_context_tokens(prepared, state, kernel_config);
+    let instruction_tokens = instruction.map_or(0, estimate_message_tokens);
+    let pre_tokens = estimate_working_context_tokens(prepared, state, kernel_config)
+        .saturating_add(instruction_tokens);
     if pre_tokens <= window_usage.effective_prompt_budget {
         return Ok(());
     }
@@ -43,7 +93,7 @@ pub(crate) async fn enforce_working_context_budget(
         Some(build_working_context_metrics(
             pre_tokens,
             pre_tokens,
-            state.messages.len(),
+            state.context.messages().count(),
             0,
             0,
         )),
@@ -51,7 +101,13 @@ pub(crate) async fn enforce_working_context_budget(
     )
     .await;
 
-    let report = trim_working_context_to_budget(prepared, state, pre_tokens, kernel_config)?;
+    let report = trim_working_context_to_budget(
+        prepared,
+        state,
+        pre_tokens,
+        kernel_config,
+        instruction_tokens,
+    )?;
     let outcome = if report.post_tokens <= window_usage.effective_prompt_budget {
         talos_types::talos::ContextCompactionOutcome::TrimmedFallbackApplied
     } else {
@@ -92,13 +148,14 @@ pub(super) fn trim_working_context_to_budget(
     state: &mut GeneralTurnLoopState,
     pre_tokens: usize,
     kernel_config: &AgentKernelConfig,
+    instruction_tokens: usize,
 ) -> TalosResult<WorkingContextTrimReport> {
     let effective_prompt_budget = prepared
         .prompt_diagnostics
         .window_usage
         .effective_prompt_budget;
     let preserve_recent_exchanges = kernel_config.compaction.tool_output_keep_last.max(1);
-    let input_messages = state.messages.len();
+    let input_messages = state.context.messages().count();
     let mut current_tokens = pre_tokens;
     let mut preserved_recent_exchanges = 0;
 
@@ -108,26 +165,31 @@ pub(super) fn trim_working_context_to_budget(
                 pre_tokens,
                 post_tokens: current_tokens,
                 input_messages,
-                trimmed_messages: input_messages.saturating_sub(state.messages.len()),
+                trimmed_messages: input_messages.saturating_sub(state.context.messages().count()),
                 preserved_recent_exchanges,
             });
         }
 
-        let groups = group_working_messages(&state.messages);
+        let messages: Vec<_> = state.context.messages().collect();
+        let groups = group_working_messages(&messages);
         // Live inputs waiting for their next model request form the trailing User messages.
-        let live_input_start = state
-            .messages
+        let live_input_start = messages
             .iter()
             .rposition(|message| message.role != talos_llm_provider::Role::User)
             .map_or(0, |index| index + 1);
-        let Some(group_index) =
-            find_removable_group(&groups, preserve_recent_exchanges, live_input_start)
-        else {
+        let Some(group_index) = find_removable_group(
+            &groups,
+            preserve_recent_exchanges,
+            live_input_start,
+            messages
+                .iter()
+                .rposition(|message| message.role == talos_llm_provider::Role::User),
+        ) else {
             return Ok(WorkingContextTrimReport {
                 pre_tokens,
                 post_tokens: current_tokens,
                 input_messages,
-                trimmed_messages: input_messages.saturating_sub(state.messages.len()),
+                trimmed_messages: input_messages.saturating_sub(state.context.messages().count()),
                 preserved_recent_exchanges,
             });
         };
@@ -135,7 +197,7 @@ pub(super) fn trim_working_context_to_budget(
             count_preserved_recent_exchanges(&groups, preserve_recent_exchanges);
         let group = groups[group_index];
         let mut candidates = Vec::new();
-        for message in state.messages[group.start..group.end]
+        for message in messages[group.start..group.end]
             .iter()
             .filter(|message| matches!(message.name.as_deref(), Some("MemoryGet" | "memory_get")))
         {
@@ -166,23 +228,25 @@ pub(super) fn trim_working_context_to_budget(
                 value.as_inner(),
             )?);
         }
-        state.messages.drain(group.start..group.end);
+        state.context.trim(group.start..group.end);
         let now = Utc::now().timestamp();
         state
+            .context
             .retrieved_memories
             .retain(|memory| memory.source.is_active_at(now));
         candidates.retain(|memory| memory.source.is_active_at(now));
         let retrieved = super::tool_batch::take_new_retrieved_memories(
-            &state.retrieved_memories,
+            &state.context.retrieved_memories,
             &candidates,
             kernel_config.compaction.retrieved_memories_keep,
         );
-        state.retrieved_memories.extend(retrieved);
-        current_tokens = estimate_working_context_tokens(prepared, state, kernel_config);
+        state.context.retrieved_memories.extend(retrieved);
+        current_tokens = estimate_working_context_tokens(prepared, state, kernel_config)
+            .saturating_add(instruction_tokens);
     }
 }
 
-fn group_working_messages(messages: &[ChatMessage]) -> Vec<MessageGroup> {
+fn group_working_messages(messages: &[&ChatMessage]) -> Vec<MessageGroup> {
     let mut groups = Vec::new();
     let mut index = 0;
     while index < messages.len() {
@@ -239,6 +303,7 @@ fn find_removable_group(
     groups: &[MessageGroup],
     preserve_recent_exchanges: usize,
     live_input_start: usize,
+    latest_input: Option<usize>,
 ) -> Option<usize> {
     if groups.len() <= 1 {
         return None;
@@ -247,6 +312,7 @@ fn find_removable_group(
         recent_complete_exchange_indexes(groups, preserve_recent_exchanges);
     groups.iter().enumerate().find_map(|(index, group)| {
         if group.end > live_input_start
+            || latest_input == Some(group.start)
             || group.unresolved_tool_linkage
             || preserved_exchange_indexes.contains(&index)
         {
@@ -287,24 +353,24 @@ pub(super) fn estimate_working_context_tokens(
     kernel_config: &AgentKernelConfig,
 ) -> usize {
     let retrieved = talos_prompt::render_retrieved_memories(
-        &state.retrieved_memories,
+        &state.context.retrieved_memories,
         kernel_config.compaction.retrieved_memories_keep,
         kernel_config.compaction.retrieved_memory_max_chars,
     );
     let message_tokens = prepared
         .messages
         .iter()
-        .chain(&state.messages)
+        .chain(state.context.messages())
         .chain(&retrieved)
         .map(estimate_message_tokens)
         .sum();
     prepared
         .attachment_tokens
-        .saturating_add(state.active_turn_attachment_tokens)
+        .saturating_add(state.context.attachment_tokens())
         .saturating_add(message_tokens)
 }
 
-fn estimate_message_tokens(message: &ChatMessage) -> usize {
+fn estimate_message_text_tokens(message: &ChatMessage) -> usize {
     let mut chars = message.content.chars().count()
         + format!("{:?}", message.role).chars().count()
         + message.name.as_deref().map(str::len).unwrap_or_default()
@@ -321,6 +387,14 @@ fn estimate_message_tokens(message: &ChatMessage) -> usize {
             })
             .sum::<usize>();
     }
+    if chars == 0 {
+        0
+    } else {
+        chars.div_ceil(4) + 4
+    }
+}
+
+fn estimate_message_tokens(message: &ChatMessage) -> usize {
     let image_tokens = if message.role == talos_llm_provider::Role::Tool {
         message
             .image_file_ids
@@ -329,7 +403,7 @@ fn estimate_message_tokens(message: &ChatMessage) -> usize {
     } else {
         0
     };
-    image_tokens.saturating_add(if chars == 0 { 0 } else { chars.div_ceil(4) + 4 })
+    image_tokens.saturating_add(estimate_message_text_tokens(message))
 }
 
 fn build_working_context_metrics(

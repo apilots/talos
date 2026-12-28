@@ -193,6 +193,45 @@ async fn live_input_closes_the_message_after_explicit_phase_text_ends() {
     assert_eq!(message.blocks[0].status, AgentMessageBlockStatus::Completed);
 }
 
+async fn completed_compaction(mapper: &mut KernelAgentEventMapper) {
+    for stage in [
+        ContextCompactionStage::Preparing,
+        ContextCompactionStage::Completed,
+    ] {
+        mapper
+            .map_compaction(talos_agent_kernel::ContextCompactionStreamData {
+                trigger: ContextCompactionTrigger::UserRequested,
+                stage,
+                outcome: (stage == ContextCompactionStage::Completed)
+                    .then_some(ContextCompactionOutcome::Applied),
+                metrics: None,
+                message: None,
+            })
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn compaction_settles_before_steer_rotates_the_agent_message() {
+    let (pipeline, sink, _events) = AgentEventPipeline::fresh(AgentTurnRef::new("s", "t"));
+    pipeline
+        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
+        .await
+        .unwrap();
+    let mut mapper = KernelAgentEventMapper::new(sink);
+    completed_compaction(&mut mapper).await;
+    mapper
+        .map(AgentKernelEvent::new(AgentKernelEventPayload::UserInput(
+            Default::default(),
+        )))
+        .await
+        .unwrap();
+    let message = &pipeline.checkpoint().await.messages[0];
+    assert_eq!(message.status, AgentMessageStatus::Completed);
+    assert_eq!(message.blocks[0].status, AgentMessageBlockStatus::Completed);
+}
+
 #[tokio::test]
 async fn waiting_result_reuses_the_tool_block_as_the_pending_action_identity() {
     let (pipeline, sink, _events) =
@@ -202,6 +241,7 @@ async fn waiting_result_reuses_the_tool_block_as_the_pending_action_identity() {
         .await
         .unwrap();
     let mut mapper = KernelAgentEventMapper::new(sink);
+    completed_compaction(&mut mapper).await;
     mapper
         .map(AgentKernelEvent::new(
             AgentKernelEventPayload::ToolCallStart(ToolCallStartStreamData {
@@ -214,7 +254,7 @@ async fn waiting_result_reuses_the_tool_block_as_the_pending_action_identity() {
         ))
         .await
         .unwrap();
-    let (_, block_id) = mapper.waiting_handles("call-1").unwrap();
+    let (message_id, block_id) = mapper.waiting_handles("call-1").unwrap();
     let block_id = block_id.to_string();
 
     pipeline
@@ -223,7 +263,7 @@ async fn waiting_result_reuses_the_tool_block_as_the_pending_action_identity() {
                 action: PendingUserAction {
                     action_id: "action-1".to_string(),
                     call_id: "call-1".to_string(),
-                    item_id: Some(block_id),
+                    item_id: Some(block_id.clone()),
                     state: UserActionState::Pending,
                     params: UserActionParams::DynamicToolResult(DynamicToolResultParams {
                         tool_name: "search".to_string(),
@@ -235,8 +275,35 @@ async fn waiting_result_reuses_the_tool_block_as_the_pending_action_identity() {
         .unwrap();
 
     assert_eq!(
-        pipeline.checkpoint().await.messages[0].blocks[0].status,
+        pipeline.checkpoint().await.messages[0].blocks[1].status,
         AgentMessageBlockStatus::WaitingForInput
+    );
+    let (resumed, sink, _events) = AgentEventPipeline::resumed(
+        AgentTurnRef::new("session-1", "turn-1"),
+        pipeline.checkpoint().await,
+    )
+    .unwrap();
+    let mut mapper =
+        KernelAgentEventMapper::resumed(sink, message_id, &block_id, "call-1").unwrap();
+    mapper
+        .map_tool_result(talos_agent_kernel::ToolResultStreamData {
+            call_id: "call-1".into(),
+            tool_name: "search".into(),
+            metrics: None,
+            content: vec![],
+            is_error: false,
+        })
+        .await
+        .unwrap();
+    mapper.finish_completed().await.unwrap();
+    let checkpoint = resumed.checkpoint().await;
+    assert!(checkpoint
+        .messages
+        .iter()
+        .all(|m| m.status == AgentMessageStatus::Completed));
+    assert_eq!(
+        checkpoint.messages[0].blocks[0].status,
+        AgentMessageBlockStatus::Completed
     );
 }
 

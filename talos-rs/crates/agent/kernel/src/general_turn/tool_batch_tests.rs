@@ -6,6 +6,7 @@ fn model_results_bound_success_and_failure_without_raw_structured_duplicates() {
     for success in [true, false] {
         let path = "/workspace/user/tool-output/session/turn/call/output.log";
         let output = ToolExecutionOutput {
+            action_id: None,
             metrics: None,
             call_id: "large-call".into(),
             tool_name: "Bash".into(),
@@ -50,13 +51,17 @@ fn model_results_bound_success_and_failure_without_raw_structured_duplicates() {
         assert_eq!(result["outputLog"]["captureStatus"], "complete");
         assert_eq!(result["exit_code"], if success { 0 } else { 7 });
         assert!(!message.content.contains("raw-structured-secret"));
-        assert_eq!(batch.error_count, usize::from(!success));
+        assert_eq!(
+            batch.logs.iter().filter(|log| log.is_error).count(),
+            usize::from(!success)
+        );
     }
 }
 
 #[test]
 fn reduce_tool_execution_output_uses_canonical_failure_envelope() {
     let output = ToolExecutionOutput {
+        action_id: None,
         metrics: None,
         call_id: "call-1".to_string(),
         tool_name: "Read".to_string(),
@@ -89,6 +94,7 @@ fn reduce_tool_execution_output_uses_canonical_failure_envelope() {
 #[test]
 fn reduce_tool_execution_output_uses_canonical_success_payload() {
     let output = ToolExecutionOutput {
+        action_id: None,
         metrics: None,
         call_id: "call-3".to_string(),
         tool_name: "Read".to_string(),
@@ -119,29 +125,10 @@ fn reduce_tool_execution_output_uses_canonical_success_payload() {
 
 #[test]
 fn memory_get_keeps_the_full_tool_result() {
-    let mut state = GeneralTurnLoopState {
-        started_at: Instant::now(),
-        messages: Vec::new(),
-        round: 0,
-        output_items: Vec::new(),
-        usage: TokenUsage::default(),
-        last_model_usage: TokenUsage::default(),
-        reasoning_log: Vec::new(),
-        tool_call_log: Vec::new(),
-        tool_result_log: Vec::new(),
-        retrieved_memories: Vec::new(),
-        tool_call_count: 0,
-        tool_result_count: 0,
-        tool_error_count: 0,
-        pending_user_action: None,
-        final_answer_streamed: false,
-        execution_summary_streamed: false,
-        elapsed_duration_ms: 0,
-        active_turn_attachment_tokens: 0,
-        browser_uploads: Vec::new(),
-    };
+    let mut state = GeneralTurnLoopState::new(Box::default());
     let body = "x".repeat(1_500);
     let output = ToolExecutionOutput {
+        action_id: None,
         metrics: None,
         call_id: "call-memory".to_string(),
         tool_name: "MemoryGet".to_string(),
@@ -179,19 +166,20 @@ fn memory_get_keeps_the_full_tool_result() {
     apply_general_turn_tool_batch(&mut state, &batch, &config);
     apply_general_turn_tool_batch(&mut state, &batch, &config);
 
-    assert!(state.retrieved_memories.is_empty());
-    assert!(state.messages.iter().any(|message| {
+    assert!(state.context.retrieved_memories.is_empty());
+    assert!(state.context.messages().any(|message| {
         message.role == talos_llm_provider::Role::Tool && message.content.contains(&body)
     }));
     assert!(state
-        .messages
-        .iter()
+        .context
+        .messages()
         .all(|message| !message.content.contains("Retrieved memories:")));
 }
 
 #[test]
 fn reduce_tool_execution_output_rejects_structured_only_success_payload() {
     let output = ToolExecutionOutput {
+        action_id: None,
         metrics: None,
         call_id: "call-4".to_string(),
         tool_name: "BadTool".to_string(),
@@ -227,6 +215,7 @@ fn repeated_approvals_preserve_only_the_unexecuted_tool_suffix() {
         "timeout": 3000
     });
     let output = ToolExecutionOutput {
+        action_id: None,
         metrics: None,
         call_id: "call-approval".to_string(),
         tool_name: "Bash".to_string(),
@@ -261,8 +250,8 @@ fn repeated_approvals_preserve_only_the_unexecuted_tool_suffix() {
             serde_json::json!({"path": "README.md"}),
         ),
     ];
-    let batch = collect_general_turn_tool_batch_for_calls(vec![output], &calls)
-        .expect("collect first approval");
+    let batch =
+        collect_bounded_tool_batch(vec![output], &calls, 1024).expect("collect first approval");
 
     let pending = batch
         .pending_user_action
@@ -275,6 +264,7 @@ fn repeated_approvals_preserve_only_the_unexecuted_tool_suffix() {
 
     let resumed_outputs = vec![
         ToolExecutionOutput {
+            action_id: None,
             metrics: None,
             call_id: calls[0].id.clone(),
             tool_name: calls[0].name.clone(),
@@ -283,6 +273,7 @@ fn repeated_approvals_preserve_only_the_unexecuted_tool_suffix() {
             is_error: false,
         },
         ToolExecutionOutput {
+            action_id: None,
             metrics: None,
             call_id: calls[1].id.clone(),
             tool_name: calls[1].name.clone(),
@@ -304,8 +295,8 @@ fn repeated_approvals_preserve_only_the_unexecuted_tool_suffix() {
             is_error: false,
         },
     ];
-    let resumed_batch = collect_general_turn_tool_batch_for_calls(resumed_outputs, &calls)
-        .expect("collect second approval");
+    let resumed_batch =
+        collect_bounded_tool_batch(resumed_outputs, &calls, 1024).expect("collect second approval");
 
     let pending = resumed_batch
         .pending_user_action
@@ -318,6 +309,7 @@ fn tool_batch_never_exposes_multiple_pending_user_actions() {
     let outputs = ["call-first", "call-second"]
         .into_iter()
         .map(|call_id| ToolExecutionOutput {
+            action_id: None,
             metrics: None,
             call_id: call_id.to_string(),
             tool_name: "AskUserQuestion".to_string(),
@@ -352,6 +344,7 @@ fn tool_batch_projects_pending_form_without_sandbox_fingerprint() {
         }],
     };
     let output = ToolExecutionOutput {
+        action_id: None,
         metrics: None,
         call_id: "call-form".to_string(),
         tool_name: "AskUserForm".to_string(),
@@ -363,6 +356,6 @@ fn tool_batch_projects_pending_form_without_sandbox_fingerprint() {
     let pending = batch
         .pending_user_action
         .expect("form should become pending user action");
-    assert_eq!(pending.params, UserActionParams::Form(form));
+    assert_eq!(pending.params, Some(UserActionParams::Form(form)));
     assert_eq!(pending.sandbox_request_fingerprint, None);
 }

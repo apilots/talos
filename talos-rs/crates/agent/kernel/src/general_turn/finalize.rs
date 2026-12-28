@@ -13,18 +13,24 @@ pub(crate) fn build_turn_execution_metrics(
     state: &GeneralTurnLoopState,
     stop_reason: StopReason,
 ) -> TurnExecutionMetrics {
-    let tool_calls = state.tool_call_count as u32;
-    let tool_results = state.tool_result_count as u32;
-    let tool_errors = state.tool_error_count as u32;
+    let tool_calls = state.context.tool_call_count as u32;
+    let tool_results = state.context.tool_result_log.len() as u32;
+    let tool_errors = state
+        .context
+        .tool_result_log
+        .iter()
+        .filter(|result| result.is_error)
+        .count() as u32;
     TurnExecutionMetrics {
-        model_rounds: state.round,
+        model_rounds: state.context.round,
         tool_calls,
         tool_successes: tool_results.saturating_sub(tool_errors),
         tool_errors,
         stop_reason: to_api_stop_reason(stop_reason),
-        usage: state.usage.clone(),
+        usage: state.context.usage.clone(),
         duration_ms: Some(
             state
+                .context
                 .elapsed_duration_ms
                 .saturating_add(state.started_at.elapsed().as_millis() as u64),
         ),
@@ -32,7 +38,7 @@ pub(crate) fn build_turn_execution_metrics(
 }
 
 pub fn finalize_general_turn_artifacts(
-    state: GeneralTurnLoopState,
+    mut state: GeneralTurnLoopState,
     final_text: String,
     stop_reason: StopReason,
 ) -> ExecutedTurnArtifacts {
@@ -43,7 +49,7 @@ pub fn finalize_general_turn_artifacts(
     if matches!(stop_reason, StopReason::WaitingUserAction) {
         final_output.clear();
     } else if final_output.trim().is_empty() {
-        final_output = if state.tool_call_count > 0 {
+        final_output = if state.context.tool_call_count > 0 {
             "Tool execution completed.".to_string()
         } else {
             "No response generated.".to_string()
@@ -55,15 +61,15 @@ pub fn finalize_general_turn_artifacts(
             text: final_output.clone(),
         });
     }
+    state.context.elapsed_duration_ms = metrics.duration_ms.unwrap_or_default();
     ExecutedTurnArtifacts {
         output_text: final_output,
         output_items,
         stop_reason,
-        usage: state.usage,
-        last_model_usage: state.last_model_usage,
+        usage: state.context.usage.clone(),
+        last_model_usage: state.context.last_model_usage.clone(),
         metrics,
-        tool_call_log: state.tool_call_log,
-        tool_result_log: state.tool_result_log,
+        context: state.context,
         pending_user_action: state.pending_user_action,
         final_answer_streamed: state.final_answer_streamed,
     }

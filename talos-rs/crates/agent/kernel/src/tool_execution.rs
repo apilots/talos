@@ -1,6 +1,4 @@
-use crate::execution::ReplayDynamicToolResult;
 use crate::ToolExecutionMode;
-use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -21,7 +19,10 @@ use talos_types::{ToolExecutionMetrics, UserActionResponse};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
+mod interaction;
 pub(crate) mod registration;
+pub(crate) use interaction::new_action_id;
+use interaction::DispatchSlot;
 
 #[derive(Clone)]
 pub struct ToolExecutionContext {
@@ -35,8 +36,8 @@ pub struct ToolExecutionContext {
     pub user_id: String,
     pub project_root: Option<PathBuf>,
     pub kernel_config: Arc<AgentKernelConfig>,
-    pub dynamic_tool_results: HashMap<String, ReplayDynamicToolResult>,
     pub user_action_responses: HashMap<String, UserActionResponse>,
+    pub unavailable_tools: BTreeSet<String>,
     pub sandbox_approval_fingerprints: HashMap<String, String>,
     pub command_risk_assessor: Option<Arc<dyn talos_tools::CommandRiskAssessor>>,
     pub run_tasks: RunTaskGroup,
@@ -83,6 +84,8 @@ pub struct ToolExecutionInput {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolExecutionOutput {
+    #[serde(skip)]
+    pub action_id: Option<String>,
     pub call_id: String,
     pub tool_name: String,
     #[serde(default)]
@@ -108,20 +111,6 @@ impl ToolQueuedAt {
         }
     }
 }
-
-#[async_trait]
-pub trait ToolExecutor: Send + Sync {
-    async fn execute(
-        &self,
-        _execution_context: &ToolExecutionContext,
-        _registry: Arc<dyn ToolExecutorPort>,
-        _calls: &[ToolExecutionInput],
-    ) -> TalosResult<Vec<ToolExecutionOutput>> {
-        Ok(Vec::new())
-    }
-}
-
-pub struct SequentialToolExecutor;
 
 async fn build_tool_context(
     execution_context: &ToolExecutionContext,
@@ -215,15 +204,6 @@ async fn build_tool_context(
     } else {
         ctx
     };
-    if let Some(result) = execution_context.dynamic_tool_results.get(call_id) {
-        ctx.set_dynamic_tool_result(
-            call_id.to_string(),
-            talos_tools::handlers::dynamic::StoredDynamicToolResult {
-                output: result.output.clone(),
-                success: result.success,
-            },
-        );
-    }
     if let Some(response) = execution_context.user_action_responses.get(call_id) {
         ctx.set_user_action_response(call_id.to_string(), response.clone());
     }
@@ -285,6 +265,7 @@ async fn execute_single_tool_call(
     progress_emitter: Option<ToolProgressEmitter>,
     queued_at: ToolQueuedAt,
     scheduling_class: ToolSchedulingClass,
+    slot: &DispatchSlot,
 ) -> ToolExecutionOutput {
     let started = Instant::now();
     let started_at_ms = chrono::Utc::now().timestamp_millis();
@@ -296,26 +277,40 @@ async fn execute_single_tool_call(
     )
     .await;
     let result: ToolDispatchResult<ToolDispatchOutcome> = async {
+        let invocation = call
+            .build_invocation(registry.as_ref())
+            .map_err(ToolDispatchFailure::from)?;
+        if execution_context
+            .unavailable_tools
+            .contains(&call.tool_name)
+            || execution_context
+                .unavailable_tools
+                .contains(&invocation.tool_name)
+        {
+            return Err(ToolDispatchFailure::from(TalosError::new(
+                talos_error::ErrorCode::PermissionDenied,
+                "The selected tool changed while waiting for input.",
+            )));
+        }
         let tool_context = tool_context.map_err(ToolDispatchFailure::from)?;
         let tool_context = if scheduling_class == ToolSchedulingClass::ParallelSafe {
             tool_context.with_parallel_execution()
         } else {
             tool_context
         };
+        let tool_context = slot.gate(tool_context, scheduling_class);
         if let Some(guard) = &execution_context.registration {
             guard
-                .check(&tool_context, &call.call_id, &call.tool_name)
+                .check(&tool_context, &call.call_id, &invocation.tool_name)
                 .await
                 .map_err(ToolDispatchFailure::from)?;
         }
-        let invocation = call
-            .build_invocation(registry.as_ref())
-            .map_err(ToolDispatchFailure::from)?;
         execute_tool_invocation(
             registry,
             &execution_context.run_tasks,
             invocation,
             tool_context,
+            (scheduling_class == ToolSchedulingClass::ParallelSafe).then(|| slot.active.clone()),
         )
         .await
     }
@@ -329,6 +324,7 @@ async fn execute_single_tool_call(
     });
     match result {
         Ok(payload) => ToolExecutionOutput {
+            action_id: None,
             call_id: call.call_id,
             tool_name: call.tool_name,
             arguments: call.arguments,
@@ -342,6 +338,7 @@ async fn execute_single_tool_call(
         Err(error) => {
             talos_logging::report_error(error.error());
             ToolExecutionOutput {
+                action_id: None,
                 call_id: call.call_id,
                 tool_name: call.tool_name,
                 arguments: call.arguments,
@@ -358,11 +355,23 @@ async fn execute_tool_invocation(
     run_tasks: &RunTaskGroup,
     invocation: ToolInvocation,
     tool_context: talos_tools::ToolContext,
+    readers: Option<Arc<tokio::sync::RwLock<()>>>,
 ) -> ToolDispatchResult<ToolDispatchOutcome> {
+    // The registered task can outlive the stream's JoinSet wrapper. Keep
+    // its read lease through real completion and cancel abandoned dispatches.
+    let (_owner, dropped) = tokio::sync::oneshot::channel::<()>();
     let run_task = run_tasks.spawn(move |cancellation| async move {
-        let tool_context = tool_context.with_cancellation(
-            talos_tools::InvocationCancellation::new(cancellation.requested()),
-        );
+        let _lease = match readers {
+            Some(readers) => Some(readers.read_owned().await),
+            None => None,
+        };
+        let tool_context =
+            tool_context.with_cancellation(talos_tools::InvocationCancellation::new(async move {
+                tokio::select! {
+                    () = cancellation.requested() => {},
+                    _ = dropped => {},
+                }
+            }));
         let result = registry
             .execute_invocation_with_context(invocation, tool_context)
             .await;
@@ -393,107 +402,37 @@ async fn execute_tool_invocation(
     })?
 }
 
-#[async_trait]
-impl ToolExecutor for SequentialToolExecutor {
-    async fn execute(
-        &self,
+impl ToolExecutionMode {
+    pub(crate) async fn execute(
+        self,
         execution_context: &ToolExecutionContext,
         registry: Arc<dyn ToolExecutorPort>,
         calls: &[ToolExecutionInput],
+        stream_tx: Option<mpsc::Sender<crate::AgentKernelEvent>>,
     ) -> TalosResult<Vec<ToolExecutionOutput>> {
+        let mut scheduler = StreamingToolScheduler::new(
+            self,
+            execution_context.kernel_config.tool_parallelism,
+            execution_context.clone(),
+            registry,
+            stream_tx,
+        );
+        for (index, input) in calls.iter().cloned().enumerate() {
+            scheduler
+                .push_call(crate::ToolStreamKey { round: 0, index }, input)
+                .await?;
+        }
         let mut outputs = Vec::with_capacity(calls.len());
-        let queued_at = ToolQueuedAt::now();
-        for call in calls {
-            let output = execute_single_tool_call(
-                registry.clone(),
-                execution_context,
-                call.clone(),
-                None,
-                queued_at,
-                ToolSchedulingClass::SerialOnly,
+        while let Some(done) = scheduler.next_completed().await? {
+            crate::general_turn::emit_tool_result_stream_event(
+                scheduler.stream_tx.as_ref(),
+                &done.output,
             )
             .await;
-            let is_pending = output.outcome.pending().is_some();
-            outputs.push(output);
-            if is_pending {
-                break;
-            }
+            outputs.push(done);
         }
-        Ok(outputs)
-    }
-}
-
-pub struct ParallelToolExecutor;
-
-#[async_trait]
-impl ToolExecutor for ParallelToolExecutor {
-    async fn execute(
-        &self,
-        execution_context: &ToolExecutionContext,
-        registry: Arc<dyn ToolExecutorPort>,
-        calls: &[ToolExecutionInput],
-    ) -> TalosResult<Vec<ToolExecutionOutput>> {
-        if !calls
-            .iter()
-            .all(|call| execution_context.call_allows_parallel(registry.as_ref(), &call.tool_name))
-        {
-            return SequentialToolExecutor
-                .execute(execution_context, registry, calls)
-                .await;
-        }
-
-        let mut join_set = JoinSet::new();
-        let queued_at = ToolQueuedAt::now();
-        for (index, call) in calls.iter().cloned().enumerate() {
-            let registry = registry.clone();
-            let execution_context = execution_context.clone();
-            join_set.spawn(async move {
-                let output = execute_single_tool_call(
-                    registry,
-                    &execution_context,
-                    call,
-                    None,
-                    queued_at,
-                    ToolSchedulingClass::ParallelSafe,
-                )
-                .await;
-                (index, output)
-            });
-        }
-
-        let mut outputs = vec![None; calls.len()];
-        while let Some(result) = join_set.join_next().await {
-            let (index, output) = result.map_err(|error| {
-                TalosError::internal_with_source(
-                    "parallel tool execution task failed; technical details were withheld.",
-                    error,
-                )
-            })?;
-            outputs[index] = Some(output);
-        }
-        outputs
-            .into_iter()
-            .enumerate()
-            .map(|(index, output)| {
-                output.ok_or_else(|| {
-                    TalosError::internal(
-                        "missing parallel tool output at index; technical details were withheld.",
-                    )
-                    .context(format!("missing parallel tool output at index {index}"))
-                })
-            })
-            .collect()
-    }
-}
-
-pub struct ToolExecutorFactory;
-
-impl ToolExecutorFactory {
-    pub fn build(mode: ToolExecutionMode) -> Arc<dyn ToolExecutor> {
-        match mode {
-            ToolExecutionMode::Sequential => Arc::new(SequentialToolExecutor),
-            ToolExecutionMode::Parallel => Arc::new(ParallelToolExecutor),
-        }
+        outputs.sort_by_key(|done| done.stream_key.index);
+        Ok(outputs.into_iter().map(|done| done.output).collect())
     }
 }
 
@@ -544,6 +483,8 @@ pub struct StreamingToolScheduler {
     stream_tx: Option<mpsc::Sender<crate::AgentKernelEvent>>,
     pending_calls: VecDeque<ScheduledStreamingToolCall>,
     running_tasks: JoinSet<(RunningStreamingToolCall, ToolExecutionOutput)>,
+    preparing: Option<(crate::ToolStreamKey, Arc<tokio::sync::Notify>)>,
+    active: Arc<tokio::sync::RwLock<()>>,
     parallel_running: usize,
     serial_running: bool,
     halted: bool,
@@ -569,6 +510,8 @@ impl StreamingToolScheduler {
             stream_tx,
             pending_calls: VecDeque::new(),
             running_tasks: JoinSet::new(),
+            preparing: None,
+            active: Default::default(),
             parallel_running: 0,
             serial_running: false,
             halted: false,
@@ -595,9 +538,12 @@ impl StreamingToolScheduler {
         };
         self.emit_queued_event(&scheduled).await;
         self.pending_calls.push_back(scheduled);
-        self.schedule_ready_calls().await;
+        self.schedule_ready_calls();
         // FIFO scheduling means the new call is still at the back if it could not start.
-        if let Some(waiting) = self.pending_calls.back() {
+        if let Some(waiting) = self.pending_calls.back().filter(|_| {
+            self.serial_running
+                || self.pending_calls.len() + self.parallel_running > self.max_parallelism
+        }) {
             self.emit_waiting_for_slot(waiting).await;
         }
         Ok(())
@@ -620,14 +566,26 @@ impl StreamingToolScheduler {
             });
         }
         if !completed.is_empty() {
-            self.schedule_ready_calls().await;
+            self.schedule_ready_calls();
         }
         Ok(completed)
     }
 
     pub async fn next_completed(&mut self) -> TalosResult<Option<StreamingToolExecutionOutput>> {
-        let Some(result) = self.running_tasks.join_next().await else {
-            return Ok(None);
+        let result = loop {
+            let Some((_, ready)) = self.preparing.clone() else {
+                let Some(result) = self.running_tasks.join_next().await else {
+                    return Ok(None);
+                };
+                break result;
+            };
+            tokio::select! {
+                result = self.running_tasks.join_next() => break result.expect("preparing task must be tracked"),
+                _ = ready.notified() => {
+                    self.preparing = None;
+                    self.schedule_ready_calls();
+                }
+            }
         };
         let (running_call, output) = result.map_err(|error| {
             TalosError::internal_with_source(
@@ -638,7 +596,7 @@ impl StreamingToolScheduler {
         self.mark_completed(&running_call);
         self.halt_if_pending(&output);
         if !self.halted {
-            self.schedule_ready_calls().await;
+            self.schedule_ready_calls();
         }
         Ok(Some(StreamingToolExecutionOutput {
             stream_key: running_call.stream_key,
@@ -660,74 +618,40 @@ impl StreamingToolScheduler {
         }
     }
 
-    async fn schedule_ready_calls(&mut self) {
-        if self.halted {
+    fn schedule_ready_calls(&mut self) {
+        if self.halted
+            || self.preparing.is_some()
+            || self.serial_running
+            || self.parallel_running >= self.max_parallelism
+        {
             return;
         }
-        loop {
-            if self.serial_running {
-                return;
-            }
-
-            let Some(next_call) = self.pending_calls.front().cloned() else {
-                return;
-            };
-
-            match next_call.scheduling_class {
-                ToolSchedulingClass::SerialOnly => {
-                    if self.parallel_running > 0 {
-                        return;
-                    }
-                    let next_call = self
-                        .pending_calls
-                        .pop_front()
-                        .expect("front item must exist when scheduling serial tool");
-                    self.spawn_call(next_call).await;
-                    return;
-                }
-                ToolSchedulingClass::ParallelSafe => {
-                    if self.parallel_running >= self.max_parallelism {
-                        return;
-                    }
-                    let next_call = self
-                        .pending_calls
-                        .pop_front()
-                        .expect("front item must exist when scheduling parallel tool");
-                    self.spawn_call(next_call).await;
-                }
-            }
-        }
-    }
-
-    async fn spawn_call(&mut self, scheduled: ScheduledStreamingToolCall) {
-        self.emit_executing_event(&scheduled).await;
+        let Some(scheduled) = self.pending_calls.pop_front() else {
+            return;
+        };
+        let ready = Arc::new(tokio::sync::Notify::new());
+        self.preparing = Some((scheduled.stream_key.clone(), ready.clone()));
         match scheduled.scheduling_class {
-            ToolSchedulingClass::ParallelSafe => {
-                self.parallel_running += 1;
-            }
-            ToolSchedulingClass::SerialOnly => {
-                self.serial_running = true;
-            }
+            ToolSchedulingClass::ParallelSafe => self.parallel_running += 1,
+            ToolSchedulingClass::SerialOnly => self.serial_running = true,
         }
-
+        let slot = DispatchSlot {
+            ready,
+            active: self.active.clone(),
+            stream: self.stream_tx.clone(),
+        };
         let registry = self.registry.clone();
         let execution_context = self.execution_context.clone();
-        let progress_emitter = self.progress_emitter(&scheduled);
-        let running_call = RunningStreamingToolCall {
+        let progress = self.progress_emitter(&scheduled);
+        let running = RunningStreamingToolCall {
             stream_key: scheduled.stream_key.clone(),
             scheduling_class: scheduled.scheduling_class,
         };
         self.running_tasks.spawn(async move {
-            let output = execute_single_tool_call(
-                registry,
-                &execution_context,
-                scheduled.input,
-                progress_emitter,
-                scheduled.queued_at,
-                scheduled.scheduling_class,
-            )
-            .await;
-            (running_call, output)
+            let output = slot
+                .run(scheduled, execution_context, registry, progress)
+                .await;
+            (running, output)
         });
     }
 
@@ -756,6 +680,13 @@ impl StreamingToolScheduler {
     }
 
     fn mark_completed(&mut self, running_call: &RunningStreamingToolCall) {
+        if self
+            .preparing
+            .as_ref()
+            .is_some_and(|(key, _)| *key == running_call.stream_key)
+        {
+            self.preparing = None;
+        }
         match running_call.scheduling_class {
             ToolSchedulingClass::ParallelSafe => {
                 self.parallel_running = self.parallel_running.saturating_sub(1);
@@ -793,18 +724,6 @@ impl StreamingToolScheduler {
                 tool_name: scheduled.input.tool_name.clone(),
                 message: "waiting for execution slot".to_string(),
                 progress_kind: crate::ToolProgressKind::Status,
-            }),
-        )
-        .await;
-    }
-
-    async fn emit_executing_event(&self, scheduled: &ScheduledStreamingToolCall) {
-        emit_stream_event(
-            self.stream_tx.as_ref(),
-            crate::AgentKernelEventPayload::ToolExecuting(crate::ToolExecutingStreamData {
-                stream_key: scheduled.stream_key.clone(),
-                call_id: scheduled.input.call_id.clone(),
-                tool_name: scheduled.input.tool_name.clone(),
             }),
         )
         .await;

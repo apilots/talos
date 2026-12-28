@@ -56,3 +56,38 @@ fn missing_tool_events_only_fill_unstreamed_result_items() {
         AgentKernelEventPayload::ToolResult(ref output) if output.metrics.as_ref().unwrap().execution_duration_ms == Some(2.0)
     ));
 }
+
+#[tokio::test]
+async fn cancellation_interrupts_a_blocked_event_forwarder() {
+    let control = Arc::new(talos_run_control::ActiveRunControl::new(
+        talos_types::AgentTurnRef::new("session", "turn"),
+    ));
+    let (tx, events) = mpsc::channel(1);
+    let (output, _unread) = mpsc::channel(1);
+    let event = || AgentKernelEvent::new(AgentKernelEventPayload::UserInput(UserInput::default()));
+    output.try_send(event()).unwrap();
+    tx.try_send(event()).unwrap();
+    let execution = drive_execution(
+        std::future::pending(),
+        events,
+        output,
+        control.cancellation(),
+    );
+    let stop = async {
+        // The slot opens only once forwarding has taken the event.
+        tx.send(event()).await.unwrap();
+        control
+            .settle(talos_run_control::RunTermination::Cancelled {
+                policy: talos_run_control::CancellationPolicy {
+                    grace: std::time::Duration::from_secs(1),
+                },
+            })
+            .await;
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        tokio::join!(execution, stop)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(result, Err(e) if e.is_code(ErrorCode::Cancelled)));
+}

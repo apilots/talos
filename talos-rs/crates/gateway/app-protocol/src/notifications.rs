@@ -26,6 +26,8 @@ pub enum ServerNotification {
     TimelineMessageSnapshot(TimelineEventNotification),
     #[serde(rename = "timeline/message/completed")]
     TimelineMessageCompleted(TimelineEventNotification),
+    #[serde(rename = "timeline/userActionRequested")]
+    TimelineUserActionRequested(TimelineEventNotification),
     #[serde(rename = "timeline/waiting_for_input")]
     TimelineWaitingForInput(TimelineEventNotification),
     #[serde(rename = "timeline/metrics/updated")]

@@ -65,7 +65,6 @@ impl ToolHandler for DynamicToolHandler {
         invocation: ToolInvocation,
         context: ToolDispatchContext,
     ) -> TalosResult<ToolDispatchOutcome> {
-        let call_id = invocation.call_id.clone();
         let tool_name = invocation.tool_name.clone();
         let arguments = invocation.into_function_arguments("Dynamic tool")?;
         match &self.backend {
@@ -74,30 +73,8 @@ impl ToolHandler for DynamicToolHandler {
                 Ok(ToolDispatchOutcome::executed(payload))
             }
             DynamicToolBackend::External => {
-                if let Some(result) = load_dynamic_tool_result(context.tool_context(), &call_id)? {
-                    let payload = if result.success {
-                        ToolOutputPayload::success_text(result.output)
-                    } else {
-                        ToolOutputPayload::failure_structured(result.output, None)
-                    };
-                    Ok(ToolDispatchOutcome::executed(payload))
-                } else {
-                    Ok(ToolDispatchOutcome::pending_dynamic(tool_name, arguments))
-                }
+                Ok(ToolDispatchOutcome::pending_dynamic(tool_name, arguments))
             }
         }
     }
-}
-
-#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
-pub struct StoredDynamicToolResult {
-    pub output: String,
-    pub success: bool,
-}
-
-fn load_dynamic_tool_result(
-    context: &crate::ToolContext,
-    call_id: &str,
-) -> TalosResult<Option<StoredDynamicToolResult>> {
-    Ok(context.get_dynamic_tool_result(call_id))
 }

@@ -232,6 +232,8 @@ pub enum AgentEventPayload {
     MessageCompleted(AgentMessage),
     /// Authoritative replacement of all blocks in an open Provider message, including an empty list.
     MessageSnapshot(AgentMessage),
+    /// A live interaction while other tools still run. No invocation settlement.
+    UserActionRequested(AgentPendingInput),
     WaitingForInput(AgentPendingInput),
     MetricsUpdated(AgentRunMetrics),
     TurnCompleted(AgentTurnCompleted),

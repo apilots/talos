@@ -9,18 +9,15 @@ use talos_prompt::UserWorkspaceMemoryPromptContext;
 use talos_run_control::{RunTask, RunTaskCompletion, RunTaskGroup, SpawnError};
 use talos_tools::{ToolDefinitionProvider, ToolExecutorPort};
 use talos_types::talos::TalosSessionEnvironment;
-use talos_types::{
-    ContextUsage, ModelInfo, ModelSelection, TurnExecutionMetrics, UserActionParams,
-};
+use talos_types::{ContextUsage, ModelInfo, ModelSelection};
 use tokio::sync::mpsc;
 
 use crate::{
-    run_general_turn_with_resume, ActiveTurnInputDelivery, AgentKernelContinuation,
-    AgentKernelEvent, AgentKernelEventPayload, GeneralTurnOutcome, GeneralTurnResult,
-    GeneralTurnSkillOptions, InvocationContext, KernelMemoryProgressStore, KernelRunItem,
-    KernelSessionArtifactStore, KernelTranscriptService, ResolvedAttachment,
-    SessionPromptContextSource, StopReason, ToolCallStartStreamData, ToolResultStreamData,
-    TurnPhase, UserInput,
+    run_general_turn_with_resume, AgentKernelContinuation, AgentKernelEvent,
+    AgentKernelEventPayload, GeneralTurnOutcome, GeneralTurnResult, GeneralTurnSkillOptions,
+    InvocationContext, KernelMemoryProgressStore, KernelRunItem, KernelSessionArtifactStore,
+    KernelTranscriptService, ResolvedAttachment, SessionPromptContextSource, StopReason,
+    ToolCallStartStreamData, ToolResultStreamData, TurnInputs, TurnPhase, UserInput,
 };
 
 const KERNEL_EVENT_CAPACITY: usize = 256;
@@ -80,7 +77,7 @@ impl AgentKernel {
         io: AgentKernelIo,
     ) -> TalosResult<AgentKernelExecution> {
         let (event_tx, event_rx) = mpsc::channel(KERNEL_EVENT_CAPACITY);
-        let (kernel_event_tx, mut kernel_event_rx) = mpsc::channel(KERNEL_EVENT_CAPACITY);
+        let (kernel_event_tx, kernel_event_rx) = mpsc::channel(KERNEL_EVENT_CAPACITY);
 
         let trajectory = self.trajectory.clone();
         let dependencies = self.dependencies.clone();
@@ -91,22 +88,19 @@ impl AgentKernel {
         let result = io
             .tasks
             .spawn(move |cancellation| async move {
-                let (
-                    mut context,
-                    kernel_config,
-                    continuation,
-                    skill_options,
-                    user_workspace_memory,
-                ) = match request.into_execution(&dependencies, kernel_event_tx).await {
-                    Ok(execution) => execution,
-                    Err(error) => return RunTaskCompletion::Confirmed(Err(error)),
-                };
-                context.trajectory = trajectory;
-                let input = context.input.clone();
-                let mut emitted_tool_calls = HashSet::new();
-                let mut emitted_tool_results = HashSet::new();
-                let result = {
-                    let run = run_general_turn_with_resume(
+                let execute = async move {
+                    let (
+                        mut context,
+                        kernel_config,
+                        continuation,
+                        skill_options,
+                        user_workspace_memory,
+                    ) = request
+                        .into_execution(&dependencies, kernel_event_tx)
+                        .await?;
+                    context.trajectory = trajectory;
+                    let input = context.input.clone();
+                    run_general_turn_with_resume(
                         &mut context,
                         &dependencies.agent_name,
                         &dependencies.agent_description,
@@ -121,66 +115,11 @@ impl AgentKernel {
                         Some(skill_options),
                         Some(io.input),
                         run_tasks,
-                    );
-                    tokio::pin!(run);
-
-                    loop {
-                        tokio::select! {
-                            event = kernel_event_rx.recv() => {
-                                let Some(event) = event else {
-                                    break run.as_mut().await;
-                                };
-                                track_tool_event(
-                                    &event,
-                                    &mut emitted_tool_calls,
-                                    &mut emitted_tool_results,
-                                );
-                                if event_tx.send(event).await.is_err() {
-                                    return RunTaskCompletion::Confirmed(Err(TalosError::internal(
-                                        "Agent Kernel event receiver closed before execution settled",
-                                    )));
-                                }
-                            }
-                            result = &mut run => break result,
-                            () = cancellation.requested() => {
-                                break Err(TalosError::new(
-                                    ErrorCode::Cancelled,
-                                    "Agent Kernel cancellation requested",
-                                ));
-                            }
-                        }
-                    }
+                    )
+                    .await
                 };
-                context.stream_tx.take();
-                while let Some(event) = kernel_event_rx.recv().await {
-                    track_tool_event(&event, &mut emitted_tool_calls, &mut emitted_tool_results);
-                    if event_tx.send(event).await.is_err() {
-                        return RunTaskCompletion::Confirmed(Err(TalosError::internal(
-                            "Agent Kernel event receiver closed before execution settled",
-                        )));
-                    }
-                }
-
-                let result = match result {
-                    Ok(result) => {
-                        for event in
-                            missing_tool_events(&result, &emitted_tool_calls, &emitted_tool_results)
-                        {
-                            if event_tx.send(event).await.is_err() {
-                                return RunTaskCompletion::Confirmed(Err(TalosError::internal(
-                                    "Agent Kernel event receiver closed before execution settled",
-                                )));
-                            }
-                        }
-                        if event_tx.send(final_metrics_event(&result)).await.is_err() {
-                            return RunTaskCompletion::Confirmed(Err(TalosError::internal(
-                                "Agent Kernel event receiver closed before final metrics",
-                            )));
-                        }
-                        Ok(map_result(result))
-                    }
-                    Err(error) => Err(error),
-                };
+                let result =
+                    drive_execution(execute, kernel_event_rx, event_tx, cancellation).await;
                 RunTaskCompletion::Confirmed(result)
             })
             .map_err(map_spawn_error)?;
@@ -189,6 +128,49 @@ impl AgentKernel {
             events: event_rx,
             result,
         })
+    }
+}
+
+/// Forwarding cannot monopolize the task when the output queue is full.
+/// The mapper and Turn input admission both need the journal lock.
+async fn drive_execution(
+    execute: impl std::future::Future<Output = TalosResult<GeneralTurnResult>>,
+    mut events: mpsc::Receiver<AgentKernelEvent>,
+    output: mpsc::Sender<AgentKernelEvent>,
+    cancellation: talos_run_control::Cancellation,
+) -> TalosResult<AgentKernelResult> {
+    let closed =
+        || TalosError::internal("Agent Kernel event receiver closed before execution settled");
+    let drive = async {
+        let mut calls = HashSet::new();
+        let mut results = HashSet::new();
+        let forward = async {
+            while let Some(event) = events.recv().await {
+                track_tool_event(&event, &mut calls, &mut results);
+                output.send(event).await.map_err(|_| closed())?;
+            }
+            Ok::<_, TalosError>(())
+        };
+        // Drain events on normal completion and model failures. Stop and
+        // receiver loss interrupt the entire operation, including final sends.
+        let (result, sent) = tokio::join!(execute, forward);
+        sent?;
+        let result = result?;
+        for event in missing_tool_events(&result, &calls, &results)
+            .into_iter()
+            .chain([final_metrics_event(&result)])
+        {
+            output.send(event).await.map_err(|_| closed())?;
+        }
+        Ok(map_result(result))
+    };
+    tokio::select! {
+        biased;
+        () = cancellation.requested() => Err(TalosError::new(
+            ErrorCode::Cancelled, "Agent Kernel cancellation requested",
+        )),
+        () = output.closed() => Err(closed()),
+        result = drive => result,
     }
 }
 
@@ -281,7 +263,7 @@ impl AgentKernelRequest {
 
 /// Harness-owned live capabilities consumed by one Kernel invocation.
 pub struct AgentKernelIo {
-    pub input: mpsc::Receiver<ActiveTurnInputDelivery>,
+    pub input: Arc<dyn TurnInputs>,
     pub tasks: RunTaskGroup,
 }
 
@@ -299,20 +281,11 @@ pub enum AgentKernelResult {
     },
     WaitingForInput {
         pending: Box<AgentKernelPendingInput>,
-        metrics: TurnExecutionMetrics,
+        context: Box<crate::TurnContext>,
     },
 }
 
-/// Typed input requested by Kernel before the logical Turn can continue.
-#[derive(Debug, Clone, PartialEq)]
-pub enum AgentKernelPendingInput {
-    UserAction {
-        action_id: String,
-        call_id: String,
-        tool_name: String,
-        params: UserActionParams,
-    },
-}
+pub type AgentKernelPendingInput = crate::general_turn::PendingUserActionRequest;
 
 fn map_spawn_error(error: SpawnError) -> TalosError {
     match error {
@@ -331,16 +304,11 @@ fn map_result(result: GeneralTurnResult) -> AgentKernelResult {
         }
         GeneralTurnOutcome::Waiting {
             pending_action,
-            metrics,
+            context,
             ..
         } => AgentKernelResult::WaitingForInput {
-            pending: Box::new(AgentKernelPendingInput::UserAction {
-                action_id: pending_action.action_id,
-                call_id: pending_action.call_id,
-                tool_name: pending_action.tool_name,
-                params: pending_action.params,
-            }),
-            metrics,
+            pending: pending_action,
+            context,
         },
     }
 }

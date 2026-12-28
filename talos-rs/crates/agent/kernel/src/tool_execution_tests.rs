@@ -192,6 +192,9 @@ impl Tool for PermissionModeTool {
 
 #[async_trait]
 impl Tool for AgentIdentityTool {
+    fn aliases(&self) -> &'static [&'static str] {
+        &["read"]
+    }
     fn name(&self) -> &str {
         "Read"
     }
@@ -269,8 +272,13 @@ async fn tool_execution_context_propagates_the_trusted_identity() {
         bound_agent_id: Some("reviewer".to_string()),
         ..test_execution_context()
     };
-    SequentialToolExecutor
-        .execute(&ctx, registry, &[tool_call("call-1", "Read", json!({}))])
+    ToolExecutionMode::Sequential
+        .execute(
+            &ctx,
+            registry,
+            &[tool_call("call-1", "Read", json!({}))],
+            None,
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -280,6 +288,26 @@ async fn tool_execution_context_propagates_the_trusted_identity() {
             Some("reviewer".to_string()),
         ))
     );
+}
+
+#[tokio::test]
+async fn resume_checks_the_resolved_tool_name_before_dispatching_an_alias() {
+    let registry = Arc::new(ToolRegistry::new());
+    let observed = Arc::new(Mutex::new(None));
+    registry.register(Arc::new(AgentIdentityTool(observed.clone())));
+    let mut ctx = test_execution_context();
+    let call = tool_call("alias", "read", json!({}));
+    assert_eq!(
+        call.build_invocation(registry.as_ref()).unwrap().tool_name,
+        "Read"
+    );
+    ctx.unavailable_tools.insert("Read".into());
+    let outputs = ToolExecutionMode::Sequential
+        .execute(&ctx, registry, &[call], None)
+        .await
+        .unwrap();
+    assert!(outputs[0].is_error);
+    assert!(observed.lock().unwrap().is_none());
 }
 
 #[tokio::test]
@@ -295,8 +323,13 @@ async fn tool_execution_context_propagates_resolved_permission_mode() {
         kernel_config: Arc::new(kernel_config),
         ..test_execution_context()
     };
-    SequentialToolExecutor
-        .execute(&ctx, registry, &[tool_call("call-mode", "Read", json!({}))])
+    ToolExecutionMode::Sequential
+        .execute(
+            &ctx,
+            registry,
+            &[tool_call("call-mode", "Read", json!({}))],
+            None,
+        )
         .await
         .expect("tool execution should succeed");
     assert_eq!(
@@ -313,11 +346,12 @@ async fn sequential_executor_stops_after_pending_user_action() {
     registry.register(Arc::new(CountingTool {
         executions: executions.clone(),
     }));
-    let outputs = SequentialToolExecutor
+    let outputs = ToolExecutionMode::Sequential
         .execute(
             &test_execution_context(),
             registry,
             &pending_then_counting_calls(),
+            None,
         )
         .await
         .expect("tool execution should stop cleanly");
@@ -384,8 +418,8 @@ pub(super) fn test_execution_context() -> ToolExecutionContext {
         user_id: "u1".to_string(),
         project_root: None,
         kernel_config: test_kernel_config(),
-        dynamic_tool_results: HashMap::new(),
         user_action_responses: HashMap::new(),
+        unavailable_tools: Default::default(),
         sandbox_approval_fingerprints: HashMap::new(),
         command_risk_assessor: None,
         run_tasks: crate::test_run_tasks(),
@@ -405,11 +439,12 @@ async fn run_cancellation_settles_a_registered_tool_task() {
     let execution_task = tokio::spawn({
         let registry = registry.clone();
         async move {
-            SequentialToolExecutor
+            ToolExecutionMode::Sequential
                 .execute(
                     &execution_context,
                     registry,
                     &[tool_call("call-cancel", "Read", json!({}))],
+                    None,
                 )
                 .await
         }
@@ -435,6 +470,60 @@ async fn run_cancellation_settles_a_registered_tool_task() {
 }
 
 #[tokio::test]
+async fn cancellation_settles_a_serial_dispatch_while_the_reader_is_still_active() {
+    let control = Arc::new(talos_run_control::ActiveRunControl::new(
+        talos_types::AgentTurnRef::new("s1", "turn-1"),
+    ));
+    let mut context = test_execution_context();
+    context.run_tasks = control.tasks();
+    let registry = Arc::new(ToolRegistry::new());
+    let executions = Arc::new(AtomicUsize::new(0));
+    registry.register(Arc::new(CountingTool {
+        executions: executions.clone(),
+    }));
+    let mut scheduler =
+        StreamingToolScheduler::new(ToolExecutionMode::Sequential, 1, context, registry, None);
+    let reader = scheduler.active.clone().read_owned().await;
+    scheduler
+        .push_call(
+            ToolStreamKey { round: 0, index: 0 },
+            tool_call("serial", "Read", json!({})),
+        )
+        .await
+        .unwrap();
+    // Tokio queues a writer ahead of new readers. Keep the first read open
+    // until cancellation has settled the actual registered dispatch.
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while scheduler.active.try_read().is_ok() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let settlement = control
+        .settle(talos_run_control::RunTermination::Cancelled {
+            policy: talos_run_control::CancellationPolicy {
+                grace: Duration::from_secs(1),
+            },
+        })
+        .await;
+    assert_eq!(
+        settlement.cleanup,
+        talos_run_control::CleanupReport::Confirmed
+    );
+    assert_eq!(
+        settlement.kind,
+        talos_run_control::SettlementKind::Cancelled(
+            talos_run_control::CancellationMode::Cooperative
+        )
+    );
+    drop(reader);
+    let completed = scheduler.next_completed().await.unwrap().unwrap();
+    assert_eq!(completed.output.call_id, "serial");
+    assert_eq!(executions.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn unconfirmed_tool_cleanup_is_preserved_in_run_settlement() {
     let control = Arc::new(talos_run_control::ActiveRunControl::new(
         talos_types::AgentTurnRef::new("s1", "turn-1"),
@@ -443,11 +532,12 @@ async fn unconfirmed_tool_cleanup_is_preserved_in_run_settlement() {
     execution_context.run_tasks = control.tasks();
     let registry = Arc::new(ToolRegistry::new());
     registry.register(Arc::new(CleanupUnconfirmedTool));
-    let outputs = SequentialToolExecutor
+    let outputs = ToolExecutionMode::Sequential
         .execute(
             &execution_context,
             registry,
             &[tool_call("call-unconfirmed", "Read", json!({}))],
+            None,
         )
         .await
         .unwrap();
@@ -547,7 +637,7 @@ async fn forced_child_interrupt_does_not_block_parent_settlement() {
     let registry = Arc::new(ToolRegistry::new());
     register_subagent_tools(&registry);
     registry.set_agent_control(child);
-    let outputs = SequentialToolExecutor
+    let outputs = ToolExecutionMode::Sequential
         .execute(
             &execution_context,
             registry,
@@ -556,6 +646,7 @@ async fn forced_child_interrupt_does_not_block_parent_settlement() {
                 "interrupt_agent",
                 json!({ "target": { "type": "directChild", "name": "child" } }),
             )],
+            None,
         )
         .await
         .unwrap();
@@ -693,8 +784,8 @@ async fn test_parallel_tool_executor_preserves_input_order() {
             json!({ "label": "second", "delay_ms": 1 }),
         ),
     ];
-    let outputs = ParallelToolExecutor
-        .execute(&test_execution_context(), registry, &calls)
+    let outputs = ToolExecutionMode::Parallel
+        .execute(&test_execution_context(), registry, &calls, None)
         .await
         .expect("parallel execution should succeed");
     assert_eq!(outputs.len(), 2);
@@ -724,8 +815,8 @@ async fn test_parallel_tool_executor_falls_back_for_mutating_batch() {
             json!({ "label": "write", "delay_ms": 50 }),
         ),
     ];
-    let outputs = ParallelToolExecutor
-        .execute(&test_execution_context(), registry, &calls)
+    let outputs = ToolExecutionMode::Parallel
+        .execute(&test_execution_context(), registry, &calls, None)
         .await
         .expect("mixed batch execution should succeed");
     assert_eq!(outputs.len(), 2);
@@ -969,4 +1060,112 @@ async fn checkout_change_updates_later_tool_directory_and_sandbox_roots() {
     assert!(roots.iter().any(|path| path.as_path() == linked));
     assert!(!roots.iter().any(|path| path.as_path() == original));
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn approved_bash_waits_for_the_active_reader_and_executes_once() {
+    struct ReadGate(Arc<Notify>);
+    #[async_trait]
+    impl Tool for ReadGate {
+        fn name(&self) -> &str {
+            "echo_test"
+        }
+        fn description(&self) -> &str {
+            "Read until the approval arrives"
+        }
+        fn behavior_flags(&self) -> ToolBehaviorFlags {
+            ToolBehaviorFlags::read_only_parallel()
+        }
+        async fn execute_payload(
+            &self,
+            _: Value,
+            _: ToolContext,
+        ) -> TalosResult<ToolOutputPayload> {
+            self.0.notified().await;
+            Ok(ToolOutputPayload::success_text("done"))
+        }
+    }
+    // This fixture skips Config::load. Linux needs the protected file to
+    // exist before it can mask it in the process sandbox.
+    let home = std::env::var_os("TALOS_HOME")
+        .filter(|home| !home.is_empty())
+        .expect("run via just test with an isolated TALOS_HOME");
+    talos_config::EnvSecretStore::new(TalosPaths::from_home(home.into()).env_file)
+        .ensure_file()
+        .expect("initialize the test home's protected env file");
+
+    let release = Arc::new(Notify::new());
+    let registry = Arc::new(ToolRegistry::new_with_sandbox(
+        talos_tools_sandbox::test_sandbox(),
+    ));
+    register_core_local_tools(&registry);
+    registry.register(Arc::new(ReadGate(release.clone())));
+    let mut context = test_execution_context();
+    let config = Arc::make_mut(&mut context.kernel_config);
+    config.tool_parallelism = 2;
+    config.tools.sandbox_policy.default_mode = talos_config::ToolSandboxModeConfig::WorkspaceWrite;
+    config.tools.sandbox_policy.user_permission_mode =
+        talos_config::ToolUserPermissionModeConfig::AskForApproval;
+    let workspace = Path::new(&config.workspace_dir).canonicalize().unwrap();
+    let marker = workspace.join("approved");
+    let mode = crate::KernelExecutionSettings::try_from(&*config)
+        .unwrap()
+        .tool_execution_mode;
+    let (tx, mut rx) = mpsc::channel(16);
+    let mut scheduler =
+        StreamingToolScheduler::new(mode, config.tool_parallelism, context, registry, Some(tx));
+    let calls = [
+        tool_call("read", "echo_test", json!({})),
+        tool_call(
+            "write",
+            "Bash",
+            json!({"command": format!("printf x >> '{}'", marker.display())}),
+        ),
+    ];
+    for (index, call) in calls.into_iter().enumerate() {
+        scheduler
+            .push_call(ToolStreamKey { round: 0, index }, call)
+            .await
+            .unwrap();
+    }
+    let active = scheduler.active.clone();
+    let respond = async {
+        while let Some(event) = rx.recv().await {
+            if let AgentKernelEventPayload::UserActionRequest(action) = event.payload {
+                assert_eq!(action.call_id, "write");
+                assert!(action.sandbox_request_fingerprint.is_some());
+                action
+                    .reply
+                    .unwrap()
+                    .send(UserActionResponse::SandboxApproval(
+                        talos_types::SandboxApprovalDecision::AllowOnce,
+                    ))
+                    .await
+                    .unwrap();
+                // Cross the live reply handoff first. Tokio grants this read
+                // after the pending action drops its queued write request.
+                drop(active.read().await);
+                while active.try_read().is_ok() {
+                    tokio::task::yield_now().await;
+                }
+                assert!(!marker.exists());
+                release.notify_one();
+                return;
+            }
+        }
+        panic!("expected live approval");
+    };
+    let run = async {
+        for id in ["read", "write"] {
+            let done = scheduler.next_completed().await.unwrap().unwrap();
+            assert_eq!(done.output.call_id, id);
+            assert!(!done.output.is_error, "{:?}", done.output);
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(run, respond)
+    })
+    .await
+    .unwrap();
+    assert_eq!(std::fs::read_to_string(marker).unwrap(), "x");
 }

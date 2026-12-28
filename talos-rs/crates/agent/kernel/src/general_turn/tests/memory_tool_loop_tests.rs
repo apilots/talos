@@ -169,7 +169,7 @@ fn untrimmed_round_filters_expired_memory_results_without_changing_history() {
         "s1",
         None,
     );
-    let mut state = GeneralTurnLoopState::new(&prepared);
+    let mut state = GeneralTurnLoopState::new(Box::default());
     let expired = MemorySourceInfo {
         expires_at: Some(2),
         ..memory_source()
@@ -208,6 +208,7 @@ fn untrimmed_round_filters_expired_memory_results_without_changing_history() {
         ],
     };
     let output = |id: &str, name: &str, value| crate::ToolExecutionOutput {
+        action_id: None,
         metrics: None,
         call_id: id.into(),
         tool_name: name.into(),
@@ -220,14 +221,20 @@ fn untrimmed_round_filters_expired_memory_results_without_changing_history() {
         output("search", "memory_search", json!(search)),
     ])
     .unwrap();
-    state.messages.push(ChatMessage::assistant_with_tool_calls(
-        "",
-        vec![
-            FunctionCall::new("get", "MemoryGet", json!({"memoryId":"old"})),
-            FunctionCall::new("search", "memory_search", json!({"query":"example"})),
-        ],
-    ));
-    state.messages.extend(results.tool_messages);
+    state.context.entries.push(
+        ChatMessage::assistant_with_tool_calls(
+            "",
+            vec![
+                FunctionCall::new("get", "MemoryGet", json!({"memoryId":"old"})),
+                FunctionCall::new("search", "memory_search", json!({"query":"example"})),
+            ],
+        )
+        .into(),
+    );
+    state
+        .context
+        .entries
+        .extend(results.tool_messages.into_iter().map(Entry::from));
     let request = build_general_turn_step_request(&prepared, &state, Vec::new(), false, 4, 2000);
     assert_eq!(request.messages.len(), 4);
     assert_eq!(
@@ -245,6 +252,18 @@ fn untrimmed_round_filters_expired_memory_results_without_changing_history() {
             assert!(!message.content.contains(hidden));
         }
     }
-    assert!(state.messages[1].content.contains("expired body"));
-    assert!(state.messages[2].content.contains("expired preview"));
+    assert!(state
+        .context
+        .messages()
+        .nth(1)
+        .unwrap()
+        .content
+        .contains("expired body"));
+    assert!(state
+        .context
+        .messages()
+        .nth(2)
+        .unwrap()
+        .content
+        .contains("expired preview"));
 }

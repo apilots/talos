@@ -18,15 +18,13 @@ pub use facade::{
 };
 pub use general_turn::{
     build_active_turn_input, compact_session_memory, form_dream_session_memory,
-    AgentKernelContinuation, AgentKernelContinuationToolCall, AgentKernelUserActionContinuation,
-    GeneralTurnSkillOptions, MemoryCompactionPolicy, MemoryFormationParams, SessionCompactionState,
+    AgentKernelContinuation, AgentKernelUserActionContinuation, GeneralTurnSkillOptions,
+    MemoryCompactionPolicy, MemoryFormationParams, SessionCompactionState, TurnContext,
 };
 pub(crate) use general_turn::{
     run_general_turn_with_resume, GeneralTurnOutcome, GeneralTurnResult,
 };
-pub use input::{
-    ActiveTurnInput, ActiveTurnInputDelivery, DeferredTurnInputs, ResolvedAttachment, UserInput,
-};
+pub use input::{ActiveTurnInput, InputBoundary, ResolvedAttachment, TurnInputs, UserInput};
 pub use session::{
     InvocationSession, KernelTranscriptAuthPayload, KernelTranscriptCompactionPayload,
     KernelTranscriptEvent, KernelTranscriptPayload, KernelTranscriptService,
@@ -40,9 +38,7 @@ pub use session_context::{
     SessionPromptSummary, SessionToolExchangeContext, SessionToolExchangeOutcome,
     SessionToolResultContext,
 };
-pub(crate) use tool_execution::{
-    ToolExecutionInput, ToolExecutionOutput, ToolExecutor, ToolExecutorFactory,
-};
+pub(crate) use tool_execution::{ToolExecutionInput, ToolExecutionOutput};
 pub(crate) use types::KernelRunItem;
 pub use types::{
     AgentKernelEvent, AgentKernelEventPayload, AssistantTextCommittedStreamData,

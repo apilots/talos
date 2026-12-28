@@ -123,7 +123,7 @@ impl TimelineEventService {
                 let (checkpoint, mut pending_input) = self
                     .turn_checkpoint_with_pending(&active_turn.identity, through)
                     .await?;
-                if active_turn.state != ActiveTurnState::WaitingForInput {
+                if active_turn.state == ActiveTurnState::Cancelling {
                     pending_input = None;
                 }
                 (

@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import re
+import time
 from typing import Any
 
 from mock_common import (
     HandlerFactory,
     _match_tool_result,
+    _message_text,
+    _offered_tool_names,
+    _role_texts,
     _tail_tool_results,
 )
 from mock_tool_helpers import (
@@ -156,6 +161,58 @@ def _interaction_handler(
         a_offset = q_offset - len(question_turns)
         if 0 <= a_offset < len(approval_turns):
             outcome, marker = approval_turns[a_offset]
+            if marker == "PRIVATE_REPORT_OK":
+                users = _role_texts(body, "user")
+                tasks = [text for text in users if marker in text]
+                if len(tasks) != 1:
+                    raise AssertionError(f"{case_id}: expected exactly one original report request")
+                last_user = tasks[0]
+                if "report_task" not in state:
+                    state["report_task"] = last_user
+                    require_tool(case_id, body, "Read")
+                    path = require_match(case_id, r"Read (.+?) first\.", last_user, "report path")
+                    admitted = Path(os.environ["TALOS_E2E_TMP_ROOT"]) / "steer-admitted"
+                    deadline = time.monotonic() + 15
+                    while not admitted.exists():
+                        if time.monotonic() >= deadline:
+                            raise AssertionError(f"{case_id}: steer admission timed out")
+                        time.sleep(0.05)
+                    return {"tool": {"id": "call_report_read", "name": "Read", "arguments": {"path": path}}}
+
+                # Inspect both model requests, immediately before and after approval.
+                steer = "Keep the report private."
+                if users[-2:] != [state["report_task"], steer] or users.count(steer) != 1:
+                    raise AssertionError(f"{case_id}: original request and steer must occur once in order")
+                # Steer may precede Read or arrive while it runs. Preserve that
+                # exact order and the prior result across the approval.
+                if "report_search" not in state:
+                    require_tool(case_id, body, "ToolSearch")
+                    if "TodoWrite" in _offered_tool_names(body):
+                        raise AssertionError(f"{case_id}: expected a deferred tool before discovery")
+                    state["report_search"] = True
+                    return {"tool": {"id": "call_report_search", "name": "ToolSearch", "arguments": {"query": "TodoWrite"}}}
+                require_tool(case_id, body, "TodoWrite")
+                pending = state["pending_call_id"]
+                if pending:
+                    before = state["report_messages"]
+                    if body["messages"][:-2] != before or body.get("tools") != state["report_tools"]:
+                        raise AssertionError(f"{case_id}: model messages or available tools changed at resume")
+                    assistant, result = body["messages"][-2:]
+                    if assistant["role"] != "assistant" or result["role"] != "tool":
+                        raise AssertionError(f"{case_id}: expected a completed assistant/tool exchange")
+                    if [call["id"] for call in assistant.get("tool_calls", [])] != [pending]:
+                        raise AssertionError(f"{case_id}: missing approved assistant call")
+                    tool_results = [result]
+                else:
+                    reads = [m for m in body["messages"] if m["role"] == "tool" and m.get("tool_call_id") == "call_report_read"]
+                    _, content = assert_file_read_ok(case_id, _match_tool_result(case_id, reads, "call_report_read"))
+                    if len(reads) != 1 or "PRIVATE_REPORT_17" not in content:
+                        raise AssertionError(f"{case_id}: expected one report read before approval")
+                    if sum(_message_text(m.get("content")).count("REPORT_REVIEW_POLICY_V1") for m in body["messages"]) != 1:
+                        raise AssertionError(f"{case_id}: expected the selected Skill body exactly once")
+                    state["report_messages"] = list(body["messages"])
+                    state["report_tools"] = body.get("tools")
+                    tool_results = []
             if not tool_results:
                 require_tool(case_id, body, "Bash")
                 if marker not in last_user:
@@ -166,8 +223,12 @@ def _interaction_handler(
                     last_user,
                     "Bash approval command",
                 )
-                state["pending_call_id"] = f"call_approval_bash_{a_offset + 1}"
-                return {"tool": {"id": state["pending_call_id"], "name": "Bash", "arguments": {"command": command}}}
+                call_id = f"call_approval_bash_{a_offset + 1}"
+                if outcome == "cancel":
+                    state["turn"] += 1
+                else:
+                    state["pending_call_id"] = call_id
+                return {"tool": {"id": call_id, "name": "Bash", "arguments": {"command": command}}}
             expected_id = state["pending_call_id"]
             if expected_id is None:
                 raise AssertionError(f"{case_id}: unexpected Bash approval result without pending call")
@@ -176,8 +237,6 @@ def _interaction_handler(
                 assert_bash_ok(case_id, output)
             elif outcome == "deny":
                 assert_tool_error(case_id, output, error_kind="permission_rejection", message_contains="denied")
-            elif outcome == "cancel":
-                assert_tool_error(case_id, output, error_kind="permission_rejection", message_contains="cancelled")
             else:
                 raise AssertionError(f"{case_id}: unsupported approval outcome {outcome!r}")
             state["pending_call_id"] = None
@@ -209,6 +268,7 @@ HANDLERS: dict[str, HandlerFactory] = {
             ("allowOnce", "SANDBOX_ALLOW_ONCE_OK"),
             ("deny", "SANDBOX_DENY_OK"),
             ("cancel", "SANDBOX_CANCEL_UNUSED"),
+            ("allowOnce", "PRIVATE_REPORT_OK"),
         ],
     ),
     "13_interaction/user_action_tui": lambda: _interaction_handler(
