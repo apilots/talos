@@ -54,8 +54,8 @@ function AgentsWorkspace() {
   const teamsQuery = useAgentTeams(teamNode, Boolean(teamNode && teamId));
   const teams = teamsQuery.error ? [] : teamsQuery.data?.data.filter(item => item.nodeId === teamNode) ?? [];
   const team = teams.find(item => item.teamId === teamId);
-  const matches = useAgents(team?.nodeId, query, Boolean(team && query), undefined, team?.teamId);
-  const directory = useAgents(team?.nodeId, "", Boolean(team), undefined, team?.teamId);
+  const matches = useAgents(team?.nodeId, query, Boolean(team && query), team?.teamId);
+  const directory = useAgents(team?.nodeId, "", Boolean(team), team?.teamId);
   const agents = query ? matches : directory;
   const allListed = teamMembers(directory.data, team);
   const localComputer = computers.localNode?.nodeId === nodeId ? computers.localNode : undefined;

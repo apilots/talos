@@ -75,7 +75,7 @@ export function applyTimelineRecoverySnapshot(params: {
 
   if (local?.isStreaming && !settled) {
     if (remote && matchingActive && !remoteCompleted && remote.lastEventSeq >= localSeq) {
-      restoreActiveTurn(sessionId, remote, undefined, generationScopeKey);
+      restoreActiveTurn(sessionId, remote);
       return result(remote.lastEventId, remote.lastEventSeq > localSeq);
     }
     return result(retainedCursor());
@@ -92,7 +92,7 @@ export function applyTimelineRecoverySnapshot(params: {
     lastEventId: nextCursor, lastEventSeq: historyMaxSeq, lastSequence: undefined,
   });
   if (remote && !remoteCompleted) {
-    restoreActiveTurn(sessionId, remote, undefined, generationScopeKey);
+    restoreActiveTurn(sessionId, remote);
     nextCursor = remote.lastEventId;
   }
   return result(nextCursor, Boolean(local?.isStreaming && settled) || Boolean(remote && !remoteCompleted && remote.lastEventSeq > localSeq));

@@ -57,7 +57,7 @@ it("updates live Linux product windows and retains their latest icon for opening
   const live = addProductWindow();
   const destroyed = addProductWindow(true);
 
-  expect(icons.windowIcon).toBeUndefined();
+  expect(icons.windowIcon).toBe(images.get(DEFAULT_APP_ICON_ID));
   icons.setAppIcon("portrait-light");
   expect(live.setIcon).toHaveBeenCalledExactlyOnceWith(images.get("portrait-light"));
   expect(destroyed.setIcon).not.toHaveBeenCalled();

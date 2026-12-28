@@ -85,7 +85,7 @@ export function useSessionTimelineEvents(
       candidateState.historyGeneration !== historyGeneration ? undefined : candidateState;
     const initialSnapshot = initialState?.activeTurn;
     if (initialSnapshot && stream?.activeTurnId === initialSnapshot.identity.turnId) {
-      restoreActiveTurn(sessionId, initialSnapshot, undefined, generationScopeKey);
+      restoreActiveTurn(sessionId, initialSnapshot);
     }
     const expiredCursors = new Set<string>();
     let needsBootstrap = initialSnapshot !== undefined &&
@@ -138,7 +138,7 @@ export function useSessionTimelineEvents(
             const completed = !initialSnapshot || history.data.some((turn) => turn.identity.turnId === initialSnapshot.identity.turnId);
             if (completed) subscriptionCursor = history.lastStableEventId ?? undefined;
             else if (initialSnapshot) {
-              restoreActiveTurn(sessionId, initialSnapshot, undefined, generationScopeKey);
+              restoreActiveTurn(sessionId, initialSnapshot);
               subscriptionCursor = initialSnapshot.lastEventId;
             }
             needsBootstrap = false;

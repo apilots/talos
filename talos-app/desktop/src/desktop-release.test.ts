@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { imageTarget, replaceImage } from "./app-image-update";
-import { downloadRelease, newerRelease, selectRelease } from "./desktop-release";
+import { checkRelease, downloadRelease, newerRelease, selectRelease } from "./desktop-release";
 
 const suffix = "-macos-arm64.dmg";
 const version = "0.1.21-1";
@@ -38,6 +38,22 @@ it("accepts only the exact platform asset for a matching release tag", () => {
   for (const patch of [{ name: asset.name + ".blockmap" }, { size: -1 }, { sha256: "" }, { size: "3" }]) {
     expect(select({ ...manifest, assets: [{ ...asset, ...patch }] })).toBeNull();
   }
+});
+
+it.each([
+  ["x64", "amd64", "/opt/Talos/talos-desktop", "deb"],
+  ["x64", "amd64", "/tmp/.mount_Talos/talos-desktop", "AppImage"],
+  ["arm64", "arm64", "/opt/Talos/talos-desktop", "deb"],
+  ["arm64", "arm64", "/tmp/.mount_Talos/talos-desktop", "AppImage"],
+])("selects the native Linux update for %s (%s) at %s", async (arch, packageArch, execPath, extension) => {
+  vi.stubGlobal("process", Object.create(process, {
+    platform: { value: "linux" }, arch: { value: arch }, execPath: { value: execPath },
+  }));
+  const assets = ["amd64", "arm64"].flatMap(cpu => ["AppImage", "deb"].map(ext => ({
+    ...asset, name: `Talos-Desktop-${version}-linux-${cpu}.${ext}`,
+  })));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ ...manifest, assets })));
+  expect((await checkRelease("0.1.21"))?.name).toBe(`Talos-Desktop-${version}-linux-${packageArch}.${extension}`);
 });
 
 it("uses the GitHub release path, reports progress and saves only verified bytes", async () => {

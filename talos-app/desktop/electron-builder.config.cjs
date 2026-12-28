@@ -9,8 +9,8 @@ const releaseBuild = process.env.TALOS_DESKTOP_RELEASE === "1";
 const macEntitlements = path.join(repoRoot, "build/desktop/mac/entitlements.mac.plist");
 const appIcon = path.join(__dirname, "dist", appIconAssetPath(defaultId, "native"));
 const dmgBackground = path.join(repoRoot, "build/desktop/dmg/background.png");
-const packageArch = process.env.TALOS_PACKAGE_ARCH ?? (process.arch === "arm64" ? "arm64" : "amd64");
-const electronBuilderArch = packageArch === "arm64" ? "arm64" : "x64";
+const { linuxPackage } = require("./scripts/linux-package.mjs");
+const { arch: packageArch, electronArch: electronBuilderArch } = linuxPackage();
 
 module.exports = {
   appId: "ai.talos.desktop",
@@ -103,9 +103,15 @@ module.exports = {
       height: 380,
     },
   },
+  appImage: {
+    // Override electron-builder's default --no-sandbox in the embedded launcher.
+    executableArgs: ["--class=talos-desktop"],
+  },
   linux: {
     icon: appIcon,
     category: "Utility",
+    executableName: "talos-desktop",
+    desktop: { entry: { StartupWMClass: "talos-desktop" } },
     artifactName: `Talos-Desktop-\${version}-linux-${packageArch}.\${ext}`,
     target: [
       {

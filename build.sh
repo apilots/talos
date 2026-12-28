@@ -23,7 +23,7 @@ Targets:
   webui    Build the browser WebUI bundle.
   desktop      Build the unpackaged Electron Desktop shell for local debug.
   desktop-mac    Build the macOS Desktop DMG package.
-  desktop-linux  Build the Linux Desktop AppImage package.
+  desktop-linux  Build the Linux Desktop AppImage and Debian package for the host (amd64 or arm64).
 
 Environment:
   PROFILE=release  Build Rust targets in release mode.
@@ -190,7 +190,7 @@ write_sha256sums() {
   rm -f "${checksum_file}"
   (
     cd "${package_dir}"
-    for artifact in *.tar.gz *.dmg *.AppImage *.blockmap; do
+    for artifact in *.tar.gz *.dmg *.AppImage *.deb *.blockmap; do
       [[ -e "${artifact}" ]] || continue
       shasum -a 256 "${artifact}"
     done
@@ -379,7 +379,7 @@ build_desktop_dmg() {
 }
 
 build_desktop_linux() {
-  echo "Building Talos Desktop Linux AppImage..."
+  echo "Building Talos Desktop Linux packages..."
   require_pnpm
   TALOS_DESKTOP_APP_SERVER_FEATURES="acp${TALOS_DESKTOP_APP_SERVER_FEATURES:+,${TALOS_DESKTOP_APP_SERVER_FEATURES}}" \
   TALOS_DESKTOP_PACKAGE_TARGET="desktop-linux" \

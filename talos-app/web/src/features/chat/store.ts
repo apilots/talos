@@ -44,13 +44,6 @@ export function createChatSlice(commit: ChatSliceSetter): ChatSlice {
     sessionAliases: {},
     transientStatuses: {},
     streams: {},
-    renameSessionLocal: (sessionId, title) =>
-      set((state) => ({
-        sessionAliases: {
-          ...state.sessionAliases,
-          [sessionId]: title,
-        },
-      })),
     deleteSessionAlias: (sessionId) =>
       set((state) => {
         const aliases = { ...state.sessionAliases };

@@ -76,7 +76,7 @@ describe("app store persistence", () => {
     expect(persisted.state?.connection).toBeUndefined();
   });
 
-  it("drops previously persisted browser auth token during rehydration", async () => {
+  it("drops legacy authentication and server URL during rehydration", async () => {
     storage.set(
       "talos-web-ui",
       JSON.stringify({
@@ -105,23 +105,6 @@ describe("app store persistence", () => {
       authUsername: "Anonymous",
       userId: "anonymous",
     });
-  });
-
-  it("ignores previously persisted server URL during rehydration", async () => {
-    storage.set(
-      "talos-web-ui",
-      JSON.stringify({
-        state: {
-          connection: {
-            serverUrl: "http://localhost:8080",
-          },
-        },
-        version: 0,
-      }),
-    );
-
-    await useAppStore.persist.rehydrate();
-
     expect(useAppStore.getState().connection).not.toHaveProperty("serverUrl");
   });
 

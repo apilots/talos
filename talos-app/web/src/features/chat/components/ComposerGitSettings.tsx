@@ -4,6 +4,7 @@ import { ArrowLeft, Check, ChevronRight, Ellipsis, GitBranch, GitFork, Plus, Sea
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/shared/lib/cn";
+import { canRestoreFocus } from "@/shared/ui/useDialogFocusReturn";
 
 export interface ComposerGitSettingsProps {
   context: AppProtocol.GitCheckoutContext;
@@ -70,6 +71,9 @@ export function ComposerGitSettings({ context, placement, disabled, onChange }: 
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
+          onCloseAutoFocus={(event) => {
+            if (!canRestoreFocus()) event.preventDefault();
+          }}
           aria-label={t("gitSettings.title")}
           align="start" side="top" sideOffset={6} collisionPadding={12}
           className="z-[1200] w-[min(18rem,calc(100vw-24px))] rounded-xl border border-border bg-card p-1.5 text-ink shadow-panel"

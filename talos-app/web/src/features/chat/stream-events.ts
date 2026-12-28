@@ -485,22 +485,11 @@ function preserveInputActivationModes(blocks: ChatRenderBlock[], previousBlocks:
 export function restoreActiveTurn(
   sessionId: string,
   snapshot: ActiveTurnSnapshot,
-  snapshotGeneration?: number,
-  scopeKey = sessionGenerationScopeKey("", sessionId),
 ) {
   if (snapshot.identity.sessionId !== sessionId) return;
   const current = chatState().streams[sessionId];
-  const effectiveCurrent = {
-    ...current,
-    historyGeneration: getSessionGeneration(scopeKey),
-  };
-  const decision = canRestoreActiveTurnSnapshot(effectiveCurrent, snapshot, snapshotGeneration);
+  const decision = canRestoreActiveTurnSnapshot(current, snapshot);
   if (decision === "ignore") return;
-  if (snapshotGeneration !== undefined && snapshotGeneration > effectiveCurrent.historyGeneration) {
-    const nextGen = bumpSessionGeneration(scopeKey, snapshotGeneration);
-    clearEventAccumulator(sessionId);
-    chatState().resetStream(sessionId, { clearIdentities: true, historyGeneration: nextGen });
-  }
   if (current?.activeTurnId === snapshot.identity.turnId && snapshot.automationInput) {
     chatState().setStreamMeta(sessionId, { automationInput: snapshot.automationInput });
   }

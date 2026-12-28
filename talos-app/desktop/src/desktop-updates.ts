@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { app, shell } from "electron";
 import type { DesktopUpdate } from "../../shared/desktop-updates";
-import { checkRelease, downloadRelease, type DesktopRelease } from "./desktop-release";
+import { checkRelease, downloadRelease, isDebianInstall, type DesktopRelease } from "./desktop-release";
 import { imageTarget, replaceImage } from "./app-image-update";
 import { resolveRendererEntryPath } from "./renderer-entry";
 
@@ -101,8 +101,11 @@ export class DesktopUpdates {
       const detail = mac
         ? (zh ? "下载并验证后会打开安装包。请退出 Talos Desktop 和 TUI，将新版拖入“应用程序”。退出会中断本机正在运行的会话。"
           : "The verified disk image will open after download. Quit Talos Desktop and TUI, then drag the new app into Applications. Quitting interrupts active local sessions.")
-        : (zh ? "下载并验证后，你可以选择替换 AppImage 并重启。重启会中断本机正在运行的会话。"
-          : "After download and verification, you can replace the AppImage and restart. Restarting interrupts active local sessions.");
+        : isDebianInstall()
+          ? (zh ? "下载并验证后，请退出 Talos Desktop 和 TUI，再用系统软件安装器升级 Debian 软件包。"
+            : "After verification, quit Talos Desktop and TUI, then open the Debian package in your system installer.")
+          : (zh ? "下载并验证后，你可以选择替换 AppImage 并重启。重启会中断本机正在运行的会话。"
+            : "After download and verification, you can replace the AppImage and restart. Restarting interrupts active local sessions.");
       const message = zh ? `现在更新到 Talos Desktop ${release.version} 吗？` : `Update Talos Desktop to ${release.version} now?`;
       if (!await confirm(message, detail + `\n\n${size} MiB`, zh ? "更新" : "Update", zh)) return;
       progress(0);
@@ -112,6 +115,8 @@ export class DesktopUpdates {
       this.shutdown.signal.throwIfAborted();
       if (mac) {
         if (await shell.openPath(file)) throw new Error("Could not open verified disk image");
+      } else if (isDebianInstall()) {
+        shell.showItemInFolder(file);
       } else {
         await installLinux(file, release.sha256, zh);
       }

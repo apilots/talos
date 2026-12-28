@@ -73,10 +73,21 @@ async function* releaseBytes(url: string, limit: number, timeout: number, cancel
   throw new Error("Too many release redirects");
 }
 
+export function isDebianInstall() {
+  return process.platform === "linux" && process.execPath === "/opt/Talos/talos-desktop";
+}
+
 export async function checkRelease(current: string) {
-  const suffix = process.platform === "darwin" && process.arch === "arm64" ? "-macos-arm64.dmg"
-    : process.platform === "linux" && process.arch === "x64" ? "-linux-amd64.AppImage" : null;
-  if (!suffix || !versionParts(current)) return null;
+  let suffix: string;
+  if (process.platform === "darwin" && process.arch === "arm64") {
+    suffix = "-macos-arm64.dmg";
+  } else if (process.platform === "linux" && (process.arch === "x64" || process.arch === "arm64")) {
+    const arch = process.arch === "x64" ? "amd64" : "arm64";
+    suffix = `-linux-${arch}.${isDebianInstall() ? "deb" : "AppImage"}`;
+  } else {
+    return null;
+  }
+  if (!versionParts(current)) return null;
   const chunks = [];
   for await (const bytes of releaseBytes(releases + "/latest/download/manifest.json", 1024 ** 2, 15_000)) chunks.push(bytes);
   return selectRelease(JSON.parse(Buffer.concat(chunks).toString("utf8")), current, suffix);

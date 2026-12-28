@@ -125,7 +125,7 @@ gh workflow run release.yml --repo apilots/talos \
 
 ## 支持的发布平台
 
-Desktop 发布 macOS Apple Silicon 和 Linux AMD64；Server WebUI 发布 Linux
+Desktop 发布 macOS Apple Silicon 和 Linux AMD64/ARM64（每种 Linux 架构均提供 AppImage 和 deb）。Server WebUI 发布 Linux
 AMD64/ARM64；TUI 和 Connections 发布 Linux AMD64/ARM64 和 macOS Apple Silicon。
 macOS Intel 构建与原生安装 CI 已停用。
 

@@ -14,7 +14,11 @@ vi.mock("electron", () => ({
   dialog: { showMessageBox: vi.fn() },
   shell: { openPath: vi.fn(), showItemInFolder: vi.fn() },
 }));
-vi.mock("./desktop-release", () => ({ checkRelease: vi.fn(), downloadRelease: vi.fn() }));
+vi.mock("./desktop-release", async importOriginal => ({
+  ...await importOriginal<typeof import("./desktop-release")>(),
+  checkRelease: vi.fn(),
+  downloadRelease: vi.fn(),
+}));
 vi.mock("./app-image-update", () => ({ imageTarget: vi.fn(), replaceImage: vi.fn() }));
 vi.mock("node:child_process", () => ({
   execFile: vi.fn((_file: string, _args: string[], done: (err: null) => void) => done(null)),
@@ -74,15 +78,25 @@ it("resets progress after a failed download without opening or executing anythin
   expect(app.relaunch).not.toHaveBeenCalled();
 });
 
-function setup(platform: string) {
+function setup(platform: string, execPath = "/mount/talos") {
   const env = { ...process.env, APPIMAGE: "/private/Talos.AppImage", APPDIR: "/mount" };
   vi.stubGlobal("process", Object.create(process, {
-    platform: { value: platform }, env: { value: env }, execPath: { value: "/mount/talos" },
+    platform: { value: platform }, env: { value: env }, execPath: { value: execPath },
   }));
   vi.mocked(checkRelease).mockResolvedValue(release);
   vi.mocked(dialog.showMessageBox).mockResolvedValue({ response: 0, checkboxChecked: false });
   return new DesktopUpdates(vi.fn());
 }
+
+it("reveals a verified Debian package without invoking AppImage replacement", async () => {
+  const updates = setup("linux", "/opt/Talos/talos-desktop");
+  await updates.check();
+  await updates.install(false);
+  expect(shell.showItemInFolder).toHaveBeenCalledOnce();
+  expect(imageTarget).not.toHaveBeenCalled();
+  expect(replaceImage).not.toHaveBeenCalled();
+  expect(app.relaunch).not.toHaveBeenCalled();
+});
 
 it("waits for a pending check and opens the quarantined macOS image", async () => {
   const updates = setup("darwin");
