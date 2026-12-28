@@ -6,8 +6,10 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+agent-protocol.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+talos-agent-api.workspace = true
 talos-error.workspace = true
 talos-types.workspace = true
 

@@ -195,16 +195,14 @@ pub async fn run_general_turn_with_resume(
             output_items: executed.output_items,
         }
     } else {
-        if let Some(summary) = build_session_continuity(input, &executed) {
-            stage_session_state_update(
-                ctx,
-                &prepared.session_id,
-                &prepared.invocation_id,
-                ExecutionBranch::ModelThinking,
-                crate::SessionStateUpdate::Continuity(summary),
-            )
-            .await?;
-        }
+        stage_session_state_update(
+            ctx,
+            &prepared.session_id,
+            &prepared.invocation_id,
+            ExecutionBranch::ModelThinking,
+            crate::SessionStateUpdate::Continuity(build_session_continuity(&executed)),
+        )
+        .await?;
         GeneralTurnOutcome::Completed {
             metrics: executed.metrics,
             usage: executed.usage,

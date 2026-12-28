@@ -465,8 +465,6 @@ pub struct VerifiedPathEvidence {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct SessionContinuity {
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub recent_goal: String,
     #[serde(default)]
     pub verified_paths: Vec<VerifiedPathEvidence>,
     #[serde(default)]

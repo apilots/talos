@@ -1,4 +1,7 @@
 //! Agent decisions. Authority is supplied by Service and rechecked on commit.
+mod prompt;
+pub use prompt::{AgentPromptBuilder, PrimaryInput, PrimarySource, WorkInput};
+
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
@@ -39,7 +42,7 @@ pub struct Message {
     pub review: Option<Review>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Review {
     pub work_id: String,
@@ -76,8 +79,6 @@ pub struct Revision {
     pub objective: String,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct DecisionContext<'a> {
     pub agent_id: &'a str,
     pub question_from: Option<&'a str>,
@@ -113,15 +114,6 @@ fn invalid() -> TalosError {
 }
 
 impl DecisionContext<'_> {
-    /// Context is private and supplied only to the current Provider invocation.
-    pub fn prompt(&self) -> TalosResult<String> {
-        let context = serde_json::to_string(self).map_err(|_| invalid())?;
-        Ok(format!(
-            "{}\nVerified context: {context}\nInput:\n",
-            include_str!("primary.txt")
-        ))
-    }
-
     pub fn decide(&self, output: &str) -> TalosResult<Decision> {
         // Remove at most one complete Markdown wrapper before validating the decision once.
         let output = output.trim_matches([' ', '\t', '\r', '\n']);

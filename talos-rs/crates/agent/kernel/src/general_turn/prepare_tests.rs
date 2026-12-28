@@ -25,7 +25,7 @@ fn build_executed_turn_artifacts(tool_result_log: Vec<ToolResultLog>) -> Execute
 }
 
 #[test]
-fn test_build_session_continuity_records_recent_goal_failure_and_retry_guidance() {
+fn test_build_session_continuity_records_failure_and_retry_guidance() {
     let executed = build_executed_turn_artifacts(vec![ToolResultLog {
         path: Some("/tmp/project/src/lib.rs".into()),
         grep_pattern: None,
@@ -33,13 +33,8 @@ fn test_build_session_continuity_records_recent_goal_failure_and_retry_guidance(
         is_error: true,
     }]);
 
-    let continuity = build_session_continuity("Inspect the failing file update flow.", &executed)
-        .expect("continuity should be built");
+    let continuity = build_session_continuity(&executed);
 
-    assert_eq!(
-        continuity.recent_goal,
-        "Inspect the failing file update flow."
-    );
     assert_eq!(
         continuity.last_failure.as_deref(),
         Some("Bash returned an error")
@@ -63,10 +58,8 @@ fn test_build_session_continuity_prefers_verified_evidence_guidance_without_fail
         is_error: false,
     }]);
 
-    let continuity = build_session_continuity("Summarize the package setup.", &executed)
-        .expect("continuity should be built");
+    let continuity = build_session_continuity(&executed);
 
-    assert_eq!(continuity.recent_goal, "Summarize the package setup.");
     assert_eq!(continuity.last_failure, None);
     assert_eq!(
         continuity.suggested_next_step.as_deref(),

@@ -18,6 +18,7 @@ use agent_protocol::AgentHarness;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, RwLock};
 use talos_agent::{AgentDefinition, AgentHarnessBinding, AgentHarnessServices, AgentProvider};
+use talos_agents::{AgentPromptBuilder, PrimaryInput, PrimarySource, WorkInput};
 use talos_config::{AgentProviderConfig, ExternalAgentLaunchConfig};
 use talos_error::TalosResult;
 pub use talos_harness::InstanceHarnesses;
@@ -178,7 +179,7 @@ fn harness_services(
 ) -> AgentHarnessServices {
     let store = factory.execution_store().clone();
     AgentHarnessServices {
-        turn_instructions: Some(Arc::new(move |context, origin| {
+        primary_prompt: Some(Arc::new(move |context, origin, automation, message| {
             let store = store.clone();
             Box::pin(async move {
                 let agent = context
@@ -186,31 +187,31 @@ fn harness_services(
                     .bound_agent_id
                     .as_deref()
                     .ok_or_else(talos_error::TalosError::authorization_denied)?;
-                let request = origin.as_ref().map(|o| o.request_id.as_str());
+                let request = origin.map(|o| o.request_id.as_str());
                 let scope = store
                     .collaboration_for_turn(agent, request, &context.identity())
                     .await?;
-                let mut prompt = crate::turns::decision_context(agent, &scope).prompt()?;
-                if let Some(instruction) = store
-                    .routine_instruction(&context.session.session_id, &context.turn_id, request)
-                    .await?
-                {
-                    prompt.push_str(&instruction);
-                }
-                if let Some(origin) = origin {
-                    let source = if origin.sender == agent {
-                        "Returned results. Summarize for the requester or resolve blockers"
-                    } else {
-                        "Team message. Decide how to handle the request or answer"
-                    };
-                    prompt.push_str(&format!(
-                        "{source} from Agent {} for request {}. No user authorization is implied.\n",
-                        origin.sender, origin.request_id
-                    ));
-                }
-                Ok(prompt)
+                let routine = store
+                    .routine_for_turn(&context.session.session_id, &context.turn_id, request)
+                    .await?;
+                let source = match origin {
+                    Some(origin) if origin.sender == agent => PrimarySource::Return(origin),
+                    Some(origin) => PrimarySource::Agent(origin),
+                    None if automation.is_some() => PrimarySource::Routine,
+                    None => PrimarySource::User,
+                };
+                AgentPromptBuilder::primary(PrimaryInput {
+                    context: crate::turns::decision_context(agent, &scope),
+                    source,
+                    routine: routine.as_ref(),
+                    message,
+                })
+                .build()
             })
         })),
+        work_prompt: Some(|origin, message| {
+            AgentPromptBuilder::work(WorkInput { origin, message }).build()
+        }),
         binding: Some(AgentHarnessBinding {
             definition,
             config: factory.config().clone(),

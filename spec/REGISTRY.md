@@ -15,6 +15,7 @@ Run `python3 scripts/check_spec_registry.py --next feat` to display the next fea
 | feat-068 | [Session Swarm and shared board](feat-068-swarm-agent-teams/design.md) | draft |
 | feat-067 | [Agent Work and authorized Session communication](feat-067-agent-work/design.md) | draft |
 | feat-066 | [ACP capability completion for Codex, Claude and Agy](feat-066-acp-capability-completion/design.md) | implemented |
+| refactor-059 | [Agent Prompt Builder](refactor-059-agent-prompt-builder/design.md) | verified |
 | refactor-058 | [Extract the shared Agent Harness](refactor-058-harness-extraction/design.md) | active |
 | refactor-057 | [Connections cutover and one-time local upgrade](refactor-057-connections-cutover/design.md) | active |
 | refactor-056 | [Single-node Talos Server and Talos Connections](refactor-056-server-worker-boundary/design.md) | draft |

@@ -753,6 +753,7 @@ async fn single_turn_usage_and_goal_tokens_used_settlement_across_ordinary_and_d
                     .latest_turn_id
                     .unwrap_or_default();
                 ready &= f.store.active_turn_state(sid).await.unwrap().is_none()
+                    && !f.service.turns().has_local_delivery(sid)
                     && f.store
                         .settlement(&AgentTurnRef::new(sid, tid))
                         .await

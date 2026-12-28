@@ -1,10 +1,9 @@
 """Exercise parallel Work admission, cancellation and peer failure through the product API."""
 import asyncio
-import json
 import threading
 import time
 
-from agent_team import context, create, finished, outcome, work
+from agent_team import create, finished, outcome, region, work
 from e2e_net import require
 
 
@@ -27,8 +26,14 @@ async def execution(rpc, steps):
 
     entered, release = threading.Event(), threading.Event()
 
-    def summarize(text):
-        require("parallel-result-a" in text and "parallel-result-b" in text,
+    def results(prompt):
+        require(region(prompt, "team")["agentId"] == "lead" and region(prompt, "source")["origin"] == "return",
+                "Results went to the wrong Agent or lost their source")
+        return region(prompt, "agent-message")
+
+    def summarize(prompt):
+        require([(r["agentId"], r["result"]) for r in results(prompt)] ==
+                [("lead", "parallel-result-a"), ("lead", "parallel-result-b")],
                 "The join lost a Work result")
         return {"action": "reply", "text": "parallel-complete"}
 
@@ -76,9 +81,8 @@ async def execution(rpc, steps):
     require(not any(root["hasActiveTurn"] for root in await work(rpc, "lead")),
             "Cancelled Work still has an active Turn")
 
-    def failure_summary(text):
-        require(context(text)["agentId"] == "lead", "Results went to the wrong Agent")
-        records = json.loads(text.strip().splitlines()[-1])
+    def failure_summary(prompt):
+        records = results(prompt)
         require([(r["agentId"], r["status"]) for r in records] ==
                 [("maker", "completed"), ("broken", "failed")], "Peer statuses were lost")
         require(records[0]["result"] == "peer-success", "Missing successful result")

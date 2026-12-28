@@ -175,9 +175,6 @@ fn build_recent_task_continuity_payload(builder: &PromptBuilder<'_>) -> Option<S
     let continuity = builder.session_continuity.as_ref()?;
     let mut lines = Vec::new();
 
-    if !continuity.recent_goal.trim().is_empty() {
-        lines.push(format!("- recent_goal: {}", continuity.recent_goal.trim()));
-    }
     if !continuity.verified_paths.is_empty() {
         lines.push(format!(
             "- recent_verified_paths: {}",

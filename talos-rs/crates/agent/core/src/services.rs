@@ -2,7 +2,7 @@
 use crate::{AgentContext, AgentDefinition, AgentFuture};
 use agent_protocol::AgentMemoryModelUsage;
 use std::sync::{Arc, RwLock};
-use talos_agent_api::{AgentEvent, AgentTurnRef};
+use talos_agent_api::{AgentEvent, AgentMessage, AgentTurnRef};
 use talos_error::TalosResult;
 
 pub type LocalTerminalObserver = dyn Fn(AgentContext, AgentEvent) -> AgentFuture<'static, Vec<AgentMemoryModelUsage>>
@@ -12,12 +12,16 @@ pub type AgentWorkspaceLock =
     dyn Fn() -> AgentFuture<'static, TalosResult<talos_fs::FileLock>> + Send + Sync;
 pub type AgentWorkspacePreparation =
     dyn Fn(AgentContext) -> AgentFuture<'static, TalosResult<()>> + Send + Sync;
-pub type TurnInstructions = dyn Fn(
-        AgentContext,
-        Option<agent_protocol::AgentInputOrigin>,
-    ) -> AgentFuture<'static, TalosResult<String>>
+pub type PrimaryPrompt = dyn for<'a> Fn(
+        &'a AgentContext,
+        Option<&'a agent_protocol::AgentInputOrigin>,
+        Option<&'a talos_types::AutomationTurnOrigin>,
+        AgentMessage,
+    ) -> AgentFuture<'a, TalosResult<AgentMessage>>
     + Send
     + Sync;
+pub type WorkPrompt =
+    fn(&agent_protocol::AgentInputOrigin, AgentMessage) -> TalosResult<AgentMessage>;
 pub type AgentTurnFinalizer = dyn Fn(AgentTurnRef) + Send + Sync;
 
 /// Trusted definition and configuration shared with the management publisher.
@@ -37,6 +41,7 @@ pub struct AgentHarnessServices {
     pub workspace_lock: Option<Arc<AgentWorkspaceLock>>,
     pub prepare_workspace: Option<Arc<AgentWorkspacePreparation>>,
     pub finish_turn: Option<Arc<AgentTurnFinalizer>>,
-    pub turn_instructions: Option<Arc<TurnInstructions>>,
+    pub primary_prompt: Option<Arc<PrimaryPrompt>>,
+    pub work_prompt: Option<WorkPrompt>,
     pub terminal_observer: Option<Arc<LocalTerminalObserver>>,
 }

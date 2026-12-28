@@ -42,11 +42,7 @@ fn build_continuity_pending_tasks(
     }
 }
 
-pub(crate) fn build_session_continuity(
-    input: &str,
-    executed: &ExecutedTurnArtifacts,
-) -> Option<SessionContinuity> {
-    let recent_goal = input.trim().to_string();
+pub(crate) fn build_session_continuity(executed: &ExecutedTurnArtifacts) -> SessionContinuity {
     let mut verified_paths: Vec<talos_prompt::VerifiedPathEvidence> = Vec::new();
     let mut tool_summaries: Vec<talos_prompt::ContinuityToolSummary> = Vec::new();
     let mut grep_patterns = Vec::new();
@@ -126,25 +122,13 @@ pub(crate) fn build_session_continuity(
     let pending_tasks =
         build_continuity_pending_tasks(last_failure.as_deref(), &verified_paths, &tool_summaries);
 
-    if recent_goal.is_empty()
-        && verified_paths.is_empty()
-        && tool_summaries.is_empty()
-        && pending_tasks.is_empty()
-        && recent_unhelpful_patterns.is_empty()
-        && recent_answer_mode.is_none()
-        && last_failure.is_none()
-    {
-        None
-    } else {
-        Some(SessionContinuity {
-            recent_goal,
-            verified_paths: verified_paths.into_iter().take(4).collect(),
-            tool_summaries: tool_summaries.into_iter().take(4).collect(),
-            pending_tasks: pending_tasks.into_iter().take(2).collect(),
-            recent_unhelpful_patterns: recent_unhelpful_patterns.into_iter().take(3).collect(),
-            recent_answer_mode,
-            last_failure,
-            suggested_next_step,
-        })
+    SessionContinuity {
+        verified_paths: verified_paths.into_iter().take(4).collect(),
+        tool_summaries: tool_summaries.into_iter().take(4).collect(),
+        pending_tasks: pending_tasks.into_iter().take(2).collect(),
+        recent_unhelpful_patterns: recent_unhelpful_patterns.into_iter().take(3).collect(),
+        recent_answer_mode,
+        last_failure,
+        suggested_next_step,
     }
 }
