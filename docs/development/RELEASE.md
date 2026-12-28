@@ -238,8 +238,13 @@ AMD64/ARM64, and TUI and Connections for Linux AMD64/ARM64 and macOS Apple Silic
 builds and native installation CI are disabled.
 
 Run `./build.sh desktop-linux` on each native Linux runner with zstd-capable
-`dpkg-deb`. Each job builds one AppImage and one Debian package for its host. On stock Ubuntu
-26.04.1 GNOME, install the local package with `sudo apt install ./Talos-Desktop-<version>-linux-<arch>.deb`
+`dpkg-deb`. Each job builds one AppImage and one Debian package for its host.
+Recommend the deb on Ubuntu systems that restrict unprivileged user namespaces.
+An AppImage mounted under a temporary path cannot use the package's
+executable-specific AppArmor policy and may abort before displaying a window.
+Do not disable the Chromium sandbox to work around this restriction.
+
+On stock Ubuntu 26.04.1 GNOME, install the local package with `sudo apt install ./Talos-Desktop-<version>-linux-<arch>.deb`
 and launch Talos from the menu as a regular user. Check the renderer's
 `NoNewPrivs: 1` and `Seccomp: 2` in `/proc/<pid>/status`. Confirm the Wayland
 app ID and XWayland WM_CLASS match `talos-desktop`. Check the menu, pinned
