@@ -1,7 +1,7 @@
 use talos_error::{TalosError, TalosResult};
 use talos_storage::SqliteStorage;
 
-use super::usage::usage_from_row;
+use super::usage::{profile_usage, usage_from_row};
 use super::{ModelCallUsageUpdate, ProfileUsageUpdate, TurnUsageUpdate};
 use crate::sqlite_helpers::{storage_error, SqliteRowExt};
 
@@ -27,8 +27,9 @@ pub(super) async fn record_turn_usage(
 
 pub(crate) async fn record_turn_usage_in(
     transaction: &mut sqlx::SqliteConnection,
-    update: TurnUsageUpdate,
+    mut update: TurnUsageUpdate,
 ) -> TalosResult<()> {
+    update.usage = profile_usage(update.usage);
     let existing = sqlx::query(
             "SELECT user_id, last_request_id, model_provider, model_id, input_tokens, output_tokens, total_tokens, cache_creation_input_tokens, cache_read_input_tokens, usage_available, finalized, timezone FROM turn_usage WHERE usage_kind = 'turn' AND session_id = ? AND turn_id = ?",
         )
@@ -170,7 +171,7 @@ async fn record_model_call_usage(
 
 pub(crate) async fn record_model_call_usage_in(
     transaction: &mut sqlx::SqliteConnection,
-    update: ModelCallUsageUpdate,
+    mut update: ModelCallUsageUpdate,
 ) -> TalosResult<()> {
     if update.kind == talos_types::ModelUsageKind::Turn {
         return Err(TalosError::new(
@@ -178,6 +179,7 @@ pub(crate) async fn record_model_call_usage_in(
             "Turn usage requires TurnUsageUpdate".to_string(),
         ));
     }
+    update.usage = profile_usage(update.usage);
     let existing = sqlx::query(
         r#"
         SELECT session_id, model_provider, model_id, input_tokens, output_tokens, total_tokens,
