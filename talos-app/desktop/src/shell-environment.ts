@@ -5,8 +5,6 @@ export interface ShellEnvironmentOptions {
   packagedResourcesPath?: string | null;
 }
 
-export { filterAppServerEnvironment };
-
 export function resolveAppServerEnvironment(options: ShellEnvironmentOptions): NodeJS.ProcessEnv {
   const env = filterAppServerEnvironment(options.baseEnv);
   if (options.packagedResourcesPath) {

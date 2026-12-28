@@ -4,14 +4,16 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
 
 import yaml
 
-from e2e_net import allocate_ephemeral_port, require
+from e2e_net import allocate_ephemeral_port, require, wait_for
 from lifecycle import running_server
+from model_protocol_fixture import chat_chunks
 from mock_common import _match_tool_result, _role_texts, _tail_tool_results
 from mock_config import apply_mock_config
 from mock_tool_helpers import assert_bash_ok, assert_question_answer, require_tool, start_stream_request
@@ -21,7 +23,7 @@ sys.path.insert(0, str(ROOT / "talos-rs/crates/common/llm/mock/python"))
 from mockllm import MockLlmServer
 
 
-def upstream(transport):
+def upstream(transport, directory):
     steps = iter(["stream", "compact", "continue", "tool", "tool-result", "question",
                   "question-result", "cancel", "failure"])
 
@@ -45,7 +47,13 @@ def upstream(transport):
         if step in ("tool", "question"):
             name = "Bash" if step == "tool" else "AskUserQuestion"
             require_tool(transport, body, name)
-            args = {"command": "printf gateway-tool-ok"} if step == "tool" else {
+            if step == "tool":
+                marker = shlex.quote(str(directory / "bash-executions"))
+                chunks = chat_chunks("call_tool", "off", False,
+                                     command=f"printf x >> {marker} && printf gateway-tool-ok")
+                chunks[0]["choices"][0]["delta"]["content"] = "starting tool "
+                return {"sse": chunks}
+            args = {
                 "header": "Next", "question": "Which action?",
                 "options": [{"id": key, "label": key.title(), "description": key} for key in ("plan", "run")],
             }
@@ -55,6 +63,9 @@ def upstream(transport):
             output = _match_tool_result(transport, results, f"call_{step}")
             if step == "tool":
                 require(assert_bash_ok(transport, output) == "gateway-tool-ok", "wrong Bash output")
+                # Keep the Turn running through replay, then deliver the final live delta.
+                (directory / "tool-result-ready").touch()
+                wait_for((directory / "tool-resubscribed").exists, "Timeline resubscription")
             else:
                 assert_question_answer(transport, output, answer_type="selectedOption", expected_value="plan")
         if step == "cancel":
@@ -69,7 +80,7 @@ def upstream(transport):
 def run(transport):
     with ExitStack() as stack:
         directory = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=os.environ["TALOS_E2E_TMP_ROOT"])))
-        handle, steps = upstream(transport)
+        handle, steps = upstream(transport, directory)
         model = stack.enter_context(MockLlmServer(handle))
         os.environ.update(TALOS_E2E_CASE_MODEL_MODE="mock", TALOS_E2E_MOCK_LLM_URL=model.url,
                           TALOS_RESOURCE_DIR=str(ROOT), GATEWAY_EVIDENCE=str(directory), GATEWAY_TRANSPORT=transport)
@@ -105,6 +116,7 @@ def run(transport):
             )
             require(not model.errors, f"mockllm assertions: {model.errors}")
             result.check_returncode()
+        require((directory / "bash-executions").read_bytes() == b"x", "expected exactly one Bash execution")
         require(next(steps, None) is None, "missing upstream step")
     print(f"CASE gateway_contract_{transport} PASS")
 

@@ -172,13 +172,9 @@ export function resolveRowKey(
 // ---------------------------------------------------------------------------
 
 export function canRestoreActiveTurnSnapshot(
-  current: { historyGeneration?: number; lastEventSeq?: number; activeTurnId?: string } | undefined,
+  current: { lastEventSeq?: number; activeTurnId?: string } | undefined,
   snapshot: ActiveTurnSnapshot,
-  snapshotGeneration?: number,
 ): "ignore" | "metadata_only" | "restore" {
-  const currentGen = current?.historyGeneration ?? 0;
-  if (snapshotGeneration !== undefined && snapshotGeneration < currentGen) return "ignore";
-  if (snapshotGeneration !== undefined && snapshotGeneration > currentGen) return "restore";
   const currentSeq = current?.lastEventSeq ?? -1;
   if (currentSeq > snapshot.lastEventSeq) return "ignore";
   if (currentSeq === snapshot.lastEventSeq && current?.activeTurnId === snapshot.identity.turnId) return "metadata_only";
@@ -234,14 +230,9 @@ export function useSessionGeneration(scopeKey: string): number {
   );
 }
 
-export function resetSessionGenerationRegistry(scopeKey?: string): void {
-  if (scopeKey === undefined) {
-    sessionGenerations.clear();
-    for (const listeners of generationListeners.values()) {
-      for (const listener of listeners) listener();
-    }
-  } else {
-    sessionGenerations.delete(scopeKey);
-    for (const listener of generationListeners.get(scopeKey) ?? []) listener();
+export function resetSessionGenerationRegistry(): void {
+  sessionGenerations.clear();
+  for (const listeners of generationListeners.values()) {
+    for (const listener of listeners) listener();
   }
 }
