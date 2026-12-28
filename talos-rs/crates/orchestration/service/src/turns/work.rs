@@ -53,9 +53,9 @@ fn outcome(kind: Kind, text: Option<String>) -> Notice {
     }
 }
 
-fn primary_effect(decision: Option<Decision>, peer: bool) -> (Notice, Vec<Action>) {
+fn primary_effect(decision: Result<Decision, &'static str>, peer: bool) -> (Notice, Vec<Action>) {
     let actions = match decision {
-        Some(Decision::Reply { text, file_ids, .. }) => {
+        Ok(Decision::Reply { text, file_ids, .. }) => {
             return if peer {
                 (
                     outcome(Kind::Activity, None),
@@ -67,7 +67,7 @@ fn primary_effect(decision: Option<Decision>, peer: bool) -> (Notice, Vec<Action
                 (answer, vec![])
             }
         }
-        Some(Decision::Assign { tasks }) => tasks
+        Ok(Decision::Assign { tasks }) => tasks
             .into_iter()
             .map(|t| Action::Assign {
                 title: t
@@ -79,7 +79,7 @@ fn primary_effect(decision: Option<Decision>, peer: bool) -> (Notice, Vec<Action
                 project: t.project_id,
             })
             .collect(),
-        Some(Decision::Continue { tasks }) => tasks
+        Ok(Decision::Continue { tasks }) => tasks
             .into_iter()
             .map(|t| Action::Continue {
                 work: t.work_id,
@@ -88,7 +88,7 @@ fn primary_effect(decision: Option<Decision>, peer: bool) -> (Notice, Vec<Action
                 file_ids: t.file_ids,
             })
             .collect(),
-        Some(Decision::Message { requests }) => requests
+        Ok(Decision::Message { requests }) => requests
             .into_iter()
             .map(|m| Action::Send {
                 recipient: m.agent_id,
@@ -103,25 +103,15 @@ fn primary_effect(decision: Option<Decision>, peer: bool) -> (Notice, Vec<Action
                 },
             })
             .collect(),
-        None => {
-            let error = TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                "The Agent could not complete this request.",
+        Err(reason) => {
+            let mut failed = outcome(Kind::Failed, None);
+            failed.error = Some(
+                TalosError::new(talos_error::ErrorCode::InvalidRequest, reason).to_api_error(),
             );
             return (
-                Notice {
-                    kind: Kind::Failed,
-                    request_id: None,
-                    agent_ids: vec![],
-                    file_ids: None,
-                    text: None,
-                    error: Some(error.to_api_error()),
-                },
+                failed,
                 if peer {
-                    vec![Action::Finish(
-                        "The requested Agent could not complete this request.".into(),
-                        vec![],
-                    )]
+                    vec![Action::Fail(reason)]
                 } else {
                     vec![]
                 },
@@ -189,18 +179,20 @@ impl TurnService {
                 .collaboration_for_turn(agent, request.as_deref(), &fact.identity)
                 .await?;
             let context = decision_context(agent, &scope);
-            let decision = answer.and_then(|(text, truncated)| {
-                if truncated {
-                    None
-                } else {
-                    context
-                        .decide(&text)
-                        .ok()
-                        .filter(|choice| choice.files_allowed(&files))
-                }
-            });
-            let decision = decision.or_else(|| {
-                context.question_from.map(|sender| Decision::Message {
+            let decision = match answer {
+                None => Err("The Agent ended without a decision."),
+                Some((_, true)) => Err("The Agent decision exceeded the size limit."),
+                Some((text, false)) => match context.decide(&text) {
+                    Ok(choice) if choice.files_allowed(&files) => Ok(choice),
+                    Ok(_) => Err("The Agent selected an unavailable attachment."),
+                    Err(_) => {
+                        Err("The Agent could not complete this request due to an invalid decision.")
+                    }
+                },
+            };
+            // An unanswered clarification would leave the requesting branch suspended.
+            let decision = match (decision, context.question_from) {
+                (Err(_), Some(sender)) => Ok(Decision::Message {
                     requests: vec![talos_agents::Message {
                         agent_id: sender.into(),
                         file_ids: vec![],
@@ -208,9 +200,10 @@ impl TurnService {
                         purpose: Purpose::Answer,
                         review: None,
                     }],
-                })
-            });
-            if let Some(Decision::Reply {
+                }),
+                (decision, _) => decision,
+            };
+            if let Ok(Decision::Reply {
                 goal_evidence,
                 loop_decision,
                 ..
@@ -246,7 +239,7 @@ impl TurnService {
                 let target = match action {
                     Action::Send { recipient, .. } => recipient.as_str(),
                     Action::Assign { .. } | Action::Continue { .. } => agent,
-                    Action::Finish(..) => context.requester.unwrap_or(agent),
+                    Action::Finish(..) | Action::Fail(..) => context.requester.unwrap_or(agent),
                 };
                 if !notice.agent_ids.iter().any(|id| id == target) {
                     notice.agent_ids.push(target.to_owned());
@@ -254,12 +247,16 @@ impl TurnService {
             }
             (Some(notice), actions)
         } else {
-            let evidence=match answer{
-                Some((mut text,true))=>{text.push_str("\n[Result truncated]");text}
-                Some((text,false))=>text,
-                None=>"Work ended without a final answer. Report the blocker or choose a different approach.".into(),
+            let action = match answer {
+                Some((mut text, truncated)) => {
+                    if truncated {
+                        text.push_str("\n[Result truncated]");
+                    }
+                    Action::Finish(text, files)
+                }
+                None => Action::Fail("Work ended without a final answer."),
             };
-            (None, vec![Action::Finish(evidence, files)])
+            (None, vec![action])
         };
         // A changed revision or membership invalidates the whole action batch.
         // Settle the original request instead of retrying a stale decision forever.
@@ -274,7 +271,8 @@ impl TurnService {
                         talos_error::ErrorCode::Conflict | talos_error::ErrorCode::PermissionDenied
                     ) =>
             {
-                let (mut failed, fallback) = primary_effect(None, peer);
+                let (mut failed, fallback) =
+                    primary_effect(Err("The Agent decision is no longer valid."), peer);
                 failed.request_id = Some(terminal.request.into());
                 routine = (None, None);
                 store

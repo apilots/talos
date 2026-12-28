@@ -9,6 +9,9 @@ mod exchange;
 mod stop;
 pub use commit::{Action, Terminal};
 
+// One decision can select at most eight Work items. Recall can replace older candidates.
+const RECENT_WORK_LIMIT: usize = 8;
+
 #[derive(Debug, sqlx::FromRow)]
 pub struct WorkRecord {
     pub work_id: String,
@@ -65,7 +68,7 @@ impl SqliteExecutionStore {
         turn: &talos_agent_api::AgentTurnRef,
     ) -> TalosResult<Collaboration> {
         let mut scope = self.collaboration(agent, request).await?;
-        if request.is_some() || scope.recent.len() < 20 {
+        if request.is_some() || scope.recent.len() < RECENT_WORK_LIMIT {
             return Ok(scope);
         }
         let input: Option<String> = sqlx::query_scalar(
@@ -126,7 +129,7 @@ impl SqliteExecutionStore {
             .recent
             .retain(|w| !matches.iter().any(|m| m.work_id == w.work_id));
         matches.append(&mut scope.recent);
-        matches.truncate(20);
+        matches.truncate(RECENT_WORK_LIMIT);
         scope.recent = matches;
         Ok(scope)
     }
@@ -190,8 +193,8 @@ impl SqliteExecutionStore {
              FROM agent_work w LEFT JOIN agent_operations origin ON origin.operation_id=w.request_id AND origin.purpose='request'
              WHERE w.owner_id=? AND origin.sender IS ?
                AND (origin.state IS NOT 'admitted' OR origin.operation_id=?)
-             ORDER BY w.updated_at DESC,w.work_id LIMIT 20",
-        ).bind(agent).bind(ancestors.first()).bind(request).fetch_all(&self.pool).await.map_err(database_error)?;
+             ORDER BY (w.request_id=?3) DESC,w.updated_at DESC,w.work_id LIMIT ?4",
+        ).bind(agent).bind(ancestors.first()).bind(request).bind(RECENT_WORK_LIMIT as i64).fetch_all(&self.pool).await.map_err(database_error)?;
         Ok(Collaboration {
             question_from: None,
             peers,

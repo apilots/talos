@@ -69,6 +69,7 @@ async fn session_projection_preserves_ordinary_wire_and_retired_personal_identit
 
 #[test]
 fn ordinary_acp_selection_uses_the_bound_catalog_and_its_default() {
+    use crate::sessions::SessionService;
     use talos_config::ReasoningEffort;
     use talos_types::{ModelInfo, ModelListResponse, ReasoningReset};
 
@@ -115,6 +116,21 @@ fn ordinary_acp_selection_uses_the_bound_catalog_and_its_default() {
             .unwrap_err()
             .is_code(talos_error::ErrorCode::InvalidRequest));
     }
+
+    // A saved Agent selection may predate discovery of the model's mandatory effort.
+    let inherited = SessionService::inherited_selection(&catalog, selection("two", None));
+    assert_eq!(inherited, selection("two", Some(ReasoningEffort::High)));
+    assert!(resolve(catalog.clone(), &inherited).is_ok());
+    let explicit = selection("two", Some(ReasoningEffort::Max));
+    assert_eq!(
+        SessionService::inherited_selection(&catalog, explicit.clone()),
+        explicit
+    );
+
+    // An absent options map is not a Provider-managed choice, even with a matching ID.
+    let foreign = ModelSelection::without_reasoning(inherited.model_ref);
+    let foreign = SessionService::inherited_selection(&catalog, foreign);
+    assert!(resolve(catalog.clone(), &foreign).is_err());
 
     catalog.models.clear();
     assert!(resolve(catalog.clone(), &catalog.default_model_selection).is_ok());

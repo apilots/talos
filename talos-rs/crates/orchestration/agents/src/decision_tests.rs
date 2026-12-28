@@ -47,6 +47,7 @@ fn a_peer_can_ask_its_requester_but_cannot_delegate_back_or_invent_authority() {
         r#"{"v":1,"action":"continue","tasks":[{"workId":"foreign","revision":1,"objective":"run"}]}"#,
     ] {
         assert!(context.decide(invalid).is_err());
+        assert!(context.decide(&format!("```json\n{invalid}\n```")).is_err());
     }
 }
 
@@ -81,4 +82,40 @@ fn review_requires_a_visible_completed_revision_and_never_grants_approval() {
     }
     context.recent_work[0].outcome = None;
     assert!(context.decide(request).is_err());
+}
+
+#[test]
+fn only_one_complete_json_fence_can_be_removed_from_a_decision() {
+    let context = DecisionContext {
+        agent_id: "linus",
+        question_from: None,
+        requester: None,
+        peers: vec![],
+        ancestors: &[],
+        recent_work: vec![],
+    };
+    let reply = r#"{"v":1,"action":"reply","text":"Done","fileIds":["sent"]}"#;
+    let fenced = format!("```json\n{reply}\n```");
+    for output in [
+        fenced.clone(),
+        format!("  ```\n{reply}\n```\n"),
+        format!("```JSON\r\n{reply}\r\n```"),
+    ] {
+        let decision = context.decide(&output).unwrap();
+        assert!(matches!(&decision, Decision::Reply { text, .. } if text == "Done"));
+        assert!(decision.files_allowed(&["sent".into()]));
+        assert!(!decision.files_allowed(&[]));
+    }
+    for invalid in [
+        format!("Example:\n{fenced}"),
+        format!("{fenced}\nDone"),
+        format!("{fenced}\n{fenced}"),
+        format!("```json\n{fenced}\n```"),
+        format!("```json\n{reply}\n{reply}\n```"),
+        format!("```json\n{reply}"),
+        format!("```js\n{reply}\n```"),
+        format!("```{reply}```"),
+    ] {
+        assert!(context.decide(&invalid).is_err(), "{invalid}");
+    }
 }

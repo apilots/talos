@@ -328,6 +328,7 @@ homes. Scripted MockLLM responses require no Provider credentials.
 - `05_coordination` checks clarification, review revisions, Team boundaries and attachment authorization.
 - `06_execution` checks parallel Work admission, cancellation and partial failures.
 - `07_routines` checks Goal settlement through Work and Loop control on the Primary Session.
+- `08_approval` checks delegated Bash approvals, invalid action IDs, late approvals after cancellation, allow-once and denial side effects, and Work privacy.
 
 Live ACP interoperability requires separate acceptance.
 

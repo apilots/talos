@@ -1,9 +1,10 @@
 """Exercise parallel Work admission, cancellation and peer failure through the product API."""
 import asyncio
+import json
 import threading
 import time
 
-from agent_team import create, finished, work
+from agent_team import context, create, finished, outcome, work
 from e2e_net import require
 
 
@@ -76,8 +77,11 @@ async def execution(rpc, steps):
             "Cancelled Work still has an active Turn")
 
     def failure_summary(text):
-        require("peer-success" in text and "could not complete" in text,
-                "The join lost the peer failure or successful result")
+        require(context(text)["agentId"] == "lead", "Results went to the wrong Agent")
+        records = json.loads(text.strip().splitlines()[-1])
+        require([(r["agentId"], r["status"]) for r in records] ==
+                [("maker", "completed"), ("broken", "failed")], "Peer statuses were lost")
+        require(records[0]["result"] == "peer-success", "Missing successful result")
         return {"action": "reply", "text": "failure-reported"}
 
     steps.extend([
@@ -88,5 +92,6 @@ async def execution(rpc, steps):
         ("peer-bad", "invalid decision"),
         ("peer-success", failure_summary),
     ])
-    await send("failure-start")
-    await finished(rpc, session, "failure-reported")
+    turn = await send("failure-start")
+    reply = await outcome(rpc, session, turn["turnId"], "reply")
+    require(reply["text"] == "failure-reported", "Wrong final reply")

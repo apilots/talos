@@ -123,6 +123,19 @@ impl DecisionContext<'_> {
     }
 
     pub fn decide(&self, output: &str) -> TalosResult<Decision> {
+        // Remove at most one complete Markdown wrapper before validating the decision once.
+        let output = output.trim_matches([' ', '\t', '\r', '\n']);
+        let output = if let Some(fenced) = output.strip_prefix("```") {
+            let (language, rest) = fenced.split_once('\n').ok_or_else(invalid)?;
+            let (body, closing) = rest.rsplit_once('\n').ok_or_else(invalid)?;
+            let language = language.trim();
+            if closing != "```" || !(language.is_empty() || language.eq_ignore_ascii_case("json")) {
+                return Err(invalid());
+            }
+            body
+        } else {
+            output
+        };
         let mut value: serde_json::Value = serde_json::from_str(output).map_err(|_| invalid())?;
         if value
             .as_object_mut()
