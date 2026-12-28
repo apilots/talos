@@ -1,0 +1,176 @@
+import ExecutionFeature
+import TalosModels
+
+struct TeamContact: Identifiable, Equatable {
+    let receipt: AgentReceipt
+    let peer: String
+    var id: String { "\(receipt.requestID.utf8.count):\(receipt.requestID):\(peer)" }
+
+    static func contacts(_ receipts: [AgentReceipt], member: String) -> [Self] {
+        var seen = Set<String>()
+        return receipts.flatMap { receipt -> [Self] in
+            guard ["activity", "handoff"].contains(receipt.kind), !receipt.requestID.isEmpty else { return [] }
+            return receipt.agentIDs.compactMap { id in
+                let contact = Self(receipt: receipt, peer: id)
+                guard id != member, !id.isEmpty, seen.insert(contact.id).inserted else { return nil }
+                return contact
+            }
+        }
+    }
+}
+
+enum TeamChatItem: Identifiable {
+    case item(TurnActivityRow)
+    case contact(TeamContact)
+    case file(String)
+
+    var id: String {
+        switch self {
+        case .item(let item): item.id
+        case .contact(let contact): "contact:" + contact.id
+        case .file(let id): "file:" + id
+        }
+    }
+
+    static func replyStarts(_ items: [Self]) -> Set<String> {
+        TranscriptItem.replyStarts(items.flatMap { row -> [TranscriptItem] in
+            switch row {
+            case .item(.item(let item)): [item]
+            case .item(.activity(let activity)): activity.items
+            case .contact, .file: []
+            }
+        })
+    }
+
+    static func ordered(_ snapshot: SessionSnapshot, member: String) -> [Self] {
+        let items = TurnActivityRow.rows(TranscriptItem.ordered(snapshot), snapshot: snapshot)
+        var grouped = Dictionary(grouping: items, by: \.turnID)
+        let contacts = TeamContact.contacts(snapshot.agentReceipts, member: member)
+        var links = Dictionary(grouping: contacts, by: { $0.receipt.turnID })
+        var files = Dictionary(grouping: snapshot.agentReceipts.filter { !$0.fileIDs.isEmpty }, by: \.turnID)
+        var seen = Set<String>()
+        var result: [Self] = []
+        let turns = snapshot.completedTurnIDs + [snapshot.activeTurnID].compactMap { $0 } + snapshot.agentReceipts.map(\.turnID)
+        for turn in turns {
+            result += (grouped.removeValue(forKey: turn) ?? []).map(Self.item)
+            result += (links.removeValue(forKey: turn) ?? []).map(Self.contact)
+            for receipt in files.removeValue(forKey: turn) ?? [] {
+                for id in receipt.fileIDs where seen.insert(id).inserted { result.append(.file(id)) }
+            }
+        }
+        if !grouped.isEmpty {
+            for item in items {
+                if grouped[item.turnID] != nil { result.append(.item(item)) }
+            }
+        }
+        return result
+    }
+}
+
+#if os(iOS)
+import AgentsFeature
+import SwiftUI
+import TalosUI
+
+@MainActor
+struct TeamChatTranscript: View {
+    let context: TeamChatContext
+    let store: ConversationStore
+    let snapshot: SessionSnapshot
+    @Binding var preview: FilePreviewTarget?
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        if snapshot.olderCursor != nil {
+            Button(LocalizedStringKey(store.historyFailure ?? "加载更早的消息")) {
+                Task { await store.loadOlder() }
+            }.disabled(store.loadingHistory).font(.footnote)
+        }
+        let items = TeamChatItem.ordered(snapshot, member: context.member.id)
+        if items.isEmpty && snapshot.activeTurnID == nil && store.submittedText == nil {
+            VStack(spacing: 10) {
+                TeamMemberLabel(member: context.member)
+                Text(verbatim: context.member.description).foregroundStyle(TalosPalette.dim).font(.subheadline)
+            }.frame(maxWidth: .infinity).padding(.top, 46)
+        }
+        let starts = TeamChatItem.replyStarts(items)
+        ForEach(items) { item in
+            let startsReply = starts.contains(item.id)
+            switch item {
+            case .item(.item(let value)):
+                transcriptItem(value, startsReply: startsReply)
+            case .item(.activity(let activity)):
+                VStack(alignment: .leading, spacing: 2) {
+                    if startsReply { authorLabel }
+                    TurnActivityView(activity: activity, paused: store.processPaused) { value in
+                        transcriptItem(value, startsReply: false, grouped: true)
+                    }
+                }
+            case .contact(let contact):
+                if let id = store.sessionID {
+                    TeamContactLink(context: context, sessionID: id, contact: contact)
+                }
+            case .file(let id):
+                Button { preview = FilePreviewTarget(id: id) } label: {
+                    Label("查看文件", systemImage: "doc")
+                }
+            }
+        }
+    }
+
+    private var authorLabel: some View {
+        HStack(spacing: 7) {
+            TeamAvatar(member: context.member, size: 24)
+            Text(verbatim: context.member.name).font(.subheadline.weight(.semibold))
+                .foregroundStyle(TalosPalette.ink).lineLimit(1)
+        }
+    }
+
+    @ViewBuilder private func transcriptItem(_ item: TranscriptItem, startsReply: Bool, grouped: Bool = false) -> some View {
+        switch item {
+        case .message(let message):
+            if message.role == .user {
+                UserMessageView(message: message, store: store, preview: $preview)
+            } else if message.role == .assistant {
+                VStack(alignment: .leading, spacing: 5) {
+                    if startsReply { authorLabel }
+                    AssistantMarkdown(message.displayText(locale: locale)).equatable()
+                    if message.isFinalAnswer { ReplyFooter(message: message, team: true) }
+                }
+            } else {
+                Text(verbatim: message.displayText(locale: locale)).font(.footnote).foregroundStyle(.secondary)
+            }
+        case .execution(let execution):
+            VStack(alignment: .leading, spacing: 3) {
+                if startsReply { authorLabel }
+                ExecutionView(execution: execution,
+                              latest: execution.turnID == (snapshot.activeTurnID ?? snapshot.completedTurnIDs.last),
+                              grouped: grouped)
+            }
+        }
+    }
+}
+
+struct TeamContactLink: View {
+    let context: TeamChatContext
+    let sessionID: String
+    let contact: TeamContact
+
+    var body: some View {
+        NavigationLink {
+            TeamChatExchange(context: context, sessionID: sessionID, contact: contact)
+        } label: {
+            HStack(spacing: 7) {
+                Text(verbatim: context.member.name)
+                Image(systemName: contact.receipt.kind == "handoff" ? "arrow.right" : "arrow.left.arrow.right")
+                Text(verbatim: context.name(contact.peer))
+                if let date = contact.receipt.occurredAt { Text(date, style: .time).monospacedDigit() }
+                Image(systemName: "chevron.forward").font(.caption2)
+            }
+            .font(.footnote).foregroundStyle(TalosPalette.dim)
+            .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("team.chat.exchange.\(contact.receipt.requestID).\(contact.peer)")
+    }
+}
+#endif

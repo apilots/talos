@@ -1,0 +1,159 @@
+import Foundation
+import TalosModels
+import Testing
+@testable import AgentsFeature
+
+@MainActor
+struct TeamStoreTests {
+    let team = AgentTeam(id: "ops", nodeID: "node", name: "Operations", isDefault: true)
+    let leader = AgentMember(id: "owner", nodeID: "node", userID: "user", name: "Nova", teamID: "ops",
+                             isLeader: true, providerKind: "kernel", enabled: true, available: true, system: false,
+                             conversationSessionID: "primary", description: "监控", definitionRevision: 7, metadataRevision: 4)
+    let model = SessionModel(provider: "sample", modelID: "fast", name: "Fast", efforts: ["high", "low"],
+                             defaultEffort: "low")
+
+    private func store(_ service: TeamListFixture) -> TeamStore {
+        let value = TeamStore(service: service, sessions: service, computerName: "Host", isCurrent: { true },
+                              explain: { _, fallback in fallback })
+        value.setReady(true)
+        return value
+    }
+
+    @Test func directoryFiltersForeignRowsAndVerifiesBoundSessionBeforeShowingPublicReply() async {
+        let foreign = AgentMember(id: "other", nodeID: "different", userID: "user", name: "Other", teamID: "ops",
+                                  isLeader: false, providerKind: "kernel", enabled: true, available: true, system: false,
+                                  conversationSessionID: "private")
+        let service = TeamListFixture(teams: [team], members: [leader, foreign],
+                                      verified: .init(id: "primary", title: "Main", lastActivity: Date(),
+                                                      hasActiveTurn: true, providerKind: "kernel"),
+                                      snapshot: .init(messages: [
+                                        .init(id: "1", role: .assistant, text: "Older reply"),
+                                        .init(id: "2", role: .assistant, text: "Latest reply"),
+                                        .init(id: "3", role: .user, text: "Private request"),
+                                        .init(id: "4", role: .system, text: "System data")
+                                      ], waitingForInput: true))
+        let store = store(service)
+        await store.load()
+        #expect(store.roster(team) == [leader])
+        #expect(store.matches(team, query: "nOV") == [leader])
+        #expect(store.matches(team, query: "监控") == [leader])
+        #expect(store.matches(team, query: "Other").isEmpty)
+        #expect(store.previews[leader.id]?.reply == "Latest reply")
+        #expect(store.previews[leader.id]?.pending == true)
+        #expect(await service.snapshots == ["primary"])
+        await service.setError(.forbidden)
+        await store.load()
+        #expect(store.failure != nil && !store.canEdit)
+        #expect(store.teams.isEmpty && store.previews.isEmpty)
+        await service.setError(nil)
+        await store.load(detail: team)
+        #expect(store.canEdit && store.roster(team) == [leader])
+    }
+
+    @Test func expiredLoginDuringPreviewClearsPreviouslyLoadedDirectory() async {
+        let directory = TeamListFixture(teams: [team], members: [leader],
+                                        verified: .init(id: "primary", title: "Main", lastActivity: Date(),
+                                                        hasActiveTurn: true, providerKind: "kernel"))
+        let sessions = TeamListFixture()
+        await sessions.setError(.unauthorized)
+        var failure: ServiceError?
+        let store = TeamStore(service: directory, sessions: sessions, computerName: "Host", isCurrent: { true },
+                              explain: { failure = $0 as? ServiceError; return $1 })
+        store.setReady(true)
+        await store.load()
+        #expect(failure == .unauthorized)
+        #expect(store.teams.isEmpty && store.members.isEmpty && !store.canEdit)
+    }
+
+    @Test func unverifiedConversationNeverLoadsHistory() async {
+        let service = TeamListFixture(teams: [team], members: [leader])
+        let store = store(service)
+        await store.load(detail: team)
+        #expect(await service.snapshots.isEmpty)
+        #expect(store.previews.isEmpty)
+        #expect(store.roster(team) == [leader])
+    }
+
+    @Test func interruptionInvalidatesWriteAndRequiresReconciliation() async {
+        let store = store(TeamListFixture(teams: [team]))
+        await store.load()
+        let result = await store.save {
+            store.setReady(false)
+            store.setReady(true)
+            return team
+        }
+        #expect(result == nil && store.editFailure != nil)
+        store.beginEditing()
+        #expect(store.editFailure == nil)
+    }
+
+    @Test func providerSwitchPreservesNameAndIdentityAndRejectsStaleCatalog() {
+        var draft = TeamMemberDraft(nil)
+        #expect(!draft.valid)
+        draft.value.name = "Nova"
+        let id = draft.value.agentID
+        #expect(draft.valid && draft.value.providerKind == "kernel" && draft.value.modelID == nil)
+        let catalog = SessionCatalog(choices: [.init(model: model, toggle: false, reset: .required)],
+                                     permissionModes: [], defaultMode: nil)
+        draft.apply(catalog, provider: "kernel")
+        draft.selectModel(model.id)
+        #expect(draft.value.effort == "low" && draft.valid)
+        draft.value.effort = nil
+        #expect(!draft.valid)
+        draft.value.effort = "high"
+        draft.selectProvider("codex")
+        draft.apply(catalog, provider: "kernel")
+        #expect(draft.choices.isEmpty && draft.value.modelID == nil && draft.value.effort == nil)
+        #expect(draft.value.name == "Nova" && draft.value.agentID == id && draft.valid)
+    }
+
+    @Test func memberNameUsesTheSameUnicodeScalarLimitAsTheComputer() {
+        var draft = TeamMemberDraft(nil)
+        draft.value.name = String(repeating: "👋🏽", count: 128)
+        #expect(draft.valid)
+        draft.value.name += "a"
+        #expect(!draft.valid)
+        draft.value.name = "   "
+        #expect(!draft.valid)
+    }
+
+    @Test func avatarPreviewRequiresMatchingAccountAndComputer() async {
+        let store = store(TeamListFixture())
+        func member(_ fileID: String) -> AgentMember {
+            AgentMember(id: "owner", nodeID: "node", userID: "user", name: "Nova", teamID: "ops",
+                        isLeader: true, providerKind: "kernel", enabled: true, available: true, system: false,
+                        avatar: .image(fileID: fileID))
+        }
+        #expect(await store.avatarImage(for: member("photo")) == Data([1]))
+        #expect(await store.avatarImage(for: member("other-user")) == nil)
+        #expect(await store.avatarImage(for: member("other-node")) == nil)
+        store.setReady(false)
+        #expect(await store.avatarImage(for: member("photo")) == nil)
+    }
+
+    @Test func memberEditingLocksProviderAndRetainsServerRevisions() {
+        var draft = TeamMemberDraft(leader)
+        draft.selectProvider("codex")
+        draft.value.name = "Team lead"
+        #expect(draft.value.providerKind == "kernel")
+        #expect(draft.value.agentID == leader.id)
+        #expect(draft.original?.definitionRevision == 7 && draft.original?.metadataRevision == 4)
+    }
+}
+
+extension TeamListFixture: AttachmentPreviewServing {
+    func uploadAttachment(filename: String, data: Data, projectID: String?,
+                          progress: (@Sendable (Int64, Int64) -> Void)?) throws -> SessionAttachment {
+        throw ServiceError.invalidRequest
+    }
+
+    func attachments(projectID: String?, cursor: String?) throws -> AttachmentPage { throw ServiceError.invalidRequest }
+
+    func attachment(fileID: String, projectID: String?) -> SessionAttachment {
+        .init(id: fileID, userID: fileID == "other-user" ? "other" : "user",
+              computerID: fileID == "other-node" ? "other" : "node", projectID: nil,
+              filename: "avatar.png", mimeType: "image/png", sizeBytes: 1)
+    }
+
+    func preview(_ file: SessionAttachment, projectID: String?) -> AttachmentPreview { .image(Data([1])) }
+}

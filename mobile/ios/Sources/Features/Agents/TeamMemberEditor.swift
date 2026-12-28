@@ -1,0 +1,229 @@
+#if os(iOS)
+import SwiftUI
+import TalosModels
+import TalosUI
+
+@MainActor
+struct TeamMemberEditor: View {
+    let store: TeamStore
+    let team: AgentTeam
+    let member: AgentMember?
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: TeamMemberDraft
+    @State private var providers: [AgentProvider] = []
+    @State private var loading = true
+    @State private var failure: String?
+    @State private var retry = 0
+    @State private var verified = false
+    @State private var loadedDetail = false
+
+    init(store: TeamStore, team: AgentTeam, member: AgentMember?) {
+        self.store = store
+        self.team = team
+        self.member = member
+        _draft = State(initialValue: TeamMemberDraft(member))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                identity
+                configuration
+                if loading { ProgressView() }
+                if let failure {
+                    Text(LocalizedStringKey(failure)).foregroundStyle(TalosPalette.muted)
+                    Button("重试") { retry += 1 }
+                }
+                if let error = store.editFailure { Text(LocalizedStringKey(error)) }
+                if !store.ready { Text("电脑已断开连接。") }
+            }
+            .scrollContentBackground(.hidden).background(TalosPalette.panel)
+            .disabled(store.saving)
+            .navigationTitle(member == nil ? "添加成员" : "编辑成员")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }.disabled(store.saving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if store.saving { ProgressView() }
+                    else {
+                        Button("保存") { Task { await save() } }
+                            .disabled(!canSave)
+                            .accessibilityIdentifier("teams.saveMember")
+                    }
+                }
+            }
+        }
+        .interactiveDismissDisabled(store.saving)
+        .scrollDismissesKeyboard(.interactively)
+        .task(id: Request(provider: draft.value.providerKind, retry: retry, ready: store.ready)) {
+            await load()
+        }
+    }
+
+    private var identity: some View {
+        Section {
+            Label(store.computerName, systemImage: "laptopcomputer").foregroundStyle(TalosPalette.muted)
+            Label(team.name, systemImage: "person.3").foregroundStyle(TalosPalette.muted)
+            HStack {
+                Menu {
+                    ForEach(Self.faces, id: \.shape) { face in
+                        Button { draft.value.avatar = .preset(shape: face.shape, color: face.color) } label: {
+                            Label { Text(face.label) } icon: {
+                                TeamAvatar(avatar: .preset(shape: face.shape, color: face.color), size: 32)
+                            }
+                        }
+                    }
+                } label: { TeamAvatar(avatar: draft.value.avatar, size: 48, owner: member) }
+                .accessibilityLabel("选择头像")
+                TextField("成员名称", text: $draft.value.name)
+                    .accessibilityIdentifier("teams.memberName")
+            }
+            TextField("简介（可选）", text: $draft.value.description, axis: .vertical).lineLimit(1...5)
+            if member != nil { Toggle("启用", isOn: $draft.value.enabled) }
+        } footer: {
+            if draft.trimmedName.unicodeScalars.count > 256 { Text("成员名称最多 256 个字符。") }
+        }
+        .listRowBackground(TalosPalette.light)
+        .disabled(member != nil && !loadedDetail)
+    }
+
+    private struct Face {
+        let shape: String
+        let color: String
+        let label: LocalizedStringKey
+    }
+    private static let faces = [
+        Face(shape: "orbit", color: "blue", label: "蓝色圆形"),
+        Face(shape: "clover", color: "orange", label: "橙色云朵"),
+        Face(shape: "arch", color: "mint", label: "绿色拱门"),
+        Face(shape: "petal", color: "lilac", label: "紫色星星"),
+        Face(shape: "capsule", color: "red", label: "红色方块"),
+        Face(shape: "hex", color: "ink", label: "墨色六边形")
+    ]
+
+    private var configuration: some View {
+        Section {
+            if let member {
+                LabeledContent("Agent Provider") {
+                    Text(verbatim: member.providerKind == "kernel" ? "Talos" : member.providerKind)
+                }
+            } else if !providers.isEmpty {
+                Picker("Agent Provider", selection: Binding(get: { draft.value.providerKind },
+                                                           set: { draft.selectProvider($0) })) {
+                    ForEach(providers) { provider in Text(verbatim: provider.name).tag(provider.id) }
+                }
+                .accessibilityIdentifier("teams.provider")
+            }
+            if !draft.choices.isEmpty || draft.value.modelID != nil {
+                Picker("模型", selection: Binding(get: { draft.value.modelID }, set: { draft.selectModel($0) })) {
+                    Text("默认").tag(String?.none)
+                    if let id = draft.value.modelID, draft.selected == nil { Text("不可用").tag(Optional(id)) }
+                    ForEach(draft.choices) { choice in
+                        Text(verbatim: choice.model.name).tag(Optional(choice.id))
+                    }
+                }
+                .pickerStyle(.navigationLink).accessibilityIdentifier("teams.model")
+                if let selected = draft.selected, !selected.model.efforts.isEmpty {
+                    Picker("推理强度", selection: $draft.value.effort) {
+                        if selected.reset != .required {
+                            Text(selected.reset == .inherit ? "默认" : "关").tag(String?.none)
+                        }
+                        ForEach(selected.model.efforts, id: \.self) { effort in
+                            let label = selected.toggle ? talosLocalized("开") : effortName(effort)
+                            Text(verbatim: label).tag(Optional(effort))
+                        }
+                    }
+                    .accessibilityIdentifier("teams.effort")
+                }
+            }
+        }
+        .listRowBackground(TalosPalette.light)
+    }
+
+    private func effortName(_ effort: String) -> String {
+        ["low": talosLocalized("低"), "light": talosLocalized("低"), "medium": talosLocalized("中"),
+         "high": talosLocalized("高"), "xhigh": talosLocalized("极高"), "max": talosLocalized("最高")][effort] ?? effort
+    }
+
+    private struct Request: Equatable {
+        let provider: String
+        let retry: Int
+        let ready: Bool
+    }
+
+    private var canSave: Bool {
+        store.canEdit && draft.valid && verified && !loading && store.editFailure == nil
+            && (member != nil || providers.contains { $0.id == draft.value.providerKind })
+    }
+
+    private func load() async {
+        guard store.current else { return }
+        loading = true
+        verified = false
+        failure = nil
+        defer { if !Task.isCancelled { loading = false } }
+        do {
+            if let member {
+                let detail = try await store.service.agentMember(agentID: member.id)
+                guard store.current else { return }
+                guard detail.teamID == team.id, detail.nodeID == team.nodeID, detail.id == member.id,
+                      detail.userID == member.userID, detail.providerKind == member.providerKind else {
+                    failure = "成员已更改，请重新打开。"
+                    verified = false
+                    return
+                }
+                if let original = draft.original, loadedDetail {
+                    guard original.definitionRevision == detail.definitionRevision,
+                          original.metadataRevision == detail.metadataRevision else {
+                        failure = "成员已更改，请重新打开。"
+                        return
+                    }
+                } else {
+                    draft = TeamMemberDraft(detail)
+                    loadedDetail = true
+                }
+                verified = true
+            } else {
+                let available = try await store.sessions.providers()
+                guard store.current else { return }
+                providers = available
+                guard let first = available.first else {
+                    failure = "没有可用的 Agent Provider。"
+                    verified = false
+                    return
+                }
+                if !available.contains(where: { $0.id == draft.value.providerKind }) {
+                    draft.selectProvider(first.id)
+                    return
+                }
+                verified = true
+            }
+            let provider = draft.value.providerKind
+            let catalog: SessionCatalog
+            if let member { catalog = try await store.service.agentCatalog(agentID: member.id) }
+            else { catalog = try await store.service.sessionCatalog(provider: provider) }
+            guard store.current else { return }
+            draft.apply(catalog, provider: provider)
+        } catch {
+            guard store.current else { return }
+            if draft.value.modelID != nil || member != nil { verified = false }
+            failure = store.explain(error, "暂时无法加载成员设置。")
+        }
+    }
+
+    private func save() async {
+        guard canSave else { return }
+        var value = draft.value
+        value.name = draft.trimmedName
+        let result = await store.save {
+            if let original = draft.original {
+                return try await store.service.updateAgent(original, draft: value)
+            }
+            return try await store.service.createAgent(teamID: team.id, draft: value)
+        }
+        if result != nil { dismiss() }
+    }
+}
+#endif

@@ -1,0 +1,331 @@
+import Foundation
+import SessionStorage
+import TalosModels
+import Testing
+@testable import SessionsFeature
+
+private actor RunningChat: SessionServing, FollowUpServing, SessionHistoryServing, UserQueueControlling {
+    var route: FollowUpRoute = .steer
+    var attempts = [FollowUpRoute]()
+    var fail = false
+    let state: SessionSnapshot
+
+    init(waiting: Bool, active: Bool = true) {
+        state = SessionSnapshot(messages: [.init(id: "a", role: .user, text: "a", turnID: "a")],
+                                activeTurnID: active ? "active" : nil, waitingForInput: waiting, lastEventID: "latest",
+                                completedTurnIDs: ["a"], historyGeneration: 2, olderCursor: "previous",
+                                acceptsSteering: true)
+    }
+
+    func loseReceipt() { fail = true }
+    func changePolicy() { route = .queue }
+    func snapshot(sessionID: String) async throws -> SessionSnapshot { state }
+
+    nonisolated func updates(sessionID: String, after: String?) -> AsyncThrowingStream<SessionSnapshot, Error> {
+        AsyncThrowingStream { _ in }
+    }
+
+    func olderHistory(sessionID: String, cursor: String) async throws -> SessionSnapshot {
+        #expect(cursor == "previous")
+        return .init(messages: [.init(id: "x", role: .user, text: "x", turnID: "x")],
+                     lastEventID: "old", completedTurnIDs: ["x"], historyGeneration: 2)
+    }
+
+    func followUpRoute(provider: String) async throws -> FollowUpRoute { route }
+    private var queue = [QueuedInput]()
+    private(set) var removed = [String]()
+    func replaceQueue(_ inputs: [QueuedInput]) { queue = inputs }
+    func queuedInputs(sessionID: String) async throws -> [QueuedInput] { queue }
+    func supportsQueueSteering(provider: String) async -> Bool { provider == "kernel" }
+
+    func userQueuedInputs(sessionID: String) async throws -> [UserQueueItem] {
+        queue.map { UserQueueItem(input: $0, canSteer: $0.id != "skill") }
+    }
+
+    func changeQueuedInput(sessionID: String, input: QueuedInput, action: UserQueueAction) async throws {
+        #expect(sessionID == "chat")
+        guard !fail, let index = queue.firstIndex(of: input) else { throw ServiceError.network }
+        switch action {
+        case .edit(let text): queue[index] = .init(id: input.id, text: text)
+        case .swap(let other):
+            let target = try #require(queue.firstIndex(of: other))
+            queue.swapAt(index, target)
+        case .steer, .start: queue.remove(at: index)
+        }
+    }
+
+    func deleteQueuedInput(sessionID: String, messageID: String) async throws -> [QueuedInput] {
+        #expect(sessionID == "chat")
+        removed.append(messageID)
+        if fail { throw ServiceError.network }
+        queue.removeAll { $0.id == messageID }
+        return queue
+    }
+    func followUp(_ request: TurnSubmission, route: FollowUpRoute) async throws -> FollowUpReceipt {
+        #expect(request.followUpTurnID == "active")
+        #expect(request.sessionID == "chat")
+        attempts.append(route)
+        if fail { throw ServiceError.network }
+        guard route == .queue else { return .steered(messageID: "sent") }
+        queue.append(.init(id: request.requestID, text: request.text))
+        return .queued(queue + [.init(id: "loop", text: "scheduled")])
+    }
+
+    func models(provider: String) async throws -> [SessionModel] { [] }
+    func providers() async throws -> [AgentProvider] { [] }
+    func list(cursor: String?) async throws -> SessionPage { .init(sessions: []) }
+    func interrupt(sessionID: String, turnID: String) async throws { throw ServiceError.invalidRequest }
+    func start(_ submission: TurnSubmission) async throws -> TurnAdmission {
+        Issue.record("Follow-ups must never use turn/start")
+        throw ServiceError.invalidRequest
+    }
+}
+
+@MainActor
+struct ChatFollowUpTests {
+    private let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    private let session = SessionSummary(id: "chat", title: "Chat", lastActivity: .now,
+                                         hasActiveTurn: true, providerKind: "kernel")
+
+    private func scope(_ service: RunningChat) -> SessionScope {
+        SessionScope(service: service, drafts: SessionDraftStore(userID: "u", computerID: "c", root: root),
+                     computerName: "Mac", onUnauthorized: {}, onUnavailable: {})
+    }
+
+    private func open(_ service: RunningChat) async throws -> ConversationStore {
+        let chat = ConversationStore(scope: scope(service), session: session)
+        let observation = Task { await chat.observe() }
+        defer { observation.cancel() }
+        for _ in 0..<100 where chat.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(chat.snapshot != nil)
+        await chat.refreshFollowUps()
+        return chat
+    }
+
+    @Test(arguments: [true, false])
+    func pendingInputAlwaysQueues(waiting: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = RunningChat(waiting: waiting)
+        let chat = try await open(service)
+        chat.setText("next")
+        #expect(chat.canSend)
+        await chat.send()
+        #expect(await service.attempts == [waiting ? .queue : .steer])
+        #expect(chat.draft.text.isEmpty)
+        #expect(chat.queue.map(\.text) == (waiting ? ["next"] : []))
+        #expect(chat.followUpReceipt != nil)
+    }
+
+    @Test(arguments: ["ordinary", "project", "primary"])
+    func repeatedFollowUpsReflectServerOrderAndDrainAfterReconnect(kind: String) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = RunningChat(waiting: false)
+        await service.changePolicy()
+        let project = kind == "project" ? SessionProject(id: "project", name: "Test") : nil
+        let summary = SessionSummary(id: "chat", title: "Chat", lastActivity: .now,
+                                     hasActiveTurn: true, providerKind: "kernel", projectID: project?.id)
+        let chat = ConversationStore(scope: scope(service), session: summary, project: project,
+                                     primaryAgentID: kind == "primary" ? "agent" : nil)
+
+        func reconnect() async throws {
+            let oldKey = chat.queueKey
+            let observation = Task { await chat.observe() }
+            defer { observation.cancel() }
+            for _ in 0..<100 where chat.queueKey == nil || chat.queueKey == oldKey {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            try #require(chat.queueKey != nil && chat.queueKey != oldKey)
+            await chat.observeQueue()
+        }
+
+        try await reconnect()
+        let messages = ["one", "two", "two", "four"]
+        for text in messages {
+            chat.setText(text)
+            try #require(chat.canSend)
+            await chat.send()
+            try await reconnect()
+        }
+        #expect(chat.queue.map(\.text) == messages)
+        #expect(Set(chat.queue.map(\.id)).count == 4)
+        chat.setText("draft")
+        await service.replaceQueue([])
+        try await reconnect()
+        #expect(chat.queue.isEmpty)
+        #expect(chat.draft.text == "draft")
+    }
+
+    @Test func readOnlyChildNeverLoadsParentQueue() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = RunningChat(waiting: true)
+        await service.replaceQueue([QueuedInput(id: "parent", text: "next")])
+        let child = SessionChild(id: "child", path: "child", status: .running, statusAt: .now)
+        let chat = ConversationStore(scope: scope(service), session: session, child: child)
+        let observation = Task { await chat.observe() }
+        defer { observation.cancel() }
+        for _ in 0..<100 where chat.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(chat.snapshot != nil)
+        await chat.refreshFollowUps()
+        #expect(chat.queueKey == nil)
+        #expect(chat.queue.isEmpty && !chat.canRecall && !chat.canSend)
+    }
+
+    @Test func queueActionsRespectTurnStateAndPreserveUnsentDraft() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = RunningChat(waiting: false)
+        let first = QueuedInput(id: "first", text: "before")
+        let second = QueuedInput(id: "second", text: "second")
+        let skill = QueuedInput(id: "skill", text: "skill")
+        await service.replaceQueue([first, second, skill])
+        let chat = try await open(service)
+        chat.setText("draft")
+        #expect(await chat.changeQueue(first, action: .start) == false)
+        #expect(await chat.changeQueue(first, action: .swap(skill)) == false)
+        #expect(await chat.changeQueue(first, action: .swap(second)))
+        #expect(chat.queue == [second, first, skill])
+        #expect(await chat.changeQueue(first, action: .edit("after")))
+        #expect(chat.queue.map(\.text) == ["second", "after", "skill"])
+        #expect(await chat.changeQueue(skill, action: .steer(turnID: "active")) == false)
+        #expect(await chat.changeQueue(second, action: .steer(turnID: "stale")) == false)
+        #expect(await chat.changeQueue(second, action: .steer(turnID: "active")))
+        #expect(chat.queue.map(\.text) == ["after", "skill"])
+        await service.loseReceipt()
+        #expect(await chat.changeQueue(skill, action: .edit("rejected")) == false)
+        #expect(chat.actionFailure != nil && !chat.changingQueue)
+        #expect(chat.queue.last == skill && chat.draft.text == "draft")
+    }
+
+    @Test func idleQueueStartsOnlyTheSelectedMessage() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = RunningChat(waiting: false, active: false)
+        let first = QueuedInput(id: "a", text: "a")
+        let second = QueuedInput(id: "b", text: "b")
+        await service.replaceQueue([first, second])
+        let chat = try await open(service)
+        #expect(await chat.changeQueue(second, action: .start))
+        #expect(chat.queue == [first] && chat.syncing)
+    }
+
+    @Test func recallRemovesOnlyTheConfirmedMessageAndPreservesDraft() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = RunningChat(waiting: true)
+        let first = QueuedInput(id: "first", text: "same")
+        let second = QueuedInput(id: "second", text: "same")
+        await service.replaceQueue([first, second])
+        let chat = try await open(service)
+        chat.setText("unsent")
+        await chat.recall(second)
+        await chat.recall(second)
+        #expect(chat.queue == [first])
+        #expect(chat.draft.text == "unsent")
+        #expect(await service.removed == ["second"])
+        #expect(chat.snapshot?.waitingForInput == true)
+    }
+
+    @Test func signedOutOwnerCannotRecallQueuedMessages() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = RunningChat(waiting: true)
+        let message = QueuedInput(id: "file", text: "")
+        await service.replaceQueue([message])
+        let chat = try await open(service)
+        try SessionDraftStore.removeAll(userID: "u", root: root)
+        await chat.recall(message)
+        #expect(!chat.canRecall)
+        #expect(await service.removed.isEmpty)
+    }
+
+    @Test func editedQueueAndRejectedRemovalAreReconciledWithoutRetry() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = RunningChat(waiting: true)
+        let first = QueuedInput(id: "q", text: "before")
+        let updated = QueuedInput(id: "q", text: "after")
+        await service.replaceQueue([first])
+        let chat = try await open(service)
+        await service.replaceQueue([updated])
+        await chat.recall(first)
+        #expect(chat.queue == [updated] && chat.actionFailure != nil)
+        #expect(await service.removed.isEmpty)
+        await service.loseReceipt()
+        await chat.recall(updated)
+        #expect(chat.queue == [updated] && chat.actionFailure != nil && !chat.recalling)
+        #expect(await service.removed == ["q"])
+    }
+
+    @Test func changedPolicyRequiresReviewAndUncertainQueueNeverReplays() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = RunningChat(waiting: false)
+        let chat = try await open(service)
+        await service.changePolicy()
+        chat.setText("follow-up")
+        await chat.send()
+        #expect(await service.attempts.isEmpty)
+        #expect(chat.followUpRoute == .queue)
+        await service.loseReceipt()
+        await chat.send()
+        let reopened = try await open(service)
+        #expect(reopened.draft.text == "follow-up")
+        #expect(!reopened.canSend)
+        await reopened.send()
+        #expect(await service.attempts == [.queue])
+        reopened.setText("edited")
+        #expect(reopened.canSend)
+    }
+
+    @Test func paginationPreservesLiveCursorAndDiscardsResetHistory() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = RunningChat(waiting: false)
+        let chat = try await open(service)
+        await chat.loadOlder()
+        let result = try #require(chat.snapshot)
+        #expect(result.lastEventID == "latest")
+        #expect(result.messages.map(\.id) == ["x", "a"])
+        #expect(result.olderCursor == nil)
+        let fresh = service.state
+        #expect(fresh.preservingHistory(from: result) == result)
+        let reset = SessionSnapshot(messages: [], completedTurnIDs: ["a"], historyGeneration: 3, olderCursor: "old")
+        #expect(reset.preservingHistory(from: result) == reset)
+    }
+
+    @Test func slidingHistoryKeepsReadingAnchorAndReplacesLiveTail() throws {
+        func page(_ turns: [String], active: String? = nil) -> SessionSnapshot {
+            .init(messages: turns.map { .init(id: $0, role: .assistant, text: $0, turnID: $0) },
+                  activeTurnID: active, completedTurnIDs: turns, historyGeneration: 3, olderCursor: "older")
+        }
+        let loaded = page(["a", "b", "c"], active: "d")
+        let anchor = try #require(loaded.messages.first { $0.id == "b" })
+        let refreshed = page(["c", "d"]).preservingHistory(from: loaded)
+        #expect(refreshed.messages == page(["a", "b", "c", "d"]).messages)
+        #expect(refreshed.messages.filter { $0.id == anchor.id } == [anchor])
+        #expect(refreshed.activeTurnID == nil)
+        let gap = page(["e", "f"])
+        #expect(gap.preservingHistory(from: refreshed) == gap)
+    }
+
+    @Test func draftModeIsExclusiveAndRemovingItPreservesText() {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let scope = scope(RunningChat(waiting: false))
+        var chat = ConversationStore(scope: scope, session: nil)
+        chat.setText("Check CI")
+        for mode: AutomationMode? in [.goal, .loop, .goal, nil] {
+            chat.selectMode(mode)
+            chat.flush()
+            chat = ConversationStore(scope: scope, session: nil)
+            #expect(chat.draft.mode == mode)
+            #expect(chat.draft.text == "Check CI")
+        }
+    }
+
+    @Test func scopesRestoreIndependentDrafts() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let chat = ConversationStore(scope: scope(RunningChat(waiting: false)), session: nil, initialMode: .loop)
+        chat.setText("ordinary")
+        let project = SessionProject(id: "p", name: "Test")
+        let scoped = try #require(chat.switching(to: project))
+        #expect(scoped.draft.mode == nil && scoped.draft.text.isEmpty)
+        scoped.setText("project")
+        let restored = try #require(scoped.switching(to: nil))
+        #expect(restored.draft.text == "ordinary" && restored.draft.mode == .loop)
+        #expect(restored.switching(to: project)?.draft.text == "project")
+        #expect(restored.switching(to: .init(id: "bad", name: "Bad", available: false)) == nil)
+    }
+}

@@ -1,0 +1,319 @@
+#if os(iOS)
+import AgentsFeature
+import ApprovalsFeature
+import AutomationFeature
+import ExecutionFeature
+import SwiftUI
+import TalosModels
+import TalosUI
+
+@MainActor
+struct TeamChatView: View {
+    let context: TeamChatContext
+    @Environment(\.sessionReady) private var ready
+    @Environment(\.scenePhase) private var phase
+    @State private var conversation: ConversationStore?
+    @State private var revision = 0
+    @State private var failure: String?
+    @State private var verified = false
+    @State private var established = false
+
+    init(scope: SessionScope, team: AgentTeam, members: [AgentMember], member: AgentMember) {
+        self.init(context: TeamChatContext(scope: scope, team: team, members: members, member: member))
+    }
+
+    init(context: TeamChatContext) {
+        self.context = context
+    }
+
+    var body: some View {
+        let active = ready && phase != .background
+        Group {
+            if let failure {
+                Button { revision += 1 } label: {
+                    Label(LocalizedStringKey(failure), systemImage: "arrow.clockwise")
+                }
+            } else if let conversation {
+                TeamThread(context: context, store: conversation,
+                           active: active && verified, established: established)
+            } else {
+                ProgressView()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(TalosPalette.base.ignoresSafeArea())
+        .navigationTitle(Text(verbatim: context.member.name))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .task(id: active ? revision : nil) {
+            verified = false
+            guard active else { return }
+            await load()
+        }
+        .onDisappear { verified = false }
+    }
+
+    private func load() async {
+        failure = nil
+        guard let id = context.member.conversationSessionID else {
+            failure = "此成员没有可用的对话。"
+            return
+        }
+        do {
+            let session = try await context.verify(sessionID: id)
+            guard !Task.isCancelled, context.scope.drafts.isCurrent else { return }
+            let member = context.member
+            let reserved = SessionSummary(id: id, title: member.name, lastActivity: member.lastActivity ?? .now,
+                                          hasActiveTurn: false, providerKind: member.providerKind)
+            let store = conversation ?? ConversationStore(scope: context.scope, session: session ?? reserved, primaryAgentID: member.id)
+            established = session != nil
+            if !established { store.prepareFirstContact() }
+            conversation = store
+            verified = true
+        } catch {
+            guard !Task.isCancelled, context.scope.drafts.isCurrent else { return }
+            failure = context.scope.explain(error, fallback: "无法验证成员会话，请重试。")
+        }
+    }
+}
+
+@MainActor
+private struct TeamThread: View {
+    let context: TeamChatContext
+    let store: ConversationStore
+    let active: Bool
+    let established: Bool
+    @State private var submission: Task<Void, Never>?
+    @State private var stopping = false
+    @State private var position: String?
+    @State private var peers = false
+    @State private var activity = false
+    @State private var showLibrary = false
+    @State private var preferences: SessionPreferences?
+    @State private var choosingModel = false
+    @State private var preferenceFailure: String?
+    @State private var preferenceRetry = 0
+    @State private var showWork = false
+    @State private var showRoutines = false
+    @State private var dock = ActivityDock()
+    @State private var delegations: [AgentDelegation] = []
+    @State private var delegationFailure: String?
+    @State private var preview: FilePreviewTarget?
+
+    private var running: Bool { store.snapshot?.activeTurnID != nil }
+    private var hasSession: Bool {
+        established || store.submittedText != nil || store.draft.pendingTurnID != nil ||
+            running || store.snapshot?.completedTurnIDs.isEmpty == false
+    }
+    private var connected: Bool { active && hasSession }
+    private var writable: Bool { context.member.enabled && context.member.available && active }
+
+    var body: some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    Text(verbatim: context.team.name + " · " + store.context)
+                        .font(.caption).foregroundStyle(TalosPalette.muted).frame(maxWidth: .infinity)
+                    if let snapshot = store.snapshot {
+                        TeamChatTranscript(context: context, store: store, snapshot: snapshot, preview: $preview)
+                    } else {
+                        if store.timelineFailure == nil { ProgressView().frame(maxWidth: .infinity) }
+                    }
+                    if let submitted = store.submittedText { UserBubble(text: submitted) }
+                    TeamChatDelegations(context: context, items: $delegations, failure: $delegationFailure,
+                                        active: connected)
+                    decision
+                    Color.clear.frame(height: 1).id("end")
+                }
+                .scrollTargetLayout()
+                .padding(.horizontal, 20).padding(.vertical, 14)
+            }
+            .modifier(TranscriptAnchor())
+            .scrollPosition(id: $position)
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: store.submittedText) { _, value in
+                if value != nil { reader.scrollTo("end", anchor: .bottom) }
+            }
+            .onChange(of: store.approval.current) { _, value in
+                if value != nil { reader.scrollTo("decision", anchor: .top) }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) { footer }
+        }
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Button { activity = true } label: {
+                    TeamMemberLabel(member: context.member)
+                }.accessibilityIdentifier("team.chat.activity")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("协作动态", systemImage: "waveform.path.ecg") { activity = true }
+                    Button("联系团队成员", systemImage: "person.2") { peers = true }
+                    Button("模型与推理强度", systemImage: "lock") { choosingModel = true }
+                        .disabled(!connected || store.sending)
+                    Button("资料库", systemImage: "books.vertical") { showLibrary = true }
+                        .accessibilityIdentifier("team.chat.library")
+                    Button("工作记录", systemImage: "briefcase") { showWork = true }
+                        .accessibilityIdentifier("team.chat.work")
+                    Button("例行任务", systemImage: "clock") { showRoutines = true }
+                        .accessibilityIdentifier("team.chat.routines")
+                    Button("刷新", systemImage: "arrow.clockwise") { reload() }
+                } label: {
+                    Image(systemName: "ellipsis.circle").accessibilityLabel("更多")
+                }.accessibilityIdentifier("team.chat.more")
+            }
+        }
+        .navigationDestination(isPresented: $showLibrary) {
+            TeamChatLibrary(context: context, established: hasSession)
+        }
+        .navigationDestination(isPresented: $showWork) { TeamChatWork(context: context) }
+        .navigationDestination(isPresented: $showRoutines) {
+            TeamChatRoutines(context: context, established: hasSession)
+        }
+        .navigationDestination(isPresented: $activity) {
+            TeamChatActivity(context: context, store: store, delegations: $delegations,
+                             failure: $delegationFailure, established: hasSession)
+        }
+        .sheet(isPresented: $peers) {
+            NavigationStack {
+                TeamChatPeers(context: context, store: store, enabled: writable)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("关闭") { peers = false }.accessibilityIdentifier("team.chat.closePeers")
+                        }
+                    }
+            }
+        }
+        .sheet(isPresented: $choosingModel) {
+            if let id = store.sessionID {
+                SessionPreferencesView(scope: store.scope, sessionID: id, provider: store.provider,
+                                       agentID: context.member.id, locked: !writable || running || store.syncing ||
+                                        store.snapshot == nil || store.draft.pending != nil, onUpdate: updatePreferences)
+            }
+        }
+        .task(id: active && !choosingModel ? [store.refreshID, preferenceRetry] : nil) {
+            guard active, !choosingModel, let id = store.sessionID,
+                  let service = store.scope.service as? any AgentPrimaryServing else { return }
+            do {
+                let value = try await service.agentPreferences(sessionID: id, provider: store.provider,
+                                                               agentID: context.member.id)
+                guard !Task.isCancelled, store.scope.drafts.isCurrent else { return }
+                updatePreferences(value)
+            } catch {
+                guard !Task.isCancelled, store.scope.drafts.isCurrent else { return }
+                store.updateAttachmentKinds([])
+                preferenceFailure = store.scope.explain(error, fallback: "无法读取会话设置。")
+            }
+        }
+        .sheet(item: $preview) {
+            FilePreviewSheet(scope: store.scope, projectID: store.projectID, target: $0)
+        }
+        .confirmationDialog("停止这项任务？", isPresented: $stopping, titleVisibility: .visible) {
+            Button("停止执行", role: .destructive) { submission = Task { await store.stop() } }
+        }
+        .activitySurface()
+        .task(id: connected ? store.refreshID : nil) {
+            guard connected else { return }
+            await store.observe()
+        }
+        .task(id: connected ? store.queueKey : nil) {
+            if connected { await store.observeQueue() }
+        }
+        .onChange(of: delegations) {
+            if connected && !running && !store.syncing { store.refresh() }
+        }
+        .onChange(of: active) { if !active { submission?.cancel(); store.flush() } }
+        .onDisappear { submission?.cancel(); store.flush() }
+    }
+
+    private func updatePreferences(_ value: SessionPreferences) {
+        preferenceFailure = nil
+        preferences = value
+        store.updateAttachmentKinds(value.selected.attachmentKinds)
+    }
+
+    @ViewBuilder private var decision: some View {
+        if let action = store.approval.current {
+            VStack(alignment: .leading) {
+                if store.approval.acknowledged {
+                    Text("已提交，等待电脑更新。").font(.footnote)
+                } else {
+                    if store.approval.error != nil {
+                        Text("提交结果未确认，已尝试刷新，请核对后再决定。").font(.footnote).foregroundStyle(.orange)
+                    }
+                    PendingActionView(action: action, submitting: store.approval.submitting, context: store.context) { response in
+                        submission = Task { await store.respond(to: action, with: response) }
+                    }
+                    .disabled(!active || store.syncing || store.sending || store.timelineFailure != nil || store.interrupting)
+                }
+            }.id("decision")
+        } else if store.snapshot?.waitingForInput == true {
+            Text("请在电脑上处理此请求。").font(.footnote)
+        }
+    }
+
+    private func reload() {
+        guard active else { return }
+        if store.draftFailure != nil { store.retryDraft() }
+        if hasSession { store.refresh() } else { store.prepareFirstContact() }
+    }
+
+    private var footer: some View {
+        VStack(spacing: 6) {
+            if let message = store.timelineFailure ?? store.draftFailure ?? store.actionFailure ?? store.followUpFailure {
+                Button { reload() } label: {
+                    Label(LocalizedStringKey(message), systemImage: "arrow.clockwise")
+                }.font(.footnote)
+            } else if store.draft.pending != nil && !store.sending {
+                Text("尚未确认送达，请检查连接后重试。").font(.footnote)
+            }
+            if running || connected {
+                HStack {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 6) {
+                            SessionQueueTray(store: store, ready: connected, writable: writable, dock: dock)
+                            if let automation = store.automation {
+                                AutomationTray(store: automation, running: running, ready: connected, readOnly: !writable,
+                                               revision: store.refreshID, computer: context.scope.computerName, dock: dock)
+                            }
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .fixedSize(horizontal: false, vertical: true)
+                    if running {
+                        Button("停止执行", systemImage: "stop.fill", role: .destructive) { stopping = true }
+                            .disabled(!active || store.syncing || store.interrupting)
+                    }
+                }.font(.footnote)
+            }
+            if !context.member.enabled || !context.member.available {
+                Text("此成员暂不可用。").font(.footnote)
+            } else {
+                if let preferenceFailure {
+                    Button { preferenceRetry += 1 } label: {
+                        Label(LocalizedStringKey(preferenceFailure), systemImage: "arrow.clockwise")
+                    }.font(.footnote)
+                }
+                if preferences?.effectiveMode == .fullAccess {
+                    Label("完全访问已开启，当前会话不受沙箱限制。", systemImage: "exclamationmark.shield")
+                        .font(.footnote).foregroundStyle(TalosPalette.gold)
+                }
+                SessionComposer(store: store, preferences: preferences, choosingModel: $choosingModel,
+                                memberName: context.member.name, contactPeers: { peers = true }, established: hasSession)
+                    .disabled(!writable || store.draftFailure != nil || !store.scope.drafts.isCurrent)
+            }
+        }.padding(.horizontal, 15).padding(.bottom, 8).background(TalosPalette.base)
+    }
+}
+
+struct TeamMemberLabel: View {
+    let member: AgentMember
+    var body: some View {
+        HStack(spacing: 7) {
+            TeamAvatar(member: member, size: 30)
+            Text(verbatim: member.name).font(.headline).foregroundStyle(TalosPalette.ink).lineLimit(1)
+        }
+    }
+}
+#endif
