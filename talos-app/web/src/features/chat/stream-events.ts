@@ -429,6 +429,7 @@ export function applyStreamEvent(
         accumulator,
       );
       return;
+    case "userActionRequested":
     case "waitingForInput":
       if (event.payload.data.type === "userAction") {
         applyWaitingForUserAction(sessionId, event.identity.turnId, structuredClone(event.payload.data.action), accumulator);
@@ -619,7 +620,15 @@ function applyMessageStarted(
       phase: "completed",
     });
   }
-  state.setPendingUserAction(sessionId, undefined);
+  const action = state.streams[sessionId]?.pendingUserAction;
+  if (action && message.blocks.some(({ content }) =>
+    content.type === "userContent" && content.data.type === "userActionResponse" && content.data.actionId === action.actionId
+  )) {
+    state.setPendingUserAction(sessionId, undefined);
+    if (action.itemId) {
+      state.updateTimelineTool(sessionId, turnId, action.itemId, { status: "running", prompt: undefined });
+    }
+  }
   state.setStreamMeta(sessionId, {
     activeTurnId: turnId,
     activeMessageId: state.streams[sessionId]?.activeMessageId ?? message.messageId,

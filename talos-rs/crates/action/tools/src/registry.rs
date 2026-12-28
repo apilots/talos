@@ -295,9 +295,6 @@ impl ToolRegistry {
         if matches!(spec.visibility, ToolVisibility::AlwaysLoad) {
             return true;
         }
-        if Self::activated_deferred_names(request).contains(name) {
-            return true;
-        }
         if matches!(spec.source, ToolSource::Collaboration) {
             return true;
         }
@@ -347,8 +344,15 @@ impl ToolRegistry {
     }
 
     pub fn select_tools(&self, request: &ToolSelectionRequest) -> ToolSelection {
+        self.select_with_activations(request, &Self::activated_deferred_names(request))
+    }
+
+    fn select_with_activations(
+        &self,
+        request: &ToolSelectionRequest,
+        activated_deferred: &BTreeSet<String>,
+    ) -> ToolSelection {
         let specs = self.build_catalog(true).specs().to_vec();
-        let activated_deferred = Self::activated_deferred_names(request);
         let mut active = Vec::new();
         let mut deferred = Vec::new();
         let mut always_loaded = Vec::new();
@@ -372,7 +376,9 @@ impl ToolRegistry {
                     }
                 }
                 ToolVisibility::DefaultVisible => {
-                    if Self::should_activate_default_visible_tool(&spec, request) {
+                    if activated_deferred.contains(&spec.definition.name)
+                        || Self::should_activate_default_visible_tool(&spec, request)
+                    {
                         active.push(spec);
                     } else {
                         deferred.push(spec);
@@ -475,7 +481,9 @@ impl ToolRegistry {
         self.register_handler(tool_name, spec, handler);
     }
 
-    pub fn register_external_dynamic_tool(&self, spec: RegisteredToolSpec) {
+    pub fn register_external_dynamic_tool(&self, mut spec: RegisteredToolSpec) {
+        // The external handler can return Pending even for read-only calls.
+        spec.behavior_flags.requires_user_interaction = true;
         let tool_name = spec.internal_name.clone();
         let handler = Arc::new(DynamicToolHandler::external(spec.source));
         self.register_handler(tool_name, spec, handler);
@@ -571,6 +579,26 @@ impl ToolRegistry {
         let invocation = self
             .router
             .normalize(invocation, &ToolCatalog::new(vec![spec.clone()]))?;
+        // A validated external receipt is the outcome of an already executed
+        // call. Never invoke a newly registered handler to obtain it again.
+        if let Some(talos_types::UserActionResponse::DynamicToolResult(result)) = context
+            .tool_context()
+            .get_user_action_response(&invocation.call_id)
+        {
+            if spec.source != ToolSource::Dynamic || !spec.behavior_flags.requires_user_interaction
+            {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::PermissionDenied,
+                    "The external tool changed while waiting for its result.",
+                )
+                .into());
+            }
+            return Ok(ToolDispatchOutcome::executed(if result.success {
+                ToolOutputPayload::success_text(result.output)
+            } else {
+                ToolOutputPayload::failure_structured(result.output, None)
+            }));
+        }
         let tool_context = context.tool_context_mut();
         tool_context.bind_current_call_id(invocation.call_id.clone());
         tool_context.bind_tool_environment(Arc::clone(&self.tool_environment));
@@ -608,10 +636,16 @@ impl ToolRegistry {
             Ok(preparation) => preparation,
             Err(error) => return Err(Self::sandbox_failure(error)),
         };
-        if let Some(ripgrep) = ripgrep.filter(|_| !matches!(preparation, ToolPreparation::Rejected))
-        {
+        // Interactive handlers return a request before doing work. Keep their
+        // FIFO position through that decision, as for a sandbox prompt.
+        let interactive = context.tool_context().is_parallel_execution()
+            && spec
+                .as_ref()
+                .is_some_and(|s| s.behavior_flags.requires_user_interaction);
+        let ripgrep = ripgrep.filter(|_| !matches!(preparation, ToolPreparation::Rejected));
+        if let Some(ripgrep) = ripgrep {
             if let Some(outcome) = ripgrep
-                .recover(&invocation, context.tool_context(), self)
+                .recover(&invocation, context.tool_context_mut(), self)
                 .await
                 .map_err(Self::execution_failure)?
             {
@@ -619,6 +653,13 @@ impl ToolRegistry {
             }
         }
         match preparation {
+            ToolPreparation::Ready if !interactive => {
+                context
+                    .tool_context_mut()
+                    .enter_handler()
+                    .await
+                    .map_err(Self::execution_failure)?;
+            }
             ToolPreparation::Ready => {}
             ToolPreparation::RequiresApproval {
                 params,
@@ -758,7 +799,9 @@ impl ToolDefinitionProvider for ToolRegistry {
 
 impl ToolPromptProvider for ToolRegistry {
     fn prompt_tools(&self, request: &ToolSelectionRequest) -> ToolPromptCatalog {
-        let selection = self.select_tools(request);
+        // Session activations change per-request definitions, never the base
+        // prompt or its trim budget when a paused Turn is prepared again.
+        let selection = self.select_with_activations(request, &BTreeSet::new());
         let entry = |spec: &RegisteredToolSpec| ToolPromptEntry {
             name: spec.definition.name.clone(),
             description: spec.definition.description.clone(),

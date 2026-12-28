@@ -27,6 +27,7 @@ pub fn timeline_event_method(payload: &TimelineEventPayload) -> &'static str {
         AgentEventPayload::MessageBlockCompleted(_) => "timeline/message/block/completed",
         AgentEventPayload::MessageSnapshot(_) => "timeline/message/snapshot",
         AgentEventPayload::MessageCompleted(_) => "timeline/message/completed",
+        AgentEventPayload::UserActionRequested(_) => "timeline/userActionRequested",
         AgentEventPayload::WaitingForInput(_) => "timeline/waiting_for_input",
         AgentEventPayload::MetricsUpdated(_) => "timeline/metrics/updated",
         AgentEventPayload::TurnCompleted(_) => "timeline/turn/completed",

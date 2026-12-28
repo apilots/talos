@@ -111,3 +111,29 @@ pub trait GovernanceEventSink: Send + Sync {
 pub use audit::{
     ToolSandboxAuditEvent, ToolSandboxAuditOutcome, ToolSandboxAuditSink, ToolSandboxAuditStage,
 };
+
+/// Use the same sandbox launcher for Cargo and relocated Nextest archives.
+#[cfg(feature = "test-support")]
+pub fn test_sandbox() -> ToolSandbox {
+    let mut paths = SandboxRuntimePaths::default();
+    if cfg!(target_os = "linux") {
+        let helper = std::env::var_os("TALOS_LINUX_SANDBOX_HELPER")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                let exe = std::env::current_exe().expect("test executable must resolve");
+                let dir = exe.parent().expect("test artifact directory");
+                let runtime_dir = if dir.file_name() == Some(std::ffi::OsStr::new("deps")) {
+                    dir.parent().expect("Cargo runtime directory")
+                } else {
+                    dir
+                };
+                runtime_dir.join("talos-linux-sandbox-launcher")
+            });
+        assert!(
+            helper.is_file(),
+            "Supply TALOS_LINUX_SANDBOX_HELPER or run just test to build the Linux helper"
+        );
+        paths.linux_helper_executable = Some(helper);
+    }
+    ToolSandbox::with_runtime_paths(paths)
+}

@@ -379,7 +379,43 @@ impl AgentEventReducer {
                         "completed Agent message snapshot does not match reducer state",
                     ));
                 }
+                let resumed = completed.role == talos_agent_api::AgentMessageRole::User
+                    && completed.user_action_response().is_some();
                 *message = completed;
+                if resumed {
+                    // Admission validates the action. A durable wait owns exactly one
+                    // paused tool. Live requests leave the tool running throughout.
+                    if let Some(block) = self
+                        .checkpoint
+                        .messages
+                        .iter_mut()
+                        .rev()
+                        .flat_map(|message| &mut message.blocks)
+                        .find(|block| block.status == AgentMessageBlockStatus::WaitingForInput)
+                    {
+                        block.status = AgentMessageBlockStatus::Running;
+                    }
+                }
+            }
+            AgentEventPayload::UserActionRequested(pending) => {
+                let talos_agent_api::AgentPendingInput::UserAction { action } = pending else {
+                    return Err(TalosError::new(
+                        talos_error::ErrorCode::Conflict,
+                        "Live input requires a typed action",
+                    ));
+                };
+                let block = find_block_by_id_mut(
+                    &mut self.checkpoint.messages,
+                    action.item_id.as_deref().unwrap_or_default(),
+                )?;
+                if block.status != AgentMessageBlockStatus::Running
+                    || !matches!(&block.content, AgentMessageBlockContent::ToolCall(call) if call.call_id == action.call_id)
+                {
+                    return Err(TalosError::new(
+                        talos_error::ErrorCode::Conflict,
+                        "Live action requires its running tool",
+                    ));
+                }
             }
             AgentEventPayload::WaitingForInput(pending) => {
                 let waiting_block_id = match &pending {

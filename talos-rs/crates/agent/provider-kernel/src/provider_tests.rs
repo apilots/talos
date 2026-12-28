@@ -351,7 +351,7 @@ fn rich_input() -> Vec<AgentUserContentKind> {
     ]
 }
 
-fn context(identity: AgentTurnRef, workspace_root: &Path) -> AgentContext {
+pub(crate) fn context(identity: AgentTurnRef, workspace_root: &Path) -> AgentContext {
     AgentContext {
         tree_identity: talos_types::SessionTreeIdentity::Primary,
         history_cursor: None,

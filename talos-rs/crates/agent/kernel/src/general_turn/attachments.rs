@@ -190,24 +190,31 @@ fn token_overflow() -> TalosError {
 /// Keep newest tool images that fit beside user attachments, before loading bytes.
 pub(super) fn limit_tool_images(
     prepared: &super::PreparedGeneralTurn,
-    messages: &mut [ChatMessage],
+    messages: &mut [super::Entry],
 ) {
     let user_images = prepared
         .messages
         .iter()
-        .chain(messages.iter())
+        .chain(messages.iter().filter_map(super::Entry::message))
         .filter(|message| message.role == Role::User)
         .map(|message| message.attachments.as_ref().map_or(0, Vec::len))
         .sum::<usize>();
     let mut remaining = talos_llm_provider::MAX_ATTACHMENTS.saturating_sub(user_images);
-    for message in messages
-        .iter_mut()
-        .rev()
-        .filter(|message| message.role == Role::Tool)
-    {
+    for entry in messages.iter_mut().rev() {
+        let super::Entry::Model {
+            message,
+            images: bindings,
+        } = entry
+        else {
+            continue;
+        };
+        if message.role != Role::Tool {
+            continue;
+        }
         let keep = remaining.min(message.image_file_ids.len());
         if keep < message.image_file_ids.len() {
             message.image_file_ids.truncate(keep);
+            bindings.truncate(keep);
             if let Some(images) = &mut message.attachments {
                 images.truncate(keep);
             }
@@ -220,68 +227,139 @@ pub(super) fn limit_tool_images(
     }
 }
 
+fn tool_image_store(
+    prepared: &super::PreparedGeneralTurn,
+    message: &ChatMessage,
+    tools: &dyn talos_tools::ToolExecutorPort,
+) -> TalosResult<std::sync::Arc<dyn talos_tools::ToolImageStore>> {
+    if message.role != Role::Tool || !prepared.image_input_enabled {
+        return Err(TalosError::new(
+            ErrorCode::UnsupportedAttachment,
+            "The selected model does not support tool image results.",
+        ));
+    }
+    tools.image_store().ok_or_else(|| {
+        TalosError::new(
+            ErrorCode::UnsupportedMediaType,
+            "Tool image storage is unavailable.",
+        )
+    })
+}
+
+async fn read_tool_image(
+    store: &dyn talos_tools::ToolImageStore,
+    user_id: &str,
+    id: &String,
+) -> TalosResult<Attachment> {
+    let mut resolved = store.read(user_id, std::slice::from_ref(id)).await?;
+    if resolved.len() != 1 {
+        return Err(TalosError::internal(
+            "Tool image storage returned incomplete results.",
+        ));
+    }
+    Ok(resolved.remove(0))
+}
+
+fn image_binding(id: &str, image: &Attachment) -> String {
+    super::context::file_binding(id, &image.filename, &image.media_type, &image.bytes)
+}
+
+/// Bind new results one file at a time. A wait must not trim the next model request.
+pub(super) async fn bind_wait_images(
+    prepared: &super::PreparedGeneralTurn,
+    messages: &mut [super::Entry],
+    tools: &dyn talos_tools::ToolExecutorPort,
+    verify_only: bool,
+) -> TalosResult<()> {
+    for entry in messages {
+        let super::Entry::Model { message, images } = entry else {
+            continue;
+        };
+        if verify_only && message.image_file_ids.len() != images.len() {
+            return Err(super::context::drift());
+        }
+        if message.image_file_ids.is_empty() || (!verify_only && message.attachments.is_some()) {
+            continue;
+        }
+        let store = tool_image_store(prepared, message, tools)?;
+        let bind = images.is_empty();
+        for (index, id) in message.image_file_ids.iter().enumerate() {
+            let image = read_tool_image(store.as_ref(), &prepared.user_id, id).await?;
+            let digest = image_binding(id, &image);
+            if bind {
+                images.push(digest);
+            } else if images.get(index) != Some(&digest) {
+                return Err(super::context::drift());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Resolve current and resumed tool references after context trimming.
 pub(super) async fn resolve_tool_images(
     prepared: &super::PreparedGeneralTurn,
-    messages: &mut [ChatMessage],
+    messages: &mut [super::Entry],
     tools: &dyn talos_tools::ToolExecutorPort,
     provider: &dyn LlmProvider,
 ) -> TalosResult<()> {
     let user_bytes = prepared
         .messages
         .iter()
-        .chain(messages.iter())
+        .chain(messages.iter().filter_map(super::Entry::message))
         .filter(|message| message.role == Role::User)
         .flat_map(|message| message.attachments.iter().flatten())
         .map(|image| image.bytes.len())
         .sum::<usize>();
     let mut remaining_bytes =
         talos_llm_provider::MAX_TOTAL_ATTACHMENT_BYTES.saturating_sub(user_bytes);
-    for message in messages.iter_mut().rev() {
+    for entry in messages.iter_mut().rev() {
+        let super::Entry::Model {
+            message,
+            images: bindings,
+        } = entry
+        else {
+            continue;
+        };
         if message.image_file_ids.is_empty() {
             continue;
         }
-        if message.role != Role::Tool || !prepared.image_input_enabled {
-            return Err(TalosError::new(
-                ErrorCode::UnsupportedAttachment,
-                "The selected model does not support tool image results.",
-            ));
-        }
-        let store = tools.image_store().ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::UnsupportedMediaType,
-                "Tool image storage is unavailable.",
-            )
-        })?;
+        let store = tool_image_store(prepared, message, tools)?;
+        let had_images = message.attachments.is_some();
         let mut cached = message.attachments.take().unwrap_or_default().into_iter();
         let mut retained_ids = Vec::new();
+        let mut retained_bindings = Vec::new();
         let mut images = Vec::new();
-        for id in &message.image_file_ids {
+        for (index, id) in message.image_file_ids.iter().enumerate() {
             let image = match cached.next() {
                 Some(image) => image,
-                None => {
-                    let mut resolved = store
-                        .read(&prepared.user_id, std::slice::from_ref(id))
-                        .await?;
-                    if resolved.len() != 1 {
-                        return Err(TalosError::internal(
-                            "Tool image storage returned incomplete results.",
-                        ));
-                    }
-                    resolved.remove(0)
+                None => read_tool_image(store.as_ref(), &prepared.user_id, id).await?,
+            };
+            let binding = if let Some(expected) = bindings.get(index).filter(|_| had_images) {
+                expected.clone()
+            } else {
+                let actual = image_binding(id, &image);
+                if bindings
+                    .get(index)
+                    .is_some_and(|expected| *expected != actual)
+                {
+                    return Err(super::context::drift());
                 }
+                actual
             };
             if image.bytes.len() > remaining_bytes {
                 continue;
             }
             remaining_bytes -= image.bytes.len();
             retained_ids.push(id.clone());
+            retained_bindings.push(binding);
             images.push(image);
         }
         if retained_ids.len() != message.image_file_ids.len() {
             message.content.push_str("\nSome tool images were omitted from model input to fit the byte limit; file references remain available.");
         }
         message.image_file_ids = retained_ids;
+        *bindings = retained_bindings;
         if !images.is_empty() {
             let usage = provider.validate_attachments(&prepared.selected_model, &images)?;
             validate_attachment_usage(images.len(), &usage)?;

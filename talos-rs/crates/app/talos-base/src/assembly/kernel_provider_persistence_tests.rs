@@ -74,13 +74,17 @@ struct TextProvider {
 }
 
 struct ScriptedResumeLlm {
+    batch: [(&'static str, String); 3],
     requests: Mutex<Vec<ChatRequest>>,
     calls: AtomicU64,
 }
 
+#[derive(Default)]
 struct GateTool {
-    started: Arc<Notify>,
-    release: Arc<Notify>,
+    started: Notify,
+    release: Notify,
+    calls: AtomicU64,
+    cancelled: AtomicBool,
 }
 
 struct NoopDreamMemoryStore;
@@ -303,70 +307,27 @@ impl LlmProvider for ScriptedResumeLlm {
         let call = self.calls.fetch_add(1, Ordering::SeqCst);
         let (sender, receiver) = tokio::sync::mpsc::channel(32);
         let events = if call == 0 {
-            let question_args = serde_json::to_string(&QuestionParams {
-                header: "Review".into(),
-                question: "Should I review the note?".into(),
-                options: [
-                    ("review", "Review", "Read the note"),
-                    ("skip", "Skip", "Leave the note unread"),
-                ]
-                .into_iter()
-                .map(|(id, label, description)| QuestionOption {
-                    id: id.into(),
-                    label: label.into(),
-                    description: description.into(),
-                })
-                .collect(),
-            })
-            .unwrap();
-            vec![
-                ModelBlockStreamEvent::BlockStarted(ModelBlockStarted::tool_call(
-                    0,
-                    Some("call-0".to_string()),
-                    Some(GATE_TOOL.to_string()),
-                )),
-                ModelBlockStreamEvent::BlockDelta {
-                    model_item_id: "tool_call_0".to_string(),
-                    delta: ModelBlockDelta::ToolArguments {
-                        delta: "{}".to_string(),
+            let mut events = Vec::new();
+            for (index, (name, delta)) in self.batch.clone().into_iter().enumerate() {
+                let model_item_id = format!("tool_call_{index}");
+                events.extend([
+                    ModelBlockStreamEvent::BlockStarted(ModelBlockStarted::tool_call(
+                        index,
+                        Some(format!("call-{index}")),
+                        Some(name.to_owned()),
+                    )),
+                    ModelBlockStreamEvent::BlockDelta {
+                        model_item_id: model_item_id.clone(),
+                        delta: ModelBlockDelta::ToolArguments { delta },
                     },
-                },
-                ModelBlockStreamEvent::BlockCompleted(ModelBlockCompleted {
-                    model_item_id: "tool_call_0".to_string(),
-                }),
-                ModelBlockStreamEvent::BlockStarted(ModelBlockStarted::tool_call(
-                    1,
-                    Some("call-1".to_string()),
-                    Some(QUESTION_TOOL.to_string()),
-                )),
-                ModelBlockStreamEvent::BlockDelta {
-                    model_item_id: "tool_call_1".to_string(),
-                    delta: ModelBlockDelta::ToolArguments {
-                        delta: question_args.clone(),
-                    },
-                },
-                ModelBlockStreamEvent::BlockCompleted(ModelBlockCompleted {
-                    model_item_id: "tool_call_1".to_string(),
-                }),
-                ModelBlockStreamEvent::BlockStarted(ModelBlockStarted::tool_call(
-                    2,
-                    Some("call-2".to_string()),
-                    Some(QUESTION_TOOL.to_string()),
-                )),
-                ModelBlockStreamEvent::BlockDelta {
-                    model_item_id: "tool_call_2".to_string(),
-                    delta: ModelBlockDelta::ToolArguments {
-                        delta: question_args,
-                    },
-                },
-                ModelBlockStreamEvent::BlockCompleted(ModelBlockCompleted {
-                    model_item_id: "tool_call_2".to_string(),
-                }),
-                ModelBlockStreamEvent::Done {
-                    finish_reason: Some("tool_calls".to_string()),
-                    usage: Some(Usage::default()),
-                },
-            ]
+                    ModelBlockStreamEvent::BlockCompleted(ModelBlockCompleted { model_item_id }),
+                ]);
+            }
+            events.push(ModelBlockStreamEvent::Done {
+                finish_reason: Some("tool_calls".to_string()),
+                usage: Some(Usage::default()),
+            });
+            events
         } else {
             vec![
                 ModelBlockStreamEvent::BlockStarted(ModelBlockStarted::assistant_text(
@@ -399,6 +360,10 @@ impl LlmProvider for ScriptedResumeLlm {
 
 #[async_trait]
 impl Tool for GateTool {
+    fn behavior_flags(&self) -> talos_tools::spec::ToolBehaviorFlags {
+        talos_tools::spec::ToolBehaviorFlags::read_only_parallel()
+    }
+
     fn name(&self) -> &str {
         GATE_TOOL
     }
@@ -414,10 +379,15 @@ impl Tool for GateTool {
     async fn execute_payload(
         &self,
         _input: serde_json::Value,
-        _context: ToolContext,
+        context: ToolContext,
     ) -> TalosResult<ToolOutputPayload> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
         self.started.notify_one();
-        self.release.notified().await;
+        let cancel = context.cancellation().unwrap();
+        tokio::select! {
+            () = self.release.notified() => {},
+            () = cancel.requested() => self.cancelled.store(true, Ordering::SeqCst),
+        }
         Ok(ToolOutputPayload::success_text("gate-released".to_string()))
     }
 }
@@ -508,15 +478,15 @@ impl AttachmentReader for TestFileReader {
     ) -> Pin<Box<dyn Future<Output = TalosResult<Vec<ResolvedAttachment>>> + Send + 'a>> {
         Box::pin(async move {
             assert_eq!(scope.owner_user_id, "user-1");
-            assert_eq!(file_ids, ["file-1"]);
-            if !self.0.load(Ordering::Relaxed) {
+            assert_eq!(file_ids.len(), 1);
+            if file_ids[0] == "file-1" && !self.0.load(Ordering::Relaxed) {
                 return Err(TalosError::new(
                     ErrorCode::ResourceNotFound,
                     "Test attachment is unavailable",
                 ));
             }
             Ok(vec![ResolvedAttachment {
-                file_id: "file-1".into(),
+                file_id: file_ids[0].clone(),
                 filename: "note.pdf".into(),
                 media_type: "application/pdf".into(),
                 size_bytes: 4,
@@ -603,6 +573,17 @@ fn test_config_reload_hook(config: TalosConfig) -> ConfigReloadHook {
 }
 
 async fn test_service(root: &Path, provider: KernelAgentProvider) -> TalosService {
+    let storage = talos_store::in_memory_storage_with_max_connections(5)
+        .await
+        .unwrap();
+    open_service(root, provider, storage).await
+}
+
+async fn open_service(
+    root: &Path,
+    provider: KernelAgentProvider,
+    storage: Arc<talos_storage::SqliteStorage>,
+) -> TalosService {
     let config = test_config(root);
     let workspace = config.resolve_workspace("default", "user-1").unwrap();
     std::fs::create_dir_all(&workspace.root).unwrap();
@@ -611,9 +592,6 @@ async fn test_service(root: &Path, provider: KernelAgentProvider) -> TalosServic
             .await
             .unwrap(),
     );
-    let storage = talos_store::in_memory_storage_with_max_connections(5)
-        .await
-        .unwrap();
     let session_store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     let project_store = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
     let node_store = Arc::new(SqliteNodeStore::new(&storage));
@@ -696,6 +674,15 @@ async fn recover_agent_events(
         .collect()
 }
 
+fn completed_messages(
+    events: &[talos_agent_api::AgentEvent],
+) -> impl Iterator<Item = &talos_agent_api::AgentMessage> {
+    events.iter().filter_map(|event| match &event.payload {
+        AgentEventPayload::MessageCompleted(message) => Some(message),
+        _ => None,
+    })
+}
+
 async fn wait_for_handoff(service: &TalosService, actor: &Actor, session_id: &str, turn_id: &str) {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
@@ -714,24 +701,34 @@ async fn wait_for_handoff(service: &TalosService, actor: &Actor, session_id: &st
     .unwrap_or_else(|_| panic!("turn {turn_id} did not complete handoff"));
 }
 
-async fn wait_for_question(
+async fn wait_for_action(
     service: &TalosService,
     actor: &Actor,
     identity: &AgentTurnRef,
     call_id: &str,
+    live: bool,
 ) -> String {
     match tokio::time::timeout(Duration::from_secs(3), async {
         loop {
-            let events = recover_agent_events(service, actor, &identity.session_id).await;
-            if let Some(action_id) = events.iter().find_map(|event| match &event.payload {
-                AgentEventPayload::WaitingForInput(AgentPendingInput::UserAction { action })
-                    if event.identity == *identity && action.call_id == call_id =>
-                {
-                    Some(action.action_id.clone())
+            let snapshot = service
+                .get_active_turn(actor, &identity.session_id)
+                .await
+                .unwrap();
+            if let Some(turn) = snapshot.active_turn {
+                if let Some(AgentPendingInput::UserAction { action }) = turn.pending_input {
+                    // Wait for the full scripted batch so cancelling the second
+                    // call exercises an already submitted third call.
+                    let batch_visible = turn.messages.iter().flat_map(|m| &m.blocks).any(|b| {
+                        matches!(&b.content, AgentMessageBlockContent::ToolCall(call) if call.call_id == "call-2")
+                    });
+                    if batch_visible && turn.active_turn.identity == *identity
+                        && action.call_id == call_id
+                        && live
+                            == (turn.active_turn.state == talos_agent_api::ActiveTurnState::Running)
+                    {
+                        return action.action_id;
+                    }
                 }
-                _ => None,
-            }) {
-                return action_id;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -741,7 +738,7 @@ async fn wait_for_question(
         Ok(action_id) => action_id,
         Err(_) => {
             let events = recover_agent_events(service, actor, &identity.session_id).await;
-            panic!("question action {call_id} must become visible; events={events:#?}");
+            panic!("action {call_id} and its batch must become visible; events={events:#?}");
         }
     }
 }
@@ -961,205 +958,5 @@ async fn kernel_provider_clear_session_deletes_only_private_artifacts() {
     );
 }
 
-#[tokio::test]
-async fn persisted_input_reaches_model_after_both_questions() {
-    exercise_resume(true).await;
-}
-
-#[tokio::test]
-async fn missing_attachment_fails_only_after_the_original_batch() {
-    exercise_resume(false).await;
-}
-
-async fn exercise_resume(attachment_available: bool) {
-    let workspace = tempfile::tempdir().unwrap();
-    let root = workspace.path();
-    let store = Arc::new(FileKernelSessionArtifactStore);
-    let reader = Arc::new(TestFileReader(AtomicBool::new(true)));
-    let llm = Arc::new(ScriptedResumeLlm {
-        requests: Mutex::new(Vec::new()),
-        calls: AtomicU64::new(0),
-    });
-    let gate_started = Arc::new(Notify::new());
-    let gate_release = Arc::new(Notify::new());
-
-    let mut params = provider_params_with_llm(root, llm.clone(), store);
-    params.attachment_reader = reader.clone();
-    let registry = ToolRegistry::new();
-    registry.register(Arc::new(GateTool {
-        started: gate_started.clone(),
-        release: gate_release.clone(),
-    }));
-    registry.register(Arc::new(AskUserQuestionTool));
-    params.tool_registry = Arc::new(registry);
-    let provider = KernelAgentProvider::new(params).unwrap();
-
-    let service = test_service(root, provider).await;
-    let actor = Actor::regular("user-1");
-
-    let started = service
-        .start_turn(
-            &actor,
-            SessionSource::http(),
-            StartTurnRequest {
-                provider_kind: Some(AgentProviderKind::Kernel),
-                git_placement: None,
-                node_id: None,
-                session_id: "session-1".to_string(),
-                input: AgentUserInput {
-                    content: vec![AgentUserContent::Text {
-                        text: "hello".to_string(),
-                    }],
-                },
-                model_selection: None,
-                user_permission_mode: Some(UserPermissionMode::FullAccess),
-                project_id: None,
-                current_directory: None,
-                client_request_id: None,
-            },
-            None,
-        )
-        .await
-        .unwrap();
-
-    if tokio::time::timeout(Duration::from_secs(3), gate_started.notified())
-        .await
-        .is_err()
-    {
-        let events = recover_agent_events(&service, &actor, "session-1").await;
-        panic!("gate tool must execute; events={events:#?}");
-    }
-    let identity = AgentTurnRef::new("session-1", &started.turn_id);
-    service
-        .submit_turn_input(
-            &actor,
-            SubmitTurnInputRequest {
-                identity: identity.clone(),
-                input: SubmitTurnInput::Message {
-                    input: AgentUserInput {
-                        content: vec![
-                            AgentUserContent::Text {
-                                text: FOLLOW_UP.to_string(),
-                            },
-                            AgentUserContent::File {
-                                file_id: "file-1".to_string(),
-                            },
-                        ],
-                    },
-                },
-                client_request_id: None,
-            },
-        )
-        .await
-        .unwrap();
-    gate_release.notify_one();
-
-    let action_1 = wait_for_question(&service, &actor, &identity, "call-1").await;
-    reader.0.store(false, Ordering::Relaxed);
-    llm.requests.lock().unwrap().clear();
-
-    service
-        .submit_turn_input(
-            &actor,
-            SubmitTurnInputRequest {
-                identity: identity.clone(),
-                input: SubmitTurnInput::UserActionResponse {
-                    action_id: action_1,
-                    response: UserActionResponse::Question(QuestionAnswer::SelectedOption {
-                        option_id: "review".into(),
-                    }),
-                },
-                client_request_id: None,
-            },
-        )
-        .await
-        .unwrap();
-
-    let action_2 = wait_for_question(&service, &actor, &identity, "call-2").await;
-    assert!(llm.requests.lock().unwrap().is_empty());
-
-    reader.0.store(attachment_available, Ordering::Relaxed);
-    service
-        .submit_turn_input(
-            &actor,
-            SubmitTurnInputRequest {
-                identity,
-                input: SubmitTurnInput::UserActionResponse {
-                    action_id: action_2,
-                    response: UserActionResponse::Question(QuestionAnswer::SelectedOption {
-                        option_id: "review".into(),
-                    }),
-                },
-                client_request_id: None,
-            },
-        )
-        .await
-        .unwrap();
-
-    wait_for_handoff(&service, &actor, "session-1", &started.turn_id).await;
-    let events = recover_agent_events(&service, &actor, "session-1").await;
-    let resolved_calls: Vec<_> = events
-        .iter()
-        .filter_map(|event| match &event.payload {
-            AgentEventPayload::MessageCompleted(message) => Some(&message.blocks),
-            _ => None,
-        })
-        .flatten()
-        .filter_map(|block| match &block.content {
-            AgentMessageBlockContent::ToolResult(result) => Some(result.call_id.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(resolved_calls, ["call-0", "call-1", "call-2"]);
-
-    let requests = llm.requests.lock().unwrap();
-    if !attachment_available {
-        let failed = events
-            .iter()
-            .find_map(|event| match &event.payload {
-                AgentEventPayload::TurnFailed(failed) => Some(failed.error.code),
-                _ => None,
-            })
-            .expect("missing deferred attachment must fail the resumed turn");
-        assert_eq!(
-            failed,
-            TalosError::new(ErrorCode::ResourceNotFound, "")
-                .to_api_error()
-                .code
-        );
-        assert!(requests.is_empty());
-        return;
-    }
-
-    let [request] = requests.as_slice() else {
-        panic!("expected one resumed model request")
-    };
-    let messages = &request.messages;
-    let last_result = messages
-        .iter()
-        .position(|message| message.tool_call_id.as_deref() == Some("call-2"))
-        .unwrap();
-    assert_eq!(
-        messages[last_result - 1].tool_call_id.as_deref(),
-        Some("call-1")
-    );
-    assert_eq!(
-        (
-            messages[last_result + 1].role,
-            messages[last_result + 1].content.as_str()
-        ),
-        (Role::User, FOLLOW_UP)
-    );
-    assert_eq!(
-        messages
-            .iter()
-            .filter(|message| message.content == FOLLOW_UP)
-            .count(),
-        1
-    );
-    let [attachment] = messages[last_result + 1].attachments.as_deref().unwrap() else {
-        panic!("expected one resolved PDF");
-    };
-    assert_eq!(attachment.file_id.as_deref(), Some("file-1"));
-    assert_eq!(attachment.bytes.as_ref(), b"%PDF");
-}
+#[path = "kernel_provider_interaction_tests.rs"]
+mod interaction_tests;

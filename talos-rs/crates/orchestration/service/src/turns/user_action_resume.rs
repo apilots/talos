@@ -1,8 +1,7 @@
 use super::TurnService;
 use agent_protocol::{AgentRunIntent, AgentRunParams};
 use talos_agent_api::{
-    AgentEventPayload as CanonicalAgentEventPayload, AgentMessageBlockContent, AgentMessageRole,
-    AgentTurnRef, AgentUserContent,
+    AgentEventPayload as CanonicalAgentEventPayload, AgentMessageRole, AgentTurnRef,
 };
 use talos_error::{TalosError, TalosResult};
 use talos_types::{UserActionResponse, UserActionState};
@@ -71,6 +70,47 @@ impl TurnService {
             chrono::Utc::now().timestamp(),
         )?;
         let scope = context.session.clone();
+        if session.session_kind == talos_types::SessionKind::Standard
+            && session.provider_kind == talos_types::AgentProviderKind::Kernel
+        {
+            if let Some(mut release) = self.core.session_gate.turn_release(&identity) {
+                let result = self
+                    .admit_running_input(
+                        &session,
+                        agent_protocol::AgentInputParams {
+                            agent_origin: None,
+                            identity: identity.clone(),
+                            command: command.clone(),
+                            session_input: None,
+                            provider_kind: session.provider_kind,
+                            bound_agent_id: session.bound_agent_id.clone(),
+                            input: message.clone(),
+                        },
+                    )
+                    .await;
+                match result {
+                    Ok(()) => return Ok(UserActionState::Resuming),
+                    Err(e) if e.is_code(talos_error::ErrorCode::ActiveTurnRunning) => {
+                        tokio::select! {
+                            _ = self.core.stopped.cancelled() => return Err(talos_harness::execution_unavailable()),
+                            _ = release.changed() => {}
+                        }
+                    }
+                    Err(e) if e.is_code(talos_error::ErrorCode::ResourceNotFound) => {
+                        // Settlement can win after the entry check but before live admission.
+                        self.wait_for_action_handoff(&identity, action_id).await?;
+                    }
+                    Err(e) if e.is_code(talos_error::ErrorCode::IdempotencyConflict) => {
+                        return self
+                            .committed_action_response(scope, &identity, action_id, &response)
+                            .await?
+                            .ok_or(e);
+                    }
+                    Err(e) if e.is_code(talos_error::ErrorCode::Conflict) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+        }
         let params = AgentRunParams {
             agent_origin: None,
             session_input: None,
@@ -129,61 +169,54 @@ impl TurnService {
         self.delivery
             .event_service
             .scan_history(&session, identity, 1, |fact| {
-                    if fact.event.identity != *identity {
-                        return Ok(false);
-                    }
-                    match fact.event.payload {
-                        CanonicalAgentEventPayload::MessageCompleted(message)
-                            if message.role == AgentMessageRole::User
-                                && message.blocks.len() == 1 =>
+                if fact.event.identity != *identity {
+                    return Ok(false);
+                }
+                match fact.event.payload {
+                    CanonicalAgentEventPayload::MessageCompleted(message)
+                        if message.role == AgentMessageRole::User =>
+                    {
+                        if let Some((_, value)) = message
+                            .user_action_response()
+                            .filter(|(id, _)| *id == action_id)
                         {
-                            if let AgentMessageBlockContent::UserContent(
-                                AgentUserContent::UserActionResponse {
-                                    action_id: submitted,
-                                    response: value,
-                                },
-                            ) = &message.blocks[0].content
-                            {
-                                if submitted == action_id {
-                                    if value != response {
-                                        return Err(TalosError::new(
-                                            talos_error::ErrorCode::IdempotencyConflict,
-                                            "A different response was already committed for this action.",
-                                        ));
-                                    }
-                                    state = Some(UserActionState::Resuming);
-                                }
+                            if value != response {
+                                return Err(TalosError::new(
+                                    talos_error::ErrorCode::IdempotencyConflict,
+                                    "A different response was already committed for this action.",
+                                ));
                             }
+                            state = Some(UserActionState::Resuming);
                         }
-                        CanonicalAgentEventPayload::WaitingForInput(_) if state.is_some() => {
-                            state = Some(UserActionState::ResponseAccepted);
-                        }
-                        CanonicalAgentEventPayload::TurnCompleted(_) => {
-                            state = state.map(|_| UserActionState::Resolved);
-                            return Ok(true);
-                        }
-                        CanonicalAgentEventPayload::TurnFailed(_) => {
-                            state = state.map(|_| {
-                                if matches!(
-                                    response,
-                                    UserActionResponse::SandboxApproval(
-                                        talos_types::SandboxApprovalDecision::Cancel
-                                    ) | UserActionResponse::Form(
-                                        talos_types::UserFormResponse::Cancelled
-                                    )
-                                ) {
-                                    UserActionState::Cancelled
-                                } else {
-                                    UserActionState::ResumeFailed
-                                }
-                            });
-                            return Ok(true);
-                        }
-                        _ => {}
                     }
-                    Ok(false)
-                },
-            )
+                    CanonicalAgentEventPayload::WaitingForInput(_) if state.is_some() => {
+                        state = Some(UserActionState::ResponseAccepted);
+                    }
+                    CanonicalAgentEventPayload::TurnCompleted(_) => {
+                        state = state.map(|_| UserActionState::Resolved);
+                        return Ok(true);
+                    }
+                    CanonicalAgentEventPayload::TurnFailed(_) => {
+                        state = state.map(|_| {
+                            if matches!(
+                                response,
+                                UserActionResponse::SandboxApproval(
+                                    talos_types::SandboxApprovalDecision::Cancel
+                                ) | UserActionResponse::Form(
+                                    talos_types::UserFormResponse::Cancelled
+                                )
+                            ) {
+                                UserActionState::Cancelled
+                            } else {
+                                UserActionState::ResumeFailed
+                            }
+                        });
+                        return Ok(true);
+                    }
+                    _ => {}
+                }
+                Ok(false)
+            })
             .await?;
         if matches!(
             state,

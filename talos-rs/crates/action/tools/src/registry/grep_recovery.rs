@@ -66,9 +66,16 @@ impl RipgrepDispatch<'_> {
     pub(super) async fn recover(
         self,
         invocation: &ToolInvocation,
-        context: &ToolContext,
+        context: &mut ToolContext,
         registry: &ToolRegistry,
     ) -> TalosResult<Option<ToolDispatchOutcome>> {
+        // Only installation needs exclusive execution. Prompting keeps the
+        // FIFO head while existing readers continue.
+        if self.approval == Some(SandboxApprovalDecision::AllowOnce)
+            && !context.is_parallel_execution()
+        {
+            context.enter_handler().await?;
+        }
         self.recovery
             .recover(
                 self.request,

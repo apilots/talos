@@ -1,5 +1,4 @@
 use super::*;
-use crate::execution::ReplayDynamicToolResult;
 use crate::ToolExecutionOutput;
 use talos_tools::{output_budget::model_payload_from_envelope, ToolResultEnvelope};
 use talos_types::{DynamicToolResultParams, UserActionParams};
@@ -98,21 +97,42 @@ pub(crate) async fn emit_tool_result_stream_event(
 pub(crate) fn collect_general_turn_tool_batch(
     outputs: Vec<ToolExecutionOutput>,
 ) -> TalosResult<GeneralTurnToolBatch> {
-    collect_general_turn_tool_batch_for_calls(outputs, &[])
-}
-
-pub(crate) fn collect_general_turn_tool_batch_for_calls(
-    outputs: Vec<ToolExecutionOutput>,
-    calls: &[FunctionCall],
-) -> TalosResult<GeneralTurnToolBatch> {
     collect_bounded_tool_batch(
         outputs,
-        calls,
+        &[],
         talos_tools::output_budget::MAX_MODEL_TOOL_BYTES,
     )
 }
 
-fn collect_bounded_tool_batch(
+pub(crate) fn action_params(
+    output: &ToolExecutionOutput,
+    pending: &ToolPending,
+) -> (UserActionParams, Option<String>) {
+    let params = match pending {
+        ToolPending::Dynamic { .. } => {
+            UserActionParams::DynamicToolResult(DynamicToolResultParams {
+                tool_name: output.tool_name.clone(),
+            })
+        }
+        ToolPending::Question { params } => UserActionParams::Question(params.clone()),
+        ToolPending::Form { params } => UserActionParams::Form(params.clone()),
+        ToolPending::SandboxApproval { params, .. } => {
+            UserActionParams::SandboxApproval(params.clone())
+        }
+    };
+    let sandbox_request_fingerprint = match pending {
+        ToolPending::SandboxApproval {
+            request_fingerprint,
+            ..
+        } => Some(request_fingerprint.clone()),
+        ToolPending::Dynamic { .. } | ToolPending::Question { .. } | ToolPending::Form { .. } => {
+            None
+        }
+    };
+    (params, sandbox_request_fingerprint)
+}
+
+pub(super) fn collect_bounded_tool_batch(
     outputs: Vec<ToolExecutionOutput>,
     calls: &[FunctionCall],
     max_output_bytes: usize,
@@ -123,55 +143,34 @@ fn collect_bounded_tool_batch(
             "Tool result budget cannot fit the minimum model result.",
         ));
     }
-    let completed_call_ids = outputs
+    let started_call_ids = outputs
         .iter()
         .map(|output| output.call_id.as_str())
         .collect::<std::collections::HashSet<_>>();
     let deferred_tool_calls = calls
         .iter()
-        .filter(|call| !completed_call_ids.contains(call.id.as_str()))
+        .filter(|call| !started_call_ids.contains(call.id.as_str()))
         .cloned()
         .collect::<Vec<_>>();
     let mut output_items = Vec::new();
     let mut tool_messages = Vec::new();
     let mut pending_user_action = None;
     let mut logs = Vec::new();
-    let mut error_count = 0_usize;
 
     for output in outputs {
         let reduced = reduce_tool_execution_output(&output);
         if let ToolDispatchOutcome::Pending { pending, .. } = &output.outcome {
-            let params = match pending {
-                ToolPending::Dynamic { .. } => {
-                    UserActionParams::DynamicToolResult(DynamicToolResultParams {
-                        tool_name: output.tool_name.clone(),
-                    })
-                }
-                ToolPending::Question { params } => UserActionParams::Question(params.clone()),
-                ToolPending::Form { params } => UserActionParams::Form(params.clone()),
-                ToolPending::SandboxApproval { params, .. } => {
-                    UserActionParams::SandboxApproval(params.clone())
-                }
-            };
-            let sandbox_request_fingerprint = match pending {
-                ToolPending::SandboxApproval {
-                    request_fingerprint,
-                    ..
-                } => Some(request_fingerprint.clone()),
-                ToolPending::Dynamic { .. }
-                | ToolPending::Question { .. }
-                | ToolPending::Form { .. } => None,
-            };
+            let (params, sandbox_request_fingerprint) = action_params(&output, pending);
             let action = PendingUserActionRequest {
-                action_id: format!("ua_{}", uuid::Uuid::now_v7().simple()),
+                action_id: output
+                    .action_id
+                    .clone()
+                    .unwrap_or_else(crate::tool_execution::new_action_id),
                 tool_name: output.tool_name.clone(),
                 call_id: output.call_id.clone(),
                 arguments: output.arguments.clone(),
-                params,
+                params: Some(params),
                 sandbox_request_fingerprint,
-                reasoning_continuation: None,
-                tool_calls: calls.to_vec(),
-                tool_messages: Vec::new(),
                 deferred_tool_calls: deferred_tool_calls.clone(),
                 deferred_inputs: Vec::new(),
             };
@@ -183,9 +182,6 @@ fn collect_bounded_tool_batch(
             continue;
         }
 
-        if reduced.is_error {
-            error_count += 1;
-        }
         output_items.push(KernelRunItem::ToolResult {
             metrics: output.metrics,
             call_id: output.call_id.clone(),
@@ -193,8 +189,21 @@ fn collect_bounded_tool_batch(
             content: reduced.content_items.clone(),
             is_error: reduced.is_error,
         });
+        // Continuity needs bounded evidence, never the complete argument payload.
+        let evidence = |value: &Value| {
+            value
+                .as_str()
+                .filter(|text| text.len() <= 4096)
+                .map(String::from)
+        };
         logs.push(ToolResultLog {
-            call_id: output.call_id.clone(),
+            path: ["file_path", "dir_path", "path"]
+                .into_iter()
+                .find_map(|key| output.arguments.get(key).and_then(evidence)),
+            grep_pattern: match output.tool_name.as_str() {
+                "Grep" | "grep" => output.arguments.get("pattern").and_then(evidence),
+                _ => None,
+            },
             tool: output.tool_name.clone(),
             is_error: reduced.is_error,
         });
@@ -218,16 +227,11 @@ fn collect_bounded_tool_batch(
         tool_messages.push(message);
     }
 
-    if let Some(pending) = &mut pending_user_action {
-        pending.tool_messages = tool_messages.clone();
-    }
-
     Ok(GeneralTurnToolBatch {
         output_items,
         tool_messages,
         pending_user_action,
         logs,
-        error_count,
     })
 }
 
@@ -252,26 +256,21 @@ fn build_model_tool_result_text(
 #[allow(clippy::too_many_arguments)]
 pub async fn execute_general_turn_tool_batch(
     prepared: &PreparedGeneralTurn,
-    browser_uploads: &[talos_types::ToolInputFile],
-    tool_executor: Arc<dyn ToolExecutor>,
+    browser_uploads: Vec<talos_types::ToolInputFile>,
+    execution_mode: crate::ToolExecutionMode,
     tool_registry: Arc<dyn ToolExecutorPort>,
     kernel_config: Arc<AgentKernelConfig>,
     user_id: &str,
     tool_calls: &[FunctionCall],
-    replay_dynamic_tool_results: std::collections::HashMap<String, ReplayDynamicToolResult>,
     user_action_responses: std::collections::HashMap<String, talos_types::UserActionResponse>,
+    unavailable_tools: std::collections::BTreeSet<String>,
     sandbox_approval_fingerprints: std::collections::HashMap<String, String>,
     command_risk_assessor: Arc<dyn talos_tools::CommandRiskAssessor>,
     stream_tx: Option<&mpsc::Sender<AgentKernelEvent>>,
 ) -> TalosResult<GeneralTurnToolBatch> {
     let execution_context = ToolExecutionContext {
         registration: prepared.registration.clone(),
-        browser_uploads: prepared
-            .browser_uploads
-            .iter()
-            .chain(browser_uploads)
-            .cloned()
-            .collect(),
+        browser_uploads,
         session_id: prepared.session_id.clone(),
         turn_id: prepared.invocation_id.clone(),
         provider_kind: prepared.provider_kind,
@@ -280,8 +279,8 @@ pub async fn execute_general_turn_tool_batch(
         user_id: user_id.to_string(),
         project_root: prepared.project_root.clone(),
         kernel_config,
-        dynamic_tool_results: replay_dynamic_tool_results,
         user_action_responses,
+        unavailable_tools,
         sandbox_approval_fingerprints,
         command_risk_assessor: Some(command_risk_assessor),
         run_tasks: prepared.run_tasks.clone(),
@@ -294,13 +293,14 @@ pub async fn execute_general_turn_tool_batch(
             arguments: call.arguments.clone(),
         })
         .collect::<Vec<_>>();
-    let outputs = tool_executor
-        .execute(&execution_context, tool_registry, &inputs)
+    let outputs = execution_mode
+        .execute(
+            &execution_context,
+            tool_registry,
+            &inputs,
+            stream_tx.cloned(),
+        )
         .await?;
-
-    for output in &outputs {
-        emit_tool_result_stream_event(stream_tx, output).await;
-    }
 
     collect_bounded_tool_batch(
         outputs,
@@ -314,11 +314,12 @@ pub fn apply_general_turn_tool_batch(
     batch: &GeneralTurnToolBatch,
     _kernel_config: &AgentKernelConfig,
 ) {
-    state.messages.extend(batch.tool_messages.clone());
+    state
+        .context
+        .entries
+        .extend(batch.tool_messages.iter().cloned().map(Entry::from));
     state.output_items.extend(batch.output_items.clone());
-    state.tool_result_log.extend(batch.logs.clone());
-    state.tool_result_count += batch.logs.len();
-    state.tool_error_count += batch.error_count;
+    state.context.tool_result_log.extend(batch.logs.clone());
     state.pending_user_action = batch.pending_user_action.clone();
 }
 

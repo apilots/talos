@@ -9,7 +9,6 @@ use talos_memory::{MemoryReader, MemoryScope, UserWorkspaceMemoryWriter};
 use talos_tools_sandbox::{ToolFileSystemHandle, ToolSandboxEnvironment, ToolSandboxPermit};
 use talos_types::{UserActionResponse, UserPermissionMode};
 
-use crate::handlers::dynamic::StoredDynamicToolResult;
 use crate::state::{
     get_session_tool_state, CatalogToolEntry, ContentReplacementState, DeferredToolState,
     ReadFileStateStore, SessionToolState, TaskStateEntry, TaskStateStore, ToolCatalogState,
@@ -100,7 +99,6 @@ pub struct ToolContext {
     bound_agent_id: Option<String>,
     user_id: String,
     project_root: Option<ProjectRoot>,
-    dynamic_tool_results: Arc<DashMap<String, StoredDynamicToolResult>>,
     user_action_responses: Arc<DashMap<String, UserActionResponse>>,
     sandbox_approval_fingerprints: Arc<DashMap<String, String>>,
     current_call_id: Option<String>,
@@ -123,6 +121,7 @@ pub struct ToolContext {
     command_risk_assessor: Option<Arc<dyn CommandRiskAssessor>>,
     cancellation: Option<InvocationCancellation>,
     parallel_execution: bool,
+    dispatch_gate: Option<Shared<BoxFuture<'static, ()>>>,
 }
 
 macro_rules! option_accessors {
@@ -206,7 +205,6 @@ impl ToolContext {
             bound_agent_id: None,
             user_id: user_id.into(),
             project_root: None,
-            dynamic_tool_results: Arc::new(DashMap::new()),
             user_action_responses: Arc::new(DashMap::new()),
             sandbox_approval_fingerprints: Arc::new(DashMap::new()),
             current_call_id: None,
@@ -229,6 +227,7 @@ impl ToolContext {
             command_risk_assessor: None,
             cancellation: None,
             parallel_execution: false,
+            dispatch_gate: None,
         }
     }
 
@@ -255,6 +254,25 @@ impl ToolContext {
         match self.tool_environment.as_deref() {
             Some(environment) => environment.search_path(&roots),
             None => ToolEnvironment::inherited().search_path(&roots),
+        }
+    }
+
+    /// Complete ordered policy admission before entering the handler.
+    pub fn with_dispatch_gate(mut self, gate: impl Future<Output = ()> + Send + 'static) -> Self {
+        self.dispatch_gate = Some(gate.boxed().shared());
+        self
+    }
+
+    pub(crate) async fn enter_handler(&mut self) -> talos_error::TalosResult<()> {
+        let Some(gate) = self.dispatch_gate.take() else {
+            return Ok(());
+        };
+        tokio::select! {
+            biased;
+            () = wait_for_cancellation(self.cancellation()) => Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::Cancelled, "Tool dispatch was cancelled",
+            )),
+            () = gate => Ok(()),
         }
     }
 
@@ -431,7 +449,6 @@ impl ToolContext {
     }
 
     dashmap_accessors! {
-        dynamic_tool_results: StoredDynamicToolResult => set_dynamic_tool_result / get_dynamic_tool_result;
         user_action_responses: UserActionResponse => set_user_action_response / get_user_action_response;
         sandbox_approval_fingerprints: String => set_sandbox_approval_fingerprint / get_sandbox_approval_fingerprint;
     }

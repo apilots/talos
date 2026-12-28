@@ -281,8 +281,20 @@ impl TimelineEventService {
         let mut pending_input = None;
         let mut reducer = agent_protocol::AgentEventReducer::new(identity.clone());
         let mut apply = |event: talos_agent_api::AgentEvent| {
-            if let talos_agent_api::AgentEventPayload::WaitingForInput(pending) = &event.payload {
-                pending_input = Some(pending.clone());
+            use talos_agent_api::AgentEventPayload;
+            match &event.payload {
+                AgentEventPayload::UserActionRequested(pending)
+                | AgentEventPayload::WaitingForInput(pending) => {
+                    pending_input = Some(pending.clone())
+                }
+                AgentEventPayload::MessageCompleted(message)
+                    if message.user_action_response().is_some_and(|(id, _)| {
+                        pending_input.as_ref().is_some_and(|p| p.action_id() == id)
+                    }) =>
+                {
+                    pending_input = None
+                }
+                _ => {}
             }
             reducer.apply(event)
         };

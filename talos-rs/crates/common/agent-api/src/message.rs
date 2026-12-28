@@ -7,6 +7,23 @@ use talos_types::{
 };
 use ts_rs::TS;
 
+impl AgentMessage {
+    /// Extract an exact typed action reply, including live tool responses.
+    pub fn user_action_response(&self) -> Option<(&str, &talos_types::UserActionResponse)> {
+        let [block] = self.blocks.as_slice() else {
+            return None;
+        };
+        let AgentMessageBlockContent::UserContent(AgentUserContent::UserActionResponse {
+            action_id,
+            response,
+        }) = &block.content
+        else {
+            return None;
+        };
+        Some((action_id, response))
+    }
+}
+
 /// Canonical message shared by Agent execution, history, protocol, and SDK.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

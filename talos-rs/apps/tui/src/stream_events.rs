@@ -70,6 +70,12 @@ impl TuiApp {
         self.render_runtime
             .apply_turn_event_payload(&event.identity.turn_id, event.payload.clone());
 
+        // Stop can arrive from a different client without a response message.
+        let closed_action = event.payload.is_terminal()
+            && self
+                .pending_user_action
+                .take_if(|p| p.turn_id == identity.turn_id)
+                .is_some();
         match event.payload {
             AgentEventPayload::TurnStarted(_) => {
                 self.turn_metrics = None;
@@ -80,7 +86,6 @@ impl TuiApp {
                 if started.message.role == AgentMessageRole::User {
                     self.active_message
                         .get_or_insert_with(|| "Session task".into());
-                    self.pending_user_action = None;
                 }
             }
             AgentEventPayload::MessageBlockStarted(started) => {
@@ -109,13 +114,28 @@ impl TuiApp {
                 }
             }
             AgentEventPayload::MessageCompleted(message) => {
+                if message.user_action_response().is_some_and(|(id, _)| {
+                    self.pending_user_action
+                        .as_ref()
+                        .is_some_and(|p| p.action.action_id == id)
+                }) {
+                    self.pending_user_action = None;
+                }
                 if message.role == AgentMessageRole::User {
                     self.active_message
                         .get_or_insert_with(|| "Session task".into());
                 }
             }
-            AgentEventPayload::WaitingForInput(pending) => {
+            AgentEventPayload::UserActionRequested(pending)
+            | AgentEventPayload::WaitingForInput(pending) => {
                 if let AgentPendingInput::UserAction { action } = pending {
+                    if self
+                        .pending_user_action
+                        .as_ref()
+                        .is_some_and(|p| p.action.action_id == action.action_id)
+                    {
+                        return;
+                    }
                     self.pending_user_action = Some(crate::user_action::PendingActionState::new(
                         event.identity.turn_id.clone(),
                         action,
@@ -134,10 +154,11 @@ impl TuiApp {
                 self.schedule_session_usage_refresh();
                 self.turn_metrics_live = false;
                 self.context_compaction_stage = None;
-                let user_action_cursor = self
-                    .pending_user_action
-                    .as_ref()
-                    .and(self.last_stream_event_id.clone());
+                let user_action_cursor = if closed_action {
+                    self.last_stream_event_id.take()
+                } else {
+                    None
+                };
                 self.finish_active_stream("stream completed", false, false);
                 self.last_stream_event_id = user_action_cursor;
             }

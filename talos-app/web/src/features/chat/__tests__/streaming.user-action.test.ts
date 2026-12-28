@@ -7,7 +7,9 @@ import {
 } from "../stream-events";
 import { useAppStore } from "@/shared/store/app-store";
 import {
+  actionResponse,
   activeTurn,
+  baseEvent,
   itemStarted,
   pendingUserAction,
   textDelta,
@@ -125,10 +127,25 @@ describe("timeline user action events", () => {
     expect(stream?.blocks).toEqual([]);
   });
 
+  it("keeps one live prompt through steer and hands it off with the same identity", () => {
+    const action = pendingUserAction();
+    applyStreamEvent("sess-1", itemStarted("tool-1", "tool_call", "acting", 1));
+    applyStreamEvent("sess-1", baseEvent({ type: "userActionRequested", data: { type: "userAction", action } }, 2));
+    applyStreamEvent("sess-1", userInputStarted("steer", "keep going", 3));
+    expect(useAppStore.getState().streams["sess-1"]?.pendingUserAction).toEqual(action);
+    applyStreamEvent("sess-1", waitingForUserAction(4, action));
+    expect(useAppStore.getState().streams["sess-1"]?.pendingUserAction).toEqual(action);
+    applyStreamEvent("sess-1", actionResponse(5));
+    expect(useAppStore.getState().streams["sess-1"]?.pendingUserAction).toBeUndefined();
+  });
+
   it("links resumed tool results to the original call id", () => {
     applyStreamEvent("sess-1", itemStarted("tool-1", "tool_call", "acting", 10));
     applyStreamEvent("sess-1", waitingForUserAction(11));
-    applyStreamEvent("sess-1", userInputStarted("resume-1", "approved", 12));
+    applyStreamEvent("sess-1", actionResponse(12));
+    expect(useAppStore.getState().streams["sess-1"]?.blocks.find(
+      (block) => block.kind === "timeline",
+    )).toMatchObject({ items: [{ itemId: "tool-1", status: "running" }] });
     applyStreamEvent("sess-1", toolResult("tool-1", "exit 0", 13));
 
     const timeline = useAppStore.getState().streams["sess-1"]?.blocks.find(
@@ -148,7 +165,7 @@ describe("timeline user action events", () => {
 
   it("continues rendering after a waiting turn resumes", () => {
     applyStreamEvent("sess-1", waitingForUserAction(1));
-    applyStreamEvent("sess-1", userInputStarted("resume-1", "approved", 2));
+    applyStreamEvent("sess-1", actionResponse(2));
     applyStreamEvent("sess-1", itemStarted("final-1", "assistant_text", "final_answer", 3));
     applyStreamEvent("sess-1", textDelta("final-1", "done", 4));
 

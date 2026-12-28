@@ -23,12 +23,6 @@ pub enum SessionStateUpdate {
     Continuity(SessionContinuity),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ReplayDynamicToolResult {
-    pub output: String,
-    pub success: bool,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ExecutionBranch {

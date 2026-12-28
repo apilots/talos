@@ -283,6 +283,7 @@ impl RenderRuntimeEngine {
                 self.runtime.handle_event(TuiRuntimeEvent::LiveCommitTick);
             }
             AgentEventPayload::MessageCompleted(_)
+            | AgentEventPayload::UserActionRequested(_)
             | AgentEventPayload::WaitingForInput(_)
             | AgentEventPayload::MetricsUpdated(_)
             | AgentEventPayload::TurnCompleted(_) => {

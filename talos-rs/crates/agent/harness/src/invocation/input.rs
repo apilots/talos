@@ -2,7 +2,6 @@ use talos_agent_api::{
     AgentMessage, AgentMessageBlockContent, AgentPendingInput, AgentTurnRef, AgentUserContent,
 };
 use talos_error::TalosError;
-use talos_run_control::{RunTaskCompletion, SpawnError};
 
 use super::{ActiveInvocation, ActiveOperation, DefaultAgentHarness};
 use talos_agent::{
@@ -37,6 +36,18 @@ pub(super) fn prepend_context(input: &mut AgentMessage, prefix: String) {
             completed_at: input.completed_at,
         },
     );
+}
+
+pub(super) fn cancels_turn(input: &AgentMessage) -> bool {
+    matches!(
+        input.user_action_response(),
+        Some((
+            _,
+            talos_types::UserActionResponse::SandboxApproval(
+                talos_types::SandboxApprovalDecision::Cancel
+            )
+        ))
+    )
 }
 
 impl<P> DefaultAgentHarness<P>
@@ -97,33 +108,68 @@ where
             .pipeline
             .reserve_user_message(input.clone())
             .await?;
+        if invocation.control.cancellation().is_requested()
+            || invocation.input_failure.borrow().is_some()
+        {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::Cancelled,
+                "Turn is stopping",
+            ));
+        }
+        if let Some((_, response)) = input.user_action_response() {
+            let persisted = events.clone();
+            let cancel = cancels_turn(&input);
+            let response = response.clone();
+            let permit = AgentAdmissionPermit::new(async move {
+                reservation
+                    .commit_admitted(&command, persisted, move |reply| {
+                        let reply = reply
+                            .ok_or_else(|| TalosError::internal("Missing reserved live action"))?;
+                        if cancel {
+                            // The Harness settles all Run tasks. Never replay Cancel as a tool rejection.
+                            invocation.input_failure.send_replace(Some(TalosError::new(
+                                talos_error::ErrorCode::Cancelled,
+                                "User cancelled the Turn during approval",
+                            )));
+                            return Ok(());
+                        }
+                        reply.try_send(response).map_err(|_| {
+                            TalosError::new(
+                                talos_error::ErrorCode::Cancelled,
+                                "Live action receiver stopped",
+                            )
+                        })
+                    })
+                    .await
+            });
+            return Ok(AgentAdmission { events, permit });
+        }
         let mut input = input;
         if let agent_protocol::AgentExecutionCommand::Input { params } = &command {
             if let Some(origin) = &params.agent_origin {
                 attribute_work(&mut input, origin);
             }
         }
-        let input_sender = invocation.input;
         let input_failure = invocation.input_failure.clone();
-        let (delivery_tx, delivery_rx) = tokio::sync::oneshot::channel();
-        invocation
-            .control
-            .tasks()
-            .spawn(move |_cancellation| async move {
-                if delivery_rx.await.is_ok() {
-                    let result = input_sender.send(input).await;
-                    if let Err(error) = &result {
-                        input_failure.send_replace(Some(error.clone()));
+        let deliver = invocation.input.reserve(input, move |result| {
+            if let Err(error) = result {
+                input_failure.send_if_modified(|failure| {
+                    if failure.is_some() {
+                        return false;
                     }
-                }
-                RunTaskCompletion::Confirmed(())
-            })
-            .map_err(input_task_error)?;
+                    *failure = Some(error);
+                    true
+                });
+            }
+        })?;
         let permit_failure = invocation.input_failure;
         let persisted_events = events.clone();
         let permit = AgentAdmissionPermit::new(async move {
             if let Err(error) = reservation
-                .commit_admitted(&command, persisted_events)
+                .commit_admitted(&command, persisted_events, move |_| {
+                    deliver();
+                    Ok(())
+                })
                 .await
             {
                 // Reused or cleared keys reject only this reservation. The
@@ -135,14 +181,6 @@ where
                 }
                 return Err(error);
             }
-            delivery_tx.send(()).map_err(|()| {
-                let error = TalosError::new(
-                    talos_error::ErrorCode::ResourceNotFound,
-                    "Agent input delivery stopped before durable admission completed",
-                );
-                permit_failure.send_replace(Some(error.clone()));
-                error
-            })?;
             Ok(())
         });
         Ok(AgentAdmission { events, permit })
@@ -291,12 +329,4 @@ where
         }
         Ok(first)
     }
-}
-
-fn input_task_error(error: SpawnError) -> TalosError {
-    let message = match error {
-        SpawnError::Closed => "Agent run stopped accepting input delivery",
-        SpawnError::CapacityExceeded => "Agent run reached its input delivery task capacity",
-    };
-    TalosError::new(talos_error::ErrorCode::InternalError, message)
 }

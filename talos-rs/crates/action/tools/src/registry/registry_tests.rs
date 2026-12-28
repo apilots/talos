@@ -447,29 +447,9 @@ async fn sandbox_approval_allow_once_replays_the_same_bash_invocation_once() {
     let workspace = tempfile::tempdir().expect("temp dir should create");
     let workspace_path = std::fs::canonicalize(workspace.path()).expect("workspace should resolve");
     let marker = workspace_path.join("approval-marker");
-    let mut paths = talos_tools_sandbox::SandboxRuntimePaths::default();
-    if cfg!(target_os = "linux") {
-        let helper = std::env::var_os("TALOS_LINUX_SANDBOX_HELPER")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| {
-                let exe = std::env::current_exe().expect("test executable must resolve");
-                let dir = exe.parent().expect("test artifact directory");
-                let runtime_dir = if dir.file_name() == Some(std::ffi::OsStr::new("deps")) {
-                    dir.parent().expect("Cargo runtime directory")
-                } else {
-                    dir
-                };
-                runtime_dir.join("talos-linux-sandbox-launcher")
-            });
-        assert!(
-            helper.is_file(),
-            "Supply TALOS_LINUX_SANDBOX_HELPER or run just test to build the Linux helper"
-        );
-        paths.linux_helper_executable = Some(helper);
-    }
     let registry = ToolRegistry::new_with_policy_and_sandbox(
         ToolPolicy::allow_list(vec!["Bash"]),
-        ToolSandbox::with_runtime_paths(paths),
+        talos_tools_sandbox::test_sandbox(),
     );
     register_core_local_tools(&registry);
     let invocation = registry
