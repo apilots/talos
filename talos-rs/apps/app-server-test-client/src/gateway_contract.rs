@@ -68,25 +68,21 @@ async fn contract(client: &mut impl GatewayClient) -> Result<()> {
             );
         } else {
             let session = uuid::Uuid::new_v4().to_string();
-            turn(client, &session, prompt).await?;
+            let mut turns = turn(client, &session, prompt).await?;
             if prompt == "stream" {
                 client
                     .compact_session(SessionCompactRequest {
                         session_id: session.clone(),
                     })
                     .await?;
-                turn(client, &session, "continue").await?;
-            }
-            let turns = history(client, &session, &[]).await?;
-            ensure!(
-                turns.len() == if prompt == "stream" { 3 } else { 1 },
-                "unexpected history size"
-            );
-            if prompt == "stream" {
+                turns = turn(client, &session, "continue").await?;
+                ensure!(turns.len() == 3, "unexpected history size after compaction");
                 ensure!(
                     turns.iter().any(applied_compaction),
                     "missing applied compaction"
                 );
+            } else {
+                ensure!(turns.len() == 1, "unexpected history size");
             }
             fs::write(path, serde_json::to_vec(&turns)?)?;
         }
@@ -257,7 +253,11 @@ async fn reconnect(
     Ok(resumed)
 }
 
-async fn turn(client: &mut impl GatewayClient, session: &str, prompt: &str) -> Result<()> {
+async fn turn(
+    client: &mut impl GatewayClient,
+    session: &str,
+    prompt: &str,
+) -> Result<Vec<SessionHistoryTurn>> {
     let mut request = start_turn_request(session, prompt, None);
     request.user_permission_mode = Some(UserPermissionMode::FullAccess);
     let ack = client.start_turn(request).await?;
@@ -343,7 +343,8 @@ async fn turn(client: &mut impl GatewayClient, session: &str, prompt: &str) -> R
         &live.into_checkpoint().messages == messages,
         "live messages differ from history"
     );
-    check_result(prompt, &text, &terminal, settled)
+    check_result(prompt, &text, &terminal, settled)?;
+    Ok(turns)
 }
 
 async fn answer(

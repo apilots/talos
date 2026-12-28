@@ -836,9 +836,11 @@ async fn unacknowledged_foreground_interrupt_blocks_new_turns_without_stopping_b
         .start(fixture.params("session-1", "blocked", "fast"))
         .await;
     assert!(matches!(next, Err(error) if error.is_code(ErrorCode::RunCleanupUnconfirmed)));
-    assert_eq!(fixture.method_count("session/prompt"), 2);
-    assert_eq!(fixture.method_count("terminal/cancel"), 0);
-    assert_eq!(fixture.method_count("tool_call/cancel"), 0);
+    fixture.assert_method_counts(&[
+        ("session/prompt", 2),
+        ("terminal/cancel", 0),
+        ("tool_call/cancel", 0),
+    ]);
 
     // Shutdown must also stop a live sibling and reap an independent idle process.
     fixture.run_ok("session-2", "sibling", "fast").await;
@@ -860,11 +862,10 @@ async fn unacknowledged_foreground_interrupt_blocks_new_turns_without_stopping_b
     .expect("stop_execution must cancel the live sibling")
     .unwrap_err();
     assert!(error.is_code(ErrorCode::Cancelled));
-    assert_eq!(fixture.method_count("session/close"), 0);
-    assert!(!fixture
-        .requests()
+    let calls = fixture.requests();
+    assert!(!calls
         .iter()
-        .any(|call| call["event"] == "stdin_eof"));
+        .any(|call| call["method"] == "session/close" || call["event"] == "stdin_eof"));
     assert!(fixture
         .harness
         .shutdown(Duration::from_secs(5))
@@ -872,21 +873,12 @@ async fn unacknowledged_foreground_interrupt_blocks_new_turns_without_stopping_b
         .unwrap_err()
         .is_code(ErrorCode::RunCleanupUnconfirmed));
     let calls = fixture.requests();
-    let pids: Vec<_> = calls
-        .iter()
-        .filter(|call| call["method"] == "session/new")
-        .map(|call| &call["pid"])
-        .collect();
-    assert_eq!(pids.len(), 3);
-    assert_ne!(pids[0], pids[1]);
-    assert_ne!(pids[0], pids[2]);
-    assert_ne!(pids[1], pids[2]);
-    for pid in pids {
+    for pid in session_pids(&calls, 3) {
         assert!(calls
             .iter()
-            .any(|call| call["method"] == "session/close" && &call["pid"] == pid));
+            .any(|call| call["method"] == "session/close" && call["pid"] == pid));
         assert!(calls
             .iter()
-            .any(|call| call["event"] == "stdin_eof" && &call["pid"] == pid));
+            .any(|call| call["event"] == "stdin_eof" && call["pid"] == pid));
     }
 }
