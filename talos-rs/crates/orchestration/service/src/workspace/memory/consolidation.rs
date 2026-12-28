@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use chrono::Utc;
 use serde::Deserialize;
 use serde_json::json;
-use talos_error::{TalosError, TalosResult};
+use talos_error::TalosResult;
 use talos_llm_provider::ChatMessage;
 use talos_memory::{DreamMemoryDate, DreamMemoryEntry, MemoryScope};
 use talos_store::memory::DreamMerge;
@@ -41,33 +41,16 @@ impl MemoryService {
         let Some(session) = runtime.history.saved_session(context).await? else {
             return Ok(());
         };
-        let workspace = &session.workspace;
         let snapshot = config.read().expect("Execution config lock").clone();
-        let root = snapshot
-            .resolve_workspace(&workspace.workspace_id, &workspace.user_id)?
-            .root;
-        if workspace.root != root {
-            let agent = session
-                .bound_agent_id
-                .as_deref()
-                .ok_or_else(TalosError::authorization_denied)?;
-            let scoped = snapshot.resolve_scoped_agent_workspace(
-                &workspace.workspace_id,
-                &workspace.user_id,
-                agent,
-                talos_config::AgentWorkspaceScope::Agent,
-            )?;
-            if scoped.root != workspace.root {
-                return Err(TalosError::authorization_denied());
-            }
-        }
-        if !visited.insert(workspace.root.clone()) {
+        let effective = snapshot
+            .resolve_bound_workspace(&session.workspace, session.bound_agent_id.as_deref())?;
+        if !visited.insert(effective.root.clone()) {
             return Ok(());
         }
         let scope = MemoryScope {
-            workspace_id: workspace.workspace_id.clone(),
-            user_id: workspace.user_id.clone(),
-            workspace_root: workspace.root.clone(),
+            workspace_id: effective.workspace_id,
+            user_id: effective.user_id,
+            workspace_root: effective.root,
         };
         let timezone = talos_config::parse_timezone(&snapshot.agent.kernel.timezone)?;
         let batch = self
