@@ -171,11 +171,14 @@ pub fn build_skill_injection_payload(injections: &[SkillPromptInjection]) -> Opt
     Some(blocks.join("\n\n"))
 }
 
-fn build_recent_task_continuity_payload(builder: &PromptBuilder<'_>) -> Option<String> {
+fn build_recent_task_continuity_payload(
+    builder: &PromptBuilder<'_>,
+    goal_in_history: bool,
+) -> Option<String> {
     let continuity = builder.session_continuity.as_ref()?;
     let mut lines = Vec::new();
 
-    if !continuity.recent_goal.trim().is_empty() {
+    if !goal_in_history && !continuity.recent_goal.trim().is_empty() {
         lines.push(format!("- recent_goal: {}", continuity.recent_goal.trim()));
     }
     if !continuity.verified_paths.is_empty() {
@@ -303,11 +306,17 @@ fn truncate_to_char_limit(value: &str, max_chars: usize) -> String {
 }
 
 fn build_capped_list_payload(lines: Vec<String>, max_chars: usize) -> Option<String> {
+    capped_list(lines, max_chars).map(|(payload, _)| payload)
+}
+
+// Only the oldest selected entry can be partial. Count full entries before joining multiline text.
+fn capped_list(lines: Vec<String>, max_chars: usize) -> Option<(String, usize)> {
     if max_chars == 0 {
         return None;
     }
     let mut selected = Vec::new();
     let mut combined_chars = 0usize;
+    let mut complete = 0;
     for line in lines.into_iter().rev() {
         let normalized = line.trim();
         if normalized.is_empty() {
@@ -328,23 +337,24 @@ fn build_capped_list_payload(lines: Vec<String>, max_chars: usize) -> Option<Str
         if line_was_truncated {
             break;
         }
+        complete += 1;
     }
     if selected.is_empty() {
         return None;
     }
     selected.reverse();
-    Some(selected.join("\n"))
+    Some((selected.join("\n"), complete))
 }
 
 fn build_recent_messages_payload(
     messages: &[crate::SessionPromptMessage],
     max_chars: usize,
-) -> Option<String> {
+) -> Option<(String, usize)> {
     let lines = messages
         .iter()
         .map(|message| build_recent_message_payload(&message.role, &message.text))
         .collect::<Vec<_>>();
-    build_capped_list_payload(lines, max_chars)
+    capped_list(lines, max_chars)
 }
 
 fn build_recent_tool_history_payload(
@@ -549,8 +559,11 @@ fn build_static_prefix_sections(
     Ok((sections, diagnostics))
 }
 
-async fn load_dynamic_sections(builder: &PromptBuilder<'_>) -> TalosResult<Vec<PromptSection>> {
+async fn load_dynamic_sections(
+    builder: &PromptBuilder<'_>,
+) -> TalosResult<(Vec<PromptSection>, bool)> {
     let mut sections = Vec::new();
+    let mut goal_in_history = false;
 
     if let Some(payload) = build_requested_tool_preference_hint_payload(builder) {
         sections.push(section(
@@ -564,10 +577,6 @@ async fn load_dynamic_sections(builder: &PromptBuilder<'_>) -> TalosResult<Vec<P
     }
 
     sections.push(memory::section(builder.user_workspace_memory.as_ref()));
-
-    if let Some(payload) = build_recent_task_continuity_payload(builder) {
-        sections.push(section(PromptSectionKind::RecentTaskContinuity, payload));
-    }
 
     if let Some(payload) = build_expanded_tool_catalog_payload(builder) {
         sections.push(section(PromptSectionKind::ExpandedToolCatalog, payload));
@@ -614,10 +623,18 @@ async fn load_dynamic_sections(builder: &PromptBuilder<'_>) -> TalosResult<Vec<P
         }
 
         if include_recent {
-            if let Some(payload) = build_recent_messages_payload(
+            if let Some((payload, complete)) = build_recent_messages_payload(
                 &context.recent_messages,
                 builder.config.load_policy.session_recent_max_chars,
             ) {
+                if let Some(continuity) = &builder.session_continuity {
+                    let goal = continuity.recent_goal.trim();
+                    let messages = &context.recent_messages;
+                    goal_in_history = !goal.is_empty()
+                        && messages[messages.len() - complete..].iter().any(|m| {
+                            m.role == crate::TalosMessageRole::User && m.text.trim() == goal
+                        });
+                }
                 sections.push(section(PromptSectionKind::RecentMessages, payload));
             }
         }
@@ -641,14 +658,25 @@ async fn load_dynamic_sections(builder: &PromptBuilder<'_>) -> TalosResult<Vec<P
         }
     }
 
+    add_continuity_and_sort(builder, &mut sections, goal_in_history);
+    Ok((sections, goal_in_history))
+}
+
+fn add_continuity_and_sort(
+    builder: &PromptBuilder<'_>,
+    sections: &mut Vec<PromptSection>,
+    goal_in_history: bool,
+) {
+    if let Some(payload) = build_recent_task_continuity_payload(builder, goal_in_history) {
+        sections.push(section(PromptSectionKind::RecentTaskContinuity, payload));
+    }
+    budget::enrich_sections(sections);
     sections.sort_by_key(|section| {
         regions::DYNAMIC_SUFFIX_ORDER
             .iter()
             .position(|kind| kind == &section.kind)
             .unwrap_or(usize::MAX)
     });
-
-    Ok(sections)
 }
 
 fn build_cache_state(
@@ -737,9 +765,8 @@ pub(crate) async fn assemble(builder: &PromptBuilder<'_>) -> TalosResult<PromptA
 
     let (mut static_prefix_sections, bootstrap_diagnostics) =
         build_static_prefix_sections(builder, &bootstrap_files)?;
-    let mut dynamic_suffix_sections = load_dynamic_sections(builder).await?;
+    let (mut dynamic_suffix_sections, goal_in_history) = load_dynamic_sections(builder).await?;
     budget::enrich_sections(&mut static_prefix_sections);
-    budget::enrich_sections(&mut dynamic_suffix_sections);
 
     let static_prefix_tokens = budget::estimate_sections_tokens(&static_prefix_sections);
     let mut dropped_sections = Vec::new();
@@ -760,6 +787,19 @@ pub(crate) async fn assemble(builder: &PromptBuilder<'_>) -> TalosResult<PromptA
             dynamic_budget,
             &mut dropped_sections,
         );
+        // A dropped history can no longer carry the goal. Restore it within the same budget.
+        if goal_in_history
+            && dropped_sections.contains(&PromptSectionKind::RecentMessages)
+            && !dropped_sections.contains(&PromptSectionKind::RecentTaskContinuity)
+        {
+            dynamic_suffix_sections.retain(|s| s.kind != PromptSectionKind::RecentTaskContinuity);
+            add_continuity_and_sort(builder, &mut dynamic_suffix_sections, false);
+            budget::trim_dynamic_suffix_to_budget(
+                &mut dynamic_suffix_sections,
+                dynamic_budget,
+                &mut dropped_sections,
+            );
+        }
         window_usage = resolve_window_usage(
             builder,
             static_prefix_tokens,

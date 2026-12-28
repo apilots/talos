@@ -35,7 +35,7 @@ Keep [Service → Agents and Service → Harness](../feat-067-agent-work/modules
 
 [Harness](../../talos-rs/crates/agent/harness/src/invocation/harness.rs) captures the original task text before rendering the private Provider input. A Primary user request or Work assignment supplies its own goal. A peer message, scheduled wake or joined result supplies no new goal text. Ordinary Sessions and approval responses keep the existing input path.
 
-The [Kernel](../../talos-rs/crates/agent/kernel/src/general_turn/run.rs) uses that text only for `recent_goal`. Tool summaries, verified evidence and failure state stay in the existing continuity record. The [shared prompt assembler](../../talos-rs/crates/common/prompt/src/assembler.rs) renders the record without interpreting Agent XML. The override is invocation-local. Previously recorded goals can appear until the next continuity update replaces them.
+The [Kernel](../../talos-rs/crates/agent/kernel/src/general_turn/run.rs) uses that text only for `recent_goal`. Tool summaries, verified evidence and failure state stay in the existing continuity record. The [shared prompt assembler](../../talos-rs/crates/common/prompt/src/assembler.rs) treats `recent_goal` as a fallback. Omit this reminder when recent history already includes the complete task as a user-role input. Keep it eligible under the existing budget when history is disabled, cut short or dropped. Keep every admitted message in Session order, including identical messages sent intentionally. Message IDs govern retries. No XML parsing or text comparison participates in delivery, history deletion or compaction. The override is invocation-local. Previously recorded goals can appear until the next continuity update replaces them.
 
 ## Prefix reuse
 

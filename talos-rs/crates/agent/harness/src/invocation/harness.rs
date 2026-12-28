@@ -37,8 +37,10 @@ fn continuity_text(input: &talos_agent_api::AgentMessage) -> String {
             }
             _ => None,
         })
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
         .collect::<Vec<_>>()
-        .join("\n\n")
+        .join("\n")
 }
 
 pub(super) struct PausedExecution {

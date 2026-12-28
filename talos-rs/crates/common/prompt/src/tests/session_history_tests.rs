@@ -142,6 +142,78 @@ async fn test_recent_messages_respect_total_char_budget() {
 }
 
 #[tokio::test]
+async fn only_complete_visible_user_messages_replace_the_goal_reminder() {
+    let goal = "Inspect <file>\nwithout edits";
+    let build = async |max_chars, window| {
+        let mut config = PromptBuildConfig::default();
+        config.load_policy.session_recent_max_chars = max_chars;
+        config.prompt.window.reserved_output_tokens =
+            talos_config::ReservedOutputPolicy::Fixed { tokens: 0 };
+        config.prompt.window.compaction_buffer_tokens = 0;
+        let mut model = talos_types::ProviderModelConfig::new("budget");
+        model.context_window = window;
+        PromptBuilder::new()
+            .config(config)
+            .model_info(ModelInfo::from_provider_model("test", model))
+            .session_continuity(Some(SessionContinuity {
+                recent_goal: goal.into(),
+                pending_tasks: vec!["Verify".into()],
+                ..Default::default()
+            }))
+            .session_prompt_context(
+                "session",
+                SessionPromptContext {
+                    recent_messages: vec![
+                        message("1", TalosMessageRole::User, goal),
+                        message("2", TalosMessageRole::User, goal),
+                        message("3", TalosMessageRole::Assistant, goal),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .user_input("continue")
+            .assemble()
+            .await
+            .unwrap()
+    };
+    fn payload(assembly: &PromptAssembly, kind: PromptSectionKind) -> &str {
+        &assembly
+            .dynamic_suffix_sections
+            .iter()
+            .find(|s| s.kind == kind)
+            .unwrap()
+            .payload
+    }
+    let full = build(500, 0).await;
+    assert_eq!(
+        payload(&full, PromptSectionKind::RecentMessages),
+        format!("- user: {goal}\n- user: {goal}\n- assistant: {goal}")
+    );
+    assert_eq!(
+        payload(&full, PromptSectionKind::RecentTaskContinuity),
+        "- pending_tasks: Verify"
+    );
+
+    // An assistant echo and a cut-off user message cannot stand in for the request.
+    let clipped = build(55, 0).await;
+    let fallback = format!("- recent_goal: {goal}\n- pending_tasks: Verify");
+    assert_eq!(
+        payload(&clipped, PromptSectionKind::RecentTaskContinuity),
+        fallback
+    );
+    let trimmed = build(500, full.diagnostics.total_estimated_tokens as u32 - 1).await;
+    assert!(trimmed
+        .diagnostics
+        .dropped_sections
+        .contains(&PromptSectionKind::RecentMessages));
+    assert_eq!(
+        payload(&trimmed, PromptSectionKind::RecentTaskContinuity),
+        fallback
+    );
+    assert!(trimmed.diagnostics.window_usage.within_effective_budget);
+}
+
+#[tokio::test]
 async fn test_recent_messages_escape_xml_control_sequences() {
     let mut context = context();
     context.recent_messages = vec![message(

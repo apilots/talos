@@ -52,6 +52,11 @@ def region(prompt, tag):
     return json.loads(prompt.findtext(tag))
 
 
+def kernel_region(system, name):
+    _, _, tail = system.partition(f"<region-name>{name}</region-name>")
+    return tail.partition("</prompt-region>")[0]
+
+
 def current_input(prompt):
     require(len(prompt.findall("source")) == len(prompt.findall("instructions")) == 1,
             "Expected exactly one Agent prompt")
@@ -248,12 +253,15 @@ def main(case):
         marker, answer = steps.pop(index)
         if case == "topics":
             system = "\n".join(_role_texts(body, "system"))
-            _, _, tail = system.partition("<region-name>recent_task_continuity</region-name>")
-            continuity = tail.partition("</prompt-region>")[0]
+            continuity = kernel_region(system, "recent_task_continuity")
             require("&lt;instructions&gt;" not in continuity, f"Agent prompt repeated at {marker}")
             goal = {"result-proposal": "proposal", "private-followup": "private-proposal"}.get(marker)
             if goal:
-                require(f"- recent_goal: {goal}" in continuity.splitlines(), f"Lost task at {marker}")
+                history = kernel_region(system, "recent_messages")
+                require(history.splitlines().count(f"- user: {goal}") == 1 and "- recent_goal:" not in continuity,
+                        f"Lost or duplicated task at {marker}")
+                require(len(prompt.findall("agent-message")) == 1 and marker in prompt.findtext("agent-message"),
+                        f"Expected one current Agent message at {marker}")
         if callable(answer):
             answer = answer(prompt)
         if isinstance(answer, dict) and "tool" in answer:
