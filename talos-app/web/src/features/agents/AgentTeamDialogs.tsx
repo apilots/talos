@@ -27,7 +27,7 @@ function useInvalidateTeams() {
 }
 
 function useSuccessor(agent: AppProtocol.AgentSummary, enabled: boolean, fallbackId = "") {
-  const members = useAgents(agent.agentRef.nodeId, "", enabled, undefined, agent.teamId);
+  const members = useAgents(agent.agentRef.nodeId, "", enabled, agent.teamId);
   const candidates = members.data?.pages.flatMap(page => page.data).filter(member =>
     member.agentRef.agentId !== agent.agentRef.agentId && member.teamId === agent.teamId) ?? [];
   const [chosen, setSuccessorId] = useState<string>();

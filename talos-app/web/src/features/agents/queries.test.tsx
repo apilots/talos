@@ -41,26 +41,6 @@ it("queries Provider availability once per addressed Computer and waits while of
   }
 });
 
-it("returns an empty page without querying /v1/agents when All Computers has 0 computers", async () => {
-  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>;
-  const { result, unmount } = renderHook(() => useAgents(undefined, "", true, []), { wrapper });
-  try {
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data?.pages[0]).toEqual({
-      data: [],
-      hasMore: false,
-      nextCursor: null,
-      unavailableComputers: [],
-    });
-    expect(mocks.client).not.toHaveBeenCalled();
-    expect(mocks.list).not.toHaveBeenCalled();
-  } finally {
-    unmount();
-    cache.clear();
-  }
-});
-
 it("recovers the selected definition after its Computer reconnects without remounting", async () => {
   vi.useFakeTimers();
   const ref = { nodeId: "computer-b", agentId: "reviewer" };
@@ -89,63 +69,32 @@ it("refreshes a filtered Agent list on window focus and scoped catalog invalidat
   mocks.list
     .mockResolvedValueOnce({ data: [entry], nextCursor: null })
     .mockResolvedValueOnce({ data: [{ ...entry, available: true }], nextCursor: null })
-    .mockResolvedValueOnce({ data: [{ ...entry, available: true, name: "Code reviewer" }], nextCursor: null });
+    .mockResolvedValueOnce({ data: [{ ...entry, available: true, name: "Code reviewer" }], nextCursor: "next" })
+    .mockResolvedValueOnce({ data: [], nextCursor: null });
   focusManager.setFocused(false);
-  const { result, unmount } = renderHook(() => useAgents("computer-b", "reviewer"), { wrapper });
+  const { result, rerender, unmount } = renderHook((nodeId: string | undefined) => useAgents(nodeId, "reviewer", true, "alpha"), { wrapper });
   try {
+    expect(result.current.fetchStatus).toBe("idle");
+    expect(mocks.client).not.toHaveBeenCalled();
+    rerender("computer-b");
     await waitFor(() => expect(result.current.data?.pages[0]?.data[0]).toEqual(entry));
     act(() => focusManager.setFocused(true));
     await waitFor(() => expect(result.current.data?.pages[0]?.data[0]?.available).toBe(true));
     await act(() => cache.invalidateQueries({ queryKey: ["talos", "review", "agents"] }));
     await waitFor(() => expect(result.current.data?.pages[0]?.data[0]?.name).toBe("Code reviewer"));
     expect(mocks.list.mock.calls).toEqual(Array.from({ length: 3 }, () => [
-      { nodeId: "computer-b", query: "reviewer", cursor: undefined, limit: 50 },
+      { nodeId: "computer-b", teamId: "alpha", query: "reviewer", cursor: undefined, limit: 50 },
     ]));
     expect(mocks.client).toHaveBeenCalledWith({ nodeId: "computer-b" });
+    await act(async () => { await result.current.fetchNextPage(); });
+    expect(mocks.list).toHaveBeenLastCalledWith({
+      nodeId: "computer-b", teamId: "alpha", query: "reviewer", cursor: "next", limit: 50,
+    });
+    await waitFor(() => expect(result.current.hasNextPage).toBe(false));
   } finally {
     unmount();
     cache.clear();
     focusManager.setFocused(undefined);
-  }
-});
-
-it("aggregates All Computers Agents concurrently and reports unavailable Computers", async () => {
-  const mkNode = (nodeId: string, displayName: string, available: boolean): AppProtocol.NodeInfo => ({
-    nodeId, displayName, mode: "remote", status: "enabled", health: available ? "healthy" : "unknown",
-    leaseExpiresAt: null, lastHeartbeatAt: null, createdAt: 0, updatedAt: 0, ownerUserId: "u1", available, credentialExpiresAt: null, systemInfo: null,
-  });
-  const mkAgent = (nodeId: string, agentId: string, name: string, lastActivityAt: number): AppProtocol.AgentSummary => ({
-    agentRef: { nodeId, agentId }, activity: { lastActivityAt }, conversationSessionId: `s-${agentId}`,
-    name, enabled: true, providerKind: "kernel", definitionRevision: 1, system: false, metadata: null, available: true,
-  });
-  const computers = [
-    mkNode("comp-a", "Studio Mac", true),
-    mkNode("comp-b", "Cloud Box", true),
-    mkNode("comp-off", "Offline Laptop", false),
-  ];
-  mocks.list.mockImplementation(({ nodeId }: AppProtocol.AgentListRequest) => {
-    if (nodeId === "comp-a") return Promise.resolve({ data: [mkAgent("comp-a", "a1", "Researcher", 100)], nextCursor: null });
-    if (nodeId === "comp-b") return Promise.reject(new Error("503 Service Unavailable"));
-    return Promise.reject(new Error(`Unexpected node ${String(nodeId)}`));
-  });
-  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>;
-  const { result, unmount } = renderHook(() => useAgents(undefined, "", true, computers), { wrapper });
-  try {
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data?.pages[0]).toEqual({
-      data: [mkAgent("comp-a", "a1", "Researcher", 100)],
-      nextCursor: null,
-      unavailableComputers: [
-        { computerId: "comp-off", computerName: "Offline Laptop", reason: "offline" },
-        { computerId: "comp-b", computerName: "Cloud Box", reason: "unreachable", error: "503 Service Unavailable" },
-      ],
-      aggregated: true,
-    });
-    expect(mocks.client.mock.calls).toEqual([[{ nodeId: "comp-a" }], [{ nodeId: "comp-b" }]]);
-  } finally {
-    unmount();
-    cache.clear();
   }
 });
 
