@@ -1063,7 +1063,7 @@ async fn checkout_change_updates_later_tool_directory_and_sandbox_roots() {
 }
 
 #[tokio::test]
-async fn approved_write_waits_for_the_active_reader_before_entering_the_handler() {
+async fn approved_bash_waits_for_the_active_reader_and_executes_once() {
     struct ReadGate(Arc<Notify>);
     #[async_trait]
     impl Tool for ReadGate {
@@ -1085,8 +1085,19 @@ async fn approved_write_waits_for_the_active_reader_before_entering_the_handler(
             Ok(ToolOutputPayload::success_text("done"))
         }
     }
+    // This fixture skips Config::load. Linux needs the protected file to
+    // exist before it can mask it in the process sandbox.
+    let home = std::env::var_os("TALOS_HOME")
+        .filter(|home| !home.is_empty())
+        .expect("run via just test with an isolated TALOS_HOME");
+    talos_config::EnvSecretStore::new(TalosPaths::from_home(home.into()).env_file)
+        .ensure_file()
+        .expect("initialize the test home's protected env file");
+
     let release = Arc::new(Notify::new());
-    let registry = Arc::new(ToolRegistry::new());
+    let registry = Arc::new(ToolRegistry::new_with_sandbox(
+        talos_tools_sandbox::test_sandbox(),
+    ));
     register_core_local_tools(&registry);
     registry.register(Arc::new(ReadGate(release.clone())));
     let mut context = test_execution_context();
@@ -1096,11 +1107,7 @@ async fn approved_write_waits_for_the_active_reader_before_entering_the_handler(
     config.tools.sandbox_policy.user_permission_mode =
         talos_config::ToolUserPermissionModeConfig::AskForApproval;
     let workspace = Path::new(&config.workspace_dir).canonicalize().unwrap();
-    // A write outside the allowed root requires a real sandbox decision.
     let marker = workspace.join("approved");
-    let allowed = workspace.join("allowed");
-    std::fs::create_dir(&allowed).unwrap();
-    config.workspace_dir = allowed.display().to_string();
     let mode = crate::KernelExecutionSettings::try_from(&*config)
         .unwrap()
         .tool_execution_mode;
@@ -1109,7 +1116,11 @@ async fn approved_write_waits_for_the_active_reader_before_entering_the_handler(
         StreamingToolScheduler::new(mode, config.tool_parallelism, context, registry, Some(tx));
     let calls = [
         tool_call("read", "echo_test", json!({})),
-        tool_call("write", "Write", json!({"path": marker, "content": "x"})),
+        tool_call(
+            "write",
+            "Bash",
+            json!({"command": format!("printf x >> '{}'", marker.display())}),
+        ),
     ];
     for (index, call) in calls.into_iter().enumerate() {
         scheduler
