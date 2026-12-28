@@ -20,8 +20,8 @@ fn test_tool_execution_context(workspace_dir: &Path) -> ToolExecutionContext {
             workspace_dir: workspace_dir.to_string_lossy().into_owned(),
             ..AgentKernelConfig::default()
         }),
-        dynamic_tool_results: std::collections::HashMap::new(),
         user_action_responses: std::collections::HashMap::new(),
+        unavailable_tools: Default::default(),
         sandbox_approval_fingerprints: std::collections::HashMap::new(),
         command_risk_assessor: None,
         run_tasks: crate::test_run_tasks(),

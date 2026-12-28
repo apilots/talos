@@ -4,19 +4,12 @@ use super::*;
 fn test_context_typed_runtime_state() {
     let context = ToolContext::new("session-1", "user-1");
 
-    context.set_dynamic_tool_result(
-        "call-1",
-        StoredDynamicToolResult {
-            output: "ok".to_string(),
-            success: true,
-        },
-    );
-
-    let result = context
-        .get_dynamic_tool_result("call-1")
-        .expect("missing dynamic result");
-    assert_eq!(result.output, "ok");
-    assert!(result.success);
+    let response = UserActionResponse::DynamicToolResult(talos_types::DynamicToolResult {
+        output: "ok".into(),
+        success: true,
+    });
+    context.set_user_action_response("call-1", response.clone());
+    assert_eq!(context.get_user_action_response("call-1"), Some(response));
 }
 
 #[test]

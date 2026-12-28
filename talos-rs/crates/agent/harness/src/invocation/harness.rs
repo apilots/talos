@@ -383,7 +383,7 @@ where
         } = paused;
         let (input_failure, mut input_failure_rx) = watch::channel(None);
         let start = async {
-            if control.cancellation().is_requested() {
+            if control.cancellation().is_requested() || super::input::cancels_turn(&params.input) {
                 return Err(cancelled_before_start());
             }
             let (input_sender, input_receiver) = SessionTurnInputReceiver::channel();

@@ -1,5 +1,4 @@
 use super::step_output::emit_assistant_text_for_step;
-use super::types::ToolCallRecord;
 use super::*;
 use crate::{
     AssistantTextCommittedStreamData, ToolArgsDeltaStreamData, ToolExecutionOutput,
@@ -168,7 +167,7 @@ pub(crate) async fn stream_round(
     let mut next_tool_index_to_schedule = 0_usize;
     let mut active_blocks = BTreeMap::<String, ActiveModelBlock>::new();
     let mut completed_blocks = BTreeSet::<String>::new();
-    let mut streamed_tool_outputs = Vec::new();
+    let mut streamed_tool_outputs = BTreeMap::new();
     let mut usage = TokenUsage::default();
     let execution_summary_streamed = false;
     let mut final_answer_started = false;
@@ -210,7 +209,7 @@ pub(crate) async fn stream_round(
                 if let Some(completed) = (*completed)? {
                     super::tool_batch::emit_tool_result_stream_event(stream_tx, &completed.output)
                         .await;
-                    streamed_tool_outputs.push(completed.output);
+                    streamed_tool_outputs.insert(completed.stream_key.index, completed.output);
                 }
                 continue;
             }
@@ -379,6 +378,13 @@ pub(crate) async fn stream_round(
                     )
                     .await;
                 }
+                // Finalization has no executable tools. Avoid publishing a
+                // partial tool lifecycle if a provider returns one anyway.
+                ModelBlockDelta::ToolArguments { .. } | ModelBlockDelta::ToolProgress { .. }
+                    if matches!(call_mode, KernelModelCallMode::Finalization) =>
+                {
+                    continue
+                }
                 ModelBlockDelta::ToolArguments { delta } => {
                     ensure_not_after_final(final_answer_started, "tool arguments delta")?;
                     let Some(ActiveModelBlock::ToolCall { index }) =
@@ -498,6 +504,10 @@ pub(crate) async fn stream_round(
                         .await;
                     }
                     ActiveModelBlock::ToolCall { index } => {
+                        if matches!(call_mode, KernelModelCallMode::Finalization) {
+                            pending_calls.remove(&index);
+                            continue;
+                        }
                         ensure_not_after_final(final_answer_started, "tool call completion")?;
                         let entry = pending_calls.entry(index).or_default();
                         let arguments = if entry.arguments_buffer.trim().is_empty() {
@@ -577,7 +587,7 @@ pub(crate) async fn stream_round(
             for completed in scheduler.drain_completed().await? {
                 super::tool_batch::emit_tool_result_stream_event(stream_tx, &completed.output)
                     .await;
-                streamed_tool_outputs.push(completed.output);
+                streamed_tool_outputs.insert(completed.stream_key.index, completed.output);
             }
         }
 
@@ -591,13 +601,13 @@ pub(crate) async fn stream_round(
             for completed in scheduler.drain_completed().await? {
                 super::tool_batch::emit_tool_result_stream_event(stream_tx, &completed.output)
                     .await;
-                streamed_tool_outputs.push(completed.output);
+                streamed_tool_outputs.insert(completed.stream_key.index, completed.output);
             }
             let Some(completed) = scheduler.next_completed().await? else {
                 break;
             };
             super::tool_batch::emit_tool_result_stream_event(stream_tx, &completed.output).await;
-            streamed_tool_outputs.push(completed.output);
+            streamed_tool_outputs.insert(completed.stream_key.index, completed.output);
         }
     }
 
@@ -624,12 +634,11 @@ pub(crate) async fn stream_round(
             ));
         }
     };
-    let fallback_phase =
-        if tool_calls.is_empty() || matches!(call_mode, KernelModelCallMode::Finalization) {
-            AssistantTextPhase::FinalAnswer
-        } else {
-            AssistantTextPhase::Commentary
-        };
+    let fallback_phase = if tool_calls.is_empty() {
+        AssistantTextPhase::FinalAnswer
+    } else {
+        AssistantTextPhase::Commentary
+    };
     for item in assistant_items
         .iter_mut()
         .filter(|item| item.phase == AssistantTextPhase::Unknown)
@@ -647,7 +656,7 @@ pub(crate) async fn stream_round(
     let assistant_text_streamed = !assistant_items.is_empty();
     let final_answer_streamed = assistant_items
         .iter()
-        .any(|item| item.phase == AssistantTextPhase::FinalAnswer);
+        .any(|item| item.phase == AssistantTextPhase::FinalAnswer && !item.text.trim().is_empty());
     let content = assistant_items
         .into_iter()
         .filter(|item| !tool_calls.is_empty() || item.phase == AssistantTextPhase::FinalAnswer)
@@ -658,7 +667,7 @@ pub(crate) async fn stream_round(
         content,
         reasoning,
         tool_calls,
-        streamed_tool_outputs,
+        streamed_tool_outputs: streamed_tool_outputs.into_values().collect(),
         finish_reason,
         usage,
         assistant_text_streamed,
@@ -713,7 +722,10 @@ pub async fn execute_general_turn_step(
                     observer.response(&response);
                 }
                 Ok(StreamRound {
-                    tool_calls: response.get_tool_calls().to_vec(),
+                    tool_calls: match call_mode {
+                        KernelModelCallMode::WorkingLoop => response.get_tool_calls().to_vec(),
+                        KernelModelCallMode::Finalization => Vec::new(),
+                    },
                     content: response.content,
                     reasoning: response.reasoning,
                     finish_reason: response.finish_reason,
@@ -784,15 +796,13 @@ pub async fn execute_general_turn_step(
 }
 
 pub fn apply_general_turn_step(state: &mut GeneralTurnLoopState, step: &GeneralTurnStepResult) {
-    state.final_answer_streamed = state.final_answer_streamed || step.final_answer_streamed;
+    // A steer can follow an already streamed answer in the same Turn.
+    state.final_answer_streamed = step.final_answer_streamed;
     state.execution_summary_streamed =
         state.execution_summary_streamed || step.execution_summary_streamed;
-    state.last_model_usage = step.usage.clone();
-    state.usage.accumulate(&step.usage);
+    state.context.last_model_usage = step.usage.clone();
+    state.context.usage.accumulate(&step.usage);
     state.output_items.extend(step.output_items.clone());
-    state
-        .reasoning_log
-        .extend(step.reasoning.display_text.clone());
     if !step.tool_calls.is_empty() {
         let mut replay_calls = step.tool_calls.clone();
         for call in &mut replay_calls {
@@ -805,21 +815,11 @@ pub fn apply_general_turn_step(state: &mut GeneralTurnLoopState, step: &GeneralT
             }
         }
         let mut message = ChatMessage::assistant_with_tool_calls(step.text.clone(), replay_calls)
-            .with_input_origin(talos_llm_provider::MessageInputOrigin {
-                kind: talos_llm_provider::MessageInputKind::Context,
-                source: talos_llm_provider::MessageInputSource::Runtime,
-            });
+            .with_input_origin(RUNTIME_ORIGIN);
         if let Some(continuation) = step.reasoning.continuation.clone() {
             message = message.with_reasoning_continuation(continuation);
         }
-        state.messages.push(message);
+        state.context.entries.push(message.into());
     }
-    for call in &step.tool_calls {
-        state.tool_call_count += 1;
-        state.tool_call_log.push(ToolCallRecord {
-            call_id: call.id.clone(),
-            name: call.name.clone(),
-            arguments: call.arguments.clone().into(),
-        });
-    }
+    state.context.tool_call_count += step.tool_calls.len();
 }

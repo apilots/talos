@@ -56,7 +56,7 @@ pub async fn run_general_turn_with_resume(
     kernel_config: &AgentKernelConfig,
     resume: Option<AgentKernelContinuation>,
     skill_options: Option<GeneralTurnSkillOptions>,
-    message_rx: Option<mpsc::Receiver<crate::ActiveTurnInputDelivery>>,
+    inputs: Option<Arc<dyn crate::TurnInputs>>,
     run_tasks: RunTaskGroup,
 ) -> TalosResult<GeneralTurnResult> {
     let registration = crate::tool_execution::registration::RegistrationGuard::from_initial(
@@ -82,8 +82,31 @@ pub async fn run_general_turn_with_resume(
         }
         guard.resolve(&context, &ctx.invocation_id).await?;
     }
+    let (mut context, action) = match resume {
+        Some(resume) => {
+            if resume.context.load_policy.is_none() || resume.context.instructions.is_empty() {
+                return Err(super::context::drift());
+            }
+            (resume.context, Some(resume.action))
+        }
+        None => (
+            Box::new(TurnContext {
+                initial: crate::UserInput {
+                    text: input.to_owned(),
+                    file_ids: ctx.input.file_ids.clone(),
+                },
+                selected: skill_options
+                    .as_ref()
+                    .map(|o| o.selected.clone())
+                    .unwrap_or_default(),
+                ..Default::default()
+            }),
+            None,
+        ),
+    };
     let mut prepared = prepare_general_turn(
         ctx,
+        &mut context,
         agent_name,
         agent_description,
         input,
@@ -97,9 +120,13 @@ pub async fn run_general_turn_with_resume(
         run_tasks,
     )
     .await?;
-    prepared.message_rx = message_rx.map(|receiver| Arc::new(std::sync::Mutex::new(receiver)));
+    prepared.inputs = inputs;
     let mut prompt_diagnostics = prepared.prompt_diagnostics.clone();
-    if let Some(prompt_warning_state) = prepared.prompt_warning_state.as_ref() {
+    if let Some(prompt_warning_state) = prepared
+        .prompt_warning_state
+        .as_ref()
+        .filter(|_| action.is_none())
+    {
         stage_session_state_update(
             ctx,
             &prepared.session_id,
@@ -120,12 +147,25 @@ pub async fn run_general_turn_with_resume(
         .await?;
         return Err(blocked_compaction_error(&prepared.session_id));
     }
+    if action.is_none() && prompt_diagnostics.session_history_compaction.is_none() {
+        stage_session_state_update(
+            ctx,
+            &prepared.session_id,
+            &prepared.invocation_id,
+            ExecutionBranch::ModelThinking,
+            crate::SessionStateUpdate::Compaction(next_session_compaction_state(
+                &prompt_diagnostics,
+            )),
+        )
+        .await?;
+    }
     let executed = execute_general_turn_loop_with_resume(
         prepared.clone(),
         llm_provider.clone(),
         tool_executor_port,
         kernel_config,
-        resume,
+        context,
+        action,
     )
     .await?;
     prompt_diagnostics.window_usage.cache_read_input_tokens =
@@ -146,50 +186,33 @@ pub async fn run_general_turn_with_resume(
         session_history_compaction = ?prompt_diagnostics.session_history_compaction,
         "prompt governance metrics"
     );
-    stage_session_state_update(
-        ctx,
-        &prepared.session_id,
-        &prepared.invocation_id,
-        ExecutionBranch::ModelThinking,
-        crate::SessionStateUpdate::Compaction(next_session_compaction_state(&prompt_diagnostics)),
-    )
-    .await?;
-    stage_session_state_update(
-        ctx,
-        &prepared.session_id,
-        &prepared.invocation_id,
-        ExecutionBranch::ModelThinking,
-        crate::SessionStateUpdate::Continuity(build_session_continuity(&executed)),
-    )
-    .await?;
-    persist_general_turn_state(&prepared, &executed, ctx.transcript_service.clone()).await?;
-    let outcome = general_turn_outcome_from_artifacts(&executed);
-
+    let outcome = if let Some(pending) = executed.pending_user_action {
+        GeneralTurnOutcome::Waiting {
+            pending_action: Box::new(pending),
+            context: executed.context,
+            metrics: executed.metrics,
+            usage: executed.usage,
+            output_items: executed.output_items,
+        }
+    } else {
+        stage_session_state_update(
+            ctx,
+            &prepared.session_id,
+            &prepared.invocation_id,
+            ExecutionBranch::ModelThinking,
+            crate::SessionStateUpdate::Continuity(build_session_continuity(&executed)),
+        )
+        .await?;
+        GeneralTurnOutcome::Completed {
+            metrics: executed.metrics,
+            usage: executed.usage,
+            output_items: executed.output_items,
+            stop_reason: executed.stop_reason,
+        }
+    };
     Ok(GeneralTurnResult {
-        last_model_usage: executed.last_model_usage.clone(),
+        last_model_usage: executed.last_model_usage,
         prompt_diagnostics,
         outcome,
     })
-}
-
-pub(crate) fn general_turn_outcome_from_artifacts(
-    executed: &ExecutedTurnArtifacts,
-) -> GeneralTurnOutcome {
-    if matches!(executed.stop_reason, StopReason::WaitingUserAction) {
-        if let Some(pending) = executed.pending_user_action.clone() {
-            return GeneralTurnOutcome::Waiting {
-                output_items: executed.output_items.clone(),
-                pending_action: Box::new(pending),
-                usage: executed.usage.clone(),
-                metrics: executed.metrics.clone(),
-            };
-        }
-    }
-
-    GeneralTurnOutcome::Completed {
-        output_items: executed.output_items.clone(),
-        stop_reason: executed.stop_reason,
-        usage: executed.usage.clone(),
-        metrics: executed.metrics.clone(),
-    }
 }

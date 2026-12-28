@@ -43,6 +43,7 @@ infer.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
+talos-tools-sandbox = { workspace = true, features = ["test-support"] }
 tempfile = "3.8"
 
 [lints]

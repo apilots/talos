@@ -12,7 +12,7 @@ use talos_agent_kernel::{
     ToolProgressKind, ToolStreamKey,
 };
 use talos_error::TalosError;
-use talos_types::{TalosTimelineNoticeLevel, TalosToolProgressKind};
+use talos_types::{ContextCompactionStage, TalosTimelineNoticeLevel, TalosToolProgressKind};
 
 mod settlement;
 mod tools;
@@ -284,7 +284,27 @@ impl KernelAgentEventMapper {
                 .await
             }
             AgentKernelEventPayload::ToolResult(data) => self.map_tool_result(data).await,
-            AgentKernelEventPayload::UserActionRequest(_) => self.close_reasoning().await,
+            AgentKernelEventPayload::UserActionRequest(data) => {
+                self.close_reasoning().await?;
+                if let Some(reply) = data.reply {
+                    let (_, block_id) = self.waiting_handles(&data.call_id)?;
+                    self.sink
+                        .request_action(
+                            talos_types::PendingUserAction {
+                                action_id: data.action_id,
+                                call_id: data.call_id,
+                                item_id: Some(block_id.to_owned()),
+                                state: talos_types::UserActionState::Pending,
+                                params: data.params,
+                            },
+                            reply,
+                        )
+                        .await?;
+                } else {
+                    self.sink.handoff_action(&data.action_id).await;
+                }
+                Ok(())
+            }
             AgentKernelEventPayload::PromptWarning(data) => {
                 self.map_notice(prompt_warning_notice(data.warning)?).await
             }
@@ -406,7 +426,15 @@ impl KernelAgentEventMapper {
                     message: data.message,
                 }),
             )
-            .await
+            .await?;
+        let status = match data.stage {
+            ContextCompactionStage::Completed => AgentMessageBlockStatus::Completed,
+            ContextCompactionStage::Failed => AgentMessageBlockStatus::Failed,
+            _ => return Ok(()),
+        };
+        self.sink.complete_block(&block, status).await?;
+        self.compaction = None;
+        Ok(())
     }
 }
 

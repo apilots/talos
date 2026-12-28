@@ -84,10 +84,8 @@ impl ToolBehaviorFlags {
 
     pub const fn user_interaction() -> Self {
         Self {
-            read_only: false,
-            destructive: false,
-            concurrency_safe: false,
             requires_user_interaction: true,
+            ..Self::read_only_parallel()
         }
     }
 }

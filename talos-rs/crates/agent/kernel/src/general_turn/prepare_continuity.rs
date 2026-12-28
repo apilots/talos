@@ -2,6 +2,7 @@ use super::*;
 
 fn build_continuity_last_failure(executed: &ExecutedTurnArtifacts) -> Option<String> {
     executed
+        .context
         .tool_result_log
         .iter()
         .rev()
@@ -42,69 +43,37 @@ fn build_continuity_pending_tasks(
 }
 
 pub(crate) fn build_session_continuity(executed: &ExecutedTurnArtifacts) -> SessionContinuity {
-    let failed_call_ids = executed
-        .tool_result_log
-        .iter()
-        .filter(|log| log.is_error)
-        .map(|log| log.call_id.clone())
-        .collect::<std::collections::HashSet<_>>();
-
     let mut verified_paths: Vec<talos_prompt::VerifiedPathEvidence> = Vec::new();
     let mut tool_summaries: Vec<talos_prompt::ContinuityToolSummary> = Vec::new();
     let mut grep_patterns = Vec::new();
 
-    for call in &executed.tool_call_log {
-        let tool_name = call.name.clone();
-        if failed_call_ids.contains(&call.call_id) {
-            if !tool_summaries.iter().any(|summary| {
-                summary.tool_name == tool_name
-                    && summary.outcome == talos_prompt::ContinuityToolOutcome::Failure
-            }) {
-                tool_summaries.push(talos_prompt::ContinuityToolSummary {
-                    tool_name: tool_name.clone(),
-                    outcome: talos_prompt::ContinuityToolOutcome::Failure,
-                });
-            }
-        } else if !tool_summaries.iter().any(|summary| {
-            summary.tool_name == tool_name
-                && summary.outcome == talos_prompt::ContinuityToolOutcome::Success
-        }) {
+    for result in &executed.context.tool_result_log {
+        let outcome = if result.is_error {
+            talos_prompt::ContinuityToolOutcome::Failure
+        } else {
+            talos_prompt::ContinuityToolOutcome::Success
+        };
+        if !tool_summaries
+            .iter()
+            .any(|summary| summary.tool_name == result.tool && summary.outcome == outcome)
+        {
             tool_summaries.push(talos_prompt::ContinuityToolSummary {
-                tool_name: tool_name.clone(),
-                outcome: talos_prompt::ContinuityToolOutcome::Success,
+                tool_name: result.tool.clone(),
+                outcome,
             });
         }
-
-        for key in ["file_path", "dir_path", "path"] {
-            if let Some(path) = call
-                .arguments
-                .as_inner()
-                .get(key)
-                .and_then(|value| value.as_str())
-            {
-                if !verified_paths
-                    .iter()
-                    .any(|evidence: &talos_prompt::VerifiedPathEvidence| evidence.path == path)
-                {
-                    verified_paths.push(talos_prompt::VerifiedPathEvidence {
-                        path: path.to_string(),
-                        source_tool: tool_name.clone(),
-                    });
-                }
-                break;
+        if result.is_error {
+            continue;
+        }
+        if let Some(path) = &result.path {
+            if !verified_paths.iter().any(|item| &item.path == path) {
+                verified_paths.push(talos_prompt::VerifiedPathEvidence {
+                    path: path.clone(),
+                    source_tool: result.tool.clone(),
+                });
             }
         }
-
-        if matches!(call.name.as_str(), "Grep" | "grep") {
-            if let Some(pattern) = call
-                .arguments
-                .as_inner()
-                .get("pattern")
-                .and_then(|value| value.as_str())
-            {
-                grep_patterns.push(pattern.to_string());
-            }
-        }
+        grep_patterns.extend(result.grep_pattern.as_ref());
     }
 
     let mut recent_unhelpful_patterns = Vec::new();
@@ -126,8 +95,8 @@ pub(crate) fn build_session_continuity(executed: &ExecutedTurnArtifacts) -> Sess
             );
         }
     }
-    if executed.tool_call_log.len() > 1
-        && verified_paths.len() < executed.tool_call_log.len().min(3)
+    if executed.context.tool_result_log.len() > 1
+        && verified_paths.len() < executed.context.tool_result_log.len().min(3)
     {
         recent_unhelpful_patterns
             .push("avoid re-reading the same path when no new evidence is needed".to_string());
@@ -138,7 +107,7 @@ pub(crate) fn build_session_continuity(executed: &ExecutedTurnArtifacts) -> Sess
             && matches!(summary.tool_name.as_str(), "Grep" | "Read" | "Glob")
     }) {
         Some(ContinuityAnswerMode::CodeFirst)
-    } else if executed.tool_call_log.is_empty() {
+    } else if executed.context.tool_result_log.is_empty() {
         Some(ContinuityAnswerMode::DirectAnswer)
     } else {
         Some(ContinuityAnswerMode::Mixed)
