@@ -183,6 +183,39 @@ verify_linux_app_server() {
     exit 1
   fi
 
+  local app_entry="${extract_dir}/squashfs-root/talos-desktop.desktop"
+  grep -Fxq 'Exec=AppRun --class=talos-desktop %U' "${app_entry}"
+  local arch machine binary
+  arch="$(dpkg --print-architecture)"
+  case "${arch}" in
+    amd64) machine="Advanced Micro Devices X86-64" ;;
+    arm64) machine="AArch64" ;;
+    *) echo "Unsupported Linux Desktop architecture: ${arch}" >&2; exit 1 ;;
+  esac
+  local deb="${app_image%.AppImage}.deb"
+  local root="${extract_dir}/deb"
+  [[ "${deb}" == *-linux-"${arch}".deb ]]
+  grep -Fq "  $(basename "${deb}")" "${PRODUCT_DIR}/desktop-linux/SHA256SUMS"
+  [[ "$(dpkg-deb -f "${deb}" Architecture)" == "${arch}" ]]
+  dpkg-deb -R "${deb}" "${root}"
+  local entry="${root}/usr/share/applications/talos-desktop.desktop"
+  local install="${root}/opt/Talos"
+  for binary in "${install}/talos-desktop" "${install}/resources/app-server/"{app-server,talos-linux-sandbox-launcher}; do
+    [[ -x "${binary}" ]]
+    LC_ALL=C readelf -h "${binary}" | grep -E "Machine: +${machine}$" >/dev/null || {
+      echo "Expected ${arch} executable: ${binary}" >&2
+      exit 1
+    }
+  done
+  [[ ! -u "${install}/chrome-sandbox" && -s "${root}/usr/share/pixmaps/talos-desktop.png" ]]
+  [[ -x "${root}/DEBIAN/postinst" && -x "${root}/DEBIAN/prerm" ]]
+  grep -Fxq 'Exec=/opt/Talos/talos-desktop' "${entry}"
+  grep -Fxq 'StartupWMClass=talos-desktop' "${entry}"
+  grep -Fxq 'Icon=talos-desktop' "${entry}"
+  [[ ! -e "${root}/etc/apparmor.d" ]]
+  grep -Fq ' /opt/Talos/talos-desktop flags=' "${root}/usr/share/talos-desktop/opt.Talos.talos-desktop"
+  diff -qr "${extract_dir}/squashfs-root/resources" "${install}/resources"
+
   rm -rf "${extract_dir}"
   trap - RETURN
 }

@@ -9,6 +9,8 @@ export function isDesktopRenderer(contents:WebContents):boolean {
 /** Own the actual product view so websites can be ordered both above and below it. */
 export function createDesktopWindow(options:BaseWindowConstructorOptions,webPreferences:WebPreferences) {
   const window=new BaseWindow(options),view=new WebContentsView({webPreferences});
+  // Keep Electron menu accelerators available without showing the Linux menu bar.
+  if (process.platform === "linux") window.setMenuBarVisibility(false);
   const contents=view.webContents;
   const product={window,view};desktopWindows.add(product);
   window.contentView.addChildView(view);
