@@ -1,11 +1,18 @@
 #!/bin/sh
 set -eu
-if [ "$1" = remove ] && [ -f /etc/apparmor.d/abi/4.0 ] && aa-enabled --quiet; then
+profile=/usr/share/talos-desktop/opt.Talos.talos-desktop
+entry=/etc/apparmor.d/opt.Talos.talos-desktop
+
+[ "$1" = remove ] || exit 0
+# A failed install may have encountered a local policy with the same name.
+[ "$(readlink "$entry" || true)" = "$profile" ] || exit 0
+if [ -f /etc/apparmor.d/abi/4.0 ] && aa-enabled --quiet; then
     # A prior removal attempt or an administrator may have already unloaded it.
     if grep -q '^talos-desktop-deb (' /sys/kernel/security/apparmor/profiles; then
-        apparmor_parser -R /etc/apparmor.d/opt.Talos.talos-desktop
+        apparmor_parser -R "$profile"
     else
         # Only an absent profile is safe to ignore. Propagate inspection failures.
         test "$?" -eq 1
     fi
 fi
+rm "$entry"

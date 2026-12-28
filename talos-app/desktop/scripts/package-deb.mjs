@@ -37,7 +37,7 @@ Section: utils
 Priority: optional
 Maintainer: Talos <apilots@users.noreply.github.com>
 Homepage: ${homepage}
-Depends: libgtk-3-0, libnss3, libasound2, libgbm1, libxss1, libxtst6, xdg-utils, libnotify4, libx11-xcb1, libdrm2
+Depends: libgtk-3-0t64 | libgtk-3-0, libnss3, libasound2t64 | libasound2, libgbm1, libxss1, libxtst6, xdg-utils, libnotify4, libx11-xcb1, libdrm2
 Description: ${description}
 `);
   // Neither the executable nor its parent directories may be user-writable.

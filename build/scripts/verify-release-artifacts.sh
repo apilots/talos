@@ -212,7 +212,8 @@ verify_linux_app_server() {
   grep -Fxq 'Exec=/opt/Talos/talos-desktop' "${entry}"
   grep -Fxq 'StartupWMClass=talos-desktop' "${entry}"
   grep -Fxq 'Icon=talos-desktop' "${entry}"
-  grep -Fq ' /opt/Talos/talos-desktop flags=' "${root}/etc/apparmor.d/opt.Talos.talos-desktop"
+  [[ ! -e "${root}/etc/apparmor.d" ]]
+  grep -Fq ' /opt/Talos/talos-desktop flags=' "${root}/usr/share/talos-desktop/opt.Talos.talos-desktop"
   diff -qr "${extract_dir}/squashfs-root/resources" "${install}/resources"
 
   rm -rf "${extract_dir}"

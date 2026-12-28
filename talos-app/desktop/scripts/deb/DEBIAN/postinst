@@ -1,5 +1,15 @@
 #!/bin/sh
 set -eu
-if [ "$1" = configure ] && [ -f /etc/apparmor.d/abi/4.0 ] && aa-enabled --quiet; then
-    apparmor_parser -r -T /etc/apparmor.d/opt.Talos.talos-desktop
+profile=/usr/share/talos-desktop/opt.Talos.talos-desktop
+entry=/etc/apparmor.d/opt.Talos.talos-desktop
+
+# Older parsers scan /etc/apparmor.d at boot but cannot parse userns rules.
+if [ "$1" = configure ] && [ -f /etc/apparmor.d/abi/4.0 ]; then
+    if [ "$(readlink "$entry" || true)" != "$profile" ]; then
+        # Refuse to overwrite a local administrator's policy.
+        ln -sT "$profile" "$entry"
+    fi
+    if aa-enabled --quiet; then
+        apparmor_parser -r -T "$profile"
+    fi
 fi
