@@ -86,6 +86,9 @@ pub(crate) async fn enforce_working_context_budget(
         return Ok(());
     }
 
+    if let Some(source) = &prepared.inputs {
+        source.set_compacting(true).await;
+    }
     emit_working_context_compaction(
         prepared,
         talos_types::talos::ContextCompactionStage::Trimming,
@@ -107,7 +110,11 @@ pub(crate) async fn enforce_working_context_budget(
         pre_tokens,
         kernel_config,
         instruction_tokens,
-    )?;
+    );
+    if let Some(source) = &prepared.inputs {
+        source.set_compacting(false).await;
+    }
+    let report = report?;
     let outcome = if report.post_tokens <= window_usage.effective_prompt_budget {
         talos_types::talos::ContextCompactionOutcome::TrimmedFallbackApplied
     } else {

@@ -1,6 +1,6 @@
 # Pending steering in the conversation
 
-**FEAT-073 · Draft** · [WebUI #395](https://github.com/apilots/talos/issues/395) · [Baseline 613d86b96](https://github.com/apilots/talos/commit/613d86b9687b0f8cb5276ce59c2b2927cd0b10bc)
+**FEAT-073 · Active** · [WebUI #395](https://github.com/apilots/talos/issues/395)
 
 A steer belongs to the **current Turn**. Once accepted, it waits for the next
 conversation model request that includes it. The user can withdraw just that
@@ -53,6 +53,22 @@ A failed withdrawal keeps the row until reconciliation. On a timeout, retry
 the same operation or reload state. Disconnecting, cancelling a fetch, seeing
 a tool result, a new token, or elapsed time cannot confirm delivery.
 
+## Streaming and Turn completion
+
+Streaming text, even a final answer delta, leaves the Turn open. An input
+accepted between two deltas cannot alter the request already in flight.
+Keep streaming. At the end of the response, take the late-input snapshot
+and close the inbox under the same admission barrier. If input remains,
+preserve the complete assistant response and continue in the same Turn.
+Recheck before committing the next request. If all steers were withdrawn
+and no other input requires continuation, finish with the original answer.
+
+When closure wins, reject the stale target. Web can start a fresh Turn only
+after a definitive rejection, an idle Session and matching successful history
+for that exact Turn and terminal sequence. Preserve the draft on ambiguous
+failure, cancellation, a different active Turn or stale history. Never move
+an already admitted steer to a different Turn.
+
 ## Blocking and ordering
 
 | Execution point | New submissions | Previously admitted steers |
@@ -79,7 +95,7 @@ editing, deletion and ordering. A rejected promotion leaves the original item
 in place. Successful promotion consumes that exact queue entry once and shows
 one pending bubble using its ID. Withdrawal never requeues it.
 
-## Proposed Gateway contract
+## Gateway contract
 
 Extend the [typed Turn API](../../talos-rs/crates/common/agent-api/src/turn_api.rs)
 on the Session's bound Computer. Scope operations to the authorized owner,
@@ -92,18 +108,13 @@ returning data or replaying an operation.
   Supply a stable nonempty `clientRequestId` for each submission. The receipt
   binds identity and message ID. It proves admission only. Replaying a receipt
   cannot recreate a withdrawn input or overwrite a newer state.
-- Advertise a separate `pendingSteering` capability on supported active Turns.
-  Include a revision and ordered pending records in the
-  [active snapshot](../../talos-rs/crates/common/agent-api/src/event.rs) read by
-  `session/active_turn`. Each record carries `messageId`, `input`, `createdAt`
-  and a stable timeline position (admission event sequence). Keep the existing
-  `pendingInput` field for required user actions.
-- Publish ordered, replayable steering changes for admission, withdrawal,
-  dispatch and undelivered settlement through the Session timeline. Bind each
-  change to identity, revision and message ID. Dispatch also carries the
-  conversation round. Read the snapshot at its matching event cursor and
-  subscribe after it. Reconcile gaps from a fresh snapshot. Retain undelivered
-  annotations in completed history separately from model-visible messages.
+- Read the ordered `pendingSteering` messages in the
+  [active snapshot](../../talos-rs/crates/common/agent-api/src/event.rs) at
+  its timeline cursor. Keep `pendingInput` for required user actions.
+- Replay `steeringSubmitted` and the `steeringWithdrawn` timeline notice
+  by message ID. Use the timeline sequence as the revision. The canonical
+  user message completion records dispatch. Remaining inputs on a terminal
+  Turn are undelivered and are projected separately in Session history.
 - Add `turn/withdrawInput` and `POST /v1/turns/input/withdraw` with
   `{ identity, messageId, clientRequestId }`. Return
   `{ identity, messageId, revision, outcome }` with `withdrawn`,
@@ -111,38 +122,31 @@ returning data or replaying an operation.
   request idempotently. Reject conflicting reuse. Resolve a late request from
   the stored outcome, even after the active Turn disappears.
 - Regenerate Gateway schemas and TypeScript with `just gen-app-protocol`.
-  Cover HTTP, app-server and the browser/desktop SDKs. Gate new event variants
-  on protocol support. Older clients can continue consuming canonical messages.
-  Older servers and providers without a reliable dispatch boundary retain
-  current behavior without a speculative withdrawal control.
+  Use matching Gateway, desktop and Web builds. The new event variants
+  require updated clients with closed enums. Kernel supports withdrawal
+  on keyed user submissions. Unkeyed submissions and providers without
+  this dispatch boundary retain their existing delivery behavior.
 
 Use [row identity](../../talos-app/web/src/features/chat/hooks/rowIdentityLedger.ts)
-to bind local submission, receipt and server row. Order pending rows at the
-admission position, even when a tool continues to emit progress. Track
-multiple IDs independently of the single initial-prompt placeholder. Merge
-the delivered user message into the same row by ID. Apply the winning revision
-once, including when events arrive before acknowledgements or a stale snapshot
-arrives after withdrawal. Never match by text or attachment name. Clear
-pending state across account, Computer, Session or generation changes.
+to render each pending message at the live tail in admission order. Merge
+the delivered user message by ID without duplicating the bubble. Keep these
+rows independent of the initial-prompt placeholder and queue. Restore from
+the snapshot and subscribe after its cursor.
 
 ## Runtime delivery boundary
 
-Today [Harness](../../talos-rs/crates/agent/harness/src/invocation/input.rs)
-persists completed user message facts at admission. The
+[Harness](../../talos-rs/crates/agent/harness/src/invocation/input.rs)
+records pending admission in the execution journal. The
 [Kernel adapter](../../talos-rs/crates/agent/provider-kernel/src/execution.rs)
-acknowledges input when draining the channel. The
-[model loop](../../talos-rs/crates/agent/kernel/src/general_turn/loop_run.rs)
-can drain before budget enforcement, attachment resolution, a final-answer
-continuation or a user-action wait. All of these can precede the next model
-request. The current [input type](../../talos-rs/crates/agent/kernel/src/input.rs)
-also drops message identity.
+reads the pending set for the [model loop](../../talos-rs/crates/agent/kernel/src/general_turn/loop_run.rs).
+The journal remains authoritative during tools, compaction and action waits.
 
 1. **Admit.** Under the existing admission barrier, store the input, its
    order and idempotency result durably as pending. Publish the timeline
    position immediately. Use the existing queue reservation for promotion.
    Keep pending data outside canonical user-message completion, working
    context, summaries, automation authorization and fork/retry inputs.
-2. **Prepare.** Pass IDs through the inbox and suspended Turn state. Stage a
+2. **Prepare.** Read pending IDs by Session generation and Turn. Stage a
    candidate request from the ordered pending set against a copy of the
    committed context. Exclude pending content from maintenance prompts.
    Run attachment authorization, budgeting and tool work outside the critical
@@ -151,7 +155,7 @@ also drops message identity.
 3. **Resolve the race.** Withdrawal and dispatch use the same short transaction
    on the owning runtime. Withdrawal changes only a matching pending ID to
    withdrawn. At the last safe point before executing a conversation step,
-   revalidate Turn, compaction barrier, candidate IDs and revision. Rebuild
+   revalidate the Turn and ordered candidate IDs. Rebuild
    from committed context on a mismatch, including any derived attachments,
    tool uploads, trimming and prompt data. Commit the included IDs, canonical
    user messages, checkpoint and delivery facts together in admission order.
@@ -161,15 +165,10 @@ also drops message identity.
    irreversibly included in that model request. It makes no claim about
    remote inference success. Never roll back to pending on transport failure
    or automatically replay a possibly sent request after restart. Preserve
-   the committed IDs across transport retries. Handle withdrawal as a normal
-   disposition in the [delivery channel](../../talos-rs/crates/agent/core/src/provider.rs)
-   so dropped deliveries cannot trigger a Turn failure.
-5. **Settle.** Atomically mark remaining pending records undelivered when
-   the Turn ends without another request. Keep terminal outcomes for
-   reconciliation and idempotency under existing Session retention and clear
-   rules. Restore pending IDs only with the original recoverable Turn.
-   Preserve a single stable admission position for each delivered message
-   in live and historical views.
+   the committed IDs across transport retries.
+5. **Settle.** Derive the undelivered state from the terminal event and
+   remaining admissions, excluding withdrawals and completed user messages.
+   Restore pending IDs only with the original recoverable Turn.
 
 Start with Kernel. [ACP](../../talos-rs/crates/agent/provider-acp/src/session/turn.rs)
 may forward prompts immediately and acknowledge them asynchronously. Enable
@@ -177,6 +176,11 @@ this capability only when the adapter can guarantee the same withdrawal and
 dispatch semantics. Existing dynamic input support alone is insufficient.
 
 ## Acceptance checks
+
+- Insert A and B between two output deltas. Withdraw A during preparation.
+  Verify the next request contains the full previous answer and only B.
+  Withdraw both and verify a single model call. Race a new submission
+  against inbox closure and check the exact terminal identity and cursor.
 
 - Block a tool with a deterministic barrier. Admit A and B, withdraw A from
   a second client, then release the tool. Assert one ordinary queue item

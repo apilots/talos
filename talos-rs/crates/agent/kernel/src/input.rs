@@ -38,6 +38,22 @@ pub struct ActiveTurnInput {
 /// references. Model preparation resolves them only after the batch closes.
 #[async_trait::async_trait]
 pub trait TurnInputs: Send + Sync + std::fmt::Debug {
+    /// Report pending steering from the same critical section that seals the inbox.
+    async fn take_final(&self) -> talos_error::TalosResult<(Vec<UserInput>, bool)> {
+        Ok((
+            self.take(InputBoundary::FinalAnswer).await?,
+            !self.pending().await?.is_empty(),
+        ))
+    }
+
+    async fn set_compacting(&self, _active: bool) {}
+    async fn pending(&self) -> talos_error::TalosResult<Vec<(String, UserInput)>> {
+        Ok(Vec::new())
+    }
+    async fn dispatch(&self, _ids: &[String]) -> talos_error::TalosResult<bool> {
+        Ok(true)
+    }
+
     async fn take(&self, boundary: InputBoundary) -> talos_error::TalosResult<Vec<UserInput>>;
     async fn prepare(&self, input: UserInput) -> talos_error::TalosResult<ActiveTurnInput>;
 }

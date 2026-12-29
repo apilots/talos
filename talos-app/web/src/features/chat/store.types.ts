@@ -64,7 +64,7 @@ export interface ChatSlice {
         | "historyGeneration"
         | "serverHistoryGeneration"
         | "automationInput"
-        | "pendingAutomationInputs" | "pendingPlacementNotices"
+        | "pendingAutomationInputs" | "pendingSteering" | "pendingPlacementNotices"
         | "activeTurnId"
         | "activeMessageId"
         | "lastEventId"

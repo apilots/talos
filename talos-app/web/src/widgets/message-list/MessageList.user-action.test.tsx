@@ -1,13 +1,32 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "@/shared/i18n/setup";
 import { MessageList } from "@/widgets/message-list/MessageList";
+import { resetTalosClientFactory, setTalosClientFactory, type TalosWebClient } from "@/shared/api/client";
 
 describe("MessageList user actions", () => {
-  afterEach(cleanup);
+  afterEach(() => { cleanup(); resetTalosClientFactory(); });
+
+  it("withdraws only the selected steer and reports a delivery race without cancelling the Turn", async () => {
+    const withdrawInput = vi.fn().mockResolvedValue({ outcome: "alreadyDelivered" });
+    const cancel = vi.fn();
+    setTalosClientFactory(() => ({ turns: { withdrawInput }, sessions: { cancel } }) as unknown as TalosWebClient);
+    render(<MessageList emptyDetail="" emptyTitle="" blocks={["first", "second"].map(id => ({
+      kind: "user", id, messageId: id, turnId: "turn", text: id, fileIds: [],
+      steering: { sessionId: "session", status: "pending" },
+    }))} />);
+    expect(screen.getAllByText("Steering conversation")).toHaveLength(2);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Actions for second" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Withdraw message" }));
+    expect(await screen.findByText("Already delivered. This message can no longer be withdrawn.")).toBeTruthy();
+    expect(withdrawInput).toHaveBeenCalledExactlyOnceWith({
+      identity: { sessionId: "session", turnId: "turn" }, messageId: "second", clientRequestId: expect.any(String) as string,
+    });
+    expect(cancel).not.toHaveBeenCalled();
+  });
 
   it("marks user messages as scroll anchors with their render identity", () => {
     const { container } = render(

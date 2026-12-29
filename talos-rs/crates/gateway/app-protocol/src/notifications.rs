@@ -32,6 +32,8 @@ pub enum ServerNotification {
     TimelineWaitingForInput(TimelineEventNotification),
     #[serde(rename = "timeline/metrics/updated")]
     TimelineMetricsUpdated(TimelineEventNotification),
+    #[serde(rename = "timeline/steering/submitted")]
+    TimelineSteeringSubmitted(TimelineEventNotification),
     #[serde(rename = "timeline/turn/completed")]
     TimelineTurnCompleted(TimelineEventNotification),
     #[serde(rename = "timeline/turn/failed")]

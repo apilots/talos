@@ -435,6 +435,7 @@ impl AgentEventReducer {
                     block.status = AgentMessageBlockStatus::WaitingForInput;
                 }
             }
+            AgentEventPayload::SteeringSubmitted(_) => {}
             AgentEventPayload::MetricsUpdated(metrics) => {
                 validate_monotonic_metrics(&self.checkpoint.metrics, &metrics)?;
                 self.checkpoint.metrics = metrics;

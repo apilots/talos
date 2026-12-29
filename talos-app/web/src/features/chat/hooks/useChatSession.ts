@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from "react";
+import { createClientRequestId } from "@/shared/api/request-id";
 import { sessionReadErrorMessage } from "../session-read";
 import { useTranslation } from "react-i18next";
 import { apiErrorMessage } from "@/shared/i18n/apiErrorMessage";
@@ -210,16 +211,31 @@ export function useChatSession(
           (streamState?.isStreaming || activeTurn?.state === "running") &&
           dynamicInput && !options?.skillSelection && sendPolicy === "steer"
         ) {
-          await submitTurnInput({
+          const steer = {
             identity: { sessionId, turnId: activeTurnId },
-            input: { type: "message", input },
-            clientRequestId: null,
-          });
+            input: { type: "message" as const, input },
+            clientRequestId: createClientRequestId(),
+          };
+          try {
+            await submitTurnInput(steer);
+            if (useAppStore.getState().composerDrafts[draftKey] === draft) setDraft("");
+            return;
+          } catch (error) {
+            // Only a definite rejection and the matching terminal history permit a fresh Turn.
+            if (!(error instanceof TalosApiError) || error.code !== AppProtocol.ErrorCode.ResourceNotFound) throw error;
+            const active = await activeTurnQuery.refetch();
+            if (!active.isSuccess || active.data.activeTurn !== null) throw error;
+            const history = await sessionHistoryQuery.refetch();
+            const last = history.data?.data.at(-1);
+            if (!history.isSuccess || last?.identity.turnId !== activeTurnId ||
+                last.identity.sessionId !== sessionId || last.result.status !== "completed" ||
+                last.completedEventSeq !== active.data.lastCompletedEventSeq) throw error;
+          }
         } else {
           await messageQueue.add(input);
+          if (useAppStore.getState().composerDrafts[draftKey] === draft) setDraft("");
+          return;
         }
-        if (useAppStore.getState().composerDrafts[draftKey] === draft) setDraft("");
-        return;
       }
       const request = options
         ? createInitialTurnRequest(
@@ -256,7 +272,7 @@ export function useChatSession(
       ...messageQueue,
       activeTurnId,
       canStart: !isStreaming && !activeTurnId && !streamState?.pendingUserAction,
-      canSteer: dynamicInput && !streamState?.pendingUserAction && activeTurn?.state !== "waitingForInput",
+      canSteer: dynamicInput && !contextCompaction && !streamState?.pendingUserAction && activeTurn?.state !== "waitingForInput",
       start: async (messageId?: string) => {
         const response = await messageQueue.start(messageId);
         await activeTurnQuery.refetch();

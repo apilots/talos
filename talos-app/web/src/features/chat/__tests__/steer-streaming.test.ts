@@ -1,13 +1,49 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { applyStreamEvent, buildBlocksFromHistorySnapshot } from "../stream-events";
+import { applyStreamEvent, buildBlocksFromHistorySnapshot, restoreActiveTurn } from "../stream-events";
 import { buildSessionBlocks } from "../hooks/useSessionBlocks";
 import { useAppStore } from "@/shared/store/app-store";
-import { itemCompleted, itemStarted, textDelta, userInputStarted, withMessage } from "./streaming-fixtures";
+import { activeTurn, baseEvent, sessionHistory, turnCompleted, itemCompleted, itemStarted, textDelta, userInputStarted, withMessage } from "./streaming-fixtures";
 
 describe("same-turn user input streaming", () => {
   beforeEach(() => {
     useAppStore.getState().resetStream("sess-1");
+  });
+
+  it("restores independent steers, ignores stale snapshots and delivers only the surviving ID", () => {
+    const steer = (id: string) => {
+      const { payload } = userInputStarted(id, "Same text", 1).event.data;
+      if (payload.type !== "messageStarted") throw new Error("Invalid fixture");
+      return payload.data.message;
+    };
+    const a = steer("a");
+    const b = steer("b");
+    const snapshot = activeTurn({ pendingSteering: [a], lastSequence: 1, lastEventSeq: 1, lastEventId: "ev_1" });
+    restoreActiveTurn("sess-1", snapshot);
+    const rows = () => buildSessionBlocks({
+      sessionId: "sess-1", streamState: useAppStore.getState().streams["sess-1"],
+      history: buildBlocksFromHistorySnapshot(undefined), waitingResponseDetail: "", waitingResponseTitle: "",
+      stoppingResponseDetail: "", stoppingResponseTitle: "",
+    }).filter(row => row.kind === "user");
+    applyStreamEvent("sess-1", baseEvent({ type: "steeringSubmitted", data: b }, 2));
+    expect(rows().map(row => row.steering?.status)).toEqual(["pending", "pending"]);
+    const before = rows()[1].id;
+    applyStreamEvent("sess-1", {
+      eventId: "ev_3", eventSeq: 3, persistedAt: 3,
+      event: { type: "systemNotice", data: { identity: snapshot.identity, occurredAt: 3,
+        notice: { level: "info", content: { type: "steeringWithdrawn", data: a.messageId } } } },
+    });
+    restoreActiveTurn("sess-1", snapshot);
+    expect(rows().map(row => row.messageId)).toEqual([b.messageId]);
+    applyStreamEvent("sess-1", baseEvent({ type: "messageCompleted", data: b }, 4));
+    expect(rows().map(row => [row.id, row.steering])).toEqual([[before, undefined]]);
+    applyStreamEvent("sess-1", baseEvent({ type: "steeringSubmitted", data: steer("c") }, 5));
+    const turn = applyStreamEvent("sess-1", turnCompleted(6));
+    if (!turn) throw new Error("Missing completed Turn");
+    expect(turn.result.result.messages.map(m => m.messageId)).toEqual([b.messageId]);
+    const history = buildBlocksFromHistorySnapshot({ ...sessionHistory([]), data: [turn] });
+    expect(history.blocks.at(-1)).toMatchObject({ kind: "user", messageId: "msg-c", steering: { status: "undelivered" } });
+    expect(history.blocks.some(block => block.kind === "notice")).toBe(false);
   });
 
   it("keeps accepted input visible until its matching canonical message arrives", () => {

@@ -8,6 +8,8 @@ use talos_llm_provider::{
 mod phase_tests;
 #[path = "stream_recovery_tests.rs"]
 mod recovery_tests;
+#[path = "stream_steering_tests.rs"]
+mod steering_tests;
 
 pub(super) struct ScriptedModelBlockProvider {
     name: &'static str,

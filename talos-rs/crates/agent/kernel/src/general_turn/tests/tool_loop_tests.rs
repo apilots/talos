@@ -363,6 +363,7 @@ async fn tool_search_keeps_the_same_base_prompt_across_live_hot_and_cold_paths()
             Some(skill_options_from_config(&workspace, &config)),
             None,
             crate::test_run_tasks(),
+            None,
         )
         .await
         .unwrap()

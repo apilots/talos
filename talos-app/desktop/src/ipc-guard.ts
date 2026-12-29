@@ -404,6 +404,8 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
     Array.isArray(params.selected) &&
     params.selected.every(skillSelector),
   "turn/input": turnInputParams,
+  "turn/withdrawInput": (params) => isRecord(params) && turnIdentity(params.identity) &&
+    nonBlank(params.messageId) && nonBlank(params.clientRequestId),
   "turn/interrupt": (params) => isRecord(params) && turnIdentity(params.identity),
   "turn/retry": (params) =>
     hasString(params, "sessionId") &&

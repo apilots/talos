@@ -152,6 +152,26 @@ impl std::fmt::Debug for KernelInputs {
 
 #[async_trait::async_trait]
 impl TurnInputs for KernelInputs {
+    async fn set_compacting(&self, active: bool) {
+        self.events.set_compacting(active).await;
+    }
+
+    async fn pending(&self) -> AgentResult<Vec<(String, talos_agent_kernel::UserInput)>> {
+        self.events
+            .pending_steering()
+            .await?
+            .into_iter()
+            .map(|message| {
+                let input = project_live_input(&message)?;
+                Ok((message.message_id, input))
+            })
+            .collect()
+    }
+
+    async fn dispatch(&self, ids: &[String]) -> AgentResult<bool> {
+        self.events.dispatch_steering(ids).await
+    }
+
     async fn take(
         &self,
         boundary: InputBoundary,
@@ -162,19 +182,12 @@ impl TurnInputs for KernelInputs {
             .await
             .drain_admitted(&self.events, |empty| boundary.closes_inbox(empty))
             .await;
-        deliveries
-            .into_iter()
-            .map(|delivery| match project_live_input(delivery.input()) {
-                Ok(input) => {
-                    delivery.accept();
-                    Ok(input)
-                }
-                Err(error) => {
-                    delivery.reject(error.clone());
-                    Err(error)
-                }
-            })
-            .collect()
+        project_deliveries(deliveries)
+    }
+
+    async fn take_final(&self) -> AgentResult<(Vec<talos_agent_kernel::UserInput>, bool)> {
+        let (deliveries, pending) = self.receiver.lock().await.drain_final(&self.events).await?;
+        Ok((project_deliveries(deliveries)?, pending))
     }
 
     async fn prepare(
@@ -183,6 +196,24 @@ impl TurnInputs for KernelInputs {
     ) -> AgentResult<talos_agent_kernel::ActiveTurnInput> {
         prepare_live_input(&self.provider, &self.context, input).await
     }
+}
+
+fn project_deliveries(
+    deliveries: Vec<talos_agent::SessionTurnInputDelivery>,
+) -> AgentResult<Vec<talos_agent_kernel::UserInput>> {
+    deliveries
+        .into_iter()
+        .map(|delivery| match project_live_input(delivery.input()) {
+            Ok(input) => {
+                delivery.accept();
+                Ok(input)
+            }
+            Err(error) => {
+                delivery.reject(error.clone());
+                Err(error)
+            }
+        })
+        .collect()
 }
 
 fn publication_available(provider: &KernelAgentProvider, context: &AgentContext) -> bool {

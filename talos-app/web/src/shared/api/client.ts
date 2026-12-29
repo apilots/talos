@@ -75,7 +75,7 @@ export type TalosWebClient = {
   > & {
     sources: Methods<BrowserTalosClient["plugin"]["sources"], "add">;
   };
-  turns: Methods<BrowserTalosClient["turns"], "start" | "retry" | "input" | "events">;
+  turns: Methods<BrowserTalosClient["turns"], "start" | "retry" | "input" | "withdrawInput" | "events">;
 };
 export type TalosClientFactory = () => TalosWebClient;
 

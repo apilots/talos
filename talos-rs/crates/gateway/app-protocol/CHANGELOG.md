@@ -1,5 +1,14 @@
 # talos-app-protocol Changelog
 
+## 0.6
+
+- Add `turn/withdrawInput` and `POST /v1/turns/input/withdraw` with per-message
+  outcomes for pending Kernel steering. Expose `pendingSteering` in active
+  snapshots and history, `timeline/steering/submitted` on admission and
+  `steeringWithdrawn` in timeline notices.
+- Upgrade clients with the server for the new event variants. Apply SQLite
+  migration 0008 following [Data upgrades](../../../../deploy/README.md#data-upgrades).
+
 ## 0.5
 
 - Add owner-only `computer/delete` with HTTP and SDK parity. Deletion revokes remote

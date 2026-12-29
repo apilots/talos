@@ -153,6 +153,32 @@ fn turn_input_hash(request: &SubmitTurnInputRequest) -> TalosResult<String> {
 }
 
 impl crate::TalosService {
+    pub async fn withdraw_turn_input(
+        &self,
+        actor: &crate::Actor,
+        request: talos_agent_api::WithdrawTurnInputRequest,
+    ) -> crate::ServiceResult<talos_agent_api::WithdrawTurnInputResponse> {
+        validate_client_request_id(Some(&request.client_request_id))?;
+        let session = self
+            .access
+            .load_session(actor, &request.identity.session_id)
+            .await?;
+        let scope = self
+            .sessions
+            .build_agent_session_context(&session.binding())
+            .await?;
+        let events = &self.turns.delivery.event_service;
+        let (response, notice) = events
+            .journal()
+            .await?
+            .withdraw_turn_input(&scope, request)
+            .await?;
+        if let Some(notice) = notice {
+            events.broadcast_committed(crate::timeline::mapping::map_timeline_record(notice));
+        }
+        Ok(response)
+    }
+
     pub async fn submit_turn_input(
         &self,
         actor: &crate::Actor,

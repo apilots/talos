@@ -38,7 +38,8 @@ pub use run::{AgentRunFailure, AgentRunOutput, AgentRunResult};
 pub use talos_types::{AgentMediaSource, AgentTurnRef, AgentUserContent, AgentUserInput};
 pub use turn_api::{
     AgentInterruptOutcome, InterruptTurnRequest, InterruptTurnResponse, SubmitTurnInput,
-    SubmitTurnInputRequest, SubmitTurnInputResponse,
+    SubmitTurnInputRequest, SubmitTurnInputResponse, WithdrawTurnInputOutcome,
+    WithdrawTurnInputRequest, WithdrawTurnInputResponse,
 };
 
 pub mod trajectory;

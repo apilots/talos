@@ -210,10 +210,47 @@ describe("useChatSession", () => {
     expect(mocks.submitTurnInput).toHaveBeenCalledWith({
       identity: { sessionId: "session-1", turnId: "turn-1" },
       input: { type: "message", input: { content: [{ type: "text", text: "Use this now" }, { type: "file", fileId: "file-1" }] } },
-      clientRequestId: null,
+      clientRequestId: expect.stringMatching(/^req_/) as string,
     });
     expect(mocks.messageQueueAdd).toHaveBeenCalledTimes(1);
     expect(result.current.draft).toBe("");
+  });
+
+  it("starts a new Turn only after a rejected Steer and confirmed completion of the exact target", async () => {
+    const identity = { sessionId: "session-1", turnId: "turn-1" };
+    mocks.activeTurn = { state: "running", identity };
+    mocks.submitTurnInput.mockRejectedValue(new TalosApiError({
+      code: AppProtocol.ErrorCode.ResourceNotFound, message: "Turn input is closed", localization: null,
+    }));
+    mocks.activeTurnRefetch.mockResolvedValueOnce({ isSuccess: true, data: { activeTurn: null, lastCompletedEventSeq: 9 } });
+    mocks.send.mockResolvedValueOnce(undefined);
+    mocks.sessionHistoryRefetch.mockResolvedValueOnce({ isSuccess: true, data: { data: [
+      { identity, completedEventSeq: 9, result: { status: "completed" } },
+    ] } });
+    const { result } = renderHook(() => useChatSession("session-1", 1, "steer"));
+    act(() => result.current.setDraft("Follow up"));
+    await act(() => result.current.sendTurn());
+    expect(mocks.send).toHaveBeenCalledExactlyOnceWith({ text: "Follow up", request: undefined });
+    expect(mocks.messageQueueAdd).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["turn-1", 9, "failed"], ["turn-2", 9, "completed"], ["turn-1", 8, "completed"],
+  ])("preserves the draft on a stale or unsuccessful terminal record (%s, %i, %s)", async (turnId, completedEventSeq, status) => {
+    const sessionId = "session-1";
+    mocks.activeTurn = { state: "running", identity: { sessionId, turnId: "turn-1" } };
+    const failure = new TalosApiError({ code: AppProtocol.ErrorCode.ResourceNotFound, message: "Closed", localization: null });
+    mocks.submitTurnInput.mockRejectedValue(failure);
+    mocks.activeTurnRefetch.mockResolvedValueOnce({ isSuccess: true, data: { activeTurn: null, lastCompletedEventSeq: 9 } });
+    mocks.sessionHistoryRefetch.mockResolvedValueOnce({ isSuccess: true, data: { data: [
+      { identity: { sessionId, turnId }, completedEventSeq, result: { status } },
+    ] } });
+    const { result } = renderHook(() => useChatSession(sessionId, 1, "steer"));
+    act(() => result.current.setDraft("Follow up"));
+    await expect(result.current.sendTurn()).rejects.toBe(failure);
+    expect(result.current.draft).toBe("Follow up");
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.messageQueueAdd).not.toHaveBeenCalled();
   });
 
   it("keeps the draft when the targeted Turn finishes before Steer is accepted", async () => {

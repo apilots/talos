@@ -84,6 +84,7 @@ export function createChatSlice(commit: ChatSliceSetter): ChatSlice {
         activeMessageId: undefined,
         pendingUserAction: undefined,
         error: undefined,
+        pendingSteering: undefined,
       })),
     restoreTurnContent: (sessionId, blocks, metrics) => updateStream(set, sessionId, (stream) => {
       const ids = new Set(blocks.map((block) => block.id));

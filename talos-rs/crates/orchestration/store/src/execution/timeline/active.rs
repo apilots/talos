@@ -90,7 +90,10 @@ pub(super) async fn active(
             .map_err(database_error)?
             .unwrap_or_default()
     } else {
-        event_seq
+        sqlx::query_scalar::<_, Option<i64>>(
+            "SELECT MAX(event_seq) FROM timeline WHERE session_id=? AND generation=? AND turn_id=? AND notice_key GLOB 'withdraw:*' AND event_seq>?"
+        ).bind(id).bind(generation).bind(&turn).bind(event_seq)
+        .fetch_one(&mut **tx).await.map_err(database_error)?.unwrap_or(event_seq)
     };
     Ok(Some(TimelineActiveTurn {
         automation_input,

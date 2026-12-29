@@ -110,6 +110,10 @@ pub struct SessionTurnInputSender {
 }
 
 impl SessionTurnInputSender {
+    pub fn is_closed(&self) -> bool {
+        self.sender.is_closed()
+    }
+
     /// Reserve capacity before committing, then publish synchronously under
     /// the same reservation. Aborted admissions never create a delivery.
     pub fn reserve(
@@ -187,6 +191,25 @@ pub struct SessionTurnInputReceiver {
 }
 
 impl SessionTurnInputReceiver {
+    /// Only seal a final answer when both the volatile and durable inboxes are empty.
+    pub async fn drain_final(
+        &mut self,
+        events: &AgentEventSink,
+    ) -> AgentResult<(Vec<SessionTurnInputDelivery>, bool)> {
+        events
+            .with_pending_barrier(|empty| {
+                let mut deliveries = Vec::new();
+                while let Ok(delivery) = self.receiver.try_recv() {
+                    deliveries.push(delivery);
+                }
+                if empty && deliveries.is_empty() {
+                    self.receiver.close();
+                }
+                (deliveries, !empty)
+            })
+            .await
+    }
+
     /// Create the bounded input channel shared by Harness and Provider.
     pub fn channel() -> (SessionTurnInputSender, Self) {
         let (sender, receiver) = mpsc::channel(SESSION_TURN_INPUT_CAPACITY);
@@ -251,6 +274,10 @@ pub enum SessionTurnResult {
 /// associated `AgentSession`; product admission, history, persistence, routing,
 /// and terminal settlement remain in Talos.
 pub trait AgentProvider: Clone + Send + Sync + 'static {
+    fn supports_pending_steering(&self) -> bool {
+        false
+    }
+
     /// In-process Session handle created by this Provider.
     type Session: AgentSession;
 

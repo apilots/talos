@@ -23,6 +23,7 @@ pub enum FakeMode {
     Immediate,
     Release,
     ProgressThenRelease,
+    Steering,
     FloodProgress,
     BurstProgress,
     BackpressuredProgress,
@@ -159,6 +160,9 @@ impl FakeProvider {
 }
 
 impl AgentProvider for FakeProvider {
+    fn supports_pending_steering(&self) -> bool {
+        matches!(self.mode, FakeMode::Steering)
+    }
     type Session = FakeSession;
 
     fn capabilities(&self) -> &AgentCapabilities {
@@ -308,6 +312,28 @@ impl AgentSession for FakeSession {
                     },
                     () = turn.control.cancellation().requested() => interrupted(),
                 }
+            }
+            FakeMode::Steering => {
+                self.provider.release.notified().await;
+                let initial = turn.events.pending_steering().await?;
+                assert_eq!(initial.len(), 2);
+                turn.events.set_compacting(true).await;
+                self.provider.input_received.store(true, Ordering::Release);
+                self.provider.release.notified().await;
+                turn.events.set_compacting(false).await;
+                let stale = initial
+                    .into_iter()
+                    .map(|input| input.message_id)
+                    .collect::<Vec<_>>();
+                assert!(!turn.events.dispatch_steering(&stale).await?);
+                let (raw, pending) = turn.input.drain_final(&turn.events).await?;
+                assert!(raw.is_empty() && pending);
+                assert!(turn.events.dispatch_steering(&["second".into()]).await?);
+                let (raw, pending) = turn.input.drain_final(&turn.events).await?;
+                assert!(raw.is_empty() && !pending);
+                self.provider.input_received.store(false, Ordering::Release);
+                self.provider.release.notified().await;
+                completed()
             }
             FakeMode::Input => {
                 tokio::select! {

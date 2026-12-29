@@ -13,6 +13,102 @@ use super::test_support::{
 use super::DefaultAgentHarness;
 
 #[tokio::test]
+async fn steering_survives_compaction_until_dispatch_and_seals_with_the_final_answer() {
+    let provider = FakeProvider::new(FakeMode::Steering);
+    let (_dir, harness) = harness_fixture(provider.clone()).await;
+    let identity = AgentTurnRef::new("session-1", "turn-1");
+    let settlement = start_execution(&harness, &provider, identity.clone()).await;
+    let steer = |id: &str| {
+        let mut input = input_params(&identity, id);
+        input.command = Some(agent_protocol::AgentCommandIdentity {
+            idempotency_key: id.into(),
+            request_id: id.into(),
+            ..steering_command()
+        });
+        harness.submit_input(input)
+    };
+    let wait_for = |expected| {
+        let provider = provider.clone();
+        async move {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while provider.input_received.load(Ordering::Acquire) != expected {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+    };
+    for id in ["first", "second"] {
+        let admission = steer(id).await.unwrap();
+        assert!(matches!(
+            &admission.events[..],
+            [AgentEvent {
+                payload: AgentEventPayload::SteeringSubmitted(_),
+                ..
+            }]
+        ));
+        admission.permit.consume().await.unwrap();
+    }
+    let pipeline = harness.running_invocation(&identity).unwrap().pipeline;
+    assert_eq!(pipeline.checkpoint().await.messages.len(), 1);
+    provider.release.notify_one();
+    wait_for(true).await;
+    assert!(steer("blocked")
+        .await
+        .err()
+        .unwrap()
+        .is_code(talos_error::ErrorCode::Conflict));
+    let scope = session_params();
+    let withdraw = |id: &str| {
+        harness.inner.execution_store.withdraw_turn_input(
+            &scope,
+            talos_agent_api::WithdrawTurnInputRequest {
+                identity: identity.clone(),
+                message_id: id.to_owned(),
+                client_request_id: format!("withdraw-{id}"),
+            },
+        )
+    };
+    assert_eq!(
+        withdraw("first").await.unwrap().0.outcome,
+        talos_agent_api::WithdrawTurnInputOutcome::Withdrawn
+    );
+    provider.release.notify_one();
+    wait_for(false).await;
+    assert!(steer("late")
+        .await
+        .err()
+        .unwrap()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
+    assert_eq!(
+        withdraw("second").await.unwrap().0.outcome,
+        talos_agent_api::WithdrawTurnInputOutcome::AlreadyDelivered
+    );
+    assert_eq!(
+        pipeline
+            .checkpoint()
+            .await
+            .messages
+            .iter()
+            .map(|m| m.message_id.as_str())
+            .collect::<Vec<_>>(),
+        ["message-1", "second"]
+    );
+    provider.release.notify_one();
+    assert!(matches!(
+        settlement.recv().await.unwrap(),
+        AgentRunSettlement::Finished {
+            event: AgentEvent {
+                payload: AgentEventPayload::TurnCompleted(_),
+                ..
+            },
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
 async fn input_admission_blocks_delivery_until_permit() {
     let provider = FakeProvider::new(FakeMode::Input);
     let (_journal_directory, harness) = harness_fixture(provider.clone()).await;

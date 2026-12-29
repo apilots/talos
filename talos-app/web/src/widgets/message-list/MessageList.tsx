@@ -8,6 +8,7 @@ import { MessageTimelineBlock } from "./MessageTimelineBlock";
 import { SystemNotice } from "./SystemNotice";
 import { StatusMessageBlock } from "./StatusMessageBlock";
 import { TextMessageBlock } from "./TextMessageBlock";
+import { SteeringHeader, useSteeringFeedback } from "./SteeringHeader";
 import { ToolCallBlock } from "./ToolCallBlock";
 
 interface MessageListProps {
@@ -30,6 +31,7 @@ export function MessageList({
   presentation = "standard",
 }: MessageListProps) {
   const { t } = useTranslation("chat");
+  const { announce, feedback } = useSteeringFeedback();
   const copyBlockLabel = t("copyBlock");
   const copiedBlockLabel = t("copiedBlock");
   const helpfulLabel = t("helpful");
@@ -38,7 +40,7 @@ export function MessageList({
   const lastBlock = blocks.at(-1);
   const showingWaitStatus = lastBlock?.kind === "status" && lastBlock.variant === "thinking";
 
-  if (blocks.length === 0) {
+  if (blocks.length === 0 && !feedback) {
     return (
       <div className="flex min-h-[15rem] flex-col items-center justify-center gap-4 px-8 py-8 text-center">
         <Badge className="text-brand" tone="success">
@@ -55,6 +57,7 @@ export function MessageList({
 
   return (
     <div className="space-y-5 md:space-y-6">
+      {feedback}
       {blocks.map((block, index) => {
         if (block.kind === "notice") return <SystemNotice key={block.id} notice={block.notice} occurredAt={block.occurredAt} />;
         if (block.kind === "timeline") {
@@ -78,6 +81,10 @@ export function MessageList({
           const rowKey = block.rowKey ?? block.id;
           return (
             <div data-history-anchor={rowKey} key={rowKey} className="scroll-mt-6">
+            {block.steering && block.turnId && block.messageId ? (
+              <SteeringHeader {...block.steering} turnId={block.turnId} messageId={block.messageId}
+                label={block.text || block.fileIds.join(", ")} announce={announce} />
+            ) : null}
             <TextMessageBlock
               activationMode={block.activationMode}
               automationOrigin={block.automationOrigin}
