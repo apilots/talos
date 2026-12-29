@@ -83,7 +83,14 @@ public struct SessionCompaction: Equatable, Sendable {
     }
 }
 
+public enum TurnFailureReason: Equatable, Sendable {
+    case missingDecision, invalidDecision, staleDecision, decisionTooLong, attachment
+    case acpOperation, authentication, unavailable, permission, timeout, limit, context, modelNotConfigured
+    case invalidRequest, cancelled, unknown
+}
+
 public struct SessionSnapshot: Equatable, Sendable {
+    public let turnFailures: [String: TurnFailureReason]
     public let compaction: SessionCompaction?
     public let processTimings: [String: TurnProcessTiming]
     public let agentReceipts: [AgentReceipt]
@@ -105,7 +112,8 @@ public struct SessionSnapshot: Equatable, Sendable {
                 historyGeneration: UInt64? = nil, olderCursor: String? = nil,
                 acceptsSteering: Bool = false, queueRevision: UInt64? = nil,
                 agentReceipts: [AgentReceipt] = [], processTimings: [String: TurnProcessTiming] = [:],
-                compaction: SessionCompaction? = nil) {
+                compaction: SessionCompaction? = nil, turnFailures: [String: TurnFailureReason] = [:]) {
+        self.turnFailures = turnFailures
         self.compaction = compaction
         self.processTimings = processTimings
         self.agentReceipts = agentReceipts
@@ -152,7 +160,7 @@ public struct SessionMessage: Identifiable, Equatable, Codable, Sendable {
         "\(turnID.utf8.count):\(turnID):\(messageID)"
     }
 
-    public enum Role: String, Codable, Sendable { case user, assistant, system }
+    public enum Role: String, Codable, Sendable { case user, assistant, system, subagentReport }
 
     public enum Part: Equatable, Codable, Sendable {
         case text(String), file, fileReference(String), audio, video, turnFailed
@@ -162,6 +170,7 @@ public struct SessionMessage: Identifiable, Equatable, Codable, Sendable {
     public let role: Role
     public let parts: [Part]
     public let turnID: String?
+    public let steering: SteeringStatus?
     public let mode: AutomationMode?
 
     // Optional to keep messages persisted before answer metadata decodable.
@@ -186,19 +195,22 @@ public struct SessionMessage: Identifiable, Equatable, Codable, Sendable {
 
     public init(id: String, role: Role, text: String, turnID: String? = nil, mode: AutomationMode? = nil,
                 isFinalAnswer: Bool = false, isLastFinalAnswer: Bool = false,
-                completedAt: Date? = nil, metrics: TurnMetrics? = nil, isCommentary: Bool = false) {
+                completedAt: Date? = nil, metrics: TurnMetrics? = nil, isCommentary: Bool = false,
+                steering: SteeringStatus? = nil) {
         self.init(id: id, role: role, parts: [.text(text)], turnID: turnID, mode: mode,
                   isFinalAnswer: isFinalAnswer, isLastFinalAnswer: isLastFinalAnswer,
-                  completedAt: completedAt, metrics: metrics, isCommentary: isCommentary)
+                  completedAt: completedAt, metrics: metrics, isCommentary: isCommentary, steering: steering)
     }
 
     public init(id: String, role: Role, parts: [Part], turnID: String? = nil, mode: AutomationMode? = nil,
                 isFinalAnswer: Bool = false, isLastFinalAnswer: Bool = false,
-                completedAt: Date? = nil, metrics: TurnMetrics? = nil, isCommentary: Bool = false) {
+                completedAt: Date? = nil, metrics: TurnMetrics? = nil, isCommentary: Bool = false,
+                steering: SteeringStatus? = nil) {
         commentary = role == .assistant && !isFinalAnswer && isCommentary ? true : nil
         answer = role == .assistant && isFinalAnswer
             ? Answer(isLast: isLastFinalAnswer, completedAt: completedAt, metrics: isLastFinalAnswer ? metrics : nil)
             : nil
+        self.steering = steering
         self.mode = mode
         self.turnID = turnID
         self.id = id
@@ -211,7 +223,7 @@ public struct SessionMessage: Identifiable, Equatable, Codable, Sendable {
         let tail = range.upperBound == parts.endIndex
         return Self(id: id, role: role, parts: Array(parts[range]), turnID: turnID, mode: mode,
                     isFinalAnswer: tail && isFinalAnswer, isLastFinalAnswer: isLastFinalAnswer,
-                    completedAt: completedAt, metrics: metrics, isCommentary: isCommentary)
+                    completedAt: completedAt, metrics: metrics, isCommentary: isCommentary, steering: steering)
     }
 }
 

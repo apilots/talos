@@ -47,8 +47,9 @@ Installation requires a new signed build for the selected device.
    folder for a Project Session. Search preserves the detailed rows. All Computers keeps independent cursors and requires an explicit target before starting work. Open one
    of the three Projects with the most Sessions or search all Projects by
    name or directory. An unavailable Project is read-only. Active rows are checked for pending input before grouping. Search matches titles, projects and Computers immediately. Submit the query to scan message history.
-   Tap a row to open the conversation. Only the More menu in the conversation
-   offers pin, unpin, copy session ID and delete. Deletion requires confirmation.
+   Tap a row to open the conversation. Long-press to preview up to three
+   recent messages and rename, pin, unpin or copy the session ID. Only the
+   conversation More menu offers deletion, which requires confirmation.
    Swipe right from the leading edge of the conversation to return to the list.
    Pinned sessions come from the selected Computer and are deduplicated against recent pages.
 4. Compose from Home for an ordinary Session or from Project detail for a
@@ -70,6 +71,11 @@ Installation requires a new signed build for the selected device.
    Switching a model rechecks attachment support before submission.
    The transcript opens at the newest Turns and supports loading older pages.
    Active Turns use the Computer follow-up policy for queueing or steering.
+   On a Gateway with pending steering support, each pending input has its
+   own withdrawal menu in the transcript. Reopening restores this list from
+   the active snapshot. A Turn that ends before dispatch retains an
+   undelivered annotation in history. Subagent reports remain ordinary
+   transcript rows without withdrawal controls.
    The queue pill above the composer counts user messages from the Gateway.
    Open the pill and tap a row to edit, move or recall one pending message.
    Desktop and iOS both leave Loop occurrences in their original positions.
@@ -148,7 +154,10 @@ Installation requires a new signed build for the selected device.
     retains its Provider, with model and effort choices scoped to the Session.
     Swipe a stack of user photos to cycle through the attachments. Tap to
     open the selected image, swipe between pages and close to return to chat.
-    Session subagents remain separate.
+    Session subagents remain separate. A child report is read-only and
+    cannot be withdrawn as user input. For a failed team turn, show a
+    localized explanation derived from the public failure. Editing the
+    original question requires an empty draft and never sends it automatically.
 13. Settings offers Simplified Chinese, English, system language, light, dark
     and system appearance. View usage, read workspace instructions and change the follow-up policy independently of the current chat. Connection details check service availability.
 
@@ -197,7 +206,8 @@ The additional `--activities` run checks a Goal, a Loop, child Sessions,
 streaming and queued input. Add `--second-computer "Docker 2"` to exercise
 Computer selection and independent configuration readback. Run the separate
 `--controls` scenario to pause and resume the isolated retention job, resume a
-Goal, verify a steering receipt and stop the active Turn. The probe does
+Goal, restore two pending steering messages, withdraw one while a second
+observer watches, and stop the active Turn. The probe does
 not run cleanup on demand. All scenarios use real model calls. Each creates
 a fresh isolated Computer,
 selects it by ID and removes it after the test. The host performs device-code

@@ -78,14 +78,15 @@ struct TeamChatView: View {
 }
 
 @MainActor
-private struct TeamThread: View {
+struct TeamThread: View {
     let context: TeamChatContext
     let store: ConversationStore
     let active: Bool
     let established: Bool
     @State private var submission: Task<Void, Never>?
-    @State private var stopping = false
-    @State private var position: String?
+    @State private var stopping: TeamStopTarget?
+    @State private var cancelling: AgentDelegation?
+    @State private var mounted = false
     @State private var peers = false
     @State private var activity = false
     @State private var showLibrary = false
@@ -109,35 +110,47 @@ private struct TeamThread: View {
     private var writable: Bool { context.member.enabled && context.member.available && active }
 
     var body: some View {
-        ScrollViewReader { reader in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    Text(verbatim: context.team.name + " · " + store.context)
-                        .font(.caption).foregroundStyle(TalosPalette.muted).frame(maxWidth: .infinity)
-                    if let snapshot = store.snapshot {
-                        TeamChatTranscript(context: context, store: store, snapshot: snapshot, preview: $preview)
-                    } else {
-                        if store.timelineFailure == nil { ProgressView().frame(maxWidth: .infinity) }
-                    }
-                    if let submitted = store.submittedText { UserBubble(text: submitted) }
-                    TeamChatDelegations(context: context, items: $delegations, failure: $delegationFailure,
-                                        active: connected)
-                    decision
-                    Color.clear.frame(height: 1).id("end")
+        Group {
+            if mounted {
+                thread
+            } else {
+                ProgressView()
+            }
+        }
+        .task(id: connected ? store.refreshID : nil) {
+            // Start the verified history read before laying out menus and the
+            // composer. Refreshes keep the existing transcript and scroll state.
+            mounted = true
+            if connected { await store.observe(keepListening: true) }
+        }
+    }
+
+    private var thread: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                Text(verbatim: context.team.name + " · " + store.context)
+                    .font(.caption).foregroundStyle(TalosPalette.muted).frame(maxWidth: .infinity)
+                if let snapshot = store.snapshot {
+                    TeamChatTranscript(context: context, store: store, snapshot: snapshot, preview: $preview)
                 }
-                .scrollTargetLayout()
-                .padding(.horizontal, 20).padding(.vertical, 14)
+                if let submitted = store.outgoingText { UserBubble(text: submitted) }
+                if let progress = store.replyProgress {
+                    ReplyProgressIndicator(progress: progress)
+                        .accessibilityIdentifier("team.chat.progress")
+                }
+                TeamChatDelegations(context: context, items: $delegations, failure: $delegationFailure,
+                                    active: connected, cancelling: $cancelling, compact: true)
+                decision
+                Color.clear.frame(height: 1).id(TranscriptViewport.end)
             }
-            .modifier(TranscriptAnchor())
-            .scrollPosition(id: $position)
-            .scrollDismissesKeyboard(.interactively)
-            .onChange(of: store.submittedText) { _, value in
-                if value != nil { reader.scrollTo("end", anchor: .bottom) }
-            }
-            .onChange(of: store.approval.current) { _, value in
-                if value != nil { reader.scrollTo("decision", anchor: .top) }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) { footer }
+            .transcriptTargets()
+            .padding(.horizontal, 20).padding(.vertical, 14)
+        }
+        .modifier(TranscriptViewport(loaded: store.snapshot != nil || store.replyProgress != nil,
+                                     outgoing: store.outgoingText,
+                                     failed: store.timelineFailure != nil, decision: store.approval.current))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ConversationFooter { footer }
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -189,15 +202,16 @@ private struct TeamThread: View {
                 SessionPreferencesView(scope: store.scope, sessionID: id, provider: store.provider,
                                        agentID: context.member.id, locked: !writable || running || store.syncing ||
                                         store.snapshot == nil || store.draft.pending != nil,
+                                       reader: store.preferenceReader, initial: preferences,
                                        onModelResult: { store.composerResponse = $0 }, onUpdate: updatePreferences)
             }
         }
-        .task(id: active && !choosingModel ? [store.refreshID, preferenceRetry] : nil) {
-            guard active, !choosingModel, let id = store.sessionID,
+        .task(id: active ? preferenceRetry : nil) {
+            guard active, let id = store.sessionID,
                   let service = store.scope.service as? any AgentPrimaryServing else { return }
             do {
-                let value = try await service.agentPreferences(sessionID: id, provider: store.provider,
-                                                               agentID: context.member.id)
+                let value = try await store.preferenceReader.read(service, sessionID: id, provider: store.provider,
+                                                                  agentID: context.member.id)
                 guard !Task.isCancelled, store.scope.drafts.isCurrent else { return }
                 updatePreferences(value)
             } catch {
@@ -209,13 +223,23 @@ private struct TeamThread: View {
         .sheet(item: $preview) {
             FilePreviewSheet(scope: store.scope, projectID: store.projectID, target: $0)
         }
-        .confirmationDialog("停止这项任务？", isPresented: $stopping, titleVisibility: .visible) {
-            Button("停止执行", role: .destructive) { submission = Task { await store.stop() } }
+        .confirmationDialog("停止这项任务？", isPresented: Binding(get: { stopping != nil },
+                            set: { if !$0 { stopping = nil } }), titleVisibility: .visible, presenting: stopping) { target in
+            Button("停止执行", role: .destructive) {
+                guard active, target == stopTarget else { return }
+                switch target {
+                case .turn(let id):
+                    submission = Task {
+                        guard !Task.isCancelled, store.snapshot?.activeTurnID == id else { return }
+                        await store.stop()
+                    }
+                case .delegation(let item): cancelling = item
+                }
+            }
         }
         .activitySurface()
-        .task(id: connected ? store.refreshID : nil) {
-            guard connected else { return }
-            await store.observe()
+        .task(id: connected ? [store.snapshot?.activeTurnID, String(store.refreshID)] : nil) {
+            if connected { await store.checkQuietTeamTurn() }
         }
         .task(id: connected ? store.queueKey : nil) {
             if connected { await store.observeQueue() }
@@ -259,8 +283,13 @@ private struct TeamThread: View {
         if hasSession { store.refresh() } else { store.prepareFirstContact() }
     }
 
+    private var stopTarget: TeamStopTarget? {
+        TeamStopTarget.resolve(snapshot: store.snapshot, memberID: context.member.id, delegations: delegations)
+    }
+
     private var footer: some View {
         VStack(spacing: 6) {
+            SteeringFeedback(actions: store.steering)
             if let message = store.timelineFailure ?? store.draftFailure ?? store.actionFailure ?? store.followUpFailure {
                 Button { reload() } label: {
                     Label(LocalizedStringKey(message), systemImage: "arrow.clockwise")
@@ -282,10 +311,6 @@ private struct TeamThread: View {
                     .scrollIndicators(.hidden)
                     .scrollBounceBehavior(.basedOnSize)
                     .fixedSize(horizontal: false, vertical: true)
-                    if running {
-                        Button("停止执行", systemImage: "stop.fill", role: .destructive) { stopping = true }
-                            .disabled(!active || store.syncing || store.interrupting)
-                    }
                 }.font(.footnote)
             }
             if !context.member.enabled || !context.member.available {
@@ -301,7 +326,9 @@ private struct TeamThread: View {
                         .font(.footnote).foregroundStyle(TalosPalette.gold)
                 }
                 SessionComposer(store: store, preferences: preferences, choosingModel: $choosingModel,
-                                memberName: context.member.name, contactPeers: { peers = true }, established: hasSession)
+                                memberName: context.member.name, contactPeers: { peers = true }, established: hasSession,
+                                stopAction: stopTarget.map { target in { stopping = target } },
+                                cancelling: cancelling != nil)
                     .disabled(!writable || store.draftFailure != nil || !store.scope.drafts.isCurrent)
             }
         }.padding(.horizontal, 15).padding(.bottom, 8).background(TalosPalette.base)

@@ -267,6 +267,39 @@ struct AgentTeamsTests {
         #expect(receipts.first?.text == "@peer")
     }
 
+    @Test func primaryFailuresExposeOnlyKnownReasons() throws {
+        func snapshot(_ error: String, notice: Bool = false, direct: Bool = false,
+                      additionalNotice: String = "null") throws -> SessionSnapshot {
+            let failure = direct ? error : notice ? "null" : #"{"error":\#(error)}"#
+            let raw = #"""
+            {"data":[{"identity":{"sessionId":"s","turnId":"t"},"completedEventSeq":2,
+            "result":{"status":"failed","result":{"messages":[],"failure":\#(failure)}},"notices":[
+            {"eventId":"e","event":{"type":"systemNotice","data":{"identity":{"sessionId":"s","turnId":"t"},
+            "notice":{"content":{"type":"primaryOutcome","data":{"kind":"failed","error":\#(notice ? error : additionalNotice)}}}}}}]}]}
+            """#
+            let page: HistoryPage = try GatewayClient.decode(Data(raw.utf8))
+            let active = ActiveResponse(historyGeneration: nil, activeTurn: nil, lastCompletedEventSeq: 2)
+            let projection = try #require(try SessionProjection(sessionID: "s", history: page, current: active))
+            return try projection.snapshot
+        }
+        let missing = #"{"code":"invalidRequest","message":"The Agent ended without a decision."}"#
+        let invalid = #"{"code":"invalidRequest","message":"The Agent could not complete this request due to an invalid decision."}"#
+        let acp = #""ACP Agent operation failed""#
+        #expect(try snapshot(acp, additionalNotice: missing).turnFailures["t"] == .acpOperation)
+        #expect(try snapshot(acp, direct: true).turnFailures["t"] == .acpOperation)
+        #expect(try snapshot(acp).turnFailures["t"] == .acpOperation)
+        #expect(try snapshot(#"{"code":"invalidRequest","message":"ACP Agent operation failed"}"#).turnFailures["t"] == .acpOperation)
+        #expect(try snapshot(#"{"message":"ACP Agent authentication required"}"#).turnFailures["t"] == .authentication)
+        #expect(try snapshot(missing).turnFailures["t"] == .missingDecision)
+        #expect(try snapshot(invalid, notice: true).turnFailures["t"] == .invalidDecision)
+        #expect(try snapshot(#"{"code":"providerUnavailable"}"#).turnFailures["t"] == .unavailable)
+        #expect(try snapshot(#"{"code":"invalidRequest","localization":{"type":"modelNotConfigured"}}"#).turnFailures["t"] == .modelNotConfigured)
+        let unknown = try snapshot(#"{"code":"future","message":"secret provider data"}"#)
+        #expect(unknown.turnFailures["t"] == .unknown)
+        #expect(unknown.messages.map(\.parts) == [[.turnFailed]])
+        #expect(unknown.agentReceipts.first?.text == nil)
+    }
+
     @Test func activePrimaryMayHaveNoNewPublicEvents() throws {
         let raw = #"""
         {"historyGeneration":1,"lastCompletedEventSeq":0,"activeTurn":{"identity":{"sessionId":"s","turnId":"t"},

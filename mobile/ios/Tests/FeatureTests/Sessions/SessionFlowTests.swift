@@ -4,7 +4,7 @@ import Testing
 @testable import SessionsFeature
 import SessionStorage
 
-private actor SessionFixture: SessionServing, SessionCatalogServing, AttachmentServing {
+private actor SessionFixture: SessionServing, SessionCatalogServing, AttachmentServing, SessionPreferencesServing {
     typealias UploadProgress = @Sendable (Int64, Int64) -> Void
     var uploadCount = 0
     private var firstUpload: (@Sendable (UploadProgress?) async throws -> Void)?
@@ -113,6 +113,25 @@ private actor SessionFixture: SessionServing, SessionCatalogServing, AttachmentS
         return file
     }
 
+    var preferenceReads = 0
+    private var release: CheckedContinuation<Void, Never>?
+    func resumeFirstRead() { release?.resume(); release = nil }
+
+    func sessionPreferences(sessionID: String, provider: String) async throws -> SessionPreferences {
+        preferenceReads += 1
+        if preferenceReads == 1 {
+            await withCheckedContinuation { release = $0 }
+        }
+        return SessionPreferences(userID: "actor", nodeID: "mac", sessionID: sessionID, title: "Test",
+                                  provider: provider, models: [], selected: try await models(provider: provider)[0],
+                                  effort: nil, permissionModes: modes, defaultMode: defaultMode, overrideMode: nil)
+    }
+
+    func updateSessionPreferences(_ change: SessionPreferenceChange, expected: SessionPreferences,
+                                  confirmedAccess: Bool) async throws -> SessionPreferences {
+        throw ServiceError.invalidRequest
+    }
+
     func models(provider: String) async throws -> [SessionModel] {
         [.init(provider: "demo", modelID: "model", name: "Demo", efforts: ["low", "high"], defaultEffort: "low")]
     }
@@ -129,6 +148,35 @@ struct SessionFlowTests {
         SessionScope(service: service,
                      drafts: SessionDraftStore(userID: user, computerID: computer, root: root),
                      computerName: computer, onUnauthorized: {}, onUnavailable: unavailable)
+    }
+
+    @Test func preferenceReadsShareOnlyAnInFlightRequestForTheSameConversation() async throws {
+        let service = SessionFixture()
+        let reader = SessionPreferenceReader()
+        let first = Task { try await reader.read(service, sessionID: "one", provider: "codex") }
+        while await service.preferenceReads == 0 { await Task.yield() }
+        let release = Task { await service.resumeFirstRead() }
+        let sheet = try await reader.read(service, sessionID: "one", provider: "codex")
+        await release.value
+        #expect(try await first.value == sheet)
+        #expect(await service.preferenceReads == 1)
+        await service.setDefaultMode(.fullAccess)
+        let updated = try await reader.read(service, sessionID: "one", provider: "codex")
+        #expect(updated.effectiveMode == .fullAccess)
+        #expect(await service.preferenceReads == 2)
+    }
+
+    @Test func agentSheetCannotUseAnOrdinarySessionRead() async throws {
+        let service = SessionFixture()
+        let reader = SessionPreferenceReader()
+        let first = Task { try await reader.read(service, sessionID: "one", provider: "codex") }
+        while await service.preferenceReads == 0 { await Task.yield() }
+        let release = Task { await service.resumeFirstRead() }
+        await #expect(throws: ServiceError.unavailable) {
+            try await reader.read(service, sessionID: "one", provider: "codex", agentID: "lead")
+        }
+        await release.value
+        #expect(try await first.value.sessionID == "one")
     }
 
     @Test func commandResponseFollowsOnlyTheCurrentManualCompaction() {
@@ -569,6 +617,22 @@ struct SessionFlowTests {
         #expect(request.permissionMode == nil)
     }
 
+    @Test func effortHighlightFollowsConfirmedSelectionAndCatalogReset() {
+        let model = SessionModel(provider: "demo", modelID: "model", name: "Demo",
+                                 efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "medium")
+        let required = SessionModelChoice(model: model, toggle: false, reset: .required)
+        #expect(required.effortOptions.count == 5)
+        #expect(required.effortOptions.filter { required.isSelectedEffort($0, current: "xhigh") } == ["xhigh"])
+        #expect(!required.effortOptions.contains { required.isSelectedEffort($0, current: nil) })
+        for reset in [SessionModelChoice.Reset.inherit, .off] {
+            let choice = SessionModelChoice(model: model, toggle: false, reset: reset)
+            #expect(choice.effortOptions.filter { choice.isSelectedEffort($0, current: nil) } == [nil])
+        }
+        let toggle = SessionModelChoice(model: .init(provider: "demo", modelID: "toggle", name: "Toggle",
+                                                    efforts: ["high"], defaultEffort: nil), toggle: true, reset: .off)
+        #expect(toggle.effortOptions.filter { toggle.isSelectedEffort($0, current: "medium") } == ["high"])
+    }
+
     @Test func manualRetryReplaysIdenticalAdmissionAfterRelaunch() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let service = SessionFixture(admissions: [.failure(.network), .success(.init(turnID: "turn", status: .accepted))])
@@ -647,7 +711,9 @@ struct SessionFlowTests {
         chat.setText("Pending")
         await chat.send()
         #expect(chat.creating)
+        #expect(chat.replyProgress == .confirming)
         await chat.observe()
+        #expect(chat.replyProgress == nil)
         #expect(!chat.creating)
         #expect(chat.draft.pending == nil)
         #expect(await service.requests.count == 1)
@@ -667,7 +733,9 @@ struct SessionFlowTests {
         await chat.observe()
         #expect(chat.snapshot == final)
         #expect(chat.canSend)
+        #expect(chat.replyProgress == nil)
         await chat.send()
+        #expect(chat.replyProgress == .waiting)
         let sent = try #require(await service.requests.first)
         #expect(sent.providerKind == nil)
         #expect(sent.sessionID == row.id)

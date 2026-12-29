@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "子代理报告": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subagent report"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子代理报告"
+          }
+        }
+      }
+    },
     "已用时 · %@": {
       "extractionState": "manual",
       "localizations": {
@@ -3843,7 +3860,279 @@
         }
       }
     },
-    "引导中": {
+    "本轮已停止。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This turn was stopped."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本轮已停止。"
+          }
+        }
+      }
+    },
+    "已分配工作。可在「工作记录」中查看进度。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Work was assigned. Check the work history for progress."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已分配工作。可在「工作记录」中查看进度。"
+          }
+        }
+      }
+    },
+    "这次没能回复，请稍后再试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t reply this time. Please try again later."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这次没能回复，请稍后再试。"
+          }
+        }
+      }
+    },
+    "对话已更新，请刷新后再试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This conversation has changed. Refresh it and try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对话已更新，请刷新后再试。"
+          }
+        }
+      }
+    },
+    "附件不可用。请检查文件后重新发送。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An attachment is unavailable. Check the file and send again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "附件不可用。请检查文件后重新发送。"
+          }
+        }
+      }
+    },
+    "本次未收到回复。电脑上的助手未能完成请求，请稍后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No reply received. The agent on your computer couldn’t complete the request. Try again shortly."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次未收到回复。电脑上的助手未能完成请求，请稍后重试。"
+          }
+        }
+      }
+    },
+    "模型服务需要登录。请先在电脑上登录，再重新发送。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The model service requires sign-in. Sign in on your computer and send again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模型服务需要登录。请先在电脑上登录，再重新发送。"
+          }
+        }
+      }
+    },
+    "服务暂时不可用。请检查电脑上的模型服务，稍后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The service is temporarily unavailable. Check the model service on your computer and try again later."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务暂时不可用。请检查电脑上的模型服务，稍后重试。"
+          }
+        }
+      }
+    },
+    "尚未配置模型。请先在电脑上配置可用模型。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No model is configured. Set up a model on your computer first."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未配置模型。请先在电脑上配置可用模型。"
+          }
+        }
+      }
+    },
+    "没有执行此请求的权限。请检查账号和电脑权限。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permission denied. Check your account and computer permissions."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有执行此请求的权限。请检查账号和电脑权限。"
+          }
+        }
+      }
+    },
+    "已达用量上限。请检查可用额度后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The usage limit was reached. Check your remaining allowance before trying again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已达用量上限。请检查可用额度后重试。"
+          }
+        }
+      }
+    },
+    "会话内容超出模型上限。请缩短输入或压缩上下文后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This conversation exceeds the model’s context limit. Shorten your input or compact the conversation and try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话内容超出模型上限。请缩短输入或压缩上下文后重试。"
+          }
+        }
+      }
+    },
+    "请求超时。请检查连接后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The request timed out. Check your connection and try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请求超时。请检查连接后重试。"
+          }
+        }
+      }
+    },
+    "助手无法处理此请求。请修改问题后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The assistant could not process this request. Edit your question and try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "助手无法处理此请求。请修改问题后重试。"
+          }
+        }
+      }
+    },
+    "助手未能完成请求。请刷新会话，确认结果后再重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The assistant could not complete this request. Refresh the conversation and check the result before trying again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "助手未能完成请求。请刷新会话，确认结果后再重试。"
+          }
+        }
+      }
+    },
+    "重新编辑问题": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit question"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新编辑问题"
+          }
+        }
+      }
+    },
+    "等待下一轮模型调用": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -3855,41 +4144,109 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "引导中"
+            "value": "等待下一轮模型调用"
           }
         }
       }
     },
-    "取消引导": {
+    "未送达，本轮已结束": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cancel steering"
+            "value": "Not delivered. Turn ended."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "取消引导"
+            "value": "未送达，本轮已结束"
           }
         }
       }
     },
-    "服务端暂不支持": {
+    "撤回此消息": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not yet supported by the server"
+            "value": "Withdraw message"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "服务端暂不支持"
+            "value": "撤回此消息"
+          }
+        }
+      }
+    },
+    "消息已送达，无法撤回": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already delivered. This message can no longer be withdrawn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "消息已送达，无法撤回"
+          }
+        }
+      }
+    },
+    "消息已撤回": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Message withdrawn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "消息已撤回"
+          }
+        }
+      }
+    },
+    "未能确认撤回结果，请检查会话后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Withdrawal could not be confirmed. Check the conversation and try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能确认撤回结果，请检查会话后重试。"
+          }
+        }
+      }
+    },
+    "消息操作": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Message actions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "消息操作"
           }
         }
       }
@@ -4298,6 +4655,142 @@
           "stringUnit": {
             "state": "translated",
             "value": "思考中"
+          }
+        }
+      }
+    },
+    "正在加载模型…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading models…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在加载模型…"
+          }
+        }
+      }
+    },
+    "正在确认模型和权限…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking model and permissions…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在确认模型和权限…"
+          }
+        }
+      }
+    },
+    "等待回复…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for reply…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待回复…"
+          }
+        }
+      }
+    },
+    "发送给 %@…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Message %@…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发送给 %@…"
+          }
+        }
+      }
+    },
+    "回到最新消息": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jump to latest message"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回到最新消息"
+          }
+        }
+      }
+    },
+    "思考中…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thinking…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "思考中…"
+          }
+        }
+      }
+    },
+    "正在确认送达…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirming delivery…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在确认送达…"
+          }
+        }
+      }
+    },
+    "发送中…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发送中…"
           }
         }
       }

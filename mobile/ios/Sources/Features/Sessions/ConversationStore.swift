@@ -43,6 +43,7 @@ final class ConversationStore {
     let project: SessionProject?
     let projectID: String?
     var composerResponse: ComposerResponse?
+    let preferenceReader = SessionPreferenceReader()
     let approval = ApprovalStore()
     let worktree = SessionWorktreeStore()
     private(set) var checkout: SessionCheckout?
@@ -56,7 +57,7 @@ final class ConversationStore {
     private(set) var historyFailure: String?
     private(set) var followUpPolicy: FollowUpRoute?
     private(set) var followUpReceipt: FollowUpReceipt?
-    private(set) var steeredMessageIDs = Set<String>()
+    let steering = SteeringActions()
     private(set) var followUpFailure: String?
     private(set) var queue: [QueuedInput] = []
     private var steerableIDs = Set<String>()
@@ -95,7 +96,7 @@ final class ConversationStore {
     @ObservationIgnored private var saveTask: Task<Void, Never>?
 
     let child: SessionChild?
-    private let primaryAgentID: String?
+    let primaryAgentID: String?
 
     init(scope: SessionScope, session: SessionSummary?, project: SessionProject? = nil,
          initialMode: AutomationMode? = nil, child: SessionChild? = nil, primaryAgentID: String? = nil) {
@@ -180,7 +181,7 @@ final class ConversationStore {
 
     func observeQueue() async {
         guard let key = queueKey else { return }
-        // The timeline stream stops between turns. Reconcile a pending queue
+        // The ordinary session timeline stops between turns. Reconcile a pending queue
         // until the Computer starts the next turn or another client removes it.
         repeat {
             let previous = queue
@@ -239,7 +240,7 @@ final class ConversationStore {
     }
 
     func steerTurn(for input: QueuedInput) -> String? {
-        guard snapshot?.acceptsSteering == true, steerableIDs.contains(input.id) else { return nil }
+        guard snapshot?.runningCompaction == nil, snapshot?.acceptsSteering == true, steerableIDs.contains(input.id) else { return nil }
         return snapshot?.activeTurnID
     }
 
@@ -567,6 +568,11 @@ final class ConversationStore {
         models = []
         defer { if revision == catalogRevision { catalogLoading = false } }
         do {
+            // On a known provider, overlap the two remote reads. Always revalidate
+            // availability and permissions before accepting a selection or sending.
+            let catalogService = scope.service as? any SessionCatalogServing
+            let known = providers.contains { $0.id == selected }
+            async let prefetched = known ? catalogService?.sessionCatalog(provider: selected) : nil
             let choices = try await scope.service.providers()
             guard revision == catalogRevision, creating, !Task.isCancelled, scope.drafts.isCurrent else { return }
             providers = choices
@@ -578,8 +584,13 @@ final class ConversationStore {
             let permissions: [SessionPermissionMode]
             let defaultMode: SessionPermissionMode?
             let attachmentKinds: [String]
-            if let service = scope.service as? any SessionCatalogServing {
-                let result = try await service.sessionCatalog(provider: selected)
+            if let service = catalogService {
+                let result: SessionCatalog
+                if let early = try await prefetched {
+                    result = early
+                } else {
+                    result = try await service.sessionCatalog(provider: selected)
+                }
                 catalog = result.choices.map(\.model)
                 permissions = result.permissionModes
                 defaultMode = result.defaultMode
@@ -715,7 +726,7 @@ final class ConversationStore {
                     actionFailure = scope.explain(error, fallback: "无法读取消息队列或追问设置。")
                     return
                 }
-                guard snapshot?.activeTurnID == activeTurn, expectedRoute == followUpRoute else {
+                guard snapshot?.runningCompaction == nil, snapshot?.activeTurnID == activeTurn, expectedRoute == followUpRoute else {
                     actionFailure = "任务状态或追问设置已变化，请核对后发送。"
                     return
                 }
@@ -749,10 +760,6 @@ final class ConversationStore {
                     followUpReceipt = .queued(queue)
                 } else {
                     followUpReceipt = receipt
-                    if case .steered(let id) = receipt, let turn = request.followUpTurnID,
-                       snapshot?.activeTurnID == turn {
-                        steeredMessageIDs.insert(SessionMessage.projectedID(turnID: turn, messageID: id))
-                    }
                     refresh()
                 }
                 return
@@ -829,14 +836,18 @@ final class ConversationStore {
         }
         draft = SessionDraft()
         dirty = false
-        acceptedTurnID = turnID
-        submittedMode = request.activation?.mode
-        submittedText = displayText(request)
+        // The foreground subscription may have delivered the message before
+        // the HTTP admission returned. In that case no local echo is needed.
+        if snapshot?.hasPublishedPrompt(turnID) != true {
+            acceptedTurnID = turnID
+            submittedMode = request.activation?.mode
+            submittedText = displayText(request)
+        }
         catalogFailure = nil
         refresh()
     }
 
-    private func displayText(_ request: TurnSubmission) -> String {
+    func displayText(_ request: TurnSubmission) -> String {
         let text = request.activation?.prompt ?? request.text
         return ([text] + request.attachments.map(\.filename)).filter { !$0.isEmpty }.joined(separator: "\n")
     }
@@ -870,16 +881,18 @@ final class ConversationStore {
     }
 
     /// The view owns this task. Leaving or backgrounding cancels only the observation.
-    func observe() async {
+    func observe(keepListening: Bool = false) async {
         let revision = refreshID
         let id = sessionID ?? draft.pending?.sessionID
         guard let id, sessionID != nil || draft.pendingTurnID != nil else { return }
         func valid() -> Bool { !Task.isCancelled && scope.drafts.isCurrent && revision == refreshID }
         timelineFailure = nil
-        for attempt in 0...3 {
+        let liveTeam = keepListening && primaryAgentID != nil
+        var attempt = 0
+        while attempt <= 3 || liveTeam {
             guard valid() else { return }
             do {
-                syncing = true
+                if !liveTeam || snapshot == nil { syncing = true }
                 let current = try await scope.service.snapshot(sessionID: id)
                 guard valid() else { return }
                 // A newly listed child can precede its first Turn in history. Retry the
@@ -888,19 +901,24 @@ final class ConversationStore {
                     && current.completedTurnIDs.isEmpty && current.messages.isEmpty && attempt < 3
                 syncing = false
                 if awaitingChild {
-                    try await Task.sleep(for: .milliseconds(350 * (attempt + 1)))
+                    attempt += 1
+                    try await Task.sleep(for: .milliseconds(350 * attempt))
                     continue
                 }
                 baseline += 1
+                timelineFailure = nil
                 receive(current)
-                guard valid(), current.activeTurnID != nil || acceptedTurnID != nil || draft.pendingTurnID != nil else { return }
-                // An admission can precede the history projection. Keep the retry window bounded
-                // instead of waiting on an idle event stream that may never produce a frame.
-                if current.activeTurnID != nil {
+                guard valid() else { return }
+                // Admission can precede history. Re-read the baseline during that gap
+                // instead of waiting on a stream that may never produce a frame.
+                let awaitingAdmission = acceptedTurnID != nil || draft.pendingTurnID != nil
+                guard liveTeam || current.activeTurnID != nil || awaitingAdmission else { return }
+                if current.activeTurnID != nil || (liveTeam && !awaitingAdmission) {
                     for try await update in scope.service.updates(sessionID: id, after: current.lastEventID) {
                         guard valid() else { return }
+                        if liveTeam && attempt > 0 && update != snapshot { attempt = 0 }
                         receive(update)
-                        if update.activeTurnID == nil {
+                        if !liveTeam && update.activeTurnID == nil {
                             if acceptedTurnID == nil && draft.pendingTurnID == nil { return }
                             break
                         }
@@ -909,13 +927,18 @@ final class ConversationStore {
             } catch {
                 guard valid() else { return }
                 syncing = false
-                if let serviceError = error as? ServiceError, serviceError != .network {
+                if let serviceError = error as? ServiceError, serviceError != .network,
+                   !(liveTeam && serviceError == .invalidResponse && attempt < 3) {
                     timelineFailure = scope.explain(error, fallback: "暂时无法读取会话。")
                     return
                 }
             }
             guard valid() else { return }
-            if attempt < 3 { try? await Task.sleep(for: .seconds(1 << attempt)) }
+            if attempt >= 3 && liveTeam { timelineFailure = "连接已中断，请刷新会话。" }
+            if attempt < 3 || liveTeam {
+                do { try await Task.sleep(for: .seconds(1 << min(attempt, 4))) } catch { return }
+            }
+            attempt += 1
         }
         if valid() { timelineFailure = "连接已中断，请刷新会话。" }
     }
@@ -928,13 +951,16 @@ final class ConversationStore {
         if !creating {
             if snapshot?.activeTurnID != state.activeTurnID {
                 followUpPolicy = nil
-                steeredMessageIDs.removeAll()
             }
-            steeredMessageIDs.formUnion(state.activeSteerIDs)
-            snapshot = snapshot.map { state.preservingHistory(from: $0) } ?? state
+            steering.reconcile(state)
+            if snapshot != state {
+                snapshot = snapshot.map { state.preservingHistory(from: $0) } ?? state
+            }
             approval.reconcile(state, sessionID: sessionID)
         }
         if let id = acceptedTurnID, contains(id) {
+            // A turn ID can arrive before the user message in either kind of chat.
+            guard state.hasPublishedPrompt(id) else { return }
             acceptedTurnID = nil
             submittedMode = nil
             submittedText = nil

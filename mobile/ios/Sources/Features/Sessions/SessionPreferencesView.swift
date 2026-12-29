@@ -10,6 +10,7 @@ struct SessionPreferencesView: View {
     let provider: String
     let agentID: String?
     let locked: Bool
+    let reader: SessionPreferenceReader
     let onModelResult: (ComposerResponse) -> Void
     let onUpdate: (SessionPreferences) -> Void
 
@@ -25,6 +26,7 @@ struct SessionPreferencesView: View {
     @State private var reload = 0
 
     init(scope: SessionScope, sessionID: String, provider: String, agentID: String? = nil, locked: Bool = false,
+         reader: SessionPreferenceReader? = nil, initial: SessionPreferences? = nil,
          onModelResult: @escaping (ComposerResponse) -> Void = { _ in },
          onUpdate: @escaping (SessionPreferences) -> Void = { _ in }) {
         self.scope = scope
@@ -32,6 +34,10 @@ struct SessionPreferencesView: View {
         self.provider = provider
         self.agentID = agentID
         self.locked = locked
+        self.reader = reader ?? SessionPreferenceReader()
+        if let initial, initial.sessionID == sessionID, initial.provider == provider, initial.boundAgentID == agentID {
+            _current = State(initialValue: initial)
+        }
         self.onModelResult = onModelResult
         self.onUpdate = onUpdate
     }
@@ -47,7 +53,7 @@ struct SessionPreferencesView: View {
             HStack {
                 Text(agentID == nil ? "模型与权限" : "模型与推理强度").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
                 Spacer()
-                if pending != nil { ProgressView() }
+                if pending != nil || (loading && current != nil) { ProgressView() }
                 Button { dismiss() } label: {
                     Image(systemName: "xmark").frame(width: 44, height: 44)
                         .background(TalosPalette.light, in: Circle())
@@ -68,20 +74,10 @@ struct SessionPreferencesView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 8) {
-                        Text("Agent Provider").foregroundStyle(TalosPalette.muted)
-                        Spacer()
-                        ProviderIcon(id: provider, size: 23)
-                        Text(verbatim: providerName).fontWeight(.medium)
-                        Image(systemName: "lock").foregroundStyle(TalosPalette.muted)
-                            .accessibilityLabel("创建后无法更换")
-                    }
-                    .font(.subheadline).padding(.horizontal, 14).frame(minHeight: 54)
-                    .background(TalosPalette.light, in: RoundedRectangle(cornerRadius: 17))
+                    ModelField(title: "Agent Provider", value: Text(verbatim: providerName), provider: provider, symbol: "lock")
+                        .accessibilityElement(children: .combine)
                     if !available {
                         Text("暂时无法连接电脑。").padding(.vertical)
-                    } else if loading {
-                        ProgressView().frame(maxWidth: .infinity, minHeight: 80)
                     } else if let failure {
                         Text(LocalizedStringKey(failure)).font(.subheadline).padding(.vertical)
                         Button("重新加载") { reload += 1 }
@@ -91,7 +87,7 @@ struct SessionPreferencesView: View {
                             models(current)
                             if agentID == nil { permissions(current) }
                         }
-                        .disabled(locked || pending != nil)
+                        .disabled(locked || loading || pending != nil)
                     } else {
                         ProgressView().frame(maxWidth: .infinity, minHeight: 80)
                     }
@@ -132,7 +128,7 @@ struct SessionPreferencesView: View {
 
     @ViewBuilder private func models(_ prefs: SessionPreferences) -> some View {
         let selected = prefs.models.first { $0.id == prefs.selected.id }
-        ModelDisclosure(selected: prefs.selected.name, expanded: $showingModels, readOnly: locked) { query in
+        ModelDisclosure(selected: prefs.selected.name, expanded: $showingModels, readOnly: locked || prefs.models.isEmpty) { query in
             let matches = prefs.models.filter { $0.model.matches(query) }
             ForEach(matches) { choice in
                 let model = choice.model
@@ -148,22 +144,21 @@ struct SessionPreferencesView: View {
         .padding(.top, 10)
         if let selected, !selected.model.efforts.isEmpty {
             section("推理强度")
-            let hasReset = selected.reset != .required
-            EffortSelector(count: selected.model.efforts.count + (hasReset ? 1 : 0)) {
-                if hasReset {
-                    EffortOption(title: selected.reset == .inherit ? Text("默认") : Text("关"), selected: prefs.effort == nil) {
-                        apply(.model(id: selected.id, effort: nil))
-                    }
-                }
-                ForEach(selected.model.efforts, id: \.self) { effort in
-                    let checked = selected.toggle ? prefs.effort != nil : prefs.effort == effort
-                    EffortOption(title: selected.toggle ? Text("开") : Text(verbatim: effortLabel(effort)), selected: checked) {
+            let options = selected.effortOptions
+            EffortSelector(count: options.count) {
+                ForEach(options, id: \.self) { effort in
+                    EffortOption(title: effortTitle(effort, choice: selected),
+                                 selected: selected.isSelectedEffort(effort, current: prefs.effort)) {
                         apply(.model(id: selected.id, effort: effort))
                     }
-                    .disabled(checked)
                 }
             }
         }
+    }
+
+    private func effortTitle(_ effort: String?, choice: SessionModelChoice) -> Text {
+        guard let effort else { return choice.reset == .inherit ? Text("默认") : Text("关") }
+        return choice.toggle ? Text("开") : Text(verbatim: effortLabel(effort))
     }
 
     @ViewBuilder private func permissions(_ prefs: SessionPreferences) -> some View {
@@ -185,7 +180,7 @@ struct SessionPreferencesView: View {
     }
 
     private func section(_ text: LocalizedStringKey) -> some View {
-        Text(text).font(.subheadline.weight(.medium)).foregroundStyle(TalosPalette.muted)
+        Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(TalosPalette.ink)
             .padding(.top, 22).padding(.bottom, 9).accessibilityAddTraits(.isHeader)
     }
 
@@ -216,13 +211,7 @@ struct SessionPreferencesView: View {
             return
         }
         do {
-            let result: SessionPreferences
-            if let agentID {
-                guard let primary = service as? any AgentPrimaryServing else { throw ServiceError.unavailable }
-                result = try await primary.agentPreferences(sessionID: sessionID, provider: provider, agentID: agentID)
-            } else {
-                result = try await service.sessionPreferences(sessionID: sessionID, provider: provider)
-            }
+            let result = try await reader.read(service, sessionID: sessionID, provider: provider, agentID: agentID)
             guard !Task.isCancelled, available else { return }
             current = result
             onUpdate(result)
@@ -233,7 +222,7 @@ struct SessionPreferencesView: View {
     }
 
     private func apply(_ change: SessionPreferenceChange, confirmed: Bool = false) {
-        guard !locked, available, pending == nil, failure == nil, let current,
+        guard !locked, !loading, available, pending == nil, failure == nil, let current,
               let service = scope.service as? any SessionPreferencesServing else { return }
         if !confirmed && current.requiresConfirmation(change) {
             confirmation = change

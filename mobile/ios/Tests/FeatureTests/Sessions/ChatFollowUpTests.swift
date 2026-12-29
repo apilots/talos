@@ -4,14 +4,24 @@ import TalosModels
 import Testing
 @testable import SessionsFeature
 
-private actor RunningChat: SessionServing, FollowUpServing, SessionHistoryServing, UserQueueControlling {
+private actor RunningChat: SessionServing, SteeringServing, FollowUpServing, SessionHistoryServing, UserQueueControlling {
     var route: FollowUpRoute = .steer
     var attempts = [FollowUpRoute]()
     var fail = false
     let state: SessionSnapshot
 
-    init(waiting: Bool, active: Bool = true) {
-        state = SessionSnapshot(messages: [.init(id: "a", role: .user, text: "a", turnID: "a")],
+    private(set) var withdrawals: [(String, String)] = []
+
+    func withdrawInput(sessionID: String, turnID: String, messageID: String,
+                       requestID: String) async throws -> WithdrawalOutcome {
+        #expect(sessionID == "chat" && turnID == "active")
+        withdrawals.append((messageID, requestID))
+        if withdrawals.count == 1 { throw ServiceError.network }
+        return messageID == "first" ? .withdrawn : .alreadyDelivered
+    }
+
+    init(waiting: Bool, active: Bool = true, pending: [SessionMessage] = []) {
+        state = SessionSnapshot(messages: [.init(id: "a", role: .user, text: "a", turnID: "a")] + pending,
                                 activeTurnID: active ? "active" : nil, waitingForInput: waiting, lastEventID: "latest",
                                 completedTurnIDs: ["a"], historyGeneration: 2, olderCursor: "previous",
                                 acceptsSteering: true)
@@ -113,17 +123,40 @@ struct ChatFollowUpTests {
         #expect(await service.attempts == [waiting ? .queue : .steer])
         #expect(chat.draft.text.isEmpty)
         #expect(chat.queue.map(\.text) == (waiting ? ["next"] : []))
-        let id = SessionMessage.projectedID(turnID: "active", messageID: "sent")
-        #expect(chat.steeredMessageIDs == (waiting ? [] : Set([id])))
+        // Admission alone cannot establish whether the input is still pending.
+        #expect(chat.snapshot?.activeSteerIDs.isEmpty == true)
+    }
+
+    @Test func withdrawalRetryKeepsDraftAndTargetsOnlyTheSelectedPendingInput() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let pending = ["first", "second"].map { id in
+            SessionMessage(id: id, role: .user, text: "Next", turnID: "active", steering: .pending(messageID: id))
+        }
+        let service = RunningChat(waiting: true, pending: pending)
+        let chat = try await open(service)
+        chat.setText("New draft")
+        await chat.steering.withdraw(pending[0], in: chat)
+        #expect(chat.snapshot?.activeSteerIDs == ["first", "second"])
+        #expect(chat.steering.withdrawing.isEmpty)
+        await chat.steering.withdraw(pending[0], in: chat)
+        #expect(chat.steering.feedback == "消息已撤回")
+        await chat.steering.withdraw(pending[1], in: chat)
+        #expect(chat.steering.feedback == "消息已送达，无法撤回")
+        let requests = await service.withdrawals
+        #expect(requests.map { $0.0 } == ["first", "first", "second"])
+        #expect(requests[0].1 == requests[1].1)
+        #expect(requests[1].1 != requests[2].1)
+        #expect(chat.draft.text == "New draft")
     }
 
     @Test func multipleSteersSurviveReopeningOnlyWhileTheirTurnIsActive() {
         let messages: [SessionMessage] = [
             .init(id: "old", role: .user, text: "Earlier", turnID: "previous"),
             .init(id: "prompt", role: .user, text: "Start", turnID: "active"),
-            .init(id: "first", role: .user, text: "Next", turnID: "active"),
+            .init(id: "first", role: .user, text: "Next", turnID: "active", steering: .pending(messageID: "first")),
             .init(id: "reply", role: .assistant, text: "Working", turnID: "active"),
-            .init(id: "second", role: .user, text: "Next", turnID: "active")
+            .init(id: "second", role: .user, text: "Next", turnID: "active", steering: .pending(messageID: "second")),
+            .init(id: "report", role: .user, text: "Progress", turnID: "active")
         ]
         let live = SessionSnapshot(messages: messages, activeTurnID: "active")
         #expect(live.activeSteerIDs == ["first", "second"])

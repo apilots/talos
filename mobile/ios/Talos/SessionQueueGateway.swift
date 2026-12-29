@@ -80,10 +80,11 @@ extension GatewayClient: @retroactive UserQueueControlling {
                       receipt.status == .pending || receipt.status == .accepted else { throw ServiceError.invalidResponse }
             case .steer(let turnID):
                 guard users[index].canSteer, !turnID.isEmpty else { throw ServiceError.invalidRequest }
-                let receipt = try await api.turnInput(.init(clientRequestId: .null,
+                let requestID = UUID().uuidString.lowercased()
+                let receipt = try await api.turnInput(.init(clientRequestId: .value(requestID),
                     identity: .init(sessionId: sessionID, turnId: turnID), input: .queuedMessage(messageId: input.id)))
                 guard receipt.identity.sessionId == sessionID, receipt.identity.turnId == turnID,
-                      !receipt.messageId.isEmpty else { throw ServiceError.invalidResponse }
+                      receipt.messageId == input.id, receipt.requestId == requestID else { throw ServiceError.invalidResponse }
             }
         } catch let error as GatewayAPIError {
             throw error.serviceError

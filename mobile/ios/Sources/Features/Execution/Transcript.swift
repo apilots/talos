@@ -29,7 +29,7 @@ package enum TranscriptItem: Identifiable, Equatable {
         var previous: Self?
         var starts: Set<String> = []
         for item in items {
-            if case .message(let message) = item, message.role == .system { continue }
+            if case .message(let message) = item, message.role == .system || message.role == .subagentReport { continue }
             if item.startsReply(after: previous) { starts.insert(item.id) }
             previous = item
         }
@@ -164,16 +164,19 @@ package struct Transcript<UserContent: View>: View {
         let starts = TranscriptItem.replyStarts(items)
         let activityRows = TurnActivityRow.rows(items, snapshot: snapshot)
         ForEach(activityRows) { row in
-            switch row {
-            case .activity(let activity):
-                VStack(alignment: .leading, spacing: 2) {
-                    if starts.contains(activity.id) { authorLabel }
-                    TurnActivityView(activity: activity, paused: paused) { item in
-                        transcriptItem(item, startsReply: false, grouped: true)
+            // Keep a single child per item so LazyVStack can skip off-screen rows.
+            VStack(alignment: .leading, spacing: 0) {
+                switch row {
+                case .activity(let activity):
+                    VStack(alignment: .leading, spacing: 2) {
+                        if starts.contains(activity.id) { authorLabel }
+                        TurnActivityView(activity: activity, paused: paused) { item in
+                            transcriptItem(item, startsReply: false, grouped: true)
+                        }
                     }
+                case .item(let item):
+                    transcriptItem(item, startsReply: starts.contains(item.id))
                 }
-            case .item(let item):
-                transcriptItem(item, startsReply: starts.contains(item.id))
             }
         }
     }
@@ -186,7 +189,9 @@ package struct Transcript<UserContent: View>: View {
         case .message(let message):
             VStack(alignment: .leading, spacing: 6) {
                 messageBody(message, startsReply: startsReply)
-                fileButtons(FilePreviewTarget.references(in: message))
+                if message.role != .subagentReport {
+                    fileButtons(FilePreviewTarget.references(in: message))
+                }
                 if message.showsAnswerActions(in: snapshot) {
                     ReplyFooter(message: message, fork: fork)
                 }
@@ -225,6 +230,7 @@ package struct Transcript<UserContent: View>: View {
     @ViewBuilder private func messageBody(_ message: SessionMessage, startsReply: Bool) -> some View {
         switch message.role {
         case .user: EmptyView()
+        case .subagentReport: SubagentReportRow(text: message.displayText(locale: locale))
         case .assistant:
             VStack(alignment: .leading, spacing: 5) {
                 if startsReply {
@@ -248,6 +254,30 @@ package struct Transcript<UserContent: View>: View {
 package extension Transcript where UserContent == UserBubble {
     init(snapshot: SessionSnapshot, author: String = "Talos", fork: ((String) async throws -> Void)? = nil) {
         self.init(snapshot: snapshot, author: author, fork: fork) { UserBubble(message: $0) }
+    }
+}
+
+/// Display the attributed payload verbatim, without Markdown links or reply controls.
+package struct SubagentReportRow: View {
+    let text: String
+
+    package init(text: String) { self.text = text }
+
+    package var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("子代理报告", systemImage: "person.2")
+                .font(.caption.weight(.semibold))
+            Text(verbatim: text).font(.callout).lineSpacing(3)
+        }
+        .foregroundStyle(TalosPalette.dim)
+        .padding(.vertical, 8)
+        .padding(.leading, 12)
+        .overlay(alignment: .leading) {
+            Capsule().fill(TalosPalette.line).frame(width: 3)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("session.subagentReport")
     }
 }
 

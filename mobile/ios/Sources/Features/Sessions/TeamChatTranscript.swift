@@ -1,4 +1,5 @@
 import ExecutionFeature
+import Foundation
 import TalosModels
 
 struct TeamContact: Identifiable, Equatable {
@@ -23,12 +24,14 @@ enum TeamChatItem: Identifiable {
     case item(TurnActivityRow)
     case contact(TeamContact)
     case file(String)
+    case status(String, TeamTurnStatus)
 
     var id: String {
         switch self {
         case .item(let item): item.id
         case .contact(let contact): "contact:" + contact.id
         case .file(let id): "file:" + id
+        case .status(let turn, _): "status:" + turn
         }
     }
 
@@ -37,13 +40,22 @@ enum TeamChatItem: Identifiable {
             switch row {
             case .item(.item(let item)): [item]
             case .item(.activity(let activity)): activity.items
-            case .contact, .file: []
+            case .contact, .file, .status: []
             }
         })
     }
 
     static func ordered(_ snapshot: SessionSnapshot, member: String) -> [Self] {
-        let items = TurnActivityRow.rows(TranscriptItem.ordered(snapshot), snapshot: snapshot)
+        let completed = Set(snapshot.completedTurnIDs)
+        let messages = Dictionary(grouping: snapshot.messages, by: \.turnID)
+        let receipts = Dictionary(grouping: snapshot.agentReceipts, by: \.turnID)
+        // Team failures have a dedicated localized row below the transcript.
+        let transcript = TranscriptItem.ordered(snapshot).filter { item in
+            if case .message(let message) = item, let turn = message.turnID,
+               completed.contains(turn), message.parts == [.turnFailed] { return false }
+            return true
+        }
+        let items = TurnActivityRow.rows(transcript, snapshot: snapshot)
         var grouped = Dictionary(grouping: items, by: \.turnID)
         let contacts = TeamContact.contacts(snapshot.agentReceipts, member: member)
         var links = Dictionary(grouping: contacts, by: { $0.receipt.turnID })
@@ -51,9 +63,29 @@ enum TeamChatItem: Identifiable {
         var seen = Set<String>()
         var result: [Self] = []
         let turns = snapshot.completedTurnIDs + [snapshot.activeTurnID].compactMap { $0 } + snapshot.agentReceipts.map(\.turnID)
-        for turn in turns {
+        var visited = Set<String>()
+        for turn in turns where visited.insert(turn).inserted {
             result += (grouped.removeValue(forKey: turn) ?? []).map(Self.item)
-            result += (links.removeValue(forKey: turn) ?? []).map(Self.contact)
+            let contacts = links.removeValue(forKey: turn) ?? []
+            let outcomes = receipts[turn] ?? []
+            var rows = messages[turn] ?? []
+            if completed.contains(turn) {
+                // Main normally projects the public reply as a final assistant message.
+                // Recover a receipt-only reply once when the canonical text is absent.
+                if !rows.contains(where: { $0.role == .assistant && !$0.isCommentary && !$0.text.isEmpty }),
+                   let reply = outcomes.last(where: { $0.kind == "reply" }),
+                   let text = reply.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let answer = SessionMessage(id: "reply:" + reply.id, role: .assistant, text: text, turnID: turn,
+                                                isFinalAnswer: true, isLastFinalAnswer: true, completedAt: reply.occurredAt)
+                    rows.append(answer)
+                    result.append(.item(.item(.message(answer))))
+                }
+                if let status = TeamTurnStatus.result(messages: rows, receipts: outcomes,
+                                                      failure: snapshot.turnFailures[turn], hasContact: !contacts.isEmpty) {
+                    result.append(.status(turn, status))
+                }
+            }
+            result += contacts.map(Self.contact)
             for receipt in files.removeValue(forKey: turn) ?? [] {
                 for id in receipt.fileIDs where seen.insert(id).inserted { result.append(.file(id)) }
             }
@@ -87,7 +119,7 @@ struct TeamChatTranscript: View {
             }.disabled(store.loadingHistory).font(.footnote)
         }
         let items = TeamChatItem.ordered(snapshot, member: context.member.id)
-        if items.isEmpty && snapshot.activeTurnID == nil && store.submittedText == nil {
+        if items.isEmpty && snapshot.activeTurnID == nil && store.outgoingText == nil {
             VStack(spacing: 10) {
                 TeamMemberLabel(member: context.member)
                 Text(verbatim: context.member.description).foregroundStyle(TalosPalette.dim).font(.subheadline)
@@ -95,25 +127,44 @@ struct TeamChatTranscript: View {
         }
         let starts = TeamChatItem.replyStarts(items)
         ForEach(items) { item in
-            let startsReply = starts.contains(item.id)
-            switch item {
-            case .item(.item(let value)):
-                transcriptItem(value, startsReply: startsReply)
-            case .item(.activity(let activity)):
-                VStack(alignment: .leading, spacing: 2) {
-                    if startsReply { authorLabel }
-                    TurnActivityView(activity: activity, paused: store.processPaused) { value in
-                        transcriptItem(value, startsReply: false, grouped: true)
+            // A single root per row lets LazyVStack skip off-screen Markdown.
+            VStack(alignment: .leading, spacing: 0) {
+                row(item, startsReply: starts.contains(item.id))
+            }
+        }
+    }
+
+    @ViewBuilder private func row(_ item: TeamChatItem, startsReply: Bool) -> some View {
+        switch item {
+        case .item(.item(let value)):
+            transcriptItem(value, startsReply: startsReply)
+        case .item(.activity(let activity)):
+            VStack(alignment: .leading, spacing: 2) {
+                if startsReply { authorLabel }
+                TurnActivityView(activity: activity, paused: store.processPaused) { value in
+                    transcriptItem(value, startsReply: false, grouped: true)
+                }
+            }
+        case .contact(let contact):
+            if let id = store.sessionID {
+                TeamContactLink(context: context, sessionID: id, contact: contact)
+            }
+        case .status(let turn, let status):
+            VStack(alignment: .leading, spacing: 4) {
+                Text(LocalizedStringKey(status.explanation))
+                    .font(.subheadline).foregroundStyle(TalosPalette.dim)
+                if status.allowsEditing, context.member.enabled, context.member.available,
+                   store.teamQuestion(turnID: turn) != nil {
+                    Button("重新编辑问题") {
+                        if let text = store.teamQuestion(turnID: turn) { store.setText(text) }
                     }
+                    .font(.footnote.weight(.medium)).frame(minHeight: 44)
+                    .accessibilityIdentifier("team.chat.editQuestion")
                 }
-            case .contact(let contact):
-                if let id = store.sessionID {
-                    TeamContactLink(context: context, sessionID: id, contact: contact)
-                }
-            case .file(let id):
-                Button { preview = FilePreviewTarget(id: id) } label: {
-                    Label("查看文件", systemImage: "doc")
-                }
+            }
+        case .file(let id):
+            Button { preview = FilePreviewTarget(id: id) } label: {
+                Label("查看文件", systemImage: "doc")
             }
         }
     }
@@ -131,6 +182,8 @@ struct TeamChatTranscript: View {
         case .message(let message):
             if message.role == .user {
                 UserMessageView(message: message, store: store, preview: $preview)
+            } else if message.role == .subagentReport {
+                SubagentReportRow(text: message.displayText(locale: locale))
             } else if message.role == .assistant {
                 VStack(alignment: .leading, spacing: 5) {
                     if startsReply { authorLabel }

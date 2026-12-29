@@ -1,10 +1,47 @@
 import Foundation
 
-/// Stack table cells under their column names so a long row fits a phone or a child sheet.
+/// Screen-friendly projections of assistant replies.
 enum AssistantText {
     enum Block {
         case markdown(String)
         case table(AttributedString)
+    }
+
+    struct Line: Equatable {
+        let marker: String?
+        let text: String
+    }
+
+    private static let richSyntax = CharacterSet(charactersIn: "`*_[~<>&|\\@")
+
+    // Avoid a rich view hierarchy for simple paragraphs and flat lists.
+    // Leave ambiguous syntax and styled content to MarkdownUI.
+    static func simpleLines(_ source: String) -> [Line]? {
+        guard !source.isEmpty, source.utf8.count <= 8192,
+              source.rangeOfCharacter(from: richSyntax) == nil,
+              !source.contains("://"), !source.localizedCaseInsensitiveContains("www."),
+              let parsed = try? AttributedString(markdown: source) else { return nil }
+        var lines: [Line] = []
+        var lastItem: Int?
+        for run in parsed.runs {
+            guard let parts = run.presentationIntent?.components,
+                  case .paragraph = parts.first?.kind, run.inlinePresentationIntent == nil,
+                  run.link == nil else { return nil }
+            let marker: String?
+            if parts.count == 1 {
+                marker = nil
+            } else if parts.count == 3, case .listItem(let number) = parts[1].kind,
+                      parts[1].identity != lastItem {
+                lastItem = parts[1].identity
+                switch parts[2].kind {
+                case .unorderedList: marker = "•"
+                case .orderedList: marker = "\(number)."
+                default: return nil
+                }
+            } else { return nil }
+            lines.append(Line(marker: marker, text: String(parsed.characters[run.range])))
+        }
+        return lines.isEmpty ? nil : lines
     }
 
     static func isWebLink(_ url: URL) -> Bool {

@@ -36,7 +36,11 @@ struct ComposerInput: View {
         let error: String?
     }
 
-    private var text: String { store.draft.text }
+    // The provisional bubble owns the text while admission is pending. Keep the
+    // stored draft untouched so a failed request restores the editor verbatim.
+    private var text: String {
+        store.sending && store.outgoingText != nil ? "" : store.draft.text
+    }
 
     private var trigger: ComposerTrigger? {
         guard enabled, !store.sending, !showingPlugins, store.scope.drafts.isCurrent else { return nil }

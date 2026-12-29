@@ -78,12 +78,12 @@ struct TimelineRecord: Decodable {
             let payload: Change
         }
         let agent: Agent?
-        let primary: Bool
+        let notice: PrimaryNotice.Data?
 
         init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: Keys.self)
             let type = try fields.decode(String.self, forKey: .type)
-            primary = type == "systemNotice" && (try? fields.decode(PrimaryNotice.Data.self, forKey: .data))?.notice.content.type == "primaryOutcome"
+            notice = type == "systemNotice" ? try fields.decode(PrimaryNotice.Data.self, forKey: .data) : nil
             agent = type == "agent"
                 ? try fields.decode(Agent.self, forKey: .data) : nil
         }
@@ -91,7 +91,8 @@ struct TimelineRecord: Decodable {
 
     enum Change: Decodable {
         private enum Keys: CodingKey { case type, data, message, messageId, blockId, block, delta }
-        case message(WireMessage)
+        case submitted(WireMessage)
+        case message(WireMessage, completed: Bool)
         case metrics(GatewaySchema.AgentRunMetrics)
         case block(String, WireMessage.Block)
         case text(String, String, String)
@@ -101,13 +102,15 @@ struct TimelineRecord: Decodable {
 
         init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: Keys.self)
-            switch try fields.decode(String.self, forKey: .type) {
+            let type = try fields.decode(String.self, forKey: .type)
+            switch type {
+            case "steeringSubmitted": self = .submitted(try fields.decode(WireMessage.self, forKey: .data))
             case "metricsUpdated": self = .metrics(try fields.decode(GatewaySchema.AgentRunMetrics.self, forKey: .data))
             case "messageStarted":
                 let data = try fields.nestedContainer(keyedBy: Keys.self, forKey: .data)
-                self = .message(try data.decode(WireMessage.self, forKey: .message))
+                self = .message(try data.decode(WireMessage.self, forKey: .message), completed: false)
             case "messageSnapshot", "messageCompleted":
-                self = .message(try fields.decode(WireMessage.self, forKey: .data))
+                self = .message(try fields.decode(WireMessage.self, forKey: .data), completed: type == "messageCompleted")
             case "messageBlockStarted", "messageBlockCompleted":
                 let data = try fields.nestedContainer(keyedBy: Keys.self, forKey: .data)
                 self = .block(try data.decode(String.self, forKey: .messageId),
@@ -148,7 +151,14 @@ extension SessionProjection {
     mutating func apply(_ record: TimelineRecord) throws -> Action {
         guard record.eventSeq > sequence else { return .ignore }
         guard record.eventSeq == sequence + 1 else { return .refresh }
-        if record.event.primary { return .refresh }
+        if let notice = record.event.notice {
+            if notice.notice.content.type == "primaryOutcome" { return .refresh }
+            if let id = notice.notice.content.withdrawnID {
+                guard notice.identity.sessionId == sessionID, !id.isEmpty else { throw ServiceError.invalidResponse }
+                guard notice.identity.turnId == activeID else { return .refresh }
+                pendingSteering.removeAll { $0.messageId == id }
+            }
+        }
         if let agent = record.event.agent {
             guard agent.identity.sessionId == sessionID else { throw ServiceError.invalidResponse }
             guard agent.identity.turnId == activeID else { return .refresh }
@@ -156,8 +166,19 @@ extension SessionProjection {
             case .refresh: return .refresh
             case .waiting: waiting = true
             case .metrics(let metrics): liveMetrics = metrics
-            case .message(let message):
+            case .submitted(let message):
+                guard message.turnId == activeID, message.isSteeringCandidate else { throw ServiceError.invalidResponse }
+                if !pendingSteering.contains(where: { $0.messageId == message.messageId }),
+                   !live.contains(where: { $0.messageId == message.messageId }) {
+                    pendingSteering.append(message)
+                }
+            case .message(let message, let completed):
                 guard message.turnId == activeID else { throw ServiceError.invalidResponse }
+                if pendingSteering.contains(where: { $0.messageId == message.messageId }) {
+                    guard message.role == "user" else { throw ServiceError.invalidResponse }
+                    guard completed else { break }
+                    pendingSteering.removeAll { $0.messageId == message.messageId }
+                }
                 if let index = live.firstIndex(where: { $0.messageId == message.messageId }) {
                     live[index] = message
                 } else { live.append(message) }

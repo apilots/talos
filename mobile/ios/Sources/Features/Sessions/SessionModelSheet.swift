@@ -1,5 +1,19 @@
-#if os(iOS)
 import TalosModels
+
+extension SessionModelChoice {
+    // A missing override means Off or Default only if the catalog offers a reset.
+    // Never highlight the model default in place of a session's actual selection.
+    var effortOptions: [String?] {
+        (reset == .required ? [] : [nil]) + model.efforts.map(Optional.some)
+    }
+
+    func isSelectedEffort(_ option: String?, current: String?) -> Bool {
+        if toggle { return (option != nil) == (current != nil) }
+        return option == current
+    }
+}
+
+#if os(iOS)
 import SwiftUI
 import TalosUI
 
@@ -13,11 +27,26 @@ struct EffortSelector<Content: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let layout = typeSize.isAccessibilitySize || count > 5
-            ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-        layout { content() }
-            .padding(4)
-            .background(TalosPalette.base, in: RoundedRectangle(cornerRadius: 16))
+        ViewThatFits(in: .horizontal) {
+            if !typeSize.isAccessibilitySize {
+                HStack(spacing: 4) { content() }
+                if count > 3 {
+                    let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 3)
+                    LazyVGrid(columns: columns, spacing: 4) { content() }
+                }
+            }
+            VStack(spacing: 4) { content() }
+        }
+        .padding(.horizontal, 4)
+        .background(TalosPalette.light, in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityElement(children: .contain)
+    }
+}
+
+private struct ModelControlStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        // Locked controls still communicate the current setting.
+        configuration.label.opacity(configuration.isPressed ? 0.78 : 1)
     }
 }
 
@@ -29,12 +58,62 @@ struct EffortOption: View {
     var body: some View {
         Button(action: action) {
             title.font(.subheadline.weight(selected ? .semibold : .regular))
-                .foregroundStyle(selected ? TalosPalette.ink : TalosPalette.muted)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(selected ? TalosPalette.raised : Color.clear, in: RoundedRectangle(cornerRadius: 13))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4).padding(.vertical, 8)
+                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(selected ? TalosPalette.blue : TalosPalette.dim)
+                .background {
+                    if selected {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(TalosPalette.raised)
+                            .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+                            .padding(.vertical, 4)
+                    }
+                }
                 .contentShape(Rectangle())
         }
+        .buttonStyle(ModelControlStyle())
+        .disabled(selected)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+struct ModelField: View {
+    let title: LocalizedStringKey
+    let value: Text
+    var provider: String? = nil
+    let symbol: String
+    @ScaledMetric(relativeTo: .subheadline) private var valueSize: CGFloat = 14
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                Text(title).foregroundStyle(TalosPalette.dim)
+                Spacer(minLength: 0)
+                selection
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title).foregroundStyle(TalosPalette.dim)
+                selection
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(.subheadline).padding(.horizontal, 14).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 54)
+        .background(TalosPalette.base, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(TalosPalette.line))
+        .contentShape(Rectangle())
+    }
+
+    private var selection: some View {
+        HStack(spacing: 8) {
+            if let provider { ProviderIcon(id: provider, size: 23) }
+            value.font(.system(size: valueSize, weight: .regular)).foregroundStyle(TalosPalette.ink)
+                .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
+            Image(systemName: symbol).font(.footnote.weight(.medium)).foregroundStyle(TalosPalette.dim)
+                .accessibilityHidden(symbol != "lock" || provider == nil)
+                .accessibilityLabel("创建后无法更换")
+        }
     }
 }
 
@@ -47,26 +126,13 @@ struct ModelDisclosure<Content: View>: View {
     @State private var query = ""
 
     var body: some View {
-        let label =
-            HStack(spacing: 10) {
-                Text("模型").foregroundStyle(TalosPalette.muted)
-                Spacer()
-                if let selected, !selected.isEmpty {
-                    Text(verbatim: selected).lineLimit(1).truncationMode(.middle)
-                } else {
-                    Text("默认")
-                }
-                Image(systemName: readOnly ? "lock" : (expanded ? "chevron.up" : "chevron.down"))
-                    .font(.caption).foregroundStyle(TalosPalette.muted)
-            }
-            .font(.subheadline).padding(.horizontal, 14)
-            .frame(minHeight: 52)
-            .background(TalosPalette.light, in: RoundedRectangle(cornerRadius: 17))
+        let label = ModelField(title: "模型", value: selected.flatMap { $0.isEmpty ? nil : Text(verbatim: $0) } ?? Text("默认"),
+                               symbol: readOnly ? "lock" : (expanded ? "chevron.up" : "chevron.down"))
         Group {
             if readOnly {
                 label.accessibilityElement(children: .combine)
             } else {
-                Button { expanded.toggle() } label: { label }
+                Button { expanded.toggle() } label: { label }.buttonStyle(ModelControlStyle())
             }
         }
         .accessibilityIdentifier("session.models")
@@ -207,24 +273,14 @@ struct SessionModelSheet: View {
     }
 
     private var providerRow: some View {
-        HStack(spacing: 8) {
-            Text("Agent Provider").foregroundStyle(TalosPalette.muted)
-            Spacer(minLength: 0)
-            ProviderIcon(id: store.provider, size: 23)
-            Text(verbatim: store.providerName).fontWeight(.medium)
-            Image(systemName: canChooseProvider ? "chevron.right" : "lock")
-                .font(.footnote).foregroundStyle(TalosPalette.muted)
-        }
-        .font(.subheadline)
-        .padding(.horizontal, 14)
-        .frame(minHeight: 54)
-        .background(TalosPalette.light, in: RoundedRectangle(cornerRadius: 17))
-        .padding(.bottom, 10)
+        ModelField(title: "Agent Provider", value: Text(verbatim: store.providerName), provider: store.provider,
+                   symbol: canChooseProvider ? "chevron.right" : "lock")
+            .padding(.bottom, 10)
     }
 
     @ViewBuilder private var models: some View {
         if store.catalogLoading {
-            ProgressView().frame(maxWidth: .infinity, minHeight: 53)
+            ProgressView("正在加载模型…").font(.footnote).frame(maxWidth: .infinity, minHeight: 53)
         } else {
             if let error = store.catalogFailure {
                 note(LocalizedStringKey(error))
@@ -249,7 +305,7 @@ struct SessionModelSheet: View {
                     if matches.isEmpty && !query.isEmpty { note("没有匹配的模型") }
                 }
                 if let model = store.draft.model, !model.efforts.isEmpty {
-                    Text("推理强度").font(.subheadline.weight(.medium)).foregroundStyle(TalosPalette.muted)
+                    Text("推理强度").font(.subheadline.weight(.semibold)).foregroundStyle(TalosPalette.ink)
                         .padding(.top, 22).padding(.bottom, 9)
                     EffortSelector(count: model.efforts.count) {
                         ForEach(model.efforts, id: \.self) { effort in

@@ -8,16 +8,19 @@ struct PrimaryNotice: Decodable {
         let agentIds: [String]?
         let fileIds: [String]?
         let text: String?
+        let error: TurnError?
     }
 
     struct Content: Decodable {
         enum Keys: CodingKey { case type, data }
         let type: String
         let outcome: Outcome?
+        let withdrawnID: String?
 
         init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: Keys.self)
             type = try fields.decode(String.self, forKey: .type)
+            withdrawnID = type == "steeringWithdrawn" ? try fields.decode(String.self, forKey: .data) : nil
             outcome = type == "primaryOutcome" ? try fields.decode(Outcome.self, forKey: .data) : nil
         }
     }
