@@ -353,7 +353,7 @@ export function applyStreamEvent(
     lastEventId: envelope.eventId,
     lastEventSeq: envelope.eventSeq,
     lastSequence: event.sequence,
-    pendingSteering: sameTurn ? stream?.pendingSteering : undefined,
+    pendingSteering: sameTurn ? stream?.pendingSteering : undefined, steeringEnded: false,
     isStreaming: true,
     connectionState: sameTurn && stream?.connectionState === "cancelling" ? "cancelling" : "streaming",
     ...(stream?.reconnectAttempt ? { error: undefined } : {}),
@@ -378,7 +378,7 @@ export function applyStreamEvent(
       automationInput: chatState().streams[sessionId]?.automationInput ?? null,
       completedEventSeq: envelope.eventSeq, completedAt: event.occurredAt,
     };
-    state.setStreamMeta(sessionId, { pendingPlacementNotices: undefined });
+    state.setStreamMeta(sessionId, { pendingPlacementNotices: undefined, steeringEnded: true });
   }
 
   switch (event.payload.type) {
@@ -545,7 +545,7 @@ export function restoreActiveTurn(
     }
     chatState().setStreamMeta(sessionId, {
       lastEventId: snapshot.lastEventId, lastEventSeq: snapshot.lastEventSeq,
-      lastSequence: snapshot.lastSequence, pendingSteering: snapshot.pendingSteering,
+      lastSequence: snapshot.lastSequence, pendingSteering: snapshot.pendingSteering, steeringEnded: false,
       rowIdentities,
       connectionState: snapshot.cancellationRequested || snapshot.state === "cancelling" ? "cancelling" : "detached",
     });

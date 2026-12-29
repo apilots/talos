@@ -123,7 +123,7 @@ export function buildSessionBlocks({
     ...resolvedHistoryBlocks,
     ...(pendingInputBlock ? [pendingInputBlock] : []),
     ...liveBlocks,
-    ...steeringBlocks(sessionId, streamState?.pendingSteering, streamState?.connectionState === "idle")
+    ...steeringBlocks(sessionId, streamState?.pendingSteering, streamState?.steeringEnded === true)
       .filter(block => !liveBlockIds.has(block.id) && !historyById.has(block.id))
       .map(resolveUserBlockIdentity),
   ];

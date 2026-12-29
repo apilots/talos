@@ -184,7 +184,7 @@ async fn working_context_stops_at_budget_before_evicting_another_group() {
     let mut state = GeneralTurnLoopState::new(Box::default());
     state.context.entries = vec![
         ChatMessage::assistant("old"),
-        ChatMessage::assistant("keep this earlier response"),
+        ChatMessage::assistant("keep this earlier response").with_input_origin(RUNTIME_ORIGIN),
         ChatMessage::user("live input"),
     ]
     .into_iter()
@@ -215,6 +215,18 @@ async fn working_context_stops_at_budget_before_evicting_another_group() {
             .collect::<Vec<_>>(),
         ["keep this earlier response", "live input"],
     );
+
+    // One token less must not silently detach steering from the previous answer.
+    prepared
+        .prompt_diagnostics
+        .window_usage
+        .effective_prompt_budget -= 1;
+    let error =
+        working_context::enforce_working_context_budget(&prepared, &mut state, &config, None)
+            .await
+            .unwrap_err();
+    assert!(error.is_code(talos_error::ErrorCode::ContextWindowExceeded));
+    assert_eq!(state.context.messages().count(), 2);
 }
 
 #[test]

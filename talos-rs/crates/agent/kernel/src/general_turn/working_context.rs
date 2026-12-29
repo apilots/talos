@@ -179,15 +179,26 @@ pub(super) fn trim_working_context_to_budget(
 
         let messages: Vec<_> = state.context.messages().collect();
         let groups = group_working_messages(&messages);
-        // Live inputs waiting for their next model request form the trailing User messages.
-        let live_input_start = messages
+        // Keep trailing live inputs together with the answer they steer, even
+        // during the budget pass before the pending inputs are appended.
+        let protected_start = messages
             .iter()
             .rposition(|message| message.role != talos_llm_provider::Role::User)
-            .map_or(0, |index| index + 1);
+            .map_or(0, |index| {
+                let message = messages[index];
+                if message.role == talos_llm_provider::Role::Assistant
+                    && message.input_origin == Some(RUNTIME_ORIGIN)
+                    && message.tool_calls.is_none()
+                {
+                    index
+                } else {
+                    index + 1
+                }
+            });
         let Some(group_index) = find_removable_group(
             &groups,
             preserve_recent_exchanges,
-            live_input_start,
+            protected_start,
             messages
                 .iter()
                 .rposition(|message| message.role == talos_llm_provider::Role::User),
@@ -309,7 +320,7 @@ fn group_working_messages(messages: &[&ChatMessage]) -> Vec<MessageGroup> {
 fn find_removable_group(
     groups: &[MessageGroup],
     preserve_recent_exchanges: usize,
-    live_input_start: usize,
+    protected_start: usize,
     latest_input: Option<usize>,
 ) -> Option<usize> {
     if groups.len() <= 1 {
@@ -318,7 +329,7 @@ fn find_removable_group(
     let preserved_exchange_indexes =
         recent_complete_exchange_indexes(groups, preserve_recent_exchanges);
     groups.iter().enumerate().find_map(|(index, group)| {
-        if group.end > live_input_start
+        if group.end > protected_start
             || latest_input == Some(group.start)
             || group.unresolved_tool_linkage
             || preserved_exchange_indexes.contains(&index)

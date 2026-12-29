@@ -1,4 +1,5 @@
 interface ComposerRequest {
+  turnId?: string;
   sessionId: string;
   requestId: string;
   body: string;

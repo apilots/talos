@@ -231,6 +231,7 @@ export interface SessionInputHistory {
 }
 
 export interface StreamSessionState {
+  steeringEnded?: boolean;
   pendingSteering?: import("@talos/sdk-browser").AgentMessage[];
   isStreaming: boolean;
   historyGeneration?: number;

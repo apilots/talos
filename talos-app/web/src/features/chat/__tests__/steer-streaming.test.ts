@@ -28,6 +28,8 @@ describe("same-turn user input streaming", () => {
     applyStreamEvent("sess-1", baseEvent({ type: "steeringSubmitted", data: b }, 2));
     expect(rows().map(row => row.steering?.status)).toEqual(["pending", "pending"]);
     const before = rows()[1].id;
+    useAppStore.getState().setStreamError("sess-1", { code: "timeout", localization: null, message: "Stop timed out" });
+    expect(rows().map(row => row.steering?.status)).toEqual(["pending", "pending"]);
     applyStreamEvent("sess-1", {
       eventId: "ev_3", eventSeq: 3, persistedAt: 3,
       event: { type: "systemNotice", data: { identity: snapshot.identity, occurredAt: 3,
@@ -39,6 +41,7 @@ describe("same-turn user input streaming", () => {
     expect(rows().map(row => [row.id, row.steering])).toEqual([[before, undefined]]);
     applyStreamEvent("sess-1", baseEvent({ type: "steeringSubmitted", data: steer("c") }, 5));
     const turn = applyStreamEvent("sess-1", turnCompleted(6));
+    expect(rows().at(-1)?.steering?.status).toBe("undelivered");
     if (!turn) throw new Error("Missing completed Turn");
     expect(turn.result.result.messages.map(m => m.messageId)).toEqual([b.messageId]);
     const history = buildBlocksFromHistorySnapshot({ ...sessionHistory([]), data: [turn] });

@@ -227,6 +227,7 @@ async fn steering_snapshot_at_a_withdrawal_preserves_the_execution_sequence() {
     assert_eq!(after.last_sequence, before.last_sequence);
     assert_eq!(after.messages, before.messages);
     assert_eq!(after.pending_steering, Some(vec![]));
+    assert_eq!(after.notices, before.notices);
 }
 
 #[tokio::test]

@@ -216,6 +216,22 @@ describe("useChatSession", () => {
     expect(result.current.draft).toBe("");
   });
 
+  it("replays a lost steering receipt after the target ends without opening another Turn", async () => {
+    mocks.activeTurn = { state: "running", identity: { sessionId: "session-1", turnId: "turn-1" } };
+    mocks.submitTurnInput.mockRejectedValueOnce(new Error("Lost receipt"));
+    const first = renderHook(() => useChatSession("session-1", 1, "steer"));
+    act(() => first.result.current.setDraft("Sent once"));
+    await expect(first.result.current.sendTurn()).rejects.toThrow("Lost receipt");
+    first.unmount();
+    mocks.activeTurn = null;
+    const { result } = renderHook(() => useChatSession("session-1", 1, "steer"));
+    await act(() => result.current.sendTurn());
+    expect(mocks.submitTurnInput).toHaveBeenCalledTimes(2);
+    expect(mocks.submitTurnInput.mock.calls[1]).toEqual(mocks.submitTurnInput.mock.calls[0]);
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(result.current.draft).toBe("");
+  });
+
   it("starts a new Turn only after a rejected Steer and confirmed completion of the exact target", async () => {
     const identity = { sessionId: "session-1", turnId: "turn-1" };
     mocks.activeTurn = { state: "running", identity };
