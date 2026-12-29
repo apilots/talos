@@ -129,7 +129,11 @@ async fn kernel_turn_injects_git_preferences_only_in_git_directory() {
         pr_instructions: "Summarize risks.".into(),
     };
 
-    for (dir, expected) in [(&git_dir, true), (&plain_dir, false)] {
+    for (dir, user_text, expect_summary, expect_injected) in [
+        (&plain_dir, "Use $git to create a commit", false, false),
+        (&git_dir, "Create a commit", true, false),
+        (&git_dir, "Use $git to create a commit", true, true),
+    ] {
         let mut config = AgentKernelConfig {
             workspace_dir: workspace.to_string_lossy().into_owned(),
             ..Default::default()
@@ -141,7 +145,7 @@ async fn kernel_turn_injects_git_preferences_only_in_git_directory() {
             &mut ctx,
             "talos",
             "assistant",
-            "Create a commit",
+            user_text,
             Arc::new(NoopLlmProvider),
             Arc::new(ToolRegistry::new()),
             Arc::new(TestMemoryStore::new()),
@@ -161,9 +165,10 @@ async fn kernel_turn_injects_git_preferences_only_in_git_directory() {
             .map(|m| m.content.as_str())
             .collect::<Vec<_>>()
             .join("\n");
-        assert_eq!(combined.contains("Keep commits atomic."), expected);
-        assert_eq!(combined.contains("Summarize risks."), expected);
-        assert_eq!(combined.contains("`dev/`"), expected);
+        assert_eq!(combined.contains("git [system]"), expect_summary);
+        assert_eq!(combined.contains("Keep commits atomic."), expect_injected);
+        assert_eq!(combined.contains("Summarize risks."), expect_injected);
+        assert_eq!(combined.contains("`dev/`"), expect_injected);
     }
     std::fs::remove_dir_all(workspace).unwrap();
 }

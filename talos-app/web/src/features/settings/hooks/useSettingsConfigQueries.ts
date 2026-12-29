@@ -26,7 +26,7 @@ export function worktreeInventoryQueryKey(environmentKey: string, nodeId?: strin
   return ["talos", environmentKey, "worktrees", "inventory", nodeId ?? "default"] as const;
 }
 
-export function useBrowserConfigQuery(nodeId?: string, enabled = true) {
+export function useBrowserConfigQuery(nodeId?: string, enabled = true, syncLocalDesktop = false) {
   const environmentKey = useEnvironmentKey();
   const query = useQuery({
     queryKey: browserConfigQueryKey(environmentKey, nodeId),
@@ -35,10 +35,10 @@ export function useBrowserConfigQuery(nodeId?: string, enabled = true) {
   });
 
   useEffect(() => {
-    if (query.data?.config && getDesktopBridge()) {
+    if (syncLocalDesktop && query.data?.config && getDesktopBridge()) {
       setDesktopBrowserPreferences(query.data.config);
     }
-  }, [query.data?.config]);
+  }, [syncLocalDesktop, query.data?.config]);
 
   return query;
 }

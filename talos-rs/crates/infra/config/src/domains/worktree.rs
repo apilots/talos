@@ -61,6 +61,12 @@ impl WorktreeConfig {
                 "worktree.root must be an absolute path",
             ));
         }
+        if path.parent().is_none() || path.file_name().is_none() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "worktree.root cannot be the filesystem root directory",
+            ));
+        }
         if path
             .components()
             .any(|component| matches!(component, Component::ParentDir))

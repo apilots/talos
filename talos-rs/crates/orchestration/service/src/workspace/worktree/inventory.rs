@@ -96,79 +96,39 @@ impl WorktreeService {
 
         let _guard = self.execution_guard().await?;
         let exists = tokio::fs::try_exists(checkout).await.unwrap_or(false);
-        let canonical = if exists {
-            tokio::fs::canonicalize(checkout)
-                .await
-                .map_err(super::path_error)?
-        } else {
-            checkout.to_path_buf()
-        };
+        if !exists {
+            return self.remove_missing_inventory_checkout(checkout).await;
+        }
 
-        let bindings = self.store.list_worktree_bindings().await?;
-        let matching_bindings: Vec<_> = bindings
-            .iter()
-            .filter(|row| {
-                row.binding.checkout_root == canonical || row.binding.checkout_root == checkout
-            })
-            .collect();
-        if matching_bindings.iter().any(|row| row.active_turn) {
+        let canonical = tokio::fs::canonicalize(checkout)
+            .await
+            .map_err(super::path_error)?;
+        let binding = linked_checkout(&canonical).await?;
+        if canonical != binding.checkout_root {
             return Err(TalosError::new(
-                ErrorCode::Conflict,
-                "Cannot remove a worktree while an active session is running.",
+                ErrorCode::InvalidRequest,
+                "Select the exact root of a linked worktree checkout.",
             ));
         }
 
-        for active in self.store.active_worktree_contexts().await? {
-            if active
-                .working_directory
-                .as_deref()
-                .is_some_and(|path| path.starts_with(&canonical) || path.starts_with(checkout))
-            {
-                return Err(TalosError::new(
-                    ErrorCode::Conflict,
-                    "Cannot remove a worktree while an active session is running.",
-                ));
-            }
-        }
+        self.ensure_checkout_inactive(&binding.checkout_root, checkout)
+            .await?;
 
-        if !exists {
-            if matching_bindings.is_empty() {
-                return Err(TalosError::new(
-                    ErrorCode::ResourceNotFound,
-                    "The selected worktree was not found.",
-                ));
-            }
-            for row in &matching_bindings {
-                let common = &row.binding.git_common_directory;
-                if tokio::fs::try_exists(common).await.unwrap_or(false) {
-                    let _ = git(common, &["--git-dir=.", "worktree", "prune"]).await;
-                }
-            }
-            self.store
-                .unbind_worktree_checkout(&checkout.to_string_lossy())
-                .await?;
-            if canonical != checkout {
-                self.store
-                    .unbind_worktree_checkout(&canonical.to_string_lossy())
-                    .await?;
-            }
-            return Ok(WorktreeInventoryRemoveResponse {
-                removed: true,
-                checkout: canonical,
-                branch: None,
-            });
-        }
-
-        let binding = linked_checkout(&canonical).await?;
         let branch_raw = git(&binding.checkout_root, &["branch", "--show-current"]).await?;
-        let branch = (!branch_raw.trim().is_empty()).then(|| branch_raw.trim().to_owned());
-
-        removal::verify_clean_worktree(&binding.checkout_root).await?;
-        if let Some(target_ref) = merged_into.map(str::trim).filter(|value| !value.is_empty()) {
-            let expected_branch = branch.as_deref().unwrap_or("");
-            removal::verify_merged_into(&binding.checkout_root, expected_branch, target_ref)
-                .await?;
+        let branch = branch_raw.trim().to_owned();
+        if branch.is_empty() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Cannot safely remove a detached HEAD worktree without an attached branch.",
+            ));
         }
+
+        let integration_ref = match merged_into.map(str::trim).filter(|value| !value.is_empty()) {
+            Some(explicit) => explicit.to_owned(),
+            None => resolve_default_integration_ref(&binding.checkout_root, &branch).await?,
+        };
+        removal::verify_merged_into(&binding.checkout_root, &branch, &integration_ref).await?;
+        removal::verify_clean_worktree(&binding.checkout_root).await?;
 
         let path = binding.checkout_root.to_string_lossy();
         git(
@@ -195,8 +155,96 @@ impl WorktreeService {
         Ok(WorktreeInventoryRemoveResponse {
             removed: true,
             checkout: binding.checkout_root,
-            branch,
+            branch: Some(branch),
         })
+    }
+
+    async fn remove_missing_inventory_checkout(
+        &self,
+        checkout: &Path,
+    ) -> TalosResult<WorktreeInventoryRemoveResponse> {
+        let canonical = super::target::canonicalize_existing_ancestor(checkout)
+            .await
+            .unwrap_or_else(|_| checkout.to_path_buf());
+        let bindings = self.store.list_worktree_bindings().await?;
+        let matching_bindings: Vec<_> = bindings
+            .iter()
+            .filter(|row| {
+                row.binding.checkout_root == canonical || row.binding.checkout_root == checkout
+            })
+            .collect();
+        if matching_bindings.is_empty() {
+            return Err(TalosError::new(
+                ErrorCode::ResourceNotFound,
+                "The selected worktree was not found.",
+            ));
+        }
+        self.ensure_checkout_inactive(&canonical, checkout).await?;
+
+        let mut cleaned_metadata = BTreeSet::new();
+        for row in &matching_bindings {
+            let key = (
+                row.binding.git_common_directory.clone(),
+                row.binding.git_directory.clone(),
+            );
+            if cleaned_metadata.insert(key) {
+                remove_single_missing_worktree_metadata(
+                    &row.binding.git_common_directory,
+                    &row.binding.git_directory,
+                    &row.binding.checkout_root,
+                )
+                .await?;
+            }
+        }
+        self.store
+            .unbind_worktree_checkout(&checkout.to_string_lossy())
+            .await?;
+        if canonical != checkout {
+            self.store
+                .unbind_worktree_checkout(&canonical.to_string_lossy())
+                .await?;
+        }
+        Ok(WorktreeInventoryRemoveResponse {
+            removed: true,
+            checkout: canonical,
+            branch: None,
+        })
+    }
+
+    async fn ensure_checkout_inactive(
+        &self,
+        checkout_root: &Path,
+        requested: &Path,
+    ) -> TalosResult<()> {
+        let bindings = self.store.list_worktree_bindings().await?;
+        if bindings.iter().any(|row| {
+            row.active_turn
+                && (row.binding.checkout_root == checkout_root
+                    || row.binding.checkout_root == requested)
+        }) {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Cannot remove a worktree while an active session is running.",
+            ));
+        }
+
+        for active in self.store.active_worktree_contexts().await? {
+            if let Some(dir) = active.working_directory.as_deref() {
+                let resolved = tokio::fs::canonicalize(dir)
+                    .await
+                    .unwrap_or_else(|_| dir.to_path_buf());
+                if resolved.starts_with(checkout_root)
+                    || dir.starts_with(checkout_root)
+                    || dir.starts_with(requested)
+                {
+                    return Err(TalosError::new(
+                        ErrorCode::Conflict,
+                        "Cannot remove a worktree while an active session is running.",
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     fn inventory_scan_roots(&self) -> TalosResult<Vec<PathBuf>> {
@@ -317,16 +365,24 @@ impl WorktreeService {
             .unwrap_or("repository")
             .to_owned();
 
+        let mut active_dirs = Vec::with_capacity(active_contexts.len());
+        for ctx in active_contexts {
+            if let Some(dir) = ctx.working_directory.as_deref() {
+                let resolved = tokio::fs::canonicalize(dir)
+                    .await
+                    .unwrap_or_else(|_| dir.to_path_buf());
+                active_dirs.push((dir.to_path_buf(), resolved));
+            }
+        }
+
         let mut items = Vec::with_capacity(discovered.len());
         for (_, entry) in discovered {
             let sessions = sessions_by_checkout
                 .get(&entry.checkout)
                 .cloned()
                 .unwrap_or_default();
-            let active_from_context = active_contexts.iter().any(|ctx| {
-                ctx.working_directory
-                    .as_deref()
-                    .is_some_and(|dir| dir.starts_with(&entry.checkout))
+            let active_from_context = active_dirs.iter().any(|(raw, resolved)| {
+                resolved.starts_with(&entry.checkout) || raw.starts_with(&entry.checkout)
             });
             let active = active_from_context || sessions.iter().any(|s| s.active_turn);
             let state = if entry.missing {
@@ -356,6 +412,103 @@ impl WorktreeService {
             items,
         }))
     }
+}
+
+async fn resolve_default_integration_ref(root: &Path, branch: &str) -> TalosResult<String> {
+    let own_ref = format!("refs/heads/{branch}");
+    let mut candidates = Vec::new();
+    if let Ok(origin_head) = git(
+        root,
+        &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+    )
+    .await
+    {
+        let trimmed = origin_head.trim();
+        if trimmed.starts_with("refs/remotes/") && trimmed != own_ref {
+            candidates.push(trimmed.to_owned());
+        }
+    }
+    for fallback in ["refs/heads/main", "refs/heads/master"] {
+        if fallback != own_ref {
+            candidates.push(fallback.to_owned());
+        }
+    }
+    for candidate in candidates {
+        let Ok(refs) = git(
+            root,
+            &[
+                "for-each-ref",
+                "--format=%(refname)%00%(symref)",
+                &candidate,
+            ],
+        )
+        .await
+        else {
+            continue;
+        };
+        if refs.lines().any(|line| {
+            line.split_once('\0')
+                .is_some_and(|(name, symref)| name == candidate && symref.is_empty())
+        }) {
+            return Ok(candidate);
+        }
+    }
+    Err(TalosError::new(
+        ErrorCode::Conflict,
+        "Could not determine an integration branch to verify that this worktree is merged.",
+    ))
+}
+
+async fn remove_single_missing_worktree_metadata(
+    common: &Path,
+    git_directory: &Path,
+    expected_checkout: &Path,
+) -> TalosResult<()> {
+    let worktrees_dir = common.join("worktrees");
+    if git_directory.parent() != Some(worktrees_dir.as_path()) {
+        return Err(TalosError::authorization_denied());
+    }
+    let Some(name) = git_directory.file_name() else {
+        return Err(TalosError::authorization_denied());
+    };
+    if Path::new(name).components().count() != 1 {
+        return Err(TalosError::authorization_denied());
+    }
+    let meta = match tokio::fs::symlink_metadata(git_directory).await {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(super::path_error(error)),
+    };
+    if !meta.is_dir()
+        || tokio::fs::canonicalize(git_directory)
+            .await
+            .map_err(super::path_error)?
+            != git_directory
+    {
+        return Err(TalosError::authorization_denied());
+    }
+    let gitdir_file = git_directory.join("gitdir");
+    let gitdir_meta = tokio::fs::symlink_metadata(&gitdir_file)
+        .await
+        .map_err(super::path_error)?;
+    if !gitdir_meta.is_file() {
+        return Err(TalosError::authorization_denied());
+    }
+    let backlink = tokio::fs::read_to_string(&gitdir_file)
+        .await
+        .map_err(super::path_error)?;
+    let recorded_target = git_directory.join(backlink.trim_end_matches(['\r', '\n']));
+    let expected_git_file = expected_checkout.join(".git");
+    if recorded_target != expected_git_file {
+        return Err(TalosError::new(
+            ErrorCode::Conflict,
+            "Worktree metadata no longer points to the missing checkout.",
+        ));
+    }
+    tokio::fs::remove_dir_all(git_directory)
+        .await
+        .map_err(super::path_error)?;
+    Ok(())
 }
 
 async fn discover_common_dirs_under(root: &Path, common_dirs: &mut BTreeSet<PathBuf>) {

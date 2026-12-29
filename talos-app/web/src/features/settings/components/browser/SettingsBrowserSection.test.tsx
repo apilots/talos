@@ -5,9 +5,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import type { BrowserPreferencesConfig, BrowserSnapshot, Plugin } from "@talos/sdk-browser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryWrapper } from "@/shared/test/query-wrapper";
+import { getDesktopBrowserPreferences, resetDesktopBrowserPreferences } from "@/shared/lib/browser-preferences";
 import { SettingsBrowserSection } from "./SettingsBrowserSection";
 
 const mocks = vi.hoisted(() => ({
+  nodeId: "local",
   browserData: null as BrowserSnapshot | null,
   operate: vi.fn(),
   mcpList: vi.fn().mockResolvedValue({ data: [], nextCursor: null }),
@@ -22,7 +24,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/features/computers", () => ({
   useEnvironmentKey: () => "env-test",
-  useSelectedComputerId: () => "local",
+  useSelectedComputerId: () => mocks.nodeId,
+  useLocalComputer: () => ({ nodeId: "local" }),
   useBrowser: () => ({
     data: mocks.browserData,
     isLoading: false,
@@ -90,7 +93,9 @@ const desktopSnapshot = (): BrowserSnapshot => ({
 
 describe("SettingsBrowserSection", () => {
   beforeEach(() => {
+    mocks.nodeId = "local";
     mocks.hasDesktopBridge = true;
+    resetDesktopBrowserPreferences();
     mocks.browserData = desktopSnapshot();
     mocks.listPlugins.mockResolvedValue({ plugins: [browserPlugin(true)], warnings: [] });
     mocks.operate.mockResolvedValue(desktopSnapshot());
@@ -152,5 +157,29 @@ describe("SettingsBrowserSection", () => {
     expect(await screen.findByText("Browser unavailable on this Computer")).toBeInTheDocument();
     expect(screen.queryByText("General preferences")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Pause agent" })).not.toBeInTheDocument();
+  });
+
+  it("hides Clear browsing data and keeps local Desktop preferences untouched when viewing a remote Desktop", async () => {
+    mocks.nodeId = "remote-desktop-2";
+    mocks.getBrowserConfig.mockResolvedValue({
+      type: "browser",
+      config: { link_open_destination: "system_browser", local_url_open_destination: "system_browser", show_full_url: true },
+    });
+
+    render(<SettingsBrowserSection canManageConfig />, { wrapper: createQueryWrapper() });
+
+    expect(await screen.findByText("General preferences")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clear browsing data" })).not.toBeInTheDocument();
+    expect(getDesktopBrowserPreferences().show_full_url).toBe(false);
+  });
+
+  it("does not fetch browser config and disables controls when canManageConfig is false", async () => {
+    render(<SettingsBrowserSection canManageConfig={false} />, { wrapper: createQueryWrapper() });
+
+    const enableSwitch = await screen.findByRole("switch", { name: "Enable built-in browser" });
+    expect(enableSwitch).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Pause agent" })).toBeDisabled();
+    expect(screen.queryByText("General preferences")).not.toBeInTheDocument();
+    expect(mocks.getBrowserConfig).not.toHaveBeenCalled();
   });
 });

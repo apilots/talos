@@ -227,34 +227,41 @@ async fn acp_git_skill_projects_live_preferences_only_in_git_directories() {
     std::fs::create_dir_all(git_dir.join(".git")).unwrap();
     std::fs::create_dir_all(&plain_dir).unwrap();
 
-    // Non-Git directory: omitted
-    let mut non_git_turn = fixture.params("s-plain", "t-1", "Check files");
+    // Non-Git directory: omitted even when $git is mentioned
+    let mut non_git_turn = fixture.params("s-plain", "t-1", "Check files with $git");
     non_git_turn.context.working_directory = Some(plain_dir);
     finished(invoke(fixture.harness.as_ref(), non_git_turn).await.1);
 
-    // Git directory: injected with initial config
-    let mut git_turn_1 = fixture.params("s-git", "t-2", "Commit changes");
+    // Ordinary Git turn without $git mention or SkillSelection: NOT auto-injected
+    let mut ordinary_git_turn = fixture.params("s-git", "t-2", "Commit changes");
+    ordinary_git_turn.context.working_directory = Some(git_dir.clone());
+    finished(invoke(fixture.harness.as_ref(), ordinary_git_turn).await.1);
+
+    // Git directory with explicit $git mention: injected with initial config
+    let mut git_turn_1 = fixture.params("s-git", "t-3", "Commit changes using $git");
     git_turn_1.context.working_directory = Some(git_dir.clone());
     finished(invoke(fixture.harness.as_ref(), git_turn_1).await.1);
 
-    // Update config on warm ACP adapter and run a second Turn
+    // Update config on warm ACP adapter and run another Turn with $git mention
     {
         let mut guard = git_cfg.write().unwrap();
         guard.branch_prefix = "hotfix/".into();
         guard.commit_instructions = "Updated commit rule.".into();
     }
-    let mut git_turn_2 = fixture.params("s-git", "t-3", "Commit again");
+    let mut git_turn_2 = fixture.params("s-git", "t-4", "Commit again with $git");
     git_turn_2.context.working_directory = Some(git_dir);
     finished(invoke(fixture.harness.as_ref(), git_turn_2).await.1);
 
     let calls = fixture.requests();
     let prompts = prompt_blocks(&calls);
-    assert_eq!(prompts.len(), 3);
+    assert_eq!(prompts.len(), 4);
     let plain_prompt = serde_json::to_string(prompts[0]).unwrap();
-    let git_prompt_1 = serde_json::to_string(prompts[1]).unwrap();
-    let git_prompt_2 = serde_json::to_string(prompts[2]).unwrap();
+    let ordinary_git_prompt = serde_json::to_string(prompts[1]).unwrap();
+    let git_prompt_1 = serde_json::to_string(prompts[2]).unwrap();
+    let git_prompt_2 = serde_json::to_string(prompts[3]).unwrap();
 
     assert!(!plain_prompt.contains("Follow team commit style."));
+    assert!(!ordinary_git_prompt.contains("Follow team commit style."));
     assert!(git_prompt_1.contains("Follow team commit style."));
     assert!(git_prompt_1.contains("`team/`"));
     assert!(git_prompt_1.contains("--force-with-lease"));

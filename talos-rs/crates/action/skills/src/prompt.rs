@@ -112,11 +112,6 @@ impl SkillProvider for LocalSkillProvider {
                 selected.push(skill.clone());
             }
         }
-        if self.git_preferences.is_some() && !selected.iter().any(|s| s.name == "git") {
-            if let Some(skill) = snapshot.skills.iter().find(|s| s.enabled && builtin_git(s)) {
-                selected.push(skill.clone());
-            }
-        }
         let mut prompt_warnings = warnings
             .into_iter()
             .map(SkillPromptWarning::from)

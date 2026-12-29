@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { WorktreeInventoryItem, WorktreeInventoryRepo } from "@talos/sdk-browser";
 import { ChevronDown, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -36,11 +36,18 @@ export function WorktreeInventoryList({
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [pendingRemoval, setPendingRemoval] = useState<WorktreeInventoryItem | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+  }, []);
 
   function handleCopy(path: string) {
-    void navigator.clipboard?.writeText(path);
+    void navigator.clipboard?.writeText(path).catch(() => {});
     setCopiedPath(path);
-    window.setTimeout(() => {
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
       setCopiedPath((prev) => (prev === path ? null : prev));
     }, 1500);
   }

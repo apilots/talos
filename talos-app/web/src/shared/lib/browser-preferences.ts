@@ -26,6 +26,10 @@ export function setDesktopBrowserPreferences(next: BrowserPreferencesConfig): vo
   for (const listener of listeners) listener();
 }
 
+export function resetDesktopBrowserPreferences(): void {
+  setDesktopBrowserPreferences(DEFAULT_BROWSER_PREFERENCES);
+}
+
 export function useDesktopBrowserPreferences(): BrowserPreferencesConfig {
   return useSyncExternalStore(
     (listener) => {

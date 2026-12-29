@@ -214,7 +214,7 @@ fn worktree_skill_uses_only_the_current_git_sessions_target_without_a_mention() 
 }
 
 #[test]
-fn git_skill_projects_configured_preferences_only_when_supplied() {
+fn git_skill_uses_progressive_disclosure_and_projects_preferences_on_demand() {
     let temp = tempfile::tempdir().unwrap();
     let roots = roots(&temp);
     let prefs = talos_types::GitConfig {
@@ -226,9 +226,10 @@ fn git_skill_projects_configured_preferences_only_when_supplied() {
         pr_instructions: "Include test plan.".into(),
     };
 
+    // Non-Git directory: hidden from available summary and not injected even when $git is mentioned.
     let without_git = LocalSkillProvider::new(roots.clone())
         .prompt_context(SkillPromptRequest {
-            text: "commit changes".into(),
+            text: "use $git to commit changes".into(),
             selected: vec![],
             budget: SkillPromptBudget::default(),
         })
@@ -236,7 +237,8 @@ fn git_skill_projects_configured_preferences_only_when_supplied() {
     assert!(!without_git.available_summary.contains("git [system]"));
     assert!(without_git.injections.iter().all(|s| s.name != "git"));
 
-    let with_git = LocalSkillProvider::new(roots.clone())
+    // Ordinary Git turn: disclosed in available_summary only, NOT auto-injected.
+    let ordinary_git = LocalSkillProvider::new(roots.clone())
         .with_git_preferences(Some(prefs.clone()))
         .prompt_context(SkillPromptRequest {
             text: "commit changes".into(),
@@ -244,12 +246,24 @@ fn git_skill_projects_configured_preferences_only_when_supplied() {
             budget: SkillPromptBudget::default(),
         })
         .unwrap();
-    assert!(with_git.available_summary.contains("git [system]"));
-    let git_injection = with_git
+    assert!(ordinary_git.available_summary.contains("git [system]"));
+    assert!(ordinary_git.injections.iter().all(|s| s.name != "git"));
+
+    // Explicit $git mention in Git directory: injected with live Git preferences.
+    let mentioned_git = LocalSkillProvider::new(roots.clone())
+        .with_git_preferences(Some(prefs.clone()))
+        .prompt_context(SkillPromptRequest {
+            text: "Use $git to commit changes".into(),
+            selected: vec![],
+            budget: SkillPromptBudget::default(),
+        })
+        .unwrap();
+    assert!(mentioned_git.available_summary.contains("git [system]"));
+    let git_injection = mentioned_git
         .injections
         .iter()
         .find(|s| s.name == "git")
-        .expect("git skill should be auto-injected");
+        .expect("git skill should inject on explicit $git mention");
     assert!(git_injection.contents.contains("`feat/`"));
     assert!(git_injection.contents.contains("`rebase`"));
     assert!(git_injection.contents.contains("--force-with-lease"));
@@ -257,10 +271,28 @@ fn git_skill_projects_configured_preferences_only_when_supplied() {
     assert!(git_injection.contents.contains("Use Conventional Commits."));
     assert!(git_injection.contents.contains("Include test plan."));
 
-    let portable = LocalSkillProvider::new(roots)
-        .with_git_preferences(Some(prefs))
-        .portable_injections(String::new(), vec![])
+    // Portable projection (used by ACP): empty on ordinary text, injected on $git or SkillSelection.
+    let portable_ordinary = LocalSkillProvider::new(roots.clone())
+        .with_git_preferences(Some(prefs.clone()))
+        .portable_injections("commit changes".into(), vec![])
         .unwrap();
-    assert_eq!(portable.len(), 1);
-    assert_eq!(portable[0].name, "git");
+    assert!(portable_ordinary.is_empty());
+
+    let portable_mentioned = LocalSkillProvider::new(roots.clone())
+        .with_git_preferences(Some(prefs.clone()))
+        .portable_injections("commit with $git".into(), vec![])
+        .unwrap();
+    assert_eq!(portable_mentioned.len(), 1);
+    assert_eq!(portable_mentioned[0].name, "git");
+    assert!(portable_mentioned[0]
+        .contents
+        .contains("Use Conventional Commits."));
+
+    let selector = crate::system_skill_selector(&roots, "git").unwrap();
+    let portable_selected = LocalSkillProvider::new(roots)
+        .with_git_preferences(Some(prefs))
+        .portable_injections(String::new(), vec![selector])
+        .unwrap();
+    assert_eq!(portable_selected.len(), 1);
+    assert_eq!(portable_selected[0].name, "git");
 }

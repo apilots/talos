@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { BrowserOperation, McpServerInfo } from "@talos/sdk-browser";
 import { useTranslation } from "react-i18next";
@@ -20,6 +20,10 @@ export function SettingsBrowserSection({ canManageConfig }: { canManageConfig: b
   const nodeId = useSelectedComputerId();
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<unknown>(null);
+
+  useEffect(() => {
+    setActionError(null);
+  }, [environmentKey, nodeId]);
 
   const browserQuery = useBrowser(nodeId);
   const pluginsQuery = useQuery({

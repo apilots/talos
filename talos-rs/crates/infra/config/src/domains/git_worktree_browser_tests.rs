@@ -115,6 +115,12 @@ fn worktree_config_validates_absolute_root_and_rejects_traversal() {
     };
     assert!(relative.validate().is_err());
 
+    let fs_root = WorktreeConfig {
+        root: Some("/".into()),
+        ..Default::default()
+    };
+    assert!(fs_root.validate().is_err());
+
     let traversal = WorktreeConfig {
         root: Some(
             std::env::temp_dir()

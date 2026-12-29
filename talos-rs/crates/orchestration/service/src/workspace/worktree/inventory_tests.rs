@@ -214,3 +214,209 @@ async fn inventory_lists_repos_and_safely_removes_clean_idle_worktree_keeping_br
         .unwrap();
     assert!(branches.contains("talos/clean-wt"));
 }
+
+#[tokio::test]
+async fn inventory_remove_rejects_unmerged_detached_subdirectory_and_preserves_other_missing() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let repo = root.join("demo");
+    repository(&repo).await;
+    let store = Arc::new(
+        SqliteExecutionStore::open(&root.join("execution.sqlite"))
+            .await
+            .unwrap(),
+    );
+    let service = WorktreeService::new(store.clone(), root.join(".talos"));
+
+    // 1. Unmerged worktree is rejected when merged_into is None
+    let unmerged_wt = run_worktree(
+        &service,
+        "user-1",
+        WorktreeRequest {
+            turn_text: vec![],
+            session_id: "sess-unmerged".into(),
+            operation_id: "op-unmerged".into(),
+            directory: Some(repo.clone()),
+            command: WorktreeCommand::Place {
+                placement: GitPlacement::CreateWorktree {
+                    branch_name: Some("unmerged".into()),
+                    base_ref: None,
+                },
+            },
+        },
+    )
+    .await
+    .unwrap()
+    .binding
+    .unwrap()
+    .checkout_root;
+    tokio::fs::write(unmerged_wt.join("new.txt"), "ahead\n")
+        .await
+        .unwrap();
+    git(&unmerged_wt, &["add", "new.txt"]).await.unwrap();
+    git(&unmerged_wt, &["commit", "-m", "unmerged work"])
+        .await
+        .unwrap();
+    let err = service
+        .remove_inventory_checkout(&unmerged_wt, None)
+        .await
+        .unwrap_err();
+    assert!(err.is_code(ErrorCode::Conflict));
+    assert!(unmerged_wt.exists());
+
+    // 2. Subdirectory of a linked worktree is rejected before removal
+    let sub = unmerged_wt.join("nested");
+    tokio::fs::create_dir_all(&sub).await.unwrap();
+    let sub_err = service
+        .remove_inventory_checkout(&sub, None)
+        .await
+        .unwrap_err();
+    assert!(sub_err.is_code(ErrorCode::InvalidRequest));
+    assert!(unmerged_wt.exists());
+
+    // 3. Detached HEAD worktree is rejected
+    let detached_wt = run_worktree(
+        &service,
+        "user-1",
+        WorktreeRequest {
+            turn_text: vec![],
+            session_id: "sess-detached".into(),
+            operation_id: "op-detached".into(),
+            directory: Some(repo.clone()),
+            command: WorktreeCommand::Place {
+                placement: GitPlacement::CreateWorktree {
+                    branch_name: Some("detached".into()),
+                    base_ref: None,
+                },
+            },
+        },
+    )
+    .await
+    .unwrap()
+    .binding
+    .unwrap()
+    .checkout_root;
+    git(&detached_wt, &["checkout", "--detach", "HEAD"])
+        .await
+        .unwrap();
+    let detach_err = service
+        .remove_inventory_checkout(&detached_wt, None)
+        .await
+        .unwrap_err();
+    assert!(detach_err.is_code(ErrorCode::InvalidRequest));
+    assert!(detached_wt.exists());
+
+    // 4. Removing one missing worktree cleans only its own metadata and leaves sibling missing intact
+    let missing_a = run_worktree(
+        &service,
+        "user-1",
+        WorktreeRequest {
+            turn_text: vec![],
+            session_id: "sess-ma".into(),
+            operation_id: "op-ma".into(),
+            directory: Some(repo.clone()),
+            command: WorktreeCommand::Place {
+                placement: GitPlacement::CreateWorktree {
+                    branch_name: Some("missing-a".into()),
+                    base_ref: None,
+                },
+            },
+        },
+    )
+    .await
+    .unwrap()
+    .binding
+    .unwrap();
+    let missing_b = run_worktree(
+        &service,
+        "user-1",
+        WorktreeRequest {
+            turn_text: vec![],
+            session_id: "sess-mb".into(),
+            operation_id: "op-mb".into(),
+            directory: Some(repo.clone()),
+            command: WorktreeCommand::Place {
+                placement: GitPlacement::CreateWorktree {
+                    branch_name: Some("missing-b".into()),
+                    base_ref: None,
+                },
+            },
+        },
+    )
+    .await
+    .unwrap()
+    .binding
+    .unwrap();
+    tokio::fs::remove_dir_all(&missing_a.checkout_root)
+        .await
+        .unwrap();
+    tokio::fs::remove_dir_all(&missing_b.checkout_root)
+        .await
+        .unwrap();
+
+    let removed = service
+        .remove_inventory_checkout(&missing_a.checkout_root, None)
+        .await
+        .unwrap();
+    assert!(removed.removed);
+    assert!(!missing_a.git_directory.exists());
+    assert!(store
+        .worktree_binding("user-1", "sess-ma")
+        .await
+        .unwrap()
+        .is_none());
+    // Sibling missing worktree metadata and binding remain untouched
+    assert!(missing_b.git_directory.exists());
+    assert!(store
+        .worktree_binding("user-1", "sess-mb")
+        .await
+        .unwrap()
+        .is_some());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn custom_worktree_root_symlink_is_rejected() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let repo = root.join("demo");
+    repository(&repo).await;
+    let real_target = root.join("real-target");
+    tokio::fs::create_dir_all(&real_target).await.unwrap();
+    let link_root = root.join("linked-root");
+    std::os::unix::fs::symlink(&real_target, &link_root).unwrap();
+
+    let config_store = Arc::new(InMemoryLlmConfigStore::new(Default::default()));
+    config_store
+        .save_worktree_config(&WorktreeConfig {
+            root: Some(link_root.to_string_lossy().into_owned()),
+            fetch_before_create: false,
+            ask_before_delete: true,
+        })
+        .unwrap();
+    let store = Arc::new(
+        SqliteExecutionStore::open(&root.join("execution.sqlite"))
+            .await
+            .unwrap(),
+    );
+    let service = WorktreeService::new(store, root.join(".talos")).with_config_store(config_store);
+    let err = run_worktree(
+        &service,
+        "user-1",
+        WorktreeRequest {
+            turn_text: vec![],
+            session_id: "sess-sym".into(),
+            operation_id: "op-sym".into(),
+            directory: Some(repo),
+            command: WorktreeCommand::Place {
+                placement: GitPlacement::CreateWorktree {
+                    branch_name: Some("sym-test".into()),
+                    base_ref: None,
+                },
+            },
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(err.is_code(ErrorCode::PermissionDenied));
+}

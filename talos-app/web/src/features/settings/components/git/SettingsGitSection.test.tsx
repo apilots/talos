@@ -8,13 +8,14 @@ import { createQueryWrapper } from "@/shared/test/query-wrapper";
 import { SettingsGitSection } from "./SettingsGitSection";
 
 const mocks = vi.hoisted(() => ({
+  nodeId: "local",
   getGitConfig: vi.fn(),
   updateGitConfig: vi.fn(),
 }));
 
 vi.mock("@/features/computers", () => ({
   useEnvironmentKey: () => "env-test",
-  useSelectedComputerId: () => "local",
+  useSelectedComputerId: () => mocks.nodeId,
 }));
 
 vi.mock("../../api", () => ({
@@ -24,6 +25,7 @@ vi.mock("../../api", () => ({
 
 describe("SettingsGitSection", () => {
   beforeEach(() => {
+    mocks.nodeId = "local";
     mocks.getGitConfig.mockResolvedValue({
       type: "git",
       config: {
@@ -80,5 +82,36 @@ describe("SettingsGitSection", () => {
       ),
     );
     expect(document.body.textContent).not.toContain("talos.yaml");
+  });
+
+  it("drops stale drafts and loads the newly selected Computer config when switching Computers", async () => {
+    mocks.getGitConfig.mockImplementation((nodeId?: string) =>
+      Promise.resolve({
+        type: "git",
+        config: {
+          branch_prefix: nodeId === "remote-2" ? "work/" : "talos/",
+          pr_merge_method: nodeId === "remote-2" ? "merge" : "squash",
+          always_force_push: false,
+          create_draft_prs: false,
+          commit_instructions: "",
+          pr_instructions: "",
+        },
+      }),
+    );
+
+    const view = render(<SettingsGitSection />, { wrapper: createQueryWrapper() });
+    const prefixInput = await screen.findByLabelText("Branch prefix");
+    expect(prefixInput).toHaveValue("talos/");
+
+    fireEvent.change(prefixInput, { target: { value: "unsaved-local/" } });
+    expect(prefixInput).toHaveValue("unsaved-local/");
+
+    mocks.nodeId = "remote-2";
+    view.rerender(<SettingsGitSection />);
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("Branch prefix")).toHaveValue("work/"),
+    );
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
   });
 });

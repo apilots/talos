@@ -108,14 +108,19 @@ pub(crate) async fn canonicalize_existing_ancestor(path: &Path) -> TalosResult<P
 }
 
 async fn resolve_project(worktree_root: &Path, list: &str, create: bool) -> TalosResult<PathBuf> {
-    let mut dir = if create {
-        fs::create_dir_all(worktree_root)
-            .await
-            .map_err(path_error)?;
-        fs::canonicalize(worktree_root).await.map_err(path_error)?
+    let parent = worktree_root
+        .parent()
+        .ok_or_else(TalosError::authorization_denied)?;
+    let leaf = worktree_root
+        .file_name()
+        .ok_or_else(TalosError::authorization_denied)?;
+    let canonical_parent = if create {
+        fs::create_dir_all(parent).await.map_err(path_error)?;
+        fs::canonicalize(parent).await.map_err(path_error)?
     } else {
-        canonicalize_existing_ancestor(worktree_root).await?
+        canonicalize_existing_ancestor(parent).await?
     };
+    let mut dir = canonical_parent.join(leaf);
     ensure_dir(&dir, create).await?;
     // The first porcelain record is the main worktree, even from a linked checkout.
     let name = list

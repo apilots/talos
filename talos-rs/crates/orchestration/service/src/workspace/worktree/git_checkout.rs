@@ -259,6 +259,7 @@ impl TalosService {
             .node_id
             .unwrap_or_else(|| talos_types::LOCAL_COMPUTER_ID.to_owned());
         let node = self.resolve_computer_node(actor, &node).await?;
+        crate::workspace::environment_actor(&crate::access::environment_context(actor))?;
         self.local_environment(actor, Some(&node)).await?;
         let worktrees = self.sessions.worktrees.as_ref().ok_or_else(|| {
             talos_error::TalosError::new(
@@ -282,6 +283,7 @@ impl TalosService {
             .node_id
             .unwrap_or_else(|| talos_types::LOCAL_COMPUTER_ID.to_owned());
         let node = self.resolve_computer_node(actor, &node).await?;
+        crate::workspace::environment_actor(&crate::access::environment_context(actor))?;
         self.local_environment(actor, Some(&node)).await?;
         let worktrees = self.sessions.worktrees.as_ref().ok_or_else(|| {
             talos_error::TalosError::new(

@@ -1,9 +1,8 @@
 import { useEffect, useEffectEvent, useState } from "react";
 import { unwrapTalosApiResponse } from "@talos/sdk-core";
 import type { DesktopBrowserRequest, DesktopBrowserState } from "@talos/sdk-app-server/desktop";
-import { getDesktopBridge } from "@/shared/api/desktop-client";
-import { getTalosClient } from "@/shared/api/client";
-import { setDesktopBrowserPreferences } from "@/shared/lib/browser-preferences";
+import { createDesktopTalosClient, getDesktopBridge } from "@/shared/api/desktop-client";
+import { resetDesktopBrowserPreferences, setDesktopBrowserPreferences } from "@/shared/lib/browser-preferences";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
 
@@ -43,7 +42,10 @@ export function useDesktopBrowserWorkspace(presentation?: "split" | "hint") {
   const ready = useAppStore(state => ["authenticated", "open"].includes(state.connection.authStatus));
   const sync = useEffectEvent((state: DesktopBrowserState) => useAppStore.getState().syncDesktopBrowser(state, presentation));
   useEffect(() => {
-    if (!browser || !ready) return;
+    if (!browser || !ready) {
+      resetDesktopBrowserPreferences();
+      return;
+    }
     let stopped = false, sessionId: string | undefined;
     const receive = (state: DesktopBrowserState) => {
       if (stopped) return;
@@ -51,17 +53,14 @@ export function useDesktopBrowserWorkspace(presentation?: "split" | "hint") {
       sessionId = useAppStore.getState().desktopBrowser?.sessionId;
     };
     const unsubscribe = browser.onState(receive);
-    if (typeof getDesktopBridge()?.invoke === "function") {
-      try {
-        void getTalosClient().config.get("browser").then(response => {
-          if (!stopped && response.type === "browser") setDesktopBrowserPreferences(response.config);
-        }).catch(() => {});
-      } catch {
-        // Ignore when running under partial desktop bridge test doubles.
-      }
-    }
     const connection = useAppStore.getState().connection;
     const token = connection.authStatus === "open" ? "" : connection.authToken;
+    const bridge = getDesktopBridge();
+    if (bridge && typeof bridge.invoke === "function") {
+      void createDesktopTalosClient(bridge, () => token).config.get("browser").then(response => {
+        if (!stopped && response.type === "browser") setDesktopBrowserPreferences(response.config);
+      }).catch(() => {});
+    }
     void browser.request({ kind: "bind", actorCredentials: token ? { credential: { type: "existing_session_token", token } } : null }).then(response => {
       const state = unwrapTalosApiResponse<DesktopBrowserState | null>(response);
       if (!state) return;
@@ -70,6 +69,7 @@ export function useDesktopBrowserWorkspace(presentation?: "split" | "hint") {
     }).catch(error => { if (!stopped) console.error("Browser workspace binding failed", error); });
     return () => {
       stopped = true;unsubscribe();useAppStore.getState().syncDesktopBrowser(null);
+      resetDesktopBrowserPreferences();
       if (sessionId) void browser.request({ kind: "unbind", sessionId });
     };
   }, [browser, scope, ready]);

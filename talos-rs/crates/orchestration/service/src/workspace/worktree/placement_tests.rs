@@ -39,7 +39,9 @@ async fn new_worktree_has_a_named_branch_under_home_and_reuses_operation() {
         .await
         .unwrap();
     let operation_id = format!("{}:fix-login", uuid::Uuid::new_v4());
-    let checkout = target::checkout(&home, &repo, &operation_id).await.unwrap();
+    let checkout = target::checkout(&home.join("worktrees"), &repo, &operation_id)
+        .await
+        .unwrap();
     let placement = GitPlacement::CreateWorktree {
         branch_name: Some("fix-login".into()),
         base_ref: Some("refs/heads/feature/base".into()),

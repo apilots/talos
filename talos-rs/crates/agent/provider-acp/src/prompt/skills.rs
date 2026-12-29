@@ -41,6 +41,9 @@ pub(super) fn project(
         && host.gateway.available();
     let is_git_dir = LocalSkillProvider::git_directory(context.working_directory.as_deref());
     let worktree = eligible && is_git_dir;
+    if selected.is_empty() && mentions.is_empty() && !worktree {
+        return Ok(None);
+    }
     let git_preferences = if is_git_dir {
         host.git_config
             .as_ref()
@@ -49,9 +52,6 @@ pub(super) fn project(
     } else {
         None
     };
-    if selected.is_empty() && mentions.is_empty() && !worktree && git_preferences.is_none() {
-        return Ok(None);
-    }
 
     let mut skills = LocalSkillProvider::new((host.skill_roots)()?);
     if eligible {

@@ -194,7 +194,7 @@ fn publication_available(provider: &KernelAgentProvider, context: &AgentContext)
         && provider.skill_roots_resolver.publication_available()
 }
 
-async fn build_request(
+pub(crate) async fn build_request(
     provider: &KernelAgentProvider,
     context: &AgentContext,
     projection: KernelInputProjection,
@@ -233,11 +233,14 @@ async fn build_request(
         }
     } else {
         let skill_roots = provider.skill_roots_resolver.skill_roots(&kernel_config)?;
+        let git_preferences = (context.session.session_kind == talos_types::SessionKind::Standard)
+            .then(|| provider.skill_roots_resolver.git_config())
+            .flatten();
         GeneralTurnSkillOptions {
             publication_available: publication_available(provider, context),
             selected: projection.skills,
             roots: Some(skill_roots),
-            git_preferences: provider.skill_roots_resolver.git_config(),
+            git_preferences,
         }
     };
 
@@ -304,7 +307,7 @@ pub(crate) async fn prepare_live_input(
                 .with_publication_target(&context.session.session_id)
                 .with_worktree(is_git_dir);
         }
-        if is_git_dir {
+        if is_git_dir && context.session.session_kind == talos_types::SessionKind::Standard {
             skills = skills.with_git_preferences(provider.skill_roots_resolver.git_config());
         }
         let injections = skills.portable_injections(active.input.text.clone(), Vec::new())?;

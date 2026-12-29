@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { WorktreeConfig, WorktreeInventoryItem } from "@talos/sdk-browser";
 import { useTranslation } from "react-i18next";
@@ -47,6 +47,12 @@ export function SettingsWorktreesSection() {
       });
     },
   });
+  const resetRemoveMutation = removeMutation.reset;
+
+  useEffect(() => {
+    setRemoveNotice(null);
+    resetRemoveMutation();
+  }, [environmentKey, nodeId, resetRemoveMutation]);
 
   const askBeforeDelete = draft?.ask_before_delete ?? configQuery.data?.config.ask_before_delete ?? true;
   const defaultRootPlaceholder = inventoryQuery.data?.defaultRoot ?? "";
