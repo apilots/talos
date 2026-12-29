@@ -148,6 +148,7 @@ async fn patch_session_updates_permission_mode_when_idle() {
             &actor,
             "session-patch-permission",
             SessionPatch {
+                title: Some("Manual title".into()),
                 conf: Some(talos_types::SessionConf {
                     user_permission_mode: Some(talos_types::UserPermissionMode::AskForApproval),
                     ..Default::default()
@@ -177,6 +178,7 @@ async fn patch_session_updates_permission_mode_when_idle() {
         .get_session(&actor, "session-patch-permission")
         .await
         .unwrap();
+    assert_eq!(inherited.title, "Manual title");
     assert_eq!(inherited.effective_mode, None);
     assert_eq!(inherited.model_selection, patched.model_selection);
 }
@@ -273,6 +275,7 @@ async fn patch_session_toggles_pinned_while_active_turn_is_running_without_updat
             "session-pin-active",
             SessionPatch {
                 pinned: Some(true),
+                title: Some("Edited during run".into()),
                 ..Default::default()
             },
         )
@@ -293,5 +296,6 @@ async fn patch_session_toggles_pinned_while_active_turn_is_running_without_updat
         .await
         .expect("unpinning an active session should succeed");
     assert!(!unpinned.pinned);
+    assert_eq!(unpinned.title, "Edited during run");
     assert_eq!(unpinned.last_activity, created.last_activity);
 }

@@ -114,7 +114,7 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
     let sessions = register_session(&store, &session().session_id, None).await;
     use crate::session::SessionStore;
     assert!(sessions
-        .set_session_pinned(&session().session_id, true)
+        .set_session_metadata(&session().session_id, Some(true), None)
         .await
         .unwrap());
     assert!(

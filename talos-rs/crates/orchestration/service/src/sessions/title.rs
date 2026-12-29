@@ -69,36 +69,39 @@ pub(crate) async fn generate_title(
     let input = serde_json::to_string(&input).map_err(|error| {
         TalosError::internal_with_source("Serialize Session title input.", error)
     })?;
-    let result = match crate::turns::builtin_model::chat(
+    let (title, model_usage) = match crate::turns::builtin_model::post_turn_chat(
         config,
         model_router,
         vec![ChatMessage::system(TITLE_PROMPT), ChatMessage::user(input)],
+        "Session title generation",
     )
     .await
     {
-        Ok((response, model_usage)) => AgentSessionTitleResult {
-            outcome: match talos_types::normalize_session_title(&response.content) {
-                Some(title) => AgentSessionTitleOutcome::Generated { title },
-                None => {
-                    let error =
-                        TalosError::internal("The title model returned an empty Session title.");
-                    talos_logging::report_error(&error);
-                    AgentSessionTitleOutcome::Failed {
-                        error: error.to_api_error(),
-                    }
-                }
-            },
-            model_usage: Some(model_usage),
-        },
+        Ok((response, usage)) => (
+            talos_types::normalize_session_title(&response.content).ok_or_else(|| {
+                TalosError::internal("The title model returned an empty Session title.")
+            }),
+            Some(usage),
+        ),
+        Err(error) => (Err(error), None),
+    };
+    let outcome = match title {
+        Ok(title) => AgentSessionTitleOutcome::Generated { title },
         Err(error) => {
-            talos_logging::report_error(&error);
-            AgentSessionTitleResult {
-                outcome: AgentSessionTitleOutcome::Failed {
+            tracing::warn!(code = ?error.error_code(), error = %error, "Falling back to the first user message for the Session title");
+            let title =
+                talos_types::deterministic_session_title(&history.first_title_input(params).await?);
+            if title == talos_types::DEFAULT_SESSION_TITLE {
+                AgentSessionTitleOutcome::Failed {
                     error: error.to_api_error(),
-                },
-                model_usage: None,
+                }
+            } else {
+                AgentSessionTitleOutcome::Generated { title }
             }
         }
     };
-    Ok(Some(result))
+    Ok(Some(AgentSessionTitleResult {
+        outcome,
+        model_usage,
+    }))
 }

@@ -116,7 +116,11 @@ passive?: boolean, sessionId: string, };
 
 export type SessionGetResponse = { session: SessionInfo, };
 
-export type SessionPatchRequest = { resetPermissionMode?: boolean, sessionId: string, conf: SessionConf | null, currentDirectory: OptionalCurrentDirectoryPatch | null, pinned?: boolean, };
+export type SessionPatchRequest = { resetPermissionMode?: boolean, sessionId: string, conf?: SessionConf | null, currentDirectory?: OptionalCurrentDirectoryPatch | null, pinned?: boolean,
+/**
+ * Manual title. Omit to preserve the existing title.
+ */
+title?: string, };
 
 export type SessionUpdateResponse = { session: SessionInfo, };
 

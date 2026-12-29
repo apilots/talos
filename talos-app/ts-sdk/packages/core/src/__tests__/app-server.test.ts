@@ -164,6 +164,7 @@ describe("AppServerClient", () => {
     await client.readMcpAuthentication({ server: { type: "plugin", installId: "install-server" } });
     await client.updateMcpCredentials({ server: { type: "plugin", installId: "install-server" }, change: { type: "clear" } });
     await client.readProfile();
+    await client.patchSession({ sessionId: "session-1", title: "My session" });
     await client.patchSession({
       sessionId: "session-1",
       conf: {
@@ -219,6 +220,7 @@ describe("AppServerClient", () => {
       { method: "mcp/server/auth/read", params: { server: { type: "plugin", installId: "install-server" } } },
       { method: "mcp/server/credentials/update", params: { server: { type: "plugin", installId: "install-server" }, change: { type: "clear" } } },
       { method: "profile/read", params: {} },
+      { method: "session/patch", params: { sessionId: "session-1", title: "My session" } },
       {
         method: "session/patch",
         params: {

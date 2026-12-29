@@ -24,6 +24,7 @@ pub(crate) struct PreparedSessionPatch {
     expected: agent_protocol::SessionSettings,
     next: agent_protocol::SessionSettings,
     pinned: Option<bool>,
+    title: Option<String>,
 }
 
 #[derive(Clone)]
@@ -412,23 +413,27 @@ impl SessionService {
     pub(crate) async fn patch_session(
         &self,
         mut record: SessionRecord,
-        patch: SessionPatch,
+        mut patch: SessionPatch,
     ) -> TalosResult<Option<super::PatchedSession>> {
-        if patch.is_pin_only() {
-            let Some(pinned) = patch.pinned else {
-                return Ok(Some(super::PatchedSession {
-                    record,
-                    settings_changed: false,
-                }));
-            };
+        if let Some(title) = &mut patch.title {
+            *title = title.trim().to_owned();
+            if title.is_empty() || title == DEFAULT_SESSION_TITLE {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "A Session title must be non-empty and different from the default title.",
+                ));
+            }
+            record.title.clone_from(title);
+        }
+        if patch.is_metadata_only() {
             if !self
                 .session_store
-                .set_session_pinned(&record.id, pinned)
+                .set_session_metadata(&record.id, patch.pinned, patch.title.as_deref())
                 .await?
             {
                 return Ok(None);
             }
-            record.pinned = pinned;
+            record.pinned = patch.pinned.unwrap_or(record.pinned);
             return Ok(Some(super::PatchedSession {
                 record,
                 settings_changed: false,
@@ -695,6 +700,7 @@ impl SessionService {
             next: settings::settings(&record)?,
             record,
             pinned: patch.pinned,
+            title: patch.title,
         })
     }
 
@@ -707,11 +713,12 @@ impl SessionService {
             expected,
             next,
             pinned,
+            title,
         } = prepared;
         let settings_changed = expected != next;
         let Some(pinned) = self
             .session_store
-            .update_session_settings(&record.id, &expected, &next, pinned)
+            .update_session_settings(&record.id, &expected, &next, pinned, title.as_deref())
             .await?
         else {
             return Ok(None);

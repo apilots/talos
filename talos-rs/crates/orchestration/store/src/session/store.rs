@@ -48,7 +48,12 @@ pub trait SessionStore: Send + Sync {
         query: &SessionQuery,
     ) -> TalosResult<Vec<(SessionRecord, bool)>>;
 
-    async fn set_session_pinned(&self, session_id: &str, pinned: bool) -> TalosResult<bool>;
+    async fn set_session_metadata(
+        &self,
+        session_id: &str,
+        pinned: Option<bool>,
+        title: Option<&str>,
+    ) -> TalosResult<bool>;
 
     async fn update_session_settings(
         &self,
@@ -56,6 +61,7 @@ pub trait SessionStore: Send + Sync {
         expected: &agent_protocol::SessionSettings,
         settings: &agent_protocol::SessionSettings,
         pinned: Option<bool>,
+        title: Option<&str>,
     ) -> TalosResult<Option<bool>>;
 
     /// Identify an Agent conversation from durable observations, including retired Agents.
@@ -480,14 +486,21 @@ impl SessionStore for SqliteSessionStore {
             .collect()
     }
 
-    async fn set_session_pinned(&self, session_id: &str, pinned: bool) -> TalosResult<bool> {
+    async fn set_session_metadata(
+        &self,
+        session_id: &str,
+        pinned: Option<bool>,
+        title: Option<&str>,
+    ) -> TalosResult<bool> {
         let mut transaction = self.storage.begin_transaction().await?;
-        let pinned_num = i64::from(pinned).to_string();
+        let pinned_num = pinned
+            .map(|value| i64::from(value).to_string())
+            .unwrap_or_default();
         let affected = transaction
             .execute(
-                "UPDATE sessions SET pinned = ? WHERE session_key = ? AND settings IS NOT NULL AND retired = 0
+                "UPDATE sessions SET pinned = COALESCE(NULLIF(?, ''), pinned), title = COALESCE(NULLIF(?, ''), title) WHERE session_key = ? AND settings IS NOT NULL AND retired = 0
                  AND NOT EXISTS (SELECT 1 FROM swarm_private_sessions WHERE session_id=sessions.session_key)",
-                &[&pinned_num, session_id],
+                &[&pinned_num, title.unwrap_or_default(), session_id],
             )
             .await?;
         transaction.commit().await?;
@@ -500,6 +513,7 @@ impl SessionStore for SqliteSessionStore {
         expected: &agent_protocol::SessionSettings,
         settings: &agent_protocol::SessionSettings,
         pinned: Option<bool>,
+        title: Option<&str>,
     ) -> TalosResult<Option<bool>> {
         let mut transaction = self.storage.begin_transaction().await?;
         let rows = transaction
@@ -539,18 +553,13 @@ impl SessionStore for SqliteSessionStore {
             None
         };
         let pinned_num = i64::from(next_pinned).to_string();
-        if let Some(binding_json) = updated_binding {
+        if settings_changed || pinned.is_some() || title.is_some() {
             transaction
                 .execute(
-                    "UPDATE sessions SET settings = ?, pinned = ?, binding_json = ? WHERE session_key = ? AND settings IS NOT NULL AND retired = 0",
-                    &[&encoded_settings, &pinned_num, &binding_json, session_id],
-                )
-                .await?;
-        } else if settings_changed || pinned.is_some() {
-            transaction
-                .execute(
-                    "UPDATE sessions SET settings = ?, pinned = ? WHERE session_key = ? AND settings IS NOT NULL AND retired = 0",
-                    &[&encoded_settings, &pinned_num, session_id],
+                    "UPDATE sessions SET settings = ?, pinned = ?, title = COALESCE(NULLIF(?, ''), title),
+                     binding_json = COALESCE(NULLIF(?, ''), binding_json)
+                     WHERE session_key = ? AND settings IS NOT NULL AND retired = 0",
+                    &[&encoded_settings, &pinned_num, title.unwrap_or_default(), updated_binding.as_deref().unwrap_or_default(), session_id],
                 )
                 .await?;
         }

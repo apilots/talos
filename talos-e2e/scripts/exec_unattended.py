@@ -29,7 +29,9 @@ PROVIDER = "chat-protocol-default"
 
 
 DEPTH_CASES = ("admission-root", "admission-child", "admission-grandchild", "admission-great-grandchild")
-CHECKPOINT_CASES = ("checkpoint-effects", "checkpoint-unreadable")
+SLOW_EFFECTS = {"reflection-timeout": "memory", "title-timeout": "title"}
+EMPTY_TITLE_CASE = "empty-title-" + "界" * 40
+CHECKPOINT_CASES = ("checkpoint-effects", "checkpoint-unreadable", *SLOW_EFFECTS, "title-error", EMPTY_TITLE_CASE)
 
 
 def admission_chunks(case, history):
@@ -65,6 +67,7 @@ class FixtureState:
         self.checkpoint_effects = []
         self.checkpoint_details = {}
         self.unreadable_session = None
+        self.renamed_session = None
         self.holder_started = threading.Event()
 
     def delegate_chunks(self, call, messages):
@@ -104,6 +107,16 @@ class FixtureState:
                         time.sleep(0.2)
                     self.checkpoint_effects.append((case, effect, answer))
                     content = '{"operation":"noop"}' if effect == "memory" else "Checkpoint effects verified"
+                    if effect == "title" and case == "title-error":
+                        return {"status": 400, "json": {"error": {"message": "Controlled title failure", "type": "invalid_request_error"}}}
+                    if effect == "title" and case == EMPTY_TITLE_CASE:
+                        # Simulate a manual rename while title generation is in flight.
+                        with sqlite3.connect(self.database) as db:
+                            db.execute("UPDATE sessions SET title='Manual title' WHERE session_key=?", (self.renamed_session,))
+                        return {"text": "   "}
+                    if SLOW_EFFECTS.get(case) == effect:
+                        # Hold only this request beyond the 20s post-turn deadline.
+                        return {"text": content, "delay_ms": 70000}
             return {"text": content}
         history = body["messages"]
         user_index = max(i for i, message in enumerate(history) if message["role"] == "user")
@@ -209,14 +222,15 @@ def exercise(root, work, report):
             result = subprocess.run(
                 [environment["TALOS_E2E_CLI_BIN"], "exec", "--session", session,
                  "--model", f"{PROVIDER}:{MODEL}", "--trajectory", str(trace_file), *flags, case],
-                env=environment, cwd=workspace, capture_output=True, text=True, timeout=25)
+                env=environment, cwd=workspace, capture_output=True, text=True,
+                timeout=32 if case in SLOW_EFFECTS else 25)
             (report / f"{evidence_name}.stdout.txt").write_text(result.stdout)
             (report / f"{evidence_name}.stderr.txt").write_text(result.stderr)
             assert result.returncode == expected, (case, result.returncode, result.stderr)
             if case in CHECKPOINT_CASES:
                 with sqlite3.connect(server.node_database) as db:
-                    title = db.execute(
-                        "SELECT json_extract(result_json,'$.outcome.title') FROM session_title_results WHERE session_id=?",
+                    outcome, = db.execute(
+                        "SELECT json_extract(result_json,'$.outcome') FROM session_title_results WHERE session_id=?",
                         (session,)).fetchone()
                     notices = [json.loads(row[0]) for row in db.execute(
                         "SELECT notice_json FROM timeline WHERE session_id=? AND notice_json IS NOT NULL", (session,))]
@@ -224,8 +238,8 @@ def exercise(root, work, report):
                 user_messages = [event["payload"]["data"] for event in history
                                  if event["payload"]["type"] == "messageCompleted"
                                  and event["payload"]["data"]["role"] == "user"]
-                assert len(user_messages) == 1, user_messages
-                server.checkpoint_details[case] = {"title": title, "notices": notices}
+                assert len(user_messages) == (2 if case == "title-error" else 1), user_messages
+                server.checkpoint_details[case] = {"outcome": json.loads(outcome), "notices": notices}
                 if case == "checkpoint-unreadable":
                     server.checkpoint_details[case]["userStatus"] = user_messages[0]["status"]
                 (report / f"{case}.checkpoint.json").write_text(json.dumps(server.checkpoint_details[case]))
@@ -273,7 +287,8 @@ def exercise(root, work, report):
         waiting = json.loads(blocked.stdout.splitlines()[-1])
         assert waiting["status"] == "waiting" and waiting["sessionId"], waiting
         assert not (workspace / "blocked").exists()
-        run("fail", 1, str(uuid4()))
+        failed_session = str(uuid4())
+        run("fail", 1, failed_session)
         new = run("new", 0, str(uuid4()), "--dangerously-skip-permissions")
         assert "Saving Full Access" in new.stderr
         assert (workspace / "new").read_text() == "tool-ran"
@@ -307,7 +322,7 @@ def exercise(root, work, report):
             assert not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('agent_events','settlement_receipts','profile_turn_usage','session_dream_cursors')").fetchone()
             assert {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('agent_nodes','agents','management_host_identity','projects','sessions')")} == {'agent_nodes','agents','management_host_identity','projects','sessions'}
             assert not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('execution_sessions','managed_workers','agent_bindings')").fetchone()
-        titles = {session: server.checkpoint_details[case]["title"][0] for session, case in (
+        titles = {session: server.checkpoint_details[case]["outcome"]["title"] for session, case in (
             (readable_session, "checkpoint-effects"), (server.unreadable_session, "checkpoint-unreadable"))}
         terminal = [event["payload"]["type"] for event in execution_events(server.node_database, server.unreadable_session)
                     if event["payload"]["type"] in ("turnCompleted", "turnFailed")]
@@ -326,6 +341,28 @@ def exercise(root, work, report):
 
         assert all(not details["notices"] for details in server.checkpoint_details.values()), server.checkpoint_details
         print("CASE checkpoint_completion_effects PASS Execution title and memory tolerate a stale product checkpoint")
+        run("reflection-timeout", 0, str(uuid4()))
+        assert ("reflection-timeout", "memory", "PROTOCOL_OK:call_reflection-timeout") in server.checkpoint_effects
+        assert server.checkpoint_details["reflection-timeout"]["outcome"]["title"] == "Checkpoint effects verified"
+        assert any("Memory reflection timed out" in log.read_text()
+                   for log in (home / "logs").glob("talos.log*")), "Missing reflection timeout warning"
+        print("CASE reflection_timeout PASS main answer and title survived the reflection timeout")
+        run("title-timeout", 0, str(uuid4()))
+        run("title-error", 0, failed_session)
+        server.renamed_session = str(uuid4())
+        run(EMPTY_TITLE_CASE, 0, server.renamed_session)
+        for case, expected in [("title-timeout", "title-timeout"), ("title-error", "fail"),
+                               (EMPTY_TITLE_CASE, EMPTY_TITLE_CASE[:48])]:
+            outcome = server.checkpoint_details[case]["outcome"]
+            assert outcome == {"type": "generated", "title": expected}, outcome
+        with sqlite3.connect(server.database) as db:
+            assert db.execute("SELECT title FROM sessions WHERE session_key=?",
+                              (server.renamed_session,)).fetchone() == ("Manual title",)
+        warnings = [line for log in (home / "logs").glob("talos.log*")
+                    for line in log.read_text().splitlines()
+                    if "WARN" in line and "Falling back to the first user message" in line]
+        assert len(warnings) == 3, len(warnings)
+        print("CASE title_fallback PASS timeout, error and empty title preserve the answer and manual rename")
         assert config.read_bytes() == original
         # Seed an unowned due Loop in the isolated database. The unrelated
         # exec stays alive across scan ticks while the fixture holds its model.
