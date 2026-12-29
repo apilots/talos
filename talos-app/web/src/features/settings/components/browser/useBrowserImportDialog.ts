@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   BrowserImportCategory,
   BrowserImportResult,
@@ -24,14 +24,40 @@ export function useBrowserImportDialog(
   const [selection, setSelection] = useState<BrowserImportSelection>(DEFAULT_SELECTION);
   const [loading, setLoading] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [error, setError] = useState<unknown>(null);
+  const [sourcesError, setSourcesError] = useState<unknown>(null);
+  const [importError, setImportError] = useState<unknown>(null);
   const [result, setResult] = useState<BrowserImportResult | null>(null);
 
+  const lifecycleRef = useRef({
+    mounted: true,
+    open,
+    sourcesSeq: 0,
+    importSeq: 0,
+  });
+  const onImportedRef = useRef(onImported);
+
+  lifecycleRef.current.open = open;
+  onImportedRef.current = onImported;
+
+  useEffect(() => {
+    const lifecycle = lifecycleRef.current;
+    lifecycle.mounted = true;
+    return () => {
+      lifecycle.mounted = false;
+      lifecycle.sourcesSeq += 1;
+      lifecycle.importSeq += 1;
+    };
+  }, []);
+
   const loadSources = useCallback(async () => {
+    const lifecycle = lifecycleRef.current;
+    const seq = ++lifecycle.sourcesSeq;
     setLoading(true);
-    setError(null);
+    setSourcesError(null);
+    setImportError(null);
     try {
       const response = await listBrowserImportSources();
+      if (!lifecycle.mounted || !lifecycle.open || seq !== lifecycle.sourcesSeq) return;
       setSources(response.sources);
       setSelectedProfileId((prev) =>
         response.sources.some((s) => s.profileId === prev)
@@ -39,20 +65,35 @@ export function useBrowserImportDialog(
           : (response.sources[0]?.profileId ?? ""),
       );
     } catch (caught) {
-      setError(caught);
+      if (!lifecycle.mounted || !lifecycle.open || seq !== lifecycle.sourcesSeq) return;
+      setSourcesError(caught);
       setSources([]);
       setSelectedProfileId("");
     } finally {
-      setLoading(false);
+      if (lifecycle.mounted && seq === lifecycle.sourcesSeq) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    const lifecycle = lifecycleRef.current;
+    if (!open) {
+      lifecycle.sourcesSeq += 1;
+      lifecycle.importSeq += 1;
+      setLoading(false);
+      setImporting(false);
+      return;
+    }
     setSelection(DEFAULT_SELECTION);
     setResult(null);
-    setError(null);
+    setSourcesError(null);
+    setImportError(null);
     void loadSources();
+    return () => {
+      lifecycle.sourcesSeq += 1;
+      lifecycle.importSeq += 1;
+    };
   }, [open, loadSources]);
 
   const selectedSource = sources.find((s) => s.profileId === selectedProfileId) ?? null;
@@ -62,28 +103,34 @@ export function useBrowserImportDialog(
   const selectProfile = (profileId: string) => {
     setSelectedProfileId(profileId);
     setResult(null);
-    setError(null);
+    setImportError(null);
   };
 
   const toggleCategory = (category: BrowserImportCategory) => {
     setSelection((prev) => ({ ...prev, [category]: !prev[category] }));
     setResult(null);
-    setError(null);
+    setImportError(null);
   };
 
   const runImport = async () => {
     if (!selectedSource || !anySelected || importing) return;
+    const lifecycle = lifecycleRef.current;
+    const seq = ++lifecycle.importSeq;
     setImporting(true);
-    setError(null);
+    setImportError(null);
     setResult(null);
     try {
       const outcome = await importBrowserData(selectedSource.profileId, selection);
+      if (!lifecycle.mounted || !lifecycle.open || seq !== lifecycle.importSeq) return;
       setResult(outcome);
-      onImported?.(outcome);
+      onImportedRef.current?.(outcome);
     } catch (caught) {
-      setError(caught);
+      if (!lifecycle.mounted || !lifecycle.open || seq !== lifecycle.importSeq) return;
+      setImportError(caught);
     } finally {
-      setImporting(false);
+      if (lifecycle.mounted && seq === lifecycle.importSeq) {
+        setImporting(false);
+      }
     }
   };
 
@@ -95,7 +142,8 @@ export function useBrowserImportDialog(
     anySelected,
     loading,
     importing,
-    error,
+    sourcesError,
+    importError,
     result,
     loadSources,
     selectProfile,

@@ -192,7 +192,36 @@ export function createChromiumDecryptor(
       }
 
       if (prefix !== "v10" && prefix !== "v11") {
-        return buf.toString("utf8");
+        if (/^v\d\d$/.test(prefix)) {
+          throw new BrowserDecryptError(
+            "decryption_unavailable",
+            `Unsupported encryption version (${prefix}) in ${spec.displayName}.`,
+          );
+        }
+        if (platform === "win32") {
+          const legacyPlain = provider.unprotectWindowsDpapi(buf);
+          if (!legacyPlain) {
+            throw new BrowserDecryptError(
+              "decryption_unavailable",
+              `Could not decrypt legacy protected data from ${spec.displayName}.`,
+            );
+          }
+          return stripDomainHashIfPresent(legacyPlain, options?.stripHostHash);
+        }
+        if (buf.includes(0)) {
+          throw new BrowserDecryptError(
+            "decryption_unavailable",
+            `Unrecognized binary encrypted value in ${spec.displayName}.`,
+          );
+        }
+        try {
+          return new TextDecoder("utf-8", { fatal: true }).decode(buf);
+        } catch {
+          throw new BrowserDecryptError(
+            "decryption_unavailable",
+            `Unrecognized binary encrypted value in ${spec.displayName}.`,
+          );
+        }
       }
 
       try {

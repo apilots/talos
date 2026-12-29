@@ -178,4 +178,80 @@ describe("BrowserImportButton & BrowserImportDialog", () => {
     expect(screen.getByRole("switch", { name: "已保存的密码" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("switch", { name: "扩展程序" })).toHaveAttribute("aria-checked", "false");
   });
+
+  it("shows error with Retry instead of empty state when loading sources fails", async () => {
+    listBrowserImportSources
+      .mockResolvedValueOnce({
+        status: "error",
+        error: {
+          code: AppProtocol.ErrorCode.InternalError,
+          message: "Inspection failed",
+          localization: null,
+        },
+      })
+      .mockResolvedValueOnce({ status: "success", data: { sources: SOURCES } });
+
+    const user = userEvent.setup();
+    renderWithI18n(<BrowserImportDialog onOpenChange={() => {}} open />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Inspection failed");
+    expect(screen.queryByText("No supported browser profiles were found on this Computer.")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Close Google Chrome completely before importing")).toBeInTheDocument();
+  });
+
+  it("ignores stale source responses after reopen and skips onImported after unmount", async () => {
+    let resolveFirst!: (val: unknown) => void;
+    let resolveImport!: (val: unknown) => void;
+    listBrowserImportSources
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockResolvedValueOnce({ status: "success", data: { sources: [SOURCES[1]] } });
+    importBrowserData.mockImplementationOnce(() => new Promise((resolve) => { resolveImport = resolve; }));
+
+    const onImported = vi.fn();
+    const { rerender, unmount } = renderWithI18n(
+      <BrowserImportDialog onImported={onImported} onOpenChange={() => {}} open />,
+    );
+
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <BrowserImportDialog onImported={onImported} onOpenChange={() => {}} open={false} />
+      </I18nextProvider>,
+    );
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <BrowserImportDialog onImported={onImported} onOpenChange={() => {}} open />
+      </I18nextProvider>,
+    );
+
+    expect(
+      await screen.findByText("Microsoft Edge is currently running. Close it completely, then refresh or retry."),
+    ).toBeInTheDocument();
+
+    resolveFirst({ status: "success", data: { sources: [SOURCES[0]] } });
+    await Promise.resolve();
+    expect(screen.queryByText("Close Google Chrome completely before importing")).not.toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    unmount();
+
+    resolveImport({
+      status: "success",
+      data: {
+        profileId: SOURCES[1].profileId,
+        browserName: "Microsoft Edge",
+        profileName: "Default",
+        items: {
+          passwords: { category: "passwords", status: "imported", importedCount: 1, skippedCount: 0 },
+          cookies: { category: "cookies", status: "imported", importedCount: 1, skippedCount: 0 },
+          history: { category: "history", status: "imported", importedCount: 1, skippedCount: 0 },
+          extensions: { category: "extensions", status: "skipped", importedCount: 0, skippedCount: 0 },
+        },
+      },
+    });
+    await Promise.resolve();
+    expect(onImported).not.toHaveBeenCalled();
+  });
 });

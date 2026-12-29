@@ -545,11 +545,21 @@ export function importPasswords(
     try {
       const decrypted = target.safeStorage.decryptString(readFileSync(vaultPath));
       const existing = JSON.parse(decrypted) as { entries?: ImportedPasswordEntry[] };
-      for (const entry of existing.entries ?? []) {
+      if (!existing || !Array.isArray(existing.entries)) {
+        throw new Error("Invalid password vault format.");
+      }
+      for (const entry of existing.entries) {
         if (entry?.originUrl) merged.set(`${entry.originUrl}\0${entry.username}`, entry);
       }
     } catch {
-      // Ignore unreadable legacy vault.
+      return {
+        category: "passwords",
+        status: "error",
+        importedCount: 0,
+        skippedCount: rows.length,
+        warningCode: "safe_storage_unavailable",
+        warningMessage: "Existing saved passwords vault could not be decrypted; import aborted to avoid overwriting saved entries.",
+      };
     }
   }
 
@@ -557,7 +567,7 @@ export function importPasswords(
     merged.set(`${entry.originUrl}\0${entry.username}`, entry);
   }
 
-  if (incoming.length > 0 || !existsSync(vaultPath)) {
+  if (incoming.length > 0) {
     const payload = JSON.stringify({
       version: 1,
       updatedAt: new Date().toISOString(),
@@ -718,14 +728,17 @@ export async function importExtensions(
       continue;
     }
 
-    let loaded = false;
+    const loaded = true;
     if (target.session.extensions?.loadExtension) {
       try {
         await target.session.extensions.loadExtension(targetDir, { allowFileAccess: false });
-        loaded = true;
       } catch {
+        rmSync(path.join(destRoot, extId), { recursive: true, force: true });
+        existingMap.delete(extId);
+        skippedCount++;
         warningCode ??= "partial_failure";
         warningMessage ??= "Some Chrome extensions use APIs unsupported by the built-in browser.";
+        continue;
       }
     }
 
@@ -739,10 +752,12 @@ export async function importExtensions(
     importedCount++;
   }
 
-  writePrivateAtomic(
-    indexPath,
-    JSON.stringify({ version: 1, updatedAt: new Date().toISOString(), extensions: [...existingMap.values()] }, null, 2),
-  );
+  if (importedCount > 0 || existingMap.size > 0 || existsSync(indexPath)) {
+    writePrivateAtomic(
+      indexPath,
+      JSON.stringify({ version: 1, updatedAt: new Date().toISOString(), extensions: [...existingMap.values()] }, null, 2),
+    );
+  }
 
   return {
     category: "extensions",
@@ -770,7 +785,7 @@ export async function loadPersistedBrowserExtensions(
   }
   const extensionsRoot = path.resolve(accountRoot, "extensions");
   for (const record of records) {
-    if (!record?.path || typeof record.path !== "string") continue;
+    if (!record?.loaded || !record.path || typeof record.path !== "string") continue;
     const resolved = path.resolve(record.path);
     const rel = path.relative(extensionsRoot, resolved);
     if (rel.startsWith("..") || path.isAbsolute(rel) || !existsSync(path.join(resolved, "manifest.json"))) {

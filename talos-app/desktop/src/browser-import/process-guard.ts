@@ -21,6 +21,35 @@ function normalizeExecutableBase(raw: string): string {
   return path.posix.basename(normalized).toLowerCase();
 }
 
+function isMacExecutableBoundary(rest: string): boolean {
+  if (rest === "" || rest.startsWith("/") || rest.startsWith(" -")) {
+    return true;
+  }
+  if (rest.startsWith(" helper")) {
+    const afterHelper = rest.slice(" helper".length);
+    return (
+      afterHelper === "" ||
+      afterHelper.startsWith("/") ||
+      afterHelper.startsWith(" -") ||
+      afterHelper.startsWith(" (")
+    );
+  }
+  return false;
+}
+
+function hasMacExecutableMatch(cmdLower: string, token: string): boolean {
+  const marker = `/contents/macos/${token}`;
+  let index = cmdLower.indexOf(marker);
+  while (index !== -1) {
+    const rest = cmdLower.slice(index + marker.length);
+    if (isMacExecutableBoundary(rest)) {
+      return true;
+    }
+    index = cmdLower.indexOf(marker, index + marker.length);
+  }
+  return false;
+}
+
 function matchesToken(proc: RunningProcessInfo, token: string, platform: NodeJS.Platform): boolean {
   const normalizedName = normalizeExecutableBase(proc.name);
   const cmdLower = (proc.cmd ?? "").replaceAll("\\", "/").toLowerCase();
@@ -34,10 +63,10 @@ function matchesToken(proc: RunningProcessInfo, token: string, platform: NodeJS.
   }
 
   if (platform === "darwin") {
-    if (normalizedName === `${token} helper` || normalizedName.startsWith(`${token} helper `)) {
+    if (normalizedName === `${token} helper` || normalizedName.startsWith(`${token} helper (`)) {
       return true;
     }
-    if (cmdLower.includes(`/contents/macos/${token}`)) {
+    if (hasMacExecutableMatch(cmdLower, token)) {
       return true;
     }
   }

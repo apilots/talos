@@ -41,6 +41,32 @@ function skippedResult(category: BrowserImportCategory): BrowserImportItemResult
   };
 }
 
+function categoryErrorResult(
+  category: BrowserImportCategory,
+  browserName: string,
+): BrowserImportItemResult {
+  return {
+    category,
+    status: "error",
+    importedCount: 0,
+    skippedCount: 0,
+    warningCode: "database_unavailable",
+    warningMessage: `Could not read ${category} data from ${browserName}.`,
+  };
+}
+
+async function runCategorySafely(
+  category: BrowserImportCategory,
+  browserName: string,
+  operation: () => BrowserImportItemResult | Promise<BrowserImportItemResult>,
+): Promise<BrowserImportItemResult> {
+  try {
+    return await operation();
+  } catch {
+    return categoryErrorResult(category, browserName);
+  }
+}
+
 export class BrowserImportService {
   private readonly registry = new BrowserProfileRegistry();
   private readonly getDiscoveryEnvironment: () => DiscoveryEnvironment;
@@ -132,11 +158,20 @@ export class BrowserImportService {
       secretProvider: this.secretProvider,
     };
 
+    const browserName = profile.spec.displayName;
     const items: Record<BrowserImportCategory, BrowserImportItemResult> = {
-      passwords: selection.passwords ? importPasswords(profile, target) : skippedResult("passwords"),
-      cookies: selection.cookies ? await importCookies(profile, target) : skippedResult("cookies"),
-      history: selection.history ? importHistory(profile, target) : skippedResult("history"),
-      extensions: selection.extensions ? await importExtensions(profile, target) : skippedResult("extensions"),
+      passwords: selection.passwords
+        ? await runCategorySafely("passwords", browserName, () => importPasswords(profile, target))
+        : skippedResult("passwords"),
+      cookies: selection.cookies
+        ? await runCategorySafely("cookies", browserName, () => importCookies(profile, target))
+        : skippedResult("cookies"),
+      history: selection.history
+        ? await runCategorySafely("history", browserName, () => importHistory(profile, target))
+        : skippedResult("history"),
+      extensions: selection.extensions
+        ? await runCategorySafely("extensions", browserName, () => importExtensions(profile, target))
+        : skippedResult("extensions"),
     };
 
     return {

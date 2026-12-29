@@ -54,6 +54,20 @@ export function BrowserImportDialog({ open, onOpenChange, onImported }: BrowserI
         <div className="mt-4 space-y-3.5">
           {dialog.loading ? (
             <p className="text-xs text-muted">{t("settings:browserImport.loadingSources")}</p>
+          ) : dialog.sourcesError ? (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-danger/30 bg-danger/5 px-3.5 py-3">
+              <p className="text-xs text-danger" role="alert">
+                {userVisibleErrorMessage(dialog.sourcesError, t("settings:browserImport.loadError"))}
+              </p>
+              <Button
+                className="h-7 shrink-0 rounded-lg px-2.5 py-0 text-xs"
+                onClick={() => void dialog.loadSources()}
+                type="button"
+                variant="secondary"
+              >
+                {t("settings:browserImport.retry")}
+              </Button>
+            </div>
           ) : dialog.sources.length === 0 ? (
             <p className="rounded-xl border border-border bg-background/50 px-3.5 py-3 text-xs text-muted">
               {t("settings:browserImport.emptySources")}
@@ -116,14 +130,9 @@ export function BrowserImportDialog({ open, onOpenChange, onImported }: BrowserI
             </>
           )}
 
-          {dialog.error ? (
+          {dialog.importError ? (
             <p className="rounded-xl border border-danger/30 bg-danger/5 px-3 py-2 text-xs text-danger" role="alert">
-              {userVisibleErrorMessage(
-                dialog.error,
-                dialog.sources.length === 0
-                  ? t("settings:browserImport.loadError")
-                  : t("settings:browserImport.importError"),
-              )}
+              {userVisibleErrorMessage(dialog.importError, t("settings:browserImport.importError"))}
             </p>
           ) : null}
 
