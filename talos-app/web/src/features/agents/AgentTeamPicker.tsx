@@ -2,6 +2,7 @@ import type { AppProtocol } from "@talos/sdk-core";
 import { ChevronRight, Plus, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
+import { avatarStatus, useAgentActivityStatus } from "./agent-status";
 import { AgentAvatar } from "./AgentAvatar";
 import { defaultAgentAvatar } from "./avatar-options";
 import { teamMembers, useAgents, useAgentTeams } from "./queries";
@@ -47,9 +48,15 @@ function TeamRow({ team, onSelect, data }: {
       </span>}
     </span>
     <span className="flex -space-x-2" aria-hidden>
-      {members.length ? members.slice(0, 3).map(member => <AgentAvatar key={member.agentRef.agentId} avatar={member.metadata?.avatar ?? defaultAgentAvatar} className="!size-6" nodeId={team.nodeId} />)
+      {members.length ? members.slice(0, 3).map(member => <TeamAvatar key={member.agentRef.agentId} member={member} />)
         : <Users size={18} className="text-muted" />}
     </span>
     <ChevronRight aria-hidden className="text-muted" size={15} />
   </button>;
+}
+
+function TeamAvatar({ member }: { member: AppProtocol.AgentSummary }) {
+  const status = useAgentActivityStatus(member.conversationSessionId);
+  return <AgentAvatar avatar={member.metadata?.avatar ?? defaultAgentAvatar} className="!size-6" nodeId={member.agentRef.nodeId}
+    status={avatarStatus(member, status)} />;
 }

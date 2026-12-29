@@ -61,7 +61,7 @@ fn complete_identity(scope: &AgentSessionContext) -> bool {
             .is_none_or(|id| !id.trim().is_empty())
 }
 
-pub const EXECUTION_ACTIVATION: &str = "PRAGMA user_version = 8;";
+pub const EXECUTION_ACTIVATION: &str = "PRAGMA user_version = 9;";
 pub const EXECUTION_SCHEMA: &str = concat!(
     include_str!("../../../../../../conf/migrations/sqlite/0001_init.sql"),
     include_str!("../../../../../../conf/migrations/sqlite/0002_session_artifacts.sql"),
@@ -71,6 +71,7 @@ pub const EXECUTION_SCHEMA: &str = concat!(
     include_str!("../../../../../../conf/migrations/sqlite/0006_worktree_receipts.sql"),
     include_str!("../../../../../../conf/migrations/sqlite/0007_agent_definitions.sql"),
     include_str!("../../../../../../conf/migrations/sqlite/0008_steering.sql"),
+    include_str!("../../../../../../conf/migrations/sqlite/0009_agent_avatar_material.sql"),
 );
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -328,7 +329,7 @@ fn command_key(command: &agent_protocol::AgentExecutionCommand) -> TalosResult<S
         AgentExecutionCommand::Compaction { context } => {
             return encode(&ExecutionCommandKey::Compaction {
                 turn_id: &context.turn_id,
-            })
+            });
         }
     };
     match identity {
@@ -376,7 +377,7 @@ fn command_metadata(
                         | talos_agent_api::AgentEventPayload::TurnFailed(_)
                 ) && !context.model_selection.model_ref.id.is_empty())
                 .then(|| context.model_selection.model_ref.clone()),
-            )
+            );
         }
     };
     if matches!(&event.payload, talos_agent_api::AgentEventPayload::MessageCompleted(message) if &message.message_id == message_id)

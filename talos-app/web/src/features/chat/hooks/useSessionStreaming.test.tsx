@@ -1,26 +1,18 @@
 // @vitest-environment jsdom
 
 import { createQueryWrapper } from "@/shared/test/query-wrapper";
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { timelineDisconnected, timelineRecovered } from "../timeline-recovery";
+import { primaryOutcome, sessionHistory } from "../__tests__/streaming-fixtures";
+import { primaryProgress } from "../primary-progress";
+import { chatKeys } from "./chat-query-keys";
 import { useSessionStreaming } from "./useSessionStreaming";
 import { bumpSessionGeneration, resetSessionGenerationRegistry, sessionGenerationScopeKey } from "./rowIdentityLedger";
-
-vi.hoisted(() => {
-  Object.defineProperty(globalThis, "localStorage", {
-    configurable: true,
-    value: {
-      getItem: () => null,
-      setItem: () => undefined,
-      removeItem: () => undefined,
-    },
-  });
-});
 
 const mocks = vi.hoisted(() => ({
   cancelActiveTurn: vi.fn<typeof import("../api")["cancelActiveTurn"]>(),
@@ -42,6 +34,18 @@ vi.mock("./useSessionQueryInvalidation", () => ({
   }),
 }));
 
+function deferAdmission() {
+  let accept!: (messageId: string) => void;
+  mocks.startTimelineTurn.mockImplementationOnce((_request, onAccepted) => new Promise<string>(resolve => {
+    accept = id => { onAccepted?.(id); resolve(id); };
+  }));
+  return (id: string) => accept(id);
+}
+
+function renderStream(client?: QueryClient) {
+  return renderHook(() => useSessionStreaming("session-1"), { wrapper: createQueryWrapper(client) }).result;
+}
+
 describe("useSessionStreaming", () => {
   afterEach(cleanup);
 
@@ -53,30 +57,28 @@ describe("useSessionStreaming", () => {
       onAccepted?.("retry-message");
       return Promise.resolve("retry-message");
     });
-    mocks.cancelActiveTurn.mockReset().mockResolvedValue(undefined);
+    mocks.cancelActiveTurn.mockReset().mockResolvedValue({ type: "cancelled" });
     mocks.invalidateSessionQueries.mockReset().mockResolvedValue(undefined);
   });
 
-  it.each(["goal", "loop"] as const)("preserves this request's %s selection through admission", async (mode) => {
-    let accept!: () => void;
-    mocks.startTimelineTurn.mockImplementation((_request, onAccepted) => new Promise<string>((resolve) => {
-      accept = () => { onAccepted?.("canonical-input"); resolve("canonical-input"); };
-    }));
-    const wrapper = createQueryWrapper(new QueryClient({ defaultOptions: { mutations: { retry: false } } }));
-    const { result } = renderHook(() => useSessionStreaming("session-1"), { wrapper });
-    const request = { sessionId: "session-1", input: { content: [{ type: "skillSelection" as const, name: mode, path: `/real/${mode}/SKILL.md` }, { type: "text" as const, text: "Original task" }] }, modelSelection: null, userPermissionMode: null, projectId: null, currentDirectory: null, clientRequestId: null };
+  it.each([undefined, "goal", "loop"] as const)("retains live input through admission (activation: %s)", async (mode) => {
+    const accept = deferAdmission();
+    const result = renderStream();
+    const request = mode && { sessionId: "session-1", input: { content: [{ type: "skillSelection" as const, name: mode, path: `/real/${mode}/SKILL.md` }, { type: "text" as const, text: "Original task" }] }, modelSelection: null, userPermissionMode: null, projectId: null, currentDirectory: null, clientRequestId: null };
     let sending!: Promise<void>;
     await act(() => { sending = result.current.sendText("Original task", request);  return Promise.resolve(); });
     const pending = useAppStore.getState().streams["session-1"]?.pendingInput;
-    expect(pending).toMatchObject({ text: "Original task", activationMode: mode, phase: "local" });
-    expect(typeof pending?.clientRequestId).toBe("string");
+    expect(pending).toMatchObject({ text: "Original task", phase: "local" });
+    expect(pending?.activationMode).toBe(mode);
     expect(pending?.clientRequestId?.length).toBeGreaterThan(0);
     expect(mocks.startTimelineTurn).toHaveBeenCalledWith(
-      { ...request, clientRequestId: pending!.clientRequestId },
+      expect.objectContaining({ ...request, clientRequestId: pending!.clientRequestId }),
       expect.any(Function),
     );
-    await act(async () => { accept(); await sending; });
-    expect(useAppStore.getState().streams["session-1"]?.pendingInput).toMatchObject({ text: "Original task", activationMode: mode, phase: "accepted", serverMessageId: "canonical-input" });
+    await act(async () => { accept("canonical-input"); await sending; });
+    expect(result.current.streamState?.activeMessageId).toBe("canonical-input");
+    expect(result.current.streamState?.pendingInput).toMatchObject({ text: "Original task", phase: "accepted", serverMessageId: "canonical-input" });
+    expect(result.current.streamState?.pendingInput?.activationMode).toBe(mode);
     expect(result.current.isStreaming).toBe(true);
   });
 
@@ -84,12 +86,9 @@ describe("useSessionStreaming", () => {
     mocks.startTimelineTurn.mockRejectedValue(
       new Error("Storage error: no such column: latest_turn_seq"),
     );
-    const wrapper = createQueryWrapper();
-    const { result } = renderHook(() => useSessionStreaming("session-1"), { wrapper });
+    const result = renderStream();
 
-    await act(async () => {
-      await result.current.sendText("hello").catch(() => undefined);
-    });
+    await act(async () => { await expect(result.current.sendText("hello")).rejects.toThrow("Storage error"); });
 
     expect(useAppStore.getState().streams["session-1"]).toMatchObject({
       connectionState: "idle",
@@ -101,7 +100,6 @@ describe("useSessionStreaming", () => {
   });
 
   it("retains unassigned placement notices when submitting a new Turn", async () => {
-    const wrapper = createQueryWrapper(new QueryClient({ defaultOptions: { mutations: { retry: false } } }));
     const event = {
       eventId: "ev_20", eventSeq: 20, persistedAt: 20,
       event: { type: "systemNotice", data: {
@@ -116,7 +114,7 @@ describe("useSessionStreaming", () => {
       lastEventId: event.eventId, lastEventSeq: event.eventSeq, pendingPlacementNotices: [event],
     });
     mocks.startTimelineTurn.mockResolvedValue("canonical-input");
-    const { result } = renderHook(() => useSessionStreaming("session-1"), { wrapper });
+    const result = renderStream();
     await act(async () => { await result.current.sendText("next question"); });
     expect(useAppStore.getState().streams["session-1"]).toMatchObject({
       lastEventId: event.eventId, pendingPlacementNotices: [event],
@@ -124,14 +122,13 @@ describe("useSessionStreaming", () => {
   });
 
   it("leaves the automatically dispatched next Turn owned by its events", async () => {
-    const wrapper = createQueryWrapper(new QueryClient({ defaultOptions: { mutations: { retry: false } } }));
     mocks.startTimelineTurn.mockImplementation(() => {
       useAppStore.getState().setStreamMeta("session-1", {
         activeTurnId: "queued-turn", activeMessageId: "queued-message",
         isStreaming: true, connectionState: "streaming",
       });
      return Promise.resolve("canonical-input"); });
-    const { result } = renderHook(() => useSessionStreaming("session-1"), { wrapper });
+    const result = renderStream();
     await act(async () => { await result.current.sendText("first question"); });
     expect(useAppStore.getState().streams["session-1"]).toMatchObject({
       activeTurnId: "queued-turn", activeMessageId: "queued-message",
@@ -144,7 +141,7 @@ describe("useSessionStreaming", () => {
     store.setStreamMeta("session-1", { isStreaming: true, activeTurnId: "turn-1", reconnectAttempt: 4, showReconnectControls: true });
     if (success) mocks.invalidateSessionQueries.mockImplementationOnce(() => store.resetLiveResponse("session-1"));
     else mocks.cancelActiveTurn.mockRejectedValueOnce(new Error("Stop failed"));
-    const { result } = renderHook(() => useSessionStreaming("session-1"), { wrapper: createQueryWrapper() });
+    const result = renderStream();
     await act(() => result.current.stopResponse("turn-1").catch(() => undefined));
     const stream = () => useAppStore.getState().streams["session-1"];
     expect(stream()).toMatchObject({ isStreaming: false, connectionState: "idle", showReconnectControls: false });
@@ -155,13 +152,52 @@ describe("useSessionStreaming", () => {
     expect(mocks.retryTimelineTurn).not.toHaveBeenCalled();
   });
 
-  it("keeps cancelling while the terminal refresh is pending", async () => {
-    const wrapper = createQueryWrapper();
-    const { result } = renderHook(() => useSessionStreaming("session-1"), { wrapper });
+  it("refreshes the handoff when stopping delegated work without creating a live turn", async () => {
+    const client = new QueryClient();
+    const key = chatKeys.sessionHistory(connectionScope(useAppStore.getState().connection), "session-1");
+    const history = sessionHistory([]);
+    history.data[0].notices = [primaryOutcome(1, { kind: "handoff", requestId: "request-1", agentIds: ["peer"] }, "session-1")];
+    client.setQueryData(key, history);
+    const stale = client.prefetchQuery({ queryKey: key, queryFn: () => new Promise(() => {}) });
+    const result = renderStream(client);
+    await act(() => result.current.stopResponse("request-1", "request"));
+    expect(mocks.cancelActiveTurn).toHaveBeenCalledWith("session-1", "request-1");
+    expect(client.getQueryState(key)).toMatchObject({ isInvalidated: true, fetchStatus: "idle" });
+    await stale;
+    expect(primaryProgress(client.getQueryData<typeof history>(key)).work.size).toBe(0);
+    expect(useAppStore.getState().streams["session-1"]?.isStreaming).toBeFalsy();
+  });
 
-    await act(async () => {
-      await result.current.stopResponse("turn-1");
+  it("isolates a failed handoff cancellation from a newer turn in the same session", async () => {
+    const error = new Error("Stop failed");
+    mocks.cancelActiveTurn.mockImplementationOnce(() => {
+      useAppStore.getState().setStreamMeta("session-1", {
+        activeTurnId: "new", isStreaming: true, connectionState: "streaming",
+      });
+      return Promise.reject(error);
     });
+    const result = renderStream();
+    await act(async () => {
+      await expect(result.current.stopResponse("request-1", "request")).rejects.toBe(error);
+    });
+    await waitFor(() => expect(result.current.requestStopError).toEqual({ requestId: "request-1", error }));
+    expect(result.current.streamState).toMatchObject({ activeTurnId: "new", isStreaming: true, connectionState: "streaming" });
+    expect(result.current.streamState?.error).toBeUndefined();
+  });
+
+  it("clears an unconfirmed stop on the next send", async () => {
+    mocks.cancelActiveTurn.mockResolvedValueOnce({ type: "cleanupUnconfirmed", taskCount: 1 });
+    const result = renderStream();
+    await act(async () => { await expect(result.current.stopResponse("a", "request")).rejects.toMatchObject({ code: "runCleanupUnconfirmed" }); });
+    await waitFor(() => expect(result.current.requestStopError).toBeDefined());
+    await act(() => result.current.sendText("another question"));
+    await waitFor(() => expect(result.current.requestStopError).toBeUndefined());
+  });
+
+  it("keeps cancelling while the terminal refresh is pending", async () => {
+    const result = renderStream();
+
+    await act(() => result.current.stopResponse("turn-1"));
 
     expect(useAppStore.getState().streams["session-1"]).toMatchObject({
       connectionState: "cancelling",
@@ -172,9 +208,9 @@ describe("useSessionStreaming", () => {
 
   it("reuses the failed source and client ID after a Retry admission timeout", async () => {
     const state = useAppStore.getState();
-    state.setStreamMeta("sess-1", { activeMessageId: "failed", activeInput: { text: "Retry me", fileIds: [] } });
+    state.setStreamMeta("session-1", { activeMessageId: "failed", activeInput: { text: "Retry me", fileIds: [] } });
     mocks.retryTimelineTurn.mockRejectedValueOnce(new Error("Timeout"));
-    const { result } = renderHook(() => useSessionStreaming("sess-1"), { wrapper: createQueryWrapper() });
+    const result = renderStream();
     await act(async () => { await expect(result.current.retryResponse()).rejects.toThrow("Timeout"); });
     expect(result.current.canRetryResponse).toBe(true);
     await act(() => result.current.retryResponse());
@@ -184,33 +220,31 @@ describe("useSessionStreaming", () => {
   });
 
   it("does not refresh the Session when Retry admission is rejected", async () => {
-    useAppStore.getState().setStreamMeta("sess-1", {
+    useAppStore.getState().setStreamMeta("session-1", {
       activeMessageId: "missing", activeInput: { text: "Retry me", fileIds: [] },
     });
     mocks.retryTimelineTurn.mockRejectedValueOnce(new Error("Missing source"));
-    const { result } = renderHook(() => useSessionStreaming("sess-1"), { wrapper: createQueryWrapper() });
+    const result = renderStream();
     await act(async () => { await expect(result.current.retryResponse()).rejects.toThrow("Missing source"); });
     expect(mocks.invalidateSessionQueries).not.toHaveBeenCalled();
   });
 
   it("does not inherit a selected source into the existing text-only Retry payload", async () => {
-    const wrapper = createQueryWrapper(new QueryClient({ defaultOptions: { mutations: { retry: false } } }));
     useAppStore.getState().setStreamMeta("session-1", { activeMessageId: "original", activeInput: { text: "Original task", fileIds: [], activationMode: "goal" } });
-    const { result } = renderHook(() => useSessionStreaming("session-1"), { wrapper });
+    const result = renderStream();
     await act(async () => { await result.current.retryResponse(); });
     expect(useAppStore.getState().streams["session-1"]?.pendingInput).not.toHaveProperty("activationMode");
     expect(mocks.retryTimelineTurn.mock.calls[0]?.[0].input.content).toEqual([{ type: "text", text: "Original task" }]);
   });
 
   it("accepts an attachment-only retry before completion and keeps real cancellation available", async () => {
-    const wrapper = createQueryWrapper();
     useAppStore.getState().setStreamMeta("session-1", {
       lastEventId: "ev_20", lastEventSeq: 20,
       activeMessageId: "message-1",
       activeClientMessageId: "client-1",
       activeInput: { text: "", fileIds: ["file-2", "file-1"] },
     });
-    const { result } = renderHook(() => useSessionStreaming("session-1"), { wrapper });
+    const result = renderStream();
     await act(async () => { await result.current.retryResponse(); });
     expect(useAppStore.getState().streams["session-1"]).toMatchObject({
       lastEventId: "ev_20", lastEventSeq: 20,
@@ -228,30 +262,9 @@ describe("useSessionStreaming", () => {
     expect(mocks.cancelActiveTurn).toHaveBeenCalledWith("session-1", "retry-turn");
   });
 
-  it("resolves send at admission while retaining the accepted live input", async () => {
-    const wrapper = createQueryWrapper(new QueryClient({ defaultOptions: { mutations: { retry: false } } }));
-    mocks.startTimelineTurn.mockImplementation((_request, onAccepted) => {
-      onAccepted?.("message-1");
-      return Promise.resolve("message-1");
-    });
-    const { result } = renderHook(() => useSessionStreaming("session-1"), { wrapper });
-    await act(() => result.current.sendText("hello"));
-    expect(useAppStore.getState().streams["session-1"]).toMatchObject({
-      isStreaming: true, activeMessageId: "message-1",
-      pendingInput: { text: "hello", phase: "accepted", serverMessageId: "message-1" },
-    });
-  });
-
-  it("ignores a late ACK and late error after a session generation change (clear)", async () => {
-    let resolveAck!: (messageId: string) => void;
-    let triggerAccepted!: (messageId: string) => void;
-    mocks.startTimelineTurn.mockImplementationOnce((_request, onAccepted) => {
-      triggerAccepted = onAccepted!;
-      return new Promise<string>((resolve) => { resolveAck = resolve; });
-    });
-
-    const wrapper = createQueryWrapper(new QueryClient({ defaultOptions: { mutations: { retry: false } } }));
-    const { result } = renderHook(() => useSessionStreaming("session-1"), { wrapper });
+  it("ignores a late ACK after a session generation change (clear)", async () => {
+    const accept = deferAdmission();
+    const result = renderStream();
 
     let sending!: Promise<void>;
     await act(() => {
@@ -268,8 +281,7 @@ describe("useSessionStreaming", () => {
 
     // Late ACK from prior generation must be ignored
     await act(async () => {
-      triggerAccepted("late-msg-from-old-gen");
-      resolveAck("late-msg-from-old-gen");
+      accept("late-msg-from-old-gen");
       await sending;
     });
 
@@ -287,8 +299,7 @@ describe("useSessionStreaming", () => {
       onAccepted?.("failed-message-1");
       return Promise.resolve("failed-message-1");
     });
-    const wrapper = createQueryWrapper(new QueryClient({ defaultOptions: { mutations: { retry: false } } }));
-    const { result } = renderHook(() => useSessionStreaming("session-1"), { wrapper });
+    const result = renderStream();
 
     await act(() => result.current.sendText("first attempt"));
     const originalClientMessageId = useAppStore.getState().streams["session-1"]?.activeClientMessageId;
@@ -306,13 +317,8 @@ describe("useSessionStreaming", () => {
   });
 
   it("fences a late original ACK after Retry even if the original row was not bound", async () => {
-    let oldAck!: (id: string) => void;
-    let completeOld!: (id: string) => void;
-    mocks.startTimelineTurn.mockImplementationOnce((_request, onAccepted) => {
-      oldAck = onAccepted!;
-      return new Promise(resolve => { completeOld = resolve; });
-    });
-    const { result } = renderHook(() => useSessionStreaming("session-1"), { wrapper: createQueryWrapper() });
+    const accept = deferAdmission();
+    const result = renderStream();
     let sending!: Promise<void>;
     await act(() => { sending = result.current.sendText("retry this"); return Promise.resolve(); });
     const original = useAppStore.getState().streams["session-1"].activeClientMessageId;
@@ -321,7 +327,7 @@ describe("useSessionStreaming", () => {
     const retried = useAppStore.getState().streams["session-1"];
     expect(retried.activeClientMessageId).not.toBe(original);
     expect(retried.activeMessageId).toBe("retry-message");
-    await act(async () => { oldAck("old"); completeOld("old"); await sending; });
+    await act(async () => { accept("old"); await sending; });
     const after = useAppStore.getState().streams["session-1"];
     expect(after.activeMessageId).toBe("retry-message");
     expect(after.rowIdentities?.byMessageId["retry-message"]).toBe(retried.activeClientMessageId);

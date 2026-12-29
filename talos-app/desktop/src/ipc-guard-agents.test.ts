@@ -100,6 +100,12 @@ describe("desktop Agent and file list IPC guards", () => {
     }
     expect(() => assertDesktopRendererInvoke("agent/create", { ...definition, providerKind: "unknown" })).toThrow();
     expect(() => assertDesktopRendererInvoke("agent/update", { ...definition, expectedDefinitionRevision: 2, expectedMetadataRevision: null })).not.toThrow();
+    const updateAvatar = (shape: string, material?: string) => assertDesktopRendererInvoke("agent/update", {
+      ...definition, expectedDefinitionRevision: 2, avatar: { ...definition.avatar, shape, material },
+    });
+    for (const shape of ["talosCat", "talosClassic", "forestCourier", "skyPilot", "lightKeeper", "potSprout", "luckyCat", "trailTanuki", "lionDance", "redPanda"]) expect(() => updateAvatar(shape)).not.toThrow();
+    expect(() => updateAvatar("octo", "plush")).not.toThrow();
+    expect(() => updateAvatar("ghost", "unknown")).toThrow();
     expect(() => assertDesktopRendererInvoke("agent/delete", { agentRef, expectedDefinitionRevision: 2 })).not.toThrow();
     expect(() => assertDesktopRendererInvoke("agent/delete", { agentRef, expectedDefinitionRevision: -1 })).toThrow();
     expect(() => assertDesktopRendererInvoke("agent/read", { agentRef: { agentId: "reviewer" } })).toThrow();

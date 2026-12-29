@@ -78,6 +78,7 @@ impl SqliteAgentStore {
                          CASE WHEN a.user_id = ? THEN a.role ELSE NULL END AS role,
                          CASE WHEN a.revision > 0 AND a.user_id IN ('', ?) THEN a.shape ELSE NULL END AS shape,
                          CASE WHEN a.revision > 0 AND a.user_id IN ('', ?) THEN a.color ELSE NULL END AS color,
+                         CASE WHEN a.revision > 0 AND a.user_id IN ('', ?) THEN a.material ELSE NULL END AS material,
                          CASE WHEN a.revision > 0 AND a.user_id IN ('', ?) THEN a.file_id ELSE NULL END AS file_id,
                          CASE WHEN a.revision > 0 AND a.user_id IN ('', ?) THEN a.model_selection ELSE NULL END AS model_selection,
                          CASE WHEN a.revision > 0 AND a.user_id IN ('', ?) THEN a.revision ELSE 0 END AS revision,
@@ -110,6 +111,7 @@ impl SqliteAgentStore {
                  )
                  ORDER BY CASE WHEN role = 'leader' THEN 0 ELSE 1 END ASC, sort_ms DESC, agent_id ASC",
                 &[
+                    user_id,
                     user_id,
                     user_id,
                     user_id,

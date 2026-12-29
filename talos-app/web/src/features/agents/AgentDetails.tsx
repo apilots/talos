@@ -73,14 +73,14 @@ export function AgentDetails({ agent, initialTab = "activity", inheritedSessionI
       <div>{running && session.data ? <div className="flex items-center gap-3 border-b border-divider py-3"><span className="size-1.5 shrink-0 rounded-full bg-success" /><span className="min-w-0 flex-1 truncate text-xs">{task || session.data.title}</span><button className="rounded-lg border border-border px-2 py-1 text-[11px] hover:bg-hover disabled:opacity-40" disabled={stop.isPending || !agent.available} onClick={() => stop.mutate(running.identity.turnId)} type="button">{t("stop")}</button></div> : native || progress?.work.size || progress?.activity.length ? null : <p className="py-4 text-center text-xs text-muted">{t("noActivity")}</p>}{stop.error ? <p role="alert" className="py-2 text-xs text-danger">{userVisibleErrorMessage(stop.error, t("stopFailed"))}</p> : null}</div>
       {boundSession && progress && delegations && (progress.work.size > 0 || progress.activity.length > 0) ? <div className="space-y-2 text-xs">
         {[...progress.work].map(([requestId, { notice }]) => {
-          const branches = delegations.branches.data?.filter(item => item.requestId === requestId) ?? [];
+          const branches = delegations.branches.data?.items.filter(item => item.requestId === requestId) ?? [];
           const unnamed = notice.content.type === "primaryOutcome" && notice.content.data.agentIds.some(id => !agentNames.has(id));
           return <div key={requestId} className="space-y-2 border-b border-divider py-2">
             <div className="flex items-center gap-3">
               <span className="min-w-0 flex-1 break-words">{branches.length || unnamed ? t("status.working") : systemNoticeMessage(notice, agentNames)}</span>
               <button className="rounded-lg border border-border px-2 py-1 text-[11px] hover:bg-hover disabled:opacity-40"
                 disabled={stop.isPending || delegations.stop.isPending || !agent.available}
-                onClick={() => stop.mutate(requestId, { onSuccess: () => { void delegations.refreshHistory(); } })} type="button">{t(branches.length ? "stopRequest" : "stop")}</button>
+                onClick={() => stop.mutate({ requestId })} type="button">{t(branches.length ? "stopRequest" : "stop")}</button>
             </div>
             {branches.map(({ id, agentId, queued, waitingSessionIds }) => {
               const name = agentNames.get(agentId) ?? t("member");

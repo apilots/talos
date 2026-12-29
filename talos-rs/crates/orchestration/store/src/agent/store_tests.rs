@@ -81,6 +81,7 @@ async fn unified_single_row_preserves_presentation_and_computes_activity() {
     let initial = agent_protocol::AgentPresentation {
         shape: "orbit".into(),
         color: "blue".into(),
+        material: None,
         file_id: String::new(),
         model_selection: None,
         revision: 0,
@@ -97,6 +98,7 @@ async fn unified_single_row_preserves_presentation_and_computes_activity() {
     let updated_presentation = agent_protocol::AgentPresentation {
         shape: "hex".into(),
         color: "mint".into(),
+        material: Some("matrix".into()),
         file_id: String::new(),
         model_selection: None,
         revision: created.revision,
@@ -123,6 +125,7 @@ async fn unified_single_row_preserves_presentation_and_computes_activity() {
         .unwrap();
     assert_eq!(alice_read.revision, 2);
     assert_eq!(alice_read.shape, "hex");
+    assert_eq!(alice_read.material, updated_presentation.material);
     assert!(store
         .read_agent_presentation("reviewer", "bob")
         .await
@@ -179,6 +182,25 @@ async fn unified_single_row_preserves_presentation_and_computes_activity() {
         .save_agent_with_team(&target, "alice", &stale, &preset_presentation(2), None)
         .await
         .is_err());
+    let mut image = agent_protocol::AgentPresentation {
+        shape: String::new(),
+        color: String::new(),
+        file_id: "portrait".into(),
+        ..alice_read
+    };
+    assert!(store
+        .save_agent_with_team(&target, "alice", &obs, &image, None)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::InvalidRequest));
+    image.material = None;
+    let saved = store
+        .save_agent_with_team(&target, "alice", &obs, &image, None)
+        .await
+        .unwrap();
+    assert_eq!(saved.presentation.file_id, "portrait");
+    assert_eq!(saved.presentation.material, None);
+
     // Historical conversations and work retain their original Agent identity.
     store.retire_definition(&obs, "alice").await.unwrap();
     assert!(store
@@ -204,6 +226,7 @@ fn preset_presentation(revision: u64) -> agent_protocol::AgentPresentation {
     agent_protocol::AgentPresentation {
         shape: "orbit".into(),
         color: "blue".into(),
+        material: None,
         file_id: String::new(),
         model_selection: None,
         revision,
@@ -375,7 +398,7 @@ async fn agent_merge_preserves_work_and_routine_provenance_and_revalidates_confl
         "INSERT INTO automation_sessions(session_id,owner,context_json,coordinator_id) VALUES('a','alice','{}','peer')",
         r#"INSERT INTO automation_definitions(id,session_id,kind,body,activation_turn_id,activation_call_id) VALUES('goal','a','goal','{"id":"goal","sessionId":"a","status":"paused","tokensUsed":22,"latestTurnId":"last"}','first','call')"#,
     ] {
-        storage.execute(sql,&[]).await.unwrap();
+        storage.execute(sql, &[]).await.unwrap();
     }
     let request = AgentMergeRequest {
         agent_ref: target("alpha"),

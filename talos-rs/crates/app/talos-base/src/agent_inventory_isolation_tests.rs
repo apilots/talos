@@ -62,6 +62,7 @@ async fn desktop_restart_restores_definitions_and_preserves_deletions() {
     let updated_avatar = AgentAvatar::Preset {
         shape: AgentAvatarShape::Hex,
         color: AgentAvatarColor::Mint,
+        material: Some(talos_types::AgentAvatarMaterial::Plush),
     };
     let model_selection = ModelSelection {
         model_ref: ModelRef {

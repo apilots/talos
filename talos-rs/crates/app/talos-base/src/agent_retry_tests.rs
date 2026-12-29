@@ -187,6 +187,7 @@ async fn deleted_agent_keeps_history_until_owner_deletes_the_session() {
                 avatar: AgentAvatar::Preset {
                     shape: AgentAvatarShape::Orbit,
                     color: AgentAvatarColor::Ink,
+                    material: None,
                 },
                 model_selection: None,
                 team_id: None,

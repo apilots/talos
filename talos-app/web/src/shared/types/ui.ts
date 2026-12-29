@@ -232,6 +232,8 @@ export interface SessionInputHistory {
 }
 
 export interface StreamSessionState {
+  /** Accepted live terminal events only. Restored history must not replay reactions. */
+  lastOutcome?: { status: "completed" | "failed"; occurredAt: number };
   steeringEnded?: boolean;
   pendingSteering?: import("@talos/sdk-browser").AgentMessage[];
   isStreaming: boolean;
