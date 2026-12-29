@@ -8,10 +8,10 @@ Run `python3 scripts/check_spec_registry.py --next feat` to display the next fea
 
 | ID | Directory | Status |
 | --- | --- | --- |
+| feat-073 | [Talos Mobile clients](feat-073-talos-mobile/design.md) | draft |
 | feat-072 | [Settings: Browser, Git, and Worktrees Management](feat-072-settings-git-worktree-browser/design.md) | draft |
 | feat-071 | [Shared Worktrees for Kernel and ACP](feat-071-shared-worktrees/design.md) | active |
 | fix-014 | [Kernel Turn context across user actions](fix-014-kernel-turn-recovery/design.md) | active |
-| feat-072 | [Talos Mobile clients](feat-072-talos-mobile/design.md) | draft |
 | feat-070 | [Talos Client and the Gateway API](feat-070-talos-client/design.md) | draft |
 | feat-069 | [Session Artifacts and explicit delivery](feat-069-session-artifacts/design.md) | draft |
 | docs-001 | [ACP capability matrix](docs-001-acp-capability-matrix/design.md) | active |
