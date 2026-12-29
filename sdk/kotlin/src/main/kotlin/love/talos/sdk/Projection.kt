@@ -24,7 +24,7 @@ internal class Completed(val identity: Identity, val completedEventSeq: Long, va
     class Result(val status: String, val result: Output)
 
     @Serializable
-    class Output(val messages: List<WireMessage>, val failure: Failure? = null)
+    class Output(val messages: List<WireMessage>, val failure: Failure? = null, val metrics: JsonObject? = null)
 
     @Serializable
     class Failure(val error: Error? = null)
@@ -48,6 +48,9 @@ internal class Active(
     val messages: List<WireMessage>,
     val lastEventId: String,
     val lastEventSeq: Long,
+    val pendingInput: JsonObject? = null,
+    var metrics: JsonObject? = null,
+    val lastSequence: Long? = null,
 )
 
 @Serializable
@@ -56,27 +59,29 @@ internal class WireMessage(
     val messageId: String,
     val role: String,
     val blocks: MutableList<Block>,
-) {
-    fun visible(expected: String): Message? {
-        if (turnId != expected || messageId.isBlank()) fail()
-        val text = blocks.mapNotNull { block ->
-            when {
-                role == "user" && block.type == "userContent" && block.content.obj("data").string("type") == "text" ->
-                    block.content.obj("data").string("text")
-                role == "agent" && block.type == "assistantText" -> block.text
-                else -> null
-            }
-        }.joinToString("\n")
-        if (text.isEmpty()) return null
-        return Message("${turnId.length}:$turnId:$messageId", turnId, role == "user", text)
-    }
-}
+)
 
 @Serializable
-internal class Block(val blockId: String, val content: JsonObject) {
+internal class Block(
+    val blockId: String,
+    val content: JsonObject,
+    val status: String? = null,
+    val startedAt: Long? = null,
+    val completedAt: Long? = null,
+) {
     val type: String get() = content.required("type")
+    val data get() = content["data"] as? JsonObject
+
     @kotlinx.serialization.Transient
-    var text: String? = if (type == "assistantText") content.obj("data").string("text") ?: fail() else null
+    var text: String? = when (type) {
+        "assistantText", "executionSummary" -> data?.string("text") ?: fail()
+        "reasoning" -> data?.string("text")
+        "contextCompaction" -> data?.string("message")
+        else -> null
+    }
+
+    @kotlinx.serialization.Transient
+    val progress = if (type == "toolCall") ToolProgress(data) else null
 }
 
 @Serializable
@@ -103,26 +108,42 @@ internal class Projection private constructor(
             if (stable < current.lastCompletedEventSeq) return null
             val completedTurnIds = ordered.mapTo(linkedSetOf()) { it.identity.checked(id) }
             val history = ordered.flatMap { turn ->
-                turn.result.result.messages.mapNotNull { it.visible(turn.identity.turnId) }
+                val output = turn.result.result
+                val outcome = when {
+                    output.failure?.error?.code == "cancelled" -> Outcome.INTERRUPTED
+                    turn.result.status == "failed" -> Outcome.FAILED
+                    turn.result.status == "completed" -> Outcome.COMPLETED
+                    else -> Outcome.STOPPED
+                }
+                projectTurn(turn.identity.turnId, output.messages, outcome, output.metrics, output.failure?.error?.code)
             }
             val active = current.activeTurn?.takeUnless { it.identity.checked(id) in completedTurnIds }
-            if (active != null && active.lastEventSeq <= stable) return null
+            if (active != null && active.lastEventSeq <= stable &&
+                !(active.lastSequence == 0L && active.lastEventSeq == stable && current.lastCompletedEventSeq == stable)
+            ) return null
             val last = ordered.lastOrNull()?.result
             val interrupted = last?.result?.failure?.error?.code == "cancelled"
             return Projection(
                 id, history, completedTurnIds, active, last?.status == "failed" && !interrupted, interrupted,
-                active?.lastEventSeq ?: stable, active?.lastEventId ?: page.lastStableEventId,
+                active?.lastEventSeq ?: stable,
+                if (active?.lastEventSeq == 0L) null else active?.lastEventId ?: page.lastStableEventId,
             )
         }
     }
 
     fun snapshot(): Snapshot {
         val turnId = active?.identity?.turnId
-        val messages = if (turnId == null) history else history + live.values.mapNotNull { it.visible(turnId) }
         val cancelling = active?.cancellationRequested == true || active?.state == "cancelling"
+        val waiting = active?.state == "waitingForInput" && !cancelling
+        val messages = if (active == null) history else history + projectTurn(
+            active.identity.turnId, live.values, if (waiting || cancelling) Outcome.PAUSED else Outcome.RUNNING, active.metrics,
+        )
         return Snapshot(
-            messages, turnId, active?.state == "waitingForInput" && !cancelling,
+            messages, turnId, waiting,
             cancelling, failed && !running, completedTurnIds, interrupted && !running,
+            pendingAction = if (waiting) active?.pendingInput?.let {
+                pendingAction(sessionId, active.identity.turnId, it)
+            } else null,
         )
     }
 
@@ -142,12 +163,14 @@ internal class Projection private constructor(
             sequence = record.eventSeq
             cursor = record.eventId
         }
-        return change
+        // Another client may have updated the pending action while we were subscribed.
+        return if (active?.state == "waitingForInput") Change.RELOAD else change
     }
 
     private fun update(payload: JsonObject, turn: String): Change {
         when (val type = payload.required("type")) {
             "turnStarted", "turnCompleted", "turnFailed", "waitingForInput" -> return Change.RELOAD
+            "metricsUpdated" -> active?.metrics = payload.obj("data")
             "messageStarted", "messageSnapshot", "messageCompleted" -> {
                 val data = payload.obj("data")
                 val message = (if (type == "messageStarted") data.obj("message") else data).read<WireMessage>()
@@ -159,10 +182,19 @@ internal class Projection private constructor(
                 val blocks = live[data.required("messageId")]?.blocks ?: return Change.RELOAD
                 if (type == "messageBlockDelta") {
                     val delta = data.obj("delta")
-                    if (delta.required("type") != "text") return Change.IGNORE
                     val block = blocks.find { it.blockId == data.required("blockId") } ?: return Change.RELOAD
-                    val text = block.text ?: return Change.IGNORE
-                    block.text = text + (delta.string("data") ?: fail())
+                    when (delta.required("type")) {
+                        "text" -> {
+                            val text = block.text ?: return Change.IGNORE
+                            block.text = text + (delta.string("data") ?: fail())
+                        }
+                        "toolProgress" -> block.progress?.observe(delta.obj("data")) ?: return Change.RELOAD
+                        "contextCompaction" -> {
+                            if (block.type != "contextCompaction") return Change.RELOAD
+                            block.text = delta.obj("data").string("message") ?: return Change.IGNORE
+                        }
+                        else -> return Change.IGNORE
+                    }
                 } else {
                     val block = data.obj("block").read<Block>()
                     val index = blocks.indexOfFirst { it.blockId == block.blockId }

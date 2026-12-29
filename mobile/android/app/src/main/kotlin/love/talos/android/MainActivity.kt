@@ -78,24 +78,33 @@ private fun Sessions(owner: Workspace, username: String, switch: () -> Unit, log
     val navigation = rememberSaveableStateHolder()
     val detail = current
     if (detail == null) {
-        navigation.SaveableStateProvider("home") {
+        val projects by owner.projects.collectAsStateWithLifecycle()
+        val destination = projects.opened?.let { "project/${it.id}" } ?: if (projects.catalog) "projects" else "home"
+        navigation.SaveableStateProvider(destination) {
             HomeScreen(username, owner.computer.name, list.rows, list.loading, list.failed, list.cursor != null,
-                switch, logout, owner::refresh, owner::more, owner::open, { owner.open() })
+                switch, logout, owner::refresh, owner::more, owner::open, { owner.open() }, projects, owner)
         }
     } else {
         BackHandler { owner.back() }
         val view by detail.chat.collectAsStateWithLifecycle()
-        ChatScreen(
-            title = detail.row?.title.orEmpty(), computer = owner.computer.name,
-            provider = detail.row?.providerKind ?: "kernel", snapshot = view.snapshot,
-            draft = view.draft, isNew = view.sessionId == null,
-            loading = view.loading, sending = view.sending, stopping = view.stopping,
-            offline = !owner.computer.available, pendingText = view.pending,
-            error = view.problem?.let { stringResource(it.message) },
-            onBack = owner::back, onDraft = detail::edit, onSend = detail::send,
-            onStop = detail::stop, onRetry = detail::retry,
-            canRetry = view.problem != Problem.ACCESS
-        )
+        key(detail) {
+            ChatScreen(
+                title = detail.row?.title.orEmpty(), computer = listOfNotNull(detail.project?.name?.takeIf { it.isNotBlank() }, owner.computer.name).joinToString(" · "),
+                provider = detail.row?.providerKind ?: "kernel", snapshot = view.snapshot,
+                draft = view.draft, isNew = view.sessionId == null,
+                loading = view.loading, sending = view.sending, stopping = view.stopping,
+                offline = !owner.computer.available, pendingText = view.pending,
+                error = view.problem?.let { stringResource(it.message) },
+                onBack = owner::back, onDraft = detail::edit, onSend = detail::send,
+                onStop = detail::stop, onRetry = detail::retry,
+                canRetry = view.problem != Problem.ACCESS,
+                submitting = view.submitting, unconfirmedAction = view.unconfirmedAction, onAnswer = detail::respond,
+                attachments = view.files, onAttach = detail::attach, onRemoveAttachment = detail::remove,
+                computerFiles = detail::computerFiles, sessionFiles = detail::sessionFiles,
+                uploadAttachment = detail::upload, loadAttachment = detail::download,
+                resolveAttachment = detail::resolveFile, onUploadBusy = detail::uploadBusy,
+            )
+        }
     }
 }
 

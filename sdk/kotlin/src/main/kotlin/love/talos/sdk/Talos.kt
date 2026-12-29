@@ -37,13 +37,15 @@ sealed interface LoginResult {
 
 data class Computer(val nodeId: String, val displayName: String, val available: Boolean)
 
-interface Gateway {
+interface Gateway : ProjectGateway, AttachmentGateway {
+    suspend fun resolve(action: PendingAction, answer: Answer)
     suspend fun recent(cursor: String? = null): SessionPage
     suspend fun snapshot(sessionId: String): Snapshot
 
     /** Starts with history and active state. Subsequent emissions replace the full snapshot. */
     fun observe(sessionId: String): Flow<Snapshot>
-    suspend fun send(sessionId: String, requestId: String, text: String, newSession: Boolean): Admission
+    suspend fun send(sessionId: String, requestId: String, text: String, newSession: Boolean,
+                     projectId: String? = null, attachments: List<Attachment> = emptyList()): Admission
     suspend fun stop(sessionId: String, turnId: String): StopOutcome
 }
 
@@ -54,6 +56,7 @@ data class SessionSummary(
     val lastActivity: Long,
     val hasActiveTurn: Boolean,
     val providerKind: String,
+    val projectId: String? = null,
 )
 
 data class Snapshot(
@@ -65,14 +68,28 @@ data class Snapshot(
     /** Terminal turns in the loaded history window, including those with no visible text. */
     val completedTurnIds: Set<String> = emptySet(),
     val interrupted: Boolean = false,
+    val pendingAction: PendingAction? = null,
 )
 
-data class Message(val id: String, val turnId: String, val isUser: Boolean, val text: String)
+data class Message(
+    val id: String,
+    val turnId: String,
+    val isUser: Boolean,
+    val text: String,
+    val attachments: List<Attachment> = emptyList(),
+    val activity: TurnActivity? = null,
+    val isNotice: Boolean = false,
+    val reply: ReplyInfo? = null,
+)
 data class Admission(val turnId: String, val status: AdmissionStatus)
 enum class AdmissionStatus { PENDING, ACCEPTED, FAILED, FAILED_NO_FIRST_EVENT }
 enum class StopOutcome { CANCELLED, COMPLETED, CLEANUP_UNCONFIRMED }
 
-class TalosException(val reason: Reason, val code: String? = null) : IOException(reason.name) {
+class TalosException(
+    val reason: Reason, val code: String? = null,
+    /** Validation failed before the turn request could reach the server. */
+    val attachmentCheckFailed: Boolean = false,
+) : IOException(reason.name) {
     internal val cursorExpired get() = code == "eventCursorExpired"
     enum class Reason { UNAUTHORIZED, FORBIDDEN, NETWORK, UNAVAILABLE, INVALID_RESPONSE, INVALID_REQUEST }
 }

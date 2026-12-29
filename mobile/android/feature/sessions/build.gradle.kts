@@ -24,6 +24,8 @@ kotlin { jvmToolchain(17) }
 dependencies {
     implementation(project(":core:designsystem"))
     implementation(project(":sdk"))
+    implementation("org.commonmark:commonmark:0.24.0")
+    implementation("org.commonmark:commonmark-ext-gfm-tables:0.24.0")
     implementation(platform("androidx.compose:compose-bom:2025.05.01"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")

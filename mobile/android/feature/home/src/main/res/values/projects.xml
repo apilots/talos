@@ -1,0 +1,33 @@
+<resources>
+    <string name="project_chat">Project chat</string>
+    <string name="project_frequent">Frequent projects</string>
+    <string name="project_all">All projects</string>
+    <string name="project_loading">Loading projects…</string>
+    <string name="project_failed">Couldn’t verify projects.</string>
+    <string name="project_unavailable">Unavailable</string>
+    <plurals name="project_count">
+        <item quantity="one">%1$d chat</item>
+        <item quantity="other">%1$d chats</item>
+    </plurals>
+    <string name="project_rename">Rename project</string>
+    <string name="project_back">Back</string>
+    <string name="project_list">Projects</string>
+    <string name="project_refresh">Refresh projects</string>
+    <string name="project_add">Add project</string>
+    <string name="project_new">New chat in %1$s</string>
+    <string name="project_check">Check the project directory on your computer.</string>
+    <string name="project_search">Search projects or folders</string>
+    <string name="project_empty">Use + to add an existing folder on your computer.</string>
+    <string name="project_no_matches">No matching projects</string>
+    <string name="project_path">Folder on your computer</string>
+    <string name="project_browse">Browse computer folders</string>
+    <string name="project_optional">Project name (optional)</string>
+    <string name="project_name">Project name</string>
+    <string name="project_unreadable">Check that the folder exists and is readable.</string>
+    <string name="project_duplicate">This folder is already in Projects.</string>
+    <string name="project_unknown">Change unconfirmed. Close and refresh projects.</string>
+    <string name="project_save">Save</string>
+    <string name="project_root">Home folder</string>
+    <string name="project_parent">Parent folder</string>
+    <string name="project_select">Choose this folder</string>
+</resources>

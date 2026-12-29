@@ -12,9 +12,11 @@ import kotlinx.serialization.json.*
 import love.talos.sdk.TalosException.Reason.*
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
 import okio.BufferedSource
 import java.io.IOException
@@ -39,14 +41,11 @@ internal fun JsonObject.required(name: String) = string(name)?.takeIf { it.isNot
 internal data class Frame(val event: String, val data: String)
 
 // Even a 503 with Retry-After: 0 must not automatically replay a mutation.
-private class Mutation(json: JsonObject?) : RequestBody() {
-    private val bytes = json?.toString().orEmpty().toByteArray()
-    override fun contentType() = if (bytes.isEmpty()) null else "application/json".toMediaType()
-    override fun contentLength() = bytes.size.toLong()
+private class Mutation(private val body: RequestBody) : RequestBody() {
+    override fun contentType() = body.contentType()
+    override fun contentLength() = body.contentLength()
     override fun isOneShot() = true
-    override fun writeTo(sink: BufferedSink) {
-        sink.write(bytes)
-    }
+    override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
 }
 
 internal class Transport(
@@ -58,7 +57,7 @@ internal class Transport(
         .readTimeout(60, TimeUnit.SECONDS)
         .build(),
     private val credential: Credential? = null,
-    private val nodeId: String? = null,
+    val nodeId: String? = null,
 ) {
     fun scoped(account: Credential, computer: String? = null): Transport {
         if (account.userId.isBlank() || !account.token.headerSafe()) fail(INVALID_REQUEST)
@@ -73,7 +72,21 @@ internal class Transport(
         request(path, query).single().let { unwrap(it.data, path == "health") }
 
     suspend fun post(path: String, body: JsonObject? = null, key: String? = null): JsonObject =
-        unwrap(request(path, post = true, body = body, key = key).single().data)
+        unwrap(request(path, method = "POST", body = body, key = key).single().data)
+
+    suspend fun patch(path: String, body: JsonObject): JsonObject =
+        unwrap(request(path, method = "PATCH", body = body).single().data)
+
+    suspend fun upload(metadata: JsonObject, bytes: ByteArray): JsonObject {
+        val json = metadata.toString().toByteArray()
+        if (json.size > 64 * 1024 || "nodeId" in metadata) fail(INVALID_REQUEST)
+        // The original filename belongs in JSON only. Never interpolate it into part headers.
+        val form = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("metadata", null, json.toRequestBody("application/json".toMediaType()))
+            .addFormDataPart("file", "file", bytes.toRequestBody("application/octet-stream".toMediaType()))
+            .build()
+        return unwrap(request("v1/files", method = "POST", form = form).single().data)
+    }
 
     fun events(path: String, after: String?): Flow<Frame> =
         request(path, mapOf("after_event_id" to after), stream = true)
@@ -81,7 +94,8 @@ internal class Transport(
     private fun request(
         path: String,
         query: Map<String, String?> = emptyMap(),
-        post: Boolean = false,
+        method: String = "GET",
+        form: MultipartBody? = null,
         body: JsonObject? = null,
         key: String? = null,
         stream: Boolean = false,
@@ -98,10 +112,14 @@ internal class Transport(
             if (!key.headerSafe()) fail(INVALID_REQUEST)
             request.header("idempotency-key", key)
         }
-        if (post) request.post(Mutation(body))
+        if (method != "GET") {
+            val payload = form ?: body?.toString()?.toByteArray()?.toRequestBody("application/json".toMediaType())
+                ?: ByteArray(0).toRequestBody()
+            request.method(method, Mutation(payload))
+        }
         return exchange(request.build(), stream).retry(1) { error ->
             // Connections may have lost its actor cache. Reverify before retrying a read only.
-            if (credential == null || post || path == "v1/user" ||
+            if (credential == null || method != "GET" || path == "v1/user" ||
                 (error as? TalosException)?.reason != UNAUTHORIZED
             ) return@retry false
             scoped(credential).verifyAccount(credential)

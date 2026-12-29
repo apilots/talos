@@ -23,12 +23,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import love.talos.sdk.Attachment
 import love.talos.sdk.Message
 import love.talos.ui.ProviderIcon
 import love.talos.ui.TalosColors
 
 @Composable
-internal fun Transcript(messages: List<Message>, provider: String, pendingText: String?, sending: Boolean) {
+internal fun Transcript(
+    messages: List<Message>,
+    provider: String,
+    pendingText: String?,
+    sending: Boolean,
+    loadAttachment: suspend (Attachment) -> ByteArray,
+    resolveAttachment: suspend (String) -> Attachment,
+) {
     val state = rememberLazyListState()
     val scope = rememberCoroutineScope()
     Box(Modifier.fillMaxSize()) {
@@ -45,17 +53,23 @@ internal fun Transcript(messages: List<Message>, provider: String, pendingText: 
             if (pendingText != null) {
                 item(key = "pending") {
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-                        UserBubble(pendingText)
+                        if (pendingText.isNotEmpty()) UserBubble(pendingText)
                         Text(stringResource(if (sending) R.string.chat_sending else R.string.chat_pending),
                             Modifier.status(), color = TalosColors.muted, fontSize = 13.sp)
                     }
                 }
             }
-            itemsIndexed(messages.asReversed(), key = { _, message -> "message:${message.id}" }) { index, message ->
+            itemsIndexed(messages.asReversed(), key = { _, message -> message.activity?.anchor ?: "message:${message.id}" }) { index, message ->
                 if (message.isUser) {
-                    UserBubble(message.text)
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MessageAttachments(message.attachments, loadAttachment, resolveAttachment)
+                        if (message.text.isNotEmpty()) UserBubble(message.text)
+                    }
+                } else if (message.isNotice) {
+                    Text(message.text, color = TalosColors.muted, fontSize = 13.sp)
                 } else {
-                    val previous = messages.getOrNull(messages.lastIndex - index - 1)
+                    val previous = messages.subList(0, messages.lastIndex - index).lastOrNull { !it.isNotice }
                     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         if (previous == null || previous.isUser || previous.turnId != message.turnId) {
                             Row(verticalAlignment = Alignment.CenterVertically,
@@ -65,9 +79,11 @@ internal fun Transcript(messages: List<Message>, provider: String, pendingText: 
                                     fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
-                        SelectionContainer {
-                            Text(message.text, color = TalosColors.ink, fontSize = 16.sp, lineHeight = 25.sp)
+                        message.activity?.let { activity ->
+                            ExecutionView(activity) { files -> MessageAttachments(files, loadAttachment, resolveAttachment) }
                         }
+                        if (message.text.isNotEmpty()) AssistantMarkdown(message.text)
+                        message.reply?.let { ReplyFooter(message.text, it) }
                     }
                 }
             }

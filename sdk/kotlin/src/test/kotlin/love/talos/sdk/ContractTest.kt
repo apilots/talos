@@ -42,12 +42,13 @@ class ContractTest {
 
     @Test
     fun cancelledTurnIsNotReportedAsAnExecutionFailure() {
-        for (code in listOf("cancelled", "providerError")) {
+        for (code in listOf("cancelled", "providerError", "unsupportedAttachment")) {
             val history = decode<History>(
                 """{"historyGeneration":3,"data":[{"identity":$identity,"completedEventSeq":4,
                     "result":{"status":"failed","result":{"messages":[],"failure":{"error":{"code":"$code"}}}}}]}""",
             )
             val snapshot = checkNotNull(Projection.combine("demo-session", history, decode<Current>(idle))).snapshot()
+            assertEquals(code, snapshot.messages.last().activity?.failureCode)
             assertEquals(code == "cancelled", snapshot.interrupted)
             assertEquals(code != "cancelled", snapshot.lastTurnFailed)
             assertEquals(setOf("demo-turn"), snapshot.completedTurnIds)
@@ -148,6 +149,58 @@ class ContractTest {
         assertEquals(5, server.requestCount)
         success("""{"sessions":[${row.replace("demo-mac", "elsewhere")}] }""")
         assertEquals(FORBIDDEN, assertFailsWith<TalosException> { gateway.recent() }.reason)
+    }
+
+    @Test
+    fun recentAndProjectSessionsPreserveAndCheckTheirScope() = runBlocking {
+        val row = """{"id":"s","userId":"actor","nodeId":"demo-mac","projectId":"p+","title":"plan",
+            "lastActivity":1,"hasActiveTurn":false,"providerKind":"kernel"}"""
+        success("""{"sessions":[$row]}""")
+        assertEquals("p+", gateway.allRecent().sessions.single().projectId)
+        val all = request().requestUrl!!
+        assertNull(all.queryParameter("withoutProject"))
+        assertNull(all.queryParameter("projectId"))
+        success("""{"sessions":[$row]}""")
+        assertEquals("s", gateway.projectSessions("p+", "a+").sessions.single().id)
+        val page = request().requestUrl!!
+        assertEquals("a+", page.queryParameter("after"))
+        assertEquals("p+", page.queryParameter("projectId"))
+        assertNull(page.queryParameter("withoutProject"))
+        success("""{"sessions":[$row]}""")
+        assertEquals(FORBIDDEN, assertFailsWith<TalosException> { gateway.projectSessions("other") }.reason)
+    }
+
+    @Test
+    fun projectsUseReadableHostDirectoriesAndValidateMutationResponses() = runBlocking {
+        val row = """{"project_id":"p","nodeId":"demo-mac","name":"Notes","directory":"/Notes","session_count":3}"""
+        val project = SessionProject("p", "Notes", "/Notes", 3, true)
+        success("""{"projects":[$row]}""")
+        assertEquals(listOf(project), gateway.projects())
+        assertEquals("/v1/projects?nodeId=demo-mac", request().path)
+        success("""{"directory":{"path":"/","readable":true,"parent":"/","entries":[
+            {"path":"/Notes","readable":true,"hidden":false},{"path":"/Notes","readable":true,"hidden":false},
+            {"path":"/private","readable":false,"hidden":false},{"path":"/.config","readable":true,"hidden":true}]}}""")
+        assertEquals(ProjectDirectory("/", null, listOf("/Notes")), gateway.directory())
+        assertEquals("/v1/fs/directory?nodeId=demo-mac", request().path)
+        success("""{"directory":{"path":"/private","readable":false}}""")
+        assertEquals(FORBIDDEN, assertFailsWith<TalosException> { gateway.directory("/private") }.reason)
+        assertEquals("/private", request().requestUrl?.queryParameter("path"))
+        success("""{"project":$row}""")
+        assertEquals(project, gateway.createProject("Notes", "/Notes"))
+        val create = request()
+        assertEquals("POST", create.method)
+        assertEquals("/v1/projects", create.path)
+        assertEquals("/Notes", decode<JsonObject>(create.body.readUtf8()).required("directory"))
+        success("""{"project":$row}""")
+        assertEquals(INVALID_RESPONSE, assertFailsWith<TalosException> { gateway.renameProject("other", "Notes") }.reason)
+        val rename = request()
+        assertEquals("PATCH", rename.method)
+        assertEquals("/v1/projects/other", rename.path)
+        assertEquals("Notes", decode<JsonObject>(rename.body.readUtf8()).required("name"))
+        success("""{"projects":[${row.replace("demo-mac", "other")}]}""")
+        assertEquals(FORBIDDEN, assertFailsWith<TalosException> { gateway.projects() }.reason)
+        success("""{"projects":[$row,$row]}""")
+        assertEquals(INVALID_RESPONSE, assertFailsWith<TalosException> { gateway.projects() }.reason)
     }
 
     @Test
@@ -308,5 +361,191 @@ class ContractTest {
         val error = assertFailsWith<TalosException> { gateway.observe("demo-session").toList() }
         assertEquals(FORBIDDEN, error.reason)
         assertFalse(error.toString().contains("private content"))
+    }
+
+    private val file = """{"file":{"fileId":"f","originalFilename":"文档.md","mimeType":"text/markdown",
+        "scope":{"type":"project","projectId":"p"},"sizeBytes":3}}"""
+
+    @Test
+    fun attachmentOnlyTurnUsesScopedReferencesThroughUploadDraftAndHistory() = runBlocking {
+        success(file)
+        val uploaded = gateway.uploadAttachment("文档.md", "abc".toByteArray(), "p")
+        val form = request()
+        assertEquals("/v1/files", form.path)
+        assertEquals("demo-mac", form.getHeader("x-talos-computer"))
+        assertEquals("Bearer token", form.getHeader("Authorization"))
+        val body = form.body.readUtf8()
+        assertTrue(body.contains("""name="metadata""""))
+        assertTrue(body.contains(""""scope":{"type":"project","projectId":"p"}"""))
+        assertTrue(body.contains(""""filename":"文档.md""""))
+        assertTrue(body.contains("""filename="file""""))
+        assertTrue(body.contains("abc"))
+        val references = decodeAttachments(encodeAttachments(listOf(uploaded)))
+        assertEquals(listOf(Attachment("f", "文档.md", "text/markdown", 3, "p")), references)
+
+        success(file)
+        success("""{"sessionId":"s","turnId":"t","status":"accepted"}""")
+        gateway.send("s", "client", "", true, "p", references)
+        assertEquals("/v1/files/f", request().path)
+        val input = decode<JsonObject>(request().body.readUtf8()).obj("input")
+        assertEquals(Json.parseToJsonElement("""[{"type":"file","fileId":"f"}]"""), input["content"])
+        val message = decode<WireMessage>("""{"turnId":"t","messageId":"m","role":"user","blocks":[
+            {"blockId":"b","content":{"type":"userContent","data":{"type":"file","fileId":"f"}}}]}""")
+        val row = projectTurn("t", listOf(message), Outcome.COMPLETED, null).single()
+        assertEquals(listOf(Attachment("f")), row.attachments)
+        assertEquals("", row.text)
+    }
+
+    @Test
+    fun previewChecksScopeReadsShortChunksAndClosesAfterInvalidOffsets() = runBlocking {
+        assertFailsWith<TalosException> { gateway.uploadAttachment("../file", byteArrayOf(1)) }
+        success(file)
+        assertEquals(FORBIDDEN, assertFailsWith<TalosException> { gateway.attachment("f", "other") }.reason)
+        assertEquals("/v1/files/f", request().path)
+        val metadata = """{"mimeType":"text/markdown","name":"文档.md","sizeBytes":3}"""
+        for (offset in listOf(1, 0)) {
+            success(file)
+            success("""{"previewId":"view","entryPath":"文档.md","expiresAt":4102444800,"metadata":$metadata}""")
+            success("""{"metadata":$metadata,"offset":0,"dataBase64":"YQ=="}""")
+            success("""{"metadata":$metadata,"offset":$offset,"dataBase64":"YmM="}""")
+            success("""{"closed":true}""")
+            if (offset == 1) assertEquals("abc", gateway.loadAttachment(Attachment("f"), "p").decodeToString())
+            else assertFailsWith<TalosException> { gateway.loadAttachment(Attachment("f"), "p") }
+            assertEquals("/v1/files/f", request().path)
+            val prepare = request()
+            assertEquals("/v1/file-previews", prepare.path)
+            assertEquals("demo-mac", decode<JsonObject>(prepare.body.readUtf8()).obj("source").string("nodeId"))
+            assertEquals("/v1/file-previews/read", request().path)
+            assertEquals(JsonPrimitive(1), decode<JsonObject>(request().body.readUtf8())["offset"])
+            assertEquals("/v1/file-previews/close", request().path)
+        }
+    }
+
+    private val actionInput = """{"type":"userAction","action":{"actionId":"a","callId":"c","state":"pending",
+        "params":{"type":"sandboxApproval","params":{"toolName":"Read","reason":"fileSystemAccessOutsideWorkspace",
+        "availableDecisions":["deny","allowOnce"],"presentation":{"type":"fileSystem","operation":"read","paths":["/tmp/test"]}}}}}"""
+
+    @Test
+    fun approvalRechecksTheExactScopeAndReceiptBeforeResuming() = runBlocking {
+        val current = """{"lastCompletedEventSeq":0,"activeTurn":{"identity":$identity,"lastEventId":"offset","lastEventSeq":7,
+            "state":"waitingForInput","messages":[],"pendingInput":$actionInput}}"""
+        success("""{"data":[]}""")
+        success(current)
+        val snapshot = gateway.snapshot("demo-session")
+        val action = assertNotNull(snapshot.pendingAction)
+        assertTrue(snapshot.waitingForInput)
+        assertEquals("/tmp/test", (action.request as ActionRequest.Sandbox).content)
+        assertFalse(action.allows(Answer.Decide(Decision.CANCEL)))
+        assertFalse(action.allows(Answer.Text("allow")))
+        request()
+        request()
+        success(current.replace("/tmp/test", "/tmp/other"))
+        assertEquals(INVALID_REQUEST, assertFailsWith<TalosException> {
+            gateway.resolve(action, Answer.Decide(Decision.ALLOW))
+        }.reason)
+        assertEquals("GET", request().method)
+        assertEquals(3, server.requestCount)
+        success(current)
+        success("""{"identity":$identity,"requestId":"r","messageId":"msg_action_a"}""")
+        gateway.resolve(action, Answer.Decide(Decision.DENY))
+        assertEquals("/v1/sessions/demo-session/active-turn", request().path)
+        val post = request()
+        assertEquals("/v1/turns/input", post.path)
+        val body = decode<JsonObject>(post.body.readUtf8())
+        assertEquals("a", body.obj("input").required("actionId"))
+        assertEquals("deny", body.obj("input").obj("response").required("response"))
+        assertEquals(5, server.requestCount)
+    }
+
+    @Test
+    fun unknownApprovalAndInvalidAnswersCannotBeSubmitted() {
+        fun parse(input: String) = pendingAction("s", "t", decode<JsonObject>(input))
+        assertNull(parse(actionInput.replace("allowOnce", "allowAlways")))
+        assertNull(parse(actionInput.replace("read", "unknown")))
+        val onePath = actionInput.replace("/tmp/test", "one\\ntwo")
+        val twoPaths = actionInput.replace("/tmp/test", "one\",\"two")
+        assertNotEquals(assertNotNull(parse(onePath)), assertNotNull(parse(twoPaths)))
+        val question = assertNotNull(parse("""{"type":"userAction","action":{"actionId":"a","callId":"c","state":"pending",
+            "params":{"type":"question","params":{"header":"Choice","question":"Which?","options":[
+            {"id":"yes","label":"Yes","description":""}]}}}}"""))
+        assertTrue(question.allows(Answer.Select("yes")))
+        assertFalse(question.allows(Answer.Select("no")))
+        assertTrue(question.allows(Answer.Text("ok")))
+        assertFalse(question.allows(Answer.Text("   ")))
+        assertFalse(question.allows(Answer.Text("字".repeat(1400))))
+        assertFalse(question.allows(Answer.Cancel))
+    }
+
+    @Test
+    fun projectStartBindsFilesToVerifiedScopeAndContinuationInheritsProject() = runBlocking {
+        val image = Attachment("abc", "image.png", "image/png", 3, "p")
+        val receipt = """{"sessionId":"demo-session","turnId":"turn","status":"accepted"}"""
+        assertEquals(FORBIDDEN, assertFailsWith<TalosException> {
+            gateway.send("demo-session", "r1", "", true, "other", listOf(image))
+        }.reason)
+        assertEquals(0, server.requestCount)
+        success("""{"file":{"fileId":"abc","originalFilename":"image.png","mimeType":"image/png","sizeBytes":3,
+            "scope":{"type":"project","projectId":"p"}}}""")
+        success(receipt)
+        gateway.send("demo-session", "r2", "", true, "p", listOf(image))
+        assertEquals("/v1/files/abc", request().path)
+        val body = decode<JsonObject>(request().body.readUtf8())
+        assertEquals("p", body.required("projectId"))
+        assertEquals("abc", body.obj("input")["content"]!!.jsonArray.single().jsonObject.required("fileId"))
+        success(receipt)
+        gateway.send("demo-session", "r3", "follow up", false, "p")
+        assertFalse(decode<JsonObject>(request().body.readUtf8()).containsKey("projectId"))
+    }
+
+    @Test
+    fun sessionFilesVerifyOwnershipAndSeparateSavedArtifactsFromUploads() = runBlocking {
+        val session = """{"session":{"id":"s","nodeId":"demo-mac","userId":"actor","projectId":"p"}}"""
+        val entry = decode<JsonObject>(file).obj("file")
+        success(session)
+        success("""{"data":[{"status":"missing"},{"status":"saved","file":$entry,"title":"Notes","createdAt":30}]}""")
+        val artifact = gateway.sessionFiles(SessionFileCategory.PUBLISHED, "s", "p").items.single()
+        assertEquals("Notes", artifact.title)
+        assertEquals(30L, artifact.createdAt)
+        assertEquals("/v1/sessions/s?passive=true", request().path)
+        assertEquals("/v1/artifacts?sessionId=s&limit=50", request().path)
+        success(session)
+        val upload = JsonObject(entry + ("createdAt" to JsonPrimitive(10)))
+        success("""{"data":[$upload],"nextCursor":"more"}""")
+        val page = gateway.sessionFiles(SessionFileCategory.UPLOADS, "s", "p")
+        assertEquals("more", page.nextCursor)
+        assertEquals(artifact.file, page.items.single().file)
+        assertEquals("/v1/sessions/s?passive=true", request().path)
+        assertEquals("/v1/files?sessionId=s&attachmentsOnly=true&limit=50", request().path)
+        success("""{"data":[],"nextCursor":"more"}""")
+        assertEquals(INVALID_RESPONSE, assertFailsWith<TalosException> {
+            gateway.sessionFiles(SessionFileCategory.UPLOADS, "s", "p", page.nextCursor)
+        }.reason)
+        assertEquals("more", request().requestUrl?.queryParameter("cursor"))
+        success(session)
+        assertEquals(FORBIDDEN, assertFailsWith<TalosException> {
+            gateway.sessionFiles(SessionFileCategory.PUBLISHED, "s", "other")
+        }.reason)
+    }
+
+    @Test
+    fun computerPickerKeepsPersonalFilesAndOnlyTheSelectedProject() = runBlocking {
+        val project = decode<JsonObject>(file).obj("file")
+        val personal = JsonObject(project + mapOf(
+            "fileId" to JsonPrimitive("my"),
+            "scope" to buildJsonObject { put("type", "personal") },
+        ))
+        val foreign = JsonObject(project + ("scope" to buildJsonObject {
+            put("type", "project")
+            put("projectId", "other")
+        }))
+        val data = """{"data":[$personal,$foreign,$project,$personal],"nextCursor":"more"}"""
+        success(data)
+        val page = gateway.computerFiles("p")
+        assertEquals(listOf("my", "f"), page.files.map { it.id })
+        assertEquals("more", page.nextCursor)
+        assertEquals("/v1/files?limit=100", request().path)
+        success(data)
+        assertEquals("my", gateway.computerFiles(null).files.single().id)
+        assertEquals("personal", request().requestUrl?.queryParameter("scope"))
     }
 }

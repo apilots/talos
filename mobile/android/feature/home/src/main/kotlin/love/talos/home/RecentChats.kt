@@ -38,8 +38,13 @@ internal fun RecentChats(
     onRefresh: () -> Unit,
     onMore: () -> Unit,
     onOpen: (SessionSummary) -> Unit,
+    projects: ProjectState,
+    shortcuts: ProjectActions? = null,
 ) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 84.dp)) {
+        if (shortcuts != null) {
+            item { ProjectShortcuts(projects, shortcuts, onRefresh) }
+        }
         item {
             Box(Modifier.heightIn(min = 44.dp).padding(horizontal = 22.dp), contentAlignment = Alignment.CenterStart) {
                 Text(stringResource(R.string.home_recent), Modifier.semantics { heading() }, fontSize = 15.sp,
@@ -47,7 +52,10 @@ internal fun RecentChats(
             }
         }
         items(sessions, key = { it.id }) { session ->
-            ChatRow(session) { onOpen(session) }
+            val project = session.projectId?.let { id ->
+                projects.rows.find { it.id == id }?.name ?: stringResource(R.string.project_chat)
+            }
+            ChatRow(session, project) { onOpen(session) }
         }
         item {
             Column(
@@ -81,7 +89,7 @@ internal fun RecentChats(
 }
 
 @Composable
-private fun ChatRow(session: SessionSummary, onOpen: () -> Unit) {
+private fun ChatRow(session: SessionSummary, project: String?, onOpen: () -> Unit) {
     val chat = stringResource(R.string.home_chat)
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen)
@@ -101,7 +109,7 @@ private fun ChatRow(session: SessionSummary, onOpen: () -> Unit) {
                 } else {
                     Icon(Icons.Outlined.ChatBubbleOutline, null, Modifier.size(14.dp), tint = TalosColors.muted)
                 }
-                Text(chat, fontSize = 13.sp, lineHeight = 20.sp, color = TalosColors.muted,
+                Text(project ?: chat, fontSize = 13.sp, lineHeight = 20.sp, color = TalosColors.muted,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }

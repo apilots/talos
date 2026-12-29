@@ -9,7 +9,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -19,7 +21,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import love.talos.sdk.Snapshot
+import love.talos.sdk.*
 import love.talos.ui.ProviderIcon
 import love.talos.ui.TalosColors
 
@@ -44,7 +46,23 @@ fun ChatScreen(
     modifier: Modifier = Modifier,
     pendingText: String? = null,
     canRetry: Boolean = true,
+    attachments: List<Attachment> = emptyList(),
+    uploadAttachment: suspend (String, ByteArray) -> Attachment = { _, _ -> error("No upload handler") },
+    loadAttachment: suspend (Attachment) -> ByteArray = { error("No download handler") },
+    resolveAttachment: suspend (String) -> Attachment = { error("No file handler") },
+    computerFiles: (suspend (String?) -> AttachmentPage)? = null,
+    sessionFiles: (suspend (SessionFileCategory, String?) -> SessionFilesPage)? = null,
+    onAttach: (Attachment) -> Unit = {},
+    onRemoveAttachment: (Attachment) -> Unit = {},
+    onUploadBusy: (Boolean) -> Unit = {},
+    submitting: Boolean = false,
+    unconfirmedAction: PendingAction? = null,
+    onAnswer: (PendingAction, Answer) -> Unit = { _, _ -> },
 ) {
+    var filesOpen by remember { mutableStateOf(false) }
+    if (filesOpen && !isNew && sessionFiles != null) {
+        SessionFilesSheet(sessionFiles, loadAttachment, resolveAttachment) { filesOpen = false }
+    }
     val active = snapshot?.activeTurnId != null
     val cancelling = stopping || snapshot?.cancelling == true
     val ready = !loading && !offline && !sending && !cancelling
@@ -54,11 +72,12 @@ fun ChatScreen(
         ?: stringResource(R.string.chat_new)
 
     Column(modifier.fillMaxSize().background(TalosColors.base).safeDrawingPadding()) {
-        ChatHeader(displayTitle, computer, !offline && !loading && error == null, onBack)
+        ChatHeader(displayTitle, computer, !offline && !loading && error == null, onBack,
+            if (isNew || sessionFiles == null) null else ({ filesOpen = true }))
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
             when {
                 !snapshot?.messages.isNullOrEmpty() || pendingText != null ->
-                    Transcript(snapshot?.messages.orEmpty(), provider, pendingText, sending)
+                    Transcript(snapshot?.messages.orEmpty(), provider, pendingText, sending, loadAttachment, resolveAttachment)
                 isNew -> Welcome(provider)
                 snapshot != null && !active && !loading ->
                     Text(stringResource(R.string.chat_empty), color = TalosColors.muted)
@@ -79,6 +98,8 @@ fun ChatScreen(
                         }
                     }
                 }
+                snapshot?.waitingForInput == true && !cancelling && snapshot.pendingAction != null ->
+                    ApprovalCard(checkNotNull(snapshot.pendingAction), submitting, unconfirmedAction != null, onAnswer)
                 snapshot?.waitingForInput == true && !cancelling ->
                     Text(stringResource(R.string.chat_waiting), Modifier.status(), color = TalosColors.gold)
                 active || cancelling -> FilledTonalButton(
@@ -93,10 +114,6 @@ fun ChatScreen(
                     Spacer(Modifier.width(6.dp))
                     Text(stringResource(if (cancelling) R.string.chat_stopping else R.string.chat_stop))
                 }
-                snapshot?.interrupted == true ->
-                    Text(stringResource(R.string.chat_interrupted), color = TalosColors.muted, fontSize = 14.sp)
-                snapshot?.lastTurnFailed == true ->
-                    Text(stringResource(R.string.chat_failed), Modifier.status(), color = TalosColors.dim)
             }
             ChatComposer(
                 draft = draft,
@@ -107,6 +124,14 @@ fun ChatScreen(
                 canSend = ready && problem == null && !active && (isNew || snapshot != null) && pendingText == null,
                 onDraft = onDraft,
                 onSend = onSend,
+                attachments = attachments,
+                uploadAttachment = uploadAttachment,
+                loadAttachment = loadAttachment,
+                resolveAttachment = resolveAttachment,
+                computerFiles = computerFiles,
+                onAttach = onAttach,
+                onRemoveAttachment = onRemoveAttachment,
+                onUploadBusy = onUploadBusy,
             )
         }
     }
@@ -115,7 +140,7 @@ fun ChatScreen(
 internal fun Modifier.status() = semantics { liveRegion = LiveRegionMode.Polite }
 
 @Composable
-private fun ChatHeader(title: String, computer: String, online: Boolean, onBack: () -> Unit) {
+private fun ChatHeader(title: String, computer: String, online: Boolean, onBack: () -> Unit, onFiles: (() -> Unit)?) {
     Box(
         Modifier.fillMaxWidth().padding(horizontal = 15.dp).heightIn(min = 65.dp).padding(bottom = 5.dp),
         contentAlignment = Alignment.Center,
@@ -124,6 +149,23 @@ private fun ChatHeader(title: String, computer: String, online: Boolean, onBack:
             Box(Modifier.size(44.dp).background(TalosColors.light, CircleShape), contentAlignment = Alignment.Center) {
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, stringResource(R.string.chat_back),
                     Modifier.size(28.dp), tint = TalosColors.ink)
+            }
+        }
+        if (onFiles != null) {
+            var menu by remember { mutableStateOf(false) }
+            Box(Modifier.align(Alignment.CenterEnd)) {
+                IconButton(onClick = { menu = true }) {
+                    Box(Modifier.size(44.dp).background(TalosColors.light, CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.MoreHoriz, stringResource(R.string.chat_more), tint = TalosColors.ink)
+                    }
+                }
+                DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.session_files_title)) },
+                        leadingIcon = { Icon(Icons.Default.Folder, null) },
+                        onClick = { menu = false; onFiles() },
+                    )
+                }
             }
         }
         Column(

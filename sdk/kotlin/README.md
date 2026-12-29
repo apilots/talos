@@ -12,22 +12,35 @@ before saving it. A restored credential also needs verification.
 A Computer client binds one credential and one node for its lifetime.
 Cancel its consumers on account or Computer changes.
 
-## Ordinary text chat
+## Ordinary and project sessions
 
 - `recent(cursor)` returns one page of ordinary sessions for this Computer.
+  Use `allRecent` for the mixed list and `projectSessions` for one project.
+  Use `projects` and `directory` to check the project and its directory.
   Treat a failed page as unavailable. Keep the previous page and cursor.
 - `observe(sessionId)` emits a full snapshot of the latest 20 completed
   turns and the active turn, then updates while running. Each emission
-  replaces the previous snapshot. Only user and assistant text is projected.
+  replaces the previous snapshot. Messages include attachments, activity
+  and final-answer metrics when available. Only resolve a pending action
+  against its original session, turn, input and request contents.
   On interruption, start a new collection to rebuild from server state.
-- Generate and persist the session ID, request ID and exact text before
-  `send`. New sessions use the kernel provider with inherited model and
+- Generate and persist the session ID, request ID and text and files before
+  `send`. New sessions bind the optional project and use the kernel provider with inherited model and
   permission defaults. Continuations omit the provider. A transport error
   leaves admission uncertain. Reconcile against history before attempting
   an explicit retry with identical arguments. Never treat admission as
   completion.
 - `stop` targets the exact active turn. A cancelled observation only closes
   the subscription. Check the returned outcome before reporting cleanup.
+
+## Files
+
+Use `uploadAttachment` or `computerFiles` to stage files, then pass the
+same metadata to `send`. A failed preflight is distinguished from an
+uncertain admission via `TalosException.attachmentCheckFailed`.
+Use `sessionFiles` with separate cursors for uploads and saved artifacts.
+Resolve history references with `attachment`. `loadAttachment` validates
+the preview, bounds its size and closes its lease even on cancellation.
 
 See the [mobile contract](../../mobile/contracts/README.md) for lifecycle
 and identity rules. From `mobile/android`, run `./gradlew :sdk:test` for

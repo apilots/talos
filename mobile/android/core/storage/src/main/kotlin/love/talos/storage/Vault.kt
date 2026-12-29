@@ -11,12 +11,12 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import love.talos.sdk.Credential
+import love.talos.sdk.*
 import org.json.JSONArray
 import org.json.JSONObject
 
 class Draft(val text: String = "", val requestId: String? = null, val sessionId: String? = null,
-            val acceptedTurn: String? = null)
+            val acceptedTurn: String? = null, val files: List<Attachment> = emptyList())
 
 interface Vault {
     suspend fun credential(): Credential?
@@ -77,14 +77,16 @@ class DeviceVault(context: Context) : Vault {
     override suspend fun read(user: String, computer: String, session: String?) = withContext(io) {
         get(route(user, computer, session))?.let {
             Draft(it.getString("text"), it.optString("request").ifEmpty { null },
-                it.optString("session").ifEmpty { null }, it.optString("turn").ifEmpty { null })
+                it.optString("session").ifEmpty { null }, it.optString("turn").ifEmpty { null },
+                decodeAttachments(it.optString("files").ifEmpty { null }))
         } ?: Draft()
     }
 
     override suspend fun write(user: String, computer: String, session: String?, draft: Draft) = withContext(io) {
-        val data = if (draft.text.isEmpty() && draft.requestId == null) null
+        val data = if (draft.text.isEmpty() && draft.requestId == null && draft.files.isEmpty()) null
             else JSONObject().put("text", draft.text).put("request", draft.requestId)
                 .put("session", draft.sessionId).put("turn", draft.acceptedTurn)
+                .put("files", encodeAttachments(draft.files))
         put(route(user, computer, session), data)
     }
 

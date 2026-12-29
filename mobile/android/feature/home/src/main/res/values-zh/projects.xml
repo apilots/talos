@@ -1,0 +1,32 @@
+<resources>
+    <string name="project_chat">项目会话</string>
+    <string name="project_frequent">常用项目</string>
+    <string name="project_all">全部项目</string>
+    <string name="project_loading">正在获取项目…</string>
+    <string name="project_failed">无法确认项目状态。</string>
+    <string name="project_unavailable">不可用</string>
+    <plurals name="project_count">
+        <item quantity="other">%1$d 个会话</item>
+    </plurals>
+    <string name="project_rename">重命名项目</string>
+    <string name="project_back">返回</string>
+    <string name="project_list">项目</string>
+    <string name="project_refresh">刷新项目</string>
+    <string name="project_add">添加项目</string>
+    <string name="project_new">在 %1$s 中新建会话</string>
+    <string name="project_check">项目目录不可用，请在电脑上检查。</string>
+    <string name="project_search">搜索项目或目录</string>
+    <string name="project_empty">点右上角加号，添加电脑上的已有目录。</string>
+    <string name="project_no_matches">没有匹配的项目</string>
+    <string name="project_path">电脑上的目录</string>
+    <string name="project_browse">浏览电脑目录</string>
+    <string name="project_optional">项目名称（可选）</string>
+    <string name="project_name">项目名称</string>
+    <string name="project_unreadable">请确认电脑上的目录存在，并且允许读取。</string>
+    <string name="project_duplicate">这个目录已添加，请在全部项目中打开。</string>
+    <string name="project_unknown">未能确认更改。请关闭后刷新项目。</string>
+    <string name="project_save">保存</string>
+    <string name="project_root">返回主目录</string>
+    <string name="project_parent">上一级目录</string>
+    <string name="project_select">选择当前目录</string>
+</resources>

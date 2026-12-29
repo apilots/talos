@@ -26,19 +26,39 @@ internal class MemoryVault : Vault {
 internal class TestGateway : Gateway {
     val requests = mutableListOf<Pair<String, String>>()
     var loseResponse = false
+    var staleFile = false
     var running = false
     var streams = 0
     var stopped: Pair<String, String>? = null
     private var messages = emptyList<Message>()
     override suspend fun recent(cursor: String?) = SessionPage(emptyList(), null)
-    override suspend fun send(sessionId: String, requestId: String, text: String, newSession: Boolean): Admission {
+    override suspend fun projects(): List<SessionProject> = emptyList()
+    override suspend fun projectSessions(projectId: String, cursor: String?) = recent(cursor)
+    override suspend fun allRecent(cursor: String?) = recent(cursor)
+    override suspend fun directory(path: String?): ProjectDirectory = error("unused")
+    override suspend fun createProject(name: String, directory: String): SessionProject = error("unused")
+    override suspend fun renameProject(projectId: String, name: String): SessionProject = error("unused")
+    val decisions = mutableListOf<Pair<PendingAction, Answer>>()
+    var action: PendingAction? = null
+    var sentFiles = emptyList<Attachment>()
+    var sentProject: String? = null
+    override suspend fun resolve(action: PendingAction, answer: Answer) {
+        decisions += action to answer
+        this.action = null
+        running = false
+    }
+    override suspend fun send(sessionId: String, requestId: String, text: String, newSession: Boolean,
+                              projectId: String?, attachments: List<Attachment>): Admission {
+        if (staleFile) throw TalosException(TalosException.Reason.INVALID_RESPONSE, attachmentCheckFailed = true)
+        sentFiles = attachments
+        sentProject = projectId
         requests.add(sessionId to requestId)
         if (loseResponse) throw TalosException(TalosException.Reason.NETWORK)
         messages = messages + Message(requestId, requestId, true, text)
         return Admission(requestId, AdmissionStatus.ACCEPTED)
     }
     override suspend fun snapshot(sessionId: String) =
-        Snapshot(messages, if (running) messages.last().turnId else null, false, false, false)
+        Snapshot(messages, if (running) messages.last().turnId else null, action != null, false, false, pendingAction = action)
     override fun observe(sessionId: String) = flow {
         streams++
         try {
@@ -59,6 +79,34 @@ class ConversationTest {
     private val gateway = TestGateway()
     private fun TestScope.open() = Conversation(backgroundScope, gateway, vault, "user", "mac", null) { fail() }
         .also { runCurrent() }
+
+    @Test fun staleUploadRestoresEditableDraftAndProjectDraftsDoNotLeak() = runTest {
+        val project = SessionProject("folder", "Project", "/folder", 0, true)
+        fun projectChat() = Conversation(backgroundScope, gateway, vault, "user", "mac", null, project) { fail() }
+            .also { runCurrent() }
+        val first = projectChat()
+        first.edit("review")
+        val file = Attachment("file", "a.png", "image/png", 23, project.id)
+        first.attach(file)
+        first.close()
+        runCurrent()
+        assertTrue(open().chat.value.files.isEmpty())
+        val restored = projectChat()
+        assertEquals(listOf(file), restored.chat.value.files)
+        gateway.staleFile = true
+        restored.send()
+        runCurrent()
+        assertEquals(Problem.SEND, restored.chat.value.problem)
+        assertEquals("review", restored.chat.value.draft)
+        assertEquals(listOf(file), restored.chat.value.files)
+        restored.remove(file)
+        gateway.staleFile = false
+        restored.send()
+        runCurrent()
+        assertEquals(project.id, gateway.sentProject)
+        assertTrue(gateway.sentFiles.isEmpty())
+        assertEquals(1, gateway.requests.size)
+    }
 
     @Test fun admissionAndFollowUpClearTheirOwnDrafts() = runTest {
         val chat = open()

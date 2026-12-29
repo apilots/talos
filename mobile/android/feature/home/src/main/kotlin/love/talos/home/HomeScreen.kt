@@ -44,7 +44,16 @@ fun HomeScreen(
     onMore: () -> Unit,
     onOpen: (SessionSummary) -> Unit,
     onNew: () -> Unit,
+    projects: ProjectState,
+    actions: ProjectActions,
 ) {
+    if (projects.catalog || projects.opened != null) {
+        BackHandler { actions.leaveProject() }
+        ProjectScreen(computer, projects, actions, onRefresh, onNew) {
+            RecentChats(sessions, loading, failed, hasMore, false, onRefresh, onMore, onOpen, projects)
+        }
+        return
+    }
     var account by remember(username) { mutableStateOf(false) }
     var search by remember(username, computer) { mutableStateOf<String?>(null) }
     BackHandler(enabled = search != null && !account) { search = null }
@@ -67,7 +76,8 @@ fun HomeScreen(
                 if (query.isEmpty()) sessions else sessions.filter { it.title.contains(query, ignoreCase = true) }
             }
             key(username, computer, query) {
-                RecentChats(matches, loading, failed, hasMore, query.isNotEmpty(), onRefresh, onMore, onOpen)
+                RecentChats(matches, loading, failed, hasMore, query.isNotEmpty(), onRefresh, onMore, onOpen,
+                    projects, actions.takeIf { search == null })
             }
         }
         FloatingActionButton(

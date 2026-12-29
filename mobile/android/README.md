@@ -31,9 +31,14 @@ Keep screenshots and local test scripts under the repository's `output/`.
   from the background checks access and reloads server state. A cold start
   verifies the saved credential and returns to Computer selection.
 - `:feature:account` owns login, device authorization, directory and offline
-  guidance. `:feature:home` shows ordinary sessions with pagination and
-  title search over loaded pages. `:feature:sessions` shows text history,
-  streaming updates, follow-ups and stop. System Back closes the current view.
+  guidance. `:feature:home` lists recent chats and projects. It uses the
+  selected Computer's directory browser for project creation and supports
+  project renaming, scoped chat lists and continuation from recent chats.
+- `:feature:sessions` renders CommonMark and tables, grouped tool activity,
+  reasoning, server-issued approval and question cards, and file previews.
+  Add images via the photo picker or camera, select documents via the
+  system picker, or reuse a Computer file. The session menu shows saved
+  artifacts and uploaded files separately or together.
 - `:core:designsystem` shares colors, provider artwork and avatars. English
   and Simplified Chinese resources follow Android locale and light/dark mode.
 - `:core:storage` protects the credential, scoped drafts and pending sends
@@ -43,10 +48,11 @@ Keep screenshots and local test scripts under the repository's `output/`.
   Gateway, SSE and wire projections. The app persists a request identity
   before sending and never automatically resubmits an uncertain admission.
 
-This first slice uses the server's model and permission defaults. It shows
-the last 20 completed turns and the active turn. Project and team sessions,
-attachments, detailed tool timelines, approval controls and automation are
-outside this slice. Continue a turn waiting for approval on the computer.
+New chats inherit the server's model and permissions. The transcript
+loads the latest 20 completed turns and the active turn. Attachment upload
+and model input support are independent. The server can keep an upload
+even when the selected model rejects the input. Camera capture needs a
+camera app. Team sessions and automation are outside this scope.
 
 See the [mobile standard](../STANDARD.md), [client contract](../contracts/README.md)
 and [delivery gates](../../spec/feat-072-talos-mobile/design.md).

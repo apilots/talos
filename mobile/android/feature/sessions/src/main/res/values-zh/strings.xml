@@ -11,12 +11,11 @@
     <string name="chat_stopping">正在停止</string>
     <string name="chat_running">运行中</string>
     <string name="chat_waiting">请在电脑端处理此请求</string>
-    <string name="chat_failed">上次执行失败。</string>
     <string name="chat_message">发送给 Talos…</string>
     <string name="chat_send">发送</string>
     <string name="chat_sending">正在发送…</string>
     <string name="chat_pending">送达状态未确认</string>
     <string name="chat_provider">Agent Provider，%1$s</string>
     <string name="chat_user">你</string>
-    <string name="chat_interrupted">已停止</string>
+    <string name="attach_model_unsupported">当前模型不支持此附件。</string>
 </resources>

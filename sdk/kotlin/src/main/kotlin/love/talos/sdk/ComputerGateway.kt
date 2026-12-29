@@ -12,6 +12,7 @@ private class Row(
     val id: String,
     val userId: String,
     val nodeId: String,
+    val projectId: String? = null,
     val boundAgentId: String? = null,
     val sessionKind: String = "standard",
     val title: String,
@@ -24,15 +25,34 @@ internal class ComputerGateway(
     private val http: Transport,
     private val userId: String,
     private val nodeId: String,
-) : Gateway {
-    override suspend fun recent(cursor: String?): SessionPage {
-        val query = mapOf("nodeId" to nodeId, "withoutProject" to "true", "limit" to "20", "after" to cursor)
+) : Gateway, AttachmentGateway by ComputerAttachments(http, userId) {
+    override suspend fun resolve(action: PendingAction, answer: Answer) = http.respond(action, answer)
+
+    private val projects = Projects(http, nodeId)
+
+    override suspend fun projects() = projects.list()
+    override suspend fun directory(path: String?) = projects.directory(path)
+    override suspend fun createProject(name: String, directory: String) = projects.create(name, directory)
+    override suspend fun renameProject(projectId: String, name: String) = projects.rename(projectId, name)
+    override suspend fun recent(cursor: String?) = sessions(cursor, ordinaryOnly = true)
+    override suspend fun allRecent(cursor: String?) = sessions(cursor)
+    override suspend fun projectSessions(projectId: String, cursor: String?): SessionPage {
+        if (projectId.isBlank()) fail(INVALID_REQUEST)
+        return sessions(cursor, projectId)
+    }
+
+    private suspend fun sessions(cursor: String?, projectId: String? = null, ordinaryOnly: Boolean = false): SessionPage {
+        val query = mapOf("nodeId" to nodeId, "withoutProject" to if (ordinaryOnly) "true" else null,
+            "projectId" to projectId, "limit" to "20", "after" to cursor)
         val page = http.get("v1/sessions", query).read<Rows>()
         val rows = page.sessions.mapNotNull {
             if (it.userId != userId || it.nodeId != nodeId) fail(FORBIDDEN)
+            if (projectId != null && it.projectId != projectId) fail(FORBIDDEN)
+            if (it.projectId?.isBlank() == true) fail()
             if (it.boundAgentId != null || it.sessionKind != "standard") return@mapNotNull null
             validateSession(it.id)
-            SessionSummary(it.id, it.title, it.lastActivity, it.hasActiveTurn, it.providerKind)
+            SessionSummary(it.id, it.title, it.lastActivity, it.hasActiveTurn, it.providerKind,
+                projectId = if (ordinaryOnly) null else it.projectId)
         }
         if (page.nextCursor != null && (page.nextCursor.isBlank() || page.nextCursor == cursor)) fail()
         return SessionPage(rows, page.nextCursor)
@@ -51,22 +71,33 @@ internal class ComputerGateway(
         if (sessionId.isBlank() || sessionId == "." || sessionId == "..") fail(INVALID_REQUEST)
     }
 
-    override suspend fun send(sessionId: String, requestId: String, text: String, newSession: Boolean): Admission {
+    override suspend fun send(sessionId: String, requestId: String, text: String, newSession: Boolean,
+                              projectId: String?, attachments: List<Attachment>): Admission {
         validateSession(sessionId)
-        if (text.isBlank()) fail(INVALID_REQUEST)
+        if (text.isBlank() && attachments.isEmpty()) fail(INVALID_REQUEST)
+        if (projectId?.isBlank() == true || attachments.distinctBy { it.id }.size != attachments.size) fail(INVALID_REQUEST)
+        try {
+            for (file in attachments) {
+                if ((file.projectId != null && file.projectId != projectId) || attachment(file.id, projectId) != file) fail(FORBIDDEN)
+            }
+        } catch (e: TalosException) {
+            throw TalosException(e.reason, e.code, attachmentCheckFailed = true)
+        }
         val body = buildJsonObject {
             put("nodeId", nodeId)
             put("sessionId", sessionId)
             put("clientRequestId", requestId)
             if (newSession) put("providerKind", "kernel")
+            if (newSession && projectId != null) put("projectId", projectId)
             put("modelSelection", JsonNull)
             put("userPermissionMode", JsonNull)
             putJsonObject("input") {
                 putJsonArray("content") {
-                    addJsonObject {
+                    if (text.isNotBlank()) addJsonObject {
                         put("type", "text")
                         put("text", text)
                     }
+                    addAttachments(attachments)
                 }
             }
         }

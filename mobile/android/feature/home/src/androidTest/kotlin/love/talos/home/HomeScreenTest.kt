@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import love.talos.sdk.SessionProject
 import love.talos.sdk.SessionSummary
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -23,6 +24,17 @@ class HomeScreenTest {
 
     private fun label(id: Int) = InstrumentationRegistry.getInstrumentation().targetContext.getString(id)
 
+    private var projects by mutableStateOf(ProjectState())
+    private val actions = object : ProjectActions {
+        override fun showProjects() { projects = projects.copy(catalog = true) }
+        override fun openProject(project: SessionProject) { projects = projects.copy(opened = project) }
+        override fun leaveProject() { projects = projects.copy(opened = null) }
+        override fun editProject(project: SessionProject?) = error("unused")
+        override fun cancelEdit() = error("unused")
+        override fun saveProject(name: String, path: String) = error("unused")
+        override suspend fun browse(path: String?) = error("unused")
+    }
+
     private fun showHome() {
         compose.setContent {
             HomeScreen(
@@ -38,8 +50,27 @@ class HomeScreenTest {
                 onMore = { sessions = sessions + next },
                 onOpen = { opened = it },
                 onNew = {},
+                projects = projects,
+                actions = actions,
             )
         }
+    }
+
+    @Test
+    fun catalogSearchFindsDirectoriesBeyondTheThreeShortcuts() {
+        projects = ProjectState(rows = (1..4).map {
+            SessionProject("p$it", "Project $it", "/Folder$it", 5 - it, available = it != 4)
+        })
+        showHome()
+        compose.onNodeWithText("Project 3").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Project 4").assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.project_all)).performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("folder4")
+        compose.onNodeWithText("Project 3").assertDoesNotExist()
+        compose.onNodeWithText("Project 4").performClick()
+        compose.onNodeWithText(label(R.string.project_check)).assertIsDisplayed()
+        compose.onNodeWithText(running.title).performClick()
+        compose.runOnIdle { assertEquals(running, opened) }
     }
 
     @Test

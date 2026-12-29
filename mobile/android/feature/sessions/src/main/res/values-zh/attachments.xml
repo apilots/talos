@@ -1,0 +1,22 @@
+<resources>
+    <string name="attach_add">添加附件</string>
+    <string name="attach_photos">照片</string>
+    <string name="attach_camera">拍照</string>
+    <string name="attach_files">文件</string>
+    <string name="attach_uploading">上传中…</string>
+    <string name="attach_failed">无法上传 %1$s</string>
+    <string name="attach_limit">文件超过 20 MB 限制。</string>
+    <string name="attach_picker_failed">无法打开选择器。</string>
+    <string name="attach_remove">移除 %1$s</string>
+    <string name="attach_preview">预览 %1$s</string>
+    <string name="attach_error">无法预览</string>
+    <string name="attach_large">文件过大，无法预览</string>
+    <string name="attach_close">关闭</string>
+    <string name="attach_open">用其他应用打开</string>
+    <string name="attach_no_viewer">没有可用的查看应用。</string>
+    <string name="attach_page">%1$d / %2$d</string>
+    <string name="chat_more">更多操作</string>
+    <string name="attach_computer">电脑上的文件</string>
+    <string name="attach_unsupported">这台电脑不接受 %1$s 的文件格式。</string>
+    <string name="attach_unknown">附件</string>
+</resources>

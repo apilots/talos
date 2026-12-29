@@ -1,0 +1,23 @@
+<resources>
+    <string name="approval_unconfirmed">Could not verify your response. Check the request before trying again.</string>
+    <string name="approval_submitting">Submitting…</string>
+    <string name="approval_command">Run this command?</string>
+    <string name="approval_bypass">Run outside the sandbox?</string>
+    <string name="approval_risky">Allow this risky command?</string>
+    <string name="approval_network">Allow network access?</string>
+    <string name="approval_read">Read outside the workspace?</string>
+    <string name="approval_write">Write outside the workspace?</string>
+    <string name="approval_send">Send to another chat?</string>
+    <string name="approval_forward">Forward to another chat?</string>
+    <string name="approval_yes">Confirm allow</string>
+    <string name="approval_no">Confirm denial</string>
+    <string name="approval_allow">Allow once</string>
+    <string name="approval_deny">Deny</string>
+    <string name="approval_cancel">Cancel request</string>
+    <string name="approval_confirm_cancel">Confirm cancellation</string>
+    <string name="approval_question">Answer needed</string>
+    <string name="approval_always">Always allow</string>
+    <string name="approval_never">Always deny</string>
+    <string name="approval_answer">Enter your answer</string>
+    <string name="approval_submit">Confirm</string>
+</resources>
