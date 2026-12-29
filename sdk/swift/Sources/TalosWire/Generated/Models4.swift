@@ -949,7 +949,7 @@ extension GatewaySchema {
         case accountStatus(status: AgentAccountStatus)
         case nativeHistory(messages: [NativeHistoryMessage])
         case exchange(items: [AgentExchangeMessage])
-        case delegations(items: [AgentDelegation])
+        case delegations(completedIds: GatewayField<[String]> = .absent, items: [AgentDelegation])
         case backgroundWork(items: [AgentWorkItem])
         case cancelWork(item: AgentWorkItem)
         public init(from decoder: Decoder) throws {
@@ -958,7 +958,7 @@ extension GatewaySchema {
             case "accountStatus": self = .accountStatus(status: try box.decode(AgentAccountStatus.self, forKey: "status"))
             case "nativeHistory": self = .nativeHistory(messages: try box.decode([NativeHistoryMessage].self, forKey: "messages"))
             case "exchange": self = .exchange(items: try box.decode([AgentExchangeMessage].self, forKey: "items"))
-            case "delegations": self = .delegations(items: try box.decode([AgentDelegation].self, forKey: "items"))
+            case "delegations": self = .delegations(completedIds: try box.decode(GatewayField<[String]>.self, forKey: "completedIds"), items: try box.decode([AgentDelegation].self, forKey: "items"))
             case "backgroundWork": self = .backgroundWork(items: try box.decode([AgentWorkItem].self, forKey: "items"))
             case "cancelWork": self = .cancelWork(item: try box.decode(AgentWorkItem.self, forKey: "item"))
             default: throw DecodingError.dataCorruptedError(forKey: "type", in: box, debugDescription: "Unknown SessionActivityResponse variant")
@@ -976,9 +976,10 @@ extension GatewaySchema {
             case .exchange(let v0):
                 try box.encode("exchange", forKey: "type")
                 try box.encode(v0, forKey: "items")
-            case .delegations(let v0):
+            case .delegations(let v0, let v1):
                 try box.encode("delegations", forKey: "type")
-                try box.encode(v0, forKey: "items")
+                try box.encode(v0, forKey: "completedIds")
+                try box.encode(v1, forKey: "items")
             case .backgroundWork(let v0):
                 try box.encode("backgroundWork", forKey: "type")
                 try box.encode(v0, forKey: "items")

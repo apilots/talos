@@ -203,6 +203,46 @@ async fn test_retry_turn_rejects_running_active_turn() {
 }
 
 #[tokio::test]
+async fn withdraw_steer_uses_saved_session_identity_and_replays_the_receipt() {
+    let identity = AgentTurnRef::new("mock-session", "running");
+    let (state, _, store) = state_with_journal(TestStateConfig {
+        execution_fixture: Some(
+            running_agent_events(&identity.session_id, &identity.turn_id).await,
+        ),
+        ..Default::default()
+    })
+    .await;
+    let scope = store
+        .session_scope(&identity.session_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!scope.workspace.root.as_os_str().is_empty());
+    let checkpoint = store.checkpoint(&identity).await.unwrap().unwrap();
+    talos_store::test_fixtures::admit_steer(&store, &scope, &identity, checkpoint, "steer").await;
+    let mut events = state.event_service.subscribe_live_events();
+    let app = test_router(state);
+    let body = serde_json::json!({"identity": identity, "messageId": "steer", "clientRequestId": "withdraw"}).to_string();
+    let withdraw = || post_json(app.clone(), "/v1/turns/input/withdraw", body.clone(), None);
+    let response = withdraw().await;
+    let status = response.status();
+    let payload: Value = response_json(response).await;
+    assert_eq!(status, StatusCode::OK, "{payload}");
+    assert_eq!(payload["data"]["outcome"], "withdrawn");
+    assert_eq!(
+        payload["data"]["revision"],
+        events.try_recv().unwrap().event_seq
+    );
+    assert_eq!(response_json::<Value>(withdraw().await).await, payload);
+    assert!(events.try_recv().is_err());
+    assert!(store
+        .pending_steering(&scope, &[identity.turn_id], i64::MAX)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
 async fn submit_turn_input_handler_resumes_a_waiting_user_action() {
     let action = pending_dynamic_action("action-dynamic", "call-1", "Tool");
     let execution_fixture = waiting_agent_events("mock-session", "turn-dynamic", action).await;

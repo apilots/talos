@@ -413,6 +413,13 @@
     "scope": "none"
   },
   {
+    "wire": "turn/withdrawInput",
+    "verb": "POST",
+    "path": "/v1/turns/input/withdraw",
+    "mode": "json",
+    "scope": "none"
+  },
+  {
     "wire": "messageQueue/add",
     "verb": "POST",
     "path": "/v1/message-queue/add",

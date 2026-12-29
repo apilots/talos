@@ -278,6 +278,8 @@ function validateSystemNotice(notice: import("./generated/app-protocol").AgentSy
   if (!notice || !["info", "warning", "error"].includes(notice.level)) throw new Error("Invalid Talos notice level.");
   if (notice.content?.type === "error") {
     decodeApiError(notice.content.data);
+  } else if (notice.content?.type === "steeringWithdrawn") {
+    if (!notice.content.data || typeof notice.content.data !== "string") throw new Error("Invalid steering withdrawal.");
   } else if (notice.content?.type === "primaryOutcome") {
     const data = notice.content.data;
     if (!data || !["reply", "handoff", "activity", "failed", "stopped"].includes(data.kind)

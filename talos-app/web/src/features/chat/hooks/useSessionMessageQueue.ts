@@ -10,6 +10,10 @@ import type {
 
 import { MessageQueueSync } from "../message-queue-sync";
 import { getTalosClient } from "@/shared/api/client";
+import { createClientRequestId } from "@/shared/api/request-id";
+import { useAppStore } from "@/shared/store/app-store";
+import { activeContextCompaction } from "../timeline-state";
+import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
 import { apiErrorMessage, userVisibleError } from "@/shared/i18n/apiErrorMessage";
 
 export function useSessionMessageQueue(sessionId: string, pollWhileIdle = false) {
@@ -121,20 +125,31 @@ export function useSessionMessageQueue(sessionId: string, pollWhileIdle = false)
       applyMutation(async () => (await getTalosClient({ sessionId })).messageQueue.reorder({ sessionId, messageIds })),
     steer: (messageId: string, turnId: string) =>
       runQueueAction(
-        async () => (await getTalosClient({ sessionId })).turns.input({
-          identity: { sessionId, turnId },
-          input: { type: "queuedMessage", messageId },
-          clientRequestId: null,
-        }),
+        async () => {
+          const client = await clientForDispatch(sessionId);
+          return client.turns.input({
+            identity: { sessionId, turnId },
+            input: { type: "queuedMessage", messageId },
+            clientRequestId: createClientRequestId(),
+          });
+        },
         "Failed to steer queued message.",
       ),
     start: (messageId?: string) =>
       runQueueAction(
-        async () => (await getTalosClient({ sessionId })).messageQueue.start({
+        async () => (await clientForDispatch(sessionId)).messageQueue.start({
           sessionId,
           messageId: messageId ?? null,
         }),
         "Failed to start queued message.",
       ),
   };
+}
+
+async function clientForDispatch(sessionId: string) {
+  const client = await getTalosClient({ sessionId });
+  if (activeContextCompaction(useAppStore.getState().streams[sessionId])) {
+    throw new TalosApiError({ code: AppProtocol.ErrorCode.Conflict, message: "Context is compacting. Wait for it to finish before sending.", localization: null });
+  }
+  return client;
 }

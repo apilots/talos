@@ -4,7 +4,7 @@
 
 ## One boundary for reads and sends
 
-Enable the Kernel `session` Tool by default on the selected Computer. Resolve the live caller and call ID locally. Use [`send_message`](modules.md#subagent-calls) within an authorized parent/child tree and `session` for independent Standard roots. Only a running child accepts `send_message`. The Tool runs locally. Clients retain `session/list` and `session/history`. For [`session/send`](../../talos-rs/crates/orchestration/service/src/sessions/send.rs), authenticate the client, check access and use the same [local admission path](../../talos-rs/crates/orchestration/service/src/turns/tools/send.rs).
+Enable the Kernel `session` Tool by default on the selected Computer. Resolve the live caller and call ID locally. Use [`send_message`](modules.md#subagent-calls) within an authorized parent/child tree and `session` for independent Standard roots. Only a running descendant or the running direct parent accepts `send_message`. The Tool runs locally. Clients retain `session/list` and `session/history`. For [`session/send`](../../talos-rs/crates/orchestration/service/src/sessions/send.rs), authenticate the client, check access and use the same [local admission path](../../talos-rs/crates/orchestration/service/src/turns/tools/send.rs).
 
 Require the caller, forward source and destination to be independent Sessions on the same Computer and account. A direct client text send needs only the destination. Reject unknown bindings and cross-machine references. Never reroute.
 

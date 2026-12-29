@@ -119,7 +119,7 @@ async fn user_admission_reservation_blocks_progress_until_commit() {
         .await
         .unwrap();
     let (admission, reservation) = pipeline
-        .reserve_user_message(completed_user_message())
+        .reserve_input(completed_user_message(), false)
         .await
         .expect("reserve User admission");
 
@@ -155,13 +155,13 @@ async fn concurrent_user_admissions_share_one_ordered_reservation() {
         .await
         .unwrap();
     let (_, first) = pipeline
-        .reserve_user_message(completed_user_message())
+        .reserve_input(completed_user_message(), false)
         .await
         .unwrap();
     let mut next = completed_user_message();
     next.message_id = "message-user-2".into();
     let (second, committed) = tokio::join!(biased;
-        pipeline.reserve_user_message(next),
+        pipeline.reserve_input(next, false),
         first.commit()
     );
     committed.unwrap();
@@ -179,7 +179,7 @@ async fn dropped_user_admission_restores_reducer_sequence() {
         .await
         .unwrap();
     let (_, reservation) = pipeline
-        .reserve_user_message(completed_user_message())
+        .reserve_input(completed_user_message(), false)
         .await
         .expect("reserve User admission");
 
@@ -347,27 +347,38 @@ async fn model_boundary_waits_for_admission_and_seals_only_after_the_last_input(
         .await
         .unwrap();
     let (sender, mut receiver) = crate::SessionTurnInputReceiver::channel();
-    let first = completed_user_message();
+    let mut first = completed_user_message();
+    first.message_id = format!("{}first", AgentMessage::SUBAGENT_REPORT_PREFIX);
     let mut second = first.clone();
-    second.message_id = "second".into();
-    let (_, reservation) = pipeline.reserve_user_message(first.clone()).await.unwrap();
+    second.message_id = format!("{}second", AgentMessage::SUBAGENT_REPORT_PREFIX);
+    let (_, reservation) = pipeline.reserve_input(first.clone(), false).await.unwrap();
     let (tx, rx) = tokio::sync::oneshot::channel();
+    let pending = sender.pending_reports();
     let publish = sender
         .reserve(first.clone(), move |ack| {
             let _ = tx.send(ack);
         })
         .unwrap();
+    assert_eq!(*pending.borrow(), 0);
+    receiver.restore_deferred_reports(2);
+    assert_eq!(*pending.borrow(), 2);
     let (deliveries, ()) = tokio::join!(biased;
-        receiver.drain_admitted(&sink, |empty| empty),
+        receiver.drain_admitted(&sink, talos_run_control::InputBoundary::FinalAnswer),
         async {
             publish();
             reservation.commit().await.unwrap();
         }
     );
+    let (deliveries, has_steering) = deliveries.unwrap();
+    assert!(!has_steering);
     assert_eq!(deliveries.len(), 1);
     let delivery = deliveries.into_iter().next().unwrap();
     assert_eq!(delivery.input(), &first);
+    assert!(delivery.input().is_subagent_report());
+    assert_eq!(*pending.borrow(), 1);
     delivery.accept();
+    assert_eq!(*pending.borrow(), 0);
+    assert!(!sender.pending_reports().has_changed().unwrap());
     rx.await.unwrap().unwrap();
     let (tx, rx) = tokio::sync::oneshot::channel();
     sender
@@ -375,7 +386,13 @@ async fn model_boundary_waits_for_admission_and_seals_only_after_the_last_input(
             let _ = tx.send(ack);
         })
         .unwrap()();
-    drop(receiver.drain_admitted(&sink, |_| true).await);
+    drop(
+        receiver
+            .drain_admitted(&sink, talos_run_control::InputBoundary::Waiting)
+            .await
+            .unwrap(),
+    );
     assert!(rx.await.unwrap().is_err());
+    assert_eq!(*pending.borrow(), 0);
     assert!(sender.reserve(first, |_| {}).is_err());
 }

@@ -8,11 +8,12 @@ import { AgentSidebarRow } from "./AgentSidebarRow";
 import { AgentTeamPicker } from "./AgentTeamPicker";
 import { teamMembers, type useAgents } from "./queries";
 
-export function AgentSidebar({ selectedStatus, selected, onSelect, onCreate, createRef, agents, computers, query, setQuery, team, onTeam, onCreateTeam }: {
+export function AgentSidebar({ memberStatuses, selectedStatus, selected, onSelect, onCreate, createRef, agents, computers, query, setQuery, team, onTeam, onCreateTeam }: {
   agents: ReturnType<typeof useAgents>;
   computers: Pick<ReturnType<typeof useComputers>, "list" | "nodes">;
   query: string;
   setQuery: (value: string) => void;
+  memberStatuses?: ReadonlyMap<string, import("./agent-status").AgentActivityStatus>;
   selectedStatus?: import("./agent-status").AgentActivityStatus;
   selected?: AppProtocol.AgentRef;
   onSelect: (ref: AppProtocol.AgentRef) => void;
@@ -55,7 +56,10 @@ export function AgentSidebar({ selectedStatus, selected, onSelect, onCreate, cre
           <h2 className="px-2 text-xs text-muted">{t(group)}</h2>
           {rows.map(entry => {
             const active = selected?.nodeId === entry.agentRef.nodeId && selected.agentId === entry.agentRef.agentId;
-            return <AgentSidebarRow selectedStatus={active ? selectedStatus : undefined} active={active} agent={entry} key={entry.agentRef.agentId} onSelect={onSelect} />;
+            return <AgentSidebarRow
+              selectedStatus={active ? selectedStatus : memberStatuses?.get(entry.agentRef.agentId)}
+              computerAvailable={computer?.available} active={active} agent={entry}
+              key={entry.agentRef.agentId} onSelect={onSelect} />;
           })}
         </section> : null;
       })}

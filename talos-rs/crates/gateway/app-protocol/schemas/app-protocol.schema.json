@@ -67,6 +67,16 @@
             }
           ]
         },
+        "pendingSteering": {
+          "description": "Admitted inputs outside model-visible history, ordered by admission.",
+          "items": {
+            "$ref": "#/definitions/AgentMessage"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "state": {
           "allOf": [
             {
@@ -241,6 +251,16 @@
             "color": {
               "$ref": "#/definitions/AgentAvatarColor"
             },
+            "material": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/AgentAvatarMaterial"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "shape": {
               "$ref": "#/definitions/AgentAvatarShape"
             },
@@ -296,6 +316,16 @@
       ],
       "type": "string"
     },
+    "AgentAvatarMaterial": {
+      "enum": [
+        "flat",
+        "plush",
+        "sticker",
+        "matrix",
+        "jelly"
+      ],
+      "type": "string"
+    },
     "AgentAvatarShape": {
       "enum": [
         "orbit",
@@ -307,7 +337,27 @@
         "arch",
         "petal",
         "frame",
-        "wedge"
+        "wedge",
+        "ghost",
+        "cloud",
+        "octo",
+        "star",
+        "screen",
+        "pentagon",
+        "drop",
+        "triangle",
+        "soft",
+        "heart",
+        "talosCat",
+        "talosClassic",
+        "forestCourier",
+        "skyPilot",
+        "lightKeeper",
+        "potSprout",
+        "luckyCat",
+        "trailTanuki",
+        "lionDance",
+        "redPanda"
       ],
       "type": "string"
     },
@@ -685,6 +735,25 @@
     "AgentEventPayload": {
       "description": "Closed union of canonical Agent Turn lifecycle events.",
       "oneOf": [
+        {
+          "description": "Admission only. The user message enters the checkpoint at dispatch.",
+          "properties": {
+            "data": {
+              "$ref": "#/definitions/AgentMessage"
+            },
+            "type": {
+              "enum": [
+                "steeringSubmitted"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        },
         {
           "properties": {
             "data": {
@@ -6997,6 +7066,24 @@
           "properties": {
             "method": {
               "enum": [
+                "turn/withdrawInput"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/WithdrawTurnInputRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "turn/retry"
               ],
               "type": "string"
@@ -11103,6 +11190,9 @@
         "turn/start": {
           "$ref": "#/definitions/StartTurnResponse"
         },
+        "turn/withdrawInput": {
+          "$ref": "#/definitions/WithdrawTurnInputResponse"
+        },
         "user/current": {
           "$ref": "#/definitions/UserCurrentResponse"
         },
@@ -11255,6 +11345,7 @@
         "turn/interrupt",
         "turn/retry",
         "turn/start",
+        "turn/withdrawInput",
         "user/current",
         "workspace/doc/list",
         "workspace/doc/read",
@@ -18003,7 +18094,7 @@
       "type": "string"
     },
     "SendMessageResult": {
-      "description": "Accepted message delivery to one exact running child Turn.",
+      "description": "Accepted message delivery. `turn` identifies the receiver and `subagent` identifies the child on either side of the exchange.",
       "properties": {
         "accepted": {
           "type": "boolean"
@@ -18286,6 +18377,24 @@
             "method": {
               "enum": [
                 "timeline/metrics/updated"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/TimelineEventNotification"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "timeline/steering/submitted"
               ],
               "type": "string"
             },
@@ -18799,6 +18908,16 @@
         },
         {
           "properties": {
+            "completedIds": {
+              "description": "Successful public branches for reconciling a previously observed live list.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "items": {
               "items": {
                 "$ref": "#/definitions/AgentDelegation"
@@ -19315,6 +19434,16 @@
             "$ref": "#/definitions/TimelineEvent"
           },
           "type": "array"
+        },
+        "pendingSteering": {
+          "description": "Admitted inputs outside model-visible history, ordered by admission.",
+          "items": {
+            "$ref": "#/definitions/AgentMessage"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "precedingNotices": {
           "description": "Pre-admission notices in Timeline order, including failed earlier submissions.",
@@ -22041,6 +22170,24 @@
             },
             "type": {
               "enum": [
+                "steeringWithdrawn"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
                 "text"
               ],
               "type": "string"
@@ -24336,6 +24483,60 @@
       },
       "type": "object"
     },
+    "WithdrawTurnInputOutcome": {
+      "enum": [
+        "withdrawn",
+        "alreadyWithdrawn",
+        "alreadyDelivered",
+        "turnEnded"
+      ],
+      "type": "string"
+    },
+    "WithdrawTurnInputRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "clientRequestId": {
+          "type": "string"
+        },
+        "identity": {
+          "$ref": "#/definitions/AgentTurnRef"
+        },
+        "messageId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "clientRequestId",
+        "identity",
+        "messageId"
+      ],
+      "type": "object"
+    },
+    "WithdrawTurnInputResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "identity": {
+          "$ref": "#/definitions/AgentTurnRef"
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/definitions/WithdrawTurnInputOutcome"
+        },
+        "revision": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "identity",
+        "messageId",
+        "outcome",
+        "revision"
+      ],
+      "type": "object"
+    },
     "WorkspaceDocInfo": {
       "properties": {
         "content": {
@@ -25374,6 +25575,12 @@
     "user_current_response": {
       "$ref": "#/definitions/UserCurrentResponse"
     },
+    "withdraw_turn_input_request": {
+      "$ref": "#/definitions/WithdrawTurnInputRequest"
+    },
+    "withdraw_turn_input_response": {
+      "$ref": "#/definitions/WithdrawTurnInputResponse"
+    },
     "workspace_doc_list_response": {
       "$ref": "#/definitions/WorkspaceDocListResponse"
     },
@@ -25563,6 +25770,8 @@
     "trajectory_readtool_response",
     "trajectory_readturn_response",
     "user_current_response",
+    "withdraw_turn_input_request",
+    "withdraw_turn_input_response",
     "workspace_doc_list_response",
     "workspace_doc_read_response",
     "workspace_doc_write_response",

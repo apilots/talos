@@ -94,6 +94,7 @@ pub async fn run_general_turn_with_resume(
                 initial: crate::UserInput {
                     text: input.to_owned(),
                     file_ids: ctx.input.file_ids.clone(),
+                    ..Default::default()
                 },
                 selected: skill_options
                     .as_ref()
@@ -104,7 +105,7 @@ pub async fn run_general_turn_with_resume(
             None,
         ),
     };
-    let mut prepared = prepare_general_turn(
+    let prepared = prepare_general_turn(
         ctx,
         &mut context,
         agent_name,
@@ -118,9 +119,9 @@ pub async fn run_general_turn_with_resume(
         skill_options.clone(),
         registration,
         run_tasks,
+        inputs,
     )
     .await?;
-    prepared.inputs = inputs;
     let mut prompt_diagnostics = prepared.prompt_diagnostics.clone();
     if let Some(prompt_warning_state) = prepared
         .prompt_warning_state

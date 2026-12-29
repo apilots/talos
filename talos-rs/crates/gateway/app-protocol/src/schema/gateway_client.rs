@@ -170,6 +170,7 @@ fn http_route_spec(
         "fs/directory/create" => ("POST", "/v1/fs/directory", "json"),
         "turn/interrupt" => ("POST", "/v1/turns/interrupt", "json"),
         "turn/input" => ("POST", "/v1/turns/input", "json"),
+        "turn/withdrawInput" => ("POST", "/v1/turns/input/withdraw", "json"),
         "model/list" => ("GET", "/v1/models", "query"),
         "config/reload" => ("POST", "/v1/config/reload", "query"),
         "file/read" => ("GET", "/v1/files/{fileId}", "none"),

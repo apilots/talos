@@ -101,4 +101,4 @@ checks protocol behavior, not the performance or quality of a live model.
 Remove the temporary registration and containers after validation.
 
 See the [Android acceptance matrix](ACCEPTANCE.md), [mobile standard](../STANDARD.md), [client contract](../contracts/README.md)
-and [delivery gates](../../spec/feat-073-talos-mobile/design.md).
+and [delivery gates](../../spec/feat-074-talos-mobile/design.md).

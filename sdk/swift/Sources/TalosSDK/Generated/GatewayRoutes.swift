@@ -114,6 +114,7 @@ extension GatewayRoute {
     static let fsDirectoryCreate = GatewayRoute("POST", "/v1/fs/directory", .json, .computer)
     static let turnInterrupt = GatewayRoute("POST", "/v1/turns/interrupt", .json, .none)
     static let turnInput = GatewayRoute("POST", "/v1/turns/input", .json, .none)
+    static let turnWithdrawInput = GatewayRoute("POST", "/v1/turns/input/withdraw", .json, .none)
     static let messageQueueAdd = GatewayRoute("POST", "/v1/message-queue/add", .json, .none)
     static let messageQueueList = GatewayRoute("POST", "/v1/message-queue/list", .json, .none)
     static let messageQueueUpdate = GatewayRoute("POST", "/v1/message-queue/update", .json, .none)
@@ -233,6 +234,7 @@ extension GatewayRoute {
         case "fs/directory/create": return .fsDirectoryCreate
         case "turn/interrupt": return .turnInterrupt
         case "turn/input": return .turnInput
+        case "turn/withdrawInput": return .turnWithdrawInput
         case "messageQueue/add": return .messageQueueAdd
         case "messageQueue/list": return .messageQueueList
         case "messageQueue/update": return .messageQueueUpdate

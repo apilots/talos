@@ -291,7 +291,7 @@ impl AgentStore for SqliteAgentStore {
         let row = self
             .storage
             .query_opt(
-                "SELECT shape, color, file_id, model_selection, revision, created_at, updated_at
+                "SELECT shape, color, material, file_id, model_selection, revision, created_at, updated_at
                  FROM agents
                  WHERE agent_id = ? AND retired = 0
                    AND revision > 0 AND user_id IN ('', ?)",
@@ -411,8 +411,10 @@ async fn save_presentation_in(
 ) -> TalosResult<AgentPresentation> {
     let has_preset =
         !change.shape.is_empty() && !change.color.is_empty() && change.file_id.is_empty();
-    let has_image =
-        !change.file_id.is_empty() && change.shape.is_empty() && change.color.is_empty();
+    let has_image = !change.file_id.is_empty()
+        && change.shape.is_empty()
+        && change.color.is_empty()
+        && change.material.is_none();
     if !has_preset && !has_image {
         return Err(TalosError::new(
             ErrorCode::InvalidRequest,
@@ -436,6 +438,7 @@ async fn save_presentation_in(
                  SET user_id=?,
                      shape=NULLIF(?,''),
                      color=NULLIF(?,''),
+                     material=NULLIF(?,''),
                      file_id=NULLIF(?,''),
                      model_selection=NULLIF(?,''),
                      created_at=CASE WHEN revision=0 THEN ? ELSE created_at END,
@@ -447,6 +450,7 @@ async fn save_presentation_in(
                     user_id,
                     &change.shape,
                     &change.color,
+                    change.material.as_deref().unwrap_or_default(),
                     &change.file_id,
                     &model_json,
                     now,
@@ -466,7 +470,7 @@ async fn save_presentation_in(
     }
     let rows = transaction
         .query(
-            "SELECT shape, color, file_id, model_selection, revision, created_at, updated_at
+            "SELECT shape, color, material, file_id, model_selection, revision, created_at, updated_at
              FROM agents
              WHERE agent_id = ? AND retired = 0
                AND user_id = ? AND revision > 0",
@@ -491,6 +495,7 @@ pub(super) fn decode_presentation_row(row: &talos_storage::Row) -> TalosResult<A
         .flatten();
     Ok(AgentPresentation {
         shape: row.get_string("shape").unwrap_or_default(),
+        material: row.opt_non_empty("material"),
         color: row.get_string("color").unwrap_or_default(),
         file_id: row.get_string("file_id").unwrap_or_default(),
         model_selection,

@@ -90,6 +90,9 @@ impl AgentKernelEvent {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentKernelEventPayload {
+    /// In-process fence for prior model events before committing live user input.
+    #[serde(skip)]
+    SteeringBoundary(tokio::sync::mpsc::Sender<()>),
     UserInput(UserInput),
     ThinkingDelta(ThinkingDeltaStreamData),
     AssistantTextStarted(AssistantTextStartedStreamData),

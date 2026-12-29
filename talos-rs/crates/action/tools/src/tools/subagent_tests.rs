@@ -262,7 +262,7 @@ async fn all_tools_delegate_with_trusted_parent_identity() {
         &calls[1],
         Call::SendMessage(request)
             if request.caller.session_id == "parent-1"
-                && request.target.as_str() == "research"
+                && matches!(&request.target, talos_types::SendMessageTarget::Subagent(target) if target.as_str() == "research")
                 && request.message == "Focus on tests"
     ));
     assert!(matches!(
@@ -396,7 +396,19 @@ fn send_message_schema_is_strongly_typed_and_bounded() {
     assert_eq!(schema["properties"]["message"]["maxLength"], 32768);
     assert_eq!(
         schema["properties"]["target"]["$ref"],
-        "#/definitions/AgentTarget"
+        "#/definitions/SendMessageTarget"
+    );
+    assert_eq!(
+        schema["definitions"]["SendMessageTarget"]["anyOf"],
+        json!([{"$ref":"#/definitions/AgentTarget"}, {"$ref":"#/definitions/RelativeAgentTarget"}])
+    );
+    assert_eq!(
+        schema["definitions"]["AgentTarget"]["oneOf"][0]["properties"]["type"]["enum"],
+        json!(["directChild"])
+    );
+    assert_eq!(
+        schema["definitions"]["RelativeAgentTarget"]["oneOf"][0]["properties"]["type"]["enum"],
+        json!(["parent"])
     );
 }
 
@@ -424,6 +436,10 @@ async fn spawn_agent_rejects_model_selected_agent_id() {
 async fn send_message_rejects_unknown_fields() {
     let control = Arc::new(RecordingControl::default());
 
+    let spoofed = json!({"target":{"type":"parent","sessionId":"other"},"message":"update"});
+    assert!(execute("send_message", spoofed, control.clone())
+        .await
+        .is_err());
     let error = execute(
         "send_message",
         json!({

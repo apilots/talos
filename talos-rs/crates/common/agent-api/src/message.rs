@@ -8,6 +8,13 @@ use talos_types::{
 use ts_rs::TS;
 
 impl AgentMessage {
+    /// Reserved for runtime-generated reports. The message body is untrusted.
+    pub const SUBAGENT_REPORT_PREFIX: &'static str = "msg_subagent_report_";
+
+    pub fn is_subagent_report(&self) -> bool {
+        self.message_id.starts_with(Self::SUBAGENT_REPORT_PREFIX)
+    }
+
     /// Extract an exact typed action reply, including live tool responses.
     pub fn user_action_response(&self) -> Option<(&str, &talos_types::UserActionResponse)> {
         let [block] = self.blocks.as_slice() else {
@@ -201,6 +208,7 @@ pub struct AgentSystemNotice {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(tag = "type", content = "data", rename_all = "camelCase")]
 pub enum SystemNoticeContent {
+    SteeringWithdrawn(String),
     Text(String),
     Error(talos_error::ApiError),
     PromptWarning(PromptWarningNotice),
@@ -347,6 +355,7 @@ impl AgentSystemNotice {
     /// Safe English presentation for clients without localization support.
     pub fn message(&self) -> &str {
         match &self.content {
+            SystemNoticeContent::SteeringWithdrawn(_) => "Message withdrawn.",
             SystemNoticeContent::Text(message) => message,
             SystemNoticeContent::Error(error) => &error.message,
             SystemNoticeContent::PromptWarning(notice) => &notice.message,

@@ -13,8 +13,11 @@ extension GatewaySchema {
     public enum AgentAuthenticationState: String, Codable, Sendable {
         case unauthenticated, notRequired, unknown, authenticated
     }
+    public enum AgentAvatarMaterial: String, Codable, Sendable {
+        case flat, plush, sticker, matrix, jelly
+    }
     public enum AgentAvatarShape: String, Codable, Sendable {
-        case orbit, clover, kite, hex, capsule, pebble, arch, petal, frame, wedge
+        case orbit, clover, kite, hex, capsule, pebble, arch, petal, frame, wedge, ghost, cloud, octo, star, screen, pentagon, drop, triangle, soft, heart, talosCat, talosClassic, forestCourier, skyPilot, lightKeeper, potSprout, luckyCat, trailTanuki, lionDance, redPanda
     }
     public struct AgentDeleteRequest: Codable, Sendable {
         public var agentRef: AgentRef

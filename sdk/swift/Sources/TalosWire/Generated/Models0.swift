@@ -2,7 +2,7 @@
 import TalosModels
 
 extension GatewaySchema {
-    public static let protocolVersion = ProtocolVersion(major: 0, minor: 5)
+    public static let protocolVersion = ProtocolVersion(major: 0, minor: 6)
     public struct AgentAccountStatus: Codable, Sendable {
         public var authentication: GatewayField<AgentAuthenticationState>
         public var billingMode: GatewayField<AgentBillingMode>
@@ -17,6 +17,7 @@ extension GatewaySchema {
         case ink, sand, orange, coral, red, pink, lilac, blue, cyan, mint, olive, slate
     }
     public indirect enum AgentEventPayload: Codable, Sendable {
+        case steeringSubmitted(data: AgentMessage)
         case turnStarted(data: AgentTurnStarted)
         case messageStarted(data: AgentMessageStarted)
         case messageBlockStarted(data: AgentMessageBlockStarted)
@@ -32,6 +33,7 @@ extension GatewaySchema {
         public init(from decoder: Decoder) throws {
             let box = try decoder.container(keyedBy: WireKey.self)
             switch try box.decode(String.self, forKey: "type") {
+            case "steeringSubmitted": self = .steeringSubmitted(data: try box.decode(AgentMessage.self, forKey: "data"))
             case "turnStarted": self = .turnStarted(data: try box.decode(AgentTurnStarted.self, forKey: "data"))
             case "messageStarted": self = .messageStarted(data: try box.decode(AgentMessageStarted.self, forKey: "data"))
             case "messageBlockStarted": self = .messageBlockStarted(data: try box.decode(AgentMessageBlockStarted.self, forKey: "data"))
@@ -50,6 +52,9 @@ extension GatewaySchema {
         public func encode(to encoder: Encoder) throws {
             var box = encoder.container(keyedBy: WireKey.self)
             switch self {
+            case .steeringSubmitted(let v0):
+                try box.encode("steeringSubmitted", forKey: "type")
+                try box.encode(v0, forKey: "data")
             case .turnStarted(let v0):
                 try box.encode("turnStarted", forKey: "type")
                 try box.encode(v0, forKey: "data")

@@ -316,11 +316,31 @@ pub struct SpawnAgentArguments {
     pub model_selection: Option<crate::ModelSelection>,
 }
 
+/// Only messaging can address the caller's parent. Control tools remain descendant-only.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(untagged)]
+pub enum SendMessageTarget {
+    Subagent(AgentTarget),
+    Relative(RelativeAgentTarget),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum RelativeAgentTarget {
+    Parent {},
+}
+
+impl From<AgentTarget> for SendMessageTarget {
+    fn from(target: AgentTarget) -> Self {
+        Self::Subagent(target)
+    }
+}
+
 /// Public arguments accepted by `send_message`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SendMessageArguments {
-    pub target: AgentTarget,
+    pub target: SendMessageTarget,
     #[schemars(length(min = 1, max = 32768))]
     pub message: String,
 }
@@ -465,11 +485,12 @@ pub struct FollowUpSubagentRequest {
 #[serde(rename_all = "camelCase")]
 pub struct SendSubagentMessageRequest {
     pub caller: AgentCaller,
-    pub target: AgentTarget,
+    pub target: SendMessageTarget,
     pub message: String,
 }
 
-/// Accepted message delivery to one exact running child Turn.
+/// Accepted message delivery. `turn` identifies the receiver and `subagent`
+/// identifies the child on either side of the exchange.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SendMessageResult {

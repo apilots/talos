@@ -165,6 +165,13 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
     ) -> AgentFuture<'_, AgentResult<AgentAdmission>> {
         Box::pin(DefaultAgentHarness::submit_input(self, params))
     }
+    fn pending_reports(
+        &self,
+        identity: &talos_agent_api::AgentTurnRef,
+    ) -> Option<tokio::sync::watch::Receiver<usize>> {
+        let invocation = self.running_invocation(identity).ok()?;
+        Some(invocation.input.pending_reports())
+    }
     fn compact_session(
         &self,
         mut context: AgentContext,

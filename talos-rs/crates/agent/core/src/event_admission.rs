@@ -67,7 +67,7 @@ pub(crate) fn apply_user_message(
         .collect()
 }
 
-fn validate_completed_user_message(message: &AgentMessage) -> AgentResult<()> {
+pub(crate) fn validate_completed_user_message(message: &AgentMessage) -> AgentResult<()> {
     if message.role != AgentMessageRole::User
         || message.status != AgentMessageStatus::Completed
         || message.completed_at.is_none()

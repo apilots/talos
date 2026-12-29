@@ -9,6 +9,11 @@ mod exchange;
 mod stop;
 pub use commit::{Action, Terminal};
 
+pub struct DelegationSnapshot {
+    pub items: Vec<talos_types::AgentDelegation>,
+    pub completed_ids: Vec<String>,
+}
+
 // One decision can select at most eight Work items. Recall can replace older candidates.
 const RECENT_WORK_LIMIT: usize = 8;
 

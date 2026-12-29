@@ -140,6 +140,7 @@ import Testing
     try await probe.check("turn/interrupt", GatewayAPI.turnInterrupt)
     try await probe.check("turn/retry", GatewayAPI.turnRetry)
     try await probe.check("turn/start", GatewayAPI.turnStart)
+    try await probe.check("turn/withdrawInput", GatewayAPI.turnWithdrawInput)
     try await probe.check("user/current", GatewayAPI.userCurrent)
     try await probe.check("workspace/doc/list", GatewayAPI.workspaceDocList)
     try await probe.check("workspace/doc/read", GatewayAPI.workspaceDocRead)

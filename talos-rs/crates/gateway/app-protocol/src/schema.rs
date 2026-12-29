@@ -77,7 +77,9 @@ pub struct AppProtocolSchemaRoot {
     pub interrupt_turn_request: talos_agent_api::InterruptTurnRequest,
     pub interrupt_turn_response: talos_agent_api::InterruptTurnResponse,
     pub submit_turn_input_request: talos_agent_api::SubmitTurnInputRequest,
+    pub withdraw_turn_input_request: talos_agent_api::WithdrawTurnInputRequest,
     pub submit_turn_input_response: talos_agent_api::SubmitTurnInputResponse,
+    pub withdraw_turn_input_response: talos_agent_api::WithdrawTurnInputResponse,
     pub automation_mode: talos_types::AutomationMode,
     pub loop_schedule: talos_types::LoopSchedule,
     pub goal_status: talos_types::GoalStatus,
@@ -439,6 +441,9 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_agent_api::SubmitTurnInput>());
     output.push_str(&export::<talos_agent_api::SubmitTurnInputRequest>());
     output.push_str(&export::<talos_agent_api::SubmitTurnInputResponse>());
+    output.push_str(&export::<talos_agent_api::WithdrawTurnInputRequest>());
+    output.push_str(&export::<talos_agent_api::WithdrawTurnInputResponse>());
+    output.push_str(&export::<talos_agent_api::WithdrawTurnInputOutcome>());
     output.push_str(&export::<talos_types::QueuedMessage>());
     output.push_str(&export::<talos_types::QueuedMessageSource>());
     output.push_str(&export::<talos_types::MessageQueue>());

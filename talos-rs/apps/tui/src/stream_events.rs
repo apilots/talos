@@ -143,6 +143,7 @@ impl TuiApp {
                     self.in_flight = true;
                 }
             }
+            AgentEventPayload::SteeringSubmitted(_) => {}
             AgentEventPayload::MetricsUpdated(metrics) => {
                 self.turn_metrics = Some(metrics);
                 self.turn_metrics_live = true;
@@ -264,7 +265,7 @@ impl TuiApp {
                 AgentRunResult::Failed(failure) => (failure.messages, failure.metrics.duration_ms),
             };
             for message in messages {
-                if message.role == AgentMessageRole::User {
+                if message.role == AgentMessageRole::User && !message.is_subagent_report() {
                     for block in &message.blocks {
                         if let AgentMessageBlockContent::UserContent(AgentUserContent::Text {
                             text,

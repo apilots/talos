@@ -81,7 +81,7 @@ macro_rules! define_collaboration_tool {
                 let $input: $args = decode_tool_input(input, self.name())?;
                 let $caller = context.trusted_caller(
                     ErrorCode::ToolExecutionFailed,
-                    "subagent tool requires an active parent turn and agent",
+                    "subagent tool requires an active caller turn and agent",
                 )?;
                 let $control = control(&context)?;
                 $body
@@ -112,7 +112,7 @@ define_collaboration_tool!(
 define_collaboration_tool!(
     SendMessageTool,
     name = "send_message",
-    description = "Send a message to a running subagent you delegated to. For an independent primary session, use the session tool with action send.",
+    description = "Send a message to a running subagent you delegated to. As a subagent, use target {\"type\":\"parent\"} to report progress, blockers or questions to your running direct parent without ending your task. For an independent primary session, use the session tool with action send.",
     args = SendMessageArguments,
     flags = ToolBehaviorFlags::mutating(),
     |input, caller, control| {
@@ -130,7 +130,7 @@ define_collaboration_tool!(
 define_collaboration_tool!(
     WaitAgentTool,
     name = "wait_agent",
-    description = "Wait until one selected subagent finishes or the timeout expires.",
+    description = "Wait until the selected subagent finishes, a subagent sends you a message, or the timeout expires. Check the returned status before assuming completion.",
     args = WaitAgentArguments,
     flags = ToolBehaviorFlags::read_only(),
     |input, caller, control| {

@@ -1,3 +1,4 @@
+mod dispatch;
 use super::binding::{bind_execution_session, update_session_scope};
 use std::sync::Arc;
 
@@ -225,14 +226,14 @@ impl SqliteExecutionStore {
         tx.commit().await.map_err(database_error)
     }
 
-    /// Events, reducer checkpoint and terminal ownership update share one transaction.
-    pub async fn append(
+    async fn append_checked(
         &self,
         session: &AgentSessionContext,
         events: Vec<AgentEvent>,
         checkpoint: &AgentRunCheckpoint,
         settlement: Option<AgentExecutionSettlement>,
-    ) -> TalosResult<()> {
+        steering: Option<Vec<talos_agent_api::AgentMessage>>,
+    ) -> TalosResult<bool> {
         let last = events.last().ok_or_else(conflict)?;
         let terminal = last.payload.is_terminal();
         let lease = Arc::new(self.session_gate(&session.session_id)?.write_owned().await);
@@ -256,6 +257,12 @@ impl SqliteExecutionStore {
             || active.as_deref() != Some(last.identity.turn_id.as_str())
         {
             return Err(conflict());
+        }
+        if let Some(inputs) = steering {
+            if !dispatch::matches(&mut tx, generation, &last.identity, &inputs).await? {
+                tx.rollback().await.map_err(database_error)?;
+                return Ok(false);
+            }
         }
         if matches!(
             settlement,
@@ -318,7 +325,7 @@ impl SqliteExecutionStore {
             Self::settle_swarm_turn(&mut tx, last, offset, checkpoint).await?;
         }
         if !terminal && !matches!(last.payload, AgentEventPayload::WaitingForInput(_)) {
-            return self.commit_index(tx, lease).await;
+            return self.commit_index(tx, lease).await.map(|_| true);
         }
         let signals = self.cancellations.clone();
         let terminals = self.terminals.clone();
@@ -336,6 +343,7 @@ impl SqliteExecutionStore {
             }
         })
         .await
+        .map(|_| true)
     }
 
     pub async fn append_supplement(&self, supplement: SessionHistorySupplement) -> TalosResult<()> {
@@ -536,6 +544,7 @@ impl SqliteExecutionStore {
         for table in [
             "timeline",
             "execution_events",
+            "steering_withdrawals",
             "turn_admissions",
             "turn_checkpoints",
             "session_history_supplements",

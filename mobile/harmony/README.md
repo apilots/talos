@@ -5,7 +5,7 @@ ArkTS and ArkUI in a Stage model project rooted here. No application module,
 bundle name, signing profile or SDK version is configured yet.
 
 Follow the [mobile standard](../STANDARD.md), [client contract](../contracts/README.md)
-and [delivery gates](../../spec/feat-073-talos-mobile/design.md).
+and [delivery gates](../../spec/feat-074-talos-mobile/design.md).
 
 ## Engineering conventions
 

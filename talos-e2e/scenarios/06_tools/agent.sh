@@ -18,7 +18,7 @@ select_e2e_primary_model "agent"
 
 prepare_scenario_session session_id "agent_session_id"
 
-agent_input="Spawn a subagent named child_echo with this exact task: first call Bash with command 'sleep 5'; after Bash finishes, follow the most recent instruction received; if there is no newer instruction, output ORIGINAL_ONLY. Immediately after spawn_agent returns, call send_message for child_echo with the message 'Output exactly AGENT_CHILD_OK'. Do not wait before sending that message. Then call wait_agent for child_echo and briefly report the final child status."
+agent_input="Spawn a subagent named child_echo with this exact task: first call Bash with command 'sleep 5'; after Bash finishes, use send_message with target {\"type\":\"parent\"} and message 'CHILD_PROGRESS', then follow the most recent instruction received; if there is no newer instruction, output ORIGINAL_ONLY. Immediately after spawn_agent returns, call send_message for child_echo with the message 'Output exactly AGENT_CHILD_OK'. Do not wait before sending that message. Then call wait_agent for child_echo until it finishes, waiting again if a progress message wakes you. Briefly report the final child status."
 agent_payload="$(build_payload "${agent_input}")"
 agent_json="$(send_message_response "${session_id}" "${agent_payload}" "agent")"
 log_case_json "tool_agent" "${agent_payload}" "${agent_json}"
@@ -80,6 +80,7 @@ path = Path(os.environ["AGENT_EVENTS_LOG"])
 tool_call_ids = {}
 tool_arguments = {}
 terminal_result_ids = set()
+reports = []
 
 for line in path.read_text(encoding="utf-8").splitlines():
     if not line.startswith("data: "):
@@ -93,6 +94,10 @@ for line in path.read_text(encoding="utf-8").splitlines():
     content = block.get("content") or {}
     content_type = content.get("type")
     data = content.get("data") or {}
+    if content_type == "userContent" and data.get("type") == "text":
+        text = data.get("text", "")
+        if text.startswith("Subagent report from /root/child_echo "):
+            reports.append(text.split("\n", 1)[-1])
     if content_type == "toolCall" and data.get("name") in {"spawn_agent", "send_message", "wait_agent"}:
         tool_name = data["name"]
         tool_call_ids[tool_name] = data.get("callId")
@@ -102,6 +107,7 @@ for line in path.read_text(encoding="utf-8").splitlines():
         assert data.get("isError") is False, data
         terminal_result_ids.add(data.get("callId"))
 
+assert reports == ["CHILD_PROGRESS"], reports
 assert set(tool_call_ids) == {"spawn_agent", "send_message", "wait_agent"}, tool_call_ids
 assert "agentId" not in tool_arguments["spawn_agent"], tool_arguments["spawn_agent"]
 assert "agentId" not in tool_arguments["send_message"], tool_arguments["send_message"]

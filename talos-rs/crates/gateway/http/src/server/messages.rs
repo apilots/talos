@@ -34,6 +34,7 @@ gateway_http_handlers! {
     json_status pub(super) retry_turn_handler => retry_turn [StatusCode::ACCEPTED];
     json pub(super) interrupt_turn_handler => interrupt_turn;
     json pub(super) submit_turn_input_handler => submit_turn_input;
+    json pub(super) withdraw_turn_input_handler => withdraw_turn_input;
 }
 
 pub(super) fn start_turn_idempotency_key(

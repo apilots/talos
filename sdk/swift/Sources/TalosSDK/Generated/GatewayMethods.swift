@@ -225,6 +225,9 @@ extension GatewayAPI {
     public func turnInput(_ request: Wire.SubmitTurnInputRequest) async throws -> Wire.SubmitTurnInputResponse {
         try await transport.call("turn/input", params: try GatewayValue.encode(request)).decode(Wire.SubmitTurnInputResponse.self)
     }
+    public func turnWithdrawInput(_ request: Wire.WithdrawTurnInputRequest) async throws -> Wire.WithdrawTurnInputResponse {
+        try await transport.call("turn/withdrawInput", params: try GatewayValue.encode(request)).decode(Wire.WithdrawTurnInputResponse.self)
+    }
     public func turnRetry(_ request: Wire.RetryTurnRequest) async throws -> Wire.StartTurnResponse {
         try await transport.call("turn/retry", params: try GatewayValue.encode(request)).decode(Wire.StartTurnResponse.self)
     }

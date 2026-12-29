@@ -23,11 +23,13 @@ pub enum FakeMode {
     Immediate,
     Release,
     ProgressThenRelease,
+    Steering,
     FloodProgress,
     BurstProgress,
     BackpressuredProgress,
     LargeHistory,
     Input,
+    InputThenRelease,
     PendingInput,
     RejectInput,
     Waiting,
@@ -159,6 +161,9 @@ impl FakeProvider {
 }
 
 impl AgentProvider for FakeProvider {
+    fn supports_pending_steering(&self) -> bool {
+        matches!(self.mode, FakeMode::Steering)
+    }
     type Session = FakeSession;
 
     fn capabilities(&self) -> &AgentCapabilities {
@@ -309,13 +314,48 @@ impl AgentSession for FakeSession {
                     () = turn.control.cancellation().requested() => interrupted(),
                 }
             }
-            FakeMode::Input => {
+            FakeMode::Steering => {
+                self.provider.release.notified().await;
+                let initial = turn.events.pending_steering().await?;
+                assert_eq!(initial.len(), 2);
+                turn.events.set_compacting(true).await;
+                self.provider.input_received.store(true, Ordering::Release);
+                self.provider.release.notified().await;
+                turn.events.set_compacting(false).await;
+                let stale = initial
+                    .into_iter()
+                    .map(|input| input.message_id)
+                    .collect::<Vec<_>>();
+                assert!(!turn.events.dispatch_steering(&stale).await?);
+                let (raw, pending) = turn
+                    .input
+                    .drain_admitted(&turn.events, talos_run_control::InputBoundary::FinalAnswer)
+                    .await?;
+                assert!(raw.is_empty() && pending);
+                assert!(turn.events.dispatch_steering(&["second".into()]).await?);
+                let (raw, pending) = turn
+                    .input
+                    .drain_admitted(&turn.events, talos_run_control::InputBoundary::FinalAnswer)
+                    .await?;
+                assert!(raw.is_empty() && !pending);
+                self.provider.input_received.store(false, Ordering::Release);
+                self.provider.release.notified().await;
+                completed()
+            }
+            FakeMode::Input | FakeMode::InputThenRelease => {
                 tokio::select! {
                     delivery = turn.input.receive() => {
                         let delivery = delivery.expect("Harness input channel remains open");
                         self.provider.input_received.store(true, Ordering::Release);
                         delivery.accept();
-                        completed()
+                        if matches!(mode, FakeMode::InputThenRelease) {
+                            tokio::select! {
+                                () = self.provider.release.notified() => completed(),
+                                () = turn.control.cancellation().requested() => interrupted(),
+                            }
+                        } else {
+                            completed()
+                        }
                     }
                     () = turn.control.cancellation().requested() => interrupted(),
                 }

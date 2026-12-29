@@ -12,11 +12,13 @@ export type AgentProviderAvailability = { providerKind: AgentProviderKind, avail
 
 export type AgentProviderListResponse = { data: Array<AgentProviderAvailability>, };
 
-export type AgentAvatarShape = "orbit" | "clover" | "kite" | "hex" | "capsule" | "pebble" | "arch" | "petal" | "frame" | "wedge";
+export type AgentAvatarShape = "orbit" | "clover" | "kite" | "hex" | "capsule" | "pebble" | "arch" | "petal" | "frame" | "wedge" | "ghost" | "cloud" | "octo" | "star" | "screen" | "pentagon" | "drop" | "triangle" | "soft" | "heart" | "talosCat" | "talosClassic" | "forestCourier" | "skyPilot" | "lightKeeper" | "potSprout" | "luckyCat" | "trailTanuki" | "lionDance" | "redPanda";
 
 export type AgentAvatarColor = "ink" | "sand" | "orange" | "coral" | "red" | "pink" | "lilac" | "blue" | "cyan" | "mint" | "olive" | "slate";
 
-export type AgentAvatar = { "type": "preset", shape: AgentAvatarShape, color: AgentAvatarColor, } | { "type": "image", fileId: string, };
+export type AgentAvatarMaterial = "flat" | "plush" | "sticker" | "matrix" | "jelly";
+
+export type AgentAvatar = { "type": "preset", shape: AgentAvatarShape, color: AgentAvatarColor, material?: AgentAvatarMaterial, } | { "type": "image", fileId: string, };
 
 export type AgentDefinitionInfo = { conversationSessionId: string | null, agentId: string, name: string, enabled: boolean, description: string, providerKind: AgentProviderKind, definitionRevision: number, system: boolean, };
 
@@ -80,7 +82,11 @@ export type SessionActivityAction = { "type": "accountStatus" } | { "type": "nat
 
 export type SessionActivityParams = { sessionId: string, action: SessionActivityAction, };
 
-export type SessionActivityResponse = { "type": "accountStatus", status: AgentAccountStatus, } | { "type": "nativeHistory", messages: Array<NativeHistoryMessage>, } | { "type": "exchange", items: Array<AgentExchangeMessage>, } | { "type": "delegations", items: Array<AgentDelegation>, } | { "type": "backgroundWork", items: Array<AgentWorkItem>, } | { "type": "cancelWork", item: AgentWorkItem, };
+export type SessionActivityResponse = { "type": "accountStatus", status: AgentAccountStatus, } | { "type": "nativeHistory", messages: Array<NativeHistoryMessage>, } | { "type": "exchange", items: Array<AgentExchangeMessage>, } | { "type": "delegations", items: Array<AgentDelegation>,
+/**
+ * Successful public branches for reconciling a previously observed live list.
+ */
+completedIds?: Array<string>, } | { "type": "backgroundWork", items: Array<AgentWorkItem>, } | { "type": "cancelWork", item: AgentWorkItem, };
 
 export type AgentConfigValue = string | boolean;
 

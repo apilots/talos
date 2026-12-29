@@ -77,6 +77,13 @@ pub(crate) async fn execute(
             let resume =
                 build_kernel_continuation(provider, &turn.context, reference, &id, response)
                     .await?;
+            let deferred = &resume.action.pending.deferred_inputs;
+            turn.input.restore_deferred_reports(
+                deferred
+                    .iter()
+                    .filter(|input| input.subagent_report)
+                    .count(),
+            );
             projection.input = resume.context.initial.clone();
             projection.skills = resume.context.selected.clone();
             (mapper, Some(resume))
@@ -152,17 +159,56 @@ impl std::fmt::Debug for KernelInputs {
 
 #[async_trait::async_trait]
 impl TurnInputs for KernelInputs {
+    async fn set_compacting(&self, active: bool) {
+        self.events.set_compacting(active).await;
+    }
+
+    async fn pending(&self) -> AgentResult<Vec<(String, talos_agent_kernel::UserInput)>> {
+        self.events
+            .pending_steering()
+            .await?
+            .into_iter()
+            .map(|message| {
+                let input = project_live_input(&message)?;
+                Ok((message.message_id, input))
+            })
+            .collect()
+    }
+
+    async fn dispatch(
+        &self,
+        ids: &[String],
+        stream: Option<&tokio::sync::mpsc::Sender<talos_agent_kernel::AgentKernelEvent>>,
+    ) -> AgentResult<bool> {
+        if !ids.is_empty() {
+            // Wait without holding the admission gate. Withdrawals may still win
+            // while the mapper finishes persisting the preceding response.
+            let closed =
+                || TalosError::internal("Kernel event stream closed before steering dispatch.");
+            let (ack, mut ready) = tokio::sync::mpsc::channel(1);
+            stream
+                .ok_or_else(closed)?
+                .send(talos_agent_kernel::AgentKernelEvent::new(
+                    talos_agent_kernel::AgentKernelEventPayload::SteeringBoundary(ack),
+                ))
+                .await
+                .map_err(|_| closed())?;
+            ready.recv().await.ok_or_else(closed)?;
+        }
+        self.events.dispatch_steering(ids).await
+    }
+
     async fn take(
         &self,
         boundary: InputBoundary,
-    ) -> AgentResult<Vec<talos_agent_kernel::UserInput>> {
-        let deliveries = self
+    ) -> AgentResult<(Vec<talos_agent_kernel::UserInput>, bool)> {
+        let (deliveries, pending) = self
             .receiver
             .lock()
             .await
-            .drain_admitted(&self.events, |empty| boundary.closes_inbox(empty))
-            .await;
-        deliveries
+            .drain_admitted(&self.events, boundary)
+            .await?;
+        let inputs = deliveries
             .into_iter()
             .map(|delivery| match project_live_input(delivery.input()) {
                 Ok(input) => {
@@ -174,7 +220,8 @@ impl TurnInputs for KernelInputs {
                     Err(error)
                 }
             })
-            .collect()
+            .collect::<AgentResult<_>>()?;
+        Ok((inputs, pending))
     }
 
     async fn prepare(
@@ -294,7 +341,8 @@ pub(crate) async fn prepare_live_input(
     )?;
     // Live input accepts text and files. Keep the original text for history and
     // deferred delivery, and add selected documents only to the model projection.
-    if !is_primary_session(&context.session)
+    if !active.input.subagent_report
+        && !is_primary_session(&context.session)
         && talos_skills::catalog::mentions_portable_skill(&active.input.text)
     {
         let config = provider.effective_kernel_config(context);

@@ -183,7 +183,7 @@ async fn wait_reduces_a_completed_child_beyond_the_legacy_event_page() {
     assert!(service
         .send_message(SendSubagentMessageRequest {
             caller: query.caller,
-            target: query.target,
+            target: query.target.into(),
             message: "too late".into()
         })
         .await
@@ -256,7 +256,7 @@ async fn every_existing_child_operation_rejects_a_stale_caller_turn() {
     assert!(service
         .send_message(SendSubagentMessageRequest {
             caller: caller.clone(),
-            target,
+            target: target.into(),
             message: "continue".into()
         })
         .await

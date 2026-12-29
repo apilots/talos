@@ -184,7 +184,7 @@ async fn working_context_stops_at_budget_before_evicting_another_group() {
     let mut state = GeneralTurnLoopState::new(Box::default());
     state.context.entries = vec![
         ChatMessage::assistant("old"),
-        ChatMessage::assistant("keep this earlier response"),
+        ChatMessage::assistant("keep this earlier response").with_input_origin(RUNTIME_ORIGIN),
         ChatMessage::user("live input"),
     ]
     .into_iter()
@@ -204,7 +204,7 @@ async fn working_context_stops_at_budget_before_evicting_another_group() {
         .window_usage
         .effective_prompt_budget = working_context::estimate_messages_tokens(&expected_prompt);
 
-    working_context::enforce_working_context_budget(&prepared, &mut state, &config, None)
+    working_context::enforce_working_context_budget(&prepared, &mut state, &config, None, None)
         .await
         .expect("dropping only the oldest group should fit exactly");
     assert_eq!(
@@ -215,6 +215,18 @@ async fn working_context_stops_at_budget_before_evicting_another_group() {
             .collect::<Vec<_>>(),
         ["keep this earlier response", "live input"],
     );
+
+    // One token less must not silently detach steering from the previous answer.
+    prepared
+        .prompt_diagnostics
+        .window_usage
+        .effective_prompt_budget -= 1;
+    let error =
+        working_context::enforce_working_context_budget(&prepared, &mut state, &config, None, None)
+            .await
+            .unwrap_err();
+    assert!(error.is_code(talos_error::ErrorCode::ContextWindowExceeded));
+    assert_eq!(state.context.messages().count(), 2);
 }
 
 #[test]
@@ -306,6 +318,7 @@ async fn working_context_rejects_over_budget_live_input_without_discarding_it() 
         &prepared,
         &mut state,
         &AgentKernelConfig::default(),
+        None,
         None,
     )
     .await
@@ -423,26 +436,70 @@ async fn resumed_screenshots_share_request_limits_with_user_attachments() {
             })
         }
     }
-    for (image_bytes, expected) in [
+    #[derive(Debug)]
+    struct ImageSteer(Attachment);
+    #[async_trait::async_trait]
+    impl crate::TurnInputs for ImageSteer {
+        async fn pending(&self) -> TalosResult<Vec<(String, crate::UserInput)>> {
+            Ok(vec![(
+                "steer".into(),
+                crate::UserInput {
+                    text: "reference".into(),
+                    file_ids: vec!["user.png".into()],
+                    ..Default::default()
+                },
+            )])
+        }
+        async fn take(
+            &self,
+            _: crate::InputBoundary,
+        ) -> TalosResult<(Vec<crate::UserInput>, bool)> {
+            Ok((vec![], false))
+        }
+        async fn prepare(&self, input: crate::UserInput) -> TalosResult<crate::ActiveTurnInput> {
+            let mut active = super::tests::test_active_input(input);
+            active.message = ChatMessage::user_with_attachments("reference", vec![self.0.clone()])?;
+            active.attachment_tokens = talos_llm_provider::MAX_ATTACHMENT_TOKENS;
+            Ok(active)
+        }
+        async fn dispatch(
+            &self,
+            ids: &[String],
+            _: Option<&tokio::sync::mpsc::Sender<crate::AgentKernelEvent>>,
+        ) -> TalosResult<bool> {
+            assert_eq!(ids, ["steer"]);
+            Ok(true)
+        }
+    }
+    for (steer, image_bytes, expected) in [
         (
+            false,
             2 * 1024 * 1024,
             vec!["file-2", "file-3", "file-4", "file-5"],
         ),
-        (6 * 1024 * 1024, vec!["file-4", "file-5"]),
+        (false, 6 * 1024 * 1024, vec!["file-4", "file-5"]),
+        (
+            true,
+            2 * 1024 * 1024,
+            vec!["file-2", "file-3", "file-4", "file-5"],
+        ),
+        (true, 6 * 1024 * 1024, vec!["file-4", "file-5"]),
     ] {
         let mut prepared = prepared_with_budget(55_000);
-        prepared.attachment_tokens = talos_llm_provider::MAX_ATTACHMENT_TOKENS;
         prepared.image_input_enabled = true;
-        prepared.messages = vec![ChatMessage::user_with_attachments(
-            "reference",
-            vec![Attachment::new(
-                AttachmentKind::Image,
-                "user.png",
-                "image/png",
-                vec![1; 3 * 1024 * 1024].into(),
-            )],
-        )
-        .unwrap()];
+        let image = Attachment::new(
+            AttachmentKind::Image,
+            "user.png",
+            "image/png",
+            vec![1; 3 * 1024 * 1024].into(),
+        );
+        if steer {
+            prepared.inputs = Some(Arc::new(ImageSteer(image)));
+        } else {
+            prepared.attachment_tokens = talos_llm_provider::MAX_ATTACHMENT_TOKENS;
+            prepared.messages =
+                vec![ChatMessage::user_with_attachments("reference", vec![image]).unwrap()];
+        }
         let original: Vec<_> = (0..6)
             .map(|index| {
                 let mut message = ChatMessage::tool(
@@ -615,6 +672,7 @@ async fn trimmed_upload_groups_survive_a_wait_in_admission_order() {
         context.entries.push(Entry::live(live(crate::UserInput {
             text: text.into(),
             file_ids: ids.map(String::from).to_vec(),
+            ..Default::default()
         })));
     }
     assert_eq!(context.attachment_tokens(), 22);
@@ -670,6 +728,7 @@ async fn mandatory_summary_instruction_counts_after_trimming() {
         &mut state,
         &AgentKernelConfig::default(),
         Some(&instruction),
+        None,
     )
     .await
     .unwrap_err();
@@ -714,6 +773,7 @@ fn resume_budget_counts_applied_steer_and_the_open_batch_before_dispatch() {
     pending.deferred_inputs.push(crate::UserInput {
         text: "later ".repeat(500),
         file_ids: vec!["unresolved".into()],
+        ..Default::default()
     });
     let error = working_context::check_resume_budget(&prepared, &context, &pending).unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::ContextWindowExceeded));

@@ -409,6 +409,7 @@ fn render_event(
         | AgentEventPayload::MessageStarted(_)
         | AgentEventPayload::MessageCompleted(_)
         | AgentEventPayload::UserActionRequested(_)
+        | AgentEventPayload::SteeringSubmitted(_)
         | AgentEventPayload::MetricsUpdated(_) => {}
     }
     Ok(false)

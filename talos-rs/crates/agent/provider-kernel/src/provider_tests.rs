@@ -208,6 +208,7 @@ async fn running_turn_projects_the_portable_skill_into_model_input_only() {
     let input = talos_agent_kernel::UserInput {
         text: "Deliver with $artifacts".into(),
         file_ids: Vec::new(),
+        ..Default::default()
     };
     let active = crate::execution::prepare_live_input(&provider, &context, input.clone())
         .await
@@ -220,6 +221,18 @@ async fn running_turn_projects_the_portable_skill_into_model_input_only() {
             .matches("talos artifacts publish --session current")
             .count(),
         1
+    );
+    let report = talos_agent_kernel::UserInput {
+        subagent_report: true,
+        ..input.clone()
+    };
+    let active = crate::execution::prepare_live_input(&provider, &context, report)
+        .await
+        .unwrap();
+    assert_eq!(active.message.content, input.text);
+    assert_eq!(
+        active.message.input_origin.unwrap().source,
+        talos_llm_provider::MessageInputSource::Runtime
     );
     for kind in [
         talos_types::SessionKind::Primary,
@@ -495,6 +508,7 @@ async fn git_preferences_are_gated_to_standard_sessions_only() {
             input: talos_agent_kernel::UserInput {
                 text: "Commit changes".into(),
                 file_ids: Vec::new(),
+                ..Default::default()
             },
             skills: Vec::new(),
             user_action: None,
@@ -516,6 +530,7 @@ async fn git_preferences_are_gated_to_standard_sessions_only() {
             talos_agent_kernel::UserInput {
                 text: "Use $git to commit".into(),
                 file_ids: Vec::new(),
+                ..Default::default()
             },
         )
         .await

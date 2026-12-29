@@ -8,11 +8,13 @@ use talos_llm_provider::{
 mod phase_tests;
 #[path = "stream_recovery_tests.rs"]
 mod recovery_tests;
+#[path = "stream_steering_tests.rs"]
+mod steering_tests;
 
 pub(super) struct ScriptedModelBlockProvider {
     name: &'static str,
     rounds: Vec<Vec<ModelBlockStreamEvent>>,
-    calls: AtomicUsize,
+    requests: std::sync::Mutex<Vec<ChatRequest>>,
 }
 
 impl ScriptedModelBlockProvider {
@@ -25,7 +27,7 @@ impl ScriptedModelBlockProvider {
         Self {
             name,
             rounds,
-            calls: AtomicUsize::new(0),
+            requests: Default::default(),
         }
     }
 }
@@ -45,9 +47,11 @@ impl LlmProvider for ScriptedModelBlockProvider {
         Ok(ChatStream::new(rx))
     }
 
-    async fn stream_model_blocks(&self, _request: ChatRequest) -> TalosResult<ModelBlockStream> {
+    async fn stream_model_blocks(&self, request: ChatRequest) -> TalosResult<ModelBlockStream> {
         let (tx, rx) = mpsc::channel::<TalosResult<ModelBlockStreamEvent>>(16);
-        let call = self.calls.fetch_add(1, Ordering::SeqCst);
+        let mut requests = self.requests.lock().unwrap();
+        let call = requests.len();
+        requests.push(request);
         let events = self.rounds[call.min(self.rounds.len() - 1)].clone();
         tokio::spawn(async move {
             for event in events {
@@ -844,7 +848,7 @@ async fn test_run_general_turn_ends_loop_terminal_without_extra_finalization() {
     .expect("general turn should succeed");
 
     assert_eq!(result.output_text(), "Working answer.");
-    assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.requests.lock().unwrap().len(), 1);
 
     let mut phases = Vec::new();
     let mut committed_phases = Vec::new();
@@ -936,16 +940,17 @@ async fn streamed_answer_before_steer_does_not_hide_a_later_fallback() {
     struct SteerOnce(AtomicUsize);
     #[async_trait]
     impl crate::TurnInputs for SteerOnce {
-        async fn take(&self, boundary: crate::InputBoundary) -> TalosResult<Vec<crate::UserInput>> {
-            if matches!(boundary, crate::InputBoundary::FinalAnswer)
-                && self.0.fetch_add(1, Ordering::SeqCst) == 0
-            {
-                return Ok(vec![crate::UserInput {
-                    text: "Continue".into(),
-                    ..Default::default()
-                }]);
-            }
-            Ok(vec![])
+        async fn take(
+            &self,
+            boundary: crate::InputBoundary,
+        ) -> TalosResult<(Vec<crate::UserInput>, bool)> {
+            let first = boundary == crate::InputBoundary::FinalAnswer
+                && self.0.fetch_add(1, Ordering::SeqCst) == 0;
+            let inputs = first.then(|| crate::UserInput {
+                text: "Continue".into(),
+                ..Default::default()
+            });
+            Ok((inputs.into_iter().collect(), false))
         }
         async fn prepare(&self, input: crate::UserInput) -> TalosResult<crate::ActiveTurnInput> {
             Ok(test_active_input(input))
