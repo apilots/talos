@@ -1,0 +1,181 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { AppProtocol } from "@talos/sdk-core";
+import type {
+  BrowserImportResult,
+  BrowserImportSource,
+  DesktopBrowserImportBridge,
+} from "@talos/sdk-app-server/desktop";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { I18nextProvider } from "react-i18next";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { i18n } from "@/shared/i18n/setup";
+import { useAppStore } from "@/shared/store/app-store";
+import { BrowserImportButton, BrowserImportDialog } from "./index";
+
+const mocks = vi.hoisted(() => ({
+  bridge: undefined as { browserImport?: DesktopBrowserImportBridge } | undefined,
+}));
+
+vi.mock("@/shared/api/desktop-client", () => ({
+  getDesktopBridge: () => mocks.bridge,
+}));
+
+const SOURCES: BrowserImportSource[] = [
+  {
+    profileId: "profile-0123456789abcdef01234567",
+    browserFamily: "chrome",
+    browserName: "Google Chrome",
+    profileName: "whoami",
+    isRunning: false,
+    available: { passwords: true, cookies: true, history: true, extensions: true },
+  },
+  {
+    profileId: "profile-fedcba9876543210fedcba98",
+    browserFamily: "edge",
+    browserName: "Microsoft Edge",
+    profileName: "Default",
+    isRunning: true,
+    available: { passwords: true, cookies: true, history: true, extensions: false },
+  },
+];
+
+function renderWithI18n(ui: React.ReactElement) {
+  return render(<I18nextProvider i18n={i18n}>{ui}</I18nextProvider>);
+}
+
+describe("BrowserImportButton & BrowserImportDialog", () => {
+  const listBrowserImportSources = vi.fn();
+  const importBrowserData = vi.fn();
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    await i18n.changeLanguage("en");
+    useAppStore.setState((state) => ({
+      connection: { ...state.connection, authStatus: "authenticated", authToken: "tok-123" },
+    }));
+    mocks.bridge = {
+      browserImport: {
+        listBrowserImportSources,
+        importBrowserData,
+      },
+    };
+    listBrowserImportSources.mockResolvedValue({
+      status: "success",
+      data: { sources: SOURCES },
+    });
+  });
+
+  afterEach(async () => {
+    cleanup();
+    await i18n.changeLanguage("en");
+  });
+
+  it("hides the trigger button outside Desktop runtime and opens dialog in Desktop runtime", async () => {
+    mocks.bridge = undefined;
+    const { rerender } = renderWithI18n(<BrowserImportButton />);
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+
+    mocks.bridge = {
+      browserImport: { listBrowserImportSources, importBrowserData },
+    };
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <BrowserImportButton />
+      </I18nextProvider>,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Import…" }));
+    expect(await screen.findByText("Import from your browser")).toBeInTheDocument();
+  });
+
+  it("renders exact defaults, updates close hint on source switch, and shows per-item counts", async () => {
+    const outcome: BrowserImportResult = {
+      profileId: SOURCES[0].profileId,
+      browserName: "Google Chrome",
+      profileName: "whoami",
+      items: {
+        passwords: { category: "passwords", status: "imported", importedCount: 4, skippedCount: 0 },
+        cookies: {
+          category: "cookies",
+          status: "imported",
+          importedCount: 12,
+          skippedCount: 1,
+          warningCode: "app_bound_encryption",
+        },
+        history: { category: "history", status: "imported", importedCount: 42, skippedCount: 0 },
+        extensions: { category: "extensions", status: "skipped", importedCount: 0, skippedCount: 0 },
+      },
+    };
+    importBrowserData.mockResolvedValue({ status: "success", data: outcome });
+
+    const onImported = vi.fn();
+    const user = userEvent.setup();
+    renderWithI18n(<BrowserImportDialog onImported={onImported} onOpenChange={() => {}} open />);
+
+    expect(await screen.findByText("Close Google Chrome completely before importing")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Saved passwords" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("switch", { name: "Cookies" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("switch", { name: "Browsing history" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("switch", { name: "Extensions" })).toHaveAttribute("aria-checked", "false");
+
+    await user.selectOptions(screen.getByLabelText("Source browser profile"), SOURCES[1].profileId);
+    expect(
+      screen.getByText("Microsoft Edge is currently running. Close it completely, then refresh or retry."),
+    ).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText("Source browser profile"), SOURCES[0].profileId);
+    await user.click(screen.getByRole("button", { name: "Import" }));
+
+    await waitFor(() => {
+      expect(importBrowserData).toHaveBeenCalledWith({
+        profileId: SOURCES[0].profileId,
+        selection: { passwords: true, cookies: true, history: true, extensions: false },
+        actorCredentials: { credential: { type: "existing_session_token", token: "tok-123" } },
+      });
+    });
+
+    expect(await screen.findByText("4 imported")).toBeInTheDocument();
+    expect(screen.getByText("12 imported · 1 skipped")).toBeInTheDocument();
+    expect(screen.getByText("42 imported")).toBeInTheDocument();
+    expect(onImported).toHaveBeenCalledWith(outcome);
+  });
+
+  it("disables Import when nothing is selected and surfaces backend errors", async () => {
+    importBrowserData.mockResolvedValue({
+      status: "error",
+      error: {
+        code: AppProtocol.ErrorCode.Conflict,
+        message: "Close Google Chrome completely before importing.",
+        localization: null,
+      },
+    });
+    const user = userEvent.setup();
+    renderWithI18n(<BrowserImportDialog onOpenChange={() => {}} open />);
+
+    await screen.findByText("Close Google Chrome completely before importing");
+    await user.click(screen.getByRole("switch", { name: "Saved passwords" }));
+    await user.click(screen.getByRole("switch", { name: "Cookies" }));
+    await user.click(screen.getByRole("switch", { name: "Browsing history" }));
+    expect(screen.getByRole("button", { name: "Import" })).toBeDisabled();
+
+    await user.click(screen.getByRole("switch", { name: "Cookies" }));
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Close Google Chrome completely before importing.",
+    );
+  });
+
+  it("renders Chinese copy accurately in zh-CN locale", async () => {
+    await i18n.changeLanguage("zh-CN");
+    renderWithI18n(<BrowserImportDialog onOpenChange={() => {}} open />);
+
+    expect(await screen.findByText("从外部浏览器导入")).toBeInTheDocument();
+    expect(screen.getByText("选择要带入内置浏览器的数据")).toBeInTheDocument();
+    expect(screen.getByText("导入前请先完全关闭 Google Chrome")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "已保存的密码" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("switch", { name: "扩展程序" })).toHaveAttribute("aria-checked", "false");
+  });
+});

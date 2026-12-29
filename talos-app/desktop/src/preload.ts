@@ -40,6 +40,10 @@ const bridge: TalosDesktopBridge = {
       ipcRenderer.on(TALOS_IPC.browserState, listener);return () => ipcRenderer.off(TALOS_IPC.browserState, listener);
     },
   },
+  browserImport: {
+    listBrowserImportSources: request => ipcRenderer.invoke(TALOS_IPC.browserImportListSources, request),
+    importBrowserData: request => ipcRenderer.invoke(TALOS_IPC.browserImportRun, request),
+  },
   onDesktopFrame:(handler)=>{
     const listener=(_event:IpcRendererEvent,frame:AppProtocol.DesktopMediaFrame & {requestId:string})=>{
       handler(frame);

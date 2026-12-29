@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
-  "ignoreBinaries": ["tiffutil", "dpkg-deb"], // System tools for desktop packaging.
+  "ignoreBinaries": ["tiffutil", "dpkg-deb", "secret-tool"], // System tools for desktop packaging and Linux keyring lookup.
   "workspaces": {
     ".": {
       "entry": ["scripts/*.test.mjs", "shared/app-icons/generate.mjs", "shared/browser-home/home.js"],

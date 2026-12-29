@@ -11,7 +11,8 @@ import {desktopWindows,isDesktopRenderer} from "./desktop-window";
 import {desktopMediaHost} from "./desktop-media";
 import {desktopBrowserHost} from "./browser-host";
 import { clearAccountBrowsingData } from "./browser-website";
-import type { DesktopBrowserRequest } from "@talos/sdk-app-server/desktop";
+import { desktopBrowserImportService, type BrowserImportService } from "./browser-import";
+import type { BrowserImportSelection, DesktopBrowserRequest } from "@talos/sdk-app-server/desktop";
 import type { DesktopAppServerController } from "./app-server-controller";
 import type { DesktopAppIcons } from "./desktop-app-icons";
 import { assertDesktopRendererInvoke } from "./ipc-guard";
@@ -22,6 +23,7 @@ export function registerDesktopIpcHandlers(
   runtime: DesktopAppServerController,
   appIcons: Pick<DesktopAppIcons, "setAppIcon">,
   updates: Pick<DesktopUpdates, "settings" | "check" | "install">,
+  browserImport: Pick<BrowserImportService, "listSources" | "importData"> = desktopBrowserImportService,
 ): void {
   ipcMain.handle(TALOS_IPC.updateSettings, (event, channel: unknown) => ipcResponse(() => {
     assertProductRenderer(event);
@@ -110,6 +112,20 @@ export function registerDesktopIpcHandlers(
     if(!workspace.accepts(event.sender)||workspace.contextVersion!==version)throw new Error("Browser workspace binding superseded.");
     return workspace.bind(actor.user.user_id);
   }));
+  ipcMain.handle(TALOS_IPC.browserImportListSources, (event, request: unknown) => ipcResponse(async () => {
+    assertProductRenderer(event);
+    const credentials = extractActorCredentialsField(request);
+    const options = assertDesktopRendererInvoke("user/current", {}, { actorCredentials: credentials });
+    await runtime.invoke<AppProtocol.UserCurrentResponse>("user/current", {}, { actorCredentials: options.actorCredentials });
+    return browserImport.listSources();
+  }, "Could not inspect installed browsers on this Computer."));
+  ipcMain.handle(TALOS_IPC.browserImportRun, (event, request: unknown) => ipcResponse(async () => {
+    assertProductRenderer(event);
+    const parsed = parseBrowserImportRequest(request);
+    const options = assertDesktopRendererInvoke("user/current", {}, { actorCredentials: parsed.actorCredentials });
+    const actor = await runtime.invoke<AppProtocol.UserCurrentResponse>("user/current", {}, { actorCredentials: options.actorCredentials });
+    return browserImport.importData(actor.user.user_id, parsed.profileId, parsed.selection);
+  }, "Could not import browser data; technical details are available in the desktop log."));
   ipcMain.handle(TALOS_IPC.desktopFrameAck,(event,requestId:unknown)=>{if(typeof requestId!=="string"||event.senderFrame!==event.sender.mainFrame)throw new Error("Invalid media acknowledgement.");desktopMediaHost.acknowledge(requestId,event.sender);});
   ipcMain.handle(TALOS_IPC.connect, () => ipcResponse(() => runtime.connect()));
   ipcMain.handle(
@@ -158,6 +174,72 @@ export function registerDesktopIpcHandlers(
 
 function assertProductRenderer(event: Electron.IpcMainInvokeEvent): void {
   if (event.senderFrame !== event.sender.mainFrame || !isDesktopRenderer(event.sender)) throw new Error("Only the product renderer may invoke Desktop APIs.");
+}
+
+function extractActorCredentialsField(request: unknown): unknown {
+  if (request === undefined || request === null) return null;
+  if (typeof request !== "object" || Array.isArray(request)) {
+    throw new TalosApiError({
+      code: AppProtocol.ErrorCode.InvalidRequest,
+      message: "Invalid browser import request.",
+      localization: null,
+    });
+  }
+  return (request as { actorCredentials?: unknown }).actorCredentials ?? null;
+}
+
+function parseBrowserImportRequest(request: unknown): {
+  profileId: string;
+  selection: BrowserImportSelection;
+  actorCredentials: unknown;
+} {
+  if (!request || typeof request !== "object" || Array.isArray(request)) {
+    throw new TalosApiError({
+      code: AppProtocol.ErrorCode.InvalidRequest,
+      message: "Invalid browser import request.",
+      localization: null,
+    });
+  }
+  const raw = request as Record<string, unknown>;
+  const profileId = raw.profileId;
+  if (typeof profileId !== "string" || !/^profile-[a-f0-9]{24}$/.test(profileId)) {
+    throw new TalosApiError({
+      code: AppProtocol.ErrorCode.InvalidRequest,
+      message: "Invalid browser profile identifier.",
+      localization: null,
+    });
+  }
+  const sel = raw.selection;
+  if (!sel || typeof sel !== "object" || Array.isArray(sel)) {
+    throw new TalosApiError({
+      code: AppProtocol.ErrorCode.InvalidRequest,
+      message: "Invalid browser import selection.",
+      localization: null,
+    });
+  }
+  const selectionRecord = sel as Record<string, unknown>;
+  if (
+    typeof selectionRecord.passwords !== "boolean" ||
+    typeof selectionRecord.cookies !== "boolean" ||
+    typeof selectionRecord.history !== "boolean" ||
+    typeof selectionRecord.extensions !== "boolean"
+  ) {
+    throw new TalosApiError({
+      code: AppProtocol.ErrorCode.InvalidRequest,
+      message: "Invalid browser import selection.",
+      localization: null,
+    });
+  }
+  return {
+    profileId,
+    selection: {
+      passwords: selectionRecord.passwords,
+      cookies: selectionRecord.cookies,
+      history: selectionRecord.history,
+      extensions: selectionRecord.extensions,
+    },
+    actorCredentials: raw.actorCredentials ?? null,
+  };
 }
 
 /** Preserve the public envelope across IPC; native Error properties do not survive it. */

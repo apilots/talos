@@ -5,6 +5,7 @@ import {fileURLToPath,pathToFileURL} from "node:url";
 import {app,WebContentsView,session,type BaseWindow,type DownloadItem,type Session} from "electron";
 import {trackInputs,release,type Send} from "./browser-input";
 import { BrowserFeedback, type InputFeedback } from "./browser-feedback";
+import { loadPersistedBrowserExtensions } from "./browser-import";
 import type { AppProtocol } from "@talos/sdk-core";
 import type {DesktopBrowserBounds,DesktopBrowserTab,DesktopBrowserState} from "@talos/sdk-app-server/desktop";
 export type WebsiteTab = {
@@ -23,16 +24,23 @@ export function checkedUrl(url:string):string {
   if(url!=="about:blank" && (!["http:","https:"].includes(parsed.protocol)||parsed.username||parsed.password))throw new Error("Unsupported browser URL.");
   return parsed.href;
 }
-function accountBrowserPartition(user: string): string {
-  return `persist:talos-browser-${createHash("sha256").update(user).digest("hex").slice(0, 32)}`;
+function browserAccountHash(user:string):string {
+  return createHash("sha256").update(user).digest("hex").slice(0,32);
+}
+export function browserAccountPartition(user:string):string {
+  return `persist:talos-browser-${browserAccountHash(user)}`;
 }
 export async function clearAccountBrowsingData(user: string): Promise<void> {
-  const browserSession = session.fromPartition(accountBrowserPartition(user));
+  const browserSession = session.fromPartition(browserAccountPartition(user));
   await browserSession.clearStorageData();
   await browserSession.clearCache();
 }
+export function browserAccountRoot(user:string):string {
+  const directory=path.join(app.getPath("userData"),"browser",browserAccountHash(user));
+  mkdirSync(directory,{recursive:true,mode:0o700});return directory;
+}
 export function downloadRoot(user:string):string {
-  const directory=path.join(app.getPath("userData"),"browser",createHash("sha256").update(user).digest("hex").slice(0,32),"downloads");
+  const directory=path.join(browserAccountRoot(user),"downloads");
   mkdirSync(directory,{recursive:true,mode:0o700});return directory;
 }
 export interface WebsitePreviewOptions {
@@ -68,7 +76,7 @@ export class WebsiteAccount {
   private readonly downloads=new Map<DownloadItem,string>();
   private downloadPath:string|undefined;
   get downloadDirectory():string {return this.downloadPath??=downloadRoot(this.user);}
-  constructor(private readonly user:string,private readonly changed:(agentStart?: DesktopBrowserState["agentStart"])=>void=()=>{},private readonly platform:NodeJS.Platform=process.platform,private readonly preview?:WebsitePreviewOptions) {this.partition=preview?.partition??accountBrowserPartition(user);}
+  constructor(private readonly user:string,private readonly changed:(agentStart?: DesktopBrowserState["agentStart"])=>void=()=>{},private readonly platform:NodeJS.Platform=process.platform,private readonly preview?:WebsitePreviewOptions) {this.partition=preview?.partition??browserAccountPartition(user);}
   /** Record a turn only when a target exists. Renderer rebinds must respect manual collapse. */
   firstTarget({sessionId, turnId}: AppProtocol.AgentTurnRef) {
     if (this.lastPresentedTurn.get(sessionId) === turnId) return;
@@ -142,6 +150,10 @@ export class WebsiteAccount {
     if(!this.preview && this.downloadSession!==browserSession) {
       this.downloadSession?.removeListener("will-download",this.onDownload);
       browserSession.on("will-download",this.onDownload);this.downloadSession=browserSession;
+      if(typeof browserSession.extensions?.loadExtension==="function") {
+        const accountDir=path.join(app.getPath("userData"),"browser",browserAccountHash(this.user));
+        void loadPersistedBrowserExtensions(accountDir,browserSession).catch(error=>console.error("Browser extension reload failed",error));
+      }
     }
     browserSession.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
     const view=new WebContentsView({webPreferences:{partition:this.partition,sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false,focusOnNavigation:false,disableDialogs:true}});
