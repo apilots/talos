@@ -1,6 +1,6 @@
 # Connections cutover and one-time local upgrade
 
-Status: active · [Registry](../REGISTRY.md) · [Architecture](../refactor-056-server-worker-boundary/design.md)
+Status: active · [Registry](../REGISTRY.md) · [Architecture](../archive/2026/refactor-056-server-worker-boundary/design.md)
 
 Working base [7a33b7d8e](https://github.com/apilots/talos/commit/7a33b7d8e29bc33580f99ca8d7a32a505b55d1f9) on origin/main. The proposed release is 0.1.24 following 0.1.23. Recheck versions and installed homes before execution. This change prepares the release without starting the cutover. Release, deployment and writes to installed homes require separate authorization.
 

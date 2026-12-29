@@ -23,7 +23,7 @@ Loop 既支持用户指定固定间隔，也支持模型根据本轮结果决定
 
 “每 5 分钟检查 CI，直到通过”是 Loop；“持续修复 CI，直到通过”是 Goal。无需为了前者同时创建 Goal。
 
-For a personal Talo, Web and Desktop send the Goal or Loop activation to its owning Talos Server. The Server resolves the protected System Skill on the execution Worker during Turn or queue admission. This applies to ready and idle-sleeping instances. A successful Create action records the definition in the Server database. Subsequent dispatch follows the saved Goal or Loop while Desktop is disconnected. After an uncertain response, a reconnect reads the existing task and its session history from the Server. See [managed Talo conversation ownership](../feat-054-managed-talo/design.md#73-talo-专属对话).
+For a personal Talo, Web and Desktop send the Goal or Loop activation to its owning Talos Server. The Server resolves the protected System Skill on the execution Worker during Turn or queue admission. This applies to ready and idle-sleeping instances. A successful Create action records the definition in the Server database. Subsequent dispatch follows the saved Goal or Loop while Desktop is disconnected. After an uncertain response, a reconnect reads the existing task and its session history from the Server. See [managed Talo conversation ownership](../archive/2026/feat-054-managed-talo/design.md#73-talo-专属对话).
 
 ## 2. 一期范围
 
