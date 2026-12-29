@@ -1269,4 +1269,34 @@ extension GatewaySchema {
             self.nodeId = nodeId
         }
     }
+    public struct WorktreeConfig: Codable, Sendable {
+        public var ask_before_delete: Bool?
+        public var fetch_before_create: Bool?
+        public var root: GatewayField<String>
+        public init(ask_before_delete: Bool? = nil, fetch_before_create: Bool? = nil, root: GatewayField<String> = .absent) {
+            self.ask_before_delete = ask_before_delete
+            self.fetch_before_create = fetch_before_create
+            self.root = root
+        }
+    }
+    public struct WorktreeInventoryRemoveRequest: Codable, Sendable {
+        public var checkout: String
+        public var mergedInto: GatewayField<String>
+        public var nodeId: GatewayField<String>
+        public init(checkout: String, mergedInto: GatewayField<String> = .absent, nodeId: GatewayField<String> = .absent) {
+            self.checkout = checkout
+            self.mergedInto = mergedInto
+            self.nodeId = nodeId
+        }
+    }
+    public struct WorktreeInventorySession: Codable, Sendable {
+        public var activeTurn: Bool
+        public var sessionId: String
+        public var title: GatewayField<String>
+        public init(activeTurn: Bool, sessionId: String, title: GatewayField<String> = .absent) {
+            self.activeTurn = activeTurn
+            self.sessionId = sessionId
+            self.title = title
+        }
+    }
 }

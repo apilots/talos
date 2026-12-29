@@ -66,6 +66,8 @@ The final column describes Swift transport support in addition to JSON-RPC.
 | fs/directory/create | fsDirectoryCreate | FsDirectoryCreateRequest | FsDirectoryCreateResponse | POST /v1/fs/directory |
 | fs/directory/read | fsDirectoryRead | FsDirectoryReadRequest | FsDirectoryReadResponse | GET /v1/fs/directory |
 | git/checkout/read | gitCheckoutRead | GitCheckoutRequest | GitCheckoutResponse | POST /v1/git/checkout/read |
+| git/worktree/inventory/list | gitWorktreeInventoryList | WorktreeInventoryListRequest | WorktreeInventoryListResponse | POST /v1/git/worktree/inventory/list |
+| git/worktree/inventory/remove | gitWorktreeInventoryRemove | WorktreeInventoryRemoveRequest | WorktreeInventoryRemoveResponse | POST /v1/git/worktree/inventory/remove |
 | git/worktree/manage | gitWorktreeManage | GitWorktreeRequest | GitWorktreeResponse | POST /v1/git/worktree/manage |
 | initialize | initialize | InitializeParams | InitializeResponse | App Server only |
 | mcp/server/auth/read | mcpServerAuthRead | McpAuthenticationReadRequest | McpAuthenticationResponse | POST /v1/mcp/servers/auth/read |

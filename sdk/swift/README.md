@@ -48,7 +48,7 @@ the running state and pending decision without any private messages.
 
 ## Gateway API
 
-The [method matrix](METHODS.md) maps all 138 RPC methods to Swift, including
+The [method matrix](METHODS.md) maps all 140 RPC methods to Swift, including
 their inputs and results. Both transports use the same `GatewayAPI`.
 Import `TalosWire` alongside `TalosSDK` when naming `Wire` types explicitly.
 Keep account discovery on `ConnectionClient.api(credential:)` and login on
@@ -67,7 +67,7 @@ func pin(_ sessionID: String, on gateway: GatewayClient) async throws -> Wire.Se
 }
 ```
 
-- The generated HTTP table covers 102 methods. Dedicated HTTP adapters handle
+- The generated HTTP table covers 104 methods. Dedicated HTTP adapters handle
   25 more, including browser login, workspace version preconditions, Turn
   admission, recovery, file preview and artifact transfer. The two event
   operations use `subscribeTimeline` and the returned handle's `unsubscribe()`

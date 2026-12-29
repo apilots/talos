@@ -201,6 +201,12 @@ extension GatewayAPI {
     public func gitWorktreeManage(_ request: Wire.GitWorktreeRequest) async throws -> Wire.GitWorktreeResponse {
         try await transport.call("git/worktree/manage", params: try GatewayValue.encode(request)).decode(Wire.GitWorktreeResponse.self)
     }
+    public func gitWorktreeInventoryList(_ request: Wire.WorktreeInventoryListRequest) async throws -> Wire.WorktreeInventoryListResponse {
+        try await transport.call("git/worktree/inventory/list", params: try GatewayValue.encode(request)).decode(Wire.WorktreeInventoryListResponse.self)
+    }
+    public func gitWorktreeInventoryRemove(_ request: Wire.WorktreeInventoryRemoveRequest) async throws -> Wire.WorktreeInventoryRemoveResponse {
+        try await transport.call("git/worktree/inventory/remove", params: try GatewayValue.encode(request)).decode(Wire.WorktreeInventoryRemoveResponse.self)
+    }
     public func gitCheckoutRead(_ request: Wire.GitCheckoutRequest) async throws -> Wire.GitCheckoutResponse {
         try await transport.call("git/checkout/read", params: try GatewayValue.encode(request)).decode(Wire.GitCheckoutResponse.self)
     }

@@ -65,6 +65,8 @@ import Testing
     try await probe.check("fs/directory/create", GatewayAPI.fsDirectoryCreate)
     try await probe.check("fs/directory/read", GatewayAPI.fsDirectoryRead)
     try await probe.check("git/checkout/read", GatewayAPI.gitCheckoutRead)
+    try await probe.check("git/worktree/inventory/list", GatewayAPI.gitWorktreeInventoryList)
+    try await probe.check("git/worktree/inventory/remove", GatewayAPI.gitWorktreeInventoryRemove)
     try await probe.check("git/worktree/manage", GatewayAPI.gitWorktreeManage)
     try await probe.check("initialize", GatewayAPI.initialize)
     try await probe.check("mcp/server/auth/read", GatewayAPI.mcpServerAuthRead)

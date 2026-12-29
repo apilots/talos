@@ -107,6 +107,8 @@ extension GatewayRoute {
         GatewayRoute("DELETE", "/v1/projects/\(try GatewayClient.component(id))", .none, .none)
     }
     static let gitWorktreeManage = GatewayRoute("POST", "/v1/git/worktree/manage", .json, .none)
+    static let gitWorktreeInventoryList = GatewayRoute("POST", "/v1/git/worktree/inventory/list", .json, .computer)
+    static let gitWorktreeInventoryRemove = GatewayRoute("POST", "/v1/git/worktree/inventory/remove", .json, .computer)
     static let gitCheckoutRead = GatewayRoute("POST", "/v1/git/checkout/read", .json, .none)
     static let fsDirectoryRead = GatewayRoute("GET", "/v1/fs/directory", .query, .computer)
     static let fsDirectoryCreate = GatewayRoute("POST", "/v1/fs/directory", .json, .computer)
@@ -224,6 +226,8 @@ extension GatewayRoute {
         case "project/patch": return try .projectPatch(try resolve("project_id"))
         case "project/delete": return try .projectDelete(try resolve("project_id"))
         case "git/worktree/manage": return .gitWorktreeManage
+        case "git/worktree/inventory/list": return .gitWorktreeInventoryList
+        case "git/worktree/inventory/remove": return .gitWorktreeInventoryRemove
         case "git/checkout/read": return .gitCheckoutRead
         case "fs/directory/read": return .fsDirectoryRead
         case "fs/directory/create": return .fsDirectoryCreate

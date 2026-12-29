@@ -1229,4 +1229,17 @@ extension GatewaySchema {
             self.sessionId = sessionId
         }
     }
+    public struct WorktreeInventoryRepo: Codable, Sendable {
+        public var items: [WorktreeInventoryItem]
+        public var repoName: String
+        public var repoRoot: String
+        public init(items: [WorktreeInventoryItem], repoName: String, repoRoot: String) {
+            self.items = items
+            self.repoName = repoName
+            self.repoRoot = repoRoot
+        }
+    }
+    public enum WorktreeInventoryState: String, Codable, Sendable {
+        case active, idle, missing
+    }
 }

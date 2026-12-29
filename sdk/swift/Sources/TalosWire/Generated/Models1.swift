@@ -313,6 +313,16 @@ extension GatewaySchema {
             self.url = url
         }
     }
+    public struct BrowserPreferencesConfig: Codable, Sendable {
+        public var link_open_destination: BrowserLinkOpenDestination?
+        public var local_url_open_destination: BrowserLinkOpenDestination?
+        public var show_full_url: Bool?
+        public init(link_open_destination: BrowserLinkOpenDestination? = nil, local_url_open_destination: BrowserLinkOpenDestination? = nil, show_full_url: Bool? = nil) {
+            self.link_open_destination = link_open_destination
+            self.local_url_open_destination = local_url_open_destination
+            self.show_full_url = show_full_url
+        }
+    }
     public struct BrowserRequest: Codable, Sendable {
         public var nodeId: GatewayField<String>
         public var operation: BrowserOperation
@@ -485,6 +495,22 @@ extension GatewaySchema {
             self.branches = branches
             self.checkoutRoot = checkoutRoot
             self.currentBranch = currentBranch
+        }
+    }
+    public struct GitConfig: Codable, Sendable {
+        public var always_force_push: Bool?
+        public var branch_prefix: String?
+        public var commit_instructions: String?
+        public var create_draft_prs: Bool?
+        public var pr_instructions: String?
+        public var pr_merge_method: GitPrMergeMethod?
+        public init(always_force_push: Bool? = nil, branch_prefix: String? = nil, commit_instructions: String? = nil, create_draft_prs: Bool? = nil, pr_instructions: String? = nil, pr_merge_method: GitPrMergeMethod? = nil) {
+            self.always_force_push = always_force_push
+            self.branch_prefix = branch_prefix
+            self.commit_instructions = commit_instructions
+            self.create_draft_prs = create_draft_prs
+            self.pr_instructions = pr_instructions
+            self.pr_merge_method = pr_merge_method
         }
     }
     public struct GitWorktreeRemoval: Codable, Sendable {
@@ -1202,6 +1228,20 @@ extension GatewaySchema {
         public var nodeId: GatewayField<String>
         public init(nodeId: GatewayField<String> = .absent) {
             self.nodeId = nodeId
+        }
+    }
+    public struct WorktreeInventoryListRequest: Codable, Sendable {
+        public var nodeId: GatewayField<String>
+        public init(nodeId: GatewayField<String> = .absent) {
+            self.nodeId = nodeId
+        }
+    }
+    public struct WorktreeInventoryListResponse: Codable, Sendable {
+        public var defaultRoot: String
+        public var repos: [WorktreeInventoryRepo]
+        public init(defaultRoot: String, repos: [WorktreeInventoryRepo]) {
+            self.defaultRoot = defaultRoot
+            self.repos = repos
         }
     }
     public indirect enum WorktreeSwitch: Codable, Sendable {
