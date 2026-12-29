@@ -66,13 +66,13 @@ pub(crate) async fn generate_title(
     if input.user_message.trim().is_empty() {
         return Ok(None);
     }
-    let input = serde_json::to_string(&input).map_err(|error| {
+    let prompt = serde_json::to_string(&input).map_err(|error| {
         TalosError::internal_with_source("Serialize Session title input.", error)
     })?;
     let (title, model_usage) = match crate::turns::builtin_model::post_turn_chat(
         config,
         model_router,
-        vec![ChatMessage::system(TITLE_PROMPT), ChatMessage::user(input)],
+        vec![ChatMessage::system(TITLE_PROMPT), ChatMessage::user(prompt)],
         "Session title generation",
     )
     .await
@@ -88,15 +88,20 @@ pub(crate) async fn generate_title(
     let outcome = match title {
         Ok(title) => AgentSessionTitleOutcome::Generated { title },
         Err(error) => {
-            tracing::warn!(code = ?error.error_code(), error = %error, "Falling back to the first user message for the Session title");
-            let title =
-                talos_types::deterministic_session_title(&history.first_title_input(params).await?);
-            if title == talos_types::DEFAULT_SESSION_TITLE {
+            // An earlier attachment or punctuation-only message may have no usable title.
+            let first = history.first_title_input(params).await?;
+            let fallback = [first.as_str(), input.user_message.as_str()]
+                .into_iter()
+                .map(talos_types::deterministic_session_title)
+                .find(|title| title != talos_types::DEFAULT_SESSION_TITLE);
+            if let Some(title) = fallback {
+                tracing::warn!(code = ?error.error_code(), error = %error, "Falling back to user input for the Session title");
+                AgentSessionTitleOutcome::Generated { title }
+            } else {
+                talos_logging::report_error(&error);
                 AgentSessionTitleOutcome::Failed {
                     error: error.to_api_error(),
                 }
-            } else {
-                AgentSessionTitleOutcome::Generated { title }
             }
         }
     };

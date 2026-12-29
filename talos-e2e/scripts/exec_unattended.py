@@ -125,7 +125,7 @@ class FixtureState:
             self.holder_started.set()
             return {"content_type": "text/event-stream", "chunks": [{"delay_ms": 0, "data": ""}], "wait_for_disconnect": True}
         call = "call_" + case
-        if case == "fail":
+        if case in ("fail", "???"):
             return {"status": 400, "json": {"error": {"message": "Controlled provider failure", "type": "invalid_request_error"}}}
         if case == "projection-gap":
             self.gap_model_calls += 1
@@ -238,7 +238,7 @@ def exercise(root, work, report):
                 user_messages = [event["payload"]["data"] for event in history
                                  if event["payload"]["type"] == "messageCompleted"
                                  and event["payload"]["data"]["role"] == "user"]
-                assert len(user_messages) == (2 if case == "title-error" else 1), user_messages
+                assert len(user_messages) == (2 if case in ("title-error", EMPTY_TITLE_CASE) else 1), user_messages
                 server.checkpoint_details[case] = {"outcome": json.loads(outcome), "notices": notices}
                 if case == "checkpoint-unreadable":
                     server.checkpoint_details[case]["userStatus"] = user_messages[0]["status"]
@@ -248,7 +248,7 @@ def exercise(root, work, report):
             records = [line[len(METRICS_PREFIX):] for line in lines
                        if line.startswith(METRICS_PREFIX)]
             assert len(records) == 1 and METRICS_PREFIX not in result.stdout, result
-            if case != "fail":
+            if expected != 1:
                 rounds = {"new": 2, "enable": 2, "saved": 2, "delegate": 3, DEPTH_CASES[0]: 3}.get(case, 1)
                 usage = json.loads(records[0])["usage"]
                 assert usage["input_tokens"] == 100 * rounds, usage
@@ -350,6 +350,8 @@ def exercise(root, work, report):
         run("title-timeout", 0, str(uuid4()))
         run("title-error", 0, failed_session)
         server.renamed_session = str(uuid4())
+        # The first input has no usable title after normalization.
+        run("???", 1, server.renamed_session, evidence_name="untitleable-input")
         run(EMPTY_TITLE_CASE, 0, server.renamed_session)
         for case, expected in [("title-timeout", "title-timeout"), ("title-error", "fail"),
                                (EMPTY_TITLE_CASE, EMPTY_TITLE_CASE[:48])]:
@@ -360,7 +362,7 @@ def exercise(root, work, report):
                               (server.renamed_session,)).fetchone() == ("Manual title",)
         warnings = [line for log in (home / "logs").glob("talos.log*")
                     for line in log.read_text().splitlines()
-                    if "WARN" in line and "Falling back to the first user message" in line]
+                    if "WARN" in line and "Falling back to user input" in line]
         assert len(warnings) == 3, len(warnings)
         print("CASE title_fallback PASS timeout, error and empty title preserve the answer and manual rename")
         assert config.read_bytes() == original
