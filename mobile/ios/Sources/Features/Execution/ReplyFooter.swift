@@ -55,20 +55,19 @@ package struct ReplyFooter: View {
             HStack(spacing: 0) {
                 CodeCopyButton(code: message.text, copyLabel: "复制回答")
                     .accessibilityIdentifier("reply.copy")
-                placeholder("hand.thumbsup", label: "赞，暂不可用", id: "reply.helpful")
-                placeholder("hand.thumbsdown", label: "踩，暂不可用", id: "reply.unhelpful")
+                HStack(spacing: 10) {
+                    placeholder("hand.thumbsup", label: "赞，暂不可用", id: "reply.helpful")
+                    placeholder("hand.thumbsdown", label: "踩，暂不可用", id: "reply.unhelpful")
+                }
                 if !team, message.isLastFinalAnswer, let turnID = message.turnID, let fork {
                     ForkAction(turnID: turnID, fork: fork)
                 }
                 if let date = message.completedAt {
-                    Spacer(minLength: 8)
-                    ViewThatFits(in: .horizontal) {
-                        Text(date, format: .dateTime.month(.abbreviated).day().hour().minute()).fixedSize()
-                        Text(date, format: .dateTime.hour().minute()).fixedSize()
-                        Color.clear.frame(width: 0, height: 0)
-                    }
-                    .font(.caption.monospacedDigit())
-                    .accessibilityIdentifier("reply.time")
+                    Text(date, format: .dateTime.hour().minute())
+                        .font(.caption.monospacedDigit())
+                        .lineLimit(1)
+                        .accessibilityLabel(Text(date, format: .dateTime.month().day().hour().minute()))
+                        .accessibilityIdentifier("reply.time")
                 }
             }
             .padding(.leading, -12)
@@ -79,7 +78,7 @@ package struct ReplyFooter: View {
 
     private func placeholder(_ symbol: String, label: LocalizedStringKey, id: String) -> some View {
         Button {} label: {
-            Image(systemName: symbol).frame(width: 44, height: 44)
+            Image(systemName: symbol).frame(minWidth: 18, minHeight: 44)
         }
         .disabled(true)
         .buttonStyle(FeedbackPlaceholderStyle())

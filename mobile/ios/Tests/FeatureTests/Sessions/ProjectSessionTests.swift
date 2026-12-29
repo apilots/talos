@@ -9,6 +9,12 @@ private actor ProjectFixture: SessionServing, SessionHistoryServing, SessionMana
     private var deleted = false
 
     private var failIndex = false
+    private var pagePin: Bool?
+    private var useSecondPage = false
+    func setPagePin(_ value: Bool, secondPage: Bool = false) {
+        pagePin = value
+        useSecondPage = secondPage
+    }
     private var failWrite = false
     private(set) var pinWrites: [Bool] = []
     func setIndexFailure(_ fail: Bool) { failIndex = fail }
@@ -20,7 +26,7 @@ private actor ProjectFixture: SessionServing, SessionHistoryServing, SessionMana
     }
     func actions(sessionID: String, projectID: String?) async throws -> SessionActionState {
         guard sessionID == row.id, projectID == row.projectID else { throw ServiceError.forbidden }
-        return SessionActionState(pinned: isPinned, canFork: true)
+        return SessionActionState(title: row.title, pinned: isPinned, canFork: true)
     }
 
     private(set) var forkIDs: [String] = []
@@ -35,6 +41,12 @@ private actor ProjectFixture: SessionServing, SessionHistoryServing, SessionMana
         guard id == "child" else { throw ServiceError.invalidRequest }
         return .init(id: id, title: "Branch", lastActivity: row.lastActivity, hasActiveTurn: false,
                      providerKind: row.providerKind, projectID: row.projectID)
+    }
+
+    func renameSession(_ title: String, sessionID: String, projectID: String?) async throws -> String {
+        guard sessionID == row.id, projectID == row.projectID else { throw ServiceError.forbidden }
+        if failWrite { throw ServiceError.network }
+        return title.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     func setPinned(_ pinned: Bool, sessionID: String) async throws {
@@ -93,6 +105,15 @@ private actor ProjectFixture: SessionServing, SessionHistoryServing, SessionMana
                                      hasActiveTurn: false, providerKind: "kernel")])
     }
     func recent(cursor: String?) async throws -> SessionPage {
+        if let pagePin {
+            if useSecondPage, cursor == nil {
+                let ordinary = try await list(cursor: nil)
+                return SessionPage(sessions: ordinary.sessions, nextCursor: "2")
+            }
+            let title = useSecondPage ? "Updated" : "Renamed"
+            return SessionPage(sessions: [.init(id: row.id, title: title, lastActivity: row.lastActivity,
+                hasActiveTurn: false, providerKind: row.providerKind, projectID: row.projectID, pinned: pagePin)])
+        }
         if queryHistory {
             if cursor == nil { return SessionPage(sessions: [row], nextCursor: "2") }
             return try await list(cursor: cursor)
@@ -134,6 +155,20 @@ struct ProjectSessionTests {
     private var scope: SessionScope {
         SessionScope(service: service, drafts: SessionDraftStore(userID: "u", computerID: "mac", root: root),
                      computerName: "Mac", onUnauthorized: {}, onUnavailable: {})
+    }
+
+    @Test func titleChangesOnlyAfterMatchingSessionAcknowledgement() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        var source = scope
+        source.management = service
+        let store = ConversationStore(scope: source, session: service.row, project: service.project)
+        await #expect(throws: ServiceError.invalidRequest) { try await store.renameSession("New", id: "other") }
+        await service.setWriteFailure(true)
+        await #expect(throws: ServiceError.network) { try await store.renameSession("New", id: "s") }
+        #expect(store.title == service.row.title)
+        await service.setWriteFailure(false)
+        try await store.renameSession("  Review  ", id: "s")
+        #expect(store.title == "Review")
     }
 
     @Test func forkUsesCompletedTurnAndRetainsRequestAcrossRetries() async throws {
@@ -193,6 +228,27 @@ struct ProjectSessionTests {
         #expect(home.pinFailure == nil)
         #expect(home.pinnedIDs.isEmpty)
         #expect(home.results.filter { $0.id == "s" }.count == 1)
+    }
+
+    @Test func recentPageSuppliesConfirmedPinsWhenIndexFails() async {
+        var source = scope
+        source.management = service
+        let home = SessionListStore(scope: source)
+        await service.setIndexFailure(true)
+        await service.setPagePin(true)
+        await home.reload()
+        #expect(home.pinFailure != nil && home.pinnedIDs == ["s"])
+        #expect(home.results.map(\.title) == ["Renamed"])
+        await service.setPagePin(false, secondPage: true)
+        await home.reload()
+        #expect(home.pinnedIDs == ["s"] && home.nextCursor == "2")
+        await home.reload(more: true)
+        #expect(home.pinnedIDs.isEmpty && home.results.count == 2)
+        #expect(home.results.first { $0.id == "s" }?.title == "Updated")
+        await service.setPagePin(true)
+        await service.setIndexFailure(false)
+        await home.reload()
+        #expect(home.pinFailure == nil && home.pinnedIDs.isEmpty)
     }
 
     @Test func failedPinWriteDoesNotAssumeSuccess() async throws {

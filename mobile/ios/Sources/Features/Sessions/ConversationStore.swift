@@ -108,7 +108,7 @@ final class ConversationStore {
         sessionID = child?.id ?? session?.id
         automation = child == nil ? session.map { AutomationStore(service: scope.service, sessionID: $0.id) } : nil
         boundProvider = session?.providerKind
-        title = child?.path ?? session?.title.nilIfEmpty ?? (session == nil ? "新会话" : "普通会话")
+        title = child?.path ?? session?.title ?? "新会话"
         if child == nil { restoreDraft() }
         if creating, let initialMode, draft.mode == nil, draft.pending == nil {
             selectMode(initialMode)
@@ -625,6 +625,18 @@ final class ConversationStore {
         timelineFailure = nil
     }
 
+    func renameSession(_ name: String, id: String) async throws {
+        guard sessionID == id, child == nil, scope.drafts.isCurrent,
+              let manager = scope.management else { throw ServiceError.invalidRequest }
+        let saved = try await manager.renameSession(name, sessionID: id, projectID: projectID)
+        syncTitle(saved, id: id)
+    }
+
+    func syncTitle(_ saved: String, id: String) {
+        guard sessionID == id, scope.drafts.isCurrent, child == nil else { return }
+        title = saved
+    }
+
     func refresh() {
         refreshID += 1
         syncing = sessionID != nil
@@ -928,8 +940,4 @@ final class ConversationStore {
             submittedText = nil
         }
     }
-}
-
-private extension String {
-    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

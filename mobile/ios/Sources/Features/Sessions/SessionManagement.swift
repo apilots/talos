@@ -3,6 +3,7 @@ import TalosModels
 enum SessionChange { case pin(Bool), delete }
 
 public struct SessionActionState: Equatable, Sendable {
+    public let title: String
     public let pinned: Bool
     public let canFork: Bool
 
@@ -10,11 +11,12 @@ public struct SessionActionState: Equatable, Sendable {
     public let contextUsedTokens: Int?
     public let sessionTotalTokens: Int?
 
-    public init(pinned: Bool, canFork: Bool, contextWindowTokens: Int? = nil,
+    public init(title: String, pinned: Bool, canFork: Bool, contextWindowTokens: Int? = nil,
                 contextUsedTokens: Int? = nil, sessionTotalTokens: Int? = nil) {
         self.contextWindowTokens = contextWindowTokens
         self.contextUsedTokens = contextUsedTokens
         self.sessionTotalTokens = sessionTotalTokens
+        self.title = title
         self.pinned = pinned
         self.canFork = canFork
     }
@@ -25,6 +27,7 @@ public protocol SessionManaging: Sendable {
     func pinnedSessions(projectID: String?) async throws -> [SessionSummary]
     func actions(sessionID: String, projectID: String?) async throws -> SessionActionState
     func fork(sessionID: String, projectID: String?, turnID: String, requestID: String) async throws -> String
+    func renameSession(_ title: String, sessionID: String, projectID: String?) async throws -> String
     func setPinned(_ pinned: Bool, sessionID: String) async throws
     func deleteSession(sessionID: String) async throws
 }

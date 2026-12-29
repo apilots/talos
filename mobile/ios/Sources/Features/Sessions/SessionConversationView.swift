@@ -215,7 +215,7 @@ struct SessionConversationView: View {
     private var displayTitle: String {
         if let child = store.child { return child.name }
         if store.creating { return talosLocalized("新会话", locale: locale) }
-        guard store.title == "Untitled Session" || store.title == "普通会话" else { return store.title }
+        guard store.title == "Untitled Session" || store.title.isEmpty else { return store.title }
         let prompt = store.snapshot?.messages.first(where: { $0.role == .user })?.text
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if let prompt, !prompt.isEmpty { return prompt }

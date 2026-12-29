@@ -97,6 +97,7 @@ final class GatewaySessionManagerTests: XCTestCase {
                 XCTAssertNil(result.sessionTotalTokens)
                 XCTAssertNil(result.contextUsedTokens)
                 XCTAssertNil(result.contextWindowTokens)
+                XCTAssertEqual(result.title, "one")
                 XCTAssertEqual(result.pinned, pinned)
                 XCTAssertTrue(result.canFork)
             }
@@ -206,6 +207,54 @@ final class GatewaySessionManagerTests: XCTestCase {
                 XCTFail("Unexpected success for \(field)")
             } catch let error as ServiceError {
                 XCTAssertEqual(error, field == "cursor" ? .invalidResponse : .forbidden)
+            }
+        }
+    }
+
+    func testRenamePatchesOnlyTitleAndVerifiesAcknowledgement() async throws {
+        for field in ["success", "owner", "computer", "project", "bound", "id", "title"] {
+            let service = manager { method, params in
+                var row = Self.info("one")
+                if method == "session/get" {
+                    XCTAssertEqual(params["passive"], .bool(true))
+                    return try .encode(Wire.SessionGetResponse(session: row))
+                }
+                XCTAssertEqual(method, "session/patch")
+                XCTAssertEqual(params, .object(["sessionId": .string("one"), "title": .string("Review 📝")]))
+                row.title = "Review 📝"
+                switch field {
+                case "owner": row.userId = "other"
+                case "computer": row.nodeId = "other"
+                case "project": row.projectId = .absent
+                case "bound": row.boundAgentId = .value("agent")
+                case "id": row.id = "other"
+                case "title": row.title = "old"
+                default: break
+                }
+                return try .encode(Wire.SessionUpdateResponse(session: row))
+            }
+            do {
+                let title = try await service.renameSession(" Review 📝 ", sessionID: "one", projectID: "project")
+                XCTAssertEqual(title, "Review 📝")
+                XCTAssertEqual(field, "success")
+            } catch let error as ServiceError {
+                XCTAssertNotEqual(field, "success")
+                XCTAssertEqual(error, ["title", "id"].contains(field) ? .invalidResponse : .forbidden)
+            }
+        }
+    }
+
+    func testRenameRejectsInvalidTitlesAndWrongProjectBeforePatch() async throws {
+        let service = manager { method, _ in
+            XCTAssertEqual(method, "session/get")
+            return try .encode(Wire.SessionGetResponse(session: Self.info("one")))
+        }
+        for name in ["  ", " Untitled Session ", "New"] {
+            do {
+                _ = try await service.renameSession(name, sessionID: "one", projectID: nil)
+                XCTFail("Unexpected rename")
+            } catch let error as ServiceError {
+                XCTAssertEqual(error, name == "New" ? .forbidden : .invalidRequest)
             }
         }
     }

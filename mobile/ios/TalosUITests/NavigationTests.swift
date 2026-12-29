@@ -524,6 +524,29 @@ final class NavigationTests: XCTestCase {
         capture("touch-keyboard-single-send")
     }
 
+    func renameOpenSession(_ title: String) throws {
+        try tap("重命名")
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        let field = alert.textFields.firstMatch
+        let original = try XCTUnwrap(field.value as? String)
+        XCTAssertFalse(alert.buttons["保存"].isEnabled)
+        alert.buttons["取消"].tap()
+        try tap("更多")
+        try tap("重命名")
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, original)
+        field.tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: original.count))
+        XCTAssertFalse(alert.buttons["保存"].isEnabled)
+        field.typeText(title)
+        capture("touch-rename")
+        alert.buttons["保存"].tap()
+        let header = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: 10))
+        capture("touch-renamed")
+    }
+
     func testSessionActions() throws {
         guard ProcessInfo.processInfo.environment["TALOS_IOS_DISPOSABLE_ACTIONS"] == "1" else {
             throw XCTSkip("Requires an empty isolated Computer with inherited full access")
@@ -566,11 +589,14 @@ final class NavigationTests: XCTestCase {
         try tap("更多")
         XCTAssertTrue(button("置顶").waitForExistence(timeout: 8))
         capture("touch-detail-actions")
+        try renameOpenSession("Session review")
+        try tap("更多")
         try tap("置顶")
         XCTAssertTrue(button("更多").waitForExistence(timeout: 8))
         edge.press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.50)))
         let pinned = app.staticTexts["置顶会话"].firstMatch
         XCTAssertTrue(pinned.waitForExistence(timeout: 8))
+        XCTAssertTrue(rows.firstMatch.label.contains("Session review"))
         capture("touch-pinned")
         // Refresh the server-backed list before opening the conversation.
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))

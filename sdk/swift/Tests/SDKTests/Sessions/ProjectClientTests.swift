@@ -24,7 +24,7 @@ private final class ProjectProtocol: URLProtocol, @unchecked Sendable {
              ("/v1/sessions", "nodeId=mac&projectId=other&limit=20"):
             payload = #"""
             {"sessions":[{"id":"s","userId":"u","nodeId":"mac","projectId":"p+1","title":"Notes",
-              "lastActivity":3000,"providerKind":"kernel","hasActiveTurn":true}]}
+              "lastActivity":3000,"providerKind":"kernel","hasActiveTurn":true,"pinned":true}]}
             """#
         case ("/v1/sessions/s/active-turn", nil):
             payload = #"{"activeTurn":{"identity":{"sessionId":"s","turnId":"t"},"state":"waitingForInput"}}"#
@@ -54,6 +54,7 @@ struct ProjectClientTests {
         #expect(project == SessionProject(id: "p+1", name: "Notes", directory: "/notes", sessionCount: 1))
         let recent = try await client.recent(cursor: nil)
         #expect(recent.sessions.first?.projectID == project.id)
+        #expect(recent.sessions.first?.pinned == true)
         #expect(try await client.list(projectID: project.id, cursor: "page") == recent)
         #expect(try await client.waitingForInput(sessionID: "s"))
         await #expect(throws: ServiceError.forbidden) { try await service("other.invalid").projects() }

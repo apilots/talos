@@ -31,7 +31,7 @@ struct GatewaySessionManager: SessionManaging {
                     rows.append(SessionSummary(id: row.id, title: row.title,
                         lastActivity: Date(timeIntervalSince1970: Double(row.lastActivity) / 1000),
                         hasActiveTurn: row.hasActiveTurn, providerKind: row.providerKind.rawValue,
-                        projectID: row.projectId.value))
+                        projectID: row.projectId.value, pinned: row.pinned))
                 }
                 cursor = page.nextCursor.value
                 if let cursor, cursor.isEmpty || !cursors.insert(cursor).inserted {
@@ -53,7 +53,7 @@ struct GatewaySessionManager: SessionManaging {
             guard row.id == sessionID, let pinned = row.pinned else { throw ServiceError.invalidResponse }
             let context = row.usage?.context.value
             return SessionActionState(
-                pinned: pinned,
+                title: row.title, pinned: pinned,
                 canFork: row.sessionKind == .standard && row.modelSelection.agentOptions.value == nil,
                 contextWindowTokens: context.map { Int($0.contextWindowTokens) },
                 contextUsedTokens: context.map { Int($0.usedTokens) },
@@ -72,6 +72,22 @@ struct GatewaySessionManager: SessionManaging {
                   child.boundAgentId.value == nil, child.sessionKind == .standard else { throw ServiceError.forbidden }
             guard !child.id.isEmpty, child.id != sessionID else { throw ServiceError.invalidResponse }
             return child.id
+        } catch let error as GatewayAPIError {
+            throw error.serviceError
+        }
+    }
+
+    func renameSession(_ title: String, sessionID: String, projectID: String?) async throws -> String {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != "Untitled Session" else { throw ServiceError.invalidRequest }
+        _ = try await actions(sessionID: sessionID, projectID: projectID)
+        try Task.checkCancellation()
+        do {
+            let row = try await api.sessionPatch(.init(sessionId: sessionID, title: .value(name))).session
+            guard row.userId == userID, row.nodeId == nodeID, row.projectId.value == projectID,
+                  row.boundAgentId.value == nil else { throw ServiceError.forbidden }
+            guard row.id == sessionID, row.title == name else { throw ServiceError.invalidResponse }
+            return row.title
         } catch let error as GatewayAPIError {
             throw error.serviceError
         }

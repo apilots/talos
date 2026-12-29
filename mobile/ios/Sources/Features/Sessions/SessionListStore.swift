@@ -226,17 +226,26 @@ final class SessionListStore {
                     guard request == generation, !Task.isCancelled, scope.drafts.isCurrent else { throw CancellationError() }
                     switch error as? ServiceError {
                     case .network, .unavailable:
-                        first = sessions.filter { pinnedIDs.contains($0.id) }
+                        // Prefer the new page's title and pin state to previously loaded rows.
+                        let loaded = Set(page.sessions.map(\.id))
+                        first = sessions.filter { pinnedIDs.contains($0.id) && !loaded.contains($0.id) }
+                        first += page.sessions.filter { $0.pinned == nil && pinnedIDs.contains($0.id) }
                     default:
                         first = []
                     }
-                    pinError = scope.explain(error, fallback: "置顶会话加载失败")
+                    pinError = scope.explain(error, fallback: "部分置顶会话可能未显示。")
                 }
             }
             var rows = more ? sessions : []
+            var waiting = more ? waitingIDs : []
+            if more, pinError != nil {
+                // A later page can replace a cached pin, including its title and activity.
+                let loaded = Set(page.sessions.map(\.id))
+                rows.removeAll { loaded.contains($0.id) }
+                waiting.subtract(loaded)
+            }
             var ids = Set(rows.map(\.id))
             let incoming = (first + page.sessions).filter { ids.insert($0.id).inserted }
-            var waiting = more ? waitingIDs : []
             for row in incoming where row.hasActiveTurn {
                 guard request == generation, !Task.isCancelled, scope.drafts.isCurrent else { throw CancellationError() }
                 if try await scope.service.waitingForInput(sessionID: row.id) { waiting.insert(row.id) }
@@ -246,6 +255,13 @@ final class SessionListStore {
             if !more { seenCursors.removeAll() }
             if let next = page.nextCursor, !seenCursors.insert(next).inserted { throw ServiceError.invalidResponse }
             if !more { pinnedIDs = Set(first.map(\.id)) }
+            // A failed index request must not discard pin flags from the scoped list.
+            if pinError != nil {
+                for row in page.sessions {
+                    if row.pinned == true { pinnedIDs.insert(row.id) }
+                    if row.pinned == false { pinnedIDs.remove(row.id) }
+                }
+            }
             pinFailure = pinError
             waitingIDs = waiting
             sessions = rows

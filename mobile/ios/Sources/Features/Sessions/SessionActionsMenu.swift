@@ -20,6 +20,9 @@ struct SessionActionsMenu<Commands: View, Icon: View>: View {
     @State private var pinned: Bool?
     @State private var working = false
     @State private var confirming = false
+    @State private var savingTitle = false
+    @State private var renaming = false
+    @State private var proposedTitle = ""
     @State private var cleanupFailed = false
     @State private var readFailed = false
     @State private var failure: String?
@@ -49,6 +52,12 @@ struct SessionActionsMenu<Commands: View, Icon: View>: View {
                 } else if editable && readFailed {
                     Button("重试", systemImage: "arrow.clockwise") { Task { await loadActions() } }
                 }
+                if editable {
+                    Button("重命名", systemImage: "pencil") {
+                        proposedTitle = title
+                        renaming = true
+                    }
+                }
                 Button("复制会话 ID", systemImage: "doc.on.doc") {
                     UIPasteboard.general.string = id
                 }
@@ -68,12 +77,19 @@ struct SessionActionsMenu<Commands: View, Icon: View>: View {
             label()
         }
         .accessibilityLabel("更多")
-        .disabled(working)
+        .disabled(working || savingTitle)
         .task(id: editable && phase == .active ? store.refreshID : nil) {
             if editable && phase == .active { await loadActions() }
         }
         .sheet(isPresented: $overview) {
             SessionCheckoutOverview(store: store, id: id).presentationDetents([.medium, .large])
+        }
+        .alert("重命名会话", isPresented: $renaming) {
+            TextField("会话名称", text: $proposedTitle)
+                .accessibilityIdentifier("session.rename.title")
+            Button("取消", role: .cancel) {}
+            Button("保存") { rename() }
+                .disabled(!canRename)
         }
         .alert("删除会话？", isPresented: $confirming) {
             Button("删除", role: .destructive) { change(.delete) }
@@ -90,16 +106,43 @@ struct SessionActionsMenu<Commands: View, Icon: View>: View {
         )) { Button("关闭", role: .cancel) {} }
     }
 
+    private var newTitle: String {
+        proposedTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var canRename: Bool {
+        editable && !working && !savingTitle && !newTitle.isEmpty && newTitle != "Untitled Session" && newTitle != title
+    }
+
+    private func rename() {
+        guard canRename else { return }
+        let name = newTitle
+        savingTitle = true
+        Task { @MainActor in
+            defer { savingTitle = false }
+            do {
+                try await store.renameSession(name, id: id)
+            } catch {
+                guard editable else { return }
+                failure = store.scope.explain(error, fallback: "未能确认会话变更，请刷新后核对。")
+            }
+        }
+    }
+
     private var canDelete: Bool {
         pinned != nil && !store.sending && !store.interrupting && !store.approval.submitting
     }
 
     private func loadActions() async {
         guard editable, !working, let manager = store.scope.management else { return }
+        let originalTitle = store.title
         do {
             let value = try await manager.actions(sessionID: id, projectID: store.projectID)
             guard !Task.isCancelled, editable, !working else { return }
             pinned = value.pinned
+            if !savingTitle, store.title == originalTitle {
+                store.syncTitle(value.title, id: id)
+            }
             store.canFork = value.canFork
             readFailed = false
         } catch {
