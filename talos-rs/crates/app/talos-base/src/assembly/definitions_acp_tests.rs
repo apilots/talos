@@ -370,6 +370,8 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
 
     let home = tempfile::tempdir().unwrap();
     let execution = build_execution_runtime(home.path()).await;
+    let mut config = execution.config().read().unwrap().clone();
+    let mut bindings = Vec::new();
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../agent/provider-acp/tests/fixtures/agent.py");
     let providers = [
@@ -411,7 +413,7 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             | AgentProviderConfig::Pi { launch: current } => *current = launch,
             AgentProviderConfig::Kernel { .. } => panic!("expected external Provider"),
         }
-        config.agent.agents.push(definition);
+        bindings.push(definition);
     }
     execution.shutdown().await.unwrap();
     config.agent.providers.insert(
@@ -429,7 +431,7 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
     drop(execution);
 
     let execution = build_execution_runtime(home.path()).await;
-    for entry in std::mem::take(&mut config.agent.agents) {
+    for entry in bindings {
         execution.agent_definitions().install_test_binding(entry);
     }
     let host = execution
