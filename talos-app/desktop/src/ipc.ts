@@ -4,6 +4,7 @@ import type { AppIconDesktopBridge } from "../../shared/app-icons";
 import type { DesktopUpdateBridge } from "../../shared/desktop-updates";
 
 export const TALOS_IPC = {
+  updateSettings: "talos:update-settings",
   updateCheck: "talos:update-check",
   updateInstall: "talos:update-install",
   updateChanged: "talos:update-changed",

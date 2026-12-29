@@ -214,6 +214,15 @@ export const resources = {
     webPreview: webPreviewResources.en,
     settings: {
       pageLabel: "Settings",
+      updates: {
+        title: "Desktop updates", channel: "Update channel",
+        stable: "Stable releases only. Switching back never downgrades your installation.",
+        nightly: "Receive stable releases and experimental builds. Nightly builds may contain bugs.",
+        current: "Current version: {{version}}", check: "Check for updates", checking: "Checking…",
+        available: "{{version}} is available. Use the download button in the sidebar to update.",
+        latest: "No newer version available.", failed: "Could not check for updates. Try again.",
+        saveFailed: "Could not access update settings. Finish any installation and try again.",
+      },
       composer: {
         title: "Composer",
         followUp: "Follow-up behavior",
@@ -675,6 +684,15 @@ export const resources = {
     webPreview: webPreviewResources.zh,
     settings: {
       pageLabel: "设置",
+      updates: {
+        title: "桌面端更新", channel: "更新渠道",
+        stable: "仅接收正式版。切回 Stable 后不会降级。",
+        nightly: "接收正式版和实验性的每日构建。Nightly 可能存在问题。",
+        current: "当前版本：{{version}}", check: "检查更新", checking: "正在检查…",
+        available: "发现新版本 {{version}}，点击侧边栏的下载按钮即可更新。",
+        latest: "暂无更新。", failed: "检查更新失败，请重试。",
+        saveFailed: "无法访问更新设置。若正在安装更新，请等待安装完成后重试。",
+      },
       composer: {
         title: "输入框",
         followUp: "后续消息",

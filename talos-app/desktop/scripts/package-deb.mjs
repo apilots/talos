@@ -31,7 +31,7 @@ Categories=Utility;
 Terminal=false
 `);
   writeFileSync(path.join(stage, "DEBIAN/control"), `Package: ${name}
-Version: ${version.replace("-SNAPSHOT", "~SNAPSHOT")}
+Version: ${version.replace("-SNAPSHOT", "~SNAPSHOT").replace("-nightly.", "~nightly.")}
 Architecture: ${arch}
 Section: utils
 Priority: optional

@@ -26,21 +26,28 @@ the commit hook detects them directly. Release version commits use exactly:
 chore(release): prepare v<version>
 ```
 
-## Fix an already released version
+## Desktop update channels
 
-Regular releases keep the `X.Y.Z` format and existing workflow. For a bug
-found after release, publish an `X.Y.Z-N` fix from the corresponding release
-branch. Start at `1` and increment for each fix release on that version. Carry
-the fix commits back to `main` and retain its development version.
+Stable is the default under Settings → General. Publish fixes by advancing the
+patch number. Historical numeric revisions such as `0.1.17-1` remain readable.
+Nightly checks both channels and offers the highest newer version. Returning to
+Stable waits for a newer stable release. Both channels share the same data
+directory. A TUI sharing that directory must match the Desktop version.
 
-For example, the Desktop upgrade bug found after `0.1.17` would be
-fixed in `0.1.17-1`. The next fix on that line would be `0.1.17-2`.
+[Desktop Nightly](../../.github/workflows/nightly.yml) checks the scheduled
+`main` SHA daily at 02:17 Asia/Shanghai. A published Nightly for that commit
+or date skips all builds. Drafts and failed runs do not count. During Stable
+preparation a plain version also skips Nightly. Build checkouts replace
+`0.1.25-SNAPSHOT` with e.g. `0.1.25-nightly.20261229`, leaving main untouched.
+The GitHub prerelease tag is the exact version without a v prefix. It carries
+the Desktop macOS ARM64 and Linux amd64/arm64 packages and a checksummed
+asset manifest. It never moves GitHub Latest, Docker or R2 references.
 
 ## Prepare the formal version on main
 
 For a regular release, prepare the formal version on `main`, cut the release
 branch from that commit, publish and verify the release, then advance `main`
-to the next snapshot. Maintenance releases stay on their existing release line.
+to the next snapshot.
 
 1. Run `git fetch origin main --tags`. Set `previous_tag` to the previous published
    tag selected by the candidate workflow and `version` to the release number
@@ -76,7 +83,6 @@ A successful source check or tag push alone does not start the next iteration.
 If publication fails, follow the recovery instructions for the same candidate.
 
 General release policy and automation changes land on `main` for future versions.
-Backport release tooling only when the maintenance release needs it.
 
 ## Stabilize
 
@@ -270,7 +276,6 @@ After publication and public verification succeed, complete these steps in order
    commits, merge the tagged history back into `main` without squashing it.
    Set `tag` to the published tag and verify with
    `git merge-base --is-ancestor "$tag" origin/main` after fetching.
-   For maintenance releases, preserve the current development version.
 3. For a regular release, change the development version and local lockfile
    entries in a separate `chore(release): start v<next-version> development`
    commit on `main`. Keep Docker defaults on the latest published image.
