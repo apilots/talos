@@ -29,4 +29,10 @@
     <string name="project_root">Home folder</string>
     <string name="project_parent">Parent folder</string>
     <string name="project_select">Choose this folder</string>
+    <string name="project_actions">Project actions</string>
+    <string name="project_switch">Switch project</string>
+    <string name="project_search_all">Search all chats</string>
+    <string name="project_today">Today</string>
+    <string name="project_earlier">Earlier</string>
+    <string name="project_mine">My projects</string>
 </resources>

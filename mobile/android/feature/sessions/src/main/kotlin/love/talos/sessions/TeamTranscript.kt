@@ -19,12 +19,20 @@ internal data class TeamContact(val source: String, val request: String, val pee
             (message.sender == peer && message.recipient == source))
 }
 
-internal data class TeamLinks(val turn: String, val contacts: List<TeamContact>, val files: List<Attachment>)
+internal data class TeamLinks(
+    val turn: String, val contacts: List<TeamContact>, val files: List<Attachment>, val failure: TurnFailureReason?,
+)
 
 internal fun Snapshot.teamLinks(source: String): List<TeamLinks> {
     val seen = mutableSetOf<Pair<String, String>>()
     val files = mutableSetOf<String>()
-    return teamReceipts.groupBy { it.turnId }.mapNotNull { (turn, receipts) ->
+    val failures = messages.filter { it.activity?.outcome == Outcome.FAILED }.associateBy { it.turnId }
+    val grouped = teamReceipts.groupBy { it.turnId }
+    return (grouped.keys + failures.keys).mapNotNull { turn ->
+        val receipts = grouped[turn].orEmpty()
+        val failure = if (turn in completedTurnIds) teamFailure(
+            failures[turn]?.activity, receipts.lastOrNull { it.kind == "failed" },
+        ) else null
         val contacts = receipts.flatMap { receipt ->
             if (receipt.kind !in setOf("activity", "handoff") || receipt.requestId.isBlank()) return@flatMap emptyList()
             receipt.agentIds.mapNotNull { peer ->
@@ -33,13 +41,15 @@ internal fun Snapshot.teamLinks(source: String): List<TeamLinks> {
             }
         }
         val attachments = receipts.flatMap { it.fileIds }.filter { it.isNotBlank() && files.add(it) }.map { Attachment(it) }
-        if (contacts.isEmpty() && attachments.isEmpty()) null else TeamLinks(turn, contacts, attachments)
+        if (contacts.isEmpty() && attachments.isEmpty() && failure == null) null
+        else TeamLinks(turn, contacts, attachments, failure)
     }
 }
 
 internal class TeamTranscript(
     val gateway: Gateway, val member: TeamMember, val members: List<TeamMember>,
-    val turns: Set<String>, val links: List<TeamLinks>, val open: (TeamContact) -> Unit,
+    val turns: Set<String>, val links: List<TeamLinks>, val editQuestion: (String) -> (() -> Unit)?,
+    val open: (TeamContact) -> Unit,
 ) {
     @Composable
     fun Author() {

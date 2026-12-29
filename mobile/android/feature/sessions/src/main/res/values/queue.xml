@@ -11,9 +11,6 @@
     <string name="queue_panel_cancel">Cancel</string>
     <string name="queue_panel_save">Save</string>
     <string name="queue_panel_changed">The queue changed. Check the latest message.</string>
-    <string name="steer_indicator">Steering</string>
-    <string name="steer_cancel">Cancel steering</string>
-    <string name="steer_unavailable">The server does not support this yet.</string>
     <string name="queue_action_steer">Steer</string>
     <string name="queue_action_start">Start</string>
     <string name="queue_action_edit">Edit</string>
@@ -22,4 +19,12 @@
     <string name="queue_action_recall">Recall</string>
     <string name="queue_panel_show">Show message actions</string>
     <string name="queue_panel_hide">Hide message actions</string>
+    <string name="steer_indicator">Steering conversation</string>
+    <string name="steer_cancel">Withdraw message</string>
+    <string name="steer_actions">Steering actions for %1$s</string>
+    <string name="steer_withdrawing">Withdrawing…</string>
+    <string name="steer_withdrawn">Message withdrawn.</string>
+    <string name="steer_delivered">Already delivered. This message can no longer be withdrawn.</string>
+    <string name="steer_ended">Not delivered. Turn ended.</string>
+    <string name="steer_failed">Withdrawal unconfirmed. Check the latest message status.</string>
 </resources>

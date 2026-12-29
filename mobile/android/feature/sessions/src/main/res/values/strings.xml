@@ -18,4 +18,9 @@
     <string name="chat_provider">Agent Provider, %1$s</string>
     <string name="chat_user">You</string>
     <string name="attach_model_unsupported">This model does not support this attachment.</string>
+    <string name="chat_thinking">Thinking…</string>
+    <string name="chat_awaiting_reply">Waiting for reply…</string>
+    <string name="chat_recipient">Message %1$s…</string>
+    <string name="chat_stop_task">Stop this task?</string>
+    <string name="chat_cancel">Cancel</string>
 </resources>

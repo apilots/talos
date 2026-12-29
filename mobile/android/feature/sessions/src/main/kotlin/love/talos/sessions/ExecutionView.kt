@@ -102,11 +102,22 @@ private fun Disclosure(
 }
 
 @Composable
-internal fun ExecutionView(activity: TurnActivity, files: @Composable (List<Attachment>) -> Unit) {
+internal fun ExecutionView(
+    activity: TurnActivity, teamFailure: Boolean = false, files: @Composable (List<Attachment>) -> Unit,
+) {
     val live = activity.outcome == Outcome.RUNNING || activity.outcome == Outcome.PAUSED
     var expanded by rememberSaveable(live) { mutableStateOf(live) }
-    Disclosure(activityLabel(activity), expanded, enabled = activity.items.isNotEmpty(),
-        failed = activity.outcome == Outcome.FAILED) { expanded = !expanded }
+    val label = if (teamFailure) stringResource(R.string.execution_summary) else activityLabel(activity)
+    Disclosure(label, expanded, enabled = activity.items.isNotEmpty(),
+        failed = !teamFailure && activity.outcome == Outcome.FAILED) { expanded = !expanded }
+    // Primary failures have their own localized status below the turn.
+    if (!teamFailure && activity.outcome == Outcome.FAILED && activity.failureCode != "unsupportedAttachment") {
+        activity.failureMessage?.let { reason ->
+            SelectionContainer {
+                Text(reason, Modifier.status(), color = MaterialTheme.colorScheme.error, fontSize = 14.sp)
+            }
+        }
+    }
     val visible = when {
         expanded -> activity.items
         live -> activity.items.filter { it is ToolStep && it.state == State.WAITING }

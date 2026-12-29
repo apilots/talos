@@ -1,6 +1,8 @@
 package love.talos.sessions
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -13,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import love.talos.ui.stringResource
+import love.talos.ui.TalosHeader
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -56,6 +59,7 @@ internal fun TeamChat(
     var request by remember { mutableStateOf(UUID.randomUUID().toString()) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    var submission by remember(session) { mutableStateOf<TeamSubmission?>(null) }
     var pendingFollowUp by remember { mutableStateOf(false) }
     var routeChanged by remember { mutableStateOf(false) }
     var uncertain by remember { mutableStateOf(false) }
@@ -75,6 +79,7 @@ internal fun TeamChat(
             failed = false
             try {
                 val id = session ?: throw TalosException(TalosException.Reason.UNAVAILABLE)
+                var attempts = 0
                 do {
                     reserved = !gateway.verifyPrimary(member, id)
                     if (!restored) {
@@ -94,8 +99,20 @@ internal fun TeamChat(
                         storageError = false
                     }
                     if (reserved) snapshot = null
-                    else gateway.observe(id).collect { snapshot = it.preservingHistory(snapshot) }
-                    delay(8000)
+                    else gateway.observe(id).collect { fresh ->
+                        ensureActive()
+                        snapshot = fresh.preservingHistory(snapshot)
+                        if (submission?.published(fresh) == true) submission = null
+                    }
+                    // A receipt can precede both session creation and the first
+                    // public message. Retry reads only, never replay the POST.
+                    if (submission != null && !busy) {
+                        if (++attempts > 5) throw TalosException(TalosException.Reason.UNAVAILABLE)
+                        delay(400L * attempts)
+                    } else {
+                        attempts = 0
+                        delay(8000)
+                    }
                 } while (isActive)
             } catch (_: TalosException) {
                 failed = true
@@ -104,12 +121,35 @@ internal fun TeamChat(
         }
     }
     val state = snapshot
-    val links = remember(state?.teamReceipts) { state?.teamLinks(member.id).orEmpty() }
+    val outgoing = submission?.draft?.takeUnless { failed }
+    val sending = busy && outgoing != null
+    val awaitingReply = !failed && (state?.awaitingReply() == true ||
+        (outgoing != null && !sending && state?.activeTurnId == null))
+    // Detect a silent stream without replacing a newer event with an older read.
+    LaunchedEffect(session, revision, owner, state?.activeTurnId) {
+        if (session == null || state?.activeTurnId == null) return@LaunchedEffect
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (isActive) {
+                val previous = snapshot ?: break
+                delay(8000)
+                if (snapshot !== previous) continue
+                val fresh = try {
+                    if (gateway.verifyPrimary(member, session)) gateway.snapshot(session) else null
+                } catch (_: TalosException) { null }
+                ensureActive()
+                if (snapshot === previous && fresh?.preservingHistory(previous) != previous) {
+                    revision++
+                    break
+                }
+            }
+        }
+    }
+    val links = remember(state, member.id) { state?.teamLinks(member.id).orEmpty() }
     val established = state != null && !failed && !reserved
     val queue = if (established) rememberTeamQueue(gateway, member, state?.activeTurnId, revision) else null
     val route = state.teamRoute(queue?.policy)
     val ready = restored && !busy && !failed && (reserved || state != null) && queue?.busy != true
-    val canSend = ready && state?.cancelling != true && !uploading && !pendingFollowUp &&
+    val canSend = ready && submission == null && state?.cancelling != true && !uploading && !pendingFollowUp &&
         (state?.activeTurnId == null || (route != null && files.isEmpty() && !uncertain))
     val canContact = canSend && draft.isEmpty() && files.isEmpty() &&
         member.enabled && member.available && members.size > 1
@@ -125,6 +165,17 @@ internal fun TeamChat(
         val write = drafts.save(member, Draft(text, files = attachments))
         scope.launch { storageError = !write.await() }
     }
+    fun editQuestion(turn: String): (() -> Unit)? {
+        fun question(): String? {
+            val current = snapshot ?: return null
+            if (current !== state || !established || !links.any { it.turn == turn && it.failure != null }) return null
+            val writable = member.enabled && member.available && restored && !busy && !failed && !reserved &&
+                !storageError && !uncertain && !pendingFollowUp && !uploading && queue?.busy != true
+            return current.teamQuestion(turn, writable, draft, files)
+        }
+        val original = question() ?: return null
+        return { if (question() == original) edit(original, emptyList()) }
+    }
     fun send() {
         val id = session ?: return
         val turn = state?.activeTurnId
@@ -133,6 +184,10 @@ internal fun TeamChat(
         busy = true
         routeChanged = false
         val pending = Draft(draft, request, files = files, activeTurn = turn, route = route)
+        if (turn == null) {
+            val known = state?.completedTurnIds.orEmpty() + state?.messages.orEmpty().map { it.turnId }
+            submission = TeamSubmission(pending, known)
+        }
         scope.launch {
             try {
                 if (turn != null) {
@@ -149,7 +204,10 @@ internal fun TeamChat(
                     }
                 }
                 storageError = !drafts.save(member, pending).await()
-                if (storageError) return@launch
+                if (storageError) {
+                    submission = null
+                    return@launch
+                }
                 if (turn != null) {
                     gateway.followUp(id, turn, request, draft, checkNotNull(route))
                     queue?.let { it.revision++ }
@@ -159,6 +217,7 @@ internal fun TeamChat(
                     if (result.status !in setOf(AdmissionStatus.ACCEPTED, AdmissionStatus.PENDING)) {
                         throw TalosException(TalosException.Reason.INVALID_RESPONSE)
                     }
+                    submission = submission?.copy(draft = pending.copy(acceptedTurn = result.turnId))
                 }
                 reserved = false
                 draft = ""
@@ -169,6 +228,7 @@ internal fun TeamChat(
                 storageError = !drafts.save(member, Draft()).await()
                 if (turn == null) revision++
             } catch (error: TalosException) {
+                submission = null
                 unsupported = error.code == "unsupportedAttachment"
                 pendingFollowUp = turn != null
                 uncertain = !unsupported
@@ -178,10 +238,11 @@ internal fun TeamChat(
             }
         }
     }
-    TeamHeader(member.name, subtitle, back) {
+    TalosHeader(member.name, stringResource(R.string.chat_back), back, subtitle) {
         Box {
             IconButton(onClick = { menu = true }) {
-                Icon(Icons.Default.MoreHoriz, stringResource(R.string.chat_more))
+                Icon(Icons.Default.MoreHoriz, stringResource(R.string.chat_more),
+                    Modifier.size(44.dp).background(TalosColors.light, CircleShape).padding(10.dp))
             }
             DropdownMenu(menu, onDismissRequest = { menu = false }) {
                 @Composable
@@ -199,40 +260,66 @@ internal fun TeamChat(
             }
         }
     }
-    Column(Modifier.fillMaxSize().imePadding()) {
-        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-            when {
-                failed -> TextButton(onClick = { revision++ }) { Text(stringResource(R.string.worker_retry)) }
-                state == null && !reserved -> CircularProgressIndicator()
-                state == null || session == null || (state.messages.isEmpty() && links.isEmpty() && state.olderCursor == null) ->
-                    Text(stringResource(R.string.team_primary, member.name), color = TalosColors.muted)
-                else -> WorkersTranscript(gateway, session, state, member.providerKind,
-                    { gateway.loadAttachment(it) }, { gateway.attachment(it) }, { snapshot }, { snapshot = it },
-                    TeamTranscript(gateway, member, members, state.completedTurnIds + listOfNotNull(state.activeTurnId), links) { destination.contact = it })
-            }
-        }
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val turn = state?.activeTurnId
-            val id = session
-            queue?.ActivityBar(subtitle, member.providerKind, state,
-                ready && member.enabled && member.available && !uncertain, { revision++ },
-                { gateway.loadAttachment(it) }, { gateway.attachment(it) })
-            if (state?.waitingForInput == true) TeamApproval(gateway, state) { revision++ }
-            else if (turn != null && id != null) {
+    val progress = when {
+        awaitingReply -> R.string.chat_thinking
+        sending -> R.string.chat_sending
+        else -> null
+    }
+    val turn = state?.activeTurnId
+    val canStop = turn != null && !state.waitingForInput && state.pendingAction == null
+    var confirmStop by remember(session, turn, canStop) { mutableStateOf(false) }
+    var stopping by remember(session, turn) { mutableStateOf(false) }
+    if (confirmStop && canStop && session != null) {
+        AlertDialog(
+            onDismissRequest = { confirmStop = false },
+            title = { Text(stringResource(R.string.chat_stop_task)) },
+            dismissButton = {
+                TextButton(onClick = { confirmStop = false }) { Text(stringResource(R.string.chat_cancel)) }
+            },
+            confirmButton = {
                 TextButton(enabled = ready && !state.cancelling, onClick = {
+                    confirmStop = false
+                    if (snapshot?.activeTurnId != turn || busy) return@TextButton
                     busy = true
+                    stopping = true
                     scope.launch {
                         try {
-                            gateway.stop(id, turn)
+                            gateway.stop(session, turn)
                             revision++
                         } catch (_: TalosException) {
                             failed = true
                         } finally {
+                            stopping = false
                             busy = false
                         }
                     }
-                }) { Text(stringResource(if (state.cancelling) R.string.chat_stopping else R.string.chat_stop)) }
+                }) { Text(stringResource(R.string.chat_stop), color = MaterialTheme.colorScheme.error) }
+            },
+        )
+    }
+    Column(Modifier.fillMaxSize().imePadding()) {
+        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+            when {
+                failed -> TextButton(onClick = { revision++ }) { Text(stringResource(R.string.worker_retry)) }
+                state == null && outgoing != null -> Transcript(emptyList(), member.providerKind, outgoing.text, sending,
+                    { gateway.loadAttachment(it) }, { gateway.attachment(it) }, pendingFiles = outgoing.files,
+                    replyProgress = progress)
+                state == null && !reserved -> CircularProgressIndicator()
+                state == null || session == null || (state.messages.isEmpty() && links.isEmpty() &&
+                    state.olderCursor == null && outgoing == null && turn == null) ->
+                    Text(stringResource(R.string.team_primary, member.name), color = TalosColors.muted)
+                else -> WorkersTranscript(gateway, session, state, member.providerKind,
+                    { gateway.loadAttachment(it) }, { gateway.attachment(it) }, { snapshot }, { snapshot = it },
+                    TeamTranscript(gateway, member, members, state.completedTurnIds + listOfNotNull(state.activeTurnId),
+                        links, ::editQuestion) { destination.contact = it }, pendingText = outgoing?.text,
+                    pendingFiles = outgoing?.files.orEmpty(), replyProgress = progress)
             }
+        }
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            queue?.ActivityBar(subtitle, member.providerKind, state,
+                ready && member.enabled && member.available && !uncertain, { revision++ },
+                { gateway.loadAttachment(it) }, { gateway.attachment(it) })
+            if (state?.waitingForInput == true) TeamApproval(gateway, state) { revision++ }
             if (pendingFollowUp) Text(stringResource(R.string.team_follow_pending), color = TalosColors.gold)
             else if (turn != null && files.isNotEmpty()) Text(stringResource(R.string.team_follow_files), color = TalosColors.muted)
             else if (routeChanged || (turn != null && route == null && !state.cancelling && (queue?.queue != null || Panel.QUEUE in queue?.failures.orEmpty()))) {
@@ -245,10 +332,14 @@ internal fun TeamChat(
                 Text(stringResource(R.string.team_unavailable), color = TalosColors.muted)
             } else {
                 ChatComposer(
-                    draft = draft, provider = member.providerKind, sending = busy, hasPendingMessage = !restored,
-                    running = turn != null, canSend = canSend, route = route,
+                    draft = if (outgoing == null) draft else "", provider = member.providerKind,
+                    sending = busy && !stopping, hasPendingMessage = !restored || outgoing != null,
+                    canSend = canSend, route = route, recipient = member.name, replyProgress = progress,
+                    onPeers = if (members.size > 1 && ready) ({ destination.peers = true }) else null,
+                    onStop = if (canStop) ({ confirmStop = true }) else null,
+                    stopping = stopping || state?.cancelling == true,
                     onDraft = { edit(it, files) }, onSend = ::send,
-                    attachments = files,
+                    attachments = if (outgoing == null) files else emptyList(),
                     uploadAttachment = { name, bytes -> gateway.uploadAttachment(name, bytes) },
                     loadAttachment = { gateway.loadAttachment(it) }, resolveAttachment = { gateway.attachment(it) },
                     onAttach = { file -> if (files.none { it.id == file.id }) edit(draft, files + file) },

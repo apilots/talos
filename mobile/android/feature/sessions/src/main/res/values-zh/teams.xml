@@ -57,4 +57,23 @@
     <string name="team_follow_pending">追问结果未确认。请检查队列和对话后再编辑草稿。</string>
     <string name="team_follow_files">请等当前回合结束后再发送附件。</string>
     <string name="team_follow_check">请核对追问设置并刷新</string>
+    <string name="team_no_messages">暂无消息</string>
+    <string name="team_lead_name">%1$s 领队</string>
+    <string name="team_one_member">1 位成员</string>
+    <string name="team_mine">我的团队</string>
+    <string name="team_turn_cancelled">本轮已停止。</string>
+    <string name="team_turn_no_reply">这次没能回复，请稍后再试。</string>
+    <string name="team_turn_stale_decision">对话已更新，请刷新后再试。</string>
+    <string name="team_turn_attachment">附件不可用。请检查文件后重新发送。</string>
+    <string name="team_turn_acp_operation">本次未收到回复。电脑上的助手未能完成请求，请稍后重试。</string>
+    <string name="team_turn_authentication">模型服务需要登录。请先在电脑上登录，再重新发送。</string>
+    <string name="team_turn_unavailable">服务暂时不可用。请检查电脑上的模型服务，稍后重试。</string>
+    <string name="team_turn_model_not_configured">尚未配置模型。请先在电脑上配置可用模型。</string>
+    <string name="team_turn_permission">没有执行此请求的权限。请检查账号和电脑权限。</string>
+    <string name="team_turn_limit">已达用量上限。请检查可用额度后重试。</string>
+    <string name="team_turn_context">会话内容超出模型上限。请缩短输入或压缩上下文后重试。</string>
+    <string name="team_turn_timeout">请求超时。请检查连接后重试。</string>
+    <string name="team_turn_invalid_request">助手无法处理此请求。请修改问题后重试。</string>
+    <string name="team_turn_unknown">助手未能完成请求。请刷新会话，确认结果后再重试。</string>
+    <string name="team_turn_edit_question">重新编辑问题</string>
 </resources>

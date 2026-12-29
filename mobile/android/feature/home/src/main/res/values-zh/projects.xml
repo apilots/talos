@@ -28,4 +28,10 @@
     <string name="project_root">返回主目录</string>
     <string name="project_parent">上一级目录</string>
     <string name="project_select">选择当前目录</string>
+    <string name="project_actions">项目操作</string>
+    <string name="project_switch">切换项目</string>
+    <string name="project_search_all">搜索全部会话</string>
+    <string name="project_today">今天</string>
+    <string name="project_earlier">更早</string>
+    <string name="project_mine">我的项目</string>
 </resources>

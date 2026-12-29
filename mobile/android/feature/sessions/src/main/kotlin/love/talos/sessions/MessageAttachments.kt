@@ -152,8 +152,10 @@ internal fun AttachmentDialog(
     photos: List<Attachment>,
     load: suspend (Attachment) -> ByteArray,
     resolve: suspend (String) -> Attachment,
+    insert: (() -> Unit)? = null,
     dismiss: () -> Unit,
 ) {
+    var ready by remember(initial) { mutableStateOf(false) }
     var file by remember(initial) { mutableStateOf(initial) }
     var failed by remember(initial) { mutableStateOf(false) }
     LaunchedEffect(initial) {
@@ -182,8 +184,14 @@ internal fun AttachmentDialog(
                     when {
                         failed -> Text(stringResource(R.string.attach_error))
                         file.mimeType.isEmpty() -> CircularProgressIndicator()
-                        else -> Preview(files[index], load, thumbnail = false)
+                        else -> Preview(files[index], load, thumbnail = false) { ready = true }
                     }
+                }
+            }
+            if (insert != null && ready) {
+                HorizontalDivider()
+                TextButton(insert, Modifier.fillMaxWidth().heightIn(min = 57.dp)) {
+                    Text(stringResource(R.string.workspace_insert))
                 }
             }
         }
@@ -195,7 +203,7 @@ internal val Attachment.isMarkdown get() =
         filename.substringAfterLast('.', "").lowercase() in setOf("md", "markdown")
 
 @Composable
-private fun Preview(file: Attachment, load: suspend (Attachment) -> ByteArray, thumbnail: Boolean) {
+private fun Preview(file: Attachment, load: suspend (Attachment) -> ByteArray, thumbnail: Boolean, onReady: () -> Unit = {}) {
     var bitmap by remember(file) { mutableStateOf<ImageBitmap?>(null) }
     var text by remember(file) { mutableStateOf<String?>(null) }
     var document by remember(file) { mutableStateOf<ByteArray?>(null) }
@@ -212,6 +220,7 @@ private fun Preview(file: Attachment, load: suspend (Attachment) -> ByteArray, t
                     text = data.decodeToString(throwOnInvalidSequence = true)
                 else -> document = data
             }
+            onReady()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {

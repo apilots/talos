@@ -172,6 +172,7 @@ internal fun WorkersTranscript(
     gateway: Gateway, session: String, snapshot: Snapshot, provider: String,
     load: suspend (Attachment) -> ByteArray, resolve: suspend (String) -> Attachment,
     latest: () -> Snapshot?, update: (Snapshot) -> Unit, team: TeamTranscript? = null,
+    pendingText: String? = null, pendingFiles: List<Attachment> = emptyList(), replyProgress: Int? = null,
 ) {
     val cursor = snapshot.olderCursor
     var loading by remember(cursor) { mutableStateOf(false) }
@@ -194,6 +195,7 @@ internal fun WorkersTranscript(
             }
         }
     }
-    Transcript(snapshot.messages, provider, null, false, load, resolve,
+    Transcript(snapshot.messages, provider, pendingText, false, load, resolve,
+        pendingFiles = pendingFiles, replyProgress = replyProgress,
         onOlder = if (cursor == null) null else ::older, loadingOlder = loading, olderFailed = failed, team = team)
 }

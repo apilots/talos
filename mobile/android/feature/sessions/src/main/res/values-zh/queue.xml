@@ -11,9 +11,6 @@
     <string name="queue_panel_cancel">取消</string>
     <string name="queue_panel_save">保存</string>
     <string name="queue_panel_changed">队列已变更，请核对最新消息。</string>
-    <string name="steer_indicator">引导中</string>
-    <string name="steer_cancel">取消引导</string>
-    <string name="steer_unavailable">服务端暂不支持</string>
     <string name="queue_action_steer">引导</string>
     <string name="queue_action_start">开始</string>
     <string name="queue_action_edit">编辑</string>
@@ -22,4 +19,12 @@
     <string name="queue_action_recall">撤回</string>
     <string name="queue_panel_show">展开消息操作</string>
     <string name="queue_panel_hide">收起消息操作</string>
+    <string name="steer_indicator">等待下一轮模型调用</string>
+    <string name="steer_cancel">撤回此消息</string>
+    <string name="steer_actions">引导消息操作，%1$s</string>
+    <string name="steer_withdrawing">正在撤回…</string>
+    <string name="steer_withdrawn">消息已撤回</string>
+    <string name="steer_delivered">消息已送达，无法撤回</string>
+    <string name="steer_ended">未送达，本轮已结束</string>
+    <string name="steer_failed">未能确认撤回结果，请查看最新消息状态。</string>
 </resources>

@@ -27,6 +27,32 @@ class ChatScreenTest {
 
     private fun label(id: Int) = InstrumentationRegistry.getInstrumentation().targetContext.getString(id)
 
+    @Test
+    fun lockedEffortRemainsSelectedUntilServerReadback() {
+        val model = love.talos.sdk.ProviderModel("demo", "id", "Model", listOf("low", "medium", "high", "xhigh", "max"),
+            defaultEffort = "medium", reset = "required")
+        var enabled by mutableStateOf(false)
+        var confirmed by mutableStateOf("xhigh")
+        var requested: String? = null
+        compose.setContent {
+            love.talos.ui.TalosTheme {
+                androidx.compose.foundation.layout.Column {
+                    EffortSelector(model, confirmed, true, enabled) { requested = it }
+                }
+            }
+        }
+        val extra = compose.onNodeWithText(label(R.string.provider_xhigh))
+        val low = compose.onNodeWithText(label(R.string.provider_low))
+        extra.assertIsSelected().assertIsNotEnabled()
+        low.assertIsNotSelected().assertIsNotEnabled()
+        compose.runOnIdle { enabled = true }
+        low.performClick()
+        extra.assertIsSelected()
+        compose.runOnIdle { assertEquals("low", requested); confirmed = checkNotNull(requested) }
+        low.assertIsSelected()
+        extra.assertIsNotSelected()
+    }
+
     private var selectedMode by mutableStateOf<love.talos.sdk.Mode?>(null)
     private var settings by mutableStateOf<love.talos.sdk.ProviderOptions?>(null)
     private fun showChat(isNew: Boolean = false, files: List<love.talos.sdk.Attachment> = emptyList()) {

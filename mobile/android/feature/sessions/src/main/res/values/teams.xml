@@ -36,7 +36,7 @@
     <string name="team_cancel">Cancel delegation</string>
     <string name="team_exchange">Exchange</string>
     <string name="team_empty_exchange">No messages yet</string>
-    <string name="team_waiting">Waiting for approval</string>
+    <string name="team_waiting">Waiting for input</string>
     <string name="team_ack">Submitted. Waiting for the computer to update.</string>
     <string name="team_primary">Message %1$s</string>
     <string name="team_send_failed">Delivery unconfirmed. Check the conversation before retrying.</string>
@@ -57,4 +57,23 @@
     <string name="team_follow_pending">Delivery unconfirmed. Check the queue and conversation before editing the draft.</string>
     <string name="team_follow_files">Attachments can be sent after this turn.</string>
     <string name="team_follow_check">Check follow-up settings and refresh</string>
+    <string name="team_no_messages">No messages yet</string>
+    <string name="team_lead_name">Led by %1$s</string>
+    <string name="team_one_member">1 member</string>
+    <string name="team_mine">My teams</string>
+    <string name="team_turn_cancelled">This turn was stopped.</string>
+    <string name="team_turn_no_reply">Couldn’t reply this time. Please try again later.</string>
+    <string name="team_turn_stale_decision">This conversation has changed. Refresh it and try again.</string>
+    <string name="team_turn_attachment">An attachment is unavailable. Check the file and send again.</string>
+    <string name="team_turn_acp_operation">No reply received. The agent on your computer couldn’t complete the request. Try again shortly.</string>
+    <string name="team_turn_authentication">The model service requires sign-in. Sign in on your computer and send again.</string>
+    <string name="team_turn_unavailable">The service is temporarily unavailable. Check the model service on your computer and try again later.</string>
+    <string name="team_turn_model_not_configured">No model is configured. Set up a model on your computer first.</string>
+    <string name="team_turn_permission">Permission denied. Check your account and computer permissions.</string>
+    <string name="team_turn_limit">The usage limit was reached. Check your remaining allowance before trying again.</string>
+    <string name="team_turn_context">This conversation exceeds the model’s context limit. Shorten your input or compact the conversation and try again.</string>
+    <string name="team_turn_timeout">The request timed out. Check your connection and try again.</string>
+    <string name="team_turn_invalid_request">The assistant could not process this request. Edit your question and try again.</string>
+    <string name="team_turn_unknown">The assistant could not complete this request. Refresh the conversation and check the result before trying again.</string>
+    <string name="team_turn_edit_question">Edit question</string>
 </resources>

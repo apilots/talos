@@ -10,4 +10,6 @@
     <string name="session_fork">从此回复创建分支</string>
     <string name="session_fork_error">无法打开分支会话。重试会沿用同一请求。</string>
     <string name="session_change_error">未能确认会话变更，请刷新后核对。</string>
+    <string name="session_preview_error">暂时无法预览会话。</string>
+    <string name="session_save">保存</string>
 </resources>

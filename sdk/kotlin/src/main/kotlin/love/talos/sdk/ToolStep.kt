@@ -73,7 +73,29 @@ private fun JsonObject.input(name: String): String? {
     return preview(keys.firstNotNullOfOrNull(value::string))
 }
 
+private fun JsonObject.subagentMessage(): String? {
+    val envelope = this["result"] as? JsonObject ?: return null
+    if (envelope.string("operation") != "sendMessage") return null
+    val result = envelope["result"] as? JsonObject ?: return null
+    if (result.flag("accepted") != true) return null
+    val child = result["subagent"] as? JsonObject ?: return null
+    val path = child.string("path") ?: return null
+    val turn = result["turn"] as? JsonObject ?: return null
+    val recipient = turn.string("sessionId") ?: return null
+    val parent = (child["parent"] as? JsonObject)?.string("sessionId")
+    if (recipient != parent && recipient != child.string("sessionId")) return null
+    return buildList {
+        add(if (recipient == parent) "Sent message to parent" else "Message accepted by $path")
+        add(if (recipient == parent) "from: $path" else "agent: $path")
+        result.string("providerKind")?.let { add("provider: $it") }
+        result.string("boundAgentId")?.let { add("agent id: $it") }
+        add("session: $recipient")
+        turn.string("turnId")?.let { add("turn: $it") }
+    }.joinToString("\n")
+}
+
 private fun JsonObject.display(tool: String): String? = when (string("type")) {
+    "subagent_result" -> subagentMessage()
     "text" -> string("text")
     "progress" -> string("message")
     "bash_output" -> string("stdout")

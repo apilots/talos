@@ -75,6 +75,10 @@ fun ChatScreen(
     onMode: (Mode?) -> Unit = {},
     onFollowUp: (FollowUpRoute) -> Unit = {},
     onAnswer: (PendingAction, Answer) -> Unit = { _, _ -> },
+    onWithdraw: ((Message) -> Unit)? = null,
+    withdrawing: Set<String> = emptySet(),
+    withdrawal: WithdrawalOutcome? = null,
+    withdrawalFailed: Boolean = false,
 ) {
     var filesOpen by remember(gateway, sessionId, offline) { mutableStateOf(false) }
     if (filesOpen && !isNew && sessionFiles != null) {
@@ -91,6 +95,12 @@ fun ChatScreen(
         if (mode != null || snapshot?.waitingForInput == true) FollowUpRoute.QUEUE else it
     }
     val problem = error ?: if (offline) stringResource(R.string.chat_offline, computer) else null
+    val replyProgress = when {
+        problem != null || cancelling || snapshot?.waitingForInput == true || snapshot?.pendingAction != null || snapshot?.compacting == true -> null
+        active -> R.string.chat_awaiting_reply.takeIf { snapshot?.awaitingReply() == true }
+        pendingText != null && sending -> R.string.chat_sending
+        else -> null
+    }
     val kind = if (isNew) options?.provider ?: provider else provider
     val awaitingCatalog = isNew && options != null && options.defaultInput == null
     val inputKinds = options?.model?.input ?: options?.defaultInput
@@ -123,10 +133,11 @@ fun ChatScreen(
             if (projectId != null && sessionId != null && gateway != null) ({ git = true }) else null)
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
             when {
-                !snapshot?.messages.isNullOrEmpty() || pendingText != null || snapshot?.olderCursor != null ->
+                !snapshot?.messages.isNullOrEmpty() || pendingText != null || snapshot?.olderCursor != null || replyProgress != null ->
                     Transcript(snapshot?.messages.orEmpty(), provider, pendingText, sending, loadAttachment, resolveAttachment,
-                        actions = actions, onOlder = onOlder.takeIf { snapshot?.olderCursor != null && !offline },
-                        loadingOlder = loadingOlder, olderFailed = olderFailed)
+                        replyProgress = replyProgress, actions = actions, onOlder = onOlder.takeIf { snapshot?.olderCursor != null && !offline },
+                        loadingOlder = loadingOlder, olderFailed = olderFailed,
+                        withdrawing = withdrawing, onWithdraw = onWithdraw.takeUnless { offline || error != null })
                 isNew -> Welcome(kind)
                 snapshot != null && !active && !loading ->
                     Text(stringResource(R.string.chat_empty), color = TalosColors.muted)
@@ -170,6 +181,13 @@ fun ChatScreen(
                 snapshot?.waitingForInput == true && !cancelling ->
                     Text(stringResource(R.string.chat_waiting), Modifier.status(), color = TalosColors.gold)
             }
+            val feedback = when (withdrawal) {
+                WithdrawalOutcome.WITHDRAWN, WithdrawalOutcome.ALREADY_WITHDRAWN -> R.string.steer_withdrawn
+                WithdrawalOutcome.ALREADY_DELIVERED -> R.string.steer_delivered
+                WithdrawalOutcome.TURN_ENDED -> R.string.steer_ended
+                null -> if (withdrawalFailed) R.string.steer_failed else null
+            }
+            if (feedback != null) Text(stringResource(feedback), Modifier.status(), color = TalosColors.dim, fontSize = 13.sp)
             if (!models && (awaitingCatalog || incompatible)) {
                 TextButton(onClick = { models = true }, enabled = writable) {
                     Text(stringResource(if (awaitingCatalog) R.string.provider_recheck else R.string.provider_input))
@@ -184,8 +202,8 @@ fun ChatScreen(
                 onPlacement = onPlacement,
                 sending = sending,
                 hasPendingMessage = pendingText != null,
-                running = active && !cancelling && !offline && snapshot?.waitingForInput != true,
-                canSend = ready && !awaitingCatalog && !incompatible && problem == null && (!active || route != null) && (isNew || snapshot != null) && pendingText == null,
+                replyProgress = replyProgress,
+                canSend = ready && snapshot?.compacting != true && !awaitingCatalog && !incompatible && problem == null && (!active || route != null) && (isNew || snapshot != null) && pendingText == null,
                 onDraft = onDraft,
                 onSend = if (route == null) onSend else ({ onFollowUp(route) }),
                 mode = mode, onMode = onMode, route = route, modes = activity?.modes,

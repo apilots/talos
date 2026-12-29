@@ -11,6 +11,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import love.talos.sdk.Message
+import love.talos.sdk.Steering
 import love.talos.sdk.QueueAction
 import love.talos.sdk.QueuedInput
 import org.junit.Assert.assertEquals
@@ -79,9 +81,20 @@ class QueuePanelTest {
 
     @Test
     fun steeringCannotInterruptTheParentTurn() {
-        compose.setContent { SteeringIndicator() }
-        compose.onNodeWithText(label(R.string.steer_indicator)).performClick()
-        compose.onNodeWithText(label(R.string.steer_cancel)).assertIsNotEnabled()
-        compose.onNodeWithText(label(R.string.steer_unavailable)).assertIsDisplayed()
+        val message = Message("row", "t", true, "first", steering = Steering("a", false))
+        var withdrawn: Message? = null
+        val busy = mutableStateOf(false)
+        compose.setContent {
+            SteeringIndicator(message, busy.value) {
+                withdrawn = it
+                busy.value = true
+            }
+        }
+        val actions = label(R.string.steer_actions).format("first")
+        compose.onNodeWithContentDescription(actions).performClick()
+        compose.onNodeWithText(label(R.string.steer_cancel)).performClick()
+        compose.runOnIdle { assertEquals(message, withdrawn) }
+        compose.onNodeWithContentDescription(actions).assertIsNotEnabled()
+        compose.onNodeWithText(label(R.string.steer_withdrawing)).assertIsDisplayed()
     }
 }

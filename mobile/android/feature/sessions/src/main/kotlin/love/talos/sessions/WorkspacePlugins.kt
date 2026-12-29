@@ -41,7 +41,7 @@ internal fun WorkspacePlugins(gateway: Gateway, computer: String, state: Workspa
     LifecycleStartEffect(gateway) {
         onStopOrDispose { if (!state.busy) selected = null }
     }
-    WorkspaceSearch(query) { query = it }
+    WorkspaceSearch(query, R.string.workspace_find_plugins) { query = it }
     WorkspaceTabs(PluginKind.entries.map { it.label }, tab, !state.busy) { tab = it }
     val kind = PluginKind.entries[tab]
     val term = query.trim()

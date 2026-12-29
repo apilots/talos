@@ -2,21 +2,29 @@ package love.talos.sessions
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.outlined.TrackChanges
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import love.talos.ui.stringResource
+import love.talos.ui.TalosHeader
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -29,55 +37,48 @@ import kotlinx.coroutines.launch
 import love.talos.sdk.*
 import love.talos.ui.TalosColors
 
-private enum class Destination(val title: Int, val icon: ImageVector) {
-    PROJECTS(R.string.workspace_projects, Icons.Default.Folder),
-    AUTOMATION(R.string.workspace_automation, Icons.Default.Schedule),
-    PLUGINS(R.string.workspace_plugins, Icons.Default.Extension),
-    MEMORY(R.string.workspace_memories, Icons.Default.History),
-    FILES(R.string.workspace_files, Icons.Default.Description),
-}
-
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WorkspaceScreen(
     gateway: Gateway,
     computer: String,
+    section: WorkspaceTool,
     onOpen: (SessionSummary) -> Unit,
-    onProjects: () -> Unit,
+    onNew: (Mode) -> Unit,
+    onInsert: suspend (Attachment, SessionSummary?, SessionProject?) -> Unit,
     onBack: () -> Unit,
-) = key(gateway) {
-    var section by remember { mutableStateOf<Destination?>(null) }
-    val state = remember(section) { WorkspaceActions() }
-    val back = { if (section == null) onBack() else section = null }
-    BackHandler { back() }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.chat_back)) }
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(stringResource(section?.title ?: R.string.workspace_title), style = MaterialTheme.typography.titleMedium)
-                Text(computer, color = TalosColors.muted, style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (section == null) Spacer(Modifier.size(48.dp)) else {
-                IconButton({ state.refresh() }, enabled = !state.busy) {
-                    Icon(Icons.Default.Refresh, stringResource(R.string.workspace_refresh))
+) = key(gateway, section) {
+    val state = remember { WorkspaceActions() }
+    val memory = remember { MemoryControls() }
+    BackHandler { onBack() }
+    Column(Modifier.fillMaxSize().background(TalosColors.base).safeDrawingPadding().imePadding()) {
+        TalosHeader(stringResource(section.title), stringResource(R.string.chat_back), onBack,
+            computer.takeUnless { section == WorkspaceTool.FILES }) {
+            if (section == WorkspaceTool.AUTOMATION) Box {
+                var menu by remember { mutableStateOf(false) }
+                IconButton({ menu = true }, enabled = !state.busy) {
+                    Icon(Icons.Default.Add, stringResource(R.string.workspace_create))
                 }
-            }
+                DropdownMenu(menu, { menu = false }, containerColor = TalosColors.panel) {
+                    DropdownMenuItem({ Text(stringResource(R.string.workspace_new_goal)) },
+                        { menu = false; onNew(Mode.GOAL) }, leadingIcon = { Icon(Icons.Outlined.TrackChanges, null) })
+                    DropdownMenuItem({ Text(stringResource(R.string.workspace_new_loop)) },
+                        { menu = false; onNew(Mode.LOOP) }, leadingIcon = { Icon(Icons.Default.Repeat, null) })
+                }
+            } else if (section == WorkspaceTool.MEMORY) MemoryMenu(memory)
         }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (state.notice != 0) TextButton({ state.notice = 0 }) { Text(stringResource(state.notice)) }
-        when (section) {
-            null -> LazyColumn {
-                items(Destination.entries) { destination ->
-                    WorkspaceRow(stringResource(destination.title), icon = destination.icon) {
-                        if (destination == Destination.PROJECTS) onProjects() else section = destination
-                    }
+        PullToRefreshBox(false, { if (!state.busy) state.refresh() }, Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 21.dp)) {
+                when (section) {
+                    WorkspaceTool.AUTOMATION -> WorkspaceAutomation(gateway, computer, state, onOpen)
+                    WorkspaceTool.PLUGINS -> WorkspacePlugins(gateway, computer, state)
+                    WorkspaceTool.MEMORY -> WorkspaceMemories(gateway, computer, state, memory)
+                    WorkspaceTool.FILES -> WorkspaceFiles(gateway, computer, state, onInsert)
+                    WorkspaceTool.PROJECTS, WorkspaceTool.DEVICES -> error("Handled by the app navigator")
                 }
             }
-            Destination.AUTOMATION -> WorkspaceAutomation(gateway, computer, state, onOpen)
-            Destination.PLUGINS -> WorkspacePlugins(gateway, computer, state)
-            Destination.MEMORY -> WorkspaceMemories(gateway, computer, state)
-            Destination.FILES -> WorkspaceFiles(gateway, state)
-            Destination.PROJECTS -> Unit
         }
     }
 }
@@ -121,23 +122,35 @@ internal fun WorkspaceRow(
 ) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 68.dp).padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (icon != null) Icon(icon, null, tint = TalosColors.blue)
+        if (icon != null) Icon(icon, null, Modifier.size(42.dp)
+            .background(TalosColors.blue.copy(alpha = .10f), RoundedCornerShape(13.dp)).padding(10.dp), tint = TalosColors.blue)
+        val large = LocalDensity.current.fontScale >= 1.3f
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-            if (subtitle.isNotBlank()) Text(subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                color = TalosColors.muted, style = MaterialTheme.typography.bodySmall)
+            Text(title, maxLines = if (large) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
+                fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            if (subtitle.isNotBlank()) Text(subtitle, maxLines = if (large) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
+                color = TalosColors.muted, fontSize = 13.sp, lineHeight = 18.sp)
+            if (large && status.isNotEmpty()) Text(status, fontSize = 13.sp, color = TalosColors.muted)
         }
-        if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.labelSmall, color = TalosColors.dim)
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = TalosColors.muted)
+        if (!large && status.isNotEmpty()) Text(status, fontSize = 13.sp, color = TalosColors.muted)
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(17.dp), tint = TalosColors.muted)
     }
 }
 
 @Composable
 internal fun WorkspaceTabs(labels: List<Int>, index: Int, enabled: Boolean = true, select: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 12.dp).height(IntrinsicSize.Min)
+        .background(TalosColors.panel, RoundedCornerShape(12.dp)).padding(3.dp)) {
         labels.forEachIndexed { i, label ->
-            FilterChip(i == index, { select(i) }, { Text(stringResource(label)) }, enabled = enabled)
+            val selected = i == index
+            Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = 40.dp)
+                .background(if (selected) TalosColors.light else TalosColors.panel, RoundedCornerShape(10.dp))
+                .selectable(selected, enabled, Role.Tab) { select(i) }.padding(horizontal = 4.dp, vertical = 5.dp),
+                contentAlignment = Alignment.Center) {
+                Text(stringResource(label), fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (selected) TalosColors.ink else TalosColors.muted, textAlign = TextAlign.Center,
+                    lineHeight = 17.sp, fontSize = 13.sp, letterSpacing = 0.sp)
+            }
         }
     }
 }
@@ -151,7 +164,8 @@ internal fun <T> WorkspaceList(
     group: ((T) -> String)? = null,
     onLoaded: (List<T>) -> Unit = {},
     matches: ((T) -> Boolean)? = null,
-    emptyLabel: Int = R.string.workspace_empty,
+    emptyLabel: Int? = R.string.workspace_empty,
+    prefix: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {},
     load: suspend (String?) -> WorkspacePage<T>,
     row: @Composable (T) -> Unit,
 ) = key(filter) {
@@ -206,7 +220,8 @@ internal fun <T> WorkspaceList(
     }
     val visible = if (matches == null) items else items.filter(matches)
     LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        if (!loading && error == 0 && visible.isEmpty()) item {
+        prefix()
+        if (!loading && error == 0 && visible.isEmpty() && emptyLabel != null && !more) item {
             Text(stringResource(emptyLabel), Modifier.padding(vertical = 24.dp), color = TalosColors.muted)
         }
         items(visible.size) { index ->

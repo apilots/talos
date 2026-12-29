@@ -30,4 +30,10 @@
     <string name="home_find_device">Search computer names or IDs</string>
     <string name="home_expanded">Expanded</string>
     <string name="home_collapsed">Collapsed</string>
+    <string name="home_clear_filter">Clear filter</string>
+    <string name="home_clear_search">Clear search</string>
+    <string name="home_offline_help">Wake your computer, check its connection and sign in to Talos Desktop with the same account.</string>
+    <string name="home_recheck">Recheck status</string>
+    <string name="home_other">Choose another computer</string>
+    <string name="home_refresh_devices">Refresh computers</string>
 </resources>

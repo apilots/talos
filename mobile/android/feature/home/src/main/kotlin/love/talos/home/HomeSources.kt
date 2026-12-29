@@ -109,11 +109,31 @@ internal fun FilterMenu(filter: HomeFilter, select: (HomeFilter) -> Unit) {
 @Composable
 fun ComputerChooser(
     sources: List<HomeSource>, allowAll: Boolean, switch: () -> Unit, select: (String?) -> Unit, close: () -> Unit,
+    onRefresh: (() -> Unit)? = null,
 ) {
     var query by remember { mutableStateOf("") }
+    var offlineId by remember { mutableStateOf<String?>(null) }
+    val offline = sources.find { it.id == offlineId && !it.online }
+    LaunchedEffect(offline) { if (offline == null) offlineId = null }
+    if (offline != null) AlertDialog(
+        onDismissRequest = { offlineId = null },
+        title = { Text(stringResource(R.string.home_offline, offline.name)) },
+        text = { Text(stringResource(R.string.home_offline_help)) },
+        confirmButton = {
+            TextButton({ offlineId = null; (onRefresh ?: offline.refresh)() }) {
+                Text(stringResource(R.string.home_recheck))
+            }
+        },
+        dismissButton = { TextButton({ offlineId = null }) { Text(stringResource(R.string.home_other)) } },
+    )
     ModalBottomSheet(onDismissRequest = close) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-            Text(stringResource(R.string.home_choose), style = MaterialTheme.typography.titleLarge)
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(stringResource(R.string.home_choose), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                if (onRefresh != null) IconButton(onClick = onRefresh) {
+                    Icon(Icons.Default.Refresh, stringResource(R.string.home_refresh_devices))
+                }
+            }
             OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(vertical = 10.dp),
                 placeholder = { Text(stringResource(R.string.home_find_device)) }, singleLine = true)
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
@@ -122,7 +142,7 @@ fun ComputerChooser(
                 }
                 items(sources.filter { it.id.contains(query.trim(), true) || it.name.contains(query.trim(), true) },
                     key = { it.id }) { host ->
-                    TextButton({ select(host.id) }, enabled = host.online) {
+                    TextButton({ if (host.online) select(host.id) else offlineId = host.id }) {
                         Icon(Icons.Default.LaptopMac, null)
                         Spacer(Modifier.width(12.dp))
                         Text(if (host.online) host.name else stringResource(R.string.home_offline, host.name))

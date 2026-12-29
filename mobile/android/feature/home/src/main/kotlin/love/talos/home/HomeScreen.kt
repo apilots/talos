@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,8 +22,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import love.talos.ui.stringResource
+import love.talos.ui.TalosHeader
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -33,7 +36,13 @@ import love.talos.sdk.SessionSummary
 import love.talos.ui.TalosColors
 
 /** Scoped to this account and Computer, never saved to the Android state bundle. */
+internal class ProjectSearch {
+    var search by mutableStateOf("")
+    var submission by mutableIntStateOf(0)
+}
+
 class HomeBrowseState {
+    internal var projectSearch = ProjectSearch()
     internal var filter by mutableStateOf(HomeFilter.RECENT)
     internal var search by mutableStateOf<String?>(null)
     internal var pinnedOpen by mutableStateOf(true)
@@ -42,6 +51,7 @@ class HomeBrowseState {
     internal var submission by mutableIntStateOf(0)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     username: String,
@@ -58,18 +68,39 @@ fun HomeScreen(
     onNew: () -> Unit,
     projects: ProjectState,
     actions: ProjectActions,
+    onPreview: ((String?, SessionSummary) -> Unit)? = null,
     profile: (() -> Unit)? = null,
     teams: (() -> Unit)? = null,
     workspace: (() -> Unit)? = null,
     sources: List<HomeSource>? = null,
     computerId: String = "",
     containsMessage: (suspend (String, String) -> Boolean)? = null,
+    connection: () -> Unit = onComputers,
     browse: HomeBrowseState = remember(username, computerId, computer) { HomeBrowseState() },
 ) {
     if (projects.catalog || projects.opened != null) {
         BackHandler { actions.leaveProject() }
-        ProjectScreen(computer, projects, actions, onRefresh, onNew) {
-            RecentChats(sessions, loading, failed, hasMore, false, onRefresh, onMore, onOpen, projects)
+        if (projects.searching) {
+            val search = browse.projectSearch
+            val query = search.search.trim()
+            val result = HomeSource(computerId, computer, sessions, projects, loading, failed, hasMore,
+                onRefresh, onMore, onOpen, containsMessage = containsMessage)
+                .searchHistory(query, HomeFilter.RECENT, search.submission)
+            Column(Modifier.fillMaxSize().background(TalosColors.base).safeDrawingPadding().imePadding()) {
+                TalosHeader(stringResource(R.string.project_search_all), stringResource(R.string.project_back), actions::leaveProject)
+                SearchField(search.search, { search.submission++ }) { search.search = it; search.submission = 0 }
+                key(query) {
+                    RecentChats(result.matches(query, HomeFilter.RECENT), result.loading, result.failed, hasMore,
+                        query.isNotEmpty(), onRefresh, onMore, onOpen, projects, onPreview = onPreview)
+                }
+            }
+            return
+        }
+        ProjectScreen(computer, projects, actions, onRefresh, onNew, {
+            browse.projectSearch = ProjectSearch()
+            actions.searchAllChats()
+        }, connection) {
+            RecentChats(sessions, loading, failed, hasMore, false, onRefresh, onMore, onOpen, projects, onPreview = onPreview)
         }
         return
     }
@@ -92,11 +123,10 @@ fun HomeScreen(
                 searching = search != null,
                 onAccount = profile ?: { account = true },
                 onComputers = onComputers,
-                onRefresh = onRefresh,
                 onSearch = { updateSearch(if (search == null) "" else null) },
             )
             val submission = browse.submission
-            if (search != null) SearchField(search, { browse.submission++ }, ::updateSearch)
+            if (search != null) SearchField(search, { browse.submission++ }, onQuery = ::updateSearch)
             val query = search.orEmpty().trim()
             val local = HomeSource(computerId, computer, sessions, projects, loading, failed, hasMore, onRefresh,
                 onMore, onOpen, containsMessage = containsMessage)
@@ -105,28 +135,21 @@ fun HomeScreen(
             val combined = sources?.map { source ->
                 key(source.id) { source.searchHistory(query, filter, submission) }
             }
-            key(username, computer, query, filter) {
-                RecentChats(matches, result.loading, result.failed, hasMore, query.isNotEmpty() || filter != HomeFilter.RECENT,
-                    onRefresh, onMore, onOpen, projects,
-                    if (search == null && filter == HomeFilter.RECENT && sources == null) HomeSections(browse, actions) else null,
-                    combined, if (sources == null) "" else query, filter)
+            PullToRefreshBox(isRefreshing = false, onRefresh = onRefresh, modifier = Modifier.weight(1f)) {
+                key(username, computer, query, filter, submission) {
+                    RecentChats(matches, result.loading, result.failed, hasMore, query.isNotEmpty() || filter != HomeFilter.RECENT,
+                        onRefresh, onMore, onOpen, projects,
+                        if (search == null && filter == HomeFilter.RECENT && sources == null) HomeSections(browse, actions) else null,
+                        combined, if (sources == null) "" else query, filter, onPreview, clearFilter = { browse.filter = HomeFilter.RECENT })
+                }
             }
         }
         if (search == null && teams != null && workspace != null) {
-            Surface(Modifier.align(Alignment.BottomStart).padding(start = 20.dp, bottom = 12.dp),
-                color = TalosColors.panel, shape = CircleShape, shadowElevation = 2.dp) {
-                Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onRefresh, modifier = Modifier.background(TalosColors.light, CircleShape)) {
-                        Icon(Icons.Default.Home, stringResource(R.string.nav_home), tint = TalosColors.ink)
-                    }
-                    IconButton(onClick = teams) {
-                        Icon(Icons.Default.PeopleOutline, stringResource(R.string.nav_teams), tint = TalosColors.dim)
-                    }
-                    IconButton(onClick = workspace) {
-                        Icon(Icons.Default.GridView, stringResource(R.string.nav_workspace), tint = TalosColors.dim)
-                    }
-                }
-            }
+            HomeDock(false, home = {
+                browse.filter = HomeFilter.RECENT
+                browse.submission++
+                onRefresh()
+            }, teams, workspace)
         }
         FloatingActionButton(
             onClick = onNew,
@@ -171,8 +194,8 @@ private fun HomeHeader(
     searching: Boolean,
     onAccount: () -> Unit,
     onComputers: () -> Unit,
-    onRefresh: () -> Unit,
     onSearch: () -> Unit,
+    teamSearch: String? = null,
 ) {
     val account = stringResource(R.string.home_account)
     val switch = stringResource(R.string.home_switch, computer)
@@ -211,15 +234,12 @@ private fun HomeHeader(
             }
         }
         Box(contentAlignment = Alignment.Center) {
-            Spacer(Modifier.size(144.dp, 38.dp).background(TalosColors.light, CircleShape))
+            Spacer(Modifier.size(if (teamSearch == null) 96.dp else 48.dp, 38.dp).background(TalosColors.light, CircleShape))
             Row {
-                FilterMenu(filter, onFilter)
-                IconButton(onClick = onRefresh, enabled = !loading) {
-                    Icon(Icons.Default.Refresh, stringResource(R.string.home_refresh))
-                }
+                if (teamSearch == null) FilterMenu(filter, onFilter)
                 IconButton(onClick = onSearch) {
                     if (searching) Icon(Icons.Default.Close, stringResource(R.string.home_close))
-                    else Icon(Icons.Default.Search, stringResource(R.string.home_search))
+                    else Icon(Icons.Default.Search, teamSearch ?: stringResource(R.string.home_search))
                 }
             }
         }
@@ -227,10 +247,9 @@ private fun HomeHeader(
 }
 
 @Composable
-private fun SearchField(query: String, submit: () -> Unit, onQuery: (String) -> Unit) {
+private fun SearchField(query: String, submit: () -> Unit, hint: String = stringResource(R.string.home_hint), onQuery: (String) -> Unit) {
     val focus = remember { FocusRequester() }
     val manager = LocalFocusManager.current
-    val hint = stringResource(R.string.home_hint)
     Row(
         Modifier.padding(horizontal = 20.dp).background(TalosColors.light, CircleShape)
             .heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 6.dp),
@@ -241,7 +260,7 @@ private fun SearchField(query: String, submit: () -> Unit, onQuery: (String) -> 
         BasicTextField(
             value = query,
             onValueChange = onQuery,
-            modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = hint },
+            modifier = Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = hint },
             singleLine = true,
             textStyle = TextStyle(color = TalosColors.ink, fontSize = 16.sp),
             cursorBrush = SolidColor(TalosColors.blue),
@@ -254,6 +273,49 @@ private fun SearchField(query: String, submit: () -> Unit, onQuery: (String) -> 
                 }
             },
         )
+        if (query.isNotEmpty()) IconButton({ onQuery(""); focus.requestFocus() }, Modifier.size(36.dp)) {
+            Icon(Icons.Default.Cancel, stringResource(R.string.home_clear_search), tint = TalosColors.muted, modifier = Modifier.size(19.dp))
+        }
     }
     LaunchedEffect(Unit) { if (query.isEmpty()) focus.requestFocus() }
+}
+
+@Composable
+private fun BoxScope.HomeDock(
+    agents: Boolean, home: () -> Unit, teams: () -> Unit, workspace: () -> Unit,
+) {
+    Surface(Modifier.align(Alignment.BottomStart).padding(start = 20.dp, bottom = 12.dp),
+        color = TalosColors.panel, shape = CircleShape, shadowElevation = 2.dp) {
+        Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            @Composable fun tab(active: Boolean) = Modifier.semantics { selected = active }
+                .then(if (active) Modifier.background(TalosColors.light, CircleShape) else Modifier)
+            IconButton(onClick = home, modifier = tab(!agents)) {
+                Icon(Icons.Default.Home, stringResource(R.string.nav_home), tint = if (agents) TalosColors.dim else TalosColors.ink)
+            }
+            IconButton(onClick = teams, modifier = tab(agents)) {
+                Icon(Icons.Default.PeopleOutline, stringResource(R.string.nav_teams), tint = if (agents) TalosColors.ink else TalosColors.dim)
+            }
+            IconButton(onClick = workspace) {
+                Icon(Icons.Default.GridView, stringResource(R.string.nav_workspace), tint = TalosColors.dim)
+            }
+        }
+    }
+}
+
+@Composable
+fun TeamDirectoryFrame(
+    username: String, computer: String, hint: String, query: String?, change: (String?) -> Unit,
+    profile: () -> Unit, computers: () -> Unit, home: () -> Unit, workspace: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    BackHandler(enabled = query != null) { change(null) }
+    Box(Modifier.fillMaxSize().background(TalosColors.base).safeDrawingPadding()) {
+        Column(Modifier.fillMaxSize().padding(bottom = if (query == null) 78.dp else 0.dp)) {
+            HomeHeader(HomeFilter.RECENT, {}, username, computer, false, false, query != null,
+                profile, computers, { change(if (query == null) "" else null) }, hint)
+            if (query != null) SearchField(query, {}, hint) { change(it) }
+            content()
+        }
+        if (query == null) HomeDock(true, home, {}, workspace)
+    }
 }

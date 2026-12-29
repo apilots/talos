@@ -27,7 +27,18 @@ internal data class Chat(
     val revision: Int = 0,
     val submitting: Boolean = false,
     val unconfirmedAction: PendingAction? = null,
+    val withdrawing: Set<String> = emptySet(),
+    val withdrawalFeedback: WithdrawalFeedback? = null,
 )
+
+internal class WithdrawalFeedback(val outcome: WithdrawalOutcome?)
+
+internal fun conversationKey(projectId: String?, id: String?): String? = when {
+    projectId != null && id != null -> "/project/${projectId.length}:$projectId/$id"
+    projectId != null -> "project-draft:$projectId"
+    id != null -> "/session/$id"
+    else -> null
+}
 
 /** Never infer acceptance from matching text or start another Turn after an ambiguous write. */
 internal class Conversation(
@@ -39,6 +50,7 @@ internal class Conversation(
     val row: SessionSummary?,
     val project: SessionProject? = null,
     private val draftScope: CoroutineScope = parent,
+    private val initialMode: Mode? = null,
     private val expired: () -> Unit,
 ) {
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
@@ -51,12 +63,7 @@ internal class Conversation(
     private var visible = true
     private var restored = false
     private val projectId = row?.projectId ?: project?.id
-    private fun draftKey(id: String?): String? = when {
-        projectId != null && id != null -> "/project/${projectId.length}:$projectId/$id"
-        projectId != null -> "project-draft:$projectId"
-        id != null -> "/session/$id"
-        else -> null
-    }
+    private fun draftKey(id: String?) = conversationKey(projectId, id)
     private var uploading = false
     fun uploadBusy(value: Boolean) { uploading = value }
 
@@ -106,7 +113,7 @@ internal class Conversation(
                     sessionId = if (draft.acceptedTurn != null) draft.sessionId else row?.id) }
                 if (draft.acceptedTurn != null) observe()
             } else {
-                state.update { it.copy(draft = draft.text, files = draft.files, mode = draft.mode, options = draft.options,
+                state.update { it.copy(draft = draft.text, files = draft.files, mode = initialMode ?: draft.mode, options = draft.options,
                     gitPlacement = draft.gitPlacement, loading = row != null, problem = null) }
                 observe()
             }
@@ -200,7 +207,7 @@ internal class Conversation(
         val now = state.value
         if (!visible || !restored || uploading || pending != null || now.sending || now.stopping || now.loading ||
             (now.snapshot?.activeTurnId != null) != (route != null) || now.snapshot?.cancelling == true ||
-            (route == FollowUpRoute.STEER && now.snapshot?.waitingForInput == true) ||
+            now.snapshot?.compacting == true || (route == FollowUpRoute.STEER && now.snapshot?.waitingForInput == true) ||
             (now.draft.isBlank() && (now.files.isEmpty() || now.mode != null)) || now.problem != null) return
         flush()
         val draft = Draft(now.draft, UUID.randomUUID().toString(), now.sessionId ?: UUID.randomUUID().toString(),
@@ -252,7 +259,7 @@ internal class Conversation(
                 ensureActive()
                 if (request.route != null) {
                     gateway.followUp(id, requireNotNull(request.activeTurn), requestId, request.text,
-                        requireNotNull(request.route), projectId, request.files, request.activation)
+                        requireNotNull(request.route), projectId, request.files, request.activation, replay = retrying)
                     ensureActive()
                     pending = null
                     state.update { it.copy(pending = null, revision = it.revision + 1) }
@@ -284,6 +291,10 @@ internal class Conversation(
                     else rejected(source, request, Problem.SEND)
                     return@launch
                 }
+                if (request.route == FollowUpRoute.STEER && e.code in setOf("resourceNotFound", "conflict")) {
+                    rejected(source, request, Problem.SEND)
+                    return@launch
+                }
                 if (e.code == "activeTurnRunning") {
                     rejected(source, request, Problem.READ)
                     observe()
@@ -306,6 +317,7 @@ internal class Conversation(
         pending = null
         state.update { it.copy(sending = false, draft = request.text, files = request.files, mode = request.mode, pending = null, problem = problem) }
         write(source, state.value.unsent())
+        if (request.route != null && problem == Problem.SEND) observe(refresh = true, preserveError = true)
     }
 
     // Queue/add has no idempotency key. On an ambiguous receipt expose the draft
@@ -366,20 +378,57 @@ internal class Conversation(
         }
     }
 
-    private fun observe() {
+    private val withdrawalKeys = mutableMapOf<String, String>()
+
+    fun withdraw(message: Message) {
+        val now = state.value
+        val session = now.sessionId ?: return
+        val snapshot = now.snapshot ?: return
+        val target = message.steering ?: return
+        if (!scope.isActive || !visible || target.ended || message.id in now.withdrawing ||
+            snapshot.activeTurnId != message.turnId || message !in snapshot.messages) return
+        val request = withdrawalKeys.getOrPut(message.id) { UUID.randomUUID().toString() }
+        state.update { it.copy(withdrawing = it.withdrawing + message.id) }
+        scope.launch {
+            val outcome = try {
+                gateway.withdrawInput(session, message.turnId, target.messageId, request).outcome
+            } catch (error: TalosException) {
+                ensureActive()
+                if (error.reason == TalosException.Reason.UNAUTHORIZED) expired()
+                null
+            }
+            ensureActive()
+            val feedback = WithdrawalFeedback(outcome)
+            state.update { it.copy(withdrawing = it.withdrawing - message.id, withdrawalFeedback = feedback) }
+            // A lost receipt also requires reconciliation. Never retry a send or overwrite a newer draft.
+            val current = state.value
+            if (!current.sending && !current.stopping && !deciding && pending == null &&
+                current.problem == null && current.snapshot?.messages?.contains(message) == true) observe(refresh = true)
+            delay(3500)
+            state.update { if (it.withdrawalFeedback === feedback) it.copy(withdrawalFeedback = null) else it }
+        }
+    }
+
+    private fun observe(refresh: Boolean = false, preserveError: Boolean = false) {
         val id = state.value.sessionId ?: return
         if (!visible) return
         stream?.cancel()
         stream = scope.launch {
-            state.update { it.copy(loading = pending == null, problem = null) }
+            state.update { it.copy(loading = !refresh && pending == null, problem = it.problem.takeIf { preserveError }) }
             try {
                 // Admission can precede the first projected event. Only a matching turn resolves the draft.
                 repeat(5) { attempt ->
                     gateway.observe(id).collect { snapshot ->
                         ensureActive()
+                        if (withdrawalKeys.isNotEmpty()) {
+                            withdrawalKeys.keys.retainAll(snapshot.messages.filter { it.steering?.ended == false }.map { it.id }.toSet())
+                        }
                         val expected = pending?.acceptedTurn
-                        if (expected != null && (snapshot.activeTurnId == expected || expected in snapshot.completedTurnIds ||
-                            snapshot.messages.any { it.turnId == expected })) {
+                        if (expected != null && (expected in snapshot.completedTurnIds ||
+                            snapshot.messages.any { message ->
+                                message.turnId == expected && message.isUser && message.steering == null &&
+                                    (message.text.isNotBlank() || message.attachments.isNotEmpty())
+                            })) {
                             vault.write(user, computer, draftKey(pendingSource), Draft())
                             pending = null
                         }

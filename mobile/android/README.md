@@ -55,8 +55,9 @@ Keep screenshots and local test scripts under the repository's `output/`.
 - On one Computer, collapse Pinned, Projects and Recent chats independently.
   Pending input takes priority over the running indicator. A folder marks an
   idle project chat. Search retains detailed rows.
-- Open a recent or pinned chat to manage it from More. The session owner
-  authorizes pinning, renaming, deletion and forking an eligible answer.
+- Long-press a session to preview up to three recent messages and access
+  rename, pin or unpin, and copy ID. The selected Computer provides the
+  snapshot and authorizes changes. Deletion stays in the conversation menu.
   Older pages can be loaded above the current history and live turn.
 - Choose a Provider when creating a chat. Existing chats keep their Provider.
   Model, effort and permission choices are scoped to the selected computer.
@@ -76,8 +77,15 @@ Keep screenshots and local test scripts under the repository's `output/`.
 
 - Teams lists the selected computer's teams, members and primary conversations.
   Open a member to view work, files, routines and exchanges.
-- Workspace lists projects, automation, plugins, skills, memory and files.
-  Plugin controls and previews require authorization from the computer.
+- The workspace sheet opens projects, files, plugins, memory, automation,
+  devices and settings. Use the automation menu to preselect Goal or Loop
+  in an unsent draft. Plugin controls and previews require authorization.
+- Project detail separates pinned chats from Today, Yesterday and Earlier.
+  Its menu can rename the project, switch projects, search across chats on
+  the same Computer or inspect the connection. Pull down to refresh.
+- Search files by name or MIME type. A preview can add the file to a new
+  or existing draft after rechecking the file, project and destination.
+  This does not send a message or replace an unresolved send.
 - The account menu provides devices, connection details, per-computer
   usage, workspace instructions and the running-turn follow-up policy.
   Language and theme are local preferences.

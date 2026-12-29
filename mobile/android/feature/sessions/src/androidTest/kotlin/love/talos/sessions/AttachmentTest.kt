@@ -49,7 +49,7 @@ class AttachmentTest {
             var files by remember { mutableStateOf(listOf(note)) }
             ChatComposer(
                 draft = "", provider = "kernel", sending = false, hasPendingMessage = false,
-                running = false, canSend = true, onDraft = {}, onSend = {},
+                canSend = true, onDraft = {}, onSend = {},
                 attachments = files, uploadAttachment = { _, _ -> note }, loadAttachment = { byteArrayOf() },
                 computerFiles = { AttachmentPage(listOf(note), null) },
                 resolveAttachment = { note }, onAttach = { files = files + it }, onRemoveAttachment = { files = files - it }, onUploadBusy = {},

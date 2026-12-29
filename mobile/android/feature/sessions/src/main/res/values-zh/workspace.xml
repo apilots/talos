@@ -60,4 +60,18 @@
     <string name="workspace_clear_search">清除搜索</string>
     <string name="workspace_no_tasks">暂无任务</string>
     <string name="workspace_no_matches">没有匹配的结果</string>
+    <string name="workspace_more_tools">更多功能</string>
+    <string name="workspace_devices">设备</string>
+    <string name="workspace_create">新建自动化</string>
+    <string name="workspace_new_goal">新建目标</string>
+    <string name="workspace_new_loop">新建循环</string>
+    <string name="workspace_find_file">搜索文件</string>
+    <string name="workspace_images">图片</string>
+    <string name="workspace_documents">文档</string>
+    <string name="workspace_insert">在对话中引用</string>
+    <string name="workspace_project_chat">新建项目会话 · %1$s</string>
+    <string name="workspace_stage_failed">请检查上次发送结果和文件访问权限后重试。</string>
+    <string name="workspace_filter_memory">筛选记忆</string>
+    <string name="workspace_find_memory">搜索记忆</string>
+    <string name="workspace_find_plugins">搜索插件</string>
 </resources>

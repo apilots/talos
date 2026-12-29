@@ -5,6 +5,7 @@ import love.talos.sdk.SessionProject
 
 data class ProjectState(
     val rows: List<SessionProject> = emptyList(),
+    val searching: Boolean = false,
     val catalog: Boolean = false,
     val opened: SessionProject? = null,
     val loading: Boolean = false,
@@ -23,6 +24,7 @@ data class ProjectEdit(
 enum class ProjectError { DIRECTORY, DUPLICATE, UNCONFIRMED }
 
 interface ProjectActions {
+    fun searchAllChats()
     fun showProjects()
     fun openProject(project: SessionProject)
     fun leaveProject()

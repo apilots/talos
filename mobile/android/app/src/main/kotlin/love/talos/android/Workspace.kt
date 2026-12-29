@@ -102,9 +102,17 @@ internal class Workspace(
         }
     }
 
+    override fun searchAllChats() {
+        val state = projects.value
+        if (!active || selected.value != null || state.opened == null || state.editor != null) return
+        projectState.value = state.copy(searching = true)
+        recent.value = Recent()
+        refresh()
+    }
+
     override fun showProjects() {
-        if (!active || selected.value != null || projectState.value.opened != null) return
-        projectState.update { it.copy(catalog = true) }
+        if (!active || selected.value != null || projectState.value.editor != null) return
+        projectState.update { it.copy(catalog = true, opened = null, searching = false) }
         page?.cancel()
         refresh()
     }
@@ -118,7 +126,10 @@ internal class Workspace(
 
     override fun leaveProject() {
         if (projectState.value.editor != null) return cancelEdit()
-        if (projectState.value.opened != null) {
+        if (projectState.value.searching) {
+            recent.value = Recent()
+            projectState.update { it.copy(searching = false) }
+        } else if (projectState.value.opened != null) {
             recent.value = Recent()
             projectState.update { it.copy(opened = null) }
         } else projectState.update { it.copy(catalog = false) }
@@ -127,7 +138,10 @@ internal class Workspace(
 
     override fun editProject(project: SessionProject?) {
         val state = projects.value
-        if (!active || !state.canEdit || !state.catalog || state.opened != null) return
+        if (!active || !state.canEdit || state.searching || state.editor != null) return
+        if (state.opened != null) {
+            if (state.opened != project) return
+        } else if (!state.catalog) return
         if (project != null && (!project.available || project !in state.rows)) return
         projectState.update { it.copy(editor = ProjectEdit(project)) }
     }
@@ -174,7 +188,8 @@ internal class Workspace(
                 }
                 ensureActive()
                 val rows = listOf(saved) + state.rows.filterNot { it.id == saved.id }
-                projectState.value = state.copy(rows = rows.sortedByDescending { it.sessionCount }, editor = null)
+                projectState.value = state.copy(rows = rows.sortedByDescending { it.sessionCount }, editor = null,
+                    opened = if (state.opened?.id == saved.id) saved else state.opened)
             } catch (error: TalosException) {
                 ensureActive()
                 val issue = if (writing) ProjectError.UNCONFIRMED else ProjectError.DIRECTORY
@@ -214,7 +229,7 @@ internal class Workspace(
         recent.update { it.copy(loading = true, failed = false) }
         page = scope.launch {
             try {
-                val project = projects.value.opened
+                val project = projects.value.run { opened.takeUnless { searching } }
                 val pinned = if (cursor == null) {
                     try { gateway.pinnedSessions(project?.id) }
                     catch (error: TalosException) {
@@ -261,20 +276,59 @@ internal class Workspace(
         enter(row)
     }
 
-    fun enter(row: SessionSummary?) {
+    fun enter(row: SessionSummary?) = enter(row, null)
+
+    fun newAutomation(mode: Mode) = enter(null, mode)
+
+    private fun enter(row: SessionSummary?, mode: Mode?) {
         if (!active) return
         val state = projects.value
-        val opened = state.opened
-        if (state.catalog && opened == null) return
+        val opened = state.opened.takeUnless { state.searching }
+        if (state.searching && row == null || state.catalog && state.opened == null) return
         if (row == null && opened != null && (!state.canEdit || !opened.available)) return
         if (row != null && opened != null && row.projectId != opened.id) return
         val project = opened ?: row?.projectId?.let { id ->
             state.rows.find { it.id == id } ?: SessionProject(id, "", "", 0, false)
         }
+        startChat(row, project, mode)
+    }
+
+    suspend fun insertFile(file: Attachment, row: SessionSummary?, project: SessionProject?) {
+        fun checkOwner() {
+            check(active && scope.isActive && selected.value == null && projects.value.opened == null &&
+                !projects.value.catalog)
+        }
+        checkOwner()
+        val id = project?.id
+        require(file.projectId == null || file.projectId == id)
+        val destination = project?.let {
+            gateway.projects().single { candidate -> candidate.id == id && candidate.available && candidate.directory == it.directory }
+        }
+        val session = row?.let {
+            require(it.projectId == id)
+            gateway.workspaceSession(it.id).also { current -> require(current.id == it.id && current.projectId == id) }
+        }
+        require(gateway.attachment(file.id, id) == file)
+        val key = conversationKey(id, session?.id)
+        val draft = vault.read(user, computer.id, key)
+        check(draft.requestId == null && draft.acceptedTurn == null && (draft.sessionId == null || draft.sessionId == session?.id))
+        check(draft.files.all { it.projectId == null || it.projectId == id })
+        currentCoroutineContext().ensureActive()
+        checkOwner()
+        if (draft.files.none { it.id == file.id }) {
+            vault.write(user, computer.id, key, draft.copy(files = draft.files + file))
+        }
+        currentCoroutineContext().ensureActive()
+        checkOwner()
+        startChat(session, destination, null)
+    }
+
+    private fun startChat(row: SessionSummary?, project: SessionProject?, mode: Mode?) {
         page?.cancel()
         projectJob?.cancel()
         selected.value?.close()
-        selected.value = Conversation(scope, gateway, vault, user, computer.id, row, project = project, draftScope = draftScope, expired = expired)
+        selected.value = Conversation(scope, gateway, vault, user, computer.id, row, project = project,
+            draftScope = draftScope, initialMode = mode, expired = expired)
     }
 
     fun back() {

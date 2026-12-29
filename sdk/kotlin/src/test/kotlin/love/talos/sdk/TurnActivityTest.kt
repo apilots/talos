@@ -17,6 +17,23 @@ class TurnActivityTest {
     """)
 
     @Test
+    fun subagentAcknowledgementUsesTheActualRecipient() {
+        for (recipient in listOf("parent", "child")) {
+            val response = message("ack", """
+                {"blockId":"b","content":{"type":"toolResult","data":{"callId":"a","toolName":"send_message",
+                  "isError":false,"content":[{"type":"subagent_result","result":{"operation":"sendMessage","result":{
+                    "accepted":true,"providerKind":"kernel","turn":{"sessionId":"$recipient","turnId":"actual"},
+                    "subagent":{"path":"/root/review","sessionId":"child","parent":{"sessionId":"parent"}}}}}]}}}
+            """, "tool")
+            val rows = projectTurn("t", listOf(decode<WireMessage>(response)), Outcome.COMPLETED, null)
+            val output = assertNotNull((rows.single().activity!!.items.single() as ToolStep).output)
+            assertContains(output, if (recipient == "parent") "from: /root/review" else "agent: /root/review")
+            assertContains(output, "session: $recipient")
+            assertContains(output, "turn: actual")
+        }
+    }
+
+    @Test
     fun historyJoinsParallelToolsWithTheirCallsAndKeepsOnlyTheLastAnswerFooter() {
         val results = message("results", """
             {"blockId":"b","content":{"type":"toolResult","data":{"toolName":"Read","callId":"b",

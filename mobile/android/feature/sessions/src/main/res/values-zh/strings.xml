@@ -18,4 +18,9 @@
     <string name="chat_provider">Agent Provider，%1$s</string>
     <string name="chat_user">你</string>
     <string name="attach_model_unsupported">当前模型不支持此附件。</string>
+    <string name="chat_thinking">思考中…</string>
+    <string name="chat_awaiting_reply">等待回复…</string>
+    <string name="chat_recipient">发消息给 %1$s</string>
+    <string name="chat_stop_task">停止这项任务？</string>
+    <string name="chat_cancel">取消</string>
 </resources>

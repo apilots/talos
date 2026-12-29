@@ -1,8 +1,13 @@
 package love.talos.sessions
 
 import android.app.DatePickerDialog
-import android.text.format.Formatter
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -44,40 +49,77 @@ internal fun WorkspaceDetail(
 }
 
 @Composable
-internal fun WorkspaceSearch(query: String, change: (String) -> Unit) {
-    OutlinedTextField(query, change, Modifier.fillMaxWidth(), singleLine = true,
-        placeholder = { Text(stringResource(R.string.workspace_search)) },
-        leadingIcon = { Icon(Icons.Default.Search, null) },
-        trailingIcon = {
-            if (query.isNotEmpty()) IconButton({ change("") }) {
-                Icon(Icons.Default.Close, stringResource(R.string.workspace_clear_search))
-            }
-        })
+internal fun WorkspaceSearch(
+    query: String, prompt: Int = R.string.workspace_search, trailing: @Composable () -> Unit = {}, change: (String) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().padding(top = 5.dp, bottom = 12.dp).heightIn(min = 44.dp)
+        .background(TalosColors.panel, RoundedCornerShape(16.dp)).padding(start = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Default.Search, null, Modifier.size(20.dp), tint = TalosColors.muted)
+        BasicTextField(query, change, Modifier.weight(1f).padding(vertical = 9.dp), singleLine = true,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = TalosColors.ink, letterSpacing = 0.sp),
+            cursorBrush = SolidColor(TalosColors.blue), decorationBox = { field ->
+                Box {
+                    if (query.isEmpty()) Text(stringResource(prompt), color = TalosColors.muted, fontSize = 16.sp)
+                    field()
+                }
+            })
+        if (query.isNotEmpty()) IconButton({ change("") }) {
+            Icon(Icons.Default.Close, stringResource(R.string.workspace_clear_search), Modifier.size(18.dp))
+        }
+        trailing()
+    }
+}
+
+internal class MemoryControls {
+    var tab by mutableIntStateOf(0)
+    var date by mutableStateOf<LocalDate?>(null)
+    val labels = listOf(R.string.workspace_all, R.string.workspace_preference, R.string.workspace_decision,
+        R.string.workspace_fact, R.string.workspace_task, R.string.workspace_episode)
 }
 
 @Composable
-internal fun WorkspaceMemories(gateway: Gateway, computer: String, state: WorkspaceActions) {
+internal fun MemoryMenu(controls: MemoryControls) {
     val context = LocalContext.current
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        IconButton({ menu = true }) {
+            Icon(Icons.Default.FilterList, stringResource(R.string.workspace_filter_memory))
+        }
+        DropdownMenu(menu, { menu = false }, containerColor = TalosColors.panel) {
+            controls.labels.forEachIndexed { index, title ->
+                DropdownMenuItem({ Text(stringResource(title)) }, { controls.tab = index; menu = false },
+                    trailingIcon = { if (index == controls.tab) Icon(Icons.Default.Check, null) })
+            }
+            HorizontalDivider()
+            DropdownMenuItem({ Text(stringResource(R.string.workspace_date)) }, {
+                menu = false
+                val initial = controls.date ?: LocalDate.now()
+                DatePickerDialog(context, { _, year, month, day -> controls.date = LocalDate.of(year, month + 1, day) },
+                    initial.year, initial.monthValue - 1, initial.dayOfMonth).show()
+            }, leadingIcon = { Icon(Icons.Default.DateRange, null) })
+            DropdownMenuItem({ Text(stringResource(R.string.workspace_clear_filters)) },
+                { controls.tab = 0; controls.date = null; menu = false })
+        }
+    }
+}
+
+@Composable
+internal fun WorkspaceMemories(gateway: Gateway, computer: String, state: WorkspaceActions, controls: MemoryControls) {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
-    var tab by remember { mutableIntStateOf(0) }
-    var date by remember { mutableStateOf<LocalDate?>(null) }
-    WorkspaceSearch(query) { query = it }
-    val labels = listOf(R.string.workspace_all, R.string.workspace_preference, R.string.workspace_decision,
-        R.string.workspace_fact, R.string.workspace_task, R.string.workspace_episode)
-    WorkspaceTabs(labels, tab) { tab = it }
-    Row {
-        TextButton({
-            val initial = date ?: LocalDate.now()
-            DatePickerDialog(context, { _, year, month, day -> date = LocalDate.of(year, month + 1, day) },
-                initial.year, initial.monthValue - 1, initial.dayOfMonth).show()
-        }) {
-            Icon(Icons.Default.DateRange, null)
-            Text(date?.toString() ?: stringResource(R.string.workspace_date))
+    val tab = controls.tab
+    val labels = controls.labels
+    val date = controls.date
+    WorkspaceSearch(query, R.string.workspace_find_memory) { query = it }
+    if (tab != 0 || date != null) Row(Modifier.horizontalScroll(rememberScrollState())) {
+        if (tab != 0) TextButton({ controls.tab = 0 }) {
+            Icon(Icons.Default.Close, null, Modifier.size(18.dp))
+            Text(stringResource(labels[tab]))
         }
-        if (date != null) IconButton({ date = null }) { Icon(Icons.Default.Close, stringResource(R.string.workspace_clear_date)) }
-        if (tab != 0 || date != null) TextButton({ tab = 0; date = null }) {
-            Text(stringResource(R.string.workspace_clear_filters))
+        if (date != null) TextButton({ controls.date = null }) {
+            Icon(Icons.Default.Close, stringResource(R.string.workspace_clear_date), Modifier.size(18.dp))
+            Text(date.toString())
         }
     }
     val filter = memoryFilter(query, MemoryKind.entries.getOrNull(tab - 1), date, ZoneId.systemDefault())
@@ -125,68 +167,6 @@ internal fun WorkspaceMemories(gateway: Gateway, computer: String, state: Worksp
                 }
             }
         }
-    }
-}
-
-@Composable
-internal fun WorkspaceFiles(gateway: Gateway, state: WorkspaceActions) {
-    var projects by remember { mutableStateOf(emptyList<SessionProject>()) }
-    var projectId by remember { mutableStateOf<String?>(null) }
-    var folders by remember { mutableStateOf(false) }
-    var path by remember { mutableStateOf<String?>(null) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle, state.revision) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            try {
-                projects = gateway.projects()
-            } catch (failure: TalosException) {
-                state.notice = workspaceFailure(failure)
-                if (state.notice == R.string.workspace_forbidden) projects = emptyList()
-            }
-        }
-    }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(!folders && projectId == null, { folders = false; projectId = null },
-            { Text(stringResource(R.string.workspace_personal)) })
-        FilterChip(folders, { folders = true; path = null }, { Text(stringResource(R.string.workspace_folder)) })
-        projects.forEach { project ->
-            FilterChip(!folders && projectId == project.id, { folders = false; projectId = project.id }, { Text(project.name) })
-        }
-    }
-    if (folders) {
-        WorkspaceList(state, path, { entry: ProjectDirectory -> entry.path },
-            load = { WorkspacePage(listOf(gateway.directory(path))) }) { entry ->
-            SelectionContainer { Text(entry.path, color = TalosColors.muted) }
-            entry.parent?.let { parent ->
-                WorkspaceRow(stringResource(R.string.workspace_parent), icon = Icons.Default.ArrowUpward) { path = parent }
-            }
-            for (child in entry.children) {
-                WorkspaceRow(child.substringAfterLast('/').ifEmpty { child }, icon = Icons.Default.Folder) { path = child }
-            }
-        }
-        return
-    }
-    if (projectId != null) {
-        val project = projects.singleOrNull { it.id == projectId }
-        if (project == null) {
-            Text(stringResource(R.string.workspace_forbidden))
-            return
-        }
-        SelectionContainer { Text(project.directory, color = TalosColors.muted) }
-    }
-    var selected by remember(projectId) { mutableStateOf<Attachment?>(null) }
-    WorkspaceList(state, projectId, { file: Attachment -> file.id }, onLoaded = { files ->
-        if (files.none { it == selected }) selected = null
-    }, load = {
-        val page = gateway.computerFiles(projectId, it)
-        WorkspacePage(page.files.filter { file -> file.projectId == projectId }, page.nextCursor)
-    }) { file ->
-        WorkspaceRow(file.filename, Formatter.formatShortFileSize(LocalContext.current, file.sizeBytes),
-            if (file.isImage) Icons.Default.Image else Icons.Default.Description) { selected = file }
-    }
-    selected?.let { file ->
-        AttachmentDialog(file, listOf(file).filter { it.isImage }, { gateway.loadAttachment(it, file.projectId) },
-            { gateway.attachment(it, file.projectId) }, { selected = null })
     }
 }
 

@@ -172,7 +172,7 @@ internal fun SessionActivity.ActivityBar(
                         val canChange = ready && snapshot != null && !snapshot.cancelling && panel !in failures
                         val idle = snapshot != null && active == null && !snapshot.waitingForInput && snapshot.pendingAction == null
                         val steer = active?.takeIf {
-                            policy?.supportsSteering == true && !snapshot.waitingForInput && snapshot.pendingAction == null
+                            policy?.supportsSteering == true && !snapshot.compacting && !snapshot.waitingForInput && snapshot.pendingAction == null
                         }
                         QueuePanel(queue.orEmpty(), canChange, busy, idle, steer,
                             if (actionFailed || panel in failures) stringResource(R.string.activity_failed) else null, close,

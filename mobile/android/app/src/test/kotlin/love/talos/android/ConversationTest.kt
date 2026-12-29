@@ -30,6 +30,7 @@ internal class TestGateway : Gateway {
     var loseResponse = false
     var staleFile = false
     var running = false
+    var delayFirstPrompt = false
     var streams = 0
     var stopped: Pair<String, String>? = null
     private var messages = emptyList<Message>()
@@ -46,10 +47,23 @@ internal class TestGateway : Gateway {
     var sentProject: String? = null
     var sentOptions: ProviderOptions? = null
     var followUps = 0
+    var compacting = false
+    val withdrawals = mutableListOf<Pair<String, String>>()
+    fun addSteer(id: String) {
+        messages = messages + Message("row-$id", messages.last().turnId, true, id, steering = Steering(id, false))
+    }
+
+    override suspend fun withdrawInput(sessionId: String, turnId: String, messageId: String, requestId: String): Withdrawal {
+        check(messages.any { it.turnId == turnId && it.steering?.messageId == messageId })
+        withdrawals += messageId to requestId
+        if (loseResponse) throw TalosException(TalosException.Reason.NETWORK)
+        messages = messages.filterNot { it.steering?.messageId == messageId }
+        return Withdrawal(4, WithdrawalOutcome.WITHDRAWN)
+    }
 
     override suspend fun followUp(sessionId: String, turnId: String, requestId: String, text: String,
                                   route: FollowUpRoute, projectId: String?, attachments: List<Attachment>,
-                                  activation: ModeActivation?) {
+                                  activation: ModeActivation?, replay: Boolean) {
         followUps++
         if (loseResponse) throw TalosException(TalosException.Reason.NETWORK)
     }
@@ -72,10 +86,14 @@ internal class TestGateway : Gateway {
         return Admission(requestId, AdmissionStatus.ACCEPTED)
     }
     override suspend fun snapshot(sessionId: String) =
-        Snapshot(messages, if (running) messages.last().turnId else null, action != null, false, false, pendingAction = action)
+        Snapshot(messages, if (running) messages.last().turnId else null, action != null, false, false, pendingAction = action, compacting = compacting)
     override fun observe(sessionId: String) = flow {
         streams++
         try {
+            if (delayFirstPrompt) {
+                emit(snapshot(sessionId).copy(messages = emptyList()))
+                kotlinx.coroutines.delay(300)
+            }
             emit(snapshot(sessionId))
             if (running) awaitCancellation()
         } finally { streams-- }
@@ -140,6 +158,23 @@ class ConversationTest {
         val restored = chat("a")
         assertEquals("private", restored.chat.value.draft)
         assertEquals("file", restored.chat.value.files.single().id)
+    }
+
+    @Test fun acceptedIdAloneKeepsOutgoingUntilThePromptIsVisible() = runTest {
+        val chat = open()
+        gateway.running = true
+        gateway.delayFirstPrompt = true
+        chat.edit("delayed")
+        chat.send()
+        runCurrent()
+        assertEquals(gateway.requests.single().second, chat.chat.value.snapshot?.activeTurnId)
+        assertEquals("delayed", chat.chat.value.pending)
+        assertTrue(chat.chat.value.snapshot!!.messages.isEmpty())
+        advanceTimeBy(301)
+        assertNull(chat.chat.value.pending)
+        assertEquals("delayed", chat.chat.value.snapshot!!.messages.single().text)
+        assertEquals(1, gateway.requests.size)
+        chat.close()
     }
 
     @Test fun acceptedReceiptSurvivesLocalCleanupFailureWithoutResubmission() = runTest {
@@ -212,6 +247,40 @@ class ConversationTest {
         restored.send()
         runCurrent()
         assertNull(gateway.sentOptions)
+    }
+
+    @Test fun withdrawingDuringCompactionIsScopedAndPreservesTheNewDraft() = runTest {
+        val chat = open()
+        gateway.running = true
+        chat.edit("first")
+        chat.send()
+        runCurrent()
+        gateway.addSteer("a")
+        gateway.addSteer("b")
+        gateway.compacting = true
+        chat.retry()
+        runCurrent()
+        chat.edit("new draft")
+        chat.send(FollowUpRoute.STEER)
+        val rows = checkNotNull(chat.chat.value.snapshot).messages
+        gateway.loseResponse = true
+        chat.withdraw(rows.first())
+        chat.withdraw(rows[1])
+        chat.withdraw(rows[1])
+        assertEquals(setOf("row-a"), chat.chat.value.withdrawing)
+        runCurrent()
+        assertEquals(rows, chat.chat.value.snapshot?.messages)
+        gateway.loseResponse = false
+        chat.withdraw(rows[1])
+        runCurrent()
+        assertEquals(listOf("a", "a"), gateway.withdrawals.map { it.first })
+        assertEquals(1, gateway.withdrawals.map { it.second }.distinct().size)
+        assertEquals(listOf(rows.first(), rows.last()), chat.chat.value.snapshot?.messages)
+        assertEquals(WithdrawalOutcome.WITHDRAWN, chat.chat.value.withdrawalFeedback?.outcome)
+        assertEquals("new draft", chat.chat.value.draft)
+        assertEquals(0, gateway.followUps)
+        assertNull(gateway.stopped)
+        chat.close()
     }
 
     @Test fun receivedFollowUpDoesNotReplayWhenCleanupFails() = runTest {

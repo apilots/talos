@@ -134,7 +134,7 @@ internal fun StartupLink(label: Int, destructive: Boolean = false, onClick: () -
 internal fun ServiceName(name: String) {
     val label = stringResource(R.string.account_service)
     Text(
-        name, Modifier.semantics { contentDescription = label },
+        name, Modifier.semantics { contentDescription = label; stateDescription = name },
         fontSize = 13.sp, lineHeight = 19.sp, color = Palette.muted,
     )
 }

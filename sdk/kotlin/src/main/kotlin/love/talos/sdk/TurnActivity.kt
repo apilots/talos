@@ -12,6 +12,9 @@ data class TurnActivity(
     /** Stable when the first answer delta replaces a standalone activity row. */
     val anchor: String? = null,
     val failureCode: String? = null,
+    /** Public terminal ApiError only. Tool diagnostics and private Work never populate this field. */
+    val failureMessage: String? = null,
+    val failureReason: TurnFailureReason? = null,
 )
 
 sealed interface ActivityItem {
@@ -40,11 +43,14 @@ private fun JsonObject?.replyInfo(completedAt: Long?): ReplyInfo {
         number("modelRounds"), number("toolCalls"), number("toolErrors"))
 }
 
+// The runtime reserves this wire ID prefix. The report body is untrusted.
+private val WireMessage.isSubagentReport get() = messageId.startsWith("msg_subagent_report_")
+
 // Process items precede their answer. A steer or a notice breaks the group, and only
 // the last group owns the turn clock. Tool-only turns keep a row of their own.
 internal fun projectTurn(
     turn: String, messages: Collection<WireMessage>, outcome: Outcome, metrics: JsonObject?,
-    failureCode: String? = null,
+    failure: Completed.Error? = null, pendingSteering: Collection<WireMessage> = emptyList(),
 ): List<Message> {
     val rows = mutableListOf<Message>()
     val items = mutableListOf<ActivityItem>()
@@ -53,7 +59,11 @@ internal fun projectTurn(
     var started: Long? = null
     var finished: Long? = null
     var finalIndex = -1
-    var hasPrompt = false
+    val pendingIds = pendingSteering.mapTo(mutableSetOf()) {
+        if (it.role != "user" || it.isSubagentReport) fail()
+        it.messageId
+    }
+    if (pendingIds.size != pendingSteering.size) fail()
     var completedAt: Long? = null
 
     fun takeActivity(): TurnActivity? {
@@ -69,7 +79,9 @@ internal fun projectTurn(
         rows += Message(checkNotNull(activity.anchor), turn, false, "", activity = activity)
     }
 
-    for (message in messages) {
+    // An incomplete live message may overlap the admitted input until messageCompleted.
+    val ordered = if (pendingIds.isEmpty()) messages else messages.filterNot { it.messageId in pendingIds } + pendingSteering
+    for (message in ordered) {
         if (message.turnId != turn || message.messageId.isBlank()) fail()
         val id = "${turn.length}:$turn:${message.messageId}"
         if (message.role == "user") {
@@ -79,8 +91,11 @@ internal fun projectTurn(
             val attachments = message.blocks.attachments()
             if (text.isNotEmpty() || attachments.isNotEmpty()) {
                 flush()
-                rows += Message(id, turn, true, text, attachments, isSteer = hasPrompt)
-                hasPrompt = true
+                val steering = if (message.messageId in pendingIds) Steering(message.messageId, ended = !live) else null
+                rows += Message(id, turn, !message.isSubagentReport, text, attachments,
+                    steering = steering, isSubagentReport = message.isSubagentReport,
+                    isPlainTextInput = !message.isSubagentReport && steering == null &&
+                        message.blocks.size == 1 && text.isNotBlank())
             }
             continue
         }
@@ -131,15 +146,20 @@ internal fun projectTurn(
     if (finalIndex >= 0 && outcome == Outcome.COMPLETED && rows[finalIndex].text.isNotBlank()) {
         rows[finalIndex] = rows[finalIndex].copy(reply = metrics.replyInfo(completedAt))
     }
+    val reason = failure?.reason
+    val failureMessage = if (outcome == Outcome.FAILED) preview(failure?.message?.trim()) else null
     val last = rows.indexOfLast { it.activity != null }
     if (last >= 0) {
         val elapsed = metrics.number("durationMs") ?: started?.let { finished?.minus(it) }
         val row = rows[last]
         rows[last] = row.copy(activity = row.activity?.copy(
-            outcome = outcome, failureCode = failureCode, startedAtMs = started, durationMs = elapsed?.takeIf { it > 0 },
+            outcome = outcome, failureCode = failure?.code, failureMessage = failureMessage, failureReason = reason,
+            startedAtMs = started, durationMs = elapsed?.takeIf { it > 0 },
         ))
     } else if (outcome == Outcome.FAILED || outcome == Outcome.INTERRUPTED) {
-        rows += Message("status:$turn", turn, false, "", activity = TurnActivity(emptyList(), outcome, failureCode = failureCode))
+        rows += Message("status:$turn", turn, false, "", activity = TurnActivity(
+            emptyList(), outcome, failureCode = failure?.code, failureMessage = failureMessage, failureReason = reason,
+        ))
     }
     return rows
 }

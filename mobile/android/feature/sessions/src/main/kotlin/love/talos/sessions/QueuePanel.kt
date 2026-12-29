@@ -36,6 +36,7 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import love.talos.sdk.Message
 import love.talos.sdk.QueueAction
 import love.talos.sdk.QueuedInput
 import love.talos.ui.TalosColors
@@ -194,19 +195,32 @@ private fun QueueCommand(label: Int, shortLabel: Int, icon: ImageVector, destruc
 }
 
 @Composable
-internal fun SteeringIndicator() {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        Row(Modifier.clickable { open = true }.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("↳", color = TalosColors.muted)
-            Text(stringResource(R.string.steer_indicator), color = TalosColors.muted, fontSize = 13.sp)
-            Icon(Icons.Default.MoreHoriz, null, Modifier.size(16.dp), tint = TalosColors.muted)
-        }
-        DropdownMenu(open, onDismissRequest = { open = false }) {
-            // The gateway cannot cancel a single steer. Never interrupt its parent turn.
-            DropdownMenuItem({ Text(stringResource(R.string.steer_cancel)) }, {}, enabled = false)
-            Text(stringResource(R.string.steer_unavailable), Modifier.padding(horizontal = 16.dp), fontSize = 12.sp)
+internal fun SteeringIndicator(message: Message, busy: Boolean, withdraw: ((Message) -> Unit)?) {
+    val target = message.steering ?: return
+    val label = when {
+        target.ended -> R.string.steer_ended
+        busy -> R.string.steer_withdrawing
+        else -> R.string.steer_indicator
+    }
+    var open by remember(message.id, target, busy, withdraw != null) { mutableStateOf(false) }
+    Row(Modifier.status(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("↳", color = TalosColors.muted)
+        Text(stringResource(label), color = TalosColors.muted, fontSize = 13.sp)
+        if (!target.ended && withdraw != null) {
+            Box {
+                val description = message.text.take(48).ifBlank { target.messageId }
+                IconButton(onClick = { open = true }, enabled = !busy) {
+                    Icon(Icons.Default.MoreHoriz, stringResource(R.string.steer_actions, description),
+                        Modifier.size(20.dp), tint = TalosColors.muted)
+                }
+                DropdownMenu(open, onDismissRequest = { open = false }) {
+                    DropdownMenuItem({ Text(stringResource(R.string.steer_cancel)) }, {
+                        open = false
+                        withdraw(message)
+                    }, enabled = !busy)
+                }
+            }
         }
     }
 }

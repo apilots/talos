@@ -1,4 +1,5 @@
 <resources>
+    <string name="worker_report">子代理报告 · 只读</string>
     <string name="worker_close">关闭</string>
     <string name="worker_children">子代理</string>
     <string name="worker_waiting">等待确认</string>

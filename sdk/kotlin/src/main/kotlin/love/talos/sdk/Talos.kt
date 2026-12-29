@@ -80,7 +80,10 @@ data class Snapshot(
     val historyGeneration: Long? = null,
     val olderCursor: String? = null,
     val teamReceipts: List<TeamReceipt> = emptyList(),
+    val compacting: Boolean = false,
 )
+
+data class Steering(val messageId: String, val ended: Boolean)
 
 data class Message(
     val id: String,
@@ -90,8 +93,11 @@ data class Message(
     val attachments: List<Attachment> = emptyList(),
     val activity: TurnActivity? = null,
     val isNotice: Boolean = false,
-    val isSteer: Boolean = false,
+    val steering: Steering? = null,
     val reply: ReplyInfo? = null,
+    val isSubagentReport: Boolean = false,
+    /** True only for a single plain input, with no additional mode or file blocks. */
+    val isPlainTextInput: Boolean = isUser && text.isNotBlank() && attachments.isEmpty() && steering == null,
 )
 data class Admission(val turnId: String, val status: AdmissionStatus)
 enum class AdmissionStatus { PENDING, ACCEPTED, FAILED, FAILED_NO_FIRST_EVENT }

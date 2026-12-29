@@ -26,6 +26,8 @@ class AccountScreenTest {
     @Test
     fun waitingOffersReopenAndCancelWithoutSelectingAComputer() {
         show()
+        compose.onNodeWithContentDescription(label(R.string.account_service))
+            .assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "example.test"))
         node(R.string.account_login).performScrollTo().performClick()
         compose.runOnIdle {
             state = state.copy(phase = AccountPhase.Waiting, userCode = "A12B", browserFailed = true)

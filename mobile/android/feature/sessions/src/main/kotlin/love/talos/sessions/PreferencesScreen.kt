@@ -11,10 +11,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import love.talos.ui.stringResource
+import love.talos.ui.TalosHeader
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,9 +79,14 @@ internal class PreferenceRead<T> {
 @Composable
 fun PreferencesScreen(
     gateway: Gateway, computer: String, username: String, onSwitch: () -> Unit, onLogout: () -> Unit,
-    onBack: () -> Unit, openSettings: Boolean = false,
+    onBack: () -> Unit, openSettings: Boolean = false, openConnection: Boolean = false,
 ) = key(gateway) {
-    var stack by remember { mutableStateOf(if (openSettings) listOf(Page.Settings) else listOf(Page.Profile)) }
+    val initial = when {
+        openConnection -> Page.Connection
+        openSettings -> Page.Settings
+        else -> Page.Profile
+    }
+    var stack by remember(initial) { mutableStateOf(listOf(initial)) }
     val page = stack.last()
     var host by remember { mutableStateOf(computer) }
     var target by remember { mutableStateOf(gateway) }
@@ -127,21 +133,14 @@ fun PreferencesScreen(
         }
     }
     Column(Modifier.fillMaxSize().background(TalosColors.base).safeDrawingPadding()) {
-        Box(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-            IconButton(onClick = ::back, enabled = !saving && !switching, modifier = Modifier.align(Alignment.CenterStart)) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, stringResource(R.string.chat_back),
-                    Modifier.size(44.dp).background(TalosColors.light, CircleShape).padding(9.dp))
-            }
-            Text(stringResource(page.title), Modifier.padding(horizontal = 50.dp),
-                fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            if (page == Page.Usage) IconButton(onClick = { refresh++ }, enabled = !switching, modifier = Modifier.align(Alignment.CenterEnd)) {
+        TalosHeader(stringResource(page.title), stringResource(R.string.chat_back), ::back, enabled = !saving && !switching) {
+            if (page == Page.Usage) IconButton(onClick = { refresh++ }, enabled = !switching) {
                 Icon(Icons.Default.Refresh, stringResource(R.string.pref_refresh))
             }
         }
         key(page) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            val usageLoading = usage.data == null && usage.error == null
+            PreferenceBody(page == Page.Usage, usageLoading, { if (!switching && !usageLoading) refresh++ }) {
                 val online = directory.data?.count { it.available }?.let { stringResource(R.string.pref_online_count, it) }
                     ?: stringResource(R.string.pref_unknown)
                 val connected = when {
@@ -331,6 +330,17 @@ fun PreferencesScreen(
                 Text(stringResource(R.string.pref_logout), color = MaterialTheme.colorScheme.error)
             }
         })
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PreferenceBody(usage: Boolean, loading: Boolean, refresh: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    @Composable fun Body() {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+    }
+    if (usage) PullToRefreshBox(loading, refresh, Modifier.fillMaxSize()) { Body() }
+    else Body()
 }
 
 private val FollowUpRoute.label get() = if (this == FollowUpRoute.STEER) R.string.pref_steer else R.string.pref_queue

@@ -8,15 +8,24 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 
+// Dialogs and bottom sheets install their own system configuration. Carry the
+// appearance resolved at the app root across those windows, like LocalTalosResources.
+private val LocalTalosDark = compositionLocalOf<Boolean?> { null }
+
+@Composable
+private fun darkAppearance() = LocalTalosDark.current ?: isSystemInDarkTheme()
+
 object TalosColors {
     @Composable private fun adaptive(dark: Long, light: Long) =
-        Color(if (isSystemInDarkTheme()) dark else light)
+        Color(if (darkAppearance()) dark else light)
     val base: Color @Composable get() = adaptive(0xff090a0c, 0xffffffff)
     val ink: Color @Composable get() = adaptive(0xfff1f1f3, 0xff15171b)
     val muted: Color @Composable get() = adaptive(0xff999ba4, 0xff696d76)
@@ -36,14 +45,17 @@ object TalosColors {
 
 @Composable
 fun TalosTheme(content: @Composable () -> Unit) {
-    val colors = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()
-    MaterialTheme(colorScheme = colors.copy(
-        primary = TalosColors.ink, onPrimary = TalosColors.base,
-        surface = TalosColors.base, onSurface = TalosColors.ink,
-        background = TalosColors.base, onBackground = TalosColors.ink,
-        surfaceVariant = TalosColors.panel, onSurfaceVariant = TalosColors.dim,
-        outlineVariant = TalosColors.line
-    )) { Surface(content = content) }
+    val dark = darkAppearance()
+    CompositionLocalProvider(LocalTalosDark provides dark) {
+        val colors = if (dark) darkColorScheme() else lightColorScheme()
+        MaterialTheme(colorScheme = colors.copy(
+            primary = TalosColors.ink, onPrimary = TalosColors.base,
+            surface = TalosColors.base, onSurface = TalosColors.ink,
+            background = TalosColors.base, onBackground = TalosColors.ink,
+            surfaceVariant = TalosColors.panel, onSurfaceVariant = TalosColors.dim,
+            outlineVariant = TalosColors.line
+        )) { Surface(content = content) }
+    }
 }
 
 @Composable

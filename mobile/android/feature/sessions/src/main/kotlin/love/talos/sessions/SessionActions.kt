@@ -32,13 +32,15 @@ internal fun rememberSessionActions(
     revision: Int,
     onOpen: (SessionSummary?) -> Unit,
     onDeleted: () -> Unit,
+    onChanged: () -> Unit = {},
 ): SessionActions = key(gateway, sessionId, projectId) {
     val scope = rememberCoroutineScope()
     val open by rememberUpdatedState(onOpen)
     val deleted by rememberUpdatedState(onDeleted)
+    val changed by rememberUpdatedState(onChanged)
     val allowed = rememberUpdatedState(enabled)
     val actions = remember {
-        SessionActions(scope, gateway, sessionId, projectId, allowed, { open(it) }, { deleted() })
+        SessionActions(scope, gateway, sessionId, projectId, allowed, { open(it) }, { deleted() }, { changed() })
     }
     actions.Observe(revision, computer)
     actions
@@ -75,6 +77,7 @@ internal class SessionActions(
     private val enabled: State<Boolean>,
     private val open: (SessionSummary?) -> Unit,
     private val deleted: () -> Unit,
+    private val changed: () -> Unit,
 ) {
     private var metadata by mutableStateOf<SessionActionState?>(null)
     private var working by mutableStateOf(false)
@@ -85,6 +88,7 @@ internal class SessionActions(
     private var error by mutableIntStateOf(0)
     private val forks = SessionForks(gateway, id, projectId, gateway::workspaceSession)
     private val available get() = enabled.value && !working
+    val showingDialog get() = editing || deleting || error != 0
     val modelId get() = metadata?.modelId
     val permission get() = metadata?.permission
     val title get() = metadata?.title?.takeUnless { it.isBlank() || it == "Untitled Session" }
@@ -117,11 +121,20 @@ internal class SessionActions(
 
     @Composable
     fun Menu(close: () -> Unit) {
-        val clipboard = LocalClipboard.current
-        val current = metadata
         DropdownMenuItem(text = { Text(stringResource(R.string.chat_new)) },
             leadingIcon = { Icon(Icons.Default.Add, null) }, enabled = available,
             onClick = { close(); open(null) })
+        QuickActions(close)
+        DropdownMenuItem(text = { Text(stringResource(R.string.session_delete), color = MaterialTheme.colorScheme.error) },
+            leadingIcon = { Icon(Icons.Default.Delete, null) }, enabled = available && metadata != null,
+            onClick = { close(); deleting = true })
+        HorizontalDivider()
+    }
+
+    @Composable
+    fun QuickActions(close: () -> Unit, copied: () -> Unit = {}) {
+        val clipboard = LocalClipboard.current
+        val current = metadata
         if (current != null) {
             DropdownMenuItem(text = { Text(stringResource(R.string.session_rename)) },
                 leadingIcon = { Icon(Icons.Default.Edit, null) }, enabled = available,
@@ -132,7 +145,9 @@ internal class SessionActions(
                     close()
                     change {
                         gateway.setPinned(id, !current.pinned)
+                        ensureActive()
                         metadata = current.copy(pinned = !current.pinned)
+                        changed()
                     }
                 })
         } else if (failed) {
@@ -141,13 +156,12 @@ internal class SessionActions(
         }
         DropdownMenuItem(text = { Text(stringResource(R.string.session_copy_id)) },
             leadingIcon = { Icon(Icons.Default.ContentCopy, null) }, onClick = {
-                scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(null, id))) }
+                scope.launch {
+                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(null, id)))
+                    copied()
+                }
                 close()
             })
-        DropdownMenuItem(text = { Text(stringResource(R.string.session_delete), color = MaterialTheme.colorScheme.error) },
-            leadingIcon = { Icon(Icons.Default.Delete, null) }, enabled = available && current != null,
-            onClick = { close(); deleting = true })
-        HorizontalDivider()
     }
 
     @Composable
@@ -208,10 +222,12 @@ internal class SessionActions(
                         editing = false
                         change {
                             val saved = gateway.renameSession(id, name, projectId)
+                            ensureActive()
                             metadata = metadata?.copy(title = saved)
+                            changed()
                         }
                     }, enabled = available && metadata != null && name.isNotEmpty() && name != title && name != "Untitled Session") {
-                        Text(stringResource(R.string.workspace_confirm))
+                        Text(stringResource(R.string.session_save))
                     }
                 })
         }

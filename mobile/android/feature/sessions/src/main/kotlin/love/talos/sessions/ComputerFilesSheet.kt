@@ -59,6 +59,9 @@ internal fun ComputerFilesSheet(
             loading = false
         }
     }
+    var query by remember { mutableStateOf("") }
+    var kind by remember { mutableIntStateOf(0) }
+    val visible = available.filter { it.matchesFile(query, kind) }
     val title = stringResource(R.string.attach_computer)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = TalosColors.base) {
@@ -67,8 +70,9 @@ internal fun ComputerFilesSheet(
                 Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                 IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, stringResource(R.string.attach_close)) }
             }
+            FileSearch(query, { query = it }, kind) { kind = it }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(vertical = 12.dp)) {
-                items(available, key = { it.id }) { file ->
+                items(visible, key = { it.id }) { file ->
                     ListItem(
                         modifier = Modifier.clickable(enabled = !selected) {
                             if (!selected) {
@@ -94,7 +98,7 @@ internal fun ComputerFilesSheet(
                             cursor != null -> TextButton(onClick = { loading = true }) {
                                 Text(stringResource(R.string.session_files_more))
                             }
-                            available.isEmpty() -> Text(stringResource(R.string.session_files_empty), color = TalosColors.muted)
+                            visible.isEmpty() -> Text(stringResource(R.string.session_files_empty), color = TalosColors.muted)
                         }
                     }
                 }

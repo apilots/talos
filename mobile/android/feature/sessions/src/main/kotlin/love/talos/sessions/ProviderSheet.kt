@@ -1,6 +1,14 @@
 package love.talos.sessions
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -15,8 +23,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import love.talos.ui.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -62,12 +73,21 @@ fun ProviderSheet(
     LaunchedEffect(gateway, sessionId, kind, agentId, revision) {
         try {
             if (sessionId == null) {
-                providers = gateway.providers()
-                if (kind !in providers) {
+                // Only overlap a previously verified choice. Revalidate before
+                // publishing either selection, even when its catalog returns first.
+                val fresh = coroutineScope {
+                    val early = if (kind in providers) async { gateway.providerCatalog(kind) } else null
+                    val available = gateway.providers()
+                    ensureActive()
+                    providers = available
+                    if (kind !in available) {
+                        early?.cancel()
+                        null
+                    } else early?.await() ?: gateway.providerCatalog(kind)
+                } ?: run {
                     failure = R.string.provider_unavailable
                     return@LaunchedEffect
                 }
-                val fresh = gateway.providerCatalog(kind)
                 currentCoroutineContext().ensureActive()
                 catalog = fresh
                 val selected = draft.model?.let { old ->
@@ -110,6 +130,7 @@ fun ProviderSheet(
                 try {
                     val result = gateway.updateProviderSettings(previous, update, confirmed)
                     current = result
+                    catalog = result.catalog
                     onOptions(ProviderOptions(result.provider, result.selected, result.effort, result.effectivePermission))
                 } catch (_: TalosException) {
                     failure = R.string.provider_save_failed
@@ -149,15 +170,8 @@ fun ProviderSheet(
                 Text(stringResource(R.string.provider_locked), color = TalosColors.muted)
             } else {
                 val allowChange = creating && !locked && providers.isNotEmpty()
-                Row(Modifier.fillMaxWidth().background(TalosColors.light, RoundedCornerShape(16.dp))
-                    .clickable(allowChange) { showProviders = true }.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Agent Provider", Modifier.weight(1f), color = TalosColors.muted)
-                    ProviderIcon(kind, 24.dp)
-                    Text(providerName(kind))
-                    Icon(if (allowChange) Icons.Default.ExpandMore else Icons.Default.Lock,
-                        if (allowChange) null else stringResource(R.string.provider_locked), Modifier.size(18.dp))
-                }
+                ModelField("Agent Provider", providerName(kind), allowChange,
+                    if (allowChange) Icons.Default.ExpandMore else Icons.Default.Lock, kind) { showProviders = true }
                 val problem = failure
                 val available = catalog
                 when {
@@ -221,17 +235,13 @@ internal fun ProviderModels(
     var expanded by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
     val available = enabled && (creating || catalog.models.isNotEmpty())
-    Row(Modifier.fillMaxWidth().background(TalosColors.light, RoundedCornerShape(16.dp))
-        .clickable(available) { expanded = !expanded }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.provider_model), color = TalosColors.muted)
-        Spacer(Modifier.width(12.dp))
-        Text(selected?.name?.takeIf(String::isNotBlank) ?: stringResource(R.string.provider_default), Modifier.weight(1f))
-        Icon(when {
+    ModelField(stringResource(R.string.provider_model),
+        selected?.name?.takeIf(String::isNotBlank) ?: stringResource(R.string.provider_default), available,
+        when {
             !available -> Icons.Default.Lock
             expanded -> Icons.Default.ExpandLess
             else -> Icons.Default.ExpandMore
-        }, null)
-    }
+        }) { expanded = !expanded }
     if (available && expanded) {
         OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), singleLine = true,
             placeholder = { Text(stringResource(R.string.provider_search)) })
@@ -252,14 +262,112 @@ internal fun ProviderModels(
         }
     }
     if (selected != null && selected in catalog.models && selected.efforts.isNotEmpty()) {
-        Text(stringResource(R.string.provider_effort), color = TalosColors.muted)
-        if (allowReset && selected.reset != "required") {
-            ProviderChoice(stringResource(if (selected.reset == "inherit") R.string.provider_default else R.string.provider_off),
-                effort == null, enabled && effort != null) { setEffort(null) }
+        Text(stringResource(R.string.provider_effort), color = TalosColors.ink, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(top = 12.dp))
+        EffortSelector(selected, effort, allowReset, enabled, setEffort)
+    }
+}
+
+@Composable
+private fun ModelField(
+    title: String, value: String, enabled: Boolean, symbol: ImageVector, provider: String? = null, onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    BoxWithConstraints(Modifier.fillMaxWidth().clip(shape).background(TalosColors.base).border(1.dp, TalosColors.line, shape)
+        .clickable(enabled = enabled, onClick = onClick).heightIn(min = 54.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+        contentAlignment = Alignment.CenterStart) {
+        val titleStyle = LocalTextStyle.current.copy(fontSize = 15.sp)
+        val valueStyle = titleStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.Normal)
+        val measure = rememberTextMeasurer()
+        val icons = if (provider != null) 68.dp else 36.dp
+        val stacked = with(LocalDensity.current) {
+            val width = measure.measure(title, titleStyle).size.width + measure.measure(value, valueStyle).size.width
+            width.toDp() + icons > maxWidth
         }
-        selected.efforts.forEach { value ->
-            ProviderChoice(if (selected.toggle) stringResource(R.string.provider_on) else effortLabel(value),
-                effort == value, enabled && effort != value) { setEffort(value) }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (stacked) Text(title, color = TalosColors.dim, style = titleStyle)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!stacked) Text(title, Modifier.weight(1f), color = TalosColors.dim, style = titleStyle)
+                if (provider != null) ProviderIcon(provider, 23.dp)
+                Text(value, if (stacked) Modifier.weight(1f, fill = false) else Modifier,
+                    style = valueStyle, color = TalosColors.ink)
+                Icon(symbol, if (!enabled && provider != null) stringResource(R.string.provider_locked) else null,
+                    Modifier.size(18.dp), tint = TalosColors.dim)
+            }
+        }
+    }
+}
+
+internal fun ProviderModel.effortOptions(allowReset: Boolean): List<String?> = buildList {
+    if (allowReset && reset != "required") add(null)
+    addAll(efforts)
+}
+
+internal fun ProviderModel.isSelectedEffort(option: String?, current: String?) =
+    if (toggle) (option != null) == (current != null) else option == current
+
+private val effortGap = 4.dp
+
+// Measure all labels at the selected weight so changing the selection never moves a row.
+internal fun effortColumns(widths: List<Dp>, available: Dp): Int {
+    for (rows in 1..widths.size) {
+        val columns = (widths.size + rows - 1) / rows
+        if (widths.chunked(columns).all { row ->
+            row.fold(0.dp) { total, width -> total + width } + effortGap * (row.size - 1) <= available
+        }) return columns
+    }
+    return 1
+}
+
+@Composable
+internal fun EffortSelector(
+    model: ProviderModel, effort: String?, allowReset: Boolean, enabled: Boolean, setEffort: (String?) -> Unit,
+) {
+    val options = model.effortOptions(allowReset)
+    val labels = options.map { value ->
+        when {
+            value == null -> stringResource(if (model.reset == "inherit") R.string.provider_default else R.string.provider_off)
+            model.toggle -> stringResource(R.string.provider_on)
+            else -> effortLabel(value)
+        }
+    }
+    val shape = RoundedCornerShape(14.dp)
+    BoxWithConstraints(Modifier.fillMaxWidth().background(TalosColors.light, shape)
+        .padding(horizontal = 4.dp).selectableGroup()) {
+        val measure = rememberTextMeasurer()
+        val style = LocalTextStyle.current.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        val widths = with(LocalDensity.current) {
+            labels.map { (measure.measure(it, style).size.width.toDp() + 18.dp).coerceAtLeast(48.dp) }
+        }
+        val columns = effortColumns(widths, maxWidth)
+        @Composable fun Option(index: Int, modifier: Modifier) {
+            val value = options[index]
+            val checked = model.isSelectedEffort(value, effort)
+            Text(
+                labels[index],
+                modifier = modifier.clip(RoundedCornerShape(10.dp))
+                    .selectable(checked, enabled && !checked, Role.RadioButton) { setEffort(value) }
+                    .padding(vertical = 5.dp)
+                    .background(if (checked) TalosColors.raised else TalosColors.light, RoundedCornerShape(10.dp))
+                    .heightIn(min = 38.dp).wrapContentHeight().padding(horizontal = 9.dp, vertical = 6.dp),
+                color = if (checked) TalosColors.blue else TalosColors.dim,
+                fontSize = 15.sp, textAlign = TextAlign.Center,
+                fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
+            )
+        }
+        // Keep columns aligned when longer labels need multiple rows.
+        val free = maxWidth - effortGap * (columns - 1) - widths.fold(0.dp) { sum, width -> sum + width }
+        Column(verticalArrangement = Arrangement.spacedBy(effortGap)) {
+            options.indices.chunked(columns).forEach { indices ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(effortGap)) {
+                    indices.forEach { index ->
+                        val weight = if (columns < options.size) 1f else (widths[index] + free.coerceAtLeast(0.dp) / columns).value
+                        Option(index, Modifier.weight(weight))
+                    }
+                    repeat(columns - indices.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
         }
     }
 }

@@ -60,4 +60,18 @@
     <string name="workspace_clear_search">Clear search</string>
     <string name="workspace_no_tasks">No tasks</string>
     <string name="workspace_no_matches">No matches</string>
+    <string name="workspace_more_tools">More tools</string>
+    <string name="workspace_devices">Devices</string>
+    <string name="workspace_create">New automation</string>
+    <string name="workspace_new_goal">New goal</string>
+    <string name="workspace_new_loop">New loop</string>
+    <string name="workspace_find_file">Search files</string>
+    <string name="workspace_images">Images</string>
+    <string name="workspace_documents">Documents</string>
+    <string name="workspace_insert">Use in chat</string>
+    <string name="workspace_project_chat">New project chat · %1$s</string>
+    <string name="workspace_stage_failed">Check the last send and file access before adding this file.</string>
+    <string name="workspace_filter_memory">Filter memory</string>
+    <string name="workspace_find_memory">Search memory</string>
+    <string name="workspace_find_plugins">Search plugins</string>
 </resources>

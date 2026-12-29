@@ -3,6 +3,7 @@ package love.talos.home
 import android.text.format.DateFormat
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -52,8 +53,18 @@ internal fun RecentChats(
     sources: List<HomeSource>? = null,
     query: String = "",
     filter: HomeFilter = HomeFilter.RECENT,
+    onPreview: ((String?, SessionSummary) -> Unit)? = null,
+    clearFilter: (() -> Unit)? = null,
 ) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 84.dp)) {
+        val filteredHeader = filter != HomeFilter.RECENT && clearFilter != null
+        if (filteredHeader) item {
+            Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(filter.label), Modifier.weight(1f).semantics { heading() },
+                    fontSize = 15.sp, fontWeight = FontWeight.Medium, color = TalosColors.muted)
+                TextButton(onClick = { clearFilter?.invoke() }) { Text(stringResource(R.string.home_clear_filter)) }
+            }
+        }
         val local = HomeSource("", "", sessions, projects, loading, failed, hasMore, onRefresh, onMore, onOpen)
         for (source in sources ?: listOf(local)) {
             if (sources != null) item {
@@ -63,7 +74,10 @@ internal fun RecentChats(
             if (!source.online) continue
             val visible = source.matches(query, filter)
             val (pinned, recent) = visible.partition { it.pinned == true }
-            for ((heading, rows) in listOf(R.string.nav_pinned to pinned, filter.label to recent)) {
+            val groups = if (projects.opened != null && !projects.searching && sources == null) {
+                projectGroups(recent, LocalDate.now(), ZoneId.systemDefault())
+            } else listOf(filter.label to recent)
+            for ((heading, rows) in listOf(R.string.nav_pinned to pinned) + groups) {
                 val isPinned = heading == R.string.nav_pinned
                 if (isPinned && rows.isEmpty()) continue
                 if (home != null) {
@@ -84,7 +98,7 @@ internal fun RecentChats(
                     if (!expanded) continue
                 } else {
                     if (rows.isEmpty() && pinned.isNotEmpty()) continue
-                    item {
+                    if (isPinned || !filteredHeader) item {
                         Box(Modifier.heightIn(min = 44.dp).padding(horizontal = 22.dp), contentAlignment = Alignment.CenterStart) {
                             Text(stringResource(heading), Modifier.semantics { heading() }, fontSize = 15.sp,
                                 fontWeight = FontWeight.Medium, color = TalosColors.muted)
@@ -95,8 +109,13 @@ internal fun RecentChats(
                     val project = session.projectId?.let { id ->
                         source.projects.rows.find { it.id == id }?.name ?: stringResource(R.string.project_chat)
                     }
-                    if (home != null) CompactChatRow(session, project) { source.open(session) }
-                    else ChatRow(session, project) { source.open(session) }
+                    val row = Modifier.fillMaxWidth().combinedClickable(
+                        role = Role.Button,
+                        onLongClick = onPreview?.let { preview -> { preview(source.id.ifEmpty { null }, session) } },
+                        onClick = { source.open(session) },
+                    )
+                    if (home != null) CompactChatRow(session, project, row)
+                    else ChatRow(session, project, projects.opened != null && !projects.searching, row)
                 }
             }
             if (home?.state?.recentOpen == false && !source.failed) continue
@@ -132,6 +151,18 @@ internal fun RecentChats(
     }
 }
 
+internal fun projectGroups(rows: List<SessionSummary>, today: LocalDate, zone: ZoneId): List<Pair<Int, List<SessionSummary>>> {
+    val byDay = rows.groupBy {
+        when (Instant.ofEpochMilli(it.lastActivity).atZone(zone).toLocalDate()) {
+            today -> R.string.project_today
+            today.minusDays(1) -> R.string.home_yesterday
+            else -> R.string.project_earlier
+        }
+    }
+    return listOf(R.string.project_today, R.string.home_yesterday, R.string.project_earlier)
+        .mapNotNull { label -> byDay[label]?.let { label to it } }
+}
+
 @Composable
 private fun SectionHeading(title: Int, expanded: Boolean, toggle: (Boolean) -> Unit, showAll: (() -> Unit)? = null) {
     val state = stringResource(if (expanded) R.string.home_expanded else R.string.home_collapsed)
@@ -155,10 +186,10 @@ private fun SectionHeading(title: Int, expanded: Boolean, toggle: (Boolean) -> U
 }
 
 @Composable
-private fun CompactChatRow(session: SessionSummary, project: String?, onOpen: () -> Unit) {
+private fun CompactChatRow(session: SessionSummary, project: String?, modifier: Modifier) {
     val fallback = project ?: stringResource(R.string.home_chat)
     Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen)
+        modifier
             .heightIn(min = 48.dp).padding(horizontal = 22.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -166,53 +197,58 @@ private fun CompactChatRow(session: SessionSummary, project: String?, onOpen: ()
             fontSize = 17.sp, lineHeight = 24.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         when {
             session.waitingForInput -> Text(stringResource(R.string.home_waiting), color = TalosColors.gold, fontSize = 13.sp)
-            session.hasActiveTurn -> {
-                val running = stringResource(R.string.home_active)
-                val rotation = rememberInfiniteTransition(label = "session").animateFloat(
-                    initialValue = 45f, targetValue = 405f, label = "rotation",
-                    animationSpec = infiniteRepeatable(tween(1600, easing = LinearEasing)),
-                )
-                val color = TalosColors.muted
-                Canvas(Modifier.size(15.dp).graphicsLayer { rotationZ = rotation.value }
-                    .semantics { contentDescription = running }) {
-                    drawArc(color, 0f, 270f, useCenter = false, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
-                }
-            }
+            session.hasActiveTurn -> SessionActivityRing()
             project != null -> Icon(Icons.Outlined.Folder, project, Modifier.size(17.dp), tint = TalosColors.muted)
         }
     }
 }
 
 @Composable
-private fun ChatRow(session: SessionSummary, project: String?, onOpen: () -> Unit) {
+private fun SessionActivityRing(modifier: Modifier = Modifier) {
+    val running = stringResource(R.string.home_active)
+    val color = TalosColors.muted
+    val rotation = rememberInfiniteTransition(label = "session").animateFloat(
+        initialValue = 45f, targetValue = 405f, label = "rotation",
+        animationSpec = infiniteRepeatable(tween(1600, easing = LinearEasing)),
+    )
+    Canvas(modifier.size(15.dp).semantics { contentDescription = running }.graphicsLayer { rotationZ = rotation.value }) {
+        drawArc(color, 0f, 270f, useCenter = false, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+    }
+}
+
+@Composable
+private fun ChatRow(session: SessionSummary, project: String?, inProject: Boolean, modifier: Modifier) {
     val chat = stringResource(R.string.home_chat)
     Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen)
-            .heightIn(min = 74.dp).padding(horizontal = 22.dp, vertical = 10.dp),
+        modifier
+            .heightIn(min = if (inProject) 70.dp else 74.dp).padding(horizontal = 22.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(session.title.ifBlank { chat }, color = TalosColors.ink, fontSize = 17.sp, lineHeight = 24.sp,
+            Text(session.title.ifBlank { project ?: chat }, color = TalosColors.ink, fontSize = 17.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.Medium, letterSpacing = (-0.2).sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!inProject || session.waitingForInput) Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
                 if (session.waitingForInput) {
                     Text(stringResource(R.string.home_waiting), color = TalosColors.gold, fontSize = 13.sp)
-                } else if (session.hasActiveTurn) {
-                    CircularProgressIndicator(Modifier.size(11.dp).clearAndSetSemantics {},
-                        color = TalosColors.blue, strokeWidth = 1.75.dp)
-                    Text(stringResource(R.string.home_active), color = TalosColors.blue, fontSize = 13.sp, lineHeight = 20.sp)
-                    Text("·", color = TalosColors.muted)
                 } else {
-                    Icon(Icons.Outlined.ChatBubbleOutline, null, Modifier.size(14.dp), tint = TalosColors.muted)
+                    Icon(if (project == null) Icons.Outlined.ChatBubbleOutline else Icons.Outlined.Folder, null, Modifier.size(14.dp), tint = TalosColors.muted)
                 }
-                Text(project ?: chat, fontSize = 13.sp, lineHeight = 20.sp, color = TalosColors.muted,
+                if (!inProject && session.waitingForInput) Text("·", color = TalosColors.muted)
+                if (!inProject) Text(project ?: chat, fontSize = 13.sp, lineHeight = 20.sp, color = TalosColors.muted,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         ActivityTime(session.lastActivity)
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
-            Modifier.padding(top = 3.dp).size(18.dp), tint = TalosColors.muted)
+        Box(Modifier.size(width = 18.dp, height = 24.dp), contentAlignment = Alignment.Center) {
+            if (session.hasActiveTurn && !session.waitingForInput) {
+                SessionActivityRing()
+            } else {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = TalosColors.muted)
+            }
+        }
     }
 }
 

@@ -3,7 +3,8 @@ package love.talos.sessions
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -25,6 +26,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import love.talos.sdk.Attachment
 import love.talos.sdk.Message
+import love.talos.sdk.Outcome
 import love.talos.ui.ProviderIcon
 import love.talos.ui.TalosColors
 
@@ -41,22 +43,39 @@ internal fun Transcript(
     loadingOlder: Boolean = false,
     olderFailed: Boolean = false,
     team: TeamTranscript? = null,
+    replyProgress: Int? = null,
+    pendingFiles: List<Attachment> = emptyList(),
+    withdrawing: Set<String> = emptySet(),
+    onWithdraw: ((Message) -> Unit)? = null,
 ) {
-    // Negative indices address team links, including turns with no visible messages.
+    // Negative indices address team status, links and files, including turns without messages.
     val order: List<Int>? = remember(messages, team?.turns, team?.links) {
         if (team == null || team.links.isEmpty()) null else {
             val groups = messages.indices.groupBy { messages[it].turnId }
             val links = team.links.indices.associateBy { team.links[it].turn }
             buildList<Int> {
                 for (turn in team.turns + groups.keys + links.keys) {
-                    addAll(groups[turn].orEmpty())
-                    links[turn]?.let { add(it.inv()) }
+                    val link = links[turn]
+                    val failed = link != null && team.links[link].failure != null
+                    for (index in groups[turn].orEmpty()) {
+                        val row = messages[index]
+                        val activity = row.activity
+                        // Replace only the empty failure placeholder. Preserve any visible steps.
+                        if (failed && row.text.isEmpty() && activity?.outcome == Outcome.FAILED && activity.items.isEmpty()) continue
+                        add(index)
+                    }
+                    link?.let { add(it.inv()) }
                 }
             }
         }
     }
     fun position(index: Int) = if (order == null) messages.lastIndex - index else order[order.lastIndex - index]
-    val state = rememberLazyListState()
+    // Reopening a chat always starts at the newest message. Only a local submission
+    // can interrupt reading older messages while the stream is active.
+    val state = remember { LazyListState() }
+    LaunchedEffect(pendingText != null) {
+        if (pendingText != null) state.scrollToItem(0)
+    }
     val scope = rememberCoroutineScope()
     Box(Modifier.fillMaxSize()) {
         // The bottom inset is a stable anchor while streaming. Earlier rows keep their own keys
@@ -69,11 +88,15 @@ internal fun Transcript(
             contentPadding = PaddingValues(start = 20.dp, top = 16.dp, end = 20.dp),
         ) {
             item(key = "bottom") { Spacer(Modifier.height(4.dp)) }
+            if (replyProgress != null) item(key = "reply-progress") {
+                ProgressLabel(stringResource(replyProgress))
+            }
             if (pendingText != null) {
                 item(key = "pending") {
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                        MessageAttachments(pendingFiles, loadAttachment, resolveAttachment)
                         if (pendingText.isNotEmpty()) UserBubble(pendingText)
-                        Text(stringResource(if (sending) R.string.chat_sending else R.string.chat_pending),
+                        if (replyProgress == null) Text(stringResource(if (sending) R.string.chat_sending else R.string.chat_pending),
                             Modifier.status(), color = TalosColors.muted, fontSize = 13.sp)
                     }
                 }
@@ -88,16 +111,19 @@ internal fun Transcript(
                     val chat = checkNotNull(team)
                     val links = chat.links[row.inv()]
                     Column {
+                        links.failure?.let { TeamTurnStatus(it, chat.editQuestion(links.turn)) }
                         links.contacts.forEach { TeamContactLink(it, chat.members, chat.open) }
                         MessageAttachments(links.files, loadAttachment, resolveAttachment)
                     }
                     return@items
                 }
                 val message = messages[row]
-                if (message.isUser) {
+                if (message.isSubagentReport) {
+                    SubagentReport(message.text)
+                } else if (message.isUser) {
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End,
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (message.isSteer) SteeringIndicator()
+                        if (message.steering != null) SteeringIndicator(message, message.id in withdrawing, onWithdraw)
                         MessageAttachments(message.attachments, loadAttachment, resolveAttachment)
                         if (message.text.isNotEmpty()) UserBubble(message.text)
                     }
@@ -106,7 +132,7 @@ internal fun Transcript(
                 } else {
                     val previous = messages.subList(0, row).lastOrNull { !it.isNotice }
                     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        if (previous == null || previous.isUser || previous.turnId != message.turnId) {
+                        if (previous == null || previous.isUser || previous.isSubagentReport || previous.turnId != message.turnId) {
                             Row(verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                                 if (team != null) team.Author() else {
@@ -117,7 +143,9 @@ internal fun Transcript(
                             }
                         }
                         message.activity?.let { activity ->
-                            ExecutionView(activity) { files -> MessageAttachments(files, loadAttachment, resolveAttachment) }
+                            ExecutionView(activity, teamFailure = team != null && activity.outcome == Outcome.FAILED) { files ->
+                                MessageAttachments(files, loadAttachment, resolveAttachment)
+                            }
                         }
                         if (message.text.isNotEmpty()) AssistantMarkdown(message.text)
                         message.reply?.let {
@@ -138,15 +166,32 @@ internal fun Transcript(
         }
         if (state.canScrollBackward) {
             IconButton(onClick = { scope.launch { state.scrollToItem(0) } },
-                modifier = Modifier.align(Alignment.BottomCenter).background(TalosColors.light, CircleShape)) {
-                Icon(Icons.Filled.ArrowDownward, stringResource(R.string.chat_latest), tint = TalosColors.ink)
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)) {
+                Icon(Icons.Filled.ArrowDownward, stringResource(R.string.chat_latest),
+                    Modifier.size(36.dp).background(TalosColors.panel, CircleShape)
+                        .border(1.dp, TalosColors.line, CircleShape).padding(8.dp), tint = TalosColors.ink)
             }
         }
     }
 }
 
 @Composable
-private fun UserBubble(text: String) {
+internal fun SubagentReport(text: String) {
+    Column(Modifier.fillMaxWidth().padding(end = 28.dp)
+        .background(TalosColors.light, RoundedCornerShape(14.dp)).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SubagentIcon(Modifier.size(18.dp))
+            Text(stringResource(R.string.worker_report), color = TalosColors.ink,
+                fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
+        // Render the original untrusted body literally, without links or assistant actions.
+        Text(text, color = TalosColors.dim, fontSize = 14.sp, lineHeight = 21.sp)
+    }
+}
+
+@Composable
+internal fun UserBubble(text: String) {
     val user = stringResource(R.string.chat_user)
     Box(Modifier.fillMaxWidth().padding(start = 44.dp), contentAlignment = Alignment.CenterEnd) {
         SelectionContainer {

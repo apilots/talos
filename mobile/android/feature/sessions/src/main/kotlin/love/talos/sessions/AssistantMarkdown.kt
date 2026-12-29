@@ -38,7 +38,13 @@ import org.commonmark.parser.Parser
 import java.net.URI
 import java.net.URISyntaxException
 
-private val parser = Parser.builder().extensions(listOf(TablesExtension.create())).build()
+private val parser by lazy { Parser.builder().extensions(listOf(TablesExtension.create())).build() }
+
+// Only bypass CommonMark for one unambiguous line. Lists, escapes, entities,
+// rich inline syntax and multi-line blocks always use the existing parser.
+internal fun isPlainReply(source: String): Boolean =
+    source.firstOrNull()?.isLetter() == true && !source.last().isWhitespace() &&
+        source.none { it in "\n\r\t`*_[]<>&\\~" }
 private fun Node.children() = generateSequence(firstChild) { it.next }.toList()
 
 internal fun isWebLink(value: String): Boolean = try {
@@ -50,6 +56,12 @@ internal fun isWebLink(value: String): Boolean = try {
 
 @Composable
 internal fun AssistantMarkdown(source: String) {
+    if (remember(source) { isPlainReply(source) }) {
+        SelectionContainer {
+            Text(source, color = TalosColors.ink, fontSize = 16.sp, lineHeight = 24.sp)
+        }
+        return
+    }
     val document = remember(source) { parser.parse(source) }
     SelectionContainer { MarkdownBlocks(document) }
 }

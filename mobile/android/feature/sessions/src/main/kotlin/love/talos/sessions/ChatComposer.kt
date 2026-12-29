@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.GppMaybe
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -52,7 +53,6 @@ internal fun ChatComposer(
     provider: String,
     sending: Boolean,
     hasPendingMessage: Boolean,
-    running: Boolean,
     canSend: Boolean,
     onDraft: (String) -> Unit,
     onSend: () -> Unit,
@@ -64,6 +64,11 @@ internal fun ChatComposer(
     onRemoveAttachment: (Attachment) -> Unit,
     computerFiles: (suspend (String?) -> AttachmentPage)?,
     onUploadBusy: (Boolean) -> Unit,
+    recipient: String? = null,
+    onPeers: (() -> Unit)? = null,
+    replyProgress: Int? = null,
+    onStop: (() -> Unit)? = null,
+    stopping: Boolean = false,
     mode: Mode? = null,
     allowModes: Boolean = true,
     modelId: String? = null,
@@ -88,13 +93,15 @@ internal fun ChatComposer(
     val hasContent = draft.isNotBlank() || (mode == null && attachments.isNotEmpty())
     val enabled = editable && canSend && !uploads.busy && hasContent && value.composition == null
     val shape = RoundedCornerShape(26.dp)
-    val hint = stringResource(when {
-        mode == Mode.GOAL -> R.string.goal_hint
-        mode == Mode.LOOP -> R.string.loop_hint
-        route == FollowUpRoute.QUEUE -> R.string.chat_queue_hint
-        route == FollowUpRoute.STEER -> R.string.chat_steer_hint
-        else -> R.string.chat_message
-    })
+    val hint = when {
+        replyProgress != null && (recipient != null || route == null) -> stringResource(replyProgress)
+        recipient != null -> stringResource(R.string.chat_recipient, recipient)
+        mode == Mode.GOAL -> stringResource(R.string.goal_hint)
+        mode == Mode.LOOP -> stringResource(R.string.loop_hint)
+        route == FollowUpRoute.QUEUE -> stringResource(R.string.chat_queue_hint)
+        route == FollowUpRoute.STEER -> stringResource(R.string.chat_steer_hint)
+        else -> stringResource(R.string.chat_recipient, providerName(provider))
+    }
     Column(Modifier.fillMaxWidth()) { CommandsPanel(command) }
     Column(
         Modifier.fillMaxWidth().background(TalosColors.panel, shape).border(1.dp, TalosColors.line, shape)
@@ -144,7 +151,11 @@ internal fun ChatComposer(
                     ActivityIcon(if (mode == Mode.GOAL) Panel.GOAL else Panel.LOOP, Modifier.size(22.dp))
                 }
             }
-            if (open != null) {
+            if (onPeers != null) {
+                IconButton(onClick = onPeers, enabled = !sending) {
+                    Icon(Icons.Outlined.Group, stringResource(R.string.team_peers), Modifier.size(21.dp), tint = TalosColors.dim)
+                }
+            } else if (open != null && recipient == null) {
                 val access = options?.permission ?: permission
                 val full = access == "fullAccess"
                 val description = stringResource(access?.let(::permissionLabel) ?: R.string.provider_access)
@@ -161,14 +172,23 @@ internal fun ChatComposer(
                     }
                 }
             }
-            if (running && route == null) ProgressLabel(stringResource(R.string.chat_running))
-            val action = stringResource(if (sending) R.string.chat_sending else R.string.chat_send)
+            val showStop = onStop != null && !enabled && !sending && value.composition == null
+            val action = stringResource(when {
+                showStop -> if (stopping) R.string.chat_stopping else R.string.chat_stop
+                sending -> R.string.chat_sending
+                else -> R.string.chat_send
+            })
             IconButton(
-                onClick = { if (!command.submit()) onSend() },
-                enabled = enabled,
+                onClick = { if (showStop) onStop?.invoke() else if (!command.submit()) onSend() },
+                enabled = if (showStop) !stopping else enabled,
                 modifier = Modifier.semantics { contentDescription = action },
             ) {
-                if (sending) {
+                if (showStop) {
+                    Box(Modifier.size(38.dp).background(TalosColors.blue, CircleShape), contentAlignment = Alignment.Center) {
+                        if (stopping) CircularProgressIndicator(Modifier.size(18.dp), color = TalosColors.base, strokeWidth = 2.dp)
+                        else Spacer(Modifier.size(14.dp).background(TalosColors.base, RoundedCornerShape(3.dp)))
+                    }
+                } else if (sending) {
                     CircularProgressIndicator(Modifier.size(22.dp), color = TalosColors.ink, strokeWidth = 2.dp)
                 } else {
                     Icon(

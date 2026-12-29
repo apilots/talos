@@ -7,6 +7,7 @@ plugins {
 android {
     namespace = "love.talos.home"
     compileSdk = 35
+    testOptions.targetSdk = 35
 
     defaultConfig {
         minSdk = 26

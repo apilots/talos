@@ -138,6 +138,41 @@ class TeamsTest {
         assertEquals("photo", body.obj("input").getValue("content").jsonArray.single().jsonObject.required("fileId"))
     }
 
+    @Test fun failedPrimaryHistoryPreservesThePublicReasonWithoutInventingAReply() {
+        val reason = "The Agent could not complete this request due to an invalid decision."
+        val history = """{"data":[{"identity":{"sessionId":"s","turnId":"t"},"completedEventSeq":2,
+            "result":{"status":"failed","result":{"messages":[{"messageId":"u","turnId":"t","role":"user",
+            "blocks":[{"blockId":"b","content":{"type":"userContent","data":{"type":"text","text":"你的拿手绝活"}}}]}],
+            "failure":{"error":{"code":"invalidRequest","message":"$reason","localization":null},"retryable":false}}}}]}"""
+        fun snapshot(raw: String) = assertNotNull(Projection.combine("s", decode(raw), Current(lastCompletedEventSeq = 2))).snapshot()
+        val failed = snapshot(history)
+        assertTrue(failed.lastTurnFailed)
+        assertEquals(listOf("你的拿手绝活", ""), failed.messages.map { it.text })
+        val status = assertNotNull(failed.messages.last().activity)
+        assertEquals(Outcome.FAILED, status.outcome)
+        assertTrue(status.items.isEmpty())
+        assertEquals("invalidRequest", status.failureCode)
+        assertEquals(reason, status.failureMessage)
+        assertEquals(TurnFailureReason.INVALID_DECISION, status.failureReason)
+        assertTrue(failed.messages.first().isPlainTextInput)
+        for ((publicReason, expected) in listOf(
+            "ACP Agent operation failed" to TurnFailureReason.ACP_OPERATION,
+            "The Agent ended without a decision." to TurnFailureReason.MISSING_DECISION,
+        )) {
+            val replay = snapshot(history.replace(reason, publicReason))
+            val activity = assertNotNull(replay.messages.last().activity)
+            assertEquals("invalidRequest", activity.failureCode)
+            assertEquals(publicReason, activity.failureMessage)
+            assertEquals(expected, activity.failureReason)
+        }
+        val skill = """{"blockId":"other","content":{"type":"userContent","data":{"type":"skillSelection"}}}"""
+        val mixed = history.replace("\"blocks\":[", "\"blocks\":[$skill,")
+        assertFalse(snapshot(mixed).messages.first().isPlainTextInput)
+        for (hidden in listOf(" ", "Authorization: Bearer private")) {
+            assertNull(snapshot(history.replace(reason, hidden)).messages.last().activity?.failureMessage)
+        }
+    }
+
     @Test fun historyTrustsOnlyPrimaryOutcomesMatchingTheirTurn() {
         val notice = """{"eventId":"e","eventSeq":2,"event":{"type":"systemNotice","data":{
             "identity":{"sessionId":"s","turnId":"t"},"occurredAt":1700000000,
@@ -152,6 +187,10 @@ class TeamsTest {
         val latest = Snapshot(emptyList(), null, false, false, false, setOf("later"), olderCursor = "older")
         val merged = assertNotNull(latest.prependingHistory(page, "older"))
         assertEquals(listOf(receipt), latest.preservingHistory(merged).teamReceipts)
+        val error = """{"code":"invalidRequest","message":"ACP Agent operation failed"}"""
+        val failed = notice.replace("handoff", "failed").replace("\"text\":\"hidden\"", "\"error\":$error")
+        assertEquals(TurnFailureReason.ACP_OPERATION,
+            Identity("s", "t").receipts(listOf(decode(failed))).single().failureReason)
         val raw = decode<JsonObject>(notice)
         assertFailsWith<TalosException> { Identity("s", "different").receipts(listOf(raw)) }
         val active = Active(Identity("s", "t"), "running", messages = emptyList(), lastEventId = "1",

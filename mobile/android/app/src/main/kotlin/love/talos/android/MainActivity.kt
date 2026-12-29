@@ -20,6 +20,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import love.talos.account.AccountPhase
+import love.talos.account.AccountAction
+import love.talos.home.TeamDirectoryFrame
 import love.talos.account.AccountScreen
 import love.talos.home.HomeScreen
 import love.talos.home.HomeBrowseState
@@ -27,6 +29,7 @@ import love.talos.home.HomeSource
 import love.talos.home.ProjectState
 import love.talos.home.ComputerChooser
 import love.talos.account.AccountComputer
+import love.talos.sdk.SessionSummary
 import love.talos.sdk.TalosException
 import kotlinx.coroutines.launch
 import love.talos.sdk.Talos
@@ -68,7 +71,8 @@ class MainActivity : ComponentActivity() {
                             androidx.compose.material3.CircularProgressIndicator()
                         }
                     }
-                    Sessions(owner, account.computers, account.username.orEmpty(), model::computers) { model.logout() }
+                    Sessions(owner, account.computers, account.username.orEmpty(), model::computers,
+                        { model.perform(AccountAction.Refresh) }) { model.logout() }
                 }
             }
         }
@@ -85,80 +89,77 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Section { HOME, ACCOUNT, TEAMS, WORKSPACE }
-
-private enum class Choose { DIRECTORY, CHAT, WORKSPACE, TEAMS }
-
 @Composable
-private fun Sessions(root: Workspace, directory: List<AccountComputer>, username: String, switch: () -> Unit, logout: () -> Unit) {
+private fun Sessions(root: Workspace, directory: List<AccountComputer>, username: String, switch: () -> Unit, recheck: () -> Unit, logout: () -> Unit) {
     val hosts = directory.distinctBy { it.id }
-    var combined by remember { mutableStateOf(false) }
-    var choice by remember { mutableStateOf<Choose?>(null) }
-    var selected by remember { mutableStateOf(root.computer.id) }
-    var requested by remember { mutableStateOf<String?>(null) }
+    val routes = remember(root) { SessionRoutes(root.computer.id) }
+    val combined = routes.combined
+    val requested = routes.requested
     val peers = remember { mutableStateMapOf(root.computer.id to root) }
     val failures = remember { mutableStateMapOf<String, Boolean>() }
     var refresh by remember { mutableIntStateOf(0) }
     val online = hosts.filter { it.available }.mapTo(mutableSetOf()) { it.id }
-    val owner = peers[selected]?.takeIf { selected in online } ?: root
-    val sectionState = remember { mutableStateOf(Section.HOME) }
+    val owner = peers[routes.selected]?.takeIf { routes.selected in online } ?: root
     LaunchedEffect(directory, combined, refresh, requested) {
         root.retainPeers(online)
         peers.keys.toList().filterNot { it in online }.forEach { peers.remove(it) }
-        if (selected !in online) {
-            selected = root.computer.id
-            sectionState.value = Section.HOME
+        if (routes.selected !in online) {
+            routes.selected = root.computer.id
+            routes.home()
         }
-        if (combined || requested != null) {
-            hosts.filter { it.available && it.id !in peers && (combined || requested == it.id) }.forEach { host ->
-                launch {
-                    failures.remove(host.id)
-                    try {
-                        peers[host.id] = root.peer(host)
-                        if (requested == host.id && choice == Choose.DIRECTORY) {
-                            selected = host.id
-                            requested = null
-                            choice = null
-                            combined = false
-                        }
-                    } catch (_: TalosException) {
-                        failures[host.id] = true
-                    }
+        if (requested != null && requested !in online) routes.cancelRequest(requested)
+        hosts.filter { it.available && it.id !in peers && (combined || requested == it.id) }.forEach { host ->
+            launch {
+                failures.remove(host.id)
+                try {
+                    peers[host.id] = root.peer(host)
+                } catch (_: TalosException) {
+                    failures[host.id] = true
+                    routes.cancelRequest(host.id)
                 }
             }
         }
     }
+    val requestedPeer = requested?.takeIf { it in online }?.let { peers[it] }
+    LaunchedEffect(requestedPeer, requested) {
+        if (requestedPeer != null) routes.connected(requestedPeer)
+    }
     val browse = remember(root, combined, if (combined) null else owner) { HomeBrowseState() }
     key(owner) {
-        SessionDestination(owner, username, switch, logout, browse, combined, hosts, peers, failures, choice, sectionState,
-            { choice = it; requested = null }, { selected = it }, { combined = it },
-            { requested = it; refresh++ })
+        SessionDestination(owner, username, switch, logout, recheck, browse, routes, hosts, peers, failures) { refresh++ }
     }
 }
 
 @Composable
 private fun SessionDestination(
-    owner: Workspace, username: String, switch: () -> Unit, logout: () -> Unit,
-    browse: HomeBrowseState, combined: Boolean, hosts: List<AccountComputer>, peers: Map<String, Workspace>, failures: Map<String, Boolean>,
-    choice: Choose?, sectionState: MutableState<Section>, choose: (Choose?) -> Unit, select: (String) -> Unit, combine: (Boolean) -> Unit, reload: (String?) -> Unit,
+    owner: Workspace, username: String, switch: () -> Unit, logout: () -> Unit, recheck: () -> Unit,
+    browse: HomeBrowseState, routes: SessionRoutes, hosts: List<AccountComputer>, peers: Map<String, Workspace>,
+    failures: Map<String, Boolean>, reload: () -> Unit,
 ) {
     val list by owner.list.collectAsStateWithLifecycle()
     val current by owner.chat.collectAsStateWithLifecycle()
     val navigation = rememberSaveableStateHolder()
-    var section by sectionState
-    val home = { section = Section.HOME }
+    val section = routes.section
+    val choice = routes.choice
+    val home = routes::home
     val detail = current
     if (detail == null) {
         when (section) {
-            Section.ACCOUNT -> { PreferencesScreen(owner.gateway, owner.computer.name, username, switch, logout, home); return }
-            Section.TEAMS -> { TeamsScreen(owner.gateway, owner.computer.name, home, owner.teamDrafts); return }
-            Section.WORKSPACE -> { WorkspaceScreen(owner.gateway, owner.computer.name, owner::enter,
-                { home(); owner.showProjects() }, home); return }
+            Section.ACCOUNT, Section.SETTINGS, Section.CONNECTION -> {
+                PreferencesScreen(owner.gateway, owner.computer.name, username, switch, logout, home,
+                    openSettings = section == Section.SETTINGS, openConnection = section == Section.CONNECTION)
+                return
+            }
+            Section.WORKSPACE -> routes.tool?.let {
+                WorkspaceScreen(owner.gateway, owner.computer.name, it, owner::enter, owner::newAutomation,
+                    owner::insertFile, home)
+                return
+            }
             Section.HOME -> Unit
         }
         val projects by owner.projects.collectAsStateWithLifecycle()
-        val destination = projects.opened?.let { "project/${it.id}" } ?: if (projects.catalog) "projects" else "home"
-        val aggregate = combined && destination == "home"
+        val destination = if (projects.searching) "projectSearch" else projects.opened?.let { "project/${it.id}" } ?: if (projects.catalog) "projects" else "home"
+        val aggregate = routes.combined && destination == "home"
         val sources = if (aggregate || choice != null) hosts.map { host ->
             key(host.id) {
                 val peer = peers[host.id]?.takeIf { host.available }
@@ -167,42 +168,70 @@ private fun SessionDestination(
                 val label = if (hosts.count { it.name == host.name } > 1) host.name + " · " + host.id else host.name
                 HomeSource(host.id, label, feed?.rows.orEmpty(), state,
                     feed?.loading ?: (failures[host.id] != true), feed?.failed ?: (failures[host.id] == true),
-                    feed?.cursor != null, { if (peer == null) reload(null) else peer.refresh() },
+                    feed?.cursor != null, { if (peer == null) reload() else peer.refresh() },
                     { peer?.more() }, { row ->
                         if (peer != null && peers[host.id] === peer) {
                             peer.open(row)
-                            if (peer.chat.value != null) select(host.id)
+                            if (peer.chat.value != null) routes.selected = host.id
                         }
                     }, host.available, peer?.let { it::containsMessage })
             }
         } else emptyList()
-        if (choice != null) ComputerChooser(sources, choice == Choose.DIRECTORY, switch, { id ->
-            if (id == null) {
-                combine(true)
-                choose(null)
-            } else {
-                val peer = peers[id]
-                if (peer != null && hosts.any { it.id == id && it.available }) {
-                    select(id)
-                    choose(null)
-                    when (choice) {
-                        Choose.DIRECTORY -> combine(false)
-                        Choose.CHAT -> peer.open()
-                        Choose.WORKSPACE -> section = Section.WORKSPACE
-                        Choose.TEAMS -> section = Section.TEAMS
-                    }
-                } else reload(id)
+        if (section == Section.WORKSPACE) {
+            WorkspaceLauncher(home, { routes.section = Section.SETTINGS }) { routes.selectTool(owner, it) }
+        }
+        if (choice != null) ComputerChooser(sources, choice == Choose.Directory, switch, { id ->
+            if (id == null && choice == Choose.Directory) {
+                routes.combined = true
+                routes.choose(null)
+            } else if (id != null && hosts.any { it.id == id && it.available }) {
+                routes.request(id)
+                if (failures[id] == true) reload()
             }
-        }, { choose(null) })
+        }, { routes.choose(null) }, onRefresh = recheck)
+        if (routes.teamTab && destination == "home") {
+            val chats = { routes.teamTab = false; routes.home() }
+            val teams = if (aggregate) sources.map { source ->
+                val peer = peers[source.id]?.takeIf { source.online }
+                TeamSource(source.id, source.name, peer?.let { TeamAccess(it.gateway, it.teamDrafts) },
+                    source.online, failures[source.id] == true, reload)
+            } else listOf(TeamSource(owner.computer.id, owner.computer.name, TeamAccess(owner.gateway, owner.teamDrafts)))
+            TeamsScreen(teams, aggregate, routes.teamQuery.orEmpty(), chats) { content ->
+                TeamDirectoryFrame(username, if (aggregate) stringResource(love.talos.home.R.string.home_all) else owner.computer.name,
+                    stringResource(love.talos.sessions.R.string.team_search), routes.teamQuery, { routes.teamQuery = it },
+                    { routes.section = Section.ACCOUNT }, { routes.choose(Choose.Directory) }, chats,
+                    { routes.section = Section.WORKSPACE }, content)
+            }
+            return
+        }
+        var preview by remember(destination, aggregate) { mutableStateOf<Pair<Workspace, SessionSummary>?>(null) }
+        preview?.let { (source, session) ->
+            val id = source.computer.id
+            if (peers[id] === source && hosts.any { it.id == id && it.available }) {
+                val projectState by source.projects.collectAsStateWithLifecycle()
+                val editable = session.projectId == null || projectState.run {
+                    val project = opened?.takeIf { it.id == session.projectId && !searching }
+                        ?: rows.find { it.id == session.projectId }
+                    project?.available == true
+                }
+                SessionPreview(source.gateway, session, source.computer.name, source::refresh, editable) { preview = null }
+            } else {
+                SideEffect { preview = null }
+            }
+        }
         navigation.SaveableStateProvider(destination) {
             HomeScreen(username, if (aggregate) stringResource(love.talos.home.R.string.home_all) else owner.computer.name,
                 list.rows, list.loading, list.failed, list.cursor != null,
-                { choose(Choose.DIRECTORY) }, logout,
-                { if (aggregate) { reload(null); sources.forEach { it.refresh() } } else owner.refresh() },
-                owner::more, owner::open, { if (aggregate) choose(Choose.CHAT) else owner.open() }, projects, owner,
-                profile = { section = Section.ACCOUNT },
-                teams = { if (aggregate) choose(Choose.TEAMS) else section = Section.TEAMS },
-                workspace = { if (aggregate) choose(Choose.WORKSPACE) else section = Section.WORKSPACE },
+                { routes.choose(Choose.Directory) }, logout,
+                { if (aggregate) { reload(); sources.filter { it.id in peers }.forEach { it.refresh() } } else owner.refresh() },
+                owner::more, owner::open, { if (aggregate) routes.choose(Choose.Chat) else owner.open() }, projects, owner,
+                onPreview = { id, session ->
+                    val source = if (id == null) owner else peers[id]
+                    if (source != null) preview = source to session
+                },
+                profile = { routes.section = Section.ACCOUNT }, connection = { routes.section = Section.CONNECTION },
+                teams = { routes.teamTab = true },
+                workspace = { routes.section = Section.WORKSPACE },
                 sources = if (aggregate) sources else null, computerId = owner.computer.id, containsMessage = owner::containsMessage, browse = browse)
         }
     } else {
@@ -224,6 +253,9 @@ private fun SessionDestination(
                 onOpen = owner::enter, onDeleted = { detail.deleted(); owner.back() },
                 onBack = owner::back, onDraft = detail::edit, onSend = detail::send,
                 onStop = detail::stop, onRetry = detail::retry,
+                onWithdraw = detail::withdraw, withdrawing = view.withdrawing,
+                withdrawal = view.withdrawalFeedback?.outcome,
+                withdrawalFailed = view.withdrawalFeedback?.let { it.outcome == null } == true,
                 canRetry = view.problem != Problem.ACCESS,
                 submitting = view.submitting, unconfirmedAction = view.unconfirmedAction, onAnswer = detail::respond,
                 attachments = view.files, onAttach = detail::attach, onRemoveAttachment = detail::remove,

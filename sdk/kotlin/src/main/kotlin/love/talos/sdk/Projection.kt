@@ -21,7 +21,7 @@ internal class History(
 
 @Serializable
 internal class Completed(val identity: Identity, val completedEventSeq: Long, val result: Result,
-                         val notices: List<JsonObject>? = null) {
+                         val notices: List<JsonObject>? = null, val pendingSteering: List<WireMessage>? = null) {
     @Serializable
     class Result(val status: String, val result: Output)
 
@@ -32,7 +32,7 @@ internal class Completed(val identity: Identity, val completedEventSeq: Long, va
     class Failure(val error: Error? = null)
 
     @Serializable
-    class Error(val code: String? = null)
+    class Error(val code: String? = null, val message: String? = null, val localization: JsonObject? = null)
 }
 
 @Serializable
@@ -54,6 +54,7 @@ internal class Active(
     var metrics: JsonObject? = null,
     val lastSequence: Long? = null,
     val notices: List<JsonObject>? = null,
+    val pendingSteering: List<WireMessage>? = null,
 )
 
 @Serializable
@@ -84,7 +85,16 @@ internal class Block(
     }
 
     @kotlinx.serialization.Transient
+    var stage = if (type == "contextCompaction") data?.string("stage") else null
+
+    @kotlinx.serialization.Transient
     val progress = if (type == "toolCall") ToolProgress(data) else null
+}
+
+private val activeStages = setOf("preparing", "summarizing", "rebuilding_prompt", "trimming")
+
+internal fun Collection<WireMessage>.compacting() = any { message ->
+    message.blocks.any { it.status == "running" && it.stage in activeStages }
 }
 
 @Serializable
@@ -104,6 +114,7 @@ internal class Projection private constructor(
     var cursor: String?,
 ) {
     private val live = active?.messages.orEmpty().associateByTo(linkedMapOf()) { it.messageId }
+    private val pending = active?.pendingSteering.orEmpty().associateByTo(linkedMapOf()) { it.messageId }
     val running get() = active != null
 
     companion object {
@@ -122,7 +133,8 @@ internal class Projection private constructor(
                     turn.result.status == "completed" -> Outcome.COMPLETED
                     else -> Outcome.STOPPED
                 }
-                projectTurn(turn.identity.turnId, output.messages, outcome, output.metrics, output.failure?.error?.code)
+                projectTurn(turn.identity.turnId, output.messages, outcome, output.metrics,
+                    failure = output.failure?.error, pendingSteering = turn.pendingSteering.orEmpty())
             }
             val active = current.activeTurn?.takeUnless { it.identity.checked(id) in completedTurnIds }
             if (active != null && active.lastEventSeq <= stable &&
@@ -146,6 +158,7 @@ internal class Projection private constructor(
         val waiting = active?.state == "waitingForInput" && !cancelling
         val messages = if (active == null) history else history + projectTurn(
             active.identity.turnId, live.values, if (waiting || cancelling) Outcome.PAUSED else Outcome.RUNNING, active.metrics,
+            pendingSteering = pending.values,
         )
         return Snapshot(
             messages, turnId, waiting,
@@ -153,6 +166,7 @@ internal class Projection private constructor(
             historyGeneration = generation,
             olderCursor = olderCursor,
             teamReceipts = receipts,
+            compacting = live.values.compacting(),
             pendingAction = if (waiting) active?.pendingInput?.let {
                 pendingAction(sessionId, active.identity.turnId, it)
             } else null,
@@ -170,7 +184,21 @@ internal class Projection private constructor(
             val turn = agent.obj("identity").read<Identity>().checked(sessionId)
             if (turn != active?.identity?.turnId) return Change.RELOAD
             update(agent.obj("payload"), turn)
-        } else if (record.event.primaryNotice() != null) Change.RELOAD else Change.IGNORE
+        } else if (record.event.required("type") == "systemNotice") {
+            val data = record.event.obj("data")
+            val notice = data.obj("notice").obj("content")
+            when (notice.required("type")) {
+                "steeringWithdrawn" -> {
+                    val turn = data.obj("identity").read<Identity>().checked(sessionId)
+                    if (turn != active?.identity?.turnId) return Change.RELOAD
+                    val id = notice.required("data")
+                    if (pending.remove(id) != null) live.remove(id)
+                    Change.PUBLISH
+                }
+                "primaryOutcome" -> Change.RELOAD
+                else -> Change.IGNORE
+            }
+        } else Change.IGNORE
         if (change != Change.RELOAD) {
             sequence = record.eventSeq
             cursor = record.eventId
@@ -182,11 +210,17 @@ internal class Projection private constructor(
     private fun update(payload: JsonObject, turn: String): Change {
         when (val type = payload.required("type")) {
             "turnStarted", "turnCompleted", "turnFailed", "waitingForInput" -> return Change.RELOAD
+            "steeringSubmitted" -> {
+                val input = payload.obj("data").read<WireMessage>()
+                if (input.turnId != turn || input.role != "user" || input.messageId.isBlank()) fail()
+                if (input.messageId !in live) pending.putIfAbsent(input.messageId, input)
+            }
             "metricsUpdated" -> active?.metrics = payload.obj("data")
             "messageStarted", "messageSnapshot", "messageCompleted" -> {
                 val data = payload.obj("data")
                 val message = (if (type == "messageStarted") data.obj("message") else data).read<WireMessage>()
                 if (message.turnId != turn) fail()
+                if (type == "messageCompleted" && message.role == "user") pending.remove(message.messageId)
                 live[message.messageId] = message
             }
             "messageBlockStarted", "messageBlockCompleted", "messageBlockDelta" -> {
@@ -203,7 +237,9 @@ internal class Projection private constructor(
                         "toolProgress" -> block.progress?.observe(delta.obj("data")) ?: return Change.RELOAD
                         "contextCompaction" -> {
                             if (block.type != "contextCompaction") return Change.RELOAD
-                            block.text = delta.obj("data").string("message") ?: return Change.IGNORE
+                            val update = delta.obj("data")
+                            update.string("message")?.let { block.text = it }
+                            update.string("stage")?.let { block.stage = it }
                         }
                         else -> return Change.IGNORE
                     }

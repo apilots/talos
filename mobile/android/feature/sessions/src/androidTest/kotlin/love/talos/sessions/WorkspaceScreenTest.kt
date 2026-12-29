@@ -1,5 +1,10 @@
 package love.talos.sessions
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -33,8 +38,185 @@ class WorkspaceScreenTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private fun label(id: Int) = compose.onNodeWithText(context.getString(id), substring = true)
 
+    private fun draftVault(allowWrite: Boolean = false) = object : love.talos.storage.Vault {
+        override suspend fun credential() = error("unused")
+        override suspend fun save(credential: Credential) = error("unused")
+        override suspend fun clear() = error("unused")
+        override suspend fun read(user: String, computer: String, session: String?) = love.talos.storage.Draft()
+        override suspend fun write(user: String, computer: String, session: String?, draft: love.talos.storage.Draft) {
+            check(allowWrite)
+        }
+    }
+
+    @Test
+    fun teamReplyProgressFollowsAdmissionAndServerHistory() {
+        val member = TeamMember(TeamRef("mac", "a"), "Nova", "ops", "leader", true, true, false, "kernel", 1, "primary")
+        val route = TeamChatRoute(member)
+        val question = "Can we ship the release?"
+        val history = listOf(Message("q", "first", true, "How did the tests go?"),
+            Message("a", "first", false, "All **33 tests** passed. The release notes are ready."))
+        val updates = MutableStateFlow(Snapshot(history, null, false, false, false, completedTurnIds = setOf("first")))
+        val gateway = object : WorkspaceTestGateway() {
+            override suspend fun verifyPrimary(member: TeamMember, sessionId: String) = true
+            override fun observe(sessionId: String) = updates
+            override suspend fun queuedInputs(sessionId: String) = emptyList<QueuedInput>()
+            override suspend fun followUpPolicy(provider: String) = FollowUpPolicy(FollowUpRoute.QUEUE, false)
+            override suspend fun sendAgent(member: TeamMember, text: String, requestId: String) = "primary"
+        }
+        lateinit var focus: androidx.compose.ui.focus.FocusManager
+        compose.setContent {
+            focus = androidx.compose.ui.platform.LocalFocusManager.current
+            val scope = rememberCoroutineScope()
+            val drafts = remember { TeamDrafts(draftVault(allowWrite = true), "user", "mac", scope) }
+            TalosTheme {
+                Column(Modifier.safeDrawingPadding()) {
+                    TeamChat(gateway, route, listOf(member, member.copy(name = "Alex", agentRef = TeamRef("mac", "b"))),
+                        "Operations · Mac", {}, drafts, {})
+                }
+            }
+        }
+        val send = compose.onNodeWithContentDescription(context.getString(R.string.chat_send))
+        val stop = compose.onNodeWithContentDescription(context.getString(R.string.chat_stop))
+        val thinking = context.getString(R.string.chat_thinking)
+        compose.onNode(hasSetTextAction()).performTextInput(question)
+        send.performClick()
+        compose.onAllNodesWithText(question).assertCountEquals(1)
+        compose.onNodeWithContentDescription(thinking).assertIsDisplayed()
+        stop.assertDoesNotExist()
+        val active = history + Message("submitted", "next", true, question)
+        compose.runOnIdle { updates.value = updates.value.copy(messages = active, activeTurnId = "next") }
+        compose.onAllNodesWithText(question).assertCountEquals(1)
+        stop.assertIsDisplayed()
+        stop.performClick()
+        label(R.string.chat_stop_task).assertIsDisplayed()
+        label(R.string.chat_cancel).performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement("Also check the changelog")
+        stop.assertDoesNotExist()
+        send.assertIsEnabled()
+        compose.onNode(hasSetTextAction()).performTextClearance()
+        compose.runOnIdle { focus.clearFocus() }
+        stop.assertIsDisplayed()
+        compose.runOnIdle {
+            updates.value = updates.value.copy(messages = active + Message("reply", "next", false, "Ready to ship."),
+                activeTurnId = null, completedTurnIds = setOf("first", "next"))
+        }
+        compose.onNodeWithText("Ready to ship.").assertIsDisplayed()
+        compose.onNodeWithContentDescription(thinking).assertDoesNotExist()
+        stop.assertDoesNotExist()
+        val earlier = List(30) { index ->
+            val prompt = index % 2 == 0
+            Message("m$index", "older$index", prompt, if (prompt) "Can you check build " + (index / 2 + 1) + "?"
+                else "All tests passed. The report is ready.")
+        }
+        compose.runOnIdle { updates.value = updates.value.copy(messages = earlier + updates.value.messages) }
+        compose.onNodeWithText("Ready to ship.").assertIsDisplayed()
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(14)
+        val latest = compose.onNodeWithContentDescription(context.getString(R.string.chat_latest))
+        latest.assertIsDisplayed()
+        latest.performClick()
+        compose.onNodeWithText("Ready to ship.").assertIsDisplayed()
+        latest.assertDoesNotExist()
+    }
+
+    private var mode: Mode? = null
+    private var staged: Attachment? = null
     private fun show(gateway: Gateway) {
-        compose.setContent { TalosTheme { WorkspaceScreen(gateway, "Mac", {}, {}, {}) } }
+        compose.setContent {
+            TalosTheme {
+                var tool by remember { mutableStateOf<WorkspaceTool?>(null) }
+                val section = tool
+                if (section == null) WorkspaceLauncher({}, {}) { tool = it }
+                else WorkspaceScreen(gateway, "Mac", section, {}, { mode = it }, { file, _, _ -> staged = file }) { tool = null }
+            }
+        }
+    }
+
+    @Test
+    fun usagePullRefreshRetriesTheSameComputer() {
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        val gateway = object : WorkspaceTestGateway() {
+            override suspend fun profileUsage(): ProfileUsage {
+                reads.incrementAndGet()
+                throw TalosException(TalosException.Reason.UNAVAILABLE)
+            }
+        }
+        compose.setContent {
+            PreferencesTheme { PreferencesScreen(gateway, "Desk", "Alex", {}, {}, {}) }
+        }
+        compose.onNodeWithContentDescription(context.getString(R.string.pref_usage)).performClick()
+        label(R.string.pref_failed).assertIsDisplayed()
+        val before = reads.get()
+        compose.onNode(hasScrollAction()).performTouchInput { swipeDown() }
+        compose.waitUntil(3000) { reads.get() > before }
+        compose.onNodeWithText("Desk").assertIsDisplayed()
+    }
+
+    @Test
+    fun teamSearchOpensMemberDirectlyAndOnlyReadsVerifiedPreviews() {
+        val lead = TeamMember(TeamRef("mac", "a"), "Nova", "ops", "leader", true, true, false, "kernel", 1, "lead")
+        val member = lead.copy(agentRef = TeamRef("mac", "b"), name = "Echo", role = "member", conversationSessionId = "reserved")
+        val gateway = object : WorkspaceTestGateway() {
+            override suspend fun teams() = listOf(AgentTeam("ops", "mac", "Operations", false))
+            override suspend fun teamMembers(teamId: String?) = listOf(member, lead)
+            override suspend fun teamMember(id: String) = member.copy(definitionRevision = 2, description = "Old description")
+            override suspend fun verifyPrimary(member: TeamMember, sessionId: String) = sessionId == "lead"
+            override suspend fun waitingForInput(sessionId: String): Boolean {
+                assertEquals("lead", sessionId)
+                return true
+            }
+        }
+        val vault = draftVault()
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            val drafts = remember { TeamDrafts(vault, "user", "mac", scope) }
+            TalosTheme {
+                val second = remember {
+                    object : WorkspaceTestGateway() {
+                        override suspend fun teams() = listOf(AgentTeam("ops", "pc", "Second team", false))
+                        override suspend fun teamMembers(teamId: String?) = listOf(member.copy(
+                            agentRef = TeamRef("pc", member.id), conversationSessionId = null, description = "Designer"))
+                    }
+                }
+                val hosts = listOf(
+                    TeamSource("mac", "Desk", TeamAccess(gateway, drafts)),
+                    TeamSource("pc", "Laptop", TeamAccess(second, remember { TeamDrafts(vault, "user", "pc", scope) })),
+                    TeamSource("offline", "Spare", null, online = false),
+                )
+                TeamsScreen(hosts, true, "  eCho ", {}) { content -> content() }
+            }
+        }
+        label(R.string.team_waiting).assertIsDisplayed()
+        label(R.string.team_no_messages).assertIsDisplayed()
+        compose.onNodeWithText("Old description").assertDoesNotExist()
+        compose.onAllNodesWithText("Echo")[0].performClick()
+        compose.onNodeWithText("Operations · Desk").assertIsDisplayed()
+        compose.onNodeWithContentDescription(context.getString(R.string.chat_back)).performClick()
+        compose.onNodeWithText("Operations").assertIsDisplayed()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Designer"))
+        compose.onNodeWithText("Designer").performClick()
+        compose.onNodeWithText("Second team · Laptop").assertIsDisplayed()
+        compose.onNodeWithContentDescription(context.getString(R.string.chat_back)).performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Spare"))
+        label(R.string.pref_offline).assertIsDisplayed()
+    }
+
+    @Test
+    fun gridAndNewAutomationOfferBothModes() {
+        show(object : WorkspaceTestGateway() {
+            override suspend fun workspaceTasks(ended: Boolean, cursor: String?) = WorkspacePage<WorkspaceTask>(emptyList())
+        })
+        label(R.string.workspace_more_tools).assert(SemanticsMatcher.keyIsDefined(
+            androidx.compose.ui.semantics.SemanticsProperties.Heading))
+        label(R.string.workspace_devices).assertIsDisplayed()
+        label(R.string.pref_settings).assertIsDisplayed()
+        label(R.string.workspace_automation).performClick()
+        val add = compose.onNodeWithContentDescription(context.getString(R.string.workspace_create))
+        add.performClick()
+        label(R.string.workspace_new_goal).performClick()
+        compose.runOnIdle { assertEquals(Mode.GOAL, mode) }
+        add.performClick()
+        label(R.string.workspace_new_loop).performClick()
+        compose.runOnIdle { assertEquals(Mode.LOOP, mode) }
     }
 
     @Test
@@ -45,19 +227,30 @@ class WorkspaceScreenTest {
         val reads = mutableListOf<Pair<String, String?>>()
         show(object : WorkspaceTestGateway() {
             override suspend fun projects() = listOf(project)
+            override suspend fun allRecent(cursor: String?) = SessionPage(emptyList(), null)
             override suspend fun computerFiles(projectId: String?, cursor: String?) =
-                AttachmentPage(listOf(personal, scoped), null)
+                if (cursor == null) AttachmentPage(listOf(personal, scoped.copy(id = "pic", filename = "design.png",
+                    mimeType = "image/png")), "next") else AttachmentPage(listOf(scoped), null)
             override suspend fun loadAttachment(file: Attachment, projectId: String?): ByteArray {
                 reads += file.id to projectId
                 return "Scoped preview".encodeToByteArray()
             }
         })
         label(R.string.workspace_files).performClick()
-        compose.onNodeWithText(project.name).performScrollTo().performClick()
-        compose.onNodeWithText(project.directory).assertIsDisplayed()
+        label(R.string.workspace_personal).performClick()
+        compose.onNodeWithText(project.name).performClick()
+        compose.onNodeWithText("design.png").assertIsDisplayed()
+        compose.onNodeWithContentDescription(context.getString(R.string.workspace_all)).performClick()
+        label(R.string.workspace_documents).performClick()
+        compose.onNodeWithText("design.png").assertDoesNotExist()
+        compose.onNode(hasSetTextAction()).performTextReplacement("TEXT/PLAIN")
         compose.onNodeWithText(scoped.filename).performClick()
         compose.onNodeWithText("Scoped preview").assertIsDisplayed()
         compose.runOnIdle { assertEquals(listOf(scoped.id to project.id), reads) }
+        label(R.string.workspace_insert).performClick()
+        label(R.string.chat_new).assertDoesNotExist()
+        compose.onNodeWithText(project.directory).performClick()
+        compose.runOnIdle { assertEquals(scoped, staged) }
     }
 
     @Test

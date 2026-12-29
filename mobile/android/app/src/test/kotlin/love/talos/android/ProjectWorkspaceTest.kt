@@ -4,6 +4,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.*
 import love.talos.account.AccountComputer
 import love.talos.home.ProjectError
+import love.talos.sessions.WorkspaceTool
 import love.talos.sdk.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -14,6 +15,8 @@ class ProjectWorkspaceTest {
     private val row = SessionSummary("s", "Plan", 1, false, "kernel", notes.id)
     private val ordinary = row.copy(id = "other", projectId = null)
     private val base = TestGateway()
+    private val vault = MemoryVault()
+    private val file = Attachment("report", "report.md", "text/markdown", 12, notes.id)
     private var folderReadable = true
     private val directories = mutableListOf<String?>()
     private var historyVersion = 1L
@@ -27,6 +30,9 @@ class ProjectWorkspaceTest {
             return Snapshot(listOf(Message("old", "turn", true, "Earlier note")), null, false, false, false,
                 historyGeneration = historyVersion)
         }
+        override suspend fun attachment(fileId: String, projectId: String?) = file
+        override suspend fun workspaceSession(id: String) = row
+        override suspend fun renameProject(projectId: String, name: String) = notes.copy(name = name)
         override suspend fun projects() = listOf(notes.copy(id = "q", directory = "/Other", sessionCount = 1), notes)
         override suspend fun allRecent(cursor: String?) = SessionPage(listOf(ordinary, row), null)
         override suspend fun projectSessions(projectId: String, cursor: String?): SessionPage {
@@ -41,7 +47,7 @@ class ProjectWorkspaceTest {
         override suspend fun createProject(name: String, directory: String) = SessionProject("new", name, directory, 0, true)
     }
     private fun TestScope.workspace() = Workspace(
-        backgroundScope, gateway, MemoryVault(), "user", AccountComputer("mac", "Mac", true),
+        backgroundScope, gateway, vault, "user", AccountComputer("mac", "Mac", true),
     ) { fail() }.also { runCurrent() }
 
     @Test fun historySearchReadsOlderTextButSkipsNoticesAndRejectsChangedGenerations() = runTest {
@@ -55,6 +61,47 @@ class ProjectWorkspaceTest {
         } catch (error: TalosException) {
             assertEquals(TalosException.Reason.INVALID_RESPONSE, error.reason)
         }
+    }
+
+    @Test fun combinedToolsPreserveTheTeamTabAndResolveOnlyTheRequestedComputer() = runTest {
+        val workspace = workspace()
+        val routes = SessionRoutes("other").apply { combined = true; teamTab = true }
+        routes.selectTool(workspace, WorkspaceTool.DEVICES)
+        assertEquals(Choose.Directory, routes.choice)
+        routes.choose(null)
+        routes.selectTool(workspace, WorkspaceTool.PROJECTS)
+        assertEquals(Choose.Tool(WorkspaceTool.PROJECTS), routes.choice)
+        routes.request("other")
+        routes.connected(workspace)
+        assertFalse(workspace.projects.value.catalog)
+        routes.request("mac")
+        routes.connected(workspace)
+        runCurrent()
+        assertTrue(workspace.projects.value.catalog)
+        assertEquals("mac", routes.selected)
+        assertNull(routes.choice)
+        workspace.leaveProject()
+        routes.connected(workspace)
+        assertFalse(workspace.projects.value.catalog)
+        assertTrue(routes.teamTab)
+        assertTrue(routes.combined)
+        routes.selectTool(workspace, WorkspaceTool.FILES)
+        routes.request("mac")
+        routes.connected(workspace)
+        assertEquals(WorkspaceTool.FILES, routes.tool)
+        routes.home()
+        assertTrue(routes.teamTab)
+        assertNull(routes.tool)
+        routes.choose(Choose.Chat)
+        routes.request("mac")
+        routes.choose(null)
+        routes.connected(workspace)
+        assertNull(workspace.chat.value)
+        routes.choose(Choose.Chat)
+        routes.request("mac")
+        routes.connected(workspace)
+        assertNotNull(workspace.chat.value)
+        workspace.close()
     }
 
     @Test fun projectNavigationRestoresTheCatalogAndKeepsRecentChatsScoped() = runTest {
@@ -96,6 +143,73 @@ class ProjectWorkspaceTest {
         workspace.open(row)
         assertEquals(notes, workspace.chat.value?.project)
         workspace.close()
+    }
+
+    @Test fun renameFromDetailAndReturnFromGlobalSearchWithoutChangingScope() = runTest {
+        val workspace = workspace()
+        workspace.openProject(notes)
+        runCurrent()
+        workspace.editProject(notes)
+        workspace.saveProject("Release", notes.directory)
+        runCurrent()
+        assertEquals("Release", workspace.projects.value.opened?.name)
+        workspace.searchAllChats()
+        runCurrent()
+        assertEquals(listOf(ordinary, row), workspace.list.value.rows)
+        workspace.open(ordinary)
+        assertNull(workspace.chat.value?.project)
+        assertEquals(ordinary, workspace.chat.value?.row)
+        workspace.back()
+        runCurrent()
+        workspace.leaveProject()
+        runCurrent()
+        assertEquals(notes.id, workspace.projects.value.opened?.id)
+        assertEquals(listOf(row), workspace.list.value.rows)
+        workspace.showProjects()
+        runCurrent()
+        assertTrue(workspace.projects.value.catalog)
+        assertNull(workspace.projects.value.opened)
+    }
+
+    @Test fun automationPrefillsOnlyTheRequestedModeWithoutSendingOrOverwritingPendingWork() = runTest {
+        val workspace = workspace()
+        vault.write("user", "mac", null, love.talos.storage.Draft("Review", mode = Mode.LOOP))
+        workspace.newAutomation(Mode.GOAL)
+        runCurrent()
+        val chat = checkNotNull(workspace.chat.value)
+        assertEquals(Mode.GOAL, chat.chat.value.mode)
+        assertEquals("Review", chat.chat.value.draft)
+        workspace.back()
+        runCurrent()
+        vault.write("user", "mac", null, love.talos.storage.Draft("Pending", "request", "session"))
+        workspace.newAutomation(Mode.LOOP)
+        runCurrent()
+        assertEquals("Pending", workspace.chat.value?.chat?.value?.pending)
+        assertNull(workspace.chat.value?.chat?.value?.mode)
+        assertTrue(base.requests.isEmpty())
+    }
+
+    @Test fun insertValidatesScopeKeepsDraftAndNeverSends() = runTest {
+        val workspace = workspace()
+        val key = conversationKey(notes.id, row.id)
+        vault.write("user", "mac", key, love.talos.storage.Draft("Draft"))
+        assertTrue(runCatching { workspace.insertFile(file, ordinary, null) }.isFailure)
+        assertTrue(runCatching { workspace.insertFile(file.copy(id = "moved"), row, notes) }.isFailure)
+        assertTrue(runCatching { workspace.insertFile(file, row.copy(id = "other"), notes) }.isFailure)
+        assertNull(workspace.chat.value)
+        repeat(2) {
+            workspace.insertFile(file, row, notes)
+            runCurrent()
+            val value = checkNotNull(workspace.chat.value).chat.value
+            assertEquals(listOf(file), value.files)
+            assertEquals("Draft", value.draft)
+            workspace.back()
+            runCurrent()
+        }
+        vault.write("user", "mac", key, love.talos.storage.Draft("Pending", "request", row.id))
+        assertTrue(runCatching { workspace.insertFile(file, row, notes) }.isFailure)
+        assertTrue(vault.read("user", "mac", key).files.isEmpty())
+        assertTrue(base.requests.isEmpty())
     }
 
     @Test fun unreadableFoldersPreventCreationButKeepExistingHistory() = runTest {

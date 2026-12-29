@@ -5,8 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Flag
-import androidx.compose.material.icons.filled.Loop
+import androidx.compose.material.icons.filled.TrackChanges
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -73,7 +73,7 @@ internal fun WorkspaceAutomation(
             val due = task.nextDueAt?.let { " · " + jobTime(it) }.orEmpty()
             stringResource(label) + " · " + interval + due
         }
-        WorkspaceRow(task.text, subtitle, if (task.mode == Mode.GOAL) Icons.Default.Flag else Icons.Default.Loop) {
+        WorkspaceRow(task.text, subtitle, if (task.mode == Mode.GOAL) Icons.Default.TrackChanges else Icons.Default.Repeat) {
             selected = record
         }
         FlowRow(Modifier.padding(start = 24.dp)) {

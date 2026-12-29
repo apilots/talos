@@ -1,4 +1,5 @@
 <resources>
+    <string name="worker_report">Subagent report · Read only</string>
     <string name="worker_close">Close</string>
     <string name="worker_children">Subagents</string>
     <string name="worker_waiting">Awaiting confirmation</string>

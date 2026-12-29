@@ -19,7 +19,13 @@ sealed interface QueueAction {
     data class Swap(val neighbor: QueuedInput) : QueueAction
 }
 
+enum class WithdrawalOutcome { WITHDRAWN, ALREADY_WITHDRAWN, ALREADY_DELIVERED, TURN_ENDED }
+
+data class Withdrawal(val revision: Long, val outcome: WithdrawalOutcome)
+
 interface QueueGateway {
+    suspend fun withdrawInput(sessionId: String, turnId: String, messageId: String, requestId: String): Withdrawal =
+        fail(UNAVAILABLE)
     suspend fun queuedInputs(sessionId: String): List<QueuedInput> = fail(UNAVAILABLE)
     suspend fun changeQueuedInput(sessionId: String, input: QueuedInput, action: QueueAction): Unit = fail(UNAVAILABLE)
     suspend fun sessionMessageSendPolicy(): FollowUpRoute = fail(UNAVAILABLE)
@@ -28,6 +34,7 @@ interface QueueGateway {
     suspend fun followUp(
         sessionId: String, turnId: String, requestId: String, text: String, route: FollowUpRoute,
         projectId: String? = null, attachments: List<Attachment> = emptyList(), activation: ModeActivation? = null,
+        replay: Boolean = false,
     ): Unit = fail(UNAVAILABLE)
 }
 
@@ -95,7 +102,10 @@ internal class ComputerQueue(private val http: Transport) : QueueGateway {
             }
             is QueueAction.Steer -> {
                 if (!input.canSteer || action.turnId.isBlank()) fail(INVALID_REQUEST)
-                steer(sessionId, action.turnId, null, buildJsonObject {
+                val active = activeTurn(sessionId, action.turnId)
+                active.requireSteerable()
+                val key = "queue:${action.turnId.length}:${action.turnId}:${input.id}"
+                steer(sessionId, action.turnId, key, buildJsonObject {
                     put("type", "queuedMessage")
                     put("messageId", input.id)
                 })
@@ -133,11 +143,11 @@ internal class ComputerQueue(private val http: Transport) : QueueGateway {
 
     override suspend fun followUp(
         sessionId: String, turnId: String, requestId: String, text: String, route: FollowUpRoute,
-        projectId: String?, attachments: List<Attachment>, activation: ModeActivation?,
+        projectId: String?, attachments: List<Attachment>, activation: ModeActivation?, replay: Boolean,
     ) {
         if (sessionId.isBlank() || sessionId == "." || sessionId == ".." || turnId.isBlank() || requestId.isBlank() ||
             projectId?.isBlank() == true || attachments.distinctBy { it.id }.size != attachments.size ||
-            (activation != null && route != FollowUpRoute.QUEUE)
+            (activation != null && route != FollowUpRoute.QUEUE) || (replay && route != FollowUpRoute.STEER)
         ) fail(INVALID_REQUEST)
         val content = buildJsonArray {
             if (activation != null) addMode(activation, nodeId) else if (text.isNotBlank()) addText(text)
@@ -156,18 +166,17 @@ internal class ComputerQueue(private val http: Transport) : QueueGateway {
                 throw TalosException(e.reason, e.code, attachmentCheckFailed = true)
             }
         }
-        val current = http.get("v1/sessions/${http.segment(sessionId)}/active-turn")
-        val active = current["activeTurn"] as? JsonObject ?: fail(INVALID_REQUEST)
-        if (active.obj("identity").read<Identity>().checked(sessionId) != turnId) fail(INVALID_REQUEST)
-        currentCoroutineContext().ensureActive()
+        // Reconcile an ambiguous submission with its original key even after the turn closes.
+        if (!replay) {
+            val active = activeTurn(sessionId, turnId)
+            if (route == FollowUpRoute.STEER) active.requireSteerable()
+        }
         when (route) {
             FollowUpRoute.QUEUE -> http.post("v1/message-queue/add", buildJsonObject {
                 put("sessionId", sessionId)
                 put("input", input)
             }).entriesInQueue()
             FollowUpRoute.STEER -> {
-                if (active.required("state") != "running" || active["pendingInput"] !in listOf(null, JsonNull) ||
-                    active["cancellationRequested"] !in listOf(null, JsonNull, JsonPrimitive(false))) fail(INVALID_REQUEST)
                 steer(sessionId, turnId, requestId, buildJsonObject {
                     put("type", "message")
                     put("input", input)
@@ -176,7 +185,42 @@ internal class ComputerQueue(private val http: Transport) : QueueGateway {
         }
     }
 
-    private suspend fun steer(sessionId: String, turnId: String, requestId: String?, input: JsonObject) {
+    private suspend fun activeTurn(sessionId: String, turnId: String): JsonObject {
+        val current = http.get("v1/sessions/${http.segment(sessionId)}/active-turn")
+        val active = current["activeTurn"] as? JsonObject ?: fail(INVALID_REQUEST)
+        if (active.obj("identity").read<Identity>().checked(sessionId) != turnId ||
+            (active["messages"] as? JsonArray)?.map { (it as? JsonObject ?: fail()).read<WireMessage>() }?.compacting() == true) fail(INVALID_REQUEST)
+        currentCoroutineContext().ensureActive()
+        return active
+    }
+
+    private fun JsonObject.requireSteerable() {
+        if (required("state") != "running" || this["pendingInput"] !in listOf(null, JsonNull) ||
+            this["cancellationRequested"] !in listOf(null, JsonNull, JsonPrimitive(false))) fail(INVALID_REQUEST)
+    }
+
+    override suspend fun withdrawInput(sessionId: String, turnId: String, messageId: String, requestId: String): Withdrawal {
+        if (listOf(sessionId, turnId, messageId, requestId).any { it.isBlank() }) fail(INVALID_REQUEST)
+        val ack = http.post("v1/turns/input/withdraw", buildJsonObject {
+            put("clientRequestId", requestId)
+            putJsonObject("identity") {
+                put("sessionId", sessionId)
+                put("turnId", turnId)
+            }
+            put("messageId", messageId)
+        })
+        if (ack.obj("identity").read<Identity>().checked(sessionId) != turnId || ack.required("messageId") != messageId) fail()
+        val revision = ack.number("revision")?.takeIf { it >= 0 } ?: fail()
+        return Withdrawal(revision, when (ack.required("outcome")) {
+            "withdrawn" -> WithdrawalOutcome.WITHDRAWN
+            "alreadyWithdrawn" -> WithdrawalOutcome.ALREADY_WITHDRAWN
+            "alreadyDelivered" -> WithdrawalOutcome.ALREADY_DELIVERED
+            "turnEnded" -> WithdrawalOutcome.TURN_ENDED
+            else -> fail()
+        })
+    }
+
+    private suspend fun steer(sessionId: String, turnId: String, requestId: String, input: JsonObject) {
         val ack = http.post("v1/turns/input", buildJsonObject {
             put("clientRequestId", requestId)
             putJsonObject("identity") {
@@ -186,8 +230,9 @@ internal class ComputerQueue(private val http: Transport) : QueueGateway {
             put("input", input)
         })
         if (ack.obj("identity").read<Identity>().checked(sessionId) != turnId ||
-            (requestId != null && ack.required("requestId") != requestId)) fail()
-        ack.required("messageId")
+            ack.required("requestId") != requestId) fail()
+        val id = ack.required("messageId")
+        if (input.string("type") == "queuedMessage" && id != input.required("messageId")) fail()
     }
 
     private val query get() = mapOf("nodeId" to nodeId)

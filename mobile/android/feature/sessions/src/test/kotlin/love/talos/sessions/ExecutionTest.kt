@@ -6,6 +6,16 @@ import org.junit.Test
 
 class ExecutionTest {
     @Test
+    fun onlyUnstyledSingleParagraphRepliesSkipMarkdownParsing() {
+        assertTrue(isPlainReply("连接正常。"))
+        assertTrue(isPlainReply("The build passed."))
+        for (text in listOf("", "## Title", "1. Item", "- Item", "line\nnext", "see **bold**", "a [link](url)",
+            "a\n---", "    code", "a &amp; b", "a <br>", "run `test`", "x\\+")) {
+            assertFalse(text, isPlainReply(text))
+        }
+    }
+
+    @Test
     fun metricsFitWholeLabelsAndPreserveErrors() {
         assertEquals("32.9k", compactTokens(32928))
         assertEquals("2.0m", compactTokens(2000000))
