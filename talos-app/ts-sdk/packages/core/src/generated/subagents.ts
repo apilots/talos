@@ -24,11 +24,11 @@ export type AgentTreeNode = { snapshot: SubagentSnapshot, children: Array<AgentT
 
 export type AgentTreeSnapshot = { children: Array<AgentTreeNode>, };
 
-export type SideChatAction = { "type": "list", cursor: string | null, } | { "type": "ask", sideId: string | null, clientRequestId: string, text: string, } | { "type": "startMain", sideId: string, clientRequestId: string, text: string, } | { "type": "stop", turn: AgentTurnRef, };
+export type SideChatAction = { "type": "list", cursor: string | null, } | { "type": "ask", sideId: string | null, clientRequestId: string, text: string, modelSelection?: ModelSelection, } | { "type": "startMain", sideId: string, clientRequestId: string, text: string, } | { "type": "stop", turn: AgentTurnRef, };
 
 export type SessionSideChatRequest = { sessionId: string, action: SideChatAction, };
 
-export type SideChatInfo = { sessionId: string, title: string, status: SessionSubagentStatus, lastActivity: number, };
+export type SideChatInfo = { modelSelection: ModelSelection, sessionId: string, title: string, status: SessionSubagentStatus, lastActivity: number, };
 
 export type SessionSideChatResponse = { "type": "list", data: Array<SideChatInfo>, nextCursor: string | null, } | { "type": "accepted", turn: AgentTurnRef, } | { "type": "shared", turn: AgentTurnRef, } | { "type": "stopped" };
 

@@ -90,6 +90,7 @@ async fn side_chat_observes_a_live_tool_without_answering_its_approval() {
         session_id: parent.session_id.clone(),
         action: SideChatAction::Ask {
             side_id: None,
+            model_selection: None,
             client_request_id: "observe".into(),
             text: "What is the current step?".into(),
         },

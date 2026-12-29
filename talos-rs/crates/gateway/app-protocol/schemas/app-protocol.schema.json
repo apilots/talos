@@ -20358,6 +20358,16 @@
             "clientRequestId": {
               "type": "string"
             },
+            "modelSelection": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/ModelSelection"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "sideId": {
               "type": [
                 "string",
@@ -20437,6 +20447,9 @@
           "minimum": 0.0,
           "type": "integer"
         },
+        "modelSelection": {
+          "$ref": "#/definitions/ModelSelection"
+        },
         "sessionId": {
           "type": "string"
         },
@@ -20449,6 +20462,7 @@
       },
       "required": [
         "lastActivity",
+        "modelSelection",
         "sessionId",
         "status",
         "title"

@@ -1,7 +1,11 @@
+import type { ModelSelection } from "@talos/sdk-browser";
 import { MessageCirclePlus, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChatComposer, sideChatWindow, stopSideChat, useChildTranscript, useSessionQuery, useSideQuestion, useStartMain } from "@/features/chat";
+import {
+  ChatComposer, modelPickerOptions, modelRefForKey, modelRefKey, modelSelectionForRef, reasoningLevelForEffort,
+  sideChatWindow, stopSideChat, useChildTranscript, useModelsQuery, useSessionQuery, useSideChats, useSideQuestion, useStartMain,
+} from "@/features/chat";
 import { useAppStore } from "@/shared/store/app-store";
 import { workspaceOwnerKey } from "@/shared/store/workspace-state";
 import type { WorkspaceWindow } from "@/shared/store/workspace-window";
@@ -18,11 +22,18 @@ export function SideChatPanel(props: Props) {
   if (!root || root.nodeId !== nodeId || root.providerKind !== "kernel" || root.sessionKind !== "standard" || root.boundAgentId) {
     return <p className="p-4 text-sm text-muted">{t("sideChat.unavailable")}</p>;
   }
-  return draft ? <Discussion {...props} /> : <SavedDiscussion {...props} />;
+  return draft ? <Discussion {...props} initialModel={root.modelSelection} /> : <SavedDiscussion {...props} />;
 }
 
 function SavedDiscussion(props: Props) {
-  const { id, nodeId } = props.window;
+  const { id, nodeId, sessionId } = props.window;
+  const sides = useSideChats(sessionId, nodeId, false);
+  const saved = sides.data?.pages.flatMap(page => page.data).find(side => side.sessionId === id);
+  // A restored tab may be beyond the first page loaded by the Session composer.
+  const { fetchNextPage, hasNextPage, isFetching, isError } = sides;
+  useEffect(() => {
+    if (props.visible && !saved && hasNextPage && !isFetching && !isError) void fetchNextPage();
+  }, [props.visible, saved, hasNextPage, isFetching, isError, fetchNextPage]);
   const transcript = useChildTranscript(id, nodeId);
   const { t } = useTranslation("chat");
   const unavailable = transcript.active.isError || transcript.history.isError;
@@ -39,7 +50,7 @@ function SavedDiscussion(props: Props) {
       <Button variant="ghost" onClick={() => { void transcript.active.refetch(); void transcript.history.refetch(); }}>{t("subagents.retry")}</Button>
     </div>}
     <div hidden={unavailable} className="h-full min-h-0">
-      <Discussion {...props} visible={props.visible && !unavailable} turnId={turnId}
+      <Discussion {...props} initialModel={saved?.modelSelection} visible={props.visible && !unavailable} turnId={turnId}
         loading={unavailable || transcript.history.isPending || transcript.active.isPending}>
         {!unavailable && <ChildTranscript sessionId={id} streaming={Boolean(turnId)} transcript={transcript} />}
         <StartMain tab={props.window} answer={answer} />
@@ -84,12 +95,15 @@ function StartMain({ tab, answer }: { tab: SideTab; answer: string }) {
   </section>;
 }
 
-function Discussion({ window: tab, visible, children, turnId, loading }: Props & {
-  children?: React.ReactNode; turnId?: string; loading?: boolean;
+function Discussion({ window: tab, visible, children, turnId, loading, initialModel }: Props & {
+  children?: React.ReactNode; turnId?: string; loading?: boolean; initialModel?: ModelSelection;
 }) {
   const { t } = useTranslation("chat");
   const { id, sessionId, nodeId } = tab;
   const ask = useSideQuestion(sessionId, nodeId, tab.draft ? undefined : id);
+  const { data: catalog } = useModelsQuery(nodeId, undefined, "kernel");
+  const [override, setOverride] = useState<ModelSelection>();
+  const selection = override ?? initialModel;
   const [text, setText] = useState("");
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState(false);
@@ -105,7 +119,8 @@ function Discussion({ window: tab, visible, children, turnId, loading }: Props &
     if (!question || turnId) return;
     const owner = useAppStore.getState().workspaceOwner;
     if (owner?.context.kind !== "session" || owner.context.sessionId !== sessionId) return;
-    const turn = await ask(question);
+    const turn = await ask(question, override);
+    setOverride(current => current === override ? undefined : current);
     if (tab.draft) useAppStore.getState().bindSideChat(workspaceOwnerKey(owner), id, turn.sessionId, question.slice(0, 64));
     setText(value => value === text ? "" : value);
     setError(false);
@@ -138,7 +153,12 @@ function Discussion({ window: tab, visible, children, turnId, loading }: Props &
       <ChatComposer textOnly compact nodeId={nodeId} placeholder={t("sideChat.placeholder")}
         draft={text} onDraftChange={setText} onSend={send} onCancel={() => void stop()}
         disabled={loading} isStreaming={Boolean(turnId)} isCancelling={stopping} submitDisabled={Boolean(turnId)}
-        attachmentsDisabled showProjectSelector={false} projects={[]} models={[]} activeProjectId="" onProjectChange={() => undefined} />
+        models={modelPickerOptions(catalog?.models)}
+        selectedModel={selection && modelRefKey(selection.modelRef)}
+        reasoningLevel={selection && reasoningLevelForEffort(selection.reasoningEffort)}
+        onModelChange={key => setOverride(modelSelectionForRef(catalog?.models, modelRefForKey(key)))}
+        onReasoningLevelChange={level => setOverride(modelSelectionForRef(catalog?.models, selection?.modelRef, level))}
+        attachmentsDisabled showProjectSelector={false} projects={[]} activeProjectId="" onProjectChange={() => undefined} />
     </div>
   </div>;
 }

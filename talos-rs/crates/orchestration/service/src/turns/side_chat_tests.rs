@@ -4,7 +4,11 @@ use talos_types::{SessionSendInput, SessionSendRequest};
 
 #[tokio::test]
 async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
-    let (service, _) = test_application_mode(TestAgentExecutionMode::Accepted).await;
+    let (service, _) = test_application(
+        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
+        configured_test_config_with_turn_model(),
+    )
+    .await;
     let actor = Actor::regular("alice");
     let id = "main";
     service.create_http_session(&actor, id).await.unwrap();
@@ -16,6 +20,7 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
     let ask = |side_id, key: &str, text: &str| {
         request(SideChatAction::Ask {
             side_id,
+            model_selection: None,
             client_request_id: key.into(),
             text: text.into(),
         })
@@ -172,12 +177,36 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
     assert_eq!(source, parent);
     assert!(!can_report);
     assert!(progress.contains("idle") && progress.matches("main task").count() == 1);
-    let follow = ask(Some(turn.session_id.clone()), "q2", "What changed?");
+    let selection = talos_types::ModelSelection::new(
+        talos_types::ModelRef {
+            provider: "anthropic".into(),
+            id: "turn-model".into(),
+        },
+        Some(talos_types::ReasoningEffort::Medium),
+    );
+    let with_model = |model_selection| {
+        request(SideChatAction::Ask {
+            side_id: Some(turn.session_id.clone()),
+            client_request_id: "q2".into(),
+            text: "What changed?".into(),
+            model_selection: Some(model_selection),
+        })
+    };
+    let mut invalid = selection.clone();
+    invalid.model_ref.id = "unknown".into();
+    assert!(send(with_model(invalid)).await.is_err());
+    let follow = with_model(selection.clone());
     let Reply::Accepted { turn: next } = send(follow.clone()).await.unwrap() else {
         panic!()
     };
     assert_eq!(next.session_id, turn.session_id);
     assert_ne!(next.turn_id, turn.turn_id);
+    assert!(
+        send(ask(Some(turn.session_id.clone()), "q2", "What changed?"))
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::IdempotencyConflict)
+    );
     assert!(service
         .get_active_turn(&actor, id)
         .await
@@ -190,6 +219,28 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
         .unwrap_err()
         .is_code(ErrorCode::ActiveTurnRunning));
     send(request(SideChatAction::Stop { turn: next }))
+        .await
+        .unwrap();
+    let Reply::Accepted { turn: resumed } =
+        send(ask(Some(turn.session_id.clone()), "q3", "Continue"))
+            .await
+            .unwrap()
+    else {
+        panic!()
+    };
+    let Reply::List { data: current, .. } = list().await.unwrap() else {
+        panic!()
+    };
+    assert_eq!(current[0].model_selection, selection);
+    assert_eq!(
+        service
+            .get_session(&actor, id)
+            .await
+            .unwrap()
+            .model_selection,
+        data[0].model_selection
+    );
+    send(request(SideChatAction::Stop { turn: resumed }))
         .await
         .unwrap();
     let shared = send(idle.clone()).await.unwrap();

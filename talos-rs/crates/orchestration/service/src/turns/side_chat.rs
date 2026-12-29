@@ -80,6 +80,10 @@ impl TalosService {
                         return Err(TalosError::authorization_denied());
                     };
                     data.push(SideChatInfo {
+                        model_selection: record
+                            .conf
+                            .model_selection
+                            .ok_or_else(TalosError::authorization_denied)?,
                         session_id: record.id,
                         title,
                         status: item.status,
@@ -138,6 +142,7 @@ impl TalosService {
             }
             SideChatAction::Ask {
                 side_id,
+                model_selection,
                 client_request_id,
                 text,
             } => {
@@ -162,13 +167,21 @@ impl TalosService {
                     session_id: child_id.clone(),
                     ..scope.clone()
                 };
+                // Keep receipts for earlier requests without a model override valid.
+                let mut digest = Sha256::new();
+                if let Some(selection) = &model_selection {
+                    digest.update([2]);
+                    digest.update(serde_json::to_vec(selection).map_err(|e| {
+                        TalosError::internal_with_source("Encode Side model selection", e)
+                    })?);
+                }
                 let command = AgentCommandIdentity {
                     command: IdempotentCommand::TurnSubmission,
                     idempotency_key: format!("side:{client_request_id}"),
                     request_id: client_request_id,
                     request_hash: format!(
                         "{:x}",
-                        Sha256::new()
+                        digest
                             .chain_update([u8::from(side_id.is_some())])
                             .chain_update(text.as_bytes())
                             .finalize()
@@ -209,6 +222,7 @@ impl TalosService {
                 context.history_cursor = None;
                 context.permission_mode = Some(talos_types::UserPermissionMode::AskForApproval);
                 context.tree_identity = if let SessionTreeIdentity::Side {
+                    path,
                     progress: snapshot,
                     can_report: allowed,
                     ..
@@ -216,15 +230,25 @@ impl TalosService {
                 {
                     *snapshot = progress;
                     *allowed = can_report;
-                    let binding = self
-                        .access
+                    self.access
                         .load_observation_binding(actor, &child_id)
                         .await?;
-                    let saved = self.sessions.resolve_settings(binding).await?;
-                    context.model_selection = saved
-                        .conf
-                        .model_selection
-                        .ok_or_else(TalosError::authorization_denied)?;
+                    if model_selection.is_none() {
+                        // Admission updates the execution tree, not the initial product projection.
+                        context.model_selection = store
+                            .filtered_children(
+                                &scope,
+                                id,
+                                Some(path),
+                                Some(1),
+                                talos_store::ChildFilter::CurrentSideChats,
+                            )
+                            .await?
+                            .pop()
+                            .filter(|(child, _)| child.subagent.session_id == child_id)
+                            .and_then(|(child, _)| child.model_selection)
+                            .ok_or_else(TalosError::authorization_denied)?;
+                    }
                     existing
                 } else {
                     SessionTreeIdentity::Side {
@@ -237,6 +261,15 @@ impl TalosService {
                         can_report,
                     }
                 };
+                if let Some(selection) = model_selection {
+                    let catalog = self.sessions.session_model_catalog(&root).await?;
+                    talos_types::ModelListResponse::resolve_catalog_selection(
+                        root.provider_kind,
+                        catalog,
+                        &selection,
+                    )?;
+                    context.model_selection = selection;
+                }
                 let peer = self.turns.core.require_peer_id()?;
                 let binding = self.turns.core.bind_session(context, &peer)?;
                 let binder: super::QueueResourceBinder = if let Some(host) = &self.turns.attachment

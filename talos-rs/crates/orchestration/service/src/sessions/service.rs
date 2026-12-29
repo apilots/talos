@@ -679,29 +679,7 @@ impl SessionService {
                     .agent_options
                     .is_some();
             if conf.model_selection.is_some() || native_override {
-                let model_params = match record.bound_agent_id.as_deref() {
-                    Some(agent_id) => agent_protocol::ModelListParams {
-                        provider_kind: None,
-                        agent_id: Some(agent_id.to_owned()),
-                        refresh: false,
-                    },
-                    None => agent_protocol::ModelListParams {
-                        provider_kind: Some(record.provider_kind),
-                        agent_id: None,
-                        refresh: false,
-                    },
-                };
-                let catalog = self
-                    .local_environment(talos_types::LOCAL_COMPUTER_ID, &record.user_id)
-                    .await?
-                    .list_models(
-                        Self::environment_context(
-                            &record.user_id,
-                            Some(record.workspace_id.clone()),
-                        ),
-                        model_params,
-                    )
-                    .await?;
+                let catalog = self.session_model_catalog(&record).await?;
                 Self::validate_permission_override(&catalog, conf.user_permission_mode)?;
                 if let Some(selection) = &conf.model_selection {
                     talos_types::ModelListResponse::resolve_catalog_selection(

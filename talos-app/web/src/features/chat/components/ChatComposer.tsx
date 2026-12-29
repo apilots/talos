@@ -216,7 +216,7 @@ export function ChatComposer({
               modelTriggerRef, onCancel, onModelChange, onReasoningLevelChange, reasoningLevel,
               selectedModel, sessionTotalTokens,
             }}
-            models={modelSetupRequired ? undefined : models}
+            models={modelSetupRequired || (compact && showProjectSelector) ? undefined : models}
             onModelPickerOpenChange={setModelPickerOpen}
             onSend={handleSend}
           />

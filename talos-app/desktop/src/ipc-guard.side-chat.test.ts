@@ -5,6 +5,10 @@ it("only allows the idle startup action to deliver from the Side client", () => 
   const invoke = (action: unknown) => assertDesktopRendererInvoke("session/sideChat", { sessionId: "main", action });
   const ask = { type: "ask", sideId: null, clientRequestId: "question", text: "Progress?" };
   expect(() => invoke(ask)).not.toThrow();
+  const modelSelection = { modelRef: { provider: "test", id: "other" }, reasoningEffort: "high" };
+  expect(() => invoke({ ...ask, modelSelection })).not.toThrow();
+  expect(() => invoke({ ...ask, modelSelection: "other" })).toThrow();
+  expect(() => invoke({ ...ask, sideId: "child", type: "startMain", modelSelection })).toThrow();
   expect(() => invoke({ type: "list", cursor: null })).not.toThrow();
   expect(() => invoke({ type: "stop", turn: { sessionId: "child", turnId: "turn" } })).not.toThrow();
   expect(() => invoke({ ...ask, sideId: "child", type: "startMain" })).not.toThrow();

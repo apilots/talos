@@ -110,9 +110,15 @@ and a tagged `action`. Only the root owner can manage these discussions.
 | Action type | Fields | Result |
 | --- | --- | --- |
 | `list` | `cursor` (initially null) | `list` with `data` and `nextCursor` for the current root history |
-| `ask` | `sideId` (null to create), `clientRequestId`, `text` | `accepted` with the child `turn` |
+| `ask` | `sideId` (null to create), `clientRequestId`, `text`, optional `modelSelection` | `accepted` with the child `turn` |
 | `stop` | `turn` with the exact child `sessionId` and `turnId` | `stopped` |
 | `startMain` | `sideId`, `clientRequestId`, `text` | `shared` with the accepting parent `turn` |
+
+Each list entry includes the model selection from the last admitted Side Turn.
+An omitted selection inherits the root model on creation and retains the
+Side model on follow-up. A supplied selection must match the Computer's
+Kernel catalog. Admission persists it only for the Side and includes it in
+the retry identity.
 
 The first question requires a running or completed root Turn. Retry a lost
 response with the same request ID and unchanged action. Observe the returned

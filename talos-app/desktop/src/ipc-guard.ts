@@ -346,7 +346,9 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
       && onlyKeys(action.turn, "sessionId", "turnId") && nonBlank(action.turn.sessionId) && nonBlank(action.turn.turnId);
     if (!nonBlank(action.clientRequestId) || !nonBlank(action.text)) return false;
     if (!(action.type === "ask" && action.sideId === null) && !nonBlank(action.sideId)) return false;
-    return (action.type === "ask" || action.type === "startMain") && onlyKeys(action, "type", "sideId", "clientRequestId", "text");
+    if (action.type === "ask") return onlyKeys(action, "type", "sideId", "clientRequestId", "text", "modelSelection")
+      && (action.modelSelection === undefined || isRecord(action.modelSelection));
+    return action.type === "startMain" && onlyKeys(action, "type", "sideId", "clientRequestId", "text");
   },
   "session/subagents": sessionParams,
   "swarm/list": sessionParams,

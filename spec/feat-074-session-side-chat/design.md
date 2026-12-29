@@ -75,7 +75,11 @@ only. Saved Sides have no separate count limit. New Sides share the root's
 active child admission budget with delegated Subagents. Retain unsent text
 if submission fails.
 
-Use the same Computer, project, provider and initial model settings. Restrict
+Use the same Computer, project and Kernel provider. Default to the main
+model and reasoning effort on creation. Reuse the main composer model
+picker in the Side footer. Apply changes on the next accepted question
+and restore the last admitted selection from the Side list when reopened.
+Leave the parent and sibling settings untouched. Restrict
 the Side to discussion, reading progress and parent reporting even when
 the parent has write access. Keep compaction summaries local to the Side and discard shared memory candidates. Exclude workspace mutations, delegation, general
 cross-Session tools and parent approvals. Hide Side where the provider cannot

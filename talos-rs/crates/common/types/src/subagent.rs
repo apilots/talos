@@ -640,6 +640,10 @@ pub enum SideChatAction {
         #[schemars(rename = "clientRequestId")]
         client_request_id: String,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(rename = "modelSelection")]
+        #[ts(optional)]
+        model_selection: Option<crate::ModelSelection>,
     },
     /// Explicitly send a user message to start an idle parent.
     StartMain {
@@ -658,6 +662,7 @@ pub enum SideChatAction {
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct SideChatInfo {
+    pub model_selection: crate::ModelSelection,
     pub session_id: String,
     pub title: String,
     pub status: SessionSubagentStatus,
