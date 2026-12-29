@@ -54,7 +54,7 @@ export function SettingsWorktreesSection() {
     resetRemoveMutation();
   }, [environmentKey, nodeId, resetRemoveMutation]);
 
-  const askBeforeDelete = draft?.ask_before_delete ?? configQuery.data?.config.ask_before_delete ?? true;
+  const askBeforeDelete = configQuery.data?.config.ask_before_delete ?? true;
   const defaultRootPlaceholder = inventoryQuery.data?.defaultRoot ?? "";
 
   return (
@@ -162,6 +162,7 @@ export function SettingsWorktreesSection() {
       <WorktreeInventoryList
         askBeforeDelete={askBeforeDelete}
         error={inventoryQuery.error}
+        key={`${environmentKey}:${nodeId ?? ""}`}
         loading={inventoryQuery.isLoading}
         onRefresh={() => void inventoryQuery.refetch()}
         onRemove={(item) => removeMutation.mutate(item)}

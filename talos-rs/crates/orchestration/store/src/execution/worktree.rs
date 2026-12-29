@@ -117,16 +117,6 @@ impl SqliteExecutionStore {
             .collect()
     }
 
-    /// Release all bindings for a checkout that has been safely removed.
-    pub async fn unbind_worktree_checkout(&self, checkout: &str) -> TalosResult<u64> {
-        let result = sqlx::query("DELETE FROM worktree_bindings WHERE checkout_root=?")
-            .bind(checkout)
-            .execute(&self.pool)
-            .await
-            .map_err(database_error)?;
-        Ok(result.rows_affected())
-    }
-
     pub async fn claim_worktree(
         &self,
         user_id: &str,

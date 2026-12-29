@@ -77,7 +77,9 @@ pub(crate) async fn place_with_options(
             if name != identity.name {
                 return Err(TalosError::authorization_denied());
             }
-            let branch = format!("{}{name}", options.branch_prefix);
+            let branch = identity
+                .branch
+                .unwrap_or_else(|| format!("{}{name}", options.branch_prefix));
             let (binding, created) = match tokio::fs::symlink_metadata(checkout).await {
                 Ok(entry) if entry.is_dir() => (linked_checkout(checkout).await?, false),
                 Ok(_) => return Err(TalosError::authorization_denied()),

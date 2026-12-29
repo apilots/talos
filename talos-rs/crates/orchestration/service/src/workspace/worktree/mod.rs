@@ -8,6 +8,7 @@ mod context;
 mod deferred;
 mod git_checkout;
 mod inventory;
+mod inventory_cleanup;
 mod naming;
 mod placement;
 mod policy;

@@ -8,6 +8,7 @@ import { createQueryWrapper } from "@/shared/test/query-wrapper";
 import { SettingsWorktreesSection } from "./SettingsWorktreesSection";
 
 const mocks = vi.hoisted(() => ({
+  nodeId: "local",
   getWorktreeConfig: vi.fn(),
   updateWorktreeConfig: vi.fn(),
   listWorktreeInventory: vi.fn(),
@@ -16,7 +17,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/features/computers", () => ({
   useEnvironmentKey: () => "env-test",
-  useSelectedComputerId: () => "local",
+  useSelectedComputerId: () => mocks.nodeId,
 }));
 
 vi.mock("../../api", () => ({
@@ -28,6 +29,7 @@ vi.mock("../../api", () => ({
 
 describe("SettingsWorktreesSection", () => {
   beforeEach(() => {
+    mocks.nodeId = "local";
     mocks.getWorktreeConfig.mockResolvedValue({
       type: "worktree",
       config: { root: null, fetch_before_create: false, ask_before_delete: true },
@@ -118,5 +120,26 @@ describe("SettingsWorktreesSection", () => {
       ),
     );
     expect(document.body.textContent).not.toContain("talos.yaml");
+  });
+
+  it("closes an open removal dialog when switching Computers and honors persisted ask_before_delete", async () => {
+    const view = render(<SettingsWorktreesSection />, { wrapper: createQueryWrapper() });
+
+    // Unsaved draft toggle off must NOT bypass persisted ask_before_delete = true
+    const askSwitch = await screen.findByRole("switch", { name: "Ask before deleting worktrees" });
+    expect(askSwitch).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(askSwitch);
+    expect(askSwitch).toHaveAttribute("aria-checked", "false");
+
+    const cleanRemove = screen.getAllByRole("button", { name: "Remove" })[2];
+    fireEvent.click(cleanRemove);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(mocks.removeWorktreeInventory).not.toHaveBeenCalled();
+
+    // Switching Computers immediately clears the open confirmation modal
+    mocks.nodeId = "remote-2";
+    view.rerender(<SettingsWorktreesSection />);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(mocks.removeWorktreeInventory).not.toHaveBeenCalled();
   });
 });
