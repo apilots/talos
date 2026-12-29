@@ -346,26 +346,29 @@ async fn desktop_restart_restores_definitions_and_preserves_deletions() {
 
 #[tokio::test]
 async fn fresh_tui_cannot_persist_an_unpublished_agent_conversation() {
-    use talos_config::{AgentDefinitionConfig, AgentProviderConfig, AgentWorkspaceScope};
+    use talos_config::{AgentDefinitionConfig, AgentWorkspaceScope};
     use talos_store::session::SessionStore;
     use talos_types::{AgentUserContent, AgentUserInput, StartTurnRequest};
 
     let home = tempfile::tempdir().unwrap();
-    let mut config = isolated_home_config(home.path());
+    let config = isolated_home_config(home.path());
+    let runtime = open_tui_runtime(config, SessionOwnerKind::Tui).await;
     let id = uuid::Uuid::new_v4().to_string();
-    config.agent.agents = vec![AgentDefinitionConfig {
-        id: "reviewer".into(),
-        name: "Reviewer".into(),
-        enabled: true,
-        conversation_session_id: Some(id.clone()),
-        workspace_scope: AgentWorkspaceScope::Agent,
-        provider: Some(AgentProviderConfig::Kernel {
-            kernel: Box::new(config.agent.kernel.clone()),
-        }),
-        ..Default::default()
-    }];
-    crate::tests::persist_fixture_config(&config);
-    let runtime = open_tui_runtime(config.reload().unwrap(), SessionOwnerKind::Tui).await;
+    // Simulate a route visible to this process without a committed owner.
+    runtime
+        .host
+        .execution
+        .as_ref()
+        .unwrap()
+        .agent_definitions()
+        .install_test_binding(AgentDefinitionConfig {
+            id: "reviewer".into(),
+            name: "Reviewer".into(),
+            enabled: true,
+            conversation_session_id: Some(id.clone()),
+            workspace_scope: AgentWorkspaceScope::Agent,
+            ..Default::default()
+        });
     let sessions = &runtime.host.stores.sessions;
     assert!(sessions
         .find_agent_conversation(&id)

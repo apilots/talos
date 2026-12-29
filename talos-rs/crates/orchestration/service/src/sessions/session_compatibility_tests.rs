@@ -138,10 +138,11 @@ async fn dedicated_agent_creation_and_retire_enforce_one_to_one_and_fail_closed(
     let mut config = configured_test_config()
         .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().into()));
     config.apply_derived_paths();
-    config
-        .agent
-        .agents
-        .push(talos_config::AgentDefinitionConfig {
+    let runtime =
+        crate::test_support::turn::TestDefinitionsRuntime::open(home.path(), config.clone()).await;
+    runtime
+        .definitions
+        .install_test_binding(talos_config::AgentDefinitionConfig {
             id: "agent-a".into(),
             name: "Agent A".into(),
             enabled: true,
@@ -149,16 +150,6 @@ async fn dedicated_agent_creation_and_retire_enforce_one_to_one_and_fail_closed(
             workspace_scope: talos_config::AgentWorkspaceScope::Agent,
             ..Default::default()
         });
-    std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
-    let mut raw = serde_json::to_value(&config).unwrap();
-    raw["logging"].as_object_mut().unwrap().remove("file");
-    raw["storage"]
-        .as_object_mut()
-        .unwrap()
-        .remove("connection_string");
-    std::fs::write(config.source_path(), serde_json::to_vec(&raw).unwrap()).unwrap();
-    let runtime =
-        crate::test_support::turn::TestDefinitionsRuntime::open(home.path(), config.clone()).await;
     let storage = Arc::new(SqliteStorage::from_pool(
         talos_store::test_fixtures::pool(runtime.execution_store().as_ref()).clone(),
     ));
@@ -177,17 +168,7 @@ async fn dedicated_agent_creation_and_retire_enforce_one_to_one_and_fail_closed(
         .await
         .unwrap();
     talos_store::agent::SqliteAgentStore::new(storage.clone())
-        .seed_definitions(&[talos_types::AgentDefinitionInfo {
-            description: String::new(),
-            agent_id: "agent-a".into(),
-            conversation_session_id: Some(agent_session.into()),
-            name: "Agent A".into(),
-            enabled: true,
-            provider_kind: AgentProviderKind::Kernel,
-            provider_available: true,
-            definition_revision: 1,
-            system: false,
-        }])
+        .seed_definitions(&[runtime.definitions.read_definition("agent-a").unwrap()])
         .await
         .unwrap();
 
