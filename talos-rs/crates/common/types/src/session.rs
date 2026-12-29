@@ -504,12 +504,18 @@ pub struct SessionPatchRequest {
     #[serde(default)]
     pub session_id: String,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub conf: Option<SessionConf>,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub current_directory: Option<OptionalCurrentDirectoryPatch>,
     #[serde(default)]
     #[ts(optional)]
     pub pinned: Option<bool>,
+    /// Manual title. Omit to preserve the existing title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title: Option<String>,
 }
 
 impl SessionPatchRequest {
@@ -519,6 +525,7 @@ impl SessionPatchRequest {
             conf: self.conf,
             current_directory: self.current_directory,
             pinned: self.pinned,
+            title: self.title,
         }
     }
 }
@@ -575,11 +582,15 @@ pub struct SessionPatch {
     pub current_directory: Option<OptionalCurrentDirectoryPatch>,
     #[serde(default)]
     pub pinned: Option<bool>,
+    /// Manual title. Omit to preserve the existing title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title: Option<String>,
 }
 
 impl SessionPatch {
-    pub fn is_pin_only(&self) -> bool {
-        self.pinned.is_some()
+    pub fn is_metadata_only(&self) -> bool {
+        (self.pinned.is_some() || self.title.is_some())
             && self.conf.is_none()
             && self.current_directory.is_none()
             && !self.reset_permission_mode

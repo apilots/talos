@@ -484,6 +484,7 @@ fn test_session_patch_roundtrip_with_current_directory() {
             path: std::path::PathBuf::from("/repo"),
         }),
         pinned: Some(true),
+        title: Some("Manual title".into()),
     };
 
     let encoded = serde_json::to_string(&patch).unwrap();
@@ -496,12 +497,13 @@ fn test_session_patch_roundtrip_with_current_directory() {
         })
     );
     assert_eq!(decoded.pinned, Some(true));
-    assert!(!decoded.is_pin_only());
+    assert_eq!(decoded.title, patch.title);
+    assert!(!decoded.is_metadata_only());
     assert!(SessionPatch {
         pinned: Some(false),
         ..SessionPatch::default()
     }
-    .is_pin_only());
+    .is_metadata_only());
 }
 
 fn assert_json_roundtrip<

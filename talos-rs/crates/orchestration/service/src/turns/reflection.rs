@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use crate::turns::history::MAX_LOCAL_HISTORY_BYTES;
 
@@ -12,7 +11,6 @@ use talos_llm_provider::ChatMessage;
 use talos_memory::{UserWorkspaceMemorySnapshot, UserWorkspaceMemoryUpdate};
 use talos_types::SessionTreeIdentity;
 
-const REFLECTION_TIMEOUT: Duration = Duration::from_secs(20);
 const REFLECTION_TEXT_MAX_CHARS: usize = 4_000;
 const MEMORY_TOOL_PUBLIC_NAME: &str = "UserWorkspaceMemoryUpdate";
 const MEMORY_TOOL_INTERNAL_NAME: &str = "user_workspace_memory_update";
@@ -169,23 +167,16 @@ impl UserWorkspaceMemoryReflection {
         let input = serde_json::to_string(&input).map_err(|error| {
             talos_error::TalosError::internal_with_source("Encode memory reflection input.", error)
         })?;
-        let call = crate::turns::builtin_model::chat(
+        let (response, call_usage) = crate::turns::builtin_model::post_turn_chat(
             &self.config,
             &self.provider,
             vec![
                 ChatMessage::system(REFLECTION_PROMPT),
                 ChatMessage::user(input),
             ],
-        );
-        let (response, call_usage) = tokio::time::timeout(REFLECTION_TIMEOUT, call)
-            .await
-            .map_err(|error| {
-                talos_error::TalosError::from_source(
-                    talos_error::ErrorCode::Timeout,
-                    "Memory reflection timed out; the response is still available.",
-                    error,
-                )
-            })??;
+            "Memory reflection",
+        )
+        .await?;
         usage.push(call_usage);
         let Some(update) = parse_reflection_update(&response.content)? else {
             return Ok(());

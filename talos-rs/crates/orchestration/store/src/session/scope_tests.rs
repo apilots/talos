@@ -579,7 +579,10 @@ async fn swarm_private_tree_is_excluded_before_count_and_paging() {
         assert!(store.load_hydrated_session(id).await.unwrap().is_none());
         assert!(store.get_workspace_user_id(id).await.unwrap().is_none());
         assert!(store.ensure_execution_session(id).await.is_err());
-        assert!(!store.set_session_pinned(id, true).await.unwrap());
+        assert!(!store
+            .set_session_metadata(id, Some(true), None)
+            .await
+            .unwrap());
         assert!(!store.delete_session_record(id).await.unwrap());
         assert!(!store.delete_session_tree(id).await.unwrap());
         assert!(!store.discard_unstarted_session(id).await.unwrap());
