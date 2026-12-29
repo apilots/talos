@@ -1,6 +1,6 @@
 import TalosModels
 
-enum SessionChange { case pin(Bool), delete }
+enum SessionChange { case pin(Bool), rename(String), delete }
 
 public struct SessionActionState: Equatable, Sendable {
     public let title: String
@@ -38,4 +38,15 @@ public enum SessionContextAction: Hashable, Sendable {
 
 public protocol SessionContextManaging: Sendable {
     func changeContext(_ action: SessionContextAction, sessionID: String, projectID: String?) async throws
+}
+
+extension SessionSnapshot {
+    var previewMessages: [SessionMessage] {
+        messages.reversed().lazy.filter { message in
+            message.role != .system && message.parts.contains { part in
+                if case .text(let text) = part { return text.contains { !$0.isWhitespace } }
+                return true
+            }
+        }.prefix(3).reversed()
+    }
 }

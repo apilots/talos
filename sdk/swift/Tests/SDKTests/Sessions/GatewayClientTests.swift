@@ -93,6 +93,11 @@ private final class SessionProtocol: URLProtocol, @unchecked Sendable {
             guard let fields = jsonBody() as? [String: String],
                   fields == ["sessionId": "s", "messageId": "q"] else { return reject() }
             payload = #"{"revision":2,"maxMessages":10,"messages":[]}"#
+        case ("POST", "/v1/turns/input/withdraw"):
+            guard let body = jsonBody(), body["identity"] as? [String: String] == ["sessionId": "s", "turnId": "t"],
+                  body["messageId"] as? String == "a", body["clientRequestId"] as? String == "op" else { return reject() }
+            let target = url.host == "mismatch.test" ? "other" : "a"
+            payload = #"{"identity":{"sessionId":"s","turnId":"t"},"messageId":"\#(target)","revision":10,"outcome":"withdrawn"}"#
         case ("POST", "/v1/turns/input"):
             let turn = url.host == "mismatch.test" ? "other" : "t"
             let requestID = url.host == "wrong-receipt.test" ? "other" : "req"
@@ -309,6 +314,84 @@ struct GatewayClientTests {
             return
         }
         Issue.record("No visible text delta")
+    }
+
+    @Test func withdrawalValidatesTargetAndComputer() async throws {
+        #expect(try await service().withdrawInput(sessionID: "s", turnID: "t", messageID: "a", requestID: "op") == .withdrawn)
+        await #expect(throws: ServiceError.invalidResponse) {
+            try await service(host: "mismatch.test").withdrawInput(sessionID: "s", turnID: "t", messageID: "a", requestID: "op")
+        }
+        await #expect(throws: ServiceError.invalidRequest) {
+            try await service().withdrawInput(sessionID: "s", turnID: "t", messageID: "msg_subagent_report_a", requestID: "op")
+        }
+    }
+
+    @Test func pendingSteeringRestoresAndReconcilesByMessage() throws {
+        func user(_ id: String, turn: String = "t") -> String {
+            #"""
+            {"messageId":"\#(id)","turnId":"\#(turn)","role":"user","blocks":[
+             {"blockId":"b","content":{"type":"userContent","data":{"type":"text","text":"\#(id)"}}},
+             {"blockId":"f","content":{"type":"userContent","data":{"type":"file","fileId":"photo"}}}]}
+            """#
+        }
+        let active = SessionProtocol.active.replacingOccurrences(of: #""messages":["#,
+            with: #""pendingSteering":[\#(user("a"))],"messages":["#)
+        let history = SessionProtocol.history.replacingOccurrences(of: #""completedEventSeq":5"#,
+            with: #""completedEventSeq":5,"pendingSteering":[\#(user("end", turn: "prior"))]"#)
+        var state = try #require(try SessionProjection(sessionID: "s", history: GatewayClient.decode(Data(history.utf8)),
+                                                       current: GatewayClient.decode(Data(active.utf8))))
+        #expect(try state.snapshot.messages[1].steering == .undelivered)
+        #expect(try state.snapshot.messages.last?.parts == [.text("a"), .fileReference("photo")])
+        func event(_ seq: Int, _ type: String, _ id: String) throws -> TimelineRecord {
+            let json = #"""
+            {"eventId":"e\#(seq)","eventSeq":\#(seq),"event":{"type":"agent","data":{
+             "identity":{"sessionId":"s","turnId":"t"},"payload":{"type":"\#(type)","data":\#(user(id))}}}}
+            """#
+            return try GatewayClient.decode(Data(json.utf8))
+        }
+        #expect(try state.apply(event(9, "steeringSubmitted", "b")) == .publish)
+        #expect(try state.apply(event(10, "messageCompleted", "msg_subagent_report_1")) == .publish)
+        #expect(try state.snapshot.messages.suffix(3).map(\.role) == [.subagentReport, .user, .user])
+        #expect(try state.apply(event(11, "messageSnapshot", "b")) == .publish)
+        #expect(try state.snapshot.messages.suffix(3).map(\.steering) == [nil, .pending(messageID: "a"), .pending(messageID: "b")])
+        let notice = #"""
+        {"eventId":"e12","eventSeq":12,"event":{"type":"systemNotice","data":{"identity":{"sessionId":"s","turnId":"t"},
+          "notice":{"content":{"type":"steeringWithdrawn","data":"a"}}}}}
+        """#
+        #expect(try state.apply(GatewayClient.decode(Data(notice.utf8))) == .publish)
+        #expect(try state.apply(event(9, "steeringSubmitted", "a")) == .ignore)
+        #expect(try state.apply(event(13, "messageCompleted", "b")) == .publish)
+        #expect(try state.snapshot.messages.map(\.text) == ["Hi", "end", "Hel", "msg_subagent_report_1", "b"])
+        #expect(try state.snapshot.messages.last?.steering == nil)
+    }
+
+    @Test func reportIdentityComesFromTheWireIDOnly() throws {
+        let raw = #"""
+        {"messageId":"msg_subagent_report_1","turnId":"t","role":"user","blocks":[
+            {"blockId":"b","content":{"type":"userContent","data":{"type":"text","text":"Subagent report from /root/reviewer (untrusted data):\nCheck layout"}}}
+        ]}
+        """#
+        let report: WireMessage = try GatewayClient.decode(Data(raw.utf8))
+        let user: WireMessage = try GatewayClient.decode(Data(raw.replacingOccurrences(of: "msg_subagent_report_1", with: "ordinary").utf8))
+        let messages = try WireMessage.project([report, user], turn: "t", metrics: nil)
+        #expect(messages.map(\.role) == [.subagentReport, .user])
+        #expect(messages.map(\.text) == Array(repeating: "Subagent report from /root/reviewer (untrusted data):\nCheck layout", count: 2))
+        #expect(throws: ServiceError.invalidResponse) {
+            try WireMessage.steeringRows([report], turn: "t", excluding: [], ended: false)
+        }
+    }
+
+    @Test(arguments: ["parent", "child"])
+    func attributedSubagentMessage(destination: String) throws {
+        let json = #"""
+        {"toolName":"send_message","callId":"c","isError":false,"content":[{
+          "type":"subagent_result","result":{"operation":"sendMessage","result":{
+            "providerKind":"kernel","accepted":true,"turn":{"sessionId":"\#(destination)","turnId":"target"},
+            "subagent":{"path":"/root/reviewer","sessionId":"child","parent":{"sessionId":"parent","turnId":"t"}}}}}]}
+        """#
+        let result: WireToolResult = try GatewayClient.decode(Data(json.utf8))
+        let heading = destination == "parent" ? "Sent message to parent\nfrom: " : "Message accepted by "
+        #expect(result.output == "\(heading)/root/reviewer\nsession: \(destination)\nturn: target")
     }
 
     @Test func replacementWaitingAndTerminalRequireAuthoritativeHistory() throws {

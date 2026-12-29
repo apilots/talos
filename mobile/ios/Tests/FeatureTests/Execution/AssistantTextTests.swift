@@ -3,6 +3,21 @@ import Foundation
 import Testing
 
 struct AssistantTextTests {
+    @Test func simpleRepliesPreserveListMarkersAndParagraphs() {
+        let lines = AssistantText.simpleLines("记录 🧭\n\n- 第一项\n- 第二项\n\n7. End\n8. Done")
+        #expect(lines?.map(\.text) == ["记录 🧭", "第一项", "第二项", "End", "Done"])
+        #expect(lines?.map(\.marker) == [nil, "•", "•", "7.", "8."])
+    }
+
+    @Test func richRepliesStayWithTheMarkdownRenderer() {
+        for source in ["", "# Heading", "one\nnext", "- one\n  - nested", "- [ ] item",
+                       "**bold**", "`code`", "line\n\n---\n\ntext", "    indented code",
+                       "![image](file:///example)", "https://example.com", "www.example.com",
+                       "a@b.com", "a | b\n---|---\n1|2", "~~deleted~~", "> quote"] {
+            #expect(AssistantText.simpleLines(source) == nil, "Expected rich rendering for \(source)")
+        }
+    }
+
     @Test func smallScreenRowsKeepLabelsAndBreaks() {
         let source = "## Intro\n| ID | Steps |\n| --- | --- |\n| 1 | Start<br>End |\n| 2 | a\\|b |\nNext"
         let blocks = AssistantText.blocks(source)

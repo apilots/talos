@@ -49,8 +49,8 @@ struct UserMessageView: View {
     var body: some View {
         let targets = FilePreviewTarget.references(in: message)
         VStack(alignment: .trailing, spacing: 4) {
-            if store.steeredMessageIDs.contains(message.id) {
-                SteeringIndicator().id(message.id)
+            if message.steering != nil {
+                SteeringIndicator(store: store, message: message)
             }
             if targets.isEmpty {
                 UserBubble(message: message)
@@ -59,40 +59,6 @@ struct UserMessageView: View {
                                  reader: MessageFiles(scope: store.scope, projectID: store.projectID), preview: $preview)
                     .id(ObjectIdentifier(store))
             }
-        }
-    }
-}
-
-private struct SteeringIndicator: View {
-    @State private var showingActions = false
-
-    var body: some View {
-        Button { showingActions = true } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.turn.down.right")
-                Text("引导中")
-                Image(systemName: "ellipsis")
-            }
-            .font(.caption.weight(.medium))
-            .foregroundStyle(TalosPalette.muted)
-            .padding(.horizontal, 6)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.vertical, -6)
-        .accessibilityIdentifier("session.steered")
-        .popover(isPresented: $showingActions) {
-            VStack(alignment: .leading, spacing: 6) {
-                // The gateway cannot recall a single steer. Never interrupt the turn here.
-                Label("取消引导", systemImage: "xmark.circle")
-                    .foregroundStyle(.secondary)
-                    .accessibilityAddTraits(.isButton)
-                    .disabled(true)
-                Text("服务端暂不支持").font(.caption).foregroundStyle(.secondary)
-            }
-            .padding()
-            .presentationCompactAdaptation(.popover)
         }
     }
 }

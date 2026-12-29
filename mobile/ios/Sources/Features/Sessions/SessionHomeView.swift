@@ -675,11 +675,13 @@ private struct SessionRoute: Hashable {
 @MainActor
 private struct SessionRows: View {
     @Binding var selection: SessionRoute?
-    @Environment(\.locale) private var locale
     let store: SessionListStore
 
     var showComputer = false
     var openProjects: (() -> Void)?
+    @State private var renaming: SessionSummary?
+    @State private var proposal = ""
+    @Environment(\.sessionReady) private var ready
     @State private var pinnedOpen = true
     @State private var projectsOpen = true
     @State private var recentOpen = true
@@ -687,6 +689,12 @@ private struct SessionRows: View {
     var body: some View {
         let pinned = store.results.filter { store.pinnedIDs.contains($0.id) }
         let results = store.results.filter { !store.pinnedIDs.contains($0.id) }
+        if let failure = store.managementFailure {
+            HStack {
+                Text(LocalizedStringKey(failure)).font(.footnote).foregroundStyle(TalosPalette.muted)
+                Button("关闭") { store.managementFailure = nil }.buttonStyle(.borderless)
+            }
+        }
         if let failure = store.pinFailure {
             HStack {
                 Text(LocalizedStringKey(failure)).font(.footnote).foregroundStyle(.secondary)
@@ -776,17 +784,19 @@ private struct SessionRows: View {
             .accessibilityAddTraits(.isHeader)
     }
 
+    private func canManage(_ session: SessionSummary) -> Bool {
+        ready && store.scope.drafts.isCurrent && store.scope.management != nil && store.managingID == nil &&
+            !store.searchingMessages && store.owner(of: session)?.available != false
+    }
+
     private func rows(_ results: [SessionSummary]) -> some View {
         ForEach(results, id: \.id) { (session: SessionSummary) in
             let project = store.owner(of: session)
             let open: () -> Void = { selection = SessionRoute(source: store, session: session, project: project) }
-            Group {
-                if openProjects != nil {
-                    compactRow(session, project: project)
-                } else {
-                    detailedRow(session, project: project)
-                }
-            }
+            SessionListRow(session: session, project: project,
+                           style: openProjects != nil ? .compact : (store.project == nil ? .search : .project),
+                           waiting: store.waitingIDs.contains(session.id),
+                           computer: showComputer ? store.scope.computerName : nil)
             .contentShape(Rectangle())
             // Native list links also activate on a horizontal drag released inside the cell.
             .onTapGesture(perform: open)
@@ -794,90 +804,24 @@ private struct SessionRows: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { open() }
             .accessibilityIdentifier("sessions.row")
-        }
-    }
-
-    private func compactRow(_ session: SessionSummary, project: SessionProject?) -> some View {
-        HStack(spacing: 10) {
-            Text(verbatim: session.title.isEmpty ? project?.name ?? talosLocalized("普通会话", locale: locale) : session.title)
-                .font(.body).lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if store.waitingIDs.contains(session.id) {
-                Text("待确认").font(.caption).foregroundStyle(TalosPalette.gold)
-            } else if session.hasActiveTurn {
-                SessionActivityRing().frame(width: 15, height: 15)
-                    .foregroundStyle(TalosPalette.muted).accessibilityLabel("运行中")
-            } else if session.projectID != nil {
-                Image(systemName: "folder").font(.footnote).foregroundStyle(TalosPalette.muted)
-                    .accessibilityLabel(Text(verbatim: project?.name ?? talosLocalized("项目会话", locale: locale)))
-            }
-        }
-        .frame(minHeight: 48)
-        .accessibilityHint(Text(session.lastActivity.formatted(date: .long, time: .shortened)))
-    }
-
-    private func detailedRow(_ session: SessionSummary, project: SessionProject?) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: session.title.isEmpty ? project?.name ?? talosLocalized("普通会话", locale: locale) : session.title)
-                    .font(.body.weight(.medium)).tracking(-0.2)
-                    .foregroundStyle(TalosPalette.ink)
-                    .lineLimit(1)
-                if store.project == nil || session.hasActiveTurn || store.waitingIDs.contains(session.id) {
-                    metadata(session, project: project)
+            .contextMenu {
+                Section {
+                    SessionQuickActions(id: session.id, editable: canManage(session),
+                        pinned: store.pinFailure == nil ? store.pinnedIDs.contains(session.id) : session.pinned,
+                        rename: { proposal = session.title; renaming = session },
+                        pin: { value in Task { await store.change(session, .pin(value)) } })
+                } header: {
+                    Text(verbatim: session.title)
                 }
+            } preview: {
+                if ready { SessionPreview(scope: store.scope, id: session.id) }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Text(verbatim: activityTime(session.lastActivity))
-                .font(.footnote.monospacedDigit()).foregroundStyle(TalosPalette.muted)
-                .lineLimit(1).layoutPriority(1)
-                .accessibilityLabel(Text(session.lastActivity.formatted(date: .long, time: .shortened)))
-            Image(systemName: "chevron.forward")
-                .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
+            .modifier(SessionRename(presented: Binding(
+                get: { renaming?.id == session.id }, set: { if !$0 { renaming = nil } }
+            ), proposal: $proposal, title: session.title, enabled: canManage(session) && renaming?.title == session.title) { name in
+                Task { await store.change(session, .rename(name)) }
+            })
         }
-        .frame(minHeight: store.project == nil ? 74 : 70)
-    }
-
-    private func activityTime(_ date: Date) -> String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(date) {
-            return date.formatted(.verbatim(
-                "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
-                timeZone: .current, calendar: calendar
-            ))
-        }
-        if calendar.isDateInYesterday(date) { return talosLocalized("昨天", locale: locale) }
-        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date),
-                                           to: calendar.startOfDay(for: .now)).day ?? 0
-        if (2...6).contains(days) { return date.formatted(.dateTime.weekday(.abbreviated).locale(locale)) }
-        return date.formatted(.dateTime.month(.defaultDigits).day().locale(locale))
-    }
-
-    private func metadata(_ session: SessionSummary, project: SessionProject?) -> some View {
-        HStack(spacing: 6) {
-            if store.waitingIDs.contains(session.id) {
-                Circle().fill(TalosPalette.gold).frame(width: 7, height: 7)
-                Text("待确认").foregroundStyle(TalosPalette.gold)
-                if store.project == nil { Text("·") }
-            } else if session.hasActiveTurn {
-                SessionActivityRing().frame(width: 11, height: 11)
-                    .foregroundStyle(TalosPalette.blue).accessibilityHidden(true)
-                Text("运行中").foregroundStyle(TalosPalette.blue)
-                if store.project == nil { Text("·") }
-            } else if store.project == nil {
-                Image(systemName: project == nil ? "message" : "folder").accessibilityHidden(true)
-            }
-            if showComputer {
-                Text(verbatim: store.scope.computerName)
-                Text("·")
-            }
-            if store.project == nil {
-                Text(verbatim: project?.name ?? talosLocalized("普通会话", locale: locale))
-            }
-        }
-        .font(.footnote).lineLimit(1).foregroundStyle(TalosPalette.muted)
-        .frame(minHeight: 20)
     }
 
     @ViewBuilder private var listFooter: some View {
@@ -912,20 +856,6 @@ private struct SessionRows: View {
                     .frame(maxWidth: .infinity, minHeight: 48)
             }
         }
-    }
-}
-
-private struct SessionActivityRing: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var spinning = false
-
-    var body: some View {
-        Circle().trim(from: 0, to: 0.75)
-            .stroke(style: StrokeStyle(lineWidth: 2, lineCap: .round))
-            .rotationEffect(.degrees(spinning ? 405 : 45))
-            .animation(reduceMotion ? nil : .linear(duration: 1.6).repeatForever(autoreverses: false), value: spinning)
-            .onAppear { spinning = !reduceMotion }
-            .onChange(of: reduceMotion) { _, reduced in spinning = !reduced }
     }
 }
 #endif

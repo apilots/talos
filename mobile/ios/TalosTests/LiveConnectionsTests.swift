@@ -98,7 +98,7 @@ final class LiveConnectionsTests: XCTestCase {
         let account = AccountCoordinator(service: client, vault: vault, clearDrafts: { _ in })
         defer {
             if FileManager.default.fileExists(atPath: handoff.path) { try? FileManager.default.removeItem(at: handoff) }
-            if !["navigation", "interaction", "teams", "media", "artifacts", "swarm", "swarm-control", "automation-touch", "queue-touch", "timeline-touch"].contains(env["TALOS_IOS_ACCEPTANCE"] ?? "") { try? vault.clear() }
+            if !["navigation", "interaction", "teams", "team-scroll", "media", "artifacts", "swarm", "swarm-control", "automation-touch", "queue-touch", "timeline-touch"].contains(env["TALOS_IOS_ACCEPTANCE"] ?? "") { try? vault.clear() }
         }
         account.restore()
         guard account.phase == .signedOut else { throw Failure.login }
@@ -151,12 +151,12 @@ final class LiveConnectionsTests: XCTestCase {
                     XCTFail("Plugin probe failed: \(type(of: error))")
                 }
             }
-            if ["navigation", "interaction", "teams", "media", "artifacts", "swarm", "swarm-control", "automation-touch", "queue-touch", "timeline-touch"].contains(env["TALOS_IOS_ACCEPTANCE"] ?? "") {
+            if ["navigation", "interaction", "teams", "team-scroll", "media", "artifacts", "swarm", "swarm-control", "automation-touch", "queue-touch", "timeline-touch"].contains(env["TALOS_IOS_ACCEPTANCE"] ?? "") {
                 guard computer.name.hasSuffix("Docker Touch") else { throw Failure.directory }
                 if env["TALOS_IOS_ACCEPTANCE"] == "teams" {
                     try await seedTeams(gateway: gateway, node: node)
                 }
-                if ["media", "artifacts", "swarm", "swarm-control", "automation-touch", "queue-touch", "timeline-touch"].contains(env["TALOS_IOS_ACCEPTANCE"] ?? "") {
+                if ["team-scroll", "media", "artifacts", "swarm", "swarm-control", "automation-touch", "queue-touch", "timeline-touch"].contains(env["TALOS_IOS_ACCEPTANCE"] ?? "") {
                     try await exercise(gateway, computer: computer, run: run, userID: issued.account.id)
                 }
                 if env["TALOS_IOS_ACCEPTANCE"] == "interaction" {
@@ -263,9 +263,55 @@ final class LiveConnectionsTests: XCTestCase {
         await conversation.loadCatalog()
         guard conversation.catalogFailure == nil, conversation.provider == "kernel",
               let model = conversation.models.first(where: {
-                  $0.provider == "deepseek" && $0.modelID == "deepseek-flash"
+                  $0.modelID == (ProcessInfo.processInfo.environment["TALOS_IOS_PROBE_MODEL"] ?? "deepseek-flash") &&
+                  $0.provider == (ProcessInfo.processInfo.environment["TALOS_IOS_PROBE_PROVIDER"] ?? "deepseek")
               }) else { throw Failure.catalog }
         switch ProcessInfo.processInfo.environment["TALOS_IOS_ACCEPTANCE"] {
+        case "team-model", "team-live", "team-scroll":
+            let teams = try await gateway.agentTeams()
+            guard teams.count == 1, let team = teams.first, team.isDefault,
+                  (try await gateway.agentMembers(teamID: nil)).allSatisfy(\.system) else { throw Failure.directory }
+            let member = try await gateway.createAgent(teamID: team.id, draft: AgentDraft(
+                agentID: "nova", name: "Nova", description: "负责移动端界面检查",
+                avatar: .preset(shape: "clover", color: "orange"), modelID: model.id, effort: model.defaultEffort))
+            if ProcessInfo.processInfo.environment["TALOS_IOS_ACCEPTANCE"] == "team-scroll" {
+                for text in ["请整理移动端的回归检查清单。", "最后一项要检查什么？"] {
+                    let receipt = try await gateway.sendAgent(agentID: member.id, text: text, requestID: UUID().uuidString.lowercased())
+                    let deadline = ContinuousClock.now + .seconds(35)
+                    while try await !gateway.snapshot(sessionID: receipt.sessionID).completedTurnIDs.contains(receipt.turn.turnID) {
+                        guard ContinuousClock.now < deadline else { throw Failure.execution }
+                        try await Task.sleep(for: .milliseconds(250))
+                    }
+                }
+                return
+            }
+            if ProcessInfo.processInfo.environment["TALOS_IOS_ACCEPTANCE"] == "team-live" {
+                return try await checkTeamConversation(scope: scope, team: team, member: member, run: run)
+            }
+            let receipt = try await gateway.sendAgent(agentID: member.id, text: "请检查上次失败的任务",
+                                                        requestID: UUID().uuidString.lowercased())
+            let deadline = ContinuousClock.now + .seconds(45)
+            while try await gateway.snapshot(sessionID: receipt.sessionID).completedTurnIDs.isEmpty {
+                guard ContinuousClock.now < deadline else { throw Failure.execution }
+                try await Task.sleep(for: .milliseconds(400))
+            }
+            let result = try await gateway.snapshot(sessionID: receipt.sessionID)
+            XCTAssertTrue(result.turnFailures.values.contains(.invalidDecision))
+            let current = try await gateway.agentMember(agentID: member.id)
+            let chat = NavigationStack { TeamChatView(scope: scope, team: team, members: [current], member: current) }
+            try await render("team-feedback", run: run) { chat.preferredColorScheme(.light) }
+            for (scheme, name) in [(ColorScheme.light, "light"), (.dark, "dark")] {
+                try await render("team-effort-" + name, run: run) {
+                    chat.sheet(isPresented: .constant(true)) {
+                        SessionPreferencesView(scope: scope, sessionID: receipt.sessionID, provider: "kernel", agentID: current.id)
+                            .presentationDetents([.large]).presentationDragIndicator(.visible)
+                            .preferredColorScheme(scheme)
+                    }.preferredColorScheme(scheme)
+                }
+            }
+            return
+        case "steering":
+            return try await checkSteering(scope: scope, gateway: gateway, model: model, run: run)
         case "queue-touch", "project-queue":
             let inProject = ProcessInfo.processInfo.environment["TALOS_IOS_ACCEPTANCE"] == "project-queue"
             let project: SessionProject?
@@ -612,6 +658,64 @@ final class LiveConnectionsTests: XCTestCase {
         try await render("new-en", run: run) {
             NavigationStack { SessionConversationView(scope: scope, session: nil) }
         }
+    }
+
+    // Uses an isolated Computer with a delayed Primary reply. Keep the same
+    // window and observation tasks alive for both screenshots.
+    private func checkTeamConversation(scope: SessionScope, team: AgentTeam, member: AgentMember, run: String) async throws {
+        let id = try XCTUnwrap(member.conversationSessionID)
+        let context = TeamChatContext(scope: scope, team: team, members: [member], member: member)
+        let session = SessionSummary(id: id, title: member.name, lastActivity: .now,
+                                     hasActiveTurn: false, providerKind: member.providerKind)
+        let store = ConversationStore(scope: scope, session: session, primaryAgentID: member.id)
+        store.prepareFirstContact()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let thread = NavigationStack { TeamThread(context: context, store: store, active: true, established: false) }
+        window.rootViewController = UIHostingController(rootView: thread.talosLanguage()
+            .environment(\.scenePhase, .active).preferredColorScheme(.light))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; previous?.makeKey() }
+        try await Task.sleep(for: .seconds(1))
+        let prompt = "请帮我检查一下移动端的布局。"
+        store.setText(prompt)
+        await store.send()
+        let deadline = ContinuousClock.now + .seconds(45)
+        while store.snapshot?.activeTurnID == nil {
+            guard ContinuousClock.now < deadline, store.timelineFailure == nil,
+                  store.actionFailure == nil else { throw Failure.execution }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(store.replyProgress, .thinking)
+        XCTAssertEqual((store.snapshot?.messages.filter { $0.role == .user && $0.text == prompt }.count ?? 0)
+                       + (store.outgoingText == prompt ? 1 : 0), 1)
+        try save(window, page: "team-thinking", run: run)
+        while store.snapshot?.completedTurnIDs.isEmpty != false {
+            guard ContinuousClock.now < deadline, store.timelineFailure == nil else { throw Failure.execution }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(store.outgoingText)
+        XCTAssertNil(store.replyProgress)
+        XCTAssertEqual(store.snapshot?.messages.filter { $0.role == .user && $0.text == prompt }.count, 1)
+        XCTAssertTrue(store.snapshot?.messages.contains { $0.role == .assistant && !$0.text.isEmpty } == true)
+        try save(window, page: "team-replied", run: run)
+
+        // Submit outside the view model, like a second client. Only the
+        // foreground subscription can discover this new turn while idle.
+        let service = try XCTUnwrap(context.service)
+        let second = try await service.sendAgent(agentID: member.id, text: "再帮我检查一次。", requestID: UUID().uuidString.lowercased())
+        let limit = ContinuousClock.now + .seconds(40)
+        while store.snapshot?.completedTurnIDs.contains(second.turn.turnID) != true {
+            guard ContinuousClock.now < limit, store.timelineFailure == nil else { throw Failure.execution }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        XCTAssertEqual(store.snapshot?.messages.filter { $0.role == .user }.count, 2)
+        XCTAssertNil(store.replyProgress)
+        try await Task.sleep(for: .milliseconds(400))
+        try save(window, page: "team-incoming", run: run)
     }
 
     func render<Content: View>(_ page: String, run: String, @ViewBuilder content: () -> Content) async throws {

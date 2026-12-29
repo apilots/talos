@@ -91,6 +91,20 @@ extension TranscriptTests {
 }
 
 extension TranscriptTests {
+    @Test func subagentReportsStayOutsideUserHistoryAndAnswerActions() {
+        let report = SessionMessage(id: "report", role: .subagentReport, text: "Progress", turnID: "t")
+        let answer = SessionMessage(id: "answer", role: .assistant, text: "Done", turnID: "t",
+                                    isFinalAnswer: true, isLastFinalAnswer: true)
+        let snapshot = SessionSnapshot(messages: [report, answer], completedTurnIDs: ["t"],
+                                       processTimings: ["t": .init(outcome: .worked)])
+        let items = TranscriptItem.ordered(snapshot)
+        #expect(items == [.message(report), .message(answer)])
+        #expect(TranscriptItem.replyStarts(items) == ["message:answer"])
+        #expect(snapshot.messages.filter { $0.role == .user }.isEmpty)
+        #expect(!report.showsAnswerActions(in: snapshot))
+        #expect(answer.showsAnswerActions(in: snapshot))
+    }
+
     @Test func actionsRequireLastAnswerAndSuccessfulTurn() {
         func answer(_ text: String, last: Bool = true) -> SessionMessage {
             SessionMessage(id: "a", role: .assistant, text: text, turnID: "t",

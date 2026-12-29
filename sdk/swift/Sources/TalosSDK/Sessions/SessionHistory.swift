@@ -56,12 +56,8 @@ struct HistoryPage: Decodable {
     struct Turn: Decodable {
         struct Result: Decodable {
             struct Output: Decodable {
-                struct Failure: Decodable {
-                    struct ErrorCode: Decodable { let code: String? }
-                    let error: ErrorCode?
-                }
                 let messages: [WireMessage]
-                var failure: Failure? = nil
+                var failure: TurnError? = nil
                 var metrics: GatewaySchema.AgentRunMetrics? = nil
             }
             let status: String
@@ -69,6 +65,7 @@ struct HistoryPage: Decodable {
         }
         let identity: TurnIdentity
         var notices: [PrimaryNotice]? = nil
+        var pendingSteering: [WireMessage]? = nil
         let completedEventSeq: UInt64
         let result: Result
     }
@@ -88,6 +85,7 @@ struct ActiveResponse: Decodable {
         var metrics: GatewaySchema.AgentRunMetrics? = nil
         let lastEventId: String
         var notices: [PrimaryNotice]? = nil
+        var pendingSteering: [WireMessage]? = nil
         var lastSequence: UInt64? = nil
         let lastEventSeq: UInt64
     }
@@ -103,6 +101,7 @@ struct SessionProjection {
     let history: [SessionMessage]
     let completedCompaction: SessionCompaction?
     let processTimings: [String: TurnProcessTiming]
+    let turnFailures: [String: TurnFailureReason]
     let executions: [TurnExecution]
     let pendingAction: PendingAction?
     let cancelling: Bool
@@ -113,6 +112,7 @@ struct SessionProjection {
     var activeID: String?
     var waiting: Bool
     var live: [WireMessage]
+    var pendingSteering: [WireMessage]
     var liveMetrics: GatewaySchema.AgentRunMetrics?
     var cursor: String?
     var sequence: UInt64
@@ -132,11 +132,21 @@ struct SessionProjection {
         historyGeneration = page.historyGeneration
         olderCursor = page.nextCursor
         self.completed = ordered.map(\.identity.turnId)
+        self.turnFailures = ordered.reduce(into: [:]) { failures, turn in
+            let failed = turn.notices?.compactMap { $0.event.data?.notice.content.outcome }
+                .last(where: { $0.kind == "failed" })
+            guard turn.result.status == "failed" || failed != nil else { return }
+            let reasons = [turn.result.result.failure?.reason, failed?.error?.reason].compactMap { $0 }
+            // A generic Primary decision failure can accompany a concrete provider error.
+            let specific = reasons.first { ![.missingDecision, .invalidRequest, .unknown].contains($0) }
+            failures[turn.identity.turnId] = specific ?? reasons.first(where: { $0 == .missingDecision })
+                ?? reasons.first(where: { $0 != .unknown }) ?? .unknown
+        }
         self.processTimings = ordered.reduce(into: [:]) { timings, turn in
             let output = turn.result.result
             timings[turn.identity.turnId] = TurnProcessTiming.project(
                 output.messages, metrics: output.metrics, status: turn.result.status,
-                interrupted: output.failure?.error?.code == "cancelled"
+                interrupted: output.failure?.reason == .cancelled
             )
         }
         self.executions = ordered.compactMap { turn in
@@ -150,6 +160,8 @@ struct SessionProjection {
             let id = turn.identity.turnId
             let output = turn.result.result
             var messages = try WireMessage.project(output.messages, turn: id, metrics: output.metrics)
+            messages += try WireMessage.steeringRows(turn.pendingSteering ?? [], turn: id,
+                                                     excluding: output.messages, ended: true)
             if turn.result.status == "failed" {
                 messages.append(SessionMessage(id: "status:\(id)", role: .system, parts: [.turnFailed], turnID: id))
             }
@@ -183,6 +195,7 @@ struct SessionProjection {
             pendingAction = nil
         }
         live = running?.messages ?? []
+        pendingSteering = running?.pendingSteering ?? []
         liveMetrics = running?.metrics
         sequence = running?.lastEventSeq ?? stable
         cursor = sequence == 0 ? nil : running?.lastEventId ?? page.lastStableEventId
@@ -191,6 +204,7 @@ struct SessionProjection {
     var snapshot: SessionSnapshot {
         get throws {
             let tail = try WireMessage.project(live, turn: activeID, metrics: liveMetrics)
+            let pending = try WireMessage.steeringRows(pendingSteering, turn: activeID, excluding: live, ended: false)
             var timings = processTimings
             if let activeID {
                 timings[activeID] = TurnProcessTiming.project(live, metrics: liveMetrics, status: "running")
@@ -201,13 +215,14 @@ struct SessionProjection {
             ) {
                 activity.append(current)
             }
-            return SessionSnapshot(messages: history + tail, activeTurnID: activeID,
+            return SessionSnapshot(messages: history + tail + pending, activeTurnID: activeID,
                                    waitingForInput: waiting, lastEventID: cursor, completedTurnIDs: completed,
                                    executions: activity, pendingAction: pendingAction,
                                    historyGeneration: historyGeneration, olderCursor: olderCursor,
                                    acceptsSteering: acceptsSteering, queueRevision: queueRevision,
                                    agentReceipts: agentReceipts, processTimings: timings,
-                                   compaction: WireMessage.latestCompaction(in: live, live: true) ?? completedCompaction)
+                                   compaction: WireMessage.latestCompaction(in: live, live: true) ?? completedCompaction,
+                                   turnFailures: turnFailures)
         }
     }
 }
@@ -366,18 +381,19 @@ struct WireMessage: Decodable {
         return result
     }
 
-    func visible(turn: String?) throws -> SessionMessage? {
+    func visible(turn: String?, steering: SteeringStatus? = nil) throws -> SessionMessage? {
         guard turn == turnId else { throw ServiceError.invalidResponse }
         let displayRole: SessionMessage.Role
         switch role {
-        case "user": displayRole = .user
+        case "user": displayRole = Self.isSubagentReport(messageId) ? .subagentReport : .user
         case "agent": displayRole = .assistant
         default: return nil
         }
         let parts = blocks.compactMap(visiblePart)
         guard !parts.isEmpty else { return nil }
         return SessionMessage(id: SessionMessage.projectedID(turnID: turnId, messageID: messageId), role: displayRole,
-                              parts: parts, turnID: turnId, mode: role == "user" ? blocks.compactMap(\.content.mode).first : nil)
+                              parts: parts, turnID: turnId, mode: displayRole == .user ? blocks.compactMap(\.content.mode).first : nil,
+                              steering: steering)
     }
 }
 

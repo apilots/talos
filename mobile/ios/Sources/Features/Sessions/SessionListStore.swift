@@ -104,6 +104,9 @@ final class SessionListStore {
                 guard scope.drafts.isCurrent else { return }
                 // Only a matching server acknowledgement changes the displayed pin.
                 if pinned { pinnedIDs.insert(row.id) } else { pinnedIDs.remove(row.id) }
+            case .rename(let title):
+                guard row.title == selected.title else { throw ServiceError.invalidRequest }
+                _ = try await manager.renameSession(title, sessionID: row.id, projectID: row.projectID)
             case .delete:
                 try await manager.deleteSession(sessionID: row.id)
                 guard scope.drafts.isCurrent else { return }

@@ -1,12 +1,13 @@
 import TalosModels
 
 extension SessionSnapshot {
-    // A turn starts with its prompt. Subsequent user messages within that
-    // same turn are steering inputs, including ones sent from another client.
     var activeSteerIDs: Set<String> {
         guard let activeTurnID else { return [] }
-        return Set(messages.lazy.filter { $0.turnID == activeTurnID && $0.role == .user }
-            .dropFirst().map(\.id))
+        return Set(messages.compactMap { message in
+            guard message.turnID == activeTurnID, message.role == .user,
+                  case .pending = message.steering else { return nil }
+            return message.id
+        })
     }
 
     /// Merge only a contiguous window from the same generation. Older pages never own the live tail.
@@ -29,7 +30,8 @@ extension SessionSnapshot {
             acceptsSteering: acceptsSteering, queueRevision: queueRevision,
             agentReceipts: page.agentReceipts.filter { included.contains($0.turnID) } + agentReceipts,
             processTimings: processTimings.merging(page.processTimings.filter { included.contains($0.key) }) { current, _ in current },
-            compaction: compaction
+            compaction: compaction,
+            turnFailures: turnFailures.merging(page.turnFailures.filter { included.contains($0.key) }) { current, _ in current }
         )
     }
 }

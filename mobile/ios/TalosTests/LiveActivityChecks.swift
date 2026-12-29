@@ -69,6 +69,10 @@ extension LiveConnectionsTests {
         if try await gateway.automation(sessionID: goalID).goal?.status == .active {
             _ = try await gateway.executeAutomation(sessionID: goalID, action: .pauseGoal(goal.id))
         }
+        try await checkSteering(scope: scope, gateway: gateway, model: model, run: run)
+    }
+
+    func checkSteering(scope: SessionScope, gateway: GatewayClient, model: SessionModel, run: String) async throws {
         let previous = try await gateway.sessionMessageSendPolicy()
         try await gateway.updateMessagePolicy(.steer, replacing: previous)
         do {
@@ -91,20 +95,58 @@ extension LiveConnectionsTests {
         let active = ConversationStore(scope: scope, session: session)
         let observation = Task { await active.observe() }
         defer { observation.cancel() }
-        let limit = ContinuousClock.now + .seconds(20)
-        while active.followUpRoute != .steer && ContinuousClock.now < limit {
-            try await Task.sleep(for: .milliseconds(200))
-            if active.snapshot?.acceptsSteering == true { await active.refreshFollowUps() }
+        // Submit after the first request has begun streaming, so it cannot consume either input.
+        let streamingLimit = ContinuousClock.now + .seconds(60)
+        while active.snapshot?.messages.contains(where: { $0.role == .assistant && !$0.text.isEmpty }) != true {
+            guard ContinuousClock.now < streamingLimit else { throw ActivityFailure.timeout }
+            try await Task.sleep(for: .milliseconds(100))
         }
+        let limit = ContinuousClock.now + .seconds(20)
+        await active.refreshFollowUps()
         active.setText("请改用中文序号展示。")
         guard active.followUpRoute == .steer, active.canSend else { throw ActivityFailure.admission }
         await active.send()
-        guard case .steered = active.followUpReceipt else { throw ActivityFailure.admission }
-        observation.cancel()
-        print("PASS live steering receipt")
-        try await render("turn-steered", run: run) {
-            NavigationStack { SessionConversationView(store: active, lastActivity: session.lastActivity) }
+        guard case .steered(let first) = active.followUpReceipt, let turn = active.snapshot?.activeTurnID else {
+            throw ActivityFailure.admission
         }
+        observation.cancel()
+        let request = TurnSubmission(sessionID: id, requestID: UUID().uuidString.lowercased(),
+                                     text: "请按页面分组。", followUpTurnID: turn)
+        guard case .steered(let second) = try await gateway.followUp(request, route: .steer) else {
+            throw ActivityFailure.admission
+        }
+        let reopened = ConversationStore(scope: scope, session: session)
+        let listener = Task { await reopened.observe() }
+        defer { listener.cancel() }
+        while reopened.snapshot == nil && ContinuousClock.now < limit {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let pending = reopened.snapshot?.messages.filter { $0.steering != nil && $0.turnID == turn } ?? []
+        guard pending.map(\.steering) == [.pending(messageID: first), .pending(messageID: second)] else {
+            throw ActivityFailure.admission
+        }
+        print("PASS live steering receipt and ordered restore")
+        try await render("turn-steered", run: run) {
+            NavigationStack { SessionConversationView(store: reopened, lastActivity: session.lastActivity) }
+        }
+        // Keep a second observer attached to verify the remote withdrawal notice.
+        let observer = ConversationStore(scope: scope, session: session)
+        let watching = Task { await observer.observe() }
+        defer { watching.cancel() }
+        while observer.snapshot == nil && ContinuousClock.now < limit {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard observer.snapshot?.activeSteerIDs.count == 2 else { throw ActivityFailure.admission }
+        reopened.setText("保留这份草稿")
+        await reopened.steering.withdraw(pending[0], in: reopened)
+        while observer.snapshot?.activeSteerIDs.contains(pending[0].id) == true && ContinuousClock.now < limit {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard reopened.draft.text == "保留这份草稿",
+              observer.snapshot?.messages.contains(where: { $0.id == pending[0].id }) == false,
+              observer.snapshot?.activeSteerIDs == [pending[1].id] else { throw ActivityFailure.admission }
+        reopened.setText("")
+        print("PASS live steering withdrawal and draft preservation")
         if let turn = try await gateway.snapshot(sessionID: id).activeTurnID {
             try await gateway.interrupt(sessionID: id, turnID: turn)
             let end = ContinuousClock.now + .seconds(12)

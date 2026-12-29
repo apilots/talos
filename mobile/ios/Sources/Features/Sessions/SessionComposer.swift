@@ -13,6 +13,8 @@ struct SessionComposer: View {
     var memberName: String?
     var contactPeers: (() -> Void)?
     var established = true
+    var stopAction: (() -> Void)?
+    var cancelling = false
     @State private var showingCamera = false
     @State private var showingPlugins = false
     @State private var isComposing = false
@@ -23,6 +25,7 @@ struct SessionComposer: View {
     @Environment(\.scenePhase) private var phase
 
     private var placeholder: LocalizedStringKey {
+        if let progress = store.replyProgress, memberName != nil || store.followUpRoute == nil { return LocalizedStringKey(progress.label) }
         if let memberName { return "发消息给 \(memberName)" }
         switch store.draft.mode {
         case .goal: return "描述要达成的目标…"
@@ -31,7 +34,7 @@ struct SessionComposer: View {
             switch store.followUpRoute {
             case .queue: return "排队发送下一条消息…"
             case .steer: return "补充当前任务…"
-            case nil: return "发送给 Talos…"
+            case nil: return "发送给 \(store.providerName)…"
             }
         }
     }
@@ -102,7 +105,11 @@ struct SessionComposer: View {
                         Text(verbatim: modelLabel)
                             .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                             .minimumScaleFactor(0.85).truncationMode(.middle)
-                        Image(systemName: "chevron.down").font(.caption2)
+                        if store.creating && store.catalogLoading && !store.sending {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "chevron.down").font(.caption2)
+                        }
                     }.frame(minHeight: 44)
                 }
                 .disabled(store.sending || !established)
@@ -133,7 +140,11 @@ struct SessionComposer: View {
                     .accessibilityIdentifier("session.permissions")
                     .disabled(store.sending)
                 }
-                sendButton
+                if let stopAction, !store.canSend, !store.sending, !isComposing {
+                    stopButton(stopAction)
+                } else {
+                    sendButton
+                }
             }
             .buttonStyle(.plain)
             .foregroundStyle(TalosPalette.dim)
@@ -209,6 +220,23 @@ struct SessionComposer: View {
         }
     }
 
+    private func stopButton(_ stop: @escaping () -> Void) -> some View {
+        let busy = store.interrupting || cancelling
+        return Button(action: stop) {
+            ZStack {
+                Circle().fill(TalosPalette.blue).frame(width: 38, height: 38)
+                if busy {
+                    ProgressView().tint(TalosPalette.base).controlSize(.small)
+                } else {
+                    RoundedRectangle(cornerRadius: 3).fill(TalosPalette.base).frame(width: 14, height: 14)
+                }
+            }.frame(width: 44, height: 44).contentShape(Circle())
+        }
+        .accessibilityLabel(busy ? Text("正在停止") : Text("停止执行"))
+        .accessibilityIdentifier("team.chat.stop")
+        .disabled(busy || store.syncing || store.approval.submitting)
+    }
+
     private var sendButton: some View {
         Button(action: submit) {
             Group {
@@ -236,6 +264,9 @@ struct SessionComposer: View {
             let name = preferences.selected.name.isEmpty ? talosLocalized("默认", locale: locale) : preferences.selected.name
             return [name, preferences.effort.map(effortLabel)]
                 .compactMap { $0 }.joined(separator: " · ")
+        }
+        if store.catalogLoading && !store.sending {
+            return talosLocalized("正在加载模型…", locale: locale)
         }
         guard let model = store.draft.model else {
             return store.provider == "kernel" ? talosLocalized("默认", locale: locale) : talosLocalized("\(store.providerName) · 默认", locale: locale)

@@ -43,9 +43,11 @@ private actor ProjectFixture: SessionServing, SessionHistoryServing, SessionMana
                      providerKind: row.providerKind, projectID: row.projectID)
     }
 
+    private(set) var titleWrites: [String] = []
     func renameSession(_ title: String, sessionID: String, projectID: String?) async throws -> String {
         guard sessionID == row.id, projectID == row.projectID else { throw ServiceError.forbidden }
         if failWrite { throw ServiceError.network }
+        titleWrites.append(title)
         return title.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -189,6 +191,40 @@ struct ProjectSessionTests {
         let ids = await service.forkIDs
         try #require(ids.count == 3)
         #expect(ids[0] == ids[1] && ids[1] != ids[2])
+    }
+
+    @Test func previewUsesLatestVisibleMessagesInOrder() {
+        let page = SessionSnapshot(messages: [
+            .init(id: "old", role: .user, text: "Old prompt"),
+            .init(id: "first", role: .assistant, text: "Done"),
+            .init(id: "file", role: .user, parts: [.file]),
+            .init(id: "status", role: .system, text: "Notice"),
+            .init(id: "last", role: .assistant, text: "Checked"),
+            .init(id: "blank", role: .assistant, text: "  ")
+        ])
+        #expect(page.previewMessages.map(\.id) == ["first", "file", "last"])
+    }
+
+    @Test func listRenameRejectsStaleTitlesAndWaitsForServerReadback() async {
+        var source = scope
+        source.management = service
+        let home = SessionListStore(scope: source)
+        await home.loadProjects()
+        await home.reload()
+        let stale = SessionSummary(id: "s", title: "Old", lastActivity: .now,
+                                   hasActiveTurn: false, providerKind: "kernel", projectID: "p")
+        await home.change(stale, .rename("Stale"))
+        #expect(await service.titleWrites.isEmpty)
+        #expect(home.managementFailure != nil)
+        await service.setWriteFailure(true)
+        await home.change(service.row, .rename("Rejected"))
+        #expect(home.results.first?.title == "Plan")
+        #expect(home.managementFailure != nil)
+        await service.setWriteFailure(false)
+        await home.change(service.row, .rename("Review"))
+        #expect(await service.titleWrites == ["Review"])
+        #expect(home.managementFailure == nil)
+        #expect(home.results.first?.title == "Plan")
     }
 
     @Test func pinChangesSurviveFailedPinReadsUntilRecovery() async throws {

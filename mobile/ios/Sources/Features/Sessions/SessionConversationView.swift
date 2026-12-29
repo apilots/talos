@@ -21,7 +21,6 @@ struct SessionConversationView: View {
     @State private var forkedSession: SessionSummary?
     @State private var newConversation = false
     @State private var previewID: FilePreviewTarget?
-    @State private var readingItem: String?
     @State private var readingHistory: Task<Void, Never>?
     @State private var dock: ActivityDock
     @State private var navigation: ChildNavigation
@@ -61,7 +60,7 @@ struct SessionConversationView: View {
                                  provider: store.provider, project: store.projectID)
         VStack(spacing: 0) {
             header
-            if store.creating {
+            if store.creating && !store.sending && store.draft.pendingTurnID == nil {
                 welcome
             } else {
                 transcript
@@ -71,7 +70,7 @@ struct SessionConversationView: View {
             // A read-only child has no composer. Even an empty padded footer
             // would paint over the transcript inside the sheet's safe area.
             if store.child == nil || store.timelineFailure != nil {
-                conversationFooter(visible: !key.background)
+                ConversationFooter { conversationFooter(visible: !key.background) }
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
@@ -117,6 +116,7 @@ struct SessionConversationView: View {
             if let id = store.sessionID {
                 SessionPreferencesView(scope: store.scope, sessionID: id, provider: store.provider,
                                        locked: store.snapshot == nil || store.snapshot?.activeTurnID != nil,
+                                       reader: store.preferenceReader, initial: preferences,
                                        onModelResult: { store.composerResponse = $0 }) {
                     preferences = $0
                     store.updateAttachmentKinds($0.selected.attachmentKinds)
@@ -125,10 +125,10 @@ struct SessionConversationView: View {
                 SessionModelSheet(store: store)
             }
         }
-        .task(id: key.background || choosingModel ? nil : store.sessionID) {
-            guard store.child == nil, !key.background, !choosingModel, let id = store.sessionID,
+        .task(id: key.background ? nil : store.sessionID) {
+            guard store.child == nil, !key.background, let id = store.sessionID,
                   let service = store.scope.service as? any SessionPreferencesServing else { return }
-            let current = try? await service.sessionPreferences(sessionID: id, provider: store.provider)
+            let current = try? await store.preferenceReader.read(service, sessionID: id, provider: store.provider)
             if !Task.isCancelled, store.sessionID == id, let current {
                 preferences = current
                 store.updateAttachmentKinds(current.selected.attachmentKinds)
@@ -358,18 +358,22 @@ struct SessionConversationView: View {
                         UserMessageView(message: message, store: store, preview: $previewID)
                     }
                 }
-                if let text = store.submittedText { UserBubble(text: text, mode: store.submittedMode) }
-                if store.snapshot == nil && store.timelineFailure == nil {
-                    ProgressView().frame(maxWidth: .infinity)
+                if let text = store.outgoingText {
+                    UserBubble(text: text, mode: store.submittedMode)
                 }
+                if let progress = store.replyProgress {
+                    ReplyProgressIndicator(progress: progress)
+                        .accessibilityIdentifier("session.replyProgress")
+                }
+                Color.clear.frame(height: 1).id(TranscriptViewport.end)
             }
-            .scrollTargetLayout()
+            .transcriptTargets()
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
         }
-        .modifier(TranscriptAnchor())
-        .scrollPosition(id: $readingItem)
-        .scrollDismissesKeyboard(.interactively)
+        .modifier(TranscriptViewport(loaded: store.snapshot != nil || store.replyProgress != nil,
+                                     outgoing: store.outgoingText,
+                                     failed: store.timelineFailure != nil))
         .accessibilityIdentifier("session.transcript")
     }
 
@@ -411,11 +415,10 @@ struct SessionConversationView: View {
             retryLine(failure) { store.refresh() }
         } else if store.draft.failed == true {
             Text("本次执行未能启动。请在电脑端重试，或修改消息后重新发送。").font(.footnote).foregroundStyle(.secondary)
-        } else if store.draft.pendingTurnID != nil {
-            Text("正在确认送达状态…").font(.footnote).foregroundStyle(.secondary)
-        } else if store.draft.pending != nil && !store.sending {
+        } else if store.draft.pending != nil && store.draft.pendingTurnID == nil && !store.sending {
             Text("送达状态未确认，重试会沿用原消息。").font(.footnote).foregroundStyle(.secondary)
         }
+        SteeringFeedback(actions: store.steering)
         if let message = store.commandReceipt {
             Label(LocalizedStringKey(message), systemImage: "checkmark.circle").font(.footnote)
         }
@@ -449,16 +452,6 @@ struct SessionConversationView: View {
         }.font(.footnote)
     }
 
-}
-/// Keep short threads under the header and open long threads at their newest message.
-struct TranscriptAnchor: ViewModifier {
-    @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 18, *) {
-            content.defaultScrollAnchor(.bottom).defaultScrollAnchor(.top, for: .alignment)
-        } else {
-            content.defaultScrollAnchor(.bottom)
-        }
-    }
 }
 private struct ApprovalViewport<Content: View>: View {
     let limit: CGFloat

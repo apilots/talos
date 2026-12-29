@@ -11,6 +11,7 @@ struct TeamChatActivity: View {
     @Binding var delegations: [AgentDelegation]
     @Binding var failure: String?
     let established: Bool
+    @State private var cancelling: AgentDelegation?
     @Environment(\.sessionReady) private var ready
 
     var body: some View {
@@ -19,7 +20,7 @@ struct TeamChatActivity: View {
                 TeamMemberLabel(member: context.member)
                 Text(verbatim: context.member.description).font(.subheadline).foregroundStyle(.secondary)
                 TeamChatDelegations(context: context, items: $delegations, failure: $failure,
-                                    active: ready && established)
+                                    active: ready && established, cancelling: $cancelling)
                 NavigationLink { TeamChatWork(context: context) } label: {
                     Label("工作记录", systemImage: "briefcase").frame(minHeight: 44)
                 }
@@ -141,13 +142,19 @@ struct TeamChatDelegations: View {
     let active: Bool
     @State private var revision = 0
     @State private var confirmation: AgentDelegation?
-    @State private var cancelling: AgentDelegation?
+    @Binding var cancelling: AgentDelegation?
+    var compact = false
     @Environment(\.sessionReady) private var ready
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let failure { Button(LocalizedStringKey(failure)) { revision += 1 }.font(.footnote) }
-            ForEach(items) { item in
+            if compact {
+                ForEach(items) { item in
+                    approvals(item)
+                }
+            }
+            ForEach(compact ? [] : items) { item in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         if let owner = context.peers.first(where: { $0.id == item.agentID }) {
@@ -159,11 +166,7 @@ struct TeamChatDelegations: View {
                         Text(!item.waitingSessionIDs.isEmpty ? "待确认" : item.queued ? "排队中" : "执行中")
                             .font(.footnote).foregroundStyle(TalosPalette.gold)
                     }
-                    ForEach(item.waitingSessionIDs, id: \.self) { id in
-                        NavigationLink { DelegatedWork(context: context, sessionID: id) } label: {
-                            Label("任务详情", systemImage: "checkmark.shield").frame(minHeight: 44)
-                        }.accessibilityIdentifier("team.chat.approval.\(id)")
-                    }
+                    approvals(item)
                     Button("停止这项任务", role: .destructive) { confirmation = item }
                         .font(.footnote).frame(minHeight: 44).disabled(!active || cancelling != nil)
                 }.padding(14).background(TalosPalette.panel, in: RoundedRectangle(cornerRadius: 17))
@@ -202,6 +205,14 @@ struct TeamChatDelegations: View {
             } catch {
                 failure = context.scope.explain(error, fallback: "无法确认是否已停止，请检查任务状态。")
             }
+        }
+    }
+
+    private func approvals(_ item: AgentDelegation) -> some View {
+        ForEach(item.waitingSessionIDs, id: \.self) { id in
+            NavigationLink { DelegatedWork(context: context, sessionID: id) } label: {
+                Label("任务详情", systemImage: "checkmark.shield").frame(minHeight: 44)
+            }.accessibilityIdentifier("team.chat.approval.\(id)")
         }
     }
 }

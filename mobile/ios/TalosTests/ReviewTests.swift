@@ -58,6 +58,22 @@ final class ReviewTests: XCTestCase {
     private let computer = "MacBook Pro"
     private let command = "pnpm exec playwright test navigation.spec.ts --project=mobile"
 
+    func testSessionActivityRows() async throws {
+        let running = SessionSummary(id: "build", title: "Review Android build", lastActivity: .now,
+                                     hasActiveTurn: true, providerKind: "kernel")
+        let idle = SessionSummary(id: "docs", title: "Update documentation", lastActivity: .now,
+                                  hasActiveTurn: false, providerKind: "kernel")
+        for english in [true, false] {
+            try await render("session-activity", english: english) {
+                ForEach([SessionListRow.Style.compact, .project, .search], id: \.self) { style in
+                    SessionListRow(session: running, project: nil, style: style, waiting: false)
+                    SessionListRow(session: idle, project: nil, style: style, waiting: false)
+                }
+                SessionListRow(session: running, project: nil, style: .project, waiting: true)
+            }
+        }
+    }
+
     func testAgentExchange() async throws {
         func member(_ id: String, shape: String, color: String) -> AgentMember {
             AgentMember(id: id, nodeID: "review", userID: "review", name: id, teamID: "studio",

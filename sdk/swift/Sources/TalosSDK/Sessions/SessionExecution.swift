@@ -1,4 +1,5 @@
 import TalosModels
+import TalosWire
 import Foundation
 
 /// Keep previews bounded and discard credential-bearing previews as a unit.
@@ -124,7 +125,21 @@ struct WireToolResult: Decodable {
         }
     }
 
+    private struct Collaboration: Decodable {
+        let summary: String?
+
+        init(from decoder: Decoder) throws {
+            guard case .sendMessage(let result)? = try? Wire.CollaborationToolResult(from: decoder),
+                  result.accepted else { summary = nil; return }
+            let toParent = result.turn.sessionId == result.subagent.parent.sessionId
+            let path = result.subagent.path
+            let title = toParent ? "Sent message to parent\nfrom: \(path)" : "Message accepted by \(path)"
+            summary = "\(title)\nsession: \(result.turn.sessionId)\nturn: \(result.turn.turnId)"
+        }
+    }
+
     private struct Item: Decodable {
+        let result: Collaboration?
         let type: String
         let text, stdout, status, path, content, fileId: String?
         let truncated: Bool?
@@ -142,6 +157,7 @@ struct WireToolResult: Decodable {
                 return value?.entries.map { entry in
                     [entry.public_name, entry.description].compactMap { $0 }.joined(separator: " · ")
                 }.joined(separator: "\n")
+            case "subagent_result": return result?.summary
             case "search_results": return matches?.map(\.display).joined(separator: "\n")
             case "web_reference":
                 return [title, source_domain, url, snippet].compactMap { $0 }.joined(separator: "\n")

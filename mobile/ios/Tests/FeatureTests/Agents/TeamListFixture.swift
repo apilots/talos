@@ -4,7 +4,9 @@ actor TeamListFixture: SessionServing, AgentTeamServing {
     let teams: [AgentTeam]
     let members: [AgentMember]
     let verified: SessionSummary?
-    let response: SessionSnapshot
+    private var response: SessionSnapshot
+    private let stream: AsyncThrowingStream<SessionSnapshot, Error>?
+    func setSnapshot(_ value: SessionSnapshot) { response = value }
     var requests: [TurnSubmission] = []
     var sendRequests: [(String, String, String)] = []
     var snapshots: [String] = []
@@ -13,7 +15,9 @@ actor TeamListFixture: SessionServing, AgentTeamServing {
     var error: ServiceError?
 
     init(teams: [AgentTeam] = [], members: [AgentMember] = [], verified: SessionSummary? = nil,
-         snapshot: SessionSnapshot = .init(messages: [])) {
+         snapshot: SessionSnapshot = .init(messages: []),
+         stream: AsyncThrowingStream<SessionSnapshot, Error>? = nil) {
+        self.stream = stream
         self.teams = teams
         self.members = members
         self.verified = verified
@@ -52,7 +56,7 @@ actor TeamListFixture: SessionServing, AgentTeamServing {
         return response
     }
     nonisolated func updates(sessionID: String, after: String?) -> AsyncThrowingStream<SessionSnapshot, Error> {
-        AsyncThrowingStream { $0.finish() }
+        stream ?? AsyncThrowingStream { $0.finish() }
     }
 
     func providers() -> [AgentProvider] { [.init(id: "kernel", name: "Talos")] }

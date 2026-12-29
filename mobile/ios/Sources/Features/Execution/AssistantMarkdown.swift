@@ -16,8 +16,28 @@ package struct AssistantMarkdown: View, Equatable {
     package init(_ source: String) { self.source = source }
 
     package var body: some View {
+        if let lines = AssistantText.simpleLines(source) {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(lines.indices, id: \.self) { index in
+                    let line = lines[index]
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        if let marker = line.marker {
+                            Text(verbatim: marker).frame(minWidth: 17, alignment: .trailing)
+                        }
+                        Text(verbatim: line.text).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .font(.callout).foregroundStyle(TalosPalette.ink).lineSpacing(4)
+            .textSelection(.enabled)
+        } else {
+            richContent
+        }
+    }
+
+    private var richContent: some View {
         let blocks = AssistantText.blocks(source)
-        VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 12) {
             ForEach(blocks.indices, id: \.self) { index in
                 switch blocks[index] {
                 case .markdown(let text):

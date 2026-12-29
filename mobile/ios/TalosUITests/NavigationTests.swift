@@ -370,6 +370,47 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(button("session.swarm.board").waitForExistence(timeout: 4))
     }
 
+    func testTeamScrollAndStop() throws {
+        try start()
+        try tap("sessions.agents")
+        let team = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "teams.team.")).firstMatch
+        XCTAssertTrue(team.waitForExistence(timeout: 15))
+        team.tap()
+        try tap("teams.member.nova")
+        let last = app.staticTexts["最后一项要检查什么？"].firstMatch
+        let jump = button("session.jumpToLatest")
+        XCTAssertTrue(last.waitForExistence(timeout: 15))
+        capture("touch-team-open")
+        XCTAssertTrue(last.isHittable)
+        XCTAssertFalse(jump.isHittable)
+        app.swipeDown()
+        capture("touch-team-history")
+        try tap("session.jumpToLatest")
+        capture("touch-team-bottom")
+        XCTAssertTrue(last.isHittable)
+        XCTAssertFalse(jump.isHittable)
+        app.swipeDown()
+        app.navigationBars.buttons.firstMatch.tap()
+        try tap("teams.member.nova")
+        XCTAssertTrue(last.waitForExistence(timeout: 15))
+        capture("touch-team-reopen")
+        XCTAssertTrue(last.isHittable)
+        let input = app.descendants(matching: .any)["team.chat.input"].firstMatch
+        input.tap()
+        input.typeText("Check mobile")
+        try tap("team.chat.send")
+        let stop = button("team.chat.stop")
+        XCTAssertTrue(stop.waitForExistence(timeout: 15))
+        capture("touch-team-busy")
+        try tap("team.chat.stop")
+        let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@",
+                                                        "停止执行", "team.chat.stop")).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 4))
+        confirm.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 15))
+        capture("touch-team-interrupted")
+    }
+
     func testAgentTeams() throws {
         try start()
         try tap("sessions.agents")
@@ -581,9 +622,13 @@ final class NavigationTests: XCTestCase {
         rows.firstMatch.press(forDuration: 1)
         capture("touch-long-press")
         XCTAssertFalse(button("删除").exists)
-        XCTAssertFalse(button("置顶").exists)
-        XCTAssertFalse(button("复制会话 ID").exists)
-        XCTAssertTrue(row.exists)
+        XCTAssertTrue(button("置顶").waitForExistence(timeout: 4))
+        XCTAssertTrue(button("复制会话 ID").exists)
+        try tap("重命名")
+        let previewAlert = app.alerts.firstMatch
+        XCTAssertTrue(previewAlert.textFields.firstMatch.waitForExistence(timeout: 4))
+        previewAlert.buttons["取消"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 4))
         row.tap()
         XCTAssertTrue(app.staticTexts["TalosTest"].firstMatch.waitForExistence(timeout: 10))
         try tap("更多")

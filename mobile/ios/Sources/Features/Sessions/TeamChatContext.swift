@@ -57,6 +57,9 @@ struct TeamChatContext {
               !sessionID.isEmpty, sessionID == member.conversationSessionID else {
             throw ServiceError.invalidResponse
         }
+        // These independent metadata reads share the same account and Computer.
+        // Fetch the transcript only after both have validated their bindings.
+        async let binding = service.verifyAgentSession(agentID: member.id, sessionID: sessionID)
         let current = try await service.agentMember(agentID: member.id)
         guard current.id == member.id, current.nodeID == team.nodeID, current.teamID == team.id,
               current.userID == member.userID, current.conversationSessionID == sessionID,
@@ -64,7 +67,9 @@ struct TeamChatContext {
               current.enabled == member.enabled, current.available == member.available,
               scope.drafts.isCurrent else { throw ServiceError.invalidResponse }
         try Task.checkCancellation()
-        let result = try await service.verifyAgentSession(agentID: member.id, sessionID: sessionID)
+        let result = try await binding
+        try Task.checkCancellation()
+        guard scope.drafts.isCurrent else { throw CancellationError() }
         if let result {
             guard result.id == sessionID, result.providerKind == member.providerKind, result.projectID == nil else {
                 throw ServiceError.invalidResponse
