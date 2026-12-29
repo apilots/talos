@@ -31,7 +31,12 @@ pub(super) async fn run_worktree(
 async fn setup_bare_remote(root: &Path, repo: &Path) -> std::path::PathBuf {
     let bare = root.join("origin.git");
     tokio::fs::create_dir_all(&bare).await.unwrap();
-    git(&bare, &["init", "--bare"]).await.unwrap();
+    git(
+        &bare,
+        &["init", "--bare", "--initial-branch=main", "--template="],
+    )
+    .await
+    .unwrap();
     git(repo, &["remote", "add", "origin", bare.to_str().unwrap()])
         .await
         .unwrap();
@@ -65,10 +70,25 @@ async fn worktree_creation_honors_custom_prefix_custom_root_and_fetch_before_cre
         .await
         .unwrap();
     git(&pusher, &["add", "remote.txt"]).await.unwrap();
-    git(&pusher, &["commit", "-m", "remote commit"])
+    git(
+        &pusher,
+        &[
+            "-c",
+            "user.name=Tester",
+            "-c",
+            "user.email=tester@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "remote commit",
+        ],
+    )
+    .await
+    .unwrap();
+    git(&pusher, &["push", "origin", "HEAD:main"])
         .await
         .unwrap();
-    git(&pusher, &["push", "origin", "HEAD"]).await.unwrap();
 
     let custom_root = root.join("custom-wt-root");
     let config_store = Arc::new(InMemoryLlmConfigStore::new(Default::default()));
@@ -255,9 +275,22 @@ async fn inventory_remove_rejects_unmerged_detached_subdirectory_and_preserves_o
         .await
         .unwrap();
     git(&unmerged_wt, &["add", "new.txt"]).await.unwrap();
-    git(&unmerged_wt, &["commit", "-m", "unmerged work"])
-        .await
-        .unwrap();
+    git(
+        &unmerged_wt,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.test",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "unmerged work",
+        ],
+    )
+    .await
+    .unwrap();
     let no_dirs = HashMap::new();
     let err = service
         .remove_inventory_checkout(&unmerged_wt, None, &no_dirs)
