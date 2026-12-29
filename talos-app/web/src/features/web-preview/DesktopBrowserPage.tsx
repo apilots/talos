@@ -7,17 +7,23 @@ import { actionClasses } from "@/shared/ui/controlStyles";
 import { cn } from "@/shared/lib/cn";
 import { desktopBrowserRequest } from "./desktop-browser";
 import { parseBrowserAddress } from "./browser-address";
+import {
+  formatBrowserAddressForDisplay,
+  useDesktopBrowserPreferences,
+} from "@/shared/lib/browser-preferences";
 
 /** DOM geometry only. The real website remains isolated in an Electron native view. */
 export function DesktopBrowserPage({ tab, selected }: { tab: DesktopBrowserTab; selected: boolean }) {
   const { t } = useTranslation("webPreview");
   const sessionId = useAppStore(state => state.desktopBrowser?.sessionId);
   const hostError = useAppStore(state => state.desktopBrowser?.error);
-  const [address, setAddress] = useState(tab.url === "about:blank" ? "" : tab.url);
+  const { show_full_url: showFullUrl } = useDesktopBrowserPreferences();
+  const displayUrl = formatBrowserAddressForDisplay(tab.url, showFullUrl);
+  const [address, setAddress] = useState(displayUrl);
   const [error, setError] = useState(false);
   const editing = useRef(false);
   const viewport = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (!editing.current) setAddress(tab.url === "about:blank" ? "" : tab.url); }, [tab.url]);
+  useEffect(() => { if (!editing.current) setAddress(displayUrl); }, [displayUrl]);
   useEffect(() => {
     const element = viewport.current;
     if (!element || !sessionId || !selected) return;
@@ -58,7 +64,25 @@ export function DesktopBrowserPage({ tab, selected }: { tab: DesktopBrowserTab; 
           if (!url) { setError(true);return; }editing.current = false;act("navigate", url);
         }}>
           <Globe2 size={14} className="ml-3 shrink-0 text-muted" />
-          <input aria-label={t("address")} value={address} onFocus={() => { editing.current = true; }} onBlur={() => { editing.current = false; }} onChange={event => setAddress(event.target.value)} autoComplete="off" spellCheck={false} className="h-full min-w-0 flex-1 bg-transparent px-2 text-xs text-ink outline-none" />
+          <input
+            aria-label={t("address")}
+            title={tab.url === "about:blank" ? "" : tab.url}
+            value={address}
+            onFocus={() => {
+              editing.current = true;
+              const full = tab.url === "about:blank" ? "" : tab.url;
+              if (address === displayUrl && full !== displayUrl) setAddress(full);
+            }}
+            onBlur={() => {
+              editing.current = false;
+              const full = tab.url === "about:blank" ? "" : tab.url;
+              if (address === full) setAddress(displayUrl);
+            }}
+            onChange={event => setAddress(event.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            className="h-full min-w-0 flex-1 bg-transparent px-2 text-xs text-ink outline-none"
+          />
           <button type="submit" className={button} aria-label={t("go")}><ArrowRight size={15} /></button>
         </form>
       </div>

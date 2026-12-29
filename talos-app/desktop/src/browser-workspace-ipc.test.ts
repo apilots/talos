@@ -3,8 +3,22 @@ import type { DesktopAppServerController } from "./app-server-controller";
 const fixture = vi.hoisted(() => ({
   handlers: new Map<string, (...args:unknown[])=>Promise<unknown>>(),
   workspace: { accepts: vi.fn(), contextVersion: 0, unbind: vi.fn(), bind: vi.fn(), request: vi.fn() },
+  clearStorageData: vi.fn(() => Promise.resolve()),
+  clearCache: vi.fn(() => Promise.resolve()),
+  fromPartition: vi.fn(),
 }));
-vi.mock("electron", () => ({ ipcMain: { handle: (name:string, handler:(...args:unknown[])=>Promise<unknown>) => fixture.handlers.set(name,handler) }, BrowserWindow: {}, shell: {}, protocol: { handle: vi.fn() } }));
+vi.mock("electron", () => ({
+  ipcMain: { handle: (name:string, handler:(...args:unknown[])=>Promise<unknown>) => fixture.handlers.set(name,handler) },
+  BrowserWindow: {},
+  shell: {},
+  protocol: { handle: vi.fn() },
+  session: {
+    fromPartition: (partition: string) => {
+      fixture.fromPartition(partition);
+      return { clearStorageData: fixture.clearStorageData, clearCache: fixture.clearCache };
+    },
+  },
+}));
 vi.mock("./browser-host", () => ({ desktopBrowserHost: { workspace: fixture.workspace } }));
 import {desktopWindows} from "./desktop-window";
 import { protocol, type BaseWindow, type WebContentsView } from "electron";
@@ -100,4 +114,17 @@ it("returns a typed error when Electron cannot apply the icon", async () => {
     status: "error", error: { code: "internalError", message: expect.stringContaining("app icon") as unknown },
   });
   expect(console.error).toHaveBeenCalledExactlyOnceWith("Desktop IPC operation failed", failure);
+});
+
+it("clears managed browsing data for the authenticated account partition only", async () => {
+  const { invoke, request } = setup();
+  const credentials = { credential: { type: "existing_session_token", token: "fixture-token" } };
+  expect(await request(event, { kind: "clearBrowsingData", actorCredentials: credentials })).toEqual({
+    status: "success",
+    data: null,
+  });
+  expect(invoke).toHaveBeenCalledWith("user/current", {}, { actorCredentials: credentials });
+  expect(fixture.fromPartition).toHaveBeenCalledWith(expect.stringMatching(/^persist:talos-browser-[0-9a-f]{32}$/));
+  expect(fixture.clearStorageData).toHaveBeenCalledOnce();
+  expect(fixture.clearCache).toHaveBeenCalledOnce();
 });

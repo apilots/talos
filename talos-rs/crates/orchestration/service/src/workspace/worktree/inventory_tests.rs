@@ -1,0 +1,216 @@
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+
+use futures_util::StreamExt;
+use talos_config::{ConfigStore, GitConfig, InMemoryLlmConfigStore, WorktreeConfig};
+use talos_error::ErrorCode;
+use talos_store::SqliteExecutionStore;
+use talos_types::{
+    GitPlacement, WorktreeCommand, WorktreeInventoryState, WorktreeRequest, WorktreeUpdate,
+};
+
+use super::placement::tests::repository;
+use super::{git, WorktreeService};
+
+async fn run_worktree(
+    service: &WorktreeService,
+    user: &str,
+    request: WorktreeRequest,
+) -> talos_error::TalosResult<talos_types::WorktreeResult> {
+    let mut stream = service.execute(user.to_owned(), request);
+    let mut completed = None;
+    while let Some(item) = stream.next().await {
+        if let WorktreeUpdate::Completed(result) = item? {
+            completed = Some(result);
+        }
+    }
+    Ok(completed.expect("worktree stream completed"))
+}
+
+async fn setup_bare_remote(root: &Path, repo: &Path) -> std::path::PathBuf {
+    let bare = root.join("origin.git");
+    tokio::fs::create_dir_all(&bare).await.unwrap();
+    git(&bare, &["init", "--bare"]).await.unwrap();
+    git(repo, &["remote", "add", "origin", bare.to_str().unwrap()])
+        .await
+        .unwrap();
+    git(repo, &["push", "-u", "origin", "HEAD"]).await.unwrap();
+    bare
+}
+
+#[tokio::test]
+async fn worktree_creation_honors_custom_prefix_custom_root_and_fetch_before_create() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let repo = root.join("demo-repo");
+    repository(&repo).await;
+    let bare = setup_bare_remote(&root, &repo).await;
+
+    // Push a new commit to the bare remote from a separate clone so fetch_before_create picks it up.
+    let pusher = root.join("pusher");
+    git(
+        &root,
+        &["clone", bare.to_str().unwrap(), pusher.to_str().unwrap()],
+    )
+    .await
+    .unwrap();
+    git(&pusher, &["config", "user.name", "Tester"])
+        .await
+        .unwrap();
+    git(&pusher, &["config", "user.email", "tester@example.com"])
+        .await
+        .unwrap();
+    tokio::fs::write(pusher.join("remote.txt"), "from remote\n")
+        .await
+        .unwrap();
+    git(&pusher, &["add", "remote.txt"]).await.unwrap();
+    git(&pusher, &["commit", "-m", "remote commit"])
+        .await
+        .unwrap();
+    git(&pusher, &["push", "origin", "HEAD"]).await.unwrap();
+
+    let custom_root = root.join("custom-wt-root");
+    let config_store = Arc::new(InMemoryLlmConfigStore::new(Default::default()));
+    config_store
+        .save_git_config(&GitConfig {
+            branch_prefix: "feat/".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    config_store
+        .save_worktree_config(&WorktreeConfig {
+            root: Some(custom_root.to_string_lossy().into_owned()),
+            fetch_before_create: true,
+            ask_before_delete: true,
+        })
+        .unwrap();
+
+    let store = Arc::new(
+        SqliteExecutionStore::open(&root.join("execution.sqlite"))
+            .await
+            .unwrap(),
+    );
+    let service = WorktreeService::new(store, root.join(".talos")).with_config_store(config_store);
+
+    let default_branch = git(&repo, &["branch", "--show-current"])
+        .await
+        .unwrap()
+        .trim()
+        .to_owned();
+    let result = run_worktree(
+        &service,
+        "user-1",
+        WorktreeRequest {
+            turn_text: vec![],
+            session_id: "sess-1".into(),
+            operation_id: "op-1".into(),
+            directory: Some(repo.clone()),
+            command: WorktreeCommand::Place {
+                placement: GitPlacement::CreateWorktree {
+                    branch_name: Some("pay-fix".into()),
+                    base_ref: Some(format!("refs/remotes/origin/{default_branch}")),
+                },
+            },
+        },
+    )
+    .await
+    .unwrap();
+
+    let binding = result.binding.expect("binding created");
+    assert_eq!(binding.checkout_root, custom_root.join("demo-repo/pay-fix"));
+    let branch = git(&binding.checkout_root, &["branch", "--show-current"])
+        .await
+        .unwrap();
+    assert_eq!(branch.trim(), "feat/pay-fix");
+    assert!(binding.checkout_root.join("remote.txt").exists());
+}
+
+#[tokio::test]
+async fn inventory_lists_repos_and_safely_removes_clean_idle_worktree_keeping_branch() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let repo = root.join("my-project");
+    repository(&repo).await;
+    let store = Arc::new(
+        SqliteExecutionStore::open(&root.join("execution.sqlite"))
+            .await
+            .unwrap(),
+    );
+    let service = WorktreeService::new(store.clone(), root.join(".talos"));
+
+    let created = run_worktree(
+        &service,
+        "user-1",
+        WorktreeRequest {
+            turn_text: vec![],
+            session_id: "sess-a".into(),
+            operation_id: "op-a".into(),
+            directory: Some(repo.clone()),
+            command: WorktreeCommand::Place {
+                placement: GitPlacement::CreateWorktree {
+                    branch_name: Some("clean-wt".into()),
+                    base_ref: None,
+                },
+            },
+        },
+    )
+    .await
+    .unwrap();
+    let wt_path = created.binding.unwrap().checkout_root;
+
+    let mut titles = HashMap::new();
+    titles.insert("sess-a".into(), Some("Fix payment tests".into()));
+
+    let inv = service.list_inventory(&titles).await.unwrap();
+    assert_eq!(inv.repos.len(), 1);
+    assert_eq!(inv.repos[0].repo_name, "my-project");
+    assert_eq!(inv.repos[0].items.len(), 1);
+    let item = &inv.repos[0].items[0];
+    assert_eq!(item.checkout, wt_path);
+    assert_eq!(item.branch.as_deref(), Some("talos/clean-wt"));
+    assert_eq!(item.state, WorktreeInventoryState::Idle);
+    assert!(!item.dirty);
+    assert_eq!(item.sessions.len(), 1);
+    assert_eq!(item.sessions[0].title.as_deref(), Some("Fix payment tests"));
+
+    // Refuses removing the main repository checkout
+    let main_err = service
+        .remove_inventory_checkout(&repo, None)
+        .await
+        .unwrap_err();
+    assert!(main_err.is_code(ErrorCode::InvalidRequest));
+
+    // Dirty checkout is flagged and refused
+    tokio::fs::write(wt_path.join("untracked.txt"), "dirty\n")
+        .await
+        .unwrap();
+    let dirty_inv = service.list_inventory(&titles).await.unwrap();
+    assert!(dirty_inv.repos[0].items[0].dirty);
+    let dirty_err = service
+        .remove_inventory_checkout(&wt_path, None)
+        .await
+        .unwrap_err();
+    assert!(dirty_err.is_code(ErrorCode::Conflict));
+
+    // Clean checkout is removed, session unbound, Git branch preserved
+    tokio::fs::remove_file(wt_path.join("untracked.txt"))
+        .await
+        .unwrap();
+    let removed = service
+        .remove_inventory_checkout(&wt_path, None)
+        .await
+        .unwrap();
+    assert!(removed.removed);
+    assert_eq!(removed.branch.as_deref(), Some("talos/clean-wt"));
+    assert!(!wt_path.exists());
+    assert!(store
+        .worktree_binding("user-1", "sess-a")
+        .await
+        .unwrap()
+        .is_none());
+    let branches = git(&repo, &["branch", "--list", "talos/clean-wt"])
+        .await
+        .unwrap();
+    assert!(branches.contains("talos/clean-wt"));
+}

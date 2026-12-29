@@ -23,6 +23,14 @@ export function checkedUrl(url:string):string {
   if(url!=="about:blank" && (!["http:","https:"].includes(parsed.protocol)||parsed.username||parsed.password))throw new Error("Unsupported browser URL.");
   return parsed.href;
 }
+function accountBrowserPartition(user: string): string {
+  return `persist:talos-browser-${createHash("sha256").update(user).digest("hex").slice(0, 32)}`;
+}
+export async function clearAccountBrowsingData(user: string): Promise<void> {
+  const browserSession = session.fromPartition(accountBrowserPartition(user));
+  await browserSession.clearStorageData();
+  await browserSession.clearCache();
+}
 export function downloadRoot(user:string):string {
   const directory=path.join(app.getPath("userData"),"browser",createHash("sha256").update(user).digest("hex").slice(0,32),"downloads");
   mkdirSync(directory,{recursive:true,mode:0o700});return directory;
@@ -60,7 +68,7 @@ export class WebsiteAccount {
   private readonly downloads=new Map<DownloadItem,string>();
   private downloadPath:string|undefined;
   get downloadDirectory():string {return this.downloadPath??=downloadRoot(this.user);}
-  constructor(private readonly user:string,private readonly changed:(agentStart?: DesktopBrowserState["agentStart"])=>void=()=>{},private readonly platform:NodeJS.Platform=process.platform,private readonly preview?:WebsitePreviewOptions) {this.partition=preview?.partition??`persist:talos-browser-${createHash("sha256").update(user).digest("hex").slice(0,32)}`;}
+  constructor(private readonly user:string,private readonly changed:(agentStart?: DesktopBrowserState["agentStart"])=>void=()=>{},private readonly platform:NodeJS.Platform=process.platform,private readonly preview?:WebsitePreviewOptions) {this.partition=preview?.partition??accountBrowserPartition(user);}
   /** Record a turn only when a target exists. Renderer rebinds must respect manual collapse. */
   firstTarget({sessionId, turnId}: AppProtocol.AgentTurnRef) {
     if (this.lastPresentedTurn.get(sessionId) === turnId) return;

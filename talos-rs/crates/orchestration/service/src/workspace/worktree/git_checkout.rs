@@ -248,4 +248,49 @@ impl TalosService {
             .git_checkout(crate::access::environment_context(actor), directory)
             .await
     }
+
+    /// List all linked worktrees recorded on the selected Computer, grouped by repository.
+    pub async fn list_git_worktree_inventory(
+        &self,
+        actor: &Actor,
+        request: talos_types::WorktreeInventoryListRequest,
+    ) -> ServiceResult<talos_types::WorktreeInventoryListResponse> {
+        let node = request
+            .node_id
+            .unwrap_or_else(|| talos_types::LOCAL_COMPUTER_ID.to_owned());
+        let node = self.resolve_computer_node(actor, &node).await?;
+        self.local_environment(actor, Some(&node)).await?;
+        let worktrees = self.sessions.worktrees.as_ref().ok_or_else(|| {
+            talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Worktree management is unavailable on this Computer.",
+            )
+        })?;
+        let bindings = worktrees.store.list_worktree_bindings().await?;
+        let session_ids: Vec<String> = bindings.into_iter().map(|row| row.session_id).collect();
+        let titles = self.sessions.session_titles(&session_ids).await?;
+        worktrees.list_inventory(&titles).await
+    }
+
+    /// Safely remove an idle, clean linked worktree on the selected Computer, preserving its branch.
+    pub async fn remove_git_worktree_inventory(
+        &self,
+        actor: &Actor,
+        request: talos_types::WorktreeInventoryRemoveRequest,
+    ) -> ServiceResult<talos_types::WorktreeInventoryRemoveResponse> {
+        let node = request
+            .node_id
+            .unwrap_or_else(|| talos_types::LOCAL_COMPUTER_ID.to_owned());
+        let node = self.resolve_computer_node(actor, &node).await?;
+        self.local_environment(actor, Some(&node)).await?;
+        let worktrees = self.sessions.worktrees.as_ref().ok_or_else(|| {
+            talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Worktree management is unavailable on this Computer.",
+            )
+        })?;
+        worktrees
+            .remove_inventory_checkout(&request.checkout, request.merged_into.as_deref())
+            .await
+    }
 }

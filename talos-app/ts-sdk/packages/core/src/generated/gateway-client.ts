@@ -73,6 +73,8 @@ interface GatewayRpcResults {
   "project/patch": AppProtocol.ProjectPatchResponse;
   "project/delete": AppProtocol.ProjectDeleteResponse;
   "git/worktree/manage": AppProtocol.GitWorktreeResponse;
+  "git/worktree/inventory/list": AppProtocol.WorktreeInventoryListResponse;
+  "git/worktree/inventory/remove": AppProtocol.WorktreeInventoryRemoveResponse;
   "git/checkout/read": AppProtocol.GitCheckoutResponse;
   "fs/directory/read": AppProtocol.FsDirectoryReadResponse;
   "fs/directory/create": AppProtocol.FsDirectoryCreateResponse;
@@ -250,6 +252,8 @@ export const GATEWAY_HTTP_ROUTES = {
   "project/patch": ["PATCH", "/v1/projects/{project_id}", "json"],
   "project/delete": ["DELETE", "/v1/projects/{project_id}", "none"],
   "git/worktree/manage": ["POST", "/v1/git/worktree/manage", "json"],
+  "git/worktree/inventory/list": ["POST", "/v1/git/worktree/inventory/list", "json", "computer"],
+  "git/worktree/inventory/remove": ["POST", "/v1/git/worktree/inventory/remove", "json", "computer"],
   "git/checkout/read": ["POST", "/v1/git/checkout/read", "json"],
   "fs/directory/read": ["GET", "/v1/fs/directory", "query", "computer"],
   "fs/directory/create": ["POST", "/v1/fs/directory", "json", "computer"],
@@ -569,6 +573,14 @@ export abstract class GeneratedGatewayClient {
 
   manageGitWorktree(request: GatewayRpcMethodMap["git/worktree/manage"]["params"]) {
     return this.call("git/worktree/manage", request);
+  }
+
+  listGitWorktreeInventory(request: GatewayRpcMethodMap["git/worktree/inventory/list"]["params"] = {}) {
+    return this.call("git/worktree/inventory/list", request);
+  }
+
+  removeGitWorktreeInventory(request: GatewayRpcMethodMap["git/worktree/inventory/remove"]["params"]) {
+    return this.call("git/worktree/inventory/remove", request);
   }
 
   readGitCheckout(request: GatewayRpcMethodMap["git/checkout/read"]["params"]) {

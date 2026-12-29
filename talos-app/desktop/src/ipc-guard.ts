@@ -47,7 +47,15 @@ const fileListParams = (params: unknown) => isRecord(params) && listPageParams(p
   (params.scope == null || (isRecord(params.scope) && (params.scope.type === "personal" || (params.scope.type === "project" && hasString(params.scope, "projectId"))))) &&
   (params.tags == null || stringArray(params.tags));
 const configGetParams = (params: unknown) =>
-  isRecord(params) && (params.path === "llm" || params.path === "agentProviders" || params.path === "webSearch" || params.path === "sessionMessageSendPolicy");
+  isRecord(params) && (
+    params.path === "llm"
+    || params.path === "agentProviders"
+    || params.path === "webSearch"
+    || params.path === "sessionMessageSendPolicy"
+    || params.path === "browser"
+    || params.path === "git"
+    || params.path === "worktree"
+  );
 const configWriteParams = (params: unknown) => {
   if (!isRecord(params) || !isRecord(params.value)) return false;
   const { type, value } = params.value;
@@ -56,8 +64,19 @@ const configWriteParams = (params: unknown) => {
       (value.defaults === null || isRecord(value.defaults));
   }
   if (type === "sessionMessageSendPolicy") return value === "queue" || value === "steer";
-  return (type === "llm" || type === "webSearch") && isRecord(value);
+  return (
+    type === "llm"
+    || type === "webSearch"
+    || type === "browser"
+    || type === "git"
+    || type === "worktree"
+  ) && isRecord(value);
 };
+const gitWorktreeInventoryRemoveParams = (params: unknown) =>
+  isRecord(params)
+  && typeof params.checkout === "string"
+  && Boolean(params.checkout.trim())
+  && (params.mergedInto === undefined || params.mergedInto === null || typeof params.mergedInto === "string");
 const authLoginStartParams = (params: unknown) =>
   isRecord(params) &&
   hasString(params, "client_name") &&
@@ -263,6 +282,8 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
   "fs/directory/read": fsDirectoryReadParams,
   "git/checkout/read": gitCheckoutParams,
   "git/worktree/manage": gitWorktreeManageParams,
+  "git/worktree/inventory/list": emptyParams,
+  "git/worktree/inventory/remove": gitWorktreeInventoryRemoveParams,
   "memory/entry/list": emptyParams,
   "memory/file/list": emptyParams,
   "memory/file/read": (params) => hasString(params, "date"),

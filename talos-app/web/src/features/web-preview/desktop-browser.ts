@@ -2,13 +2,26 @@ import { useEffect, useEffectEvent, useState } from "react";
 import { unwrapTalosApiResponse } from "@talos/sdk-core";
 import type { DesktopBrowserRequest, DesktopBrowserState } from "@talos/sdk-app-server/desktop";
 import { getDesktopBridge } from "@/shared/api/desktop-client";
+import { getTalosClient } from "@/shared/api/client";
+import { setDesktopBrowserPreferences } from "@/shared/lib/browser-preferences";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
 
-export async function desktopBrowserRequest(request: Exclude<DesktopBrowserRequest, { kind: "bind" }>) {
+export async function desktopBrowserRequest(request: Exclude<DesktopBrowserRequest, { kind: "bind" | "clearBrowsingData" }>) {
   const browser = getDesktopBridge()?.browserWorkspace;
   if (!browser) throw new Error("Desktop browser is unavailable.");
   return unwrapTalosApiResponse(await browser.request(request));
+}
+
+export async function clearDesktopBrowsingData() {
+  const browser = getDesktopBridge()?.browserWorkspace;
+  if (!browser) throw new Error("Desktop browser is unavailable.");
+  const connection = useAppStore.getState().connection;
+  const token = connection.authStatus === "open" ? "" : connection.authToken;
+  return unwrapTalosApiResponse(await browser.request({
+    kind: "clearBrowsingData",
+    actorCredentials: token ? { credential: { type: "existing_session_token", token } } : null,
+  }));
 }
 
 /** Both workspace Plus entries use the same runtime-specific creation path. */
@@ -38,6 +51,15 @@ export function useDesktopBrowserWorkspace(presentation?: "split" | "hint") {
       sessionId = useAppStore.getState().desktopBrowser?.sessionId;
     };
     const unsubscribe = browser.onState(receive);
+    if (typeof getDesktopBridge()?.invoke === "function") {
+      try {
+        void getTalosClient().config.get("browser").then(response => {
+          if (!stopped && response.type === "browser") setDesktopBrowserPreferences(response.config);
+        }).catch(() => {});
+      } catch {
+        // Ignore when running under partial desktop bridge test doubles.
+      }
+    }
     const connection = useAppStore.getState().connection;
     const token = connection.authStatus === "open" ? "" : connection.authToken;
     void browser.request({ kind: "bind", actorCredentials: token ? { credential: { type: "existing_session_token", token } } : null }).then(response => {

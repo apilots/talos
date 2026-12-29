@@ -46,6 +46,20 @@ pub(crate) struct SessionService {
 }
 
 impl SessionService {
+    pub(crate) async fn session_titles(
+        &self,
+        ids: &[String],
+    ) -> TalosResult<std::collections::HashMap<String, Option<String>>> {
+        let mut titles = std::collections::HashMap::with_capacity(ids.len());
+        for id in ids {
+            if let Some(record) = self.session_store.load_hydrated_session(id).await? {
+                let title = (!record.title.trim().is_empty()).then_some(record.title);
+                titles.insert(id.clone(), title);
+            }
+        }
+        Ok(titles)
+    }
+
     pub(crate) fn set_agent_metadata(&self, store: Arc<dyn talos_store::agent::AgentStore>) {
         *self
             .agent_metadata

@@ -107,14 +107,15 @@ pub(crate) async fn canonicalize_existing_ancestor(path: &Path) -> TalosResult<P
     }
 }
 
-async fn resolve_project(home: &Path, list: &str, create: bool) -> TalosResult<PathBuf> {
-    let home = if create {
-        fs::create_dir_all(home).await.map_err(path_error)?;
-        fs::canonicalize(home).await.map_err(path_error)?
+async fn resolve_project(worktree_root: &Path, list: &str, create: bool) -> TalosResult<PathBuf> {
+    let mut dir = if create {
+        fs::create_dir_all(worktree_root)
+            .await
+            .map_err(path_error)?;
+        fs::canonicalize(worktree_root).await.map_err(path_error)?
     } else {
-        canonicalize_existing_ancestor(home).await?
+        canonicalize_existing_ancestor(worktree_root).await?
     };
-    let mut dir = home.join("worktrees");
     ensure_dir(&dir, create).await?;
     // The first porcelain record is the main worktree, even from a linked checkout.
     let name = list
@@ -129,7 +130,8 @@ async fn resolve_project(home: &Path, list: &str, create: bool) -> TalosResult<P
 }
 
 async fn resolve_slot(
-    home: &Path,
+    worktree_root: &Path,
+    branch_prefix: &str,
     repo: &Path,
     requested: Option<&str>,
     store: &SqliteExecutionStore,
@@ -143,20 +145,17 @@ async fn resolve_slot(
         ));
     }
     let list = git(repo, &["worktree", "list", "--porcelain", "-z"]).await?;
-    let parent = resolve_project(home, &list, create).await?;
+    let parent = resolve_project(worktree_root, &list, create).await?;
     let registered: HashSet<_> = list
         .split('\0')
         .filter_map(|field| field.strip_prefix("worktree "))
         .map(Path::new)
         .collect();
-    let refs = git(
-        repo,
-        &["for-each-ref", "--format=%(refname)", "refs/heads/talos"],
-    )
-    .await?;
+    let refs = git(repo, &["for-each-ref", "--format=%(refname)", "refs/heads"]).await?;
+    let full_prefix = format!("refs/heads/{branch_prefix}");
     let taken: HashSet<_> = refs
         .lines()
-        .filter_map(|line| line.strip_prefix("refs/heads/talos/"))
+        .filter_map(|line| line.strip_prefix(&full_prefix))
         .filter_map(|name| name.split('/').next())
         .collect();
     for index in 1..=MAX_INDEX {
@@ -190,21 +189,28 @@ async fn resolve_slot(
 
 /// Compute the candidate checkout path without creating any directories on disk.
 pub(super) async fn preview_checkout(
-    home: &Path,
+    worktree_root: &Path,
+    branch_prefix: &str,
     repo: &Path,
     requested: Option<&str>,
     store: &SqliteExecutionStore,
 ) -> TalosResult<PathBuf> {
-    Ok(resolve_slot(home, repo, requested, store, false).await?.1)
+    Ok(
+        resolve_slot(worktree_root, branch_prefix, repo, requested, store, false)
+            .await?
+            .1,
+    )
 }
 
 pub(super) async fn allocate(
-    home: &Path,
+    worktree_root: &Path,
+    branch_prefix: &str,
     repo: &Path,
     requested: Option<&str>,
     store: &SqliteExecutionStore,
 ) -> TalosResult<String> {
-    let (name, _) = resolve_slot(home, repo, requested, store, true).await?;
+    let (name, _) =
+        resolve_slot(worktree_root, branch_prefix, repo, requested, store, true).await?;
     // Keep the suffix stable if Git succeeds but the final receipt fails.
     Ok(OperationId {
         id: Uuid::new_v4(),
@@ -213,10 +219,14 @@ pub(super) async fn allocate(
     .encode())
 }
 
-pub(super) async fn checkout(home: &Path, repo: &Path, operation: &str) -> TalosResult<PathBuf> {
+pub(super) async fn checkout(
+    worktree_root: &Path,
+    repo: &Path,
+    operation: &str,
+) -> TalosResult<PathBuf> {
     let operation = OperationId::decode(operation)?;
     let list = git(repo, &["worktree", "list", "--porcelain", "-z"]).await?;
-    Ok(resolve_project(home, &list, true)
+    Ok(resolve_project(worktree_root, &list, true)
         .await?
         .join(operation.name))
 }

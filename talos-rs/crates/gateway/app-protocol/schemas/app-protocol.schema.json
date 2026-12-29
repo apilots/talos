@@ -5020,6 +5020,13 @@
       ],
       "type": "string"
     },
+    "BrowserLinkOpenDestination": {
+      "enum": [
+        "in_app",
+        "system_browser"
+      ],
+      "type": "string"
+    },
     "BrowserLocalOpenCapability": {
       "enum": [
         "desktopOwned",
@@ -5217,6 +5224,32 @@
           "type": "object"
         }
       ]
+    },
+    "BrowserPreferencesConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "link_open_destination": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/BrowserLinkOpenDestination"
+            }
+          ],
+          "default": "in_app"
+        },
+        "local_url_open_destination": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/BrowserLinkOpenDestination"
+            }
+          ],
+          "default": "in_app"
+        },
+        "show_full_url": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
     },
     "BrowserReadiness": {
       "oneOf": [
@@ -6808,6 +6841,42 @@
             },
             "params": {
               "$ref": "#/definitions/GitWorktreeRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "git/worktree/inventory/list"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/WorktreeInventoryListRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "git/worktree/inventory/remove"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/WorktreeInventoryRemoveRequest"
             }
           },
           "required": [
@@ -8534,7 +8603,10 @@
         "llm",
         "webSearch",
         "sessionMessageSendPolicy",
-        "agentProviders"
+        "agentProviders",
+        "browser",
+        "git",
+        "worktree"
       ],
       "type": "string"
     },
@@ -8654,6 +8726,60 @@
             "type"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "config": {
+              "$ref": "#/definitions/BrowserPreferencesConfig"
+            },
+            "type": {
+              "enum": [
+                "browser"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "config",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "config": {
+              "$ref": "#/definitions/GitConfig"
+            },
+            "type": {
+              "enum": [
+                "git"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "config",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "config": {
+              "$ref": "#/definitions/WorktreeConfig"
+            },
+            "type": {
+              "enum": [
+                "worktree"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "config",
+            "type"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -8758,6 +8884,60 @@
                 "providerKind"
               ],
               "type": "object"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "browser"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/BrowserPreferencesConfig"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "git"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/GitConfig"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "worktree"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/WorktreeConfig"
             }
           },
           "required": [
@@ -10698,6 +10878,12 @@
         "git/checkout/read": {
           "$ref": "#/definitions/GitCheckoutResponse"
         },
+        "git/worktree/inventory/list": {
+          "$ref": "#/definitions/WorktreeInventoryListResponse"
+        },
+        "git/worktree/inventory/remove": {
+          "$ref": "#/definitions/WorktreeInventoryRemoveResponse"
+        },
         "git/worktree/manage": {
           "$ref": "#/definitions/GitWorktreeResponse"
         },
@@ -10994,6 +11180,8 @@
         "fs/directory/create",
         "fs/directory/read",
         "git/checkout/read",
+        "git/worktree/inventory/list",
+        "git/worktree/inventory/remove",
         "git/worktree/manage",
         "initialize",
         "mcp/server/auth/read",
@@ -11208,6 +11396,40 @@
         }
       ]
     },
+    "GitConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "always_force_push": {
+          "default": false,
+          "type": "boolean"
+        },
+        "branch_prefix": {
+          "default": "talos/",
+          "type": "string"
+        },
+        "commit_instructions": {
+          "default": "",
+          "type": "string"
+        },
+        "create_draft_prs": {
+          "default": false,
+          "type": "boolean"
+        },
+        "pr_instructions": {
+          "default": "",
+          "type": "string"
+        },
+        "pr_merge_method": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/GitPrMergeMethod"
+            }
+          ],
+          "default": "squash"
+        }
+      },
+      "type": "object"
+    },
     "GitPlacement": {
       "description": "Selects Git placement on the Session's execution Computer before a Turn.",
       "oneOf": [
@@ -11395,6 +11617,14 @@
           "type": "object"
         }
       ]
+    },
+    "GitPrMergeMethod": {
+      "enum": [
+        "merge",
+        "squash",
+        "rebase"
+      ],
+      "type": "string"
     },
     "GitWorktreeRemoval": {
       "additionalProperties": false,
@@ -24332,6 +24562,27 @@
       ],
       "type": "object"
     },
+    "WorktreeConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "ask_before_delete": {
+          "default": true,
+          "type": "boolean"
+        },
+        "fetch_before_create": {
+          "default": false,
+          "type": "boolean"
+        },
+        "root": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "WorktreeEntry": {
       "additionalProperties": false,
       "properties": {
@@ -24355,6 +24606,169 @@
         "checkout"
       ],
       "type": "object"
+    },
+    "WorktreeInventoryItem": {
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checkout": {
+          "type": "string"
+        },
+        "dirty": {
+          "type": "boolean"
+        },
+        "sessions": {
+          "items": {
+            "$ref": "#/definitions/WorktreeInventorySession"
+          },
+          "type": "array"
+        },
+        "state": {
+          "$ref": "#/definitions/WorktreeInventoryState"
+        }
+      },
+      "required": [
+        "checkout",
+        "dirty",
+        "sessions",
+        "state"
+      ],
+      "type": "object"
+    },
+    "WorktreeInventoryListRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "nodeId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WorktreeInventoryListResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "defaultRoot": {
+          "type": "string"
+        },
+        "repos": {
+          "items": {
+            "$ref": "#/definitions/WorktreeInventoryRepo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "defaultRoot",
+        "repos"
+      ],
+      "type": "object"
+    },
+    "WorktreeInventoryRemoveRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "checkout": {
+          "type": "string"
+        },
+        "mergedInto": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "nodeId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "checkout"
+      ],
+      "type": "object"
+    },
+    "WorktreeInventoryRemoveResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checkout": {
+          "type": "string"
+        },
+        "removed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "checkout",
+        "removed"
+      ],
+      "type": "object"
+    },
+    "WorktreeInventoryRepo": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/definitions/WorktreeInventoryItem"
+          },
+          "type": "array"
+        },
+        "repoName": {
+          "type": "string"
+        },
+        "repoRoot": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items",
+        "repoName",
+        "repoRoot"
+      ],
+      "type": "object"
+    },
+    "WorktreeInventorySession": {
+      "additionalProperties": false,
+      "properties": {
+        "activeTurn": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "activeTurn",
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "WorktreeInventoryState": {
+      "enum": [
+        "active",
+        "idle",
+        "missing"
+      ],
+      "type": "string"
     },
     "WorktreeSwitch": {
       "oneOf": [
@@ -24971,6 +25385,12 @@
     },
     "workspace_info_response": {
       "$ref": "#/definitions/WorkspaceInfoResponse"
+    },
+    "worktree_inventory_list_response": {
+      "$ref": "#/definitions/WorktreeInventoryListResponse"
+    },
+    "worktree_inventory_remove_response": {
+      "$ref": "#/definitions/WorktreeInventoryRemoveResponse"
     }
   },
   "required": [
@@ -25146,7 +25566,9 @@
     "workspace_doc_list_response",
     "workspace_doc_read_response",
     "workspace_doc_write_response",
-    "workspace_info_response"
+    "workspace_info_response",
+    "worktree_inventory_list_response",
+    "worktree_inventory_remove_response"
   ],
   "title": "AppProtocolSchemaRoot",
   "type": "object"

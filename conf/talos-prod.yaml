@@ -49,6 +49,24 @@ fs:
     root: "home"
     show_hidden: true
 
+browser:
+  link_open_destination: "in_app"
+  local_url_open_destination: "in_app"
+  show_full_url: false
+
+git:
+  branch_prefix: "talos/"
+  pr_merge_method: "squash"
+  always_force_push: false
+  create_draft_prs: false
+  commit_instructions: ""
+  pr_instructions: ""
+
+worktree:
+  root: null
+  fetch_before_create: false
+  ask_before_delete: true
+
 agent:
   name: "talos"
   inner_model:

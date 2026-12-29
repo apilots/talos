@@ -1,5 +1,8 @@
+import { browserGitWorktreeResources } from "./browserGitWorktreeResources";
+
 export const settingsResources = {
   en: {
+    ...browserGitWorktreeResources.en,
     webSearchPanel: {
       title: "Web Search",
       detail: "Configure search providers used by the web_search tool.",
@@ -17,6 +20,7 @@ export const settingsResources = {
     },
   },
   zh: {
+    ...browserGitWorktreeResources.zh,
     webSearchPanel: {
       title: "Web Search",
       detail: "配置 web_search 工具使用的搜索 Provider。",

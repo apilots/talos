@@ -1,6 +1,7 @@
 use super::{
-    model_readiness_for_llm, AgentProviderDefaults, AgentProviderKind, ConfigStore, LlmConfig,
-    LlmConfigRead, SessionMessageSendPolicy, WebSearchToolConfig,
+    model_readiness_for_llm, AgentProviderDefaults, AgentProviderKind, BrowserPreferencesConfig,
+    ConfigStore, GitConfig, LlmConfig, LlmConfigRead, SessionMessageSendPolicy,
+    WebSearchToolConfig, WorktreeConfig,
 };
 use std::collections::BTreeMap;
 use talos_error::TalosResult;
@@ -10,6 +11,9 @@ pub struct InMemoryLlmConfigStore {
     web_search: std::sync::RwLock<WebSearchToolConfig>,
     agent_providers: std::sync::RwLock<BTreeMap<AgentProviderKind, AgentProviderDefaults>>,
     session_message_send_policy: std::sync::RwLock<SessionMessageSendPolicy>,
+    browser: std::sync::RwLock<BrowserPreferencesConfig>,
+    git: std::sync::RwLock<GitConfig>,
+    worktree: std::sync::RwLock<WorktreeConfig>,
 }
 
 impl InMemoryLlmConfigStore {
@@ -19,6 +23,9 @@ impl InMemoryLlmConfigStore {
             web_search: std::sync::RwLock::new(WebSearchToolConfig::default()),
             agent_providers: std::sync::RwLock::default(),
             session_message_send_policy: std::sync::RwLock::default(),
+            browser: std::sync::RwLock::default(),
+            git: std::sync::RwLock::default(),
+            worktree: std::sync::RwLock::default(),
         }
     }
 }
@@ -105,5 +112,46 @@ impl ConfigStore for InMemoryLlmConfigStore {
             .write()
             .expect("send policy write lock") = policy;
         Ok(())
+    }
+
+    fn load_browser_preferences(&self) -> TalosResult<BrowserPreferencesConfig> {
+        Ok(self
+            .browser
+            .read()
+            .expect("browser config read lock")
+            .clone())
+    }
+
+    fn save_browser_preferences(
+        &self,
+        config: &BrowserPreferencesConfig,
+    ) -> TalosResult<BrowserPreferencesConfig> {
+        *self.browser.write().expect("browser config write lock") = config.clone();
+        Ok(config.clone())
+    }
+
+    fn load_git_config(&self) -> TalosResult<GitConfig> {
+        Ok(self.git.read().expect("git config read lock").clone())
+    }
+
+    fn save_git_config(&self, config: &GitConfig) -> TalosResult<GitConfig> {
+        config.validate()?;
+        *self.git.write().expect("git config write lock") = config.clone();
+        Ok(config.clone())
+    }
+
+    fn load_worktree_config(&self) -> TalosResult<WorktreeConfig> {
+        Ok(self
+            .worktree
+            .read()
+            .expect("worktree config read lock")
+            .clone())
+    }
+
+    fn save_worktree_config(&self, config: &WorktreeConfig) -> TalosResult<WorktreeConfig> {
+        let normalized = config.normalized();
+        normalized.validate()?;
+        *self.worktree.write().expect("worktree config write lock") = normalized.clone();
+        Ok(normalized)
     }
 }

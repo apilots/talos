@@ -67,6 +67,9 @@ fn parse_config_path(path: &str) -> Result<ConfigPath, ApiError> {
         "agentProviders" => Ok(ConfigPath::AgentProviders),
         "webSearch" | "web-search" => Ok(ConfigPath::WebSearch),
         "sessionMessageSendPolicy" => Ok(ConfigPath::SessionMessageSendPolicy),
+        "browser" => Ok(ConfigPath::Browser),
+        "git" => Ok(ConfigPath::Git),
+        "worktree" => Ok(ConfigPath::Worktree),
         other => Err(ApiError::from_talos_error(talos_error::TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
             format!("unsupported config path: {}", other),

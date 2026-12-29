@@ -10,6 +10,7 @@ import { FilePreviewProtocol } from "./file-preview-protocol";
 import {desktopWindows,isDesktopRenderer} from "./desktop-window";
 import {desktopMediaHost} from "./desktop-media";
 import {desktopBrowserHost} from "./browser-host";
+import { clearAccountBrowsingData } from "./browser-website";
 import type { DesktopBrowserRequest } from "@talos/sdk-app-server/desktop";
 import type { DesktopAppServerController } from "./app-server-controller";
 import type { DesktopAppIcons } from "./desktop-app-icons";
@@ -91,6 +92,12 @@ export function registerDesktopIpcHandlers(
   ipcMain.handle(TALOS_IPC.browserRequest, (event,request:DesktopBrowserRequest) => ipcResponse(async()=>{
     const workspace=desktopBrowserHost.workspace;
     if(event.senderFrame!==event.sender.mainFrame || !workspace.accepts(event.sender))throw new Error("Only the product renderer may present browser targets.");
+    if(request.kind==="clearBrowsingData"){
+      const options=assertDesktopRendererInvoke("user/current",{}, {actorCredentials:request.actorCredentials});
+      const actor=await runtime.invoke<AppProtocol.UserCurrentResponse>("user/current",{}, {actorCredentials:options.actorCredentials});
+      await clearAccountBrowsingData(actor.user.user_id);
+      return null;
+    }
     if(request.kind!=="bind")return workspace.request(request);
     workspace.unbind();const version=workspace.contextVersion;
     const options=assertDesktopRendererInvoke("user/current",{}, {actorCredentials:request.actorCredentials});

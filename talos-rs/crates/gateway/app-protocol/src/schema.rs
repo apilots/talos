@@ -189,6 +189,8 @@ pub struct AppProtocolSchemaRoot {
     pub project_delete_response: talos_types::ProjectDeleteResponse,
     pub git_checkout_response: talos_types::GitCheckoutResponse,
     pub git_worktree_response: talos_types::GitWorktreeResponse,
+    pub worktree_inventory_list_response: talos_types::WorktreeInventoryListResponse,
+    pub worktree_inventory_remove_response: talos_types::WorktreeInventoryRemoveResponse,
     pub fs_directory_read_response: talos_types::FsDirectoryReadResponse,
     pub fs_directory_create_response: talos_types::FsDirectoryCreateResponse,
     pub model_list_response: talos_types::ModelListResponse,

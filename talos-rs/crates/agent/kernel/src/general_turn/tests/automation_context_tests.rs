@@ -91,6 +91,7 @@ async fn selected_portable_prompt(name: &str, session: &str, input: &str) -> Str
             publication_available: true,
             selected: vec![selection],
             roots: Some(roots),
+            git_preferences: None,
         }),
     )
     .await
@@ -108,6 +109,63 @@ async fn swarm_selects_one_system_document_for_the_executing_session() {
     let prompt = selected_portable_prompt("swarm", "member", "Work with $swarm").await;
     assert_eq!(prompt.matches("For a host-published assignment").count(), 1);
     assert!(!prompt.contains("talos artifacts publish --session"));
+}
+
+#[tokio::test]
+async fn kernel_turn_injects_git_preferences_only_in_git_directory() {
+    let workspace = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    let roots = system_roots(&workspace);
+    let git_dir = workspace.join("repo");
+    let plain_dir = workspace.join("plain");
+    std::fs::create_dir_all(git_dir.join(".git")).unwrap();
+    std::fs::create_dir_all(&plain_dir).unwrap();
+
+    let git_prefs = talos_types::GitConfig {
+        branch_prefix: "dev/".into(),
+        pr_merge_method: talos_types::GitPrMergeMethod::Merge,
+        always_force_push: true,
+        create_draft_prs: true,
+        commit_instructions: "Keep commits atomic.".into(),
+        pr_instructions: "Summarize risks.".into(),
+    };
+
+    for (dir, expected) in [(&git_dir, true), (&plain_dir, false)] {
+        let mut config = AgentKernelConfig {
+            workspace_dir: workspace.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        config.prompt.bootstrap.enabled = false;
+        let mut ctx = build_ctx_with_stream(None);
+        ctx.project_root = Some(dir.clone());
+        let prepared = prepare_general_turn(
+            &mut ctx,
+            "talos",
+            "assistant",
+            "Create a commit",
+            Arc::new(NoopLlmProvider),
+            Arc::new(ToolRegistry::new()),
+            Arc::new(TestMemoryStore::new()),
+            &config,
+            Some(GeneralTurnSkillOptions {
+                publication_available: false,
+                selected: vec![],
+                roots: Some(roots.clone()),
+                git_preferences: Some(git_prefs.clone()),
+            }),
+        )
+        .await
+        .unwrap();
+        let combined = prepared
+            .messages
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(combined.contains("Keep commits atomic."), expected);
+        assert_eq!(combined.contains("Summarize risks."), expected);
+        assert_eq!(combined.contains("`dev/`"), expected);
+    }
+    std::fs::remove_dir_all(workspace).unwrap();
 }
 
 #[tokio::test]
@@ -193,6 +251,7 @@ async fn original_activation_is_explicit_in_actual_model_request_without_rewriti
                 vec![]
             },
             roots: Some(roots.clone()),
+            git_preferences: None,
         };
         run_general_turn(
             &mut ctx,
@@ -301,6 +360,7 @@ async fn activation_facts_survive_real_history_compaction_and_prompt_rebuild() {
             talos_skills::system_automation_selector(&roots, AutomationMode::Goal).unwrap(),
         ],
         roots: Some(roots),
+        git_preferences: None,
     };
     let result = run_general_turn(
         &mut ctx,

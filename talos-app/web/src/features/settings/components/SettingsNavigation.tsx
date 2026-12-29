@@ -1,16 +1,8 @@
 import { selectionClasses } from "@/shared/ui/controlStyles";
 import type { LucideIcon } from "lucide-react";
 import {
-  ArrowLeft,
-  Award,
-  Bot, Users,
-  Boxes,
-  Brush,
-  ServerCog,
-  Settings2,
-  Search,
-  UserCircle,
-  UserRoundCog,
+  AppWindow, ArrowLeft, Award, Bot, Boxes, Brush, FolderGit2, GitBranch,
+  Search, ServerCog, Settings2, UserCircle, UserRoundCog, Users,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
@@ -57,7 +49,13 @@ const personalNavigation: SettingsNavigationItem[] = [
 
 const extensionNavigation: SettingsNavigationItem[] = [
   { id: "web-search", icon: Search },
+  { id: "browser", icon: AppWindow },
   { id: "mcp-servers", icon: Boxes },
+];
+
+const codingNavigation: SettingsNavigationItem[] = [
+  { id: "git", icon: GitBranch },
+  { id: "worktrees", icon: FolderGit2 },
 ];
 
 const advancedNavigation: SettingsNavigationItem[] = [
@@ -116,6 +114,15 @@ export function SettingsNavigation({ activeSection, canManageConfig, canOpenAcco
           label={t("settings:navigation.extensions")}
           onAccountClick={openAccount}
         />
+        {canManageConfig ? (
+          <NavigationGroup
+            activeSection={activeSection}
+            canOpenAccount={canOpenAccount}
+            items={codingNavigation}
+            label={t("settings:navigation.coding")}
+            onAccountClick={openAccount}
+          />
+        ) : null}
         <NavigationGroup
           activeSection={activeSection}
           canOpenAccount={canOpenAccount}

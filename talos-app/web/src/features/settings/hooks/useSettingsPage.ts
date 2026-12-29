@@ -11,7 +11,10 @@ export type SettingsSection =
   | "models"
   | "personalization"
   | "web-search"
+  | "browser"
   | "mcp-servers"
+  | "git"
+  | "worktrees"
   | "server"
   | "contributors";
 
@@ -23,7 +26,10 @@ const settingsSections: SettingsSection[] = [
   "models",
   "personalization",
   "web-search",
+  "browser",
   "mcp-servers",
+  "git",
+  "worktrees",
   "server",
   "contributors",
 ];

@@ -212,3 +212,55 @@ fn worktree_skill_uses_only_the_current_git_sessions_target_without_a_mention() 
     );
     assert!(render("first", &project, "worktree").is_empty());
 }
+
+#[test]
+fn git_skill_projects_configured_preferences_only_when_supplied() {
+    let temp = tempfile::tempdir().unwrap();
+    let roots = roots(&temp);
+    let prefs = talos_types::GitConfig {
+        branch_prefix: "feat/".into(),
+        pr_merge_method: talos_types::GitPrMergeMethod::Rebase,
+        always_force_push: true,
+        create_draft_prs: true,
+        commit_instructions: "Use Conventional Commits.".into(),
+        pr_instructions: "Include test plan.".into(),
+    };
+
+    let without_git = LocalSkillProvider::new(roots.clone())
+        .prompt_context(SkillPromptRequest {
+            text: "commit changes".into(),
+            selected: vec![],
+            budget: SkillPromptBudget::default(),
+        })
+        .unwrap();
+    assert!(!without_git.available_summary.contains("git [system]"));
+    assert!(without_git.injections.iter().all(|s| s.name != "git"));
+
+    let with_git = LocalSkillProvider::new(roots.clone())
+        .with_git_preferences(Some(prefs.clone()))
+        .prompt_context(SkillPromptRequest {
+            text: "commit changes".into(),
+            selected: vec![],
+            budget: SkillPromptBudget::default(),
+        })
+        .unwrap();
+    assert!(with_git.available_summary.contains("git [system]"));
+    let git_injection = with_git
+        .injections
+        .iter()
+        .find(|s| s.name == "git")
+        .expect("git skill should be auto-injected");
+    assert!(git_injection.contents.contains("`feat/`"));
+    assert!(git_injection.contents.contains("`rebase`"));
+    assert!(git_injection.contents.contains("--force-with-lease"));
+    assert!(git_injection.contents.contains("draft pull requests"));
+    assert!(git_injection.contents.contains("Use Conventional Commits."));
+    assert!(git_injection.contents.contains("Include test plan."));
+
+    let portable = LocalSkillProvider::new(roots)
+        .with_git_preferences(Some(prefs))
+        .portable_injections(String::new(), vec![])
+        .unwrap();
+    assert_eq!(portable.len(), 1);
+    assert_eq!(portable[0].name, "git");
+}
