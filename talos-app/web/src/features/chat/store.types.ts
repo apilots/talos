@@ -47,7 +47,7 @@ export interface ChatSlice {
     itemId: string,
     payload: Partial<Extract<ChatTimelineItem, { kind: "tool_call" }>>,
   ) => void;
-  setTimelineLive: (sessionId: string, live: boolean) => void;
+  setTimelineLive: (sessionId: string, live: boolean, completedTurnId?: string) => void;
   setTurnMetrics: (sessionId: string, turnId: string, metrics: ChatTurnMetrics) => void;
   setPendingUserAction: (
     sessionId: string,
@@ -64,7 +64,7 @@ export interface ChatSlice {
         | "historyGeneration"
         | "serverHistoryGeneration"
         | "automationInput"
-        | "pendingAutomationInputs" | "pendingPlacementNotices"
+        | "pendingAutomationInputs" | "pendingSteering" | "steeringEnded" | "pendingPlacementNotices"
         | "activeTurnId"
         | "activeMessageId"
         | "lastEventId"

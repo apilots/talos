@@ -56,7 +56,8 @@ pub use talos_agent_api::{
     SessionActiveTurnStatus, SessionHistoryResponse, SessionHistoryTurn, SubmitTurnInput,
     SubmitTurnInputRequest, SubmitTurnInputResponse, SystemNoticeContent, TimelineActiveTurn,
     TimelineCursorStatus, TimelineEvent, TimelineEventPayload, TimelineReplay,
-    TimelineSystemNotice,
+    TimelineSystemNotice, WithdrawTurnInputOutcome, WithdrawTurnInputRequest,
+    WithdrawTurnInputResponse,
 };
 pub use talos_app_protocol::events::timeline_event_method;
 pub use talos_auth::{

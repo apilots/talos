@@ -140,6 +140,62 @@ async fn running_snapshot_covers_unadmitted_placement_notices_before_its_cursor(
 }
 
 #[tokio::test]
+async fn steering_snapshot_at_a_withdrawal_preserves_the_execution_sequence() {
+    let f = Fixture::new().await;
+    let store = f.service.journal().await.unwrap();
+    let identity = f.active.identity.clone();
+    let scope = store
+        .session_scope(&identity.session_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let checkpoint = f
+        .service
+        .turn_checkpoint(
+            &identity,
+            TimelineEventId::from(f.active.last_event_id.clone())
+                .event_seq()
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let input =
+        talos_store::test_fixtures::admit_steer(&store, &scope, &identity, checkpoint, "steer")
+            .await;
+    let before = f
+        .service
+        .read_active_turn(&identity.session_id)
+        .await
+        .unwrap()
+        .active_turn
+        .unwrap();
+    assert_eq!(before.pending_steering, Some(vec![input]));
+    let (receipt, _) = store
+        .withdraw_turn_input(
+            &scope,
+            talos_agent_api::WithdrawTurnInputRequest {
+                identity: identity.clone(),
+                message_id: "steer".into(),
+                client_request_id: "withdraw".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let after = f
+        .service
+        .read_active_turn(&identity.session_id)
+        .await
+        .unwrap()
+        .active_turn
+        .unwrap();
+    assert_eq!(after.last_event_seq, receipt.revision);
+    assert_eq!(after.last_sequence, before.last_sequence);
+    assert_eq!(after.messages, before.messages);
+    assert_eq!(after.pending_steering, Some(vec![]));
+    assert_eq!(after.notices, before.notices);
+}
+
+#[tokio::test]
 async fn running_turn_query_returns_content_and_resumes_only_after_its_offset() {
     let mut f = Fixture::new().await;
     f.start_text().await;

@@ -137,6 +137,11 @@ async fn desktop_admission_and_conversation_commands_progress_independently() {
 
 #[tokio::test]
 async fn saturated_general_requests_leave_control_and_host_replies_available() {
+    use crate::runtime::request_scheduler::RequestClass;
+    assert!(matches!(
+        RequestClass::for_method(talos_app_protocol::requests::ClientMethod::TurnWithdrawInput),
+        RequestClass::Control
+    ));
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let app = Arc::new(MockApp {

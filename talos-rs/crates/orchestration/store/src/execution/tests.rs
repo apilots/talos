@@ -692,7 +692,7 @@ async fn read_page(
         .unwrap()
 }
 
-async fn finish_turn(
+pub(super) async fn finish_turn(
     store: &SqliteExecutionStore,
     scope: &AgentSessionContext,
     turn_id: &str,

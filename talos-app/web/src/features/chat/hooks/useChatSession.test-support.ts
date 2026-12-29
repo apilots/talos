@@ -116,7 +116,7 @@ vi.mock("./useSessionStreaming", () => ({
 }));
 
 export function resetChatSessionMocks() {
-  useAppStore.setState({ composerDrafts: {} });
+  useAppStore.setState({ composerDrafts: {}, composerRequests: {} });
   mocks.send.mockReset().mockRejectedValue(new TalosApiError({
     code: AppProtocol.ErrorCode.ActiveTurnRunning, localization: null,
     message: "Active turn is already running",
@@ -124,7 +124,7 @@ export function resetChatSessionMocks() {
   mocks.createInitialTurnRequest.mockClear();
   mocks.activeTurnRefetch.mockClear();
   mocks.activeTurnQuery.mockClear();
-  mocks.sessionHistoryRefetch.mockClear();
+  mocks.sessionHistoryRefetch.mockReset();
   mocks.messageQueueStart.mockReset().mockResolvedValue(undefined);
   mocks.messageQueueAdd.mockReset().mockResolvedValue(undefined);
   mocks.submitTurnInput.mockReset().mockResolvedValue(undefined);

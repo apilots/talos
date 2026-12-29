@@ -352,7 +352,8 @@ fn track_tool_event(
         AgentKernelEventPayload::ToolResult(data) => {
             results.insert(data.call_id.clone());
         }
-        AgentKernelEventPayload::UserInput(_)
+        AgentKernelEventPayload::SteeringBoundary(_)
+        | AgentKernelEventPayload::UserInput(_)
         | AgentKernelEventPayload::ThinkingDelta(_)
         | AgentKernelEventPayload::AssistantTextStarted(_)
         | AgentKernelEventPayload::AssistantTextDelta(_)

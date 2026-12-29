@@ -86,6 +86,7 @@ impl TimelineEventService {
                 None
             };
             return Ok(ActiveTurnSnapshot {
+                pending_steering: None,
                 active_turn,
                 last_sequence: 0,
                 last_event_seq: through,
@@ -156,7 +157,24 @@ impl TimelineEventService {
         } else {
             Vec::new()
         };
+        let pending_steering = if scope.session_kind == talos_types::SessionKind::Standard
+            && scope.provider_kind == talos_types::AgentProviderKind::Kernel
+        {
+            Some(
+                self.journal()
+                    .await?
+                    .pending_steering(
+                        &scope,
+                        std::slice::from_ref(&active_turn.identity.turn_id),
+                        through,
+                    )
+                    .await?,
+            )
+        } else {
+            None
+        };
         Ok(ActiveTurnSnapshot {
+            pending_steering,
             active_turn,
             last_sequence,
             last_event_seq: through,

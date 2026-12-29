@@ -63,6 +63,7 @@ export type ChatRenderBlock =
       /** Stable React list key and scroll anchor key across optimistic -> ACK -> live -> history. */
       rowKey?: string;
       kind: "user";
+      steering?: { sessionId: string; status: "pending" | "undelivered" };
       turnId?: string;
       messageId?: string;
       activationMode?: import("@talos/sdk-browser").AutomationMode;
@@ -103,6 +104,7 @@ export type ChatRenderBlock =
   | {
       id: string;
       kind: "timeline";
+      /** Set only on the final segment of a server-confirmed successful Turn. */
       completedTurnId?: string;
       items: ChatTimelineItem[];
       metrics?: ChatTurnMetrics | null;
@@ -230,6 +232,8 @@ export interface SessionInputHistory {
 }
 
 export interface StreamSessionState {
+  steeringEnded?: boolean;
+  pendingSteering?: import("@talos/sdk-browser").AgentMessage[];
   isStreaming: boolean;
   historyGeneration?: number;
   serverHistoryGeneration?: number;

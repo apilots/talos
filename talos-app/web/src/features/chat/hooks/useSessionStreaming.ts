@@ -1,3 +1,4 @@
+import { createClientRequestId } from "@/shared/api/request-id";
 import { sessionCheckoutKey } from "@/shared/api/computer-queries";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
@@ -272,12 +273,6 @@ function createClientMessageId() {
   return typeof globalThis.crypto?.randomUUID === "function"
     ? `client_${globalThis.crypto.randomUUID()}`
     : `client_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-}
-
-function createClientRequestId() {
-  return typeof globalThis.crypto?.randomUUID === "function"
-    ? `req_${globalThis.crypto.randomUUID()}`
-    : `req_${Date.now()}_${Math.random().toString(36).slice(2)}`;
 }
 
 function markPendingInputAccepted(

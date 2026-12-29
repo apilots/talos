@@ -387,6 +387,10 @@ impl KernelAgentSession {
 }
 
 impl AgentProvider for KernelAgentProvider {
+    fn supports_pending_steering(&self) -> bool {
+        true
+    }
+
     type Session = KernelAgentSession;
 
     fn capabilities(&self) -> &AgentCapabilities {

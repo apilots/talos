@@ -1,5 +1,9 @@
 use super::*;
 use crate::InputBoundary;
+mod steering;
+use steering::{
+    apply_running_messages, pending_messages, take_running_messages, SteeringCandidate,
+};
 
 #[cfg(test)]
 pub async fn execute_general_turn_loop(
@@ -102,10 +106,24 @@ pub async fn execute_general_turn_loop_with_policy(
         }
 
         let mut finalization = state.context.guard.forced_finalization();
+        let mut previous_answer = None;
         let (final_text, stop_reason) = loop {
             let cause = finalization.take();
             let instruction = cause.as_ref().map(super::guard::finalization_instruction);
-            prepare_model_context(
+            // A steer can disappear after a final answer while preparing its
+            // continuation. Seal only when both inboxes are still empty.
+            if let Some(answer) = previous_answer.take() {
+                let (late, has_pending) =
+                    take_running_messages(&prepared, InputBoundary::FinalAnswer).await?;
+                if !late.is_empty() {
+                    apply_running_messages(&prepared, &mut state, late).await?;
+                } else if has_pending {
+                    previous_answer = Some(answer);
+                } else {
+                    break answer;
+                }
+            }
+            let (candidate, received) = SteeringCandidate::prepare(
                 &prepared,
                 &mut state,
                 &kernel_config,
@@ -114,6 +132,12 @@ pub async fn execute_general_turn_loop_with_policy(
                 instruction.as_ref(),
             )
             .await?;
+            if received {
+                previous_answer = None;
+            }
+            if previous_answer.is_some() && candidate.is_empty() {
+                continue;
+            }
             let request = if let Some(instruction) = instruction {
                 super::guard::finalization_request(
                     super::step_request::model_messages(
@@ -172,6 +196,11 @@ pub async fn execute_general_turn_loop_with_policy(
                     "Agent Kernel cancellation requested",
                 ));
             }
+            if !candidate.dispatch(&prepared, &mut state).await? {
+                finalization = cause;
+                continue;
+            }
+            previous_answer = None;
             state.context.round = state.context.round.saturating_add(1);
             let mut step = execute_general_turn_step(request, llm_provider.clone()).await?;
             if matches!(cause, Some(ForcedFinalizationCause::EmptySummary))
@@ -191,13 +220,17 @@ pub async fn execute_general_turn_loop_with_policy(
                     state.context.tool_call_count,
                     &step,
                 );
-                let boundary = if empty {
-                    InputBoundary::BeforeModel
+                let (messages, has_pending) = if empty {
+                    (
+                        take_running_messages(&prepared, InputBoundary::BeforeModel)
+                            .await?
+                            .0,
+                        !pending_messages(&prepared).await?.is_empty(),
+                    )
                 } else {
-                    InputBoundary::FinalAnswer
+                    take_running_messages(&prepared, InputBoundary::FinalAnswer).await?
                 };
-                let messages = take_running_messages(&prepared, boundary).await?;
-                if empty && messages.is_empty() {
+                if empty && messages.is_empty() && !has_pending {
                     finalization = Some(if cause.is_some() {
                         ForcedFinalizationCause::EmptySummary
                     } else {
@@ -218,6 +251,12 @@ pub async fn execute_general_turn_loop_with_policy(
                     ModelFinishReason::Length => StopReason::ModelOutputLimit,
                     _ => StopReason::EndTurn,
                 };
+                if has_pending {
+                    if !empty {
+                        previous_answer = Some((step.text, stop_reason));
+                    }
+                    continue;
+                }
                 break (step.text, stop_reason);
             }
 
@@ -280,9 +319,11 @@ pub async fn execute_general_turn_loop_with_policy(
     };
 
     if let Some(pending) = &mut state.pending_user_action {
-        pending
-            .deferred_inputs
-            .extend(take_running_messages(&prepared, InputBoundary::Waiting).await?);
+        pending.deferred_inputs.extend(
+            take_running_messages(&prepared, InputBoundary::Waiting)
+                .await?
+                .0,
+        );
         state.context.check_batch(pending)?;
         state.context.bind_tools(
             &prepared,
@@ -305,77 +346,6 @@ pub async fn execute_general_turn_loop_with_policy(
     let executed = finalize_general_turn_artifacts(state, final_text, stop_reason);
     emit_general_turn_finalization_stream(&prepared, &executed).await;
     Ok(executed)
-}
-
-async fn prepare_model_context(
-    prepared: &PreparedGeneralTurn,
-    state: &mut GeneralTurnLoopState,
-    config: &AgentKernelConfig,
-    tools: &dyn ToolExecutorPort,
-    provider: &dyn LlmProvider,
-    instruction: Option<&ChatMessage>,
-) -> TalosResult<()> {
-    let mut messages = take_running_messages(prepared, InputBoundary::BeforeModel).await?;
-    loop {
-        apply_running_messages(prepared, state, messages).await?;
-        super::attachments::limit_tool_images(prepared, &mut state.context.entries);
-        enforce_working_context_budget(prepared, state, config, instruction).await?;
-        super::attachments::resolve_tool_images(
-            prepared,
-            &mut state.context.entries,
-            tools,
-            provider,
-        )
-        .await?;
-        // Include admissions that completed during file I/O before sending the request.
-        messages = take_running_messages(prepared, InputBoundary::BeforeModel).await?;
-        if messages.is_empty() {
-            return Ok(());
-        }
-    }
-}
-
-async fn take_running_messages(
-    prepared: &PreparedGeneralTurn,
-    boundary: InputBoundary,
-) -> TalosResult<Vec<crate::UserInput>> {
-    match &prepared.inputs {
-        Some(inputs) => inputs.take(boundary).await,
-        None => Ok(Vec::new()),
-    }
-}
-
-async fn apply_running_messages(
-    prepared: &PreparedGeneralTurn,
-    state: &mut GeneralTurnLoopState,
-    messages: Vec<crate::UserInput>,
-) -> TalosResult<()> {
-    for input in messages {
-        let source = prepared
-            .inputs
-            .as_ref()
-            .ok_or_else(|| TalosError::internal("Missing Turn input provider"))?;
-        let message = source.prepare(input).await?;
-        emit_live_input_boundary(prepared, &message.input).await;
-        append_running_message(state, message);
-    }
-    Ok(())
-}
-
-async fn emit_live_input_boundary(prepared: &PreparedGeneralTurn, input: &crate::UserInput) {
-    emit_stream_event(
-        prepared.stream_tx.as_ref(),
-        AgentKernelEventPayload::UserInput(input.clone()),
-    )
-    .await;
-}
-
-fn append_running_message(state: &mut GeneralTurnLoopState, message: crate::ActiveTurnInput) {
-    state.output_items.push(KernelRunItem::UserInput {
-        text: message.input.text.clone(),
-        file_ids: message.input.file_ids.clone(),
-    });
-    state.context.entries.push(Entry::live(message));
 }
 
 async fn emit_turn_metrics_stream_event(

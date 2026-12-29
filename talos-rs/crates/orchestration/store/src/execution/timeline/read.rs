@@ -148,7 +148,11 @@ pub(super) async fn positions(
         ids.push_unseparated(")");
     }
     if notices_only {
-        query.push(" AND t.notice_json IS NOT NULL");
+        // Withdrawal events remain replayable, but the pending set already
+        // accounts for them and they must not consume the display notice limit.
+        query.push(
+            " AND t.notice_json IS NOT NULL AND COALESCE(t.notice_key, '') NOT GLOB 'withdraw:*'",
+        );
     }
     if execution_events_only {
         query.push(" AND t.execution_event_offset IS NOT NULL");

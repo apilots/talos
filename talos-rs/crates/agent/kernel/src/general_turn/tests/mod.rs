@@ -529,6 +529,7 @@ async fn prepare_general_turn(
         skill_options,
         None,
         crate::test_run_tasks(),
+        None,
     )
     .await
 }

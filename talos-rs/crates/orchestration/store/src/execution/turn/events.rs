@@ -35,6 +35,12 @@ pub(in crate::execution) struct EventIndex<'a> {
 impl<'a> From<&'a AgentEvent> for EventIndex<'a> {
     fn from(event: &'a AgentEvent) -> Self {
         match &event.payload {
+            AgentEventPayload::SteeringSubmitted(input) => Self {
+                kind: Some("steeringSubmitted"),
+                message_id: Some(&input.message_id),
+                role: None,
+                has_title_text: false,
+            },
             AgentEventPayload::MessageStarted(start) => Self {
                 kind: Some("messageStarted"),
                 message_id: Some(&start.message.message_id),

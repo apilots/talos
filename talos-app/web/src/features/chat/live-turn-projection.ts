@@ -41,6 +41,7 @@ export class LiveTurnProjection {
 
     switch (event.payload.type) {
       case "turnStarted":
+      case "steeringSubmitted":
       case "turnCompleted":
       case "turnFailed":
       case "userActionRequested":

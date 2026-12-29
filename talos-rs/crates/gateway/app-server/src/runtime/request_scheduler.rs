@@ -61,6 +61,7 @@ impl RequestClass {
         match method {
             ClientMethod::TurnInterrupt
             | ClientMethod::TurnInput
+            | ClientMethod::TurnWithdrawInput
             | ClientMethod::DesktopStreamSend
             | ClientMethod::DesktopStreamClose
             | ClientMethod::AuthLogout

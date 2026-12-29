@@ -1,4 +1,5 @@
-import { isSubagentReport, isWorktreeContinuation } from "./session-input-history";
+import { isSubagentReport } from "./session-input-history";
+import { messageUserInput, steeringBlocks, visibleNotice } from "./steering";
 import type {
   ActiveTurnSnapshot,
   AgentAssistantTextPhase,
@@ -16,7 +17,6 @@ import type {
   TimelineEvent,
 } from "@talos/sdk-core";
 import { batchChatUpdates, chatBatchState } from "./store-batch";
-import { activationModeFromContent } from "./session-input";
 import { primaryProgress } from "./primary-progress";
 import { LiveTurnProjection } from "./live-turn-projection";
 import { decodeApiError, parseTimelineEvent } from "@talos/sdk-core";
@@ -135,6 +135,7 @@ export function buildBlocksFromHistorySnapshot(response: SessionHistoryResponse 
       }
       result.blocks.push(block);
     }
+    result.blocks.push(...steeringBlocks(turn.identity.sessionId, turn.pendingSteering, true));
     const inputOffset = result.inputItems.length;
     result.inputItems.push(...built.inputItems.map((item) => ({ ...item, itemIndex: item.itemIndex + inputOffset })));
     for (const id of built.messageIds) result.messageIds.add(id);
@@ -232,7 +233,7 @@ function buildTurnBlocks({ identity, messages, metrics, notices, precedingNotice
   }
   if (timeline) {
     timeline.metrics = metrics;
-    if (!live) timeline.completedTurnId = identity.turnId;
+    if (metrics.state === "completed") timeline.completedTurnId = identity.turnId;
     if (timeline.error || timeline.items.length > 0 || hasMetrics(metrics)) {
       blocks.push(timeline);
     }
@@ -242,13 +243,12 @@ function buildTurnBlocks({ identity, messages, metrics, notices, precedingNotice
         ? `timeline-${identity.sessionId}-${identity.turnId}-${segmentMessageId}`
         : `timeline-${identity.sessionId}-${identity.turnId}`,
       kind: "timeline",
-      ...(!live ? { completedTurnId: identity.turnId } : {}),
       items: [],
       metrics,
       live,
     });
   }
-  blocks.push(...notices.map(historyNoticeBlock));
+  blocks.push(...notices.filter(visibleNotice).map(historyNoticeBlock));
   return { blocks, inputItems, messageIds };
 }
 
@@ -285,6 +285,12 @@ export function applyStreamEvent(
     return;
   }
   if (payload.type === "systemNotice") {
+    const notice = payload.data.notice.content;
+    if (notice.type === "steeringWithdrawn") {
+      const pendingSteering = stream?.pendingSteering?.filter(m => m.messageId !== notice.data || m.turnId !== payload.data.identity.turnId);
+      state.setStreamMeta(sessionId, { pendingSteering, lastEventId: envelope.eventId, lastEventSeq: envelope.eventSeq });
+      return;
+    }
     if (payload.data.notice.content.type === "primaryOutcome") {
       const { identity, occurredAt } = payload.data;
       const { kind, text, error } = payload.data.notice.content.data;
@@ -349,6 +355,7 @@ export function applyStreamEvent(
     lastEventId: envelope.eventId,
     lastEventSeq: envelope.eventSeq,
     lastSequence: event.sequence,
+    pendingSteering: sameTurn ? stream?.pendingSteering : undefined, steeringEnded: false,
     isStreaming: true,
     connectionState: sameTurn && stream?.connectionState === "cancelling" ? "cancelling" : "streaming",
     ...(stream?.reconnectAttempt ? { error: undefined } : {}),
@@ -364,7 +371,7 @@ export function applyStreamEvent(
       : { status: "failed", result: { messages, metrics, failure: event.payload.data } };
     const notices = accumulator.notices();
     completed = {
-      identity: event.identity, result,
+      identity: event.identity, result, pendingSteering: sameTurn ? stream?.pendingSteering : undefined,
       notices: notices.filter(notice => !isPrecedingNotice(notice)),
       precedingNotices: [...new Map([
         ...notices.filter(isPrecedingNotice),
@@ -373,10 +380,18 @@ export function applyStreamEvent(
       automationInput: chatState().streams[sessionId]?.automationInput ?? null,
       completedEventSeq: envelope.eventSeq, completedAt: event.occurredAt,
     };
-    state.setStreamMeta(sessionId, { pendingPlacementNotices: undefined });
+    state.setStreamMeta(sessionId, { pendingPlacementNotices: undefined, steeringEnded: true });
   }
 
   switch (event.payload.type) {
+    case "steeringSubmitted": {
+      const message = event.payload.data;
+      const previous = sameTurn ? stream?.pendingSteering ?? [] : [];
+      if (!previous.some(m => m.messageId === message.messageId)) {
+        state.setStreamMeta(sessionId, { pendingSteering: [...previous, message] });
+      }
+      return;
+    }
     case "turnStarted":
       state.setStreamError(sessionId, undefined);
       state.setSessionStatus(sessionId, "running");
@@ -431,6 +446,10 @@ export function applyStreamEvent(
       return;
     }
     case "messageCompleted":
+      if (sameTurn && event.payload.data.role === "user" && stream?.pendingSteering?.length) {
+        const { messageId } = event.payload.data;
+        state.setStreamMeta(sessionId, { pendingSteering: stream.pendingSteering.filter(m => m.messageId !== messageId) });
+      }
       applyMessageCompleted(
         sessionId,
         event.identity.turnId,
@@ -455,7 +474,7 @@ export function applyStreamEvent(
       markPendingInputCompleted(sessionId);
       completeTurnMetrics(sessionId, event.identity.turnId, "completed");
       state.setPendingUserAction(sessionId, undefined);
-      state.setTimelineLive(sessionId, false);
+      state.setTimelineLive(sessionId, false, event.identity.turnId);
       state.setSessionStatus(sessionId, undefined);
       state.setStreamMeta(sessionId, { isStreaming: false, connectionState: "idle" });
       clearEventAccumulator(sessionId);
@@ -506,7 +525,7 @@ export function restoreActiveTurn(
     const accumulator = eventAccumulator(sessionId);
     accumulator.restore(snapshot);
     let rowIdentities = chatState().streams[sessionId]?.rowIdentities;
-    for (const message of snapshot.messages) {
+    for (const message of [...snapshot.messages, ...snapshot.pendingSteering ?? []]) {
       if (message.role === "user") {
         rowIdentities = observeMessageIdentity(rowIdentities, {
           messageId: message.messageId,
@@ -528,7 +547,7 @@ export function restoreActiveTurn(
     }
     chatState().setStreamMeta(sessionId, {
       lastEventId: snapshot.lastEventId, lastEventSeq: snapshot.lastEventSeq,
-      lastSequence: snapshot.lastSequence,
+      lastSequence: snapshot.lastSequence, pendingSteering: snapshot.pendingSteering, steeringEnded: false,
       rowIdentities,
       connectionState: snapshot.cancellationRequested || snapshot.state === "cancelling" ? "cancelling" : "detached",
     });
@@ -580,7 +599,7 @@ export function clearInactiveTurnSnapshot(
   state.setSessionStatus(sessionId, undefined);
   state.setTimelineLive(sessionId, false);
   state.setStreamMeta(sessionId, {
-    automationInput: undefined,
+    automationInput: undefined, pendingSteering: undefined, steeringEnded: undefined,
     activeTurnId: undefined,
     activeMessageId: undefined,
     isStreaming: false,
@@ -898,28 +917,6 @@ function toolArguments(
   args: Extract<AgentMessageBlockContent, { type: "toolCall" }>["data"]["arguments"],
 ) {
   return args.state === "streaming" ? args.jsonFragment : args.value;
-}
-
-function messageUserInput(message: AgentMessage): ChatUserInput {
-  // The host resumes the existing request after a verified checkout change.
-  if (isWorktreeContinuation(message)) {
-    return { text: "", fileIds: [] };
-  }
-  const text: string[] = [];
-  const fileIds: string[] = [];
-  for (const block of message.blocks) {
-    if (block.content.type !== "userContent") {
-      continue;
-    }
-    const content = block.content.data;
-    if (content.type === "text") {
-      text.push(content.text);
-    } else if (content.type === "file") {
-      fileIds.push(content.fileId);
-    }
-  }
-  const activationMode = activationModeFromContent(message.blocks.flatMap((block) => block.content.type === "userContent" ? [block.content.data] : []));
-  return { text: text.join("\n"), fileIds, ...(activationMode ? { activationMode } : {}) };
 }
 
 function hasUserInput(input: ChatUserInput) {

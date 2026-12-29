@@ -1,6 +1,6 @@
 use std::future::Future;
 
-use talos_run_control::{ActiveRunControl, Cancellation, RunTaskGroup};
+use talos_run_control::{ActiveRunControl, Cancellation, InputBoundary, RunTaskGroup};
 use talos_types::TokenUsage;
 use tokio::sync::{mpsc, watch};
 
@@ -113,6 +113,10 @@ pub struct SessionTurnInputSender {
 impl SessionTurnInputSender {
     pub fn pending_reports(&self) -> watch::Receiver<usize> {
         self.pending_reports.subscribe()
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.sender.is_closed()
     }
 
     /// Reserve capacity before committing, then publish synchronously under
@@ -234,15 +238,14 @@ impl SessionTurnInputReceiver {
         }
     }
 
-    /// Take a consistent prefix and optionally seal this invocation against
-    /// subsequent input. No attachment or model work runs under the lock.
+    /// At a final answer, seal only if both inboxes are empty under the admission lock.
     pub async fn drain_admitted(
         &mut self,
         events: &AgentEventSink,
-        close: impl FnOnce(bool) -> bool,
-    ) -> Vec<SessionTurnInputDelivery> {
+        boundary: InputBoundary,
+    ) -> AgentResult<(Vec<SessionTurnInputDelivery>, bool)> {
         events
-            .with_admission_barrier(|| {
+            .with_admission_barrier(boundary, |pending| {
                 if self.deferred_reports != 0 {
                     let count = std::mem::take(&mut self.deferred_reports);
                     self.pending_reports
@@ -252,10 +255,12 @@ impl SessionTurnInputReceiver {
                 while let Ok(delivery) = self.receiver.try_recv() {
                     deliveries.push(delivery);
                 }
-                if close(deliveries.is_empty()) {
+                if boundary == InputBoundary::Waiting
+                    || (boundary == InputBoundary::FinalAnswer && !pending && deliveries.is_empty())
+                {
                     self.receiver.close();
                 }
-                deliveries
+                (deliveries, pending)
             })
             .await
     }
@@ -297,6 +302,10 @@ pub enum SessionTurnResult {
 /// associated `AgentSession`; product admission, history, persistence, routing,
 /// and terminal settlement remain in Talos.
 pub trait AgentProvider: Clone + Send + Sync + 'static {
+    fn supports_pending_steering(&self) -> bool {
+        false
+    }
+
     /// In-process Session handle created by this Provider.
     type Session: AgentSession;
 

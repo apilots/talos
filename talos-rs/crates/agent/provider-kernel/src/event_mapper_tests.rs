@@ -157,6 +157,7 @@ async fn tool_execution_keeps_queue_progress_without_synthesizing_a_start_notice
 
 #[tokio::test]
 async fn live_input_closes_the_message_after_explicit_phase_text_ends() {
+    let (ack, mut ready) = tokio::sync::mpsc::channel(1);
     let (pipeline, sink, _events) = AgentEventPipeline::fresh(AgentTurnRef::new("s", "t"));
     pipeline
         .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
@@ -180,14 +181,13 @@ async fn live_input_closes_the_message_after_explicit_phase_text_ends() {
         AgentKernelEventPayload::AssistantTextCompleted(AssistantTextCompletedStreamData {
             item_key: key,
         }),
-        AgentKernelEventPayload::UserInput(talos_agent_kernel::UserInput {
-            text: "Continue here.".into(),
-            file_ids: vec![],
-            ..Default::default()
-        }),
+        AgentKernelEventPayload::SteeringBoundary(ack),
     ] {
         mapper.map(AgentKernelEvent::new(event)).await.unwrap();
     }
+    ready
+        .try_recv()
+        .expect("the boundary must acknowledge the previous message");
     let checkpoint = pipeline.checkpoint().await;
     let message = &checkpoint.messages[0];
     assert_eq!(message.status, AgentMessageStatus::Completed);

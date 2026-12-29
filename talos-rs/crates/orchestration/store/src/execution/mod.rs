@@ -43,6 +43,7 @@ pub mod work;
 mod worktree;
 mod worktree_switch;
 pub use worktree_switch::PendingWorktreeSwitch;
+mod steering;
 mod write;
 pub use history::ExecutionHistoryMessages;
 pub use read::CancelledDispatchBoundary;
@@ -60,7 +61,7 @@ fn complete_identity(scope: &AgentSessionContext) -> bool {
             .is_none_or(|id| !id.trim().is_empty())
 }
 
-pub const EXECUTION_ACTIVATION: &str = "PRAGMA user_version = 7;";
+pub const EXECUTION_ACTIVATION: &str = "PRAGMA user_version = 8;";
 pub const EXECUTION_SCHEMA: &str = concat!(
     include_str!("../../../../../../conf/migrations/sqlite/0001_init.sql"),
     include_str!("../../../../../../conf/migrations/sqlite/0002_session_artifacts.sql"),
@@ -69,6 +70,7 @@ pub const EXECUTION_SCHEMA: &str = concat!(
     include_str!("../../../../../../conf/migrations/sqlite/0005_agent_teams.sql"),
     include_str!("../../../../../../conf/migrations/sqlite/0006_worktree_receipts.sql"),
     include_str!("../../../../../../conf/migrations/sqlite/0007_agent_definitions.sql"),
+    include_str!("../../../../../../conf/migrations/sqlite/0008_steering.sql"),
 );
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -9,6 +9,10 @@ use talos_error::{TalosError, TalosResult};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SessionHistoryTurn {
+    /// Admitted inputs outside model-visible history, ordered by admission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pending_steering: Option<Vec<crate::AgentMessage>>,
     /// Session sends can start a Turn or arrive alongside ordinary inputs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -57,6 +61,7 @@ impl SessionHistoryTurn {
         };
         Ok(Self {
             session_inputs: None,
+            pending_steering: None,
             automation_input,
             identity: event.identity,
             result,
@@ -115,6 +120,7 @@ impl SessionHistoryTurn {
         };
         Ok(Self {
             session_inputs: None,
+            pending_steering: None,
             automation_input: None,
             identity: notice.identity,
             result,

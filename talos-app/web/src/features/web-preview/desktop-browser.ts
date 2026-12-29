@@ -1,6 +1,14 @@
 import { useEffect, useEffectEvent, useState } from "react";
 import { unwrapTalosApiResponse } from "@talos/sdk-core";
-import type { DesktopBrowserRequest, DesktopBrowserState } from "@talos/sdk-app-server/desktop";
+import type {
+  DesktopBrowserRequest,
+  DesktopBrowserState,
+  ImportedBrowserHistoryEntry,
+  ImportedBrowserHistoryResult,
+  ImportedBrowserPasswordFillResult,
+  ImportedBrowserPasswordLookupResult,
+  ImportedBrowserPasswordSummary,
+} from "@talos/sdk-app-server/desktop";
 import { createDesktopTalosClient, getDesktopBridge } from "@/shared/api/desktop-client";
 import { resetDesktopBrowserPreferences, setDesktopBrowserPreferences } from "@/shared/lib/browser-preferences";
 import { useAppStore } from "@/shared/store/app-store";
@@ -21,6 +29,58 @@ export async function clearDesktopBrowsingData() {
     kind: "clearBrowsingData",
     actorCredentials: token ? { credential: { type: "existing_session_token", token } } : null,
   }));
+}
+
+export async function queryDesktopBrowserHistory(
+  query?: string,
+  limit = 8,
+): Promise<ImportedBrowserHistoryEntry[]> {
+  const browserImport = getDesktopBridge()?.browserImport;
+  if (!browserImport) return [];
+  const connection = useAppStore.getState().connection;
+  const token = connection.authStatus === "open" ? "" : connection.authToken;
+  const result = unwrapTalosApiResponse<ImportedBrowserHistoryResult>(
+    await browserImport.queryImportedBrowserHistory({
+      query,
+      limit,
+      actorCredentials: token ? { credential: { type: "existing_session_token", token } } : null,
+    }),
+  );
+  return result.entries;
+}
+
+export async function lookupDesktopBrowserPasswords(
+  origin: string,
+): Promise<ImportedBrowserPasswordSummary[]> {
+  const browserImport = getDesktopBridge()?.browserImport;
+  if (!browserImport) return [];
+  const connection = useAppStore.getState().connection;
+  const token = connection.authStatus === "open" ? "" : connection.authToken;
+  const result = unwrapTalosApiResponse<ImportedBrowserPasswordLookupResult>(
+    await browserImport.lookupImportedBrowserPasswords({
+      origin,
+      actorCredentials: token ? { credential: { type: "existing_session_token", token } } : null,
+    }),
+  );
+  return result.credentials;
+}
+
+export async function fillDesktopBrowserPassword(
+  tabId: string,
+  credentialId: string,
+): Promise<boolean> {
+  const browserImport = getDesktopBridge()?.browserImport;
+  if (!browserImport) return false;
+  const connection = useAppStore.getState().connection;
+  const token = connection.authStatus === "open" ? "" : connection.authToken;
+  const result = unwrapTalosApiResponse<ImportedBrowserPasswordFillResult>(
+    await browserImport.fillImportedBrowserPassword({
+      tabId,
+      credentialId,
+      actorCredentials: token ? { credential: { type: "existing_session_token", token } } : null,
+    }),
+  );
+  return result.filled;
 }
 
 /** Both workspace Plus entries use the same runtime-specific creation path. */

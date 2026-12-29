@@ -5,6 +5,7 @@ import type { AppProtocol } from "@talos/sdk-browser";
 import type { ChatRenderBlock, StreamSessionState } from "@/shared/types/ui";
 import { buildBlocksFromHistorySnapshot } from "../stream-events";
 import { resolveRowKey } from "./rowIdentityLedger";
+import { steeringBlocks } from "../steering";
 
 export function useSessionBlocks({
   sessionId,
@@ -122,6 +123,9 @@ export function buildSessionBlocks({
     ...resolvedHistoryBlocks,
     ...(pendingInputBlock ? [pendingInputBlock] : []),
     ...liveBlocks,
+    ...steeringBlocks(sessionId, streamState?.pendingSteering, streamState?.steeringEnded === true)
+      .filter(block => !liveBlockIds.has(block.id) && !historyById.has(block.id))
+      .map(resolveUserBlockIdentity),
   ];
   const hasLiveResponse = liveBlocks.some(
     (block) =>

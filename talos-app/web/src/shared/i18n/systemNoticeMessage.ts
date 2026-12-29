@@ -16,6 +16,7 @@ export const AgentNames = createContext<ReadonlyMap<string, string>>(new Map());
 export function systemNoticeMessage(notice: AppProtocol.AgentSystemNotice, agentNames?: ReadonlyMap<string, string>): string {
   const content = notice.content;
   switch (content.type) {
+    case "steeringWithdrawn": return i18n.t("chat:steeringWithdrawn");
     case "text": return content.data;
     case "primaryOutcome": {
       const { kind, agentIds, text, error } = content.data;

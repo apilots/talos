@@ -8,6 +8,7 @@ import { MessageTimelineBlock } from "./MessageTimelineBlock";
 import { SystemNotice } from "./SystemNotice";
 import { StatusMessageBlock } from "./StatusMessageBlock";
 import { TextMessageBlock } from "./TextMessageBlock";
+import { SteeringHeader, useSteeringFeedback } from "./SteeringHeader";
 import { ToolCallBlock } from "./ToolCallBlock";
 
 interface MessageListProps {
@@ -15,7 +16,7 @@ interface MessageListProps {
   emptyTitle: string;
   emptyDetail: string;
   actions?: ReactNode;
-  renderTurnActions?: (turnId: string, standalone: boolean) => ReactNode;
+  renderTurnActions?: (turnId: string) => ReactNode;
   liveUpdatesPaused?: boolean;
   presentation?: "standard" | "agent";
 }
@@ -30,15 +31,16 @@ export function MessageList({
   presentation = "standard",
 }: MessageListProps) {
   const { t } = useTranslation("chat");
+  const { announce, feedback } = useSteeringFeedback();
   const copyBlockLabel = t("copyBlock");
   const copiedBlockLabel = t("copiedBlock");
   const helpfulLabel = t("helpful");
   const notHelpfulLabel = t("notHelpful");
-  const lastUserIndex = blocks.reduce((last, block, index) => block.kind === "user" ? index : last, -1);
+  const lastUserIndex = blocks.reduce((last, block, index) => block.kind === "user" && !block.steering ? index : last, -1);
   const lastBlock = blocks.at(-1);
   const showingWaitStatus = lastBlock?.kind === "status" && lastBlock.variant === "thinking";
 
-  if (blocks.length === 0) {
+  if (blocks.length === 0 && !feedback) {
     return (
       <div className="flex min-h-[15rem] flex-col items-center justify-center gap-4 px-8 py-8 text-center">
         <Badge className="text-brand" tone="success">
@@ -55,10 +57,10 @@ export function MessageList({
 
   return (
     <div className="space-y-5 md:space-y-6">
+      {feedback}
       {blocks.map((block, index) => {
         if (block.kind === "notice") return <SystemNotice key={block.id} notice={block.notice} occurredAt={block.occurredAt} />;
         if (block.kind === "timeline") {
-          const turnId = block.completedTurnId;
           return (
             <MessageTimelineBlock
               block={block}
@@ -69,7 +71,7 @@ export function MessageList({
               liveUpdatesPaused={liveUpdatesPaused}
               notHelpfulLabel={notHelpfulLabel}
               presentation={presentation}
-              renderResponseActions={turnId && renderTurnActions ? (standalone) => renderTurnActions(turnId, standalone) : undefined}
+              renderTurnActions={renderTurnActions}
               showWaitingIndicator={index >= lastUserIndex && !showingWaitStatus}
             />
           );
@@ -78,6 +80,10 @@ export function MessageList({
           const rowKey = block.rowKey ?? block.id;
           return (
             <div data-history-anchor={rowKey} key={rowKey} className="scroll-mt-6">
+            {block.steering && block.turnId && block.messageId ? (
+              <SteeringHeader {...block.steering} turnId={block.turnId} messageId={block.messageId}
+                label={block.text || block.fileIds.join(", ")} announce={announce} />
+            ) : null}
             <TextMessageBlock
               activationMode={block.activationMode}
               automationOrigin={block.automationOrigin}
@@ -143,11 +149,8 @@ export function MessageList({
             copiedLabel={copiedBlockLabel}
             copyLabel={copyBlockLabel}
             copyText={copyText}
-            helpfulLabel={helpfulLabel}
             key={block.id}
-            notHelpfulLabel={notHelpfulLabel}
-            responseActionInset={block.kind === "assistant"}
-            variant={block.kind === "assistant" ? "response" : "hover"}
+            variant={block.kind === "assistant" ? "none" : "hover"}
           >
             <TextMessageBlock
               kind={block.kind}

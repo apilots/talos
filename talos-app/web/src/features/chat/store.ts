@@ -84,6 +84,7 @@ export function createChatSlice(commit: ChatSliceSetter): ChatSlice {
         activeMessageId: undefined,
         pendingUserAction: undefined,
         error: undefined,
+        pendingSteering: undefined,
       })),
     restoreTurnContent: (sessionId, blocks, metrics) => updateStream(set, sessionId, (stream) => {
       const ids = new Set(blocks.map((block) => block.id));
@@ -130,8 +131,8 @@ export function createChatSlice(commit: ChatSliceSetter): ChatSlice {
       updateStream(set, sessionId, (stream) =>
         updateTimelineToolInStream(stream, sessionId, turnId, itemId, payload),
       ),
-    setTimelineLive: (sessionId, live) =>
-      updateStream(set, sessionId, (stream) => setTimelineLiveInStream(stream, live)),
+    setTimelineLive: (sessionId, live, completedTurnId) =>
+      updateStream(set, sessionId, (stream) => setTimelineLiveInStream(stream, sessionId, live, completedTurnId)),
     setTurnMetrics: (sessionId, turnId, metrics) =>
       updateStream(set, sessionId, (stream) =>
         setTurnMetricsInStream(stream, sessionId, turnId, metrics),

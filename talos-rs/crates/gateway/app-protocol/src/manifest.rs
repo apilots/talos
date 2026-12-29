@@ -80,6 +80,7 @@ macro_rules! gateway_api_manifest {
             (TurnStart, "turn/start", start_turn, $crate::__reexports::talos_types::StartTurnRequest, $crate::__reexports::talos_types::StartTurnResponse, [], obj, normal, opt_node_id);
             (TurnInterrupt, "turn/interrupt", interrupt_turn, $crate::__reexports::talos_agent_api::InterruptTurnRequest, $crate::__reexports::talos_agent_api::InterruptTurnResponse, [], obj, normal, none);
             (TurnInput, "turn/input", submit_turn_input, $crate::__reexports::talos_agent_api::SubmitTurnInputRequest, $crate::__reexports::talos_agent_api::SubmitTurnInputResponse, [], obj, normal, none);
+            (TurnWithdrawInput, "turn/withdrawInput", withdraw_turn_input, $crate::__reexports::talos_agent_api::WithdrawTurnInputRequest, $crate::__reexports::talos_agent_api::WithdrawTurnInputResponse, [], obj, normal, none);
             (TurnRetry, "turn/retry", retry_turn, $crate::__reexports::talos_types::RetryTurnRequest, $crate::__reexports::talos_types::StartTurnResponse, [], obj, normal, none);
             (MessageQueueAdd, "messageQueue/add", add_queued_message, $crate::__reexports::talos_types::MessageQueueAddRequest, $crate::__reexports::talos_types::MessageQueue, [], obj, normal, none);
             (MessageQueueList, "messageQueue/list", list_message_queue, $crate::__reexports::talos_types::MessageQueueListRequest, $crate::__reexports::talos_types::MessageQueue, [], obj, normal, none);
