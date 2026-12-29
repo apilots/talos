@@ -1,19 +1,19 @@
 # Single-node Talos Server and Talos Connections
 
-Status: draft
+Status: implemented
 
 [Issue #335](https://github.com/apilots/talos/issues/335) · [Registry](../REGISTRY.md) · [Working base 0f4f56e34](https://github.com/apilots/talos/commit/0f4f56e34)
 
 ## Decision and scope
 
-Retire `talos-worker` and Managed Talo ([Spec 054](../feat-054-managed-talo/design.md)). Replace the distributed Server–Worker split with two clean, independent roles:
+Retire `talos-worker` and Managed Talo ([Spec 054](../archive/2026/feat-054-managed-talo/design.md)). Replace the distributed Server–Worker split with two clean, independent roles:
 
 1. **Full single-node Talos runtime (`talos-server`, `app-server`, `talos` TUI/CLI).** Every Computer runs one complete product runtime in process against its own local database, files, workspaces, and stateless Agent/Harness execution engine. There is no separate `talos-worker` binary, no internal Worker gRPC transport, no Managed Talo container lifecycle, and no two-phase Server–Worker business state split.
 2. **`talos-connections` (independent package and binary in this repository).** Migrate the cloud-plane pieces of Server (account/Cloud Web entry, Computer directory/management, Preview & OAuth edge routing, and remote desktop media relay) into a dedicated `talos-connections` package that depends independently on [Talos Relay Server](../../talos-rs/crates/gateway/relay-server/README.md) (`talos-relay-server`) via dependency inversion (`RelayAuthority`). `talos-server` and `app-server` no longer assemble Relay Server or Computer control-plane authority; they only keep the lightweight outbound connection & Relay client. `talos-connections` stores **zero business data**.
 
 All existing product capabilities — including **remote desktop viewing/control**, **All Computers directory views**, **FS and S3 file storage**, **multi-process shared `TALOS_HOME` (Desktop + TUI/CLI)**, and **business layering** — remain intact except Managed Talo retirement. Standalone self-hosted `talos-server` retains direct HTTP/SSE and Web UI serving without requiring `talos-connections`, and can also connect outbound to `talos-connections` to be managed alongside other Computers under the same account. Preserve [selected Computer semantics](../refactor-054-selected-computer/design.md) and the [SDK capability contract](../../docs/architecture/CLIENT_ARCHITECTURE.md).
 
-This design supersedes the earlier Server–Worker split draft of Spec 056, [Spec 053](../refactor-053-worker-ownership/design.md), [Spec 054](../feat-054-managed-talo/design.md), and the Worker-split persistence assumptions in [Spec 046](../refactor-046-worker-session-execution/design.md). Build directly on the current working tree (`0f4f56e34`), which already consolidated single-node execution, timeline, file, profile, and relay primitives, replacing live protocols before deleting retired crates so every phase compiles and passes tests.
+This design supersedes the earlier Server–Worker split draft of Spec 056, [Spec 053](../archive/2026/refactor-053-worker-ownership/design.md), [Spec 054](../archive/2026/feat-054-managed-talo/design.md), and the Worker-split persistence assumptions in [Spec 046](../archive/2026/refactor-046-worker-session-execution/design.md). Build directly on the current working tree (`0f4f56e34`), which already consolidated single-node execution, timeline, file, profile, and relay primitives, replacing live protocols before deleting retired crates so every phase compiles and passes tests.
 
 ### Explicitly out of scope (follow-up work)
 
