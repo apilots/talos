@@ -51,12 +51,14 @@ async fn only_current_user_actions_link_to_their_original_work() {
     let store = open_store(&dir).await;
     let (mut scope, fact, _) = parallel_handoff(&store).await;
     let branches = || store.agent_delegations("session");
-    let branch = branches().await.unwrap().remove(0);
+    let branch = branches().await.unwrap().items.remove(0);
     let delivery = store.agent_delivery(&branch.id).await.unwrap().unwrap();
     scope.session_kind = SessionKind::Work;
     scope.session_id.clone_from(&delivery.target_session);
     start(&store, &scope, Some(delivery.origin())).await;
-    assert!(branches().await.unwrap()[0].waiting_session_ids.is_none());
+    assert!(branches().await.unwrap().items[0]
+        .waiting_session_ids
+        .is_none());
     wait(
         &store,
         &scope,
@@ -71,7 +73,7 @@ async fn only_current_user_actions_link_to_their_original_work() {
     .fetch_one(&store.pool)
     .await
     .unwrap();
-    let visible = branches().await.unwrap();
+    let visible = branches().await.unwrap().items;
     assert_eq!(
         visible[0].waiting_session_ids,
         Some(vec![scope.session_id.clone()])
@@ -87,7 +89,9 @@ async fn only_current_user_actions_link_to_their_original_work() {
         }),
     )
     .await;
-    assert!(branches().await.unwrap()[0].waiting_session_ids.is_none());
+    assert!(branches().await.unwrap().items[0]
+        .waiting_session_ids
+        .is_none());
     wait(
         &store,
         &scope,
@@ -105,7 +109,7 @@ async fn only_current_user_actions_link_to_their_original_work() {
         .waiting_user_action(&scope.session_id, question)
         .await
         .unwrap());
-    assert_eq!(branches().await.unwrap(), visible);
+    assert_eq!(branches().await.unwrap().items, visible);
     let edit = review::correction(&store, &fact).await;
     let update = Action::Continue {
         file_ids: vec![],
@@ -117,7 +121,7 @@ async fn only_current_user_actions_link_to_their_original_work() {
         .commit_agent_terminal(&edit, Some(&handoff(edit.request)), vec![update])
         .await
         .unwrap();
-    let queued = branches().await.unwrap().pop().unwrap();
+    let queued = branches().await.unwrap().items.pop().unwrap();
     assert!(queued.queued);
     assert_eq!(queued.waiting_session_ids, visible[0].waiting_session_ids);
     let live = store
@@ -128,7 +132,7 @@ async fn only_current_user_actions_link_to_their_original_work() {
         live,
         [talos_agent_api::AgentTurnRef::new(scope.session_id, "turn")]
     );
-    assert_eq!(branches().await.unwrap(), visible[1..]);
+    assert_eq!(branches().await.unwrap().items, visible[1..]);
 }
 
 #[tokio::test]
@@ -182,7 +186,7 @@ async fn peer_request_links_parallel_responders_only_while_authorized() {
     assert_eq!(sessions.len(), 2);
     let branches = || store.agent_delegations("primary");
     assert_eq!(
-        branches().await.unwrap()[0].waiting_session_ids,
+        branches().await.unwrap().items[0].waiting_session_ids,
         Some(sessions)
     );
     for sql in [
@@ -190,7 +194,9 @@ async fn peer_request_links_parallel_responders_only_while_authorized() {
         "UPDATE agents SET team_id='team',user_id='bob' WHERE agent_id='leader'",
     ] {
         sqlx::query(sql).execute(&store.pool).await.unwrap();
-        assert!(branches().await.unwrap()[0].waiting_session_ids.is_none());
+        assert!(branches().await.unwrap().items[0]
+            .waiting_session_ids
+            .is_none());
     }
     sqlx::query("UPDATE agents SET user_id='alice' WHERE agent_id='leader'")
         .execute(&store.pool)
@@ -204,5 +210,5 @@ async fn peer_request_links_parallel_responders_only_while_authorized() {
             .len(),
         2
     );
-    assert!(branches().await.unwrap().is_empty());
+    assert!(branches().await.unwrap().items.is_empty());
 }

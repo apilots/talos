@@ -119,8 +119,7 @@ export function useChatSessionTimelineLifecycle({
   }, [sessionId]);
 
   return {
-    observedTurnId: streamState?.isStreaming && !streamedTurnIsComplete
-      ? streamState.activeTurnId : hasRemoteActiveTurn ? activeTurn?.identity.turnId : undefined,
+    remoteActiveTurnId: hasRemoteActiveTurn ? activeTurn?.identity.turnId : undefined,
     contextCompaction,
     restartTimeline: retryTimeline,
     retryTimeline: activeTurnQuery.error && !streamState?.isStreaming
@@ -130,6 +129,6 @@ export function useChatSessionTimelineLifecycle({
   };
 }
 
-export function isLiveRecoverableActiveTurn(status: string | undefined) {
+function isLiveRecoverableActiveTurn(status: string | undefined) {
   return status === "running" || status === "waitingForInput" || status === "cancelling";
 }

@@ -25,6 +25,7 @@ it.each([
   const live = useAppStore.getState().streams["sess-1"];
   const restored = buildBlocksFromHistorySnapshot({ ...history, data: [failed] }).blocks;
   expect(live.error).toEqual(error);
+  expect(live.lastOutcome?.status).toBe(code === AppProtocol.ErrorCode.Cancelled ? undefined : "failed");
   expect(restored.filter((block) => block.kind === "timeline").map((block) => block.error)).toEqual([error]);
   for (const blocks of [live.blocks, restored]) {
     const timeline = blocks.find((block) => block.kind === "timeline");

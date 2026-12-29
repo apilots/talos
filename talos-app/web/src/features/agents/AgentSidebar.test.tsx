@@ -52,11 +52,11 @@ vi.mock("./queries", async importOriginal => ({
   useAgentTeams: () => ({ data: { data: [team] } }),
 }));
 
-function sidebar(selected?: AppProtocol.AgentTeam) {
+function sidebar(selected?: AppProtocol.AgentTeam, available = true) {
   const onTeam = vi.fn();
   const onCreateTeam = vi.fn();
   const onSelect = vi.fn();
-  render(<AgentSidebar agents={agents} computers={{ list: {} as never, nodes: [node("comp-a", "Studio Mac", true)] }}
+  render(<AgentSidebar agents={agents} computers={{ list: {} as never, nodes: [node("comp-a", "Studio Mac", available)] }}
     query="" setQuery={vi.fn()} onSelect={onSelect} onCreate={vi.fn()} team={selected} onTeam={onTeam} onCreateTeam={onCreateTeam} />);
   return { onTeam, onCreateTeam, onSelect };
 }
@@ -82,4 +82,10 @@ it("shows only members of the addressed Team and Computer with the Leader first"
   expect(onSelect).toHaveBeenCalledWith(entries[0].agentRef);
   fireEvent.click(screen.getByRole("button", { name: "Back to teams" }));
   expect(onTeam).toHaveBeenCalledWith();
+});
+
+
+it("shows every cached member as offline when the team computer disconnects", () => {
+  sidebar(team, false);
+  expect(screen.getAllByRole("status", { name: "Unavailable" })).toHaveLength(2);
 });

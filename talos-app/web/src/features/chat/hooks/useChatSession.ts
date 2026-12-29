@@ -2,7 +2,7 @@ import { useEffect, useMemo } from "react";
 import { createClientRequestId } from "@/shared/api/request-id";
 import { sessionReadErrorMessage } from "../session-read";
 import { useTranslation } from "react-i18next";
-import { apiErrorMessage } from "@/shared/i18n/apiErrorMessage";
+import { apiErrorMessage, userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
 
 import { useSessionBlocks } from "./useSessionBlocks";
@@ -10,7 +10,6 @@ import { useSessionStreaming } from "./useSessionStreaming";
 import { useSessionMessageQueue } from "./useSessionMessageQueue";
 import { useActiveTurnQuery, useSessionHistoryQuery } from "./useChatQueries";
 import {
-  isLiveRecoverableActiveTurn,
   useChatSessionTimelineLifecycle,
 } from "./useChatSessionTimelineLifecycle";
 import { createInitialTurnRequest, submitTurnInput } from "../api";
@@ -35,6 +34,7 @@ export function useChatSession(
   serverMessageCount?: number,
   sendPolicy: AppProtocol.SessionMessageSendPolicy = "queue",
   dynamicInput = true,
+  delegatedRequestId?: string,
 ) {
   const { t } = useTranslation("errors");
   const scope = useProductScope();
@@ -60,6 +60,7 @@ export function useChatSession(
     contextCompaction,
     retryTimeline,
     restartTimeline,
+    remoteActiveTurnId,
     setCompactionObservationActive,
   } = useChatSessionTimelineLifecycle({
     activeTurnQuery,
@@ -79,23 +80,25 @@ export function useChatSession(
     sendMutation,
     sendText: streamText,
     stopResponse,
+    requestStopError,
     canRetryResponse,
   } =
     useSessionStreaming(sessionId);
-  const blocks = useSessionBlocks({
+  const { blocks, pendingRequestId } = useSessionBlocks({
+    delegatedRequestId,
+    isCancelling,
     sessionId,
     streamState,
     sessionHistory: sessionHistoryQuery.data,
   });
+  const isResponding = isStreaming || Boolean(pendingRequestId);
   const inputHistory = useMemo(
     () => buildSessionInputHistory(sessionHistoryQuery.data, pendingInput),
     [pendingInput, sessionHistoryQuery.data],
   );
   const activeTurnId = streamState?.isStreaming
     ? streamState.activeTurnId
-    : isLiveRecoverableActiveTurn(activeTurn?.state)
-      ? activeTurn?.identity.turnId
-      : undefined;
+    : remoteActiveTurnId;
 
   useEffect(() => {
     const error = activeTurnQuery.error;
@@ -168,20 +171,7 @@ export function useChatSession(
     if (!retryAdmission && (activeTurnId || isStreaming)) {
       return messageQueue.add(buildQueuedInput(content, options)).then(() => undefined);
     }
-    const request = options
-      ? createInitialTurnRequest(
-          sessionId,
-          content,
-          {
-            ...(options.nodeId ? { nodeId: options.nodeId } : {}),
-            fileIds,
-            skillSelection: options.skillSelection,
-            modelSelection: options.modelSelection,
-            project: options.project,
-            userPermissionMode: options.userPermissionMode,
-          },
-        )
-      : undefined;
+    const request = options ? createInitialTurnRequest(sessionId, content, { ...options, gitPlacement: undefined }) : undefined;
     return streamText(content, request);
   };
 
@@ -254,21 +244,7 @@ export function useChatSession(
         clearSubmittedDraft();
         return;
       }
-      const request = options
-        ? createInitialTurnRequest(
-            sessionId,
-            text,
-            {
-              ...(options.nodeId ? { nodeId: options.nodeId } : {}),
-              fileIds,
-              skillSelection: options.skillSelection,
-              modelSelection: options.modelSelection,
-              project: options.project,
-              gitPlacement: options.gitPlacement,
-              userPermissionMode: options.userPermissionMode,
-            },
-          )
-        : undefined;
+      const request = options ? createInitialTurnRequest(sessionId, text, options) : undefined;
       return sendMutation.mutateAsync({ text, request }).then(() => {
         // A rejected admission keeps the original draft and one-shot Skill mode.
         clearSubmittedDraft();
@@ -278,8 +254,14 @@ export function useChatSession(
     restartTimeline,
     retryResponse,
     canRetryResponse,
-    stopResponse: () => activeTurnId ? stopResponse(activeTurnId) : Promise.resolve(),
-    isStreaming,
+    stopResponse: () => {
+      // During admission the new turn has no ID yet. Never stop an older request in its place.
+      const stopping = activeTurnId ? stopResponse(activeTurnId)
+        : !isStreaming && pendingRequestId ? stopResponse(pendingRequestId, "request") : undefined;
+      // The timeline displays both stream errors and request-specific stop errors.
+      return stopping?.catch(() => undefined) ?? Promise.resolve();
+    },
+    isStreaming: isResponding,
     isCancelling,
     contextCompaction,
     setCompactionObservationActive,
@@ -288,7 +270,7 @@ export function useChatSession(
     messageQueue: {
       ...messageQueue,
       activeTurnId,
-      canStart: !compacting && !isStreaming && !activeTurnId && !streamState?.pendingUserAction,
+      canStart: !compacting && !isResponding && !activeTurnId && !streamState?.pendingUserAction,
       canSteer: dynamicInput && !compacting && !streamState?.pendingUserAction && activeTurn?.state !== "waitingForInput",
       start: async (messageId?: string) => {
         const response = await messageQueue.start(messageId);
@@ -301,7 +283,10 @@ export function useChatSession(
     showReconnectControls: Boolean(activeTurnReadError) || (streamState?.showReconnectControls ?? false),
     streamError: activeTurnReadError
       ? sessionReadErrorMessage(activeTurnReadError, t("activeTurnFailed"))
-      : streamState?.error ? apiErrorMessage(streamState.error) : undefined,
+      : streamState?.error ? apiErrorMessage(streamState.error)
+      : requestStopError && (requestStopError.requestId === pendingRequestId ||
+        (requestStopError.error instanceof TalosApiError && requestStopError.error.code === AppProtocol.ErrorCode.RunCleanupUnconfirmed))
+        ? userVisibleErrorMessage(requestStopError.error, t("agents:stopFailed")) : undefined,
     sessionHistoryQuery,
   };
 }

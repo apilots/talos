@@ -93,6 +93,7 @@ function clearEventAccumulator(sessionId: string) {
 }
 
 export interface ChatTimelineBuildResult {
+  pendingRequestId?: string;
   blocks: ChatRenderBlock[];
   inputItems: Array<{
     messageId: string;
@@ -105,7 +106,9 @@ export interface ChatTimelineBuildResult {
 
 export function buildBlocksFromHistorySnapshot(response: SessionHistoryResponse | undefined): ChatTimelineBuildResult {
   const result: ChatTimelineBuildResult = { blocks: [], inputItems: [], messageIds: new Set() };
-  const { hidden } = primaryProgress(response);
+  const { hidden, work } = primaryProgress(response);
+  // A handoff ends a turn, but the composer stays busy until the request settles.
+  if (work.size) result.pendingRequestId = [...work.keys()].at(-1);
   const contacts = new Map<string, Set<string>>();
   for (const turn of response?.data ?? []) {
     const primary = turn.notices.some(({ event }) =>
@@ -293,7 +296,7 @@ export function applyStreamEvent(
     }
     if (payload.data.notice.content.type === "primaryOutcome") {
       const { identity, occurredAt } = payload.data;
-      const { kind, text, error } = payload.data.notice.content.data;
+      const { kind, text, fileIds, error } = payload.data.notice.content.data;
       const accumulator = eventAccumulator(sessionId);
       const messages = accumulator.messages().filter(message => message.turnId === identity.turnId && message.role === "user");
       if (kind === "reply" && text) {
@@ -318,6 +321,8 @@ export function applyStreamEvent(
       state.setSessionStatus(sessionId, error ? "error" : undefined);
       state.setStreamError(sessionId, error);
       state.setStreamMeta(sessionId, { isStreaming: false, connectionState: "idle", activeTurnId: undefined,
+        lastOutcome: kind === "reply" && (text?.trim() || fileIds?.length) ? { status: "completed", occurredAt }
+          : kind === "failed" && error?.code !== "cancelled" ? { status: "failed", occurredAt } : undefined,
         lastEventId: envelope.eventId, lastEventSeq: envelope.eventSeq });
       clearEventAccumulator(sessionId);
       return { identity, result, notices: [envelope], precedingNotices: [], completedEventSeq: envelope.eventSeq,
@@ -476,7 +481,9 @@ export function applyStreamEvent(
       state.setPendingUserAction(sessionId, undefined);
       state.setTimelineLive(sessionId, false, event.identity.turnId);
       state.setSessionStatus(sessionId, undefined);
-      state.setStreamMeta(sessionId, { isStreaming: false, connectionState: "idle" });
+      state.setStreamMeta(sessionId, { isStreaming: false, connectionState: "idle",
+        lastOutcome: event.payload.data.stopReason === "endTurn" ? { status: "completed", occurredAt: event.occurredAt } : undefined,
+      });
       clearEventAccumulator(sessionId);
       return completed;
     case "turnFailed":
@@ -487,6 +494,7 @@ export function applyStreamEvent(
       state.setStreamError(sessionId, event.payload.data.error);
       state.setStreamMeta(sessionId, {
         isStreaming: false, connectionState: "idle",
+        lastOutcome: event.payload.data.error.code === "cancelled" ? undefined : { status: "failed", occurredAt: event.occurredAt },
       });
       clearEventAccumulator(sessionId);
       return completed;

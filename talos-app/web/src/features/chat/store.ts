@@ -150,6 +150,7 @@ export function createChatSlice(commit: ChatSliceSetter): ChatSlice {
         const turnChanged = meta.activeTurnId && meta.activeTurnId !== stream.activeTurnId;
         // Current metrics belong to one Turn; retained history blocks keep theirs.
         if (turnChanged) next.turnMetrics = undefined;
+        if (meta.isStreaming) next.lastOutcome = undefined;
         if (meta.automationInput || turnChanged) next.blocks = bindUserInputMetadata(next, next.blocks);
         return next;
       }),

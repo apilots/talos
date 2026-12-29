@@ -165,6 +165,7 @@ async fn agent_send_replays_in_the_scoped_workspace_and_denies_session_send() {
         avatar: AgentAvatar::Preset {
             shape: AgentAvatarShape::Orbit,
             color: AgentAvatarColor::Blue,
+            material: None,
         },
         model_selection: Some(talos_types::ModelSelection::without_reasoning(
             talos_types::ModelRef {

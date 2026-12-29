@@ -1,3 +1,4 @@
+import { interruptSession } from "../session-interrupt";
 import { useRef } from "react";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isServiceUnavailable } from "@/shared/api/is-service-unavailable";
@@ -5,7 +6,7 @@ import { retrySessionRead } from "../session-read";
 import type { ModelSelection, SessionInfo, UserActionResponse, UserPermissionMode, SessionHistoryResponse } from "@talos/sdk-browser";
 
 import {
-  cancelActiveTurn, getActiveTurn, submitTurnInput,
+  getActiveTurn, submitTurnInput,
   clearSession, compactSession, deleteSession, getSession,
   createProject, deleteProject, listProjects, updateProjectName,
   listModels, updateSessionModel, updateSessionPermissionMode,
@@ -271,7 +272,9 @@ export function useSessionActions(sessionId: string, onHistoryCleared?: () => vo
   };
   return {
     cancelTurn: useMutation({
-      mutationFn: (turnId: string) => cancelActiveTurn(sessionId, turnId),
+      mutationFn: (target: string | { requestId: string }) => typeof target === "string"
+        ? interruptSession(queryClient, connectionKey, sessionId, target, false)
+        : interruptSession(queryClient, connectionKey, sessionId, target.requestId, true),
       onSuccess: async () => {
         await invalidateSessionsQueries(queryClient);
       },

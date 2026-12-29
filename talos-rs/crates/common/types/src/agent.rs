@@ -63,6 +63,37 @@ pub enum AgentAvatarShape {
     Petal,
     Frame,
     Wedge,
+    Ghost,
+    Cloud,
+    Octo,
+    Star,
+    Screen,
+    Pentagon,
+    Drop,
+    Triangle,
+    Soft,
+    Heart,
+    TalosCat,
+    TalosClassic,
+    ForestCourier,
+    SkyPilot,
+    LightKeeper,
+    PotSprout,
+    LuckyCat,
+    TrailTanuki,
+    LionDance,
+    RedPanda,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+pub enum AgentAvatarMaterial {
+    Flat,
+    Plush,
+    Sticker,
+    Matrix,
+    Jelly,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
@@ -90,6 +121,9 @@ pub enum AgentAvatar {
     Preset {
         shape: AgentAvatarShape,
         color: AgentAvatarColor,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        material: Option<AgentAvatarMaterial>,
     },
     Image {
         #[serde(rename = "fileId")]
@@ -144,6 +178,28 @@ pub struct AgentMetadata {
 pub struct AgentActivity {
     #[ts(type = "number")]
     pub last_activity_at: i64,
+}
+
+/// A public handoff contains no execution text or peer history.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentDelegation {
+    pub id: String,
+    pub request_id: String,
+    pub agent_id: String,
+    pub queued: bool,
+    /// Original responders only while a delegated Work is waiting for user input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waiting_session_ids: Option<Vec<String>>,
+}
+
+/// A message intentionally shared between peers. Internal decisions stay private.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+pub struct AgentExchangeMessage {
+    pub sender: String,
+    pub recipient: String,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]

@@ -37,9 +37,10 @@ export function ChatSessionPage() {
   return <ChatSessionContent key={JSON.stringify([sessionId, search.get("computerId")])} sessionId={sessionId} />;
 }
 
-export function ChatSessionContent({ sessionId, agentRef, delegatedActions, executionAvailable = true, composerPlaceholder }: {
+export function ChatSessionContent({ sessionId, agentRef, delegatedActions, delegatedRequestId, executionAvailable = true, composerPlaceholder }: {
   agentRef?: AppProtocol.AgentRef;
   delegatedActions?: React.ReactNode;
+  delegatedRequestId?: string;
   composerPlaceholder?: string;
   executionAvailable?: boolean;
   sessionId: string;
@@ -92,7 +93,7 @@ export function ChatSessionContent({ sessionId, agentRef, delegatedActions, exec
   const dynamicInput = modelCatalog?.agentCapabilities?.dynamicInput ?? (Boolean(session) && !native);
   const observeSession = sessionQuery.isFetchedAfterMount && !sessionQuery.error;
   const messageCount = observeSession ? session?.messageCount : undefined;
-  const chat = useChatSession(sessionId, messageCount, sendPolicy, dynamicInput);
+  const chat = useChatSession(sessionId, messageCount, sendPolicy, dynamicInput, delegatedRequestId);
   const streamingSession = useRef<string | null>(null);
   useEffect(() => {
     // Some Agents publish model choices only after their first prompt.

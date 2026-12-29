@@ -300,6 +300,7 @@ pub(crate) fn agent_request(id: &str) -> talos_types::AgentCreateRequest {
     let avatar = AgentAvatar::Preset {
         shape: AgentAvatarShape::Orbit,
         color: AgentAvatarColor::Blue,
+        material: None,
     };
     talos_types::AgentCreateRequest {
         agent_ref: AgentRef {

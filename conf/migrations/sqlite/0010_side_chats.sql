@@ -2,4 +2,4 @@
 ALTER TABLE child_sessions ADD COLUMN side_generation INTEGER;
 ALTER TABLE child_sessions ADD COLUMN side_title TEXT;
 
-PRAGMA user_version = 9;
+PRAGMA user_version = 10;
