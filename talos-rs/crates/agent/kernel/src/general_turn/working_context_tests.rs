@@ -423,26 +423,32 @@ async fn resumed_screenshots_share_request_limits_with_user_attachments() {
             })
         }
     }
-    for (image_bytes, expected) in [
+    for (image_input_enabled, wait, image_bytes, expected) in [
+        (false, false, 2 * 1024 * 1024, vec![]),
+        (false, true, 2 * 1024 * 1024, vec![]),
         (
+            true,
+            true,
             2 * 1024 * 1024,
             vec!["file-2", "file-3", "file-4", "file-5"],
         ),
-        (6 * 1024 * 1024, vec!["file-4", "file-5"]),
+        (true, true, 6 * 1024 * 1024, vec!["file-4", "file-5"]),
     ] {
         let mut prepared = prepared_with_budget(55_000);
-        prepared.attachment_tokens = talos_llm_provider::MAX_ATTACHMENT_TOKENS;
-        prepared.image_input_enabled = true;
-        prepared.messages = vec![ChatMessage::user_with_attachments(
-            "reference",
-            vec![Attachment::new(
-                AttachmentKind::Image,
-                "user.png",
-                "image/png",
-                vec![1; 3 * 1024 * 1024].into(),
-            )],
-        )
-        .unwrap()];
+        if image_input_enabled {
+            prepared.attachment_tokens = talos_llm_provider::MAX_ATTACHMENT_TOKENS;
+            prepared.image_input_enabled = true;
+            prepared.messages = vec![ChatMessage::user_with_attachments(
+                "reference",
+                vec![Attachment::new(
+                    AttachmentKind::Image,
+                    "user.png",
+                    "image/png",
+                    vec![1; 3 * 1024 * 1024].into(),
+                )],
+            )
+            .unwrap()];
+        }
         let original: Vec<_> = (0..6)
             .map(|index| {
                 let mut message = ChatMessage::tool(
@@ -486,7 +492,7 @@ async fn resumed_screenshots_share_request_limits_with_user_attachments() {
                         .iter()
                         .flat_map(|message| message.attachments.iter().flatten())
                         .count(),
-                    1 + self.0.len()
+                    usize::from(!self.0.is_empty()) + self.0.len()
                 );
                 assert!(request
                     .messages
@@ -525,19 +531,30 @@ async fn resumed_screenshots_share_request_limits_with_user_attachments() {
         ));
         let calls = (0..6)
             .map(|i| FunctionCall::new(format!("call-{i}"), "screenshot", serde_json::json!({})))
-            .chain([call.clone()])
+            .chain(wait.then(|| call.clone()))
             .collect();
         let mut context = Box::<TurnContext>::default();
         context
             .entries
             .push(ChatMessage::assistant_with_tool_calls("", calls).into());
         context.entries.extend(resumed.into_iter().map(Entry::from));
-        super::attachments::bind_wait_images(&prepared, &mut context.entries, &registry, false)
-            .await
-            .unwrap();
-        assert_eq!(images.0.lock().unwrap().len(), 6);
-        images.0.lock().unwrap().clear();
-        let context = serde_json::from_slice(&serde_json::to_vec(&context).unwrap()).unwrap();
+        if wait {
+            super::attachments::bind_wait_images(&prepared, &mut context.entries, &registry, false)
+                .await
+                .unwrap();
+            if prepared.image_input_enabled {
+                assert_eq!(images.0.lock().unwrap().len(), 6);
+            } else {
+                assert!(images.0.lock().unwrap().is_empty());
+                assert!(context
+                    .messages()
+                    .filter(|m| m.role == talos_llm_provider::Role::Tool)
+                    .all(|m| m.content.contains("screenshot file reference")
+                        && m.content.contains("cannot view images")));
+            }
+            images.0.lock().unwrap().clear();
+            context = serde_json::from_slice(&serde_json::to_vec(&context).unwrap()).unwrap();
+        }
         let resume = AgentKernelUserActionContinuation {
             pending: Box::new(PendingUserActionRequest {
                 action_id: "action".into(),
@@ -562,11 +579,15 @@ async fn resumed_screenshots_share_request_limits_with_user_attachments() {
             Arc::new(registry),
             &AgentKernelConfig::default(),
             context,
-            Some(resume),
+            wait.then_some(resume),
         )
         .await
         .unwrap();
         assert_eq!(result.output_text, "Latest screenshots received");
+        if !image_input_enabled {
+            assert!(images.0.lock().unwrap().is_empty());
+            continue;
+        }
         assert_eq!(
             *images.0.lock().unwrap(),
             [

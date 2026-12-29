@@ -392,10 +392,11 @@ fn segmented_chat_options() -> ChatCompletionModelBlocks {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn chat_stream_waits_for_tool_name_before_starting_tool_block() {
     use crate::test_support::{assert_block_completed, collect_model_events};
 
+    let (log, _guard) = crate::test_support::capture_logs();
     let sse = concat!(
         "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\",\"role\":\"assistant\",\"reasoning_content\":\"\"}}]}\n\n",
         "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\"}]}}]}\n\n",
@@ -426,6 +427,57 @@ async fn chat_stream_waits_for_tool_name_before_starting_tool_block() {
         .collect();
     assert_eq!(tool_arguments, "{\"path\": \"README.md\"}");
     assert_block_completed(&events, "fixture-tool-0");
+
+    assert!(log.is_empty());
+
+    // A stream can end before naming the tool or reporting a finish reason.
+    let partial = serde_json::json!({"tool_calls":[{"index":0,"id":"private-call-id"}]});
+    let empty = serde_json::json!({});
+    for (delta, reason, eof, logged_reason) in [
+        (&partial, None, false, "stop"),
+        (&empty, Some("tool_calls"), false, "tool_calls"),
+        (&empty, Some("function_call"), false, "function_call"),
+        (&empty, Some("stop"), true, "stop"),
+        (&empty, Some("private-reason"), true, "other"),
+        (&empty, None, true, "missing"),
+    ] {
+        let frame = serde_json::json!({"choices": [{"delta": delta, "finish_reason": reason}]});
+        let end = if eof { "" } else { "data: [DONE]\n\n" };
+        let response = http::Response::builder()
+            .header("x-ds-trace-id", "trace-fixture")
+            .body(format!("data: {frame}\n\n{end}"))
+            .unwrap();
+        let events = collect_model_events(model_blocks(
+            crate::http::ModelHttpResponse::test_response(response),
+            segmented_chat_options(),
+        ))
+        .await;
+        if eof {
+            assert!(!events
+                .iter()
+                .any(|event| matches!(event, ModelBlockStreamEvent::Done { .. })));
+        } else {
+            assert!(
+                matches!(events.last(), Some(ModelBlockStreamEvent::Done { finish_reason, .. })
+                if finish_reason.as_deref() == Some(reason.unwrap_or("stop")))
+            );
+        }
+        let raw = log.take_string();
+        assert!(!raw.contains("private-"));
+        let entry: Value = serde_json::from_str(raw.trim()).unwrap();
+        assert_eq!(entry["level"], "WARN");
+        let fields = &entry["fields"];
+        assert_eq!(fields["event"], "chat_stream_finish");
+        assert_eq!(fields["eof"], eof);
+        assert_eq!(fields["finish_reason"], logged_reason);
+        assert_eq!(fields["fallback"], !eof && reason.is_none());
+        assert_eq!(
+            fields["tool_indices"],
+            usize::from(delta.get("tool_calls").is_some())
+        );
+        assert_eq!(fields["parsed_calls"], 0);
+        assert_eq!(fields["context"], "upstream_request_id=trace-fixture");
+    }
 }
 
 #[tokio::test]

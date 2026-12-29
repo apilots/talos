@@ -561,10 +561,9 @@ async fn stream_telemetry_reports_stalls_for_trace_headers_and_leaves_success_un
             let server = MockHttpServer::start(vec![reply]).await;
             let base_url = server.url();
             let provider = connection_with("deepseek", protocol, &base_url, short_timeouts());
-            let mut stream = provider
-                .stream_model_blocks(ChatRequest::new_user("fixture-prompt", "opaque"))
-                .await
-                .unwrap();
+            let mut request = ChatRequest::new_user("fixture-prompt", "opaque");
+            request.tools = Some(vec![crate::ToolDefinition::new("echo", "Echo", None)]);
+            let mut stream = provider.stream_model_blocks(request).await.unwrap();
             let event = stream.next().await.unwrap();
             if stalled {
                 assert_eq!(event.unwrap_err().error_code(), ErrorCode::Timeout);
@@ -586,6 +585,11 @@ async fn stream_telemetry_reports_stalls_for_trace_headers_and_leaves_success_un
                 );
             } else {
                 assert!(!raw.contains("stream_failure"), "{wire_protocol}: {raw}");
+                // This fixture sends [DONE] without a finish reason.
+                if protocol == LlmProtocol::Chat {
+                    let entry: Value = serde_json::from_str(raw.trim()).unwrap();
+                    assert_eq!(entry["fields"]["tool_definitions"], 1);
+                }
             }
         }
     }

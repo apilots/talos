@@ -199,7 +199,11 @@ pub(super) fn limit_tool_images(
         .filter(|message| message.role == Role::User)
         .map(|message| message.attachments.as_ref().map_or(0, Vec::len))
         .sum::<usize>();
-    let mut remaining = talos_llm_provider::MAX_ATTACHMENTS.saturating_sub(user_images);
+    let mut remaining = if prepared.image_input_enabled {
+        talos_llm_provider::MAX_ATTACHMENTS.saturating_sub(user_images)
+    } else {
+        0
+    };
     for entry in messages.iter_mut().rev() {
         let super::Entry::Model {
             message,
@@ -221,7 +225,11 @@ pub(super) fn limit_tool_images(
             if keep == 0 {
                 message.attachments = None;
             }
-            message.content.push_str("\nSome tool images were omitted from model input to fit request limits; file references remain available.");
+            message.content.push_str(if prepared.image_input_enabled {
+                "\nSome tool images were omitted from model input to fit request limits; file references remain available."
+            } else {
+                "\nTool images omitted because this model cannot view images. File references remain available for other tools."
+            });
         }
         remaining -= keep;
     }
@@ -271,6 +279,10 @@ pub(super) async fn bind_wait_images(
     tools: &dyn talos_tools::ToolExecutorPort,
     verify_only: bool,
 ) -> TalosResult<()> {
+    // A wait can suspend the turn before the next model request trims tool images.
+    if !verify_only && !prepared.image_input_enabled {
+        limit_tool_images(prepared, messages);
+    }
     for entry in messages {
         let super::Entry::Model { message, images } = entry else {
             continue;

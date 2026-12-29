@@ -383,24 +383,70 @@ pub fn model_blocks_with_usage<U: DeserializeOwned + 'static>(
     let provider_name = options.provider_name.clone();
     let mut state = ModelBlockState::default();
     let mut tool_acc: HashMap<usize, ModelToolAcc> = HashMap::new();
+    let tool_definitions = response.tool_definition_count();
     let mut final_finish_reason: Option<String> = None;
     let mut final_usage: Option<Usage> = None;
 
     drive_sse_json_stream(response, provider_name, move |input, request_context| {
         let mut events = Vec::new();
         let event = match input {
-            SseJsonInput::Done => {
+            SseJsonInput::Done | SseJsonInput::Eof => {
+                let eof = matches!(input, SseJsonInput::Eof);
+                let tool_indices = tool_acc.len();
+                let parsed_calls = state.tool_started.len();
+                let fallback = !eof && final_finish_reason.is_none();
+                // Never log arbitrary wire values or infer a successful stop on EOF.
+                let finish_reason = match final_finish_reason.as_deref() {
+                    Some(
+                        reason @ ("stop" | "length" | "tool_calls" | "content_filter"
+                        | "function_call"),
+                    ) => reason,
+                    Some(_) => "other",
+                    None if eof => "missing",
+                    None => "stop",
+                };
+                if eof
+                    || fallback
+                    || tool_indices != parsed_calls
+                    || (matches!(finish_reason, "tool_calls" | "function_call")
+                        && parsed_calls == 0)
+                {
+                    tracing::warn!(
+                        event = "chat_stream_finish",
+                        context = request_context,
+                        finish_reason,
+                        eof,
+                        fallback,
+                        tool_definitions,
+                        tool_indices,
+                        parsed_calls,
+                        "Incomplete Chat SSE finish metadata"
+                    );
+                } else {
+                    tracing::trace!(
+                        event = "chat_stream_finish",
+                        context = request_context,
+                        finish_reason,
+                        fallback,
+                        tool_definitions,
+                        tool_indices,
+                        parsed_calls,
+                        "Chat SSE finished"
+                    );
+                }
+                if eof {
+                    return Ok(SseJsonControl::Stop(events));
+                }
                 complete_open_model_blocks(&mut events, &mut state, &options);
                 complete_reasoning_output(&mut events, &mut state);
                 events.push(ModelBlockStreamEvent::Done {
                     finish_reason: final_finish_reason
-                        .clone()
-                        .or_else(|| Some("stop".to_string())),
+                        .take()
+                        .or_else(|| Some("stop".to_owned())),
                     usage: final_usage.clone(),
                 });
                 return Ok(SseJsonControl::Stop(events));
             }
-            SseJsonInput::Eof => return Ok(SseJsonControl::Stop(events)),
             SseJsonInput::Event(event) => event,
         };
 
