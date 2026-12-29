@@ -73,6 +73,7 @@ pub(crate) async fn enforce_working_context_budget(
     state: &mut GeneralTurnLoopState,
     kernel_config: &AgentKernelConfig,
     instruction: Option<&ChatMessage>,
+    mut deferred: Option<&mut Vec<crate::ContextCompactionStreamData>>,
 ) -> TalosResult<()> {
     let window_usage = &prepared.prompt_diagnostics.window_usage;
     if !window_usage.window_resolved || window_usage.effective_prompt_budget == 0 {
@@ -91,6 +92,7 @@ pub(crate) async fn enforce_working_context_budget(
     }
     emit_working_context_compaction(
         prepared,
+        deferred.as_deref_mut(),
         talos_types::talos::ContextCompactionStage::Trimming,
         None,
         Some(build_working_context_metrics(
@@ -127,6 +129,7 @@ pub(crate) async fn enforce_working_context_budget(
     };
     emit_working_context_compaction(
         prepared,
+        deferred,
         stage,
         Some(outcome),
         Some(build_working_context_metrics(
@@ -446,22 +449,28 @@ fn build_working_context_metrics(
 
 async fn emit_working_context_compaction(
     prepared: &PreparedGeneralTurn,
+    deferred: Option<&mut Vec<crate::ContextCompactionStreamData>>,
     stage: talos_types::talos::ContextCompactionStage,
     outcome: Option<talos_types::talos::ContextCompactionOutcome>,
     metrics: Option<talos_types::talos::ContextCompactionMetrics>,
     message: impl Into<String>,
 ) {
-    emit_stream_event(
-        prepared.stream_tx.as_ref(),
-        AgentKernelEventPayload::ContextCompaction(crate::ContextCompactionStreamData {
-            trigger: talos_types::talos::ContextCompactionTrigger::WorkingContextExceeded,
-            stage,
-            outcome,
-            metrics,
-            message: Some(message.into()),
-        }),
-    )
-    .await;
+    let data = crate::ContextCompactionStreamData {
+        trigger: talos_types::talos::ContextCompactionTrigger::WorkingContextExceeded,
+        stage,
+        outcome,
+        metrics,
+        message: Some(message.into()),
+    };
+    if let Some(notices) = deferred {
+        notices.push(data);
+    } else {
+        emit_stream_event(
+            prepared.stream_tx.as_ref(),
+            AgentKernelEventPayload::ContextCompaction(data),
+        )
+        .await;
+    }
 }
 
 fn saturating_u32(value: usize) -> u32 {

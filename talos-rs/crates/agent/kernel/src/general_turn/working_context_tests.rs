@@ -204,7 +204,7 @@ async fn working_context_stops_at_budget_before_evicting_another_group() {
         .window_usage
         .effective_prompt_budget = working_context::estimate_messages_tokens(&expected_prompt);
 
-    working_context::enforce_working_context_budget(&prepared, &mut state, &config, None)
+    working_context::enforce_working_context_budget(&prepared, &mut state, &config, None, None)
         .await
         .expect("dropping only the oldest group should fit exactly");
     assert_eq!(
@@ -222,7 +222,7 @@ async fn working_context_stops_at_budget_before_evicting_another_group() {
         .window_usage
         .effective_prompt_budget -= 1;
     let error =
-        working_context::enforce_working_context_budget(&prepared, &mut state, &config, None)
+        working_context::enforce_working_context_budget(&prepared, &mut state, &config, None, None)
             .await
             .unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::ContextWindowExceeded));
@@ -318,6 +318,7 @@ async fn working_context_rejects_over_budget_live_input_without_discarding_it() 
         &prepared,
         &mut state,
         &AgentKernelConfig::default(),
+        None,
         None,
     )
     .await
@@ -725,6 +726,7 @@ async fn mandatory_summary_instruction_counts_after_trimming() {
         &mut state,
         &AgentKernelConfig::default(),
         Some(&instruction),
+        None,
     )
     .await
     .unwrap_err();

@@ -52,6 +52,18 @@ describe("same-turn user input streaming", () => {
     expect(rows().some(row => row.steering)).toBe(false);
   });
 
+  it("drops old pending steers when a new Turn starts with a user completion", () => {
+    const { payload } = userInputStarted("old", "Old", 1).event.data;
+    if (payload.type !== "messageStarted") throw new Error("Invalid fixture");
+    const old = payload.data.message;
+    applyStreamEvent("sess-1", baseEvent({ type: "steeringSubmitted", data: old }, 1));
+    expect(useAppStore.getState().streams["sess-1"].pendingSteering).toEqual([old]);
+    const next = baseEvent({ type: "messageCompleted", data: { ...old, turnId: "turn-2", messageId: "next" } }, 2);
+    next.event.data.identity.turnId = "turn-2";
+    applyStreamEvent("sess-1", next);
+    expect(useAppStore.getState().streams["sess-1"].pendingSteering).toBeUndefined();
+  });
+
   it("keeps accepted input visible until its matching canonical message arrives", () => {
     const state = useAppStore.getState();
     state.setPendingInput("sess-1", {

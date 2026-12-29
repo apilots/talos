@@ -6,6 +6,7 @@ use super::*;
 pub(super) struct SteeringCandidate {
     pending: Vec<(String, crate::UserInput)>,
     baseline: Option<GeneralTurnLoopState>,
+    notices: Vec<crate::ContextCompactionStreamData>,
 }
 
 impl SteeringCandidate {
@@ -28,6 +29,8 @@ impl SteeringCandidate {
             apply_running_messages(prepared, state, messages).await?;
             let pending = pending_messages(prepared).await?;
             let baseline = (!pending.is_empty()).then(|| state.clone());
+            // A rolled-back trim must not leave durable notices in the timeline.
+            let mut notices = Vec::new();
             let result: TalosResult<()> = async {
                 if let Some(source) = &prepared.inputs {
                     for (_, input) in &pending {
@@ -36,7 +39,14 @@ impl SteeringCandidate {
                 }
                 // Count all user attachments before selecting and resolving tool images.
                 attachments::limit_tool_images(prepared, &mut state.context.entries);
-                enforce_working_context_budget(prepared, state, config, instruction).await?;
+                enforce_working_context_budget(
+                    prepared,
+                    state,
+                    config,
+                    instruction,
+                    baseline.is_some().then_some(&mut notices),
+                )
+                .await?;
                 attachments::resolve_tool_images(
                     prepared,
                     &mut state.context.entries,
@@ -55,12 +65,20 @@ impl SteeringCandidate {
                         continue;
                     }
                 }
+                publish_notices(prepared, notices).await;
                 return Err(error);
             }
             // New inbox deliveries during file I/O must precede the next request.
             messages = take_running_messages(prepared, InputBoundary::BeforeModel).await?;
             if messages.is_empty() {
-                return Ok((Self { pending, baseline }, received));
+                return Ok((
+                    Self {
+                        pending,
+                        baseline,
+                        notices,
+                    },
+                    received,
+                ));
             }
             if let Some(original) = baseline {
                 *state = original;
@@ -88,10 +106,24 @@ impl SteeringCandidate {
             }
             return Ok(false);
         }
+        publish_notices(prepared, self.notices).await;
         for (_, input) in self.pending {
             emit_live_input_boundary(prepared, &input).await;
         }
         Ok(true)
+    }
+}
+
+async fn publish_notices(
+    prepared: &PreparedGeneralTurn,
+    notices: Vec<crate::ContextCompactionStreamData>,
+) {
+    for data in notices {
+        emit_stream_event(
+            prepared.stream_tx.as_ref(),
+            AgentKernelEventPayload::ContextCompaction(data),
+        )
+        .await;
     }
 }
 

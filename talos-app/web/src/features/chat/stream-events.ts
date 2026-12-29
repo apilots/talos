@@ -444,7 +444,7 @@ export function applyStreamEvent(
       return;
     }
     case "messageCompleted":
-      if (event.payload.data.role === "user" && stream?.pendingSteering?.length) {
+      if (sameTurn && event.payload.data.role === "user" && stream?.pendingSteering?.length) {
         const { messageId } = event.payload.data;
         state.setStreamMeta(sessionId, { pendingSteering: stream.pendingSteering.filter(m => m.messageId !== messageId) });
       }

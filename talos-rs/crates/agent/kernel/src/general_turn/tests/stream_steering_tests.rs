@@ -6,6 +6,7 @@ use super::*;
 struct Steering {
     ids: Arc<std::sync::Mutex<Vec<String>>>,
     withdraw_all: bool,
+    withdraw_on_compaction: bool,
     calls: AtomicUsize,
 }
 
@@ -27,12 +28,23 @@ impl crate::TurnInputs for Steering {
                 (
                     id.clone(),
                     UserInput {
-                        text: id.clone(),
+                        text: if self.withdraw_on_compaction {
+                            id.repeat(500)
+                        } else {
+                            id.clone()
+                        },
                         ..Default::default()
                     },
                 )
             })
             .collect())
+    }
+    async fn set_compacting(&self, active: bool) {
+        if active && self.withdraw_on_compaction {
+            let mut ids = self.ids.lock().unwrap();
+            assert_eq!(ids.len(), 2);
+            ids.clear();
+        }
     }
     async fn dispatch(
         &self,
@@ -42,6 +54,10 @@ impl crate::TurnInputs for Steering {
         let mut pending = self.ids.lock().unwrap();
         assert_eq!(ids, pending.as_slice());
         if ids.len() == 2 {
+            assert!(
+                !self.withdraw_on_compaction,
+                "oversized input should trigger trimming"
+            );
             pending.remove(0);
             if self.withdraw_all {
                 pending.clear();
@@ -103,9 +119,10 @@ impl LlmProvider for Steering {
 
 #[tokio::test]
 async fn steering_during_output_continues_the_same_turn_unless_all_inputs_are_withdrawn() {
-    for withdraw_all in [true, false] {
+    for (withdraw_all, withdraw_on_compaction) in [(true, false), (false, false), (true, true)] {
         let steering = Arc::new(Steering {
             withdraw_all,
+            withdraw_on_compaction,
             ..Default::default()
         });
         let mut prepared = prepared_general_turn(
@@ -118,6 +135,13 @@ async fn steering_during_output_continues_the_same_turn_unless_all_inputs_are_wi
         let (tx, mut rx) = mpsc::channel(64);
         prepared.stream_tx = Some(tx);
         prepared.inputs = Some(steering.clone());
+        if withdraw_on_compaction {
+            prepared.prompt_diagnostics.window_usage.window_resolved = true;
+            prepared
+                .prompt_diagnostics
+                .window_usage
+                .effective_prompt_budget = 100;
+        }
         let result = execute_general_turn_loop(
             prepared,
             steering.clone(),
@@ -128,6 +152,10 @@ async fn steering_during_output_continues_the_same_turn_unless_all_inputs_are_wi
         .unwrap();
         let mut delivered = vec![];
         while let Ok(event) = rx.try_recv() {
+            assert!(
+                !matches!(event.payload, AgentKernelEventPayload::ContextCompaction(_)),
+                "withdrawal must discard speculative compaction notices"
+            );
             if let AgentKernelEventPayload::UserInput(input) = event.payload {
                 delivered.push(input.text);
             }
