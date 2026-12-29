@@ -38,19 +38,10 @@ impl SqliteExecutionStore {
             assistant_response: String::new(),
         };
         for (offset, bytes) in ranges {
-            let record = self
-                .read_turn_event(
-                    &params.session.session_id,
-                    generation,
-                    RecordRange { offset, bytes },
-                )
+            let blocks = self
+                .title_blocks(&params.session.session_id, generation, offset, bytes)
                 .await?;
-            let AgentEventPayload::MessageCompleted(message) = record.payload else {
-                return Err(TalosError::internal(
-                    "Title index references another record kind.",
-                ));
-            };
-            for block in message.blocks {
+            for block in blocks {
                 let (target, text) = match block.content {
                     AgentMessageBlockContent::AssistantText(value) => {
                         (&mut input.assistant_response, value.text)
@@ -72,6 +63,54 @@ impl SqliteExecutionStore {
             }
         }
         Ok(input)
+    }
+
+    /// A later successful Turn can be the first one eligible for a title.
+    pub async fn first_title_input(&self, params: &AgentSessionTitleParams) -> TalosResult<String> {
+        let session = &params.session.session_id;
+        let _reader = self.session_gate(session)?.read_owned().await;
+        let mut tx = self.pool.begin().await.map_err(database_error)?;
+        let generation = Self::title_generation(&mut tx, params).await?;
+        let (offset, bytes): (i64, i64) = sqlx::query_as(
+            "SELECT body_offset, body_bytes FROM execution_events
+             WHERE session_id=? AND generation=? AND message_role='user' AND has_title_text=1
+             ORDER BY event_offset LIMIT 1",
+        )
+        .bind(session)
+        .bind(generation as i64)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(self
+            .title_blocks(session, generation, offset, bytes)
+            .await?
+            .into_iter()
+            .filter_map(|block| match block.content {
+                AgentMessageBlockContent::UserContent(AgentUserContent::Text { text }) => {
+                    Some(text)
+                }
+                _ => None,
+            })
+            .collect::<String>())
+    }
+
+    async fn title_blocks(
+        &self,
+        session: &str,
+        generation: u64,
+        offset: i64,
+        bytes: i64,
+    ) -> TalosResult<Vec<talos_agent_api::AgentMessageBlock>> {
+        let record = self
+            .read_turn_event(session, generation, RecordRange { offset, bytes })
+            .await?;
+        let AgentEventPayload::MessageCompleted(message) = record.payload else {
+            return Err(TalosError::internal(
+                "Title index references another record kind.",
+            ));
+        };
+        Ok(message.blocks)
     }
 
     async fn title_generation(

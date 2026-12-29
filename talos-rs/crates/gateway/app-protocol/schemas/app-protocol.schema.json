@@ -19622,6 +19622,13 @@
         "sessionId": {
           "default": "",
           "type": "string"
+        },
+        "title": {
+          "description": "Manual title. Omit to preserve the existing title.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "type": "object"

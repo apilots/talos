@@ -122,10 +122,14 @@ async fn execution_titles_settle_usage_once_and_keep_failures_or_user_titles_non
             .await
             .unwrap();
         if existing_title {
-            storage
-                .execute(
-                    "UPDATE sessions SET title = 'User title' WHERE session_key = ?",
-                    &[session_id],
+            service
+                .patch_session(
+                    &actor,
+                    session_id,
+                    talos_types::SessionPatch {
+                        title: Some("User title".into()),
+                        ..Default::default()
+                    },
                 )
                 .await
                 .unwrap();

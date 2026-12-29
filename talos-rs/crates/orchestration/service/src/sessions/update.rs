@@ -9,7 +9,7 @@ impl TalosService {
         session_id: &str,
         patch: SessionPatch,
     ) -> ServiceResult<SessionInfo> {
-        if patch.is_pin_only() {
+        if patch.is_metadata_only() {
             let session = self.access.load_session(actor, session_id).await?;
             let patched = self.sessions.patch_existing_session(session, patch).await?;
             return self

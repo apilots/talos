@@ -1,9 +1,29 @@
 //! Execution-owned model selection shared by built-in auxiliary workloads.
 
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
-use talos_error::TalosResult;
+use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_llm_provider::{ChatMessage, ChatRequest, ChatResponse, LlmProviderRouter};
+
+const POST_TURN_TIMEOUT: Duration = Duration::from_secs(20);
+
+pub(crate) async fn post_turn_chat(
+    config: &RwLock<talos_config::Config>,
+    router: &Arc<dyn LlmProviderRouter>,
+    messages: Vec<ChatMessage>,
+    operation: &'static str,
+) -> TalosResult<(ChatResponse, agent_protocol::AgentMemoryModelUsage)> {
+    tokio::time::timeout(POST_TURN_TIMEOUT, chat(config, router, messages))
+        .await
+        .map_err(|error| {
+            TalosError::from_source(
+                ErrorCode::Timeout,
+                format!("{operation} timed out; the response is still available."),
+                error,
+            )
+        })?
+}
 
 pub async fn chat(
     config: &RwLock<talos_config::Config>,

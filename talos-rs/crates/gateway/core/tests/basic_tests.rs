@@ -391,6 +391,7 @@ async fn gateway_patch_session_rejects_missing_session_id() {
                 conf: None,
                 current_directory: None,
                 pinned: None,
+                title: None,
             },
         )
         .await;
