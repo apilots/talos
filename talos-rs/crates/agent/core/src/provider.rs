@@ -107,9 +107,14 @@ impl std::fmt::Debug for AgentOperationControl {
 #[derive(Clone)]
 pub struct SessionTurnInputSender {
     sender: mpsc::Sender<SessionTurnInputDelivery>,
+    pending_reports: tokio::sync::watch::Sender<usize>,
 }
 
 impl SessionTurnInputSender {
+    pub fn pending_reports(&self) -> tokio::sync::watch::Receiver<usize> {
+        self.pending_reports.subscribe()
+    }
+
     /// Reserve capacity before committing, then publish synchronously under
     /// the same reservation. Aborted admissions never create a delivery.
     pub fn reserve(
@@ -131,9 +136,18 @@ impl SessionTurnInputSender {
                     "Turn input capacity reached",
                 ),
             })?;
+        let pending_reports = input
+            .is_subagent_report()
+            .then(|| self.pending_reports.clone());
         Ok(move || {
+            // Count only committed reports. All waits in the same tool batch must
+            // yield until the Provider drains them at the next input boundary.
+            if let Some(pending) = &pending_reports {
+                pending.send_modify(|count| *count += 1);
+            }
             slot.send(SessionTurnInputDelivery {
                 input,
+                pending_reports,
                 receipt: Some(Box::new(receipt)),
             });
         })
@@ -145,6 +159,7 @@ type InputReceipt = Box<dyn FnOnce(AgentResult<()>) + Send + Sync>;
 /// One live input whose final acceptance must be acknowledged by Provider.
 pub struct SessionTurnInputDelivery {
     input: AgentMessage,
+    pending_reports: Option<tokio::sync::watch::Sender<usize>>,
     receipt: Option<InputReceipt>,
 }
 
@@ -152,6 +167,11 @@ impl SessionTurnInputDelivery {
     /// Borrow the canonical User message while Provider validates it.
     pub fn input(&self) -> &AgentMessage {
         &self.input
+    }
+
+    /// Only the Harness can mark a report. User text cannot select its origin.
+    pub fn is_subagent_report(&self) -> bool {
+        self.pending_reports.is_some()
     }
 
     /// Consume the delivery and confirm safe-boundary acceptance.
@@ -165,6 +185,9 @@ impl SessionTurnInputDelivery {
     }
 
     fn finish(&mut self, result: AgentResult<()>) {
+        if let Some(pending) = self.pending_reports.take() {
+            pending.send_modify(|count| *count -= 1);
+        }
         if let Some(receipt) = self.receipt.take() {
             receipt(result);
         }
@@ -184,13 +207,36 @@ impl Drop for SessionTurnInputDelivery {
 /// Session-owned receiver for typed input sent during one live Turn.
 pub struct SessionTurnInputReceiver {
     receiver: mpsc::Receiver<SessionTurnInputDelivery>,
+    pending_reports: tokio::sync::watch::Sender<usize>,
+    deferred_reports: usize,
 }
 
 impl SessionTurnInputReceiver {
     /// Create the bounded input channel shared by Harness and Provider.
     pub fn channel() -> (SessionTurnInputSender, Self) {
         let (sender, receiver) = mpsc::channel(SESSION_TURN_INPUT_CAPACITY);
-        (SessionTurnInputSender { sender }, Self { receiver })
+        let pending_reports = tokio::sync::watch::Sender::new(0);
+        (
+            SessionTurnInputSender {
+                sender,
+                pending_reports: pending_reports.clone(),
+            },
+            Self {
+                receiver,
+                pending_reports,
+                deferred_reports: 0,
+            },
+        )
+    }
+
+    /// Replayed tools run before the first model boundary. Keep waits ready
+    /// for reports saved with a pending user action until that first drain.
+    pub fn restore_deferred_reports(&mut self, count: usize) {
+        if count != 0 {
+            self.pending_reports
+                .send_modify(|pending| *pending += count);
+            self.deferred_reports += count;
+        }
     }
 
     /// Take a consistent prefix and optionally seal this invocation against
@@ -202,6 +248,11 @@ impl SessionTurnInputReceiver {
     ) -> Vec<SessionTurnInputDelivery> {
         events
             .with_admission_barrier(|| {
+                if self.deferred_reports != 0 {
+                    let count = std::mem::take(&mut self.deferred_reports);
+                    self.pending_reports
+                        .send_modify(|pending| *pending -= count);
+                }
                 let mut deliveries = Vec::new();
                 while let Ok(delivery) = self.receiver.try_recv() {
                     deliveries.push(delivery);

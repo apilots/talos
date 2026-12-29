@@ -18003,7 +18003,7 @@
       "type": "string"
     },
     "SendMessageResult": {
-      "description": "Accepted message delivery to one exact running child Turn.",
+      "description": "Accepted message delivery. `turn` identifies the receiver and `subagent` identifies the child on either side of the exchange.",
       "properties": {
         "accepted": {
           "type": "boolean"

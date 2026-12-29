@@ -6,6 +6,9 @@ import { cleanup, fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "@/shared/i18n/setup";
+import { buildSessionInputHistory } from "../session-input-history";
+import { buildBlocksFromHistorySnapshot } from "../stream-events";
+import { historyTextItem, sessionHistory } from "./streaming-fixtures";
 import {
   committedHistory,
   getComposerInput,
@@ -29,6 +32,23 @@ describe("ChatComposer input history", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it("keeps subagent reports visible but skips them on ArrowUp", () => {
+    const history = sessionHistory([
+      historyTextItem("original", "user_input", "input", "My request"),
+      historyTextItem("progress", "user_input", "input", "Child progress"),
+    ]);
+    history.data[0].result.result.messages[1].messageId = "msg_subagent_report_123";
+    const built = buildBlocksFromHistorySnapshot(history);
+    const original = [expect.objectContaining({ text: "My request" })];
+    const inputHistory = buildSessionInputHistory(history, undefined);
+    expect(inputHistory.committed).toEqual(original);
+    expect(built.inputItems).toEqual(original);
+    expect(JSON.stringify(built.blocks)).toContain("Child progress");
+    renderControlledComposer({ inputHistory });
+    fireEvent.keyDown(getComposerInput(), { key: "ArrowUp" });
+    expect(getComposerValue()).toBe("My request");
   });
 
   it("navigates session input history from an empty composer with ArrowUp", () => {

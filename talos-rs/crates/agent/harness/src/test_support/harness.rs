@@ -28,6 +28,7 @@ pub enum FakeMode {
     BackpressuredProgress,
     LargeHistory,
     Input,
+    InputThenRelease,
     PendingInput,
     RejectInput,
     Waiting,
@@ -309,13 +310,20 @@ impl AgentSession for FakeSession {
                     () = turn.control.cancellation().requested() => interrupted(),
                 }
             }
-            FakeMode::Input => {
+            FakeMode::Input | FakeMode::InputThenRelease => {
                 tokio::select! {
                     delivery = turn.input.receive() => {
                         let delivery = delivery.expect("Harness input channel remains open");
                         self.provider.input_received.store(true, Ordering::Release);
                         delivery.accept();
-                        completed()
+                        if matches!(mode, FakeMode::InputThenRelease) {
+                            tokio::select! {
+                                () = self.provider.release.notified() => completed(),
+                                () = turn.control.cancellation().requested() => interrupted(),
+                            }
+                        } else {
+                            completed()
+                        }
                     }
                     () = turn.control.cancellation().requested() => interrupted(),
                 }

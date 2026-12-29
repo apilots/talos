@@ -113,10 +113,55 @@ async fn check_kernel_send(namespace: &str) {
         .unwrap();
     assert_eq!(context.session.workspace, state.binding.workspace);
     assert_eq!(Some(context.model_selection), template.conf.model_selection);
+    let report_id = "msg_subagent_report_123";
+    let mut report = crate::test_support::turn::input_params(&sent.turn, report_id);
+    report.bound_agent_id = state.binding.bound_agent_id.clone();
+    report.input = agent_protocol::completed_agent_user_input(
+        &sent.turn.turn_id,
+        report_id,
+        crate::test_support::test_user_input("child progress"),
+        1,
+    )
+    .unwrap();
+    service
+        .turns()
+        .placement_harness(&state.binding)
+        .unwrap()
+        .submit_input(report)
+        .await
+        .unwrap()
+        .permit
+        .consume()
+        .await
+        .unwrap();
     service
         .cancel_active_turn(&alice, "target", &sent.turn.turn_id)
         .await
         .unwrap();
+    // The report depends on the caller's input, so forwarding it must inherit
+    // the entire source turn's lineage and reject a loop back to the caller.
+    let forward = |target: &str| {
+        PreparedSend::prepare(
+            &journal,
+            namespace.into(),
+            SessionSendRequest {
+                client_request_id: format!("forward-{target}"),
+                session_id: target.into(),
+                input: SessionSendInput::Forward {
+                    turn: sent.turn.clone(),
+                    message_id: report_id.into(),
+                },
+            },
+            None,
+        )
+    };
+    let forwarded = forward("fresh").await.unwrap();
+    assert_eq!(forwarded.origin.history.author, SessionMessageAuthor::Agent);
+    assert_eq!(forwarded.origin.hops, 3);
+    assert!(forwarded.origin.visited.contains(&"caller".to_owned()));
+    assert!(
+        matches!(forward("caller").await, Err(error) if error.is_code(ErrorCode::PermissionDenied))
+    );
     service
         .cancel_active_turn(&alice, "caller", &caller.turn_id)
         .await

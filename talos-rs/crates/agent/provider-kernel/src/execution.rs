@@ -77,6 +77,15 @@ pub(crate) async fn execute(
             let resume =
                 build_kernel_continuation(provider, &turn.context, reference, &id, response)
                     .await?;
+            turn.input.restore_deferred_reports(
+                resume
+                    .action
+                    .pending
+                    .deferred_inputs
+                    .iter()
+                    .filter(|input| input.subagent_report)
+                    .count(),
+            );
             projection.input = resume.context.initial.clone();
             projection.skills = resume.context.selected.clone();
             (mapper, Some(resume))
@@ -165,7 +174,8 @@ impl TurnInputs for KernelInputs {
         deliveries
             .into_iter()
             .map(|delivery| match project_live_input(delivery.input()) {
-                Ok(input) => {
+                Ok(mut input) => {
+                    input.subagent_report = delivery.is_subagent_report();
                     delivery.accept();
                     Ok(input)
                 }
@@ -294,7 +304,8 @@ pub(crate) async fn prepare_live_input(
     )?;
     // Live input accepts text and files. Keep the original text for history and
     // deferred delivery, and add selected documents only to the model projection.
-    if !is_primary_session(&context.session)
+    if !active.input.subagent_report
+        && !is_primary_session(&context.session)
         && talos_skills::catalog::mentions_portable_skill(&active.input.text)
     {
         let config = provider.effective_kernel_config(context);

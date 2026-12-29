@@ -72,6 +72,7 @@ impl AgentControl for SubagentService {
 pub(super) struct AuthorizedCaller {
     pub(super) tree_root_session_id: String,
     pub(super) path: AgentPath,
+    parent: Option<talos_types::AgentTurnRef>,
 }
 
 impl SubagentService {
@@ -80,6 +81,15 @@ impl SubagentService {
         let caller = self.authorize_caller(&request.caller).await?;
         let child = self.resolve_target(&caller, &request.target).await?;
 
+        let reports = if let Some(attachment) = &self.execution {
+            let (execution, _) = attachment.active(&self.session)?;
+            let harness = execution
+                .core
+                .harness(&crate::session_instance_key(&self.session))?;
+            harness.pending_reports(&request.caller.turn_ref())
+        } else {
+            None
+        };
         let live_events = self.store.subscribe_terminal_turns();
         let snapshot = self.snapshot(&child).await?;
         let turn_id = Self::outcome_turn_id(&snapshot.outcome).to_string();
@@ -89,8 +99,19 @@ impl SubagentService {
 
         let deadline =
             Instant::now() + Duration::from_millis(request.timeout_ms).min(MAX_WAIT_DURATION);
-        self.wait_for_turn(&child, &turn_id, deadline, live_events)
-            .await
+        let wait = self.wait_for_turn(&child, &turn_id, deadline, live_events);
+        let Some(mut pending) = reports else {
+            return wait.await;
+        };
+        // Every waiter sees unread reports. A version change also covers a report
+        // accepted by the Provider while this waiter was taking its snapshot.
+        if *pending.borrow() > 0 {
+            return self.snapshot_exact(&child, &turn_id).await;
+        }
+        tokio::select! {
+            result = wait => result,
+            Ok(()) = pending.changed() => self.snapshot_exact(&child, &turn_id).await,
+        }
     }
 
     async fn wait_for_turn(
@@ -218,14 +239,16 @@ impl SubagentService {
             SessionTreeIdentity::Primary => Ok(AuthorizedCaller {
                 tree_root_session_id: caller.session_id.clone(),
                 path: AgentPath::root(),
+                parent: None,
             }),
             SessionTreeIdentity::Subagent {
                 tree_root_session_id,
                 path,
-                ..
+                parent,
             } => Ok(AuthorizedCaller {
                 tree_root_session_id,
                 path,
+                parent: Some(parent),
             }),
         }
     }

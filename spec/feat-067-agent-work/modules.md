@@ -27,7 +27,7 @@ Service supplies the [authorized Session](recovery.md#root-binding), resources a
 
 ### Subagent calls
 
-The [tool binding](../../talos-rs/crates/orchestration/service/src/turns/resources.rs) supplies scoped [child control](../../talos-rs/crates/agent/harness/src/subagent/mod.rs) where enabled. [Spawn and follow-up](../../talos-rs/crates/agent/harness/src/subagent/admission.rs) use `start_bound`. [send_message](../../talos-rs/crates/agent/harness/src/subagent/control.rs) targets a running child. Children inherit the Standard or Work root and report within their tree. Only the Work root reports to its owner. A peer delivery switches to the recipient's Primary and Provider. Native ACP delegation creates no Talos child by itself.
+The [tool binding](../../talos-rs/crates/orchestration/service/src/turns/resources.rs) supplies scoped [child control](../../talos-rs/crates/agent/harness/src/subagent/mod.rs) where enabled. [Spawn and follow-up](../../talos-rs/crates/agent/harness/src/subagent/admission.rs) use `start_bound`. [send_message](../../talos-rs/crates/agent/harness/src/subagent/control.rs) targets a running descendant or the running direct parent. Children inherit the Standard or Work root and report within their tree. Only the Work root reports to its owner. A peer delivery switches to the recipient's Primary and Provider. Native ACP delegation creates no Talos child by itself.
 
 ## How a request runs
 

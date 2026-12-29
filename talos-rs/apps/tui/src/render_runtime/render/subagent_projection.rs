@@ -45,15 +45,21 @@ pub(super) fn project_subagent(
             format!("spawned {}", spawned.subagent.path.as_str())
         }
         CollaborationToolResult::SendMessage(delivery) => {
-            lines.push(format!("agent: {}", delivery.subagent.path.as_str()));
+            let to_parent = delivery.turn.session_id == delivery.subagent.parent.session_id;
+            let label = if to_parent { "from" } else { "agent" };
+            lines.push(format!("{label}: {}", delivery.subagent.path));
             push_subagent_identity(
                 &mut lines,
                 delivery.provider_kind,
                 delivery.bound_agent_id.as_deref(),
             );
-            lines.push(format!("session: {}", delivery.subagent.session_id));
+            lines.push(format!("session: {}", delivery.turn.session_id));
             lines.push(format!("turn: {}", delivery.turn.turn_id));
-            format!("message accepted by {}", delivery.subagent.path.as_str())
+            if to_parent {
+                "sent message to parent".to_string()
+            } else {
+                format!("message accepted by {}", delivery.subagent.path)
+            }
         }
         CollaborationToolResult::WaitAgent(snapshot)
         | CollaborationToolResult::InterruptAgent(snapshot)
@@ -219,38 +225,55 @@ mod tests {
                 turn_id: "root-turn".to_string(),
             },
         };
-        let projection = project_subagent(
-            "send_message",
-            "call-message",
-            r#"{"target":{"type":"directChild","name":"review"},"message":"focus"}"#,
-            &[TalosContentItem::SubagentResult {
-                result: CollaborationToolResult::SendMessage(SendMessageResult {
-                    subagent,
-                    provider_kind: AgentProviderKind::Kernel,
-                    bound_agent_id: None,
-                    turn: AgentTurnRef {
-                        session_id: "child-session".to_string(),
-                        turn_id: "child-turn".to_string(),
-                    },
-                    accepted: true,
-                }),
-            }],
-            false,
-        )
-        .expect("project send message result");
+        for (target, turn, summary, label) in [
+            (
+                r#"{"target":{"type":"directChild","name":"review"},"message":"focus"}"#,
+                AgentTurnRef::new("child-session", "child-turn"),
+                "message accepted by /root/review",
+                "agent",
+            ),
+            (
+                r#"{"target":{"type":"parent"},"message":"progress"}"#,
+                AgentTurnRef::new("root-session", "next-turn"),
+                "sent message to parent",
+                "from",
+            ),
+        ] {
+            let projection = project_subagent(
+                "send_message",
+                "call-message",
+                target,
+                &[TalosContentItem::SubagentResult {
+                    result: CollaborationToolResult::SendMessage(SendMessageResult {
+                        subagent: subagent.clone(),
+                        provider_kind: AgentProviderKind::Kernel,
+                        bound_agent_id: None,
+                        turn: turn.clone(),
+                        accepted: true,
+                    }),
+                }],
+                false,
+            )
+            .expect("project send message result");
 
-        assert_eq!(projection.summary, "message accepted by /root/review");
-        assert_eq!(
-            projection.preview_lines,
-            vec![
-                "agent: /root/review".to_string(),
-                "provider: kernel".to_string()
-            ]
-        );
-        assert!(!projection
-            .output_lines
-            .iter()
-            .any(|line| line.starts_with("agent id:")));
+            assert_eq!(projection.summary, summary);
+            assert_eq!(
+                projection.preview_lines,
+                [
+                    format!("{label}: /root/review"),
+                    "provider: kernel".to_string()
+                ]
+            );
+            assert_eq!(
+                projection.output_lines,
+                [
+                    format!("{label}: /root/review"),
+                    "provider: kernel".to_string(),
+                    format!("session: {}", turn.session_id),
+                    format!("turn: {}", turn.turn_id)
+                ]
+            );
+        }
     }
 
     #[test]

@@ -183,6 +183,7 @@ async fn live_input_closes_the_message_after_explicit_phase_text_ends() {
         AgentKernelEventPayload::UserInput(talos_agent_kernel::UserInput {
             text: "Continue here.".into(),
             file_ids: vec![],
+            ..Default::default()
         }),
     ] {
         mapper.map(AgentKernelEvent::new(event)).await.unwrap();

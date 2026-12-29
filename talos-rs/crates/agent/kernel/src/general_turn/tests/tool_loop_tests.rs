@@ -714,6 +714,7 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
     let steer = crate::UserInput {
         text: "Keep this instruction after the answers.".to_string(),
         file_ids: vec!["report-image".into()],
+        ..Default::default()
     };
     let first = steer.clone();
     let initial = super::super::run_general_turn_with_resume(
@@ -783,6 +784,7 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
     let replay_steer = crate::UserInput {
         text: REPLAY_STEER.to_string(),
         file_ids: Vec::new(),
+        subagent_report: true,
     };
     let prepared = PreparedGeneralTurn {
         inputs: Some(inputs.clone()),

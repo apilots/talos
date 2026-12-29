@@ -1,4 +1,4 @@
-import { isWorktreeContinuation } from "./session-input-history";
+import { isSubagentReport, isWorktreeContinuation } from "./session-input-history";
 import type {
   ActiveTurnSnapshot,
   AgentAssistantTextPhase,
@@ -194,8 +194,10 @@ function buildTurnBlocks({ identity, messages, metrics, notices, precedingNotice
         ...input,
         live: false,
       });
-      inputItems.push({ messageId: message.messageId, itemIndex: inputIndex, ...input });
-      inputIndex += 1;
+      if (!isSubagentReport(message)) {
+        inputItems.push({ messageId: message.messageId, itemIndex: inputIndex, ...input });
+        inputIndex += 1;
+      }
       segmentMessageId = message.messageId;
     }
 
