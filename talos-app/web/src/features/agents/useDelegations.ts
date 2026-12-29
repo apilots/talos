@@ -1,9 +1,13 @@
 import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { AppProtocol } from "@talos/sdk-core";
+import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
 import { useTranslation } from "react-i18next";
 import { getTalosClient } from "@/shared/api/client";
-import { chatKeys, useConnectionKey } from "@/features/chat";
+import { chatKeys, recheckHandoff, useConnectionKey } from "@/features/chat";
+
+function cleanupUnconfirmed(error: unknown) {
+  return error instanceof TalosApiError && error.code === AppProtocol.ErrorCode.RunCleanupUnconfirmed;
+}
 
 export function useDelegations(nodeId: string, sessionId: string, handoffs: string[]) {
   const { t } = useTranslation("agents");
@@ -16,15 +20,26 @@ export function useDelegations(nodeId: string, sessionId: string, handoffs: stri
     if (result.type !== "delegations") throw new Error(t("delegationsFailed"));
     return result;
   };
-  const refreshHistory = () => cache.invalidateQueries({ queryKey: chatKeys.sessionHistory(scope, sessionId) });
+  const historyKey = chatKeys.sessionHistory(scope, sessionId);
   const stop = useMutation({
-    mutationFn: (id: string) => activity({ type: "cancelDelegation", id }),
-    onSuccess: async snapshot => {
+    mutationKey: queryKey,
+    mutationFn: ({ id }: Pick<AppProtocol.AgentDelegation, "id" | "requestId">) => activity({ type: "cancelDelegation", id }),
+    onSettled: async (snapshot, error, { requestId }) => {
+      // The stop is durable before the member confirms cleanup.
+      if (!snapshot && !cleanupUnconfirmed(error)) return;
       await cache.cancelQueries({ queryKey });
-      cache.setQueryData(queryKey, snapshot);
-      await refreshHistory();
+      if (snapshot) cache.setQueryData(queryKey, snapshot);
+      if (!snapshot?.items.some(item => item.requestId === requestId)) {
+        await cache.cancelQueries({ queryKey: historyKey });
+        cache.setQueryData<AppProtocol.SessionHistoryResponse>(historyKey, current => recheckHandoff(current, requestId));
+      }
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: historyKey }),
+        !snapshot && cache.invalidateQueries({ queryKey }),
+      ]);
     },
   });
+  const stopError = stop.isError ? (cleanupUnconfirmed(stop.error) ? t("errors:cleanupUnconfirmed") : t("stopFailed")) : null;
   const branches = useQuery({
     queryKey, enabled: Boolean(sessionId), retry: false,
     queryFn: () => activity({ type: "delegations" }),
@@ -42,5 +57,5 @@ export function useDelegations(nodeId: string, sessionId: string, handoffs: stri
     const key = chatKeys.delegations(scope, sessionId, nodeId);
     void cache.cancelQueries({ queryKey: key }).then(() => cache.invalidateQueries({ queryKey: key }));
   }, [cache, nodeId, revision, scope, sessionId]);
-  return { branches, stop };
+  return { branches, stop, stopError };
 }

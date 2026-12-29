@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { type AppProtocol } from "@talos/sdk-core";
+import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
 import { AgentNames } from "@/shared/i18n/systemNoticeMessage";
-import { chatKeys } from "@/features/chat";
+import { buildBlocksFromHistorySnapshot, chatKeys, useSessionHistoryQuery } from "@/features/chat";
 import { getConnectionSettings } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
-import { primaryOutcome } from "../chat/__tests__/streaming-fixtures";
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
+import { primaryOutcome, sessionHistory } from "../chat/__tests__/streaming-fixtures";
 import { runningTurn } from "../chat/__tests__/running-turn-fixture";
 import { DelegatedActions } from "./DelegatedActions";
 import { useAgentProgress } from "./agent-status";
@@ -197,4 +198,53 @@ it.each(["pending", "idle"])("celebrates confirmed member results once after an 
     await update([], [first.id, second.id, next.id, "past"]);
     expect(screen.getByText("idle/idle/idle/idle")).toBeTruthy();
   } finally { view.unmount(); cache.clear(); vi.useRealTimers(); }
+});
+
+it.each(["stopped", "handoff", "cleanupUnconfirmed"] as const)("rechecks the retained handoff after cancelling the last branch (%s)", async outcome => {
+  const cache = new QueryClient();
+  const scope = connectionScope(getConnectionSettings());
+  const agent = { nodeId: "local", agentId: "lead" };
+  const sessionId = "primary";
+  const branch = { id: "branch", requestId: "request", agentId: "peer", queued: false };
+  cache.setQueryData(chatKeys.session(scope, sessionId), {
+    session: { id: sessionId, nodeId: agent.nodeId, boundAgentId: agent.agentId, sessionKind: "primary" },
+  });
+  const turn = (seq: number) => ({ ...sessionHistory([]).data[0], identity: { sessionId, turnId: `turn-${seq}` }, completedEventSeq: seq });
+  const older = (kind: "handoff" | "stopped") => ({
+    ...turn(1), notices: [primaryOutcome(1, { kind, requestId: branch.requestId, agentIds: [branch.agentId] }, sessionId)],
+  });
+  const tail = Array.from({ length: 60 }, (_, index) => turn(index + 2));
+  cache.setQueryData(chatKeys.sessionHistory(scope, sessionId), { data: [older("handoff"), ...tail], nextCursor: null, lastStableEventId: "ev_61" });
+  const kind = outcome === "handoff" ? "handoff" : "stopped";
+  api.sessions.history.mockClear().mockImplementation(({ cursor }) => {
+    const end = cursor === null ? tail.length : Number(cursor);
+    return end ? { data: tail.slice(end - 20, end), nextCursor: String(end - 20), lastStableEventId: `ev_${end + 1}` }
+      : { data: [older(kind)], nextCursor: null, lastStableEventId: "ev_1" };
+  });
+  const error = new TalosApiError({ code: AppProtocol.ErrorCode.RunCleanupUnconfirmed, message: "Unconfirmed", localization: null });
+  api.sessions.activity.mockResolvedValueOnce({ type: "delegations", items: [branch] })
+    .mockResolvedValue({ type: "delegations", items: [] });
+  if (outcome === "cleanupUnconfirmed") api.sessions.activity.mockRejectedValueOnce(error);
+  const { result, unmount } = renderHook(() => {
+    const history = useSessionHistoryQuery(sessionId);
+    const { delegations } = useAgentProgress(sessionId, agent);
+    return { delegations, pending: buildBlocksFromHistorySnapshot(history.data).pendingRequestId };
+  }, { wrapper: createQueryWrapper(cache) });
+  try {
+    await waitFor(() => expect(result.current.delegations.branches.data?.items).toEqual([branch]));
+    expect(result.current.pending).toBe(branch.requestId);
+    await act(async () => {
+      const stop = result.current.delegations.stop.mutateAsync(branch);
+      if (outcome === "cleanupUnconfirmed") await expect(stop).rejects.toBe(error);
+      else await stop;
+    });
+    // Finished siblings can still trigger a final reply even with no live branches.
+    await waitFor(() => expect(result.current.pending).toBe(kind === "stopped" ? undefined : branch.requestId));
+    if (outcome === "cleanupUnconfirmed") {
+      await waitFor(() => expect(result.current.delegations.stopError).toBe("The agent has not confirmed that all tasks stopped."));
+    }
+    expect(api.sessions.history).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: "0" }));
+    await act(() => cache.invalidateQueries({ queryKey: chatKeys.sessionHistory(scope, sessionId) }));
+    expect(api.sessions.history).toHaveBeenCalledTimes(5);
+  } finally { unmount(); cache.clear(); }
 });

@@ -1,14 +1,27 @@
 import type { SessionHistoryResponse } from "@talos/sdk-browser";
+import { primaryProgress } from "./primary-progress";
 import { getSessionHistory } from "./api";
 import { getSessionGeneration, sessionGenerationScopeKey } from "./hooks/rowIdentityLedger";
 
 const EMPTY_HISTORY: SessionHistoryResponse = { data: [], nextCursor: null, lastStableEventId: null };
 
-/** Preserve loaded Turns while refreshing only newly completed history. */
+type CachedHistory = SessionHistoryResponse & { refreshThrough?: number };
+
+// Cancelling the last live branch can either stop its handoff in place or
+// leave it open for a final reply. Only the server can distinguish the two.
+export function recheckHandoff(history: CachedHistory | undefined, requestId: string) {
+  const id = primaryProgress(history).work.get(requestId)?.id;
+  if (!id || !history) return history;
+  const turn = history.data.find(entry => entry.notices.some(notice => notice.eventId === id));
+  if (!turn) return history;
+  return { ...history, refreshThrough: Math.min(history.refreshThrough ?? Infinity, turn.completedEventSeq) };
+}
+
+/** Preserve loaded Turns while refreshing newly completed or explicitly invalidated history. */
 export async function refreshSessionHistory(
   sessionId: string,
   computerId: string | undefined,
-  cached: () => SessionHistoryResponse | undefined,
+  cached: () => CachedHistory | undefined,
   connectionKey = "",
 ) {
   const scopeKey = sessionGenerationScopeKey(connectionKey, sessionId, computerId);
@@ -28,23 +41,32 @@ export async function refreshSessionHistory(
   if (change > 0) return firstPage;
   if (!firstPage.data.length) return retainedAtRead ?? firstPage;
 
-  let fresh = firstPage;
-  // Bound background reads; retain the first page's cursor if coverage is
-  // disjoint so manual pagination can still traverse the gap.
-  for (let pagesRead = 1; previousTail && pagesRead < 3 && fresh.nextCursor &&
-    fresh.data[0].completedEventSeq > previousTail; pagesRead += 1) {
-    const page = await getSessionHistory(sessionId, computerId, fresh.nextCursor, true);
+  // Ordinary background reads stop at three pages. An explicit cancellation
+  // needs coverage through the affected Turn, even if the tail overlaps.
+  const through = previous?.refreshThrough ?? previousTail;
+  const pages = [firstPage];
+  let oldest = firstPage;
+  while (through && oldest.nextCursor && oldest.data[0].completedEventSeq > through &&
+    (previous?.refreshThrough !== undefined || pages.length < 3)) {
+    const page = chronological(await getSessionHistory(sessionId, computerId, oldest.nextCursor, true));
     if (stale()) return cached() ?? EMPTY_HISTORY;
     if (compareGeneration(firstPage, page) !== 0) throw new Error("Session history changed while refreshing.");
-    fresh = chronological({ ...fresh, data: [...fresh.data, ...page.data], nextCursor: page.nextCursor });
+    if (!page.data.length || page.data[0].completedEventSeq >= oldest.data[0].completedEventSeq) break;
+    pages.push(page);
+    oldest = page;
   }
+  const fresh = pages.length === 1 ? firstPage : {
+    ...firstPage, data: pages.reverse().flatMap(page => page.data), nextCursor: oldest.nextCursor,
+  };
 
   const retained = cached();
   const finalChange = compareGeneration(retained, firstPage);
   if (finalChange < 0) return retained!;
   if (finalChange > 0 || !retained?.data.length) return firstPage;
-  const overlap = fresh.data.some(turn => retained.data.some(known => known.identity.turnId === turn.identity.turnId));
-  const merged = mergeHistoryPages(retained, overlap ? fresh : firstPage);
+  const known = new Set(retained.data.map(turn => turn.identity.turnId));
+  const overlap = fresh.data.some(turn => known.has(turn.identity.turnId));
+  const merged: CachedHistory = mergeHistoryPages(retained, overlap ? fresh : firstPage);
+  if (merged.refreshThrough !== undefined && hasHistoryTurn(fresh, merged.refreshThrough)) delete merged.refreshThrough;
   return overlap ? merged : {
     ...merged,
     nextCursor: firstPage.nextCursor ?? retained.nextCursor,
