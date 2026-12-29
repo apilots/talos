@@ -594,9 +594,13 @@ final class NavigationTests: XCTestCase {
         try tap("置顶")
         XCTAssertTrue(button("更多").waitForExistence(timeout: 8))
         edge.press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.50)))
-        let pinned = app.staticTexts["置顶会话"].firstMatch
+        let pinned = button("置顶会话")
         XCTAssertTrue(pinned.waitForExistence(timeout: 8))
         XCTAssertTrue(rows.firstMatch.label.contains("Session review"))
+        pinned.tap()
+        XCTAssertFalse(rows.firstMatch.exists)
+        pinned.tap()
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 3))
         capture("touch-pinned")
         // Refresh the server-backed list before opening the conversation.
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))

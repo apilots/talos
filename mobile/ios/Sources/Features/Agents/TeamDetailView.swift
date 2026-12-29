@@ -127,10 +127,13 @@ struct TeamMemberRow: View {
             TeamAvatar(member: member, size: 50)
             VStack(alignment: .leading, spacing: 4) {
                 let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
+                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
                 layout {
                     Text(verbatim: member.name).font(.body.weight(.medium)).tracking(-0.2)
-                    if !size.isAccessibilitySize { Spacer(minLength: 0) }
+                        .lineLimit(size.isAccessibilitySize ? nil : 1)
+                    if !size.isAccessibilitySize && (preview?.pending == true || !member.enabled || !member.available) {
+                        Spacer(minLength: 0)
+                    }
                     if preview?.pending == true {
                         Text("待确认").foregroundStyle(TalosPalette.gold)
                     } else if !member.enabled {
@@ -141,7 +144,10 @@ struct TeamMemberRow: View {
                         Group {
                             if Calendar.current.isDateInToday(date) { Text(date, style: .time) }
                             else { Text(date, format: .dateTime.month().day()) }
-                        }.monospacedDigit().foregroundStyle(TalosPalette.muted)
+                        }
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(TalosPalette.muted)
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                     }
                 }
                 .font(.footnote).frame(minHeight: 24)
