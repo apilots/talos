@@ -1,0 +1,22 @@
+<resources>
+    <string name="home_account">Personal account</string>
+    <string name="home_logout">Sign out</string>
+    <string name="home_logout_detail">Signing out will delete drafts on this device. Tasks on your computer will keep running.</string>
+    <string name="home_cancel">Cancel</string>
+    <string name="home_switch">Switch computer, currently %1$s</string>
+    <string name="home_refresh">Refresh chats</string>
+    <string name="home_search">Search chats</string>
+    <string name="home_hint">Search loaded chat titles</string>
+    <string name="home_close">Close search</string>
+    <string name="home_new">New chat</string>
+    <string name="home_recent">Recent chats</string>
+    <string name="home_chat">Chat</string>
+    <string name="home_active">Running</string>
+    <string name="home_yesterday">Yesterday</string>
+    <string name="home_loading">Loading chats…</string>
+    <string name="home_failed">Couldn’t load chats.</string>
+    <string name="home_retry">Retry</string>
+    <string name="home_empty">No chats yet</string>
+    <string name="home_no_matches">No matching chats</string>
+    <string name="home_more">Load more</string>
+</resources>

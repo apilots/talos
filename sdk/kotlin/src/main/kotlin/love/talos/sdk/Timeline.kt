@@ -1,0 +1,102 @@
+package love.talos.sdk
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.*
+import kotlinx.serialization.Serializable
+import love.talos.sdk.Projection.Change
+import love.talos.sdk.TalosException.Reason.NETWORK
+import love.talos.sdk.TalosException.Reason.UNAVAILABLE
+import kotlin.random.Random
+
+@Serializable
+private class Replay(val events: List<Record>, val nextCursor: String? = null)
+
+internal class Timeline(private val http: Transport, private val sessionId: String, private val path: String) {
+    suspend fun load(): Projection {
+        // A completion or reset can race these reads. Never pair a live cursor with stale history.
+        repeat(2) {
+            val query = mapOf("sort" to "desc", "limit" to "20")
+            val history = http.get("$path/history", query).read<History>()
+            val active = http.get("$path/active-turn").read<Current>()
+            Projection.combine(sessionId, history, active)?.let { return it }
+        }
+        fail()
+    }
+
+    fun observe(): Flow<Snapshot> = flow {
+        var state = load()
+        emit(state.snapshot())
+        var attempts = 0
+        var cursorExpired = false
+        while (state.running) {
+            var reload = false
+            val after = if (cursorExpired) null else state.cursor
+            http.events("$path/events", after)
+                .catch { error ->
+                    if (error !is TalosException) throw error
+                    when {
+                        error.cursorExpired && after != null -> {
+                            cursorExpired = true
+                            reload = true
+                        }
+                        error.reason != NETWORK && error.reason != UNAVAILABLE -> throw error
+                    }
+                }
+                .takeWhile { frame ->
+                    when {
+                        frame.event.startsWith("timeline/") -> {
+                            val change = state.apply(decode<Record>(frame.data))
+                            when (change) {
+                                Change.GAP -> return@takeWhile false
+                                Change.RELOAD -> reload = true
+                                Change.PUBLISH -> {
+                                    attempts = 0
+                                    cursorExpired = false
+                                    emit(state.snapshot())
+                                }
+                                Change.IGNORE -> Unit
+                            }
+                        }
+                        frame.event in setOf("session/activeTurnChanged", "automation/changed", "messageQueue/changed") ->
+                            reload = true
+                    }
+                    !reload
+                }.collect()
+
+            if (reload) {
+                state = load()
+            } else {
+                // EOF and [DONE] are not terminal acknowledgements.
+                if (++attempts > 3) fail(NETWORK)
+                delay((250L shl (attempts - 1)) + Random.nextLong(150))
+                state = try {
+                    recover(state)
+                } catch (error: TalosException) {
+                    if (!error.cursorExpired) throw error
+                    cursorExpired = true
+                    load()
+                }
+            }
+            emit(state.snapshot())
+        }
+    }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    private suspend fun recover(state: Projection): Projection {
+        var cursor = state.cursor
+        val seen = mutableSetOf<String>()
+        do {
+            val query = mapOf("after_event_id" to cursor, "limit" to "100")
+            val page = http.get("$path/timeline/recovery", query).obj("replay").read<Replay>()
+            for (record in page.events) {
+                when (state.apply(record)) {
+                    Change.GAP, Change.RELOAD -> return load()
+                    else -> Unit
+                }
+            }
+            cursor = page.nextCursor
+            if (cursor != null && (cursor.isBlank() || !seen.add(cursor))) fail()
+        } while (cursor != null)
+        return state
+    }
+}

@@ -1,40 +1,52 @@
 # Talos for Android
 
-**Design stage.** Proposed native Android app named **Talos** with Kotlin,
-Jetpack Compose, coroutines and a Gradle project rooted here. No wrapper,
-manifest, application ID, signing configuration or minimum SDK is set yet.
+Native Kotlin and Jetpack Compose client for Android 8.0+ (API 26).
+The app ID is `love.talos.android`. Version 0.0.1 targets API 35.
 
-Follow the [mobile standard](../STANDARD.md), [client contract](../contracts/README.md)
+## Build and run
+
+Install JDK 17 and the Android SDK (platform 35, build tools 35.0.0 and
+platform tools). Point `ANDROID_HOME` or the ignored `local.properties`
+at the SDK. The Gradle 8.11.1 wrapper also runs on JDK 21 with a local
+JDK 17 toolchain. From this directory, run
+
+```sh
+./gradlew :app:assembleDebug
+./gradlew test lint
+# Start an emulator or connect a development device before these steps.
+adb devices
+./gradlew connectedCheck
+./gradlew :app:installDebug
+```
+
+The debug APK is under `app/build/outputs/apk/debug/`. Use an emulator
+with a browser for interactive Talos Cloud sign-in. Never package credentials
+or device approval codes. Use an isolated test Computer for live turns.
+Keep screenshots and local test scripts under the repository's `output/`.
+
+## Scope and ownership
+
+- `:app` wires the lifecycle and account, workspace and conversation state.
+  A verified account selects an online Computer via Connections. Returning
+  from the background checks access and reloads server state. A cold start
+  verifies the saved credential and returns to Computer selection.
+- `:feature:account` owns login, device authorization, directory and offline
+  guidance. `:feature:home` shows ordinary sessions with pagination and
+  title search over loaded pages. `:feature:sessions` shows text history,
+  streaming updates, follow-ups and stop. System Back closes the current view.
+- `:core:designsystem` shares colors, provider artwork and avatars. English
+  and Simplified Chinese resources follow Android locale and light/dark mode.
+- `:core:storage` protects the credential, scoped drafts and pending sends
+  with Android Keystore. Logout clears local data. Do not put prompts,
+  credentials or approvals in saved UI state.
+- The standalone [Kotlin SDK](../../sdk/kotlin/README.md) owns HTTP, Relay,
+  Gateway, SSE and wire projections. The app persists a request identity
+  before sending and never automatically resubmits an uncertain admission.
+
+This first slice uses the server's model and permission defaults. It shows
+the last 20 completed turns and the active turn. Project and team sessions,
+attachments, detailed tool timelines, approval controls and automation are
+outside this slice. Continue a turn waiting for approval on the computer.
+
+See the [mobile standard](../STANDARD.md), [client contract](../contracts/README.md)
 and [delivery gates](../../spec/feat-072-talos-mobile/design.md).
-
-## Engineering conventions
-
-- Use `app` for composition and lifecycle, `feature` for screens and
-  ViewModels and domain code for state and reducers. Consume an independent
-  Kotlin SDK for bindings, HTTP, upload and SSE. Follow the
-  [shared SDK contracts](../../sdk/README.md). Keep wire values out
-  of Composables. Expose immutable state via StateFlow.
-- Bind collection to the visible destination. Cancel observation on background
-  and recover from the server on return. Configuration changes must not start
-  a second admission or subscription. Persist scoped drafts and pending
-  request identities before dispatch. Restore route identifiers only.
-- Use the system browser and system file and photo pickers. Protect local
-  secrets with a Keystore-backed adapter and exclude sensitive records from
-  backup. Keep credentials, prompts and approvals out of Intents and saved UI
-  state. Do not depend on a permanent background service for correctness.
-- System Back dismisses the innermost sheet before leaving the conversation.
-  Handle keyboard insets and large font scales. Preserve TalkBack focus and
-  accessible meanings for icon-only actions and read-only Provider values.
-
-## Bring-up and review
-
-When the Android target starts, record the selected toolchain, SDK range,
-application ID and Gradle wrapper in this directory. Use the shared wire
-examples as local JVM test inputs. Add unit tests for account changes,
-timeline recovery and Provider binding. Run Compose tests for M01–M19 as
-features land. Exercise rotation, process recreation, permission denial
-and network changes on an emulator and a physical device.
-
-After the wrapper and tasks exist, run `./gradlew test lint connectedCheck`
-from this directory with a connected test device. Store test evidence under
-the repository's `output/`.

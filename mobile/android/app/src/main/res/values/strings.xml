@@ -1,0 +1,8 @@
+<resources>
+    <string name="history_error">Couldn’t sync this chat. Check your computer and network.</string>
+    <string name="access_error">You don’t have permission to access this chat.</string>
+    <string name="send_error">Couldn’t send. Your draft was kept.</string>
+    <string name="unknown_error">Delivery unconfirmed. Retry with the same request ID.</string>
+    <string name="stop_error">Stop unconfirmed. Retry to check progress.</string>
+    <string name="storage_error">Can’t access the encrypted draft. Unlock your device and retry.</string>
+</resources>

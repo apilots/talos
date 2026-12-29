@@ -1,0 +1,22 @@
+<resources>
+    <string name="home_account">个人账号</string>
+    <string name="home_logout">退出登录</string>
+    <string name="home_logout_detail">退出登录会清除本机上的草稿，电脑上的任务会继续运行。</string>
+    <string name="home_cancel">取消</string>
+    <string name="home_switch">切换电脑，当前为%1$s</string>
+    <string name="home_refresh">刷新会话</string>
+    <string name="home_search">搜索会话</string>
+    <string name="home_hint">搜索已加载的会话标题</string>
+    <string name="home_close">结束搜索</string>
+    <string name="home_new">新建普通会话</string>
+    <string name="home_recent">最近会话</string>
+    <string name="home_chat">普通会话</string>
+    <string name="home_active">运行中</string>
+    <string name="home_yesterday">昨天</string>
+    <string name="home_loading">正在加载会话…</string>
+    <string name="home_failed">无法加载会话。</string>
+    <string name="home_retry">重试</string>
+    <string name="home_empty">暂无会话</string>
+    <string name="home_no_matches">没有匹配的会话</string>
+    <string name="home_more">加载更多</string>
+</resources>
