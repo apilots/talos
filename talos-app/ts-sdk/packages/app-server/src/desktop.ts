@@ -17,6 +17,9 @@ export type {
   BrowserImportSource,
   BrowserImportSourcesResult,
   DesktopBrowserImportBridge,
+  ImportedBrowserHistoryEntry,
+  ImportedBrowserHistoryQueryRequest,
+  ImportedBrowserHistoryResult,
 } from "./desktop-browser-import";
 
 import {

@@ -73,6 +73,23 @@ export interface BrowserImportResult {
   items: Record<BrowserImportCategory, BrowserImportItemResult>;
 }
 
+export interface ImportedBrowserHistoryEntry {
+  url: string;
+  title: string;
+  visitCount: number;
+  lastVisitTime: number;
+}
+
+export interface ImportedBrowserHistoryQueryRequest {
+  query?: string;
+  limit?: number;
+  actorCredentials: AppProtocol.ActorCredentials | null;
+}
+
+export interface ImportedBrowserHistoryResult {
+  entries: ImportedBrowserHistoryEntry[];
+}
+
 export interface DesktopBrowserImportBridge {
   listBrowserImportSources(
     request: BrowserImportListRequest,
@@ -80,4 +97,7 @@ export interface DesktopBrowserImportBridge {
   importBrowserData(
     request: BrowserImportRequest,
   ): Promise<AppProtocol.ApiResponse<BrowserImportResult>>;
+  queryImportedBrowserHistory(
+    request: ImportedBrowserHistoryQueryRequest,
+  ): Promise<AppProtocol.ApiResponse<ImportedBrowserHistoryResult>>;
 }

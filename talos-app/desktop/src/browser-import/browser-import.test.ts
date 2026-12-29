@@ -6,7 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BROWSER_CATALOG } from "./catalog";
 import type { OsSecretProvider } from "./crypto";
-import { loadPersistedBrowserExtensions, type BrowserSessionAdapter, type SafeStorageAdapter } from "./importers";
+import { loadPersistedBrowserExtensions, type BrowserSessionAdapter } from "./importers";
+import type { SafeStorageAdapter } from "./store";
 import { isBrowserRunning } from "./process-guard";
 import { BrowserImportService } from "./service";
 
@@ -115,6 +116,10 @@ function buildSyntheticChromeFixture(homeDir: string, platform: NodeJS.Platform)
 
   const extDir = path.join(profileDir, "Extensions", "abcdefghijklmnopabcdefghijklmnop", "1.2.3");
   mkdirSync(path.join(extDir, "_locales", "en"), { recursive: true });
+  writeFileSync(
+    path.join(profileDir, "Preferences"),
+    JSON.stringify({ extensions: { settings: { abcdefghijklmnopabcdefghijklmnop: { state: 1 } } } }),
+  );
   writeFileSync(
     path.join(extDir, "manifest.json"),
     JSON.stringify({ manifest_version: 3, name: "__MSG_appName__", version: "1.2.3", default_locale: "en" }),

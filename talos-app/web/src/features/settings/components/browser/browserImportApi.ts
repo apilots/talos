@@ -3,6 +3,7 @@ import type {
   BrowserImportResult,
   BrowserImportSelection,
   BrowserImportSourcesResult,
+  ImportedBrowserHistoryResult,
 } from "@talos/sdk-app-server/desktop";
 
 import { getDesktopBridge } from "@/shared/api/desktop-client";
@@ -40,6 +41,23 @@ export async function importBrowserData(
     await bridge.importBrowserData({
       profileId,
       selection,
+      actorCredentials: currentActorCredentials(),
+    }),
+  );
+}
+
+export async function queryImportedBrowserHistory(
+  query?: string,
+  limit?: number,
+): Promise<ImportedBrowserHistoryResult> {
+  const bridge = getDesktopBridge()?.browserImport;
+  if (!bridge) {
+    throw new Error("Desktop browser import is unavailable.");
+  }
+  return unwrapTalosApiResponse<ImportedBrowserHistoryResult>(
+    await bridge.queryImportedBrowserHistory({
+      query,
+      limit,
       actorCredentials: currentActorCredentials(),
     }),
   );

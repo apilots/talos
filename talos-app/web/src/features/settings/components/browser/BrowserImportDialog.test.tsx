@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { i18n } from "@/shared/i18n/setup";
 import { useAppStore } from "@/shared/store/app-store";
 import { BrowserImportButton, BrowserImportDialog } from "./index";
+import { queryImportedBrowserHistory } from "./browserImportApi";
 
 const mocks = vi.hoisted(() => ({
   bridge: undefined as { browserImport?: DesktopBrowserImportBridge } | undefined,
@@ -49,6 +50,7 @@ function renderWithI18n(ui: React.ReactElement) {
 describe("BrowserImportButton & BrowserImportDialog", () => {
   const listBrowserImportSources = vi.fn();
   const importBrowserData = vi.fn();
+  const queryImportedBrowserHistoryMock = vi.fn();
 
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -60,6 +62,7 @@ describe("BrowserImportButton & BrowserImportDialog", () => {
       browserImport: {
         listBrowserImportSources,
         importBrowserData,
+        queryImportedBrowserHistory: queryImportedBrowserHistoryMock,
       },
     };
     listBrowserImportSources.mockResolvedValue({
@@ -79,7 +82,11 @@ describe("BrowserImportButton & BrowserImportDialog", () => {
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
 
     mocks.bridge = {
-      browserImport: { listBrowserImportSources, importBrowserData },
+      browserImport: {
+        listBrowserImportSources,
+        importBrowserData,
+        queryImportedBrowserHistory: queryImportedBrowserHistoryMock,
+      },
     };
     rerender(
       <I18nextProvider i18n={i18n}>
@@ -253,5 +260,17 @@ describe("BrowserImportButton & BrowserImportDialog", () => {
     });
     await Promise.resolve();
     expect(onImported).not.toHaveBeenCalled();
+
+    queryImportedBrowserHistoryMock.mockResolvedValueOnce({
+      status: "success",
+      data: { entries: [{ url: "https://talos.example", title: "Talos", visitCount: 2, lastVisitTime: 1000 }] },
+    });
+    const hist = await queryImportedBrowserHistory("talos", 10);
+    expect(hist.entries).toHaveLength(1);
+    expect(queryImportedBrowserHistoryMock).toHaveBeenCalledWith({
+      query: "talos",
+      limit: 10,
+      actorCredentials: { credential: { type: "existing_session_token", token: "tok-123" } },
+    });
   });
 });

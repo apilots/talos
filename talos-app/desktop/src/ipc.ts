@@ -12,6 +12,7 @@ export const TALOS_IPC = {
   browserState: "talos:browser-workspace-state",
   browserImportListSources: "talos:browser-import-list-sources",
   browserImportRun: "talos:browser-import-run",
+  browserImportQueryHistory: "talos:browser-import-query-history",
   desktopFrame:"talos:desktop-frame",
   desktopFrameAck:"talos:desktop-frame-ack",
   connect: "talos:connect",

@@ -23,7 +23,7 @@ export function registerDesktopIpcHandlers(
   runtime: DesktopAppServerController,
   appIcons: Pick<DesktopAppIcons, "setAppIcon">,
   updates: Pick<DesktopUpdates, "settings" | "check" | "install">,
-  browserImport: Pick<BrowserImportService, "listSources" | "importData"> = desktopBrowserImportService,
+  browserImport: Pick<BrowserImportService, "listSources" | "importData" | "queryHistory"> = desktopBrowserImportService,
 ): void {
   ipcMain.handle(TALOS_IPC.updateSettings, (event, channel: unknown) => ipcResponse(() => {
     assertProductRenderer(event);
@@ -126,6 +126,13 @@ export function registerDesktopIpcHandlers(
     const actor = await runtime.invoke<AppProtocol.UserCurrentResponse>("user/current", {}, { actorCredentials: options.actorCredentials });
     return browserImport.importData(actor.user.user_id, parsed.profileId, parsed.selection);
   }, "Could not import browser data; technical details are available in the desktop log."));
+  ipcMain.handle(TALOS_IPC.browserImportQueryHistory, (event, request: unknown) => ipcResponse(async () => {
+    assertProductRenderer(event);
+    const parsed = parseBrowserHistoryQueryRequest(request);
+    const options = assertDesktopRendererInvoke("user/current", {}, { actorCredentials: parsed.actorCredentials });
+    const actor = await runtime.invoke<AppProtocol.UserCurrentResponse>("user/current", {}, { actorCredentials: options.actorCredentials });
+    return browserImport.queryHistory(actor.user.user_id, { query: parsed.query, limit: parsed.limit });
+  }, "Could not read imported browser history."));
   ipcMain.handle(TALOS_IPC.desktopFrameAck,(event,requestId:unknown)=>{if(typeof requestId!=="string"||event.senderFrame!==event.sender.mainFrame)throw new Error("Invalid media acknowledgement.");desktopMediaHost.acknowledge(requestId,event.sender);});
   ipcMain.handle(TALOS_IPC.connect, () => ipcResponse(() => runtime.connect()));
   ipcMain.handle(
@@ -238,6 +245,46 @@ function parseBrowserImportRequest(request: unknown): {
       history: selectionRecord.history,
       extensions: selectionRecord.extensions,
     },
+    actorCredentials: raw.actorCredentials ?? null,
+  };
+}
+
+function parseBrowserHistoryQueryRequest(request: unknown): {
+  query?: string;
+  limit?: number;
+  actorCredentials: unknown;
+} {
+  if (request === undefined || request === null) {
+    return { actorCredentials: null };
+  }
+  if (typeof request !== "object" || Array.isArray(request)) {
+    throw new TalosApiError({
+      code: AppProtocol.ErrorCode.InvalidRequest,
+      message: "Invalid browser history query request.",
+      localization: null,
+    });
+  }
+  const raw = request as Record<string, unknown>;
+  if (raw.query !== undefined && (typeof raw.query !== "string" || raw.query.length > 256)) {
+    throw new TalosApiError({
+      code: AppProtocol.ErrorCode.InvalidRequest,
+      message: "Invalid browser history query.",
+      localization: null,
+    });
+  }
+  if (
+    raw.limit !== undefined &&
+    (typeof raw.limit !== "number" || !Number.isInteger(raw.limit) || raw.limit < 1 || raw.limit > 200)
+  ) {
+    throw new TalosApiError({
+      code: AppProtocol.ErrorCode.InvalidRequest,
+      message: "Invalid browser history limit.",
+      localization: null,
+    });
+  }
+  return {
+    query: raw.query,
+    limit: raw.limit,
     actorCredentials: raw.actorCredentials ?? null,
   };
 }

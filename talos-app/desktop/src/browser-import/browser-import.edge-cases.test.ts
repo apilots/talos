@@ -5,7 +5,8 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BROWSER_CATALOG } from "./catalog";
 import { BrowserDecryptError, createChromiumDecryptor, type OsSecretProvider } from "./crypto";
-import { loadPersistedBrowserExtensions, type SafeStorageAdapter } from "./importers";
+import { loadPersistedBrowserExtensions } from "./importers";
+import type { SafeStorageAdapter } from "./store";
 import { isBrowserRunning } from "./process-guard";
 import { BrowserImportService } from "./service";
 
@@ -129,6 +130,10 @@ describe("BrowserImport edge cases & review regressions", () => {
     const extId = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
     const extDir = path.join(profileDir, "Extensions", extId, "2.0.0");
     mkdirSync(extDir, { recursive: true });
+    writeFileSync(
+      path.join(profileDir, "Preferences"),
+      JSON.stringify({ extensions: { settings: { [extId]: { state: 1 } } } }),
+    );
     writeFileSync(path.join(extDir, "manifest.json"), JSON.stringify({ manifest_version: 2, name: "Broken Ext", version: "2.0.0" }));
 
     const loadExtension = vi.fn().mockRejectedValue(new Error("Unsupported MV2 API"));

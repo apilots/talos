@@ -71,6 +71,11 @@ function setup() {
         },
       }),
     ),
+    queryHistory: vi.fn(() =>
+      Promise.resolve({
+        entries: [{ url: "https://talos.example/docs", title: "Talos Docs", visitCount: 3, lastVisitTime: 1750000000000 }],
+      }),
+    ),
   };
 
   registerDesktopIpcHandlers(
@@ -84,6 +89,7 @@ function setup() {
     browserImport,
     listHandler: fixture.handlers.get(TALOS_IPC.browserImportListSources)!,
     runHandler: fixture.handlers.get(TALOS_IPC.browserImportRun)!,
+    historyHandler: fixture.handlers.get(TALOS_IPC.browserImportQueryHistory)!,
   };
 }
 
@@ -154,4 +160,21 @@ it("rejects filesystem paths or malformed selections and resolves user from auth
     "profile-0123456789abcdef01234567",
     { passwords: true, cookies: true, history: true, extensions: false },
   );
+});
+
+it("guards queryImportedBrowserHistory with feat-050 sender check, validation, and authenticated actor", async () => {
+  const { invoke, browserImport, historyHandler } = setup();
+  expect(await historyHandler(event, { query: "talos", limit: 10, actorCredentials: null })).toMatchObject({ status: "error" });
+
+  desktopWindows.add({ window: {} as BaseWindow, view: { webContents: sender } as unknown as WebContentsView });
+  expect(await historyHandler(event, { limit: 999, actorCredentials: null })).toMatchObject({
+    status: "error",
+    error: { code: "invalidRequest" },
+  });
+  expect(invoke).not.toHaveBeenCalled();
+
+  const credentials = { credential: { type: "existing_session_token", token: "tok-h" } };
+  const res = await historyHandler(event, { query: "docs", limit: 25, actorCredentials: credentials });
+  expect(res).toMatchObject({ status: "success" });
+  expect(browserImport.queryHistory).toHaveBeenCalledWith("verified-alice", { query: "docs", limit: 25 });
 });

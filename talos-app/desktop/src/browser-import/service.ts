@@ -7,6 +7,7 @@ import type {
   BrowserImportResult,
   BrowserImportSelection,
   BrowserImportSourcesResult,
+  ImportedBrowserHistoryResult,
 } from "@talos/sdk-app-server/desktop";
 import { browserAccountPartition, browserAccountRoot } from "../browser-website";
 import { defaultOsSecretProvider, type OsSecretProvider } from "./crypto";
@@ -17,9 +18,14 @@ import {
   importHistory,
   importPasswords,
   type BrowserSessionAdapter,
-  type SafeStorageAdapter,
 } from "./importers";
 import { defaultProcessLister, isBrowserRunning, type ProcessLister } from "./process-guard";
+import {
+  lookupImportedPasswords,
+  readImportedHistory,
+  type ImportedPasswordEntry,
+  type SafeStorageAdapter,
+} from "./store";
 
 export interface BrowserImportServiceDependencies {
   getDiscoveryEnvironment?: () => DiscoveryEnvironment;
@@ -100,7 +106,12 @@ export class BrowserImportService {
   }
 
   async listSources(): Promise<BrowserImportSourcesResult> {
-    const processes = await this.safeListProcesses();
+    let processes: readonly { name: string; cmd?: string }[] = [];
+    try {
+      processes = await this.listProcesses();
+    } catch {
+      // Allow listing discovered profiles even if process enumeration temporarily fails.
+    }
     const sources = this.registry.discover(processes, this.getDiscoveryEnvironment());
     return { sources };
   }
@@ -141,7 +152,17 @@ export class BrowserImportService {
     }
 
     const env = this.getDiscoveryEnvironment();
-    const processes = await this.safeListProcesses();
+    let processes: readonly { name: string; cmd?: string }[];
+    try {
+      processes = await this.listProcesses();
+    } catch {
+      throw new TalosApiError({
+        code: AppProtocol.ErrorCode.ServiceUnavailable,
+        message: `Could not verify whether ${profile.spec.displayName} is closed. Close it and try again.`,
+        localization: null,
+      });
+    }
+
     if (isBrowserRunning(profile.spec, processes, env.platform)) {
       throw new TalosApiError({
         code: AppProtocol.ErrorCode.Conflict,
@@ -182,12 +203,26 @@ export class BrowserImportService {
     };
   }
 
-  private async safeListProcesses() {
-    try {
-      return await this.listProcesses();
-    } catch {
-      return [];
+  async queryHistory(
+    userId: string,
+    options: { query?: string; limit?: number } = {},
+  ): Promise<ImportedBrowserHistoryResult> {
+    if (!userId.trim()) {
+      throw new TalosApiError({
+        code: AppProtocol.ErrorCode.InvalidRequest,
+        message: "A signed-in account is required.",
+        localization: null,
+      });
     }
+    const entries = await readImportedHistory(this.getAccountRoot(userId), options);
+    return { entries };
+  }
+
+  /** Desktop-local credential lookup for built-in browser autofill; never exposed to agent tools. */
+  async lookupPasswords(userId: string, origin: string): Promise<ImportedPasswordEntry[]> {
+    if (!userId.trim()) return [];
+    const env = this.getDiscoveryEnvironment();
+    return lookupImportedPasswords(this.getAccountRoot(userId), origin, this.getSafeStorage(), env.platform);
   }
 }
 

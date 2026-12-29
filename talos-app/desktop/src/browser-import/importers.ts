@@ -1,21 +1,27 @@
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { copyFile, lstat, mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import type { CookiesSetDetails, Session } from "electron";
-import type { BrowserImportIssueCode, BrowserImportItemResult } from "@talos/sdk-app-server/desktop";
+import type {
+  BrowserImportIssueCode,
+  BrowserImportItemResult,
+  ImportedBrowserHistoryEntry,
+} from "@talos/sdk-app-server/desktop";
 import { BrowserDecryptError, createChromiumDecryptor, type OsSecretProvider } from "./crypto";
 import { resolveChromiumCookiesPath, type DiscoveredBrowserProfile } from "./discovery";
 import { withSqliteSnapshot } from "./sqlite-reader";
+import {
+  isInsecureLinuxStorageBackend,
+  writePrivateAtomic,
+  type ImportedPasswordEntry,
+  type SafeStorageAdapter,
+} from "./store";
 
 const WEBKIT_EPOCH_OFFSET_MICROSECONDS = 11_644_473_600_000_000n;
 const MAX_HISTORY_ENTRIES = 10_000;
 const MAX_EXTENSIONS = 50;
 const MAX_EXTENSION_BYTES = 50 * 1024 * 1024;
-
-export interface SafeStorageAdapter {
-  isEncryptionAvailable(): boolean;
-  encryptString(plainText: string): Buffer;
-  decryptString(encrypted: Buffer): string;
-}
+const EVENT_LOOP_YIELD_BATCH = 200;
 
 export interface BrowserSessionAdapter {
   cookies: Pick<Session["cookies"], "set" | "flushStore">;
@@ -30,21 +36,6 @@ export interface ImportTargetContext {
   secretProvider: OsSecretProvider;
 }
 
-interface ImportedHistoryEntry {
-  url: string;
-  title: string;
-  visitCount: number;
-  lastVisitTime: number;
-}
-
-interface ImportedPasswordEntry {
-  originUrl: string;
-  actionUrl: string;
-  username: string;
-  password: string;
-  dateCreated: number;
-}
-
 interface ImportedExtensionRecord {
   id: string;
   version: string;
@@ -53,17 +44,8 @@ interface ImportedExtensionRecord {
   loaded: boolean;
 }
 
-function writePrivateAtomic(filePath: string, data: string | Buffer): void {
-  const dir = path.dirname(filePath);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    writeFileSync(tempPath, data, { mode: 0o600 });
-    renameSync(tempPath, filePath);
-  } catch (error) {
-    rmSync(tempPath, { force: true });
-    throw error;
-  }
+function yieldEventLoop(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
 }
 
 function webKitMicrosToUnixSeconds(raw: number | bigint | null | undefined): number | undefined {
@@ -106,6 +88,11 @@ function isSafeHttpUrl(raw: string): boolean {
   } catch {
     return false;
   }
+}
+
+function readTableColumns(db: import("node:sqlite").DatabaseSync, tableName: "cookies" | "moz_cookies"): Set<string> {
+  const rows = db.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name?: unknown }>;
+  return new Set(rows.map((row) => (typeof row.name === "string" ? row.name : "")));
 }
 
 function readChromiumDbVersion(db: import("node:sqlite").DatabaseSync): number {
@@ -157,16 +144,23 @@ async function importChromiumCookies(
     encrypted_value: Uint8Array | null;
     path: string;
     expires_utc: number | bigint;
-    is_secure: number;
-    is_httponly: number;
-    samesite: number;
+    is_secure: number | bigint;
+    is_httponly: number | bigint;
+    samesite: number | bigint;
+    top_frame_site_key?: string | null;
+    has_cross_site_ancestor?: number | bigint | null;
   }
 
-  const { dbVersion, rows } = withSqliteSnapshot(cookiesPath, (db) => {
+  const { dbVersion, rows } = await withSqliteSnapshot(cookiesPath, (db) => {
     const version = readChromiumDbVersion(db);
+    const cols = readTableColumns(db, "cookies");
+    const extraCols = [
+      cols.has("top_frame_site_key") ? ", top_frame_site_key" : "",
+      cols.has("has_cross_site_ancestor") ? ", has_cross_site_ancestor" : "",
+    ].join("");
     const results = db
       .prepare(
-        "SELECT host_key, name, value, encrypted_value, path, expires_utc, is_secure, is_httponly, samesite FROM cookies",
+        `SELECT host_key, name, value, encrypted_value, path, expires_utc, is_secure, is_httponly, samesite${extraCols} FROM cookies`,
       )
       .all() as unknown as RawCookieRow[];
     return { dbVersion: version, rows: results };
@@ -177,7 +171,17 @@ async function importChromiumCookies(
   let warningCode: BrowserImportIssueCode | null = null;
   let warningMessage: string | null = null;
 
-  for (const row of rows) {
+  for (let idx = 0; idx < rows.length; idx++) {
+    if (idx > 0 && idx % EVENT_LOOP_YIELD_BATCH === 0) await yieldEventLoop();
+    const row = rows[idx];
+
+    // Never flatten partitioned (CHIPS) cookies into unpartitioned cookies.
+    const topFrameSiteKey = typeof row.top_frame_site_key === "string" ? row.top_frame_site_key.trim() : "";
+    if (topFrameSiteKey.length > 0 || Boolean(row.has_cross_site_ancestor)) {
+      skippedCount++;
+      continue;
+    }
+
     const name = String(row.name ?? "");
     const hostKey = String(row.host_key ?? "");
     if (!name || !hostKey) {
@@ -271,23 +275,36 @@ async function importFirefoxCookies(
     value: string;
     path: string;
     expiry: number | bigint;
-    isSecure: number;
-    isHttpOnly: number;
-    sameSite: number;
+    isSecure: number | bigint;
+    isHttpOnly: number | bigint;
+    sameSite: number | bigint;
+    originAttributes?: string | null;
   }
 
-  const rows = withSqliteSnapshot(cookiesPath, (db) =>
-    db
-      .prepare("SELECT host, name, value, path, expiry, isSecure, isHttpOnly, sameSite FROM moz_cookies")
-      .all() as unknown as FirefoxCookieRow[],
-  );
+  const rows = await withSqliteSnapshot(cookiesPath, (db) => {
+    const cols = readTableColumns(db, "moz_cookies");
+    const extraCol = cols.has("originAttributes") ? ", originAttributes" : "";
+    return db
+      .prepare(`SELECT host, name, value, path, expiry, isSecure, isHttpOnly, sameSite${extraCol} FROM moz_cookies`)
+      .all() as unknown as FirefoxCookieRow[];
+  });
 
   let importedCount = 0;
   let skippedCount = 0;
   let warningCode: BrowserImportIssueCode | null = null;
   let warningMessage: string | null = null;
 
-  for (const row of rows) {
+  for (let idx = 0; idx < rows.length; idx++) {
+    if (idx > 0 && idx % EVENT_LOOP_YIELD_BATCH === 0) await yieldEventLoop();
+    const row = rows[idx];
+
+    // Never flatten Firefox Container / First-Party Isolation cookies.
+    const originAttrs = typeof row.originAttributes === "string" ? row.originAttributes.trim() : "";
+    if (originAttrs.length > 0) {
+      skippedCount++;
+      continue;
+    }
+
     const name = String(row.name ?? "");
     const host = String(row.host ?? "");
     const secure = Boolean(row.isSecure);
@@ -335,10 +352,10 @@ async function importFirefoxCookies(
   };
 }
 
-export function importHistory(
+export async function importHistory(
   profile: DiscoveredBrowserProfile,
   target: ImportTargetContext,
-): BrowserImportItemResult {
+): Promise<BrowserImportItemResult> {
   const dbPath =
     profile.spec.engine === "firefox"
       ? path.join(profile.profileDir, "places.sqlite")
@@ -355,10 +372,10 @@ export function importHistory(
     };
   }
 
-  const incoming: ImportedHistoryEntry[] = [];
+  const incoming: ImportedBrowserHistoryEntry[] = [];
   let skippedCount = 0;
 
-  withSqliteSnapshot(dbPath, (db) => {
+  await withSqliteSnapshot(dbPath, (db) => {
     if (profile.spec.engine === "firefox") {
       const rows = db
         .prepare("SELECT url, title, visit_count, last_visit_date FROM moz_places WHERE visit_count > 0 ORDER BY last_visit_date DESC LIMIT ?")
@@ -397,10 +414,10 @@ export function importHistory(
   });
 
   const storePath = path.join(target.accountRoot, "imported-history.json");
-  const merged = new Map<string, ImportedHistoryEntry>();
+  const merged = new Map<string, ImportedBrowserHistoryEntry>();
   if (existsSync(storePath)) {
     try {
-      const existing = JSON.parse(readFileSync(storePath, "utf8")) as { entries?: ImportedHistoryEntry[] };
+      const existing = JSON.parse(await readFile(storePath, "utf8")) as { entries?: ImportedBrowserHistoryEntry[] };
       for (const entry of existing.entries ?? []) {
         if (entry && typeof entry.url === "string") merged.set(entry.url, entry);
       }
@@ -427,7 +444,7 @@ export function importHistory(
     .sort((a, b) => b.lastVisitTime - a.lastVisitTime)
     .slice(0, MAX_HISTORY_ENTRIES);
 
-  writePrivateAtomic(
+  await writePrivateAtomic(
     storePath,
     JSON.stringify({ version: 1, updatedAt: new Date().toISOString(), entries: sorted }, null, 2),
   );
@@ -442,10 +459,10 @@ export function importHistory(
   };
 }
 
-export function importPasswords(
+export async function importPasswords(
   profile: DiscoveredBrowserProfile,
   target: ImportTargetContext,
-): BrowserImportItemResult {
+): Promise<BrowserImportItemResult> {
   if (profile.spec.engine === "firefox") {
     return {
       category: "passwords",
@@ -480,6 +497,17 @@ export function importPasswords(
     };
   }
 
+  if (isInsecureLinuxStorageBackend(target.safeStorage, target.platform)) {
+    return {
+      category: "passwords",
+      status: "error",
+      importedCount: 0,
+      skippedCount: 0,
+      warningCode: "safe_storage_unavailable",
+      warningMessage: "Linux secure keyring is unavailable; refusing to store saved passwords with basic text encryption.",
+    };
+  }
+
   const decryptor = createChromiumDecryptor(
     profile.spec,
     profile.userDataDir,
@@ -495,7 +523,7 @@ export function importPasswords(
     date_created: number | bigint;
   }
 
-  const rows = withSqliteSnapshot(dbPath, (db) =>
+  const rows = await withSqliteSnapshot(dbPath, (db) =>
     db
       .prepare("SELECT origin_url, action_url, username_value, password_value, date_created FROM logins")
       .all() as unknown as RawLoginRow[],
@@ -506,7 +534,9 @@ export function importPasswords(
   let warningCode: BrowserImportIssueCode | null = null;
   let warningMessage: string | null = null;
 
-  for (const row of rows) {
+  for (let idx = 0; idx < rows.length; idx++) {
+    if (idx > 0 && idx % EVENT_LOOP_YIELD_BATCH === 0) await yieldEventLoop();
+    const row = rows[idx];
     const originUrl = typeof row.origin_url === "string" ? row.origin_url : "";
     const username = typeof row.username_value === "string" ? row.username_value : "";
     if (!originUrl || !row.password_value || row.password_value.byteLength === 0) {
@@ -543,7 +573,7 @@ export function importPasswords(
   const merged = new Map<string, ImportedPasswordEntry>();
   if (existsSync(vaultPath)) {
     try {
-      const decrypted = target.safeStorage.decryptString(readFileSync(vaultPath));
+      const decrypted = target.safeStorage.decryptString(await readFile(vaultPath));
       const existing = JSON.parse(decrypted) as { entries?: ImportedPasswordEntry[] };
       if (!existing || !Array.isArray(existing.entries)) {
         throw new Error("Invalid password vault format.");
@@ -573,7 +603,7 @@ export function importPasswords(
       updatedAt: new Date().toISOString(),
       entries: [...merged.values()],
     });
-    writePrivateAtomic(vaultPath, target.safeStorage.encryptString(payload));
+    await writePrivateAtomic(vaultPath, target.safeStorage.encryptString(payload));
   }
 
   return {
@@ -586,7 +616,49 @@ export function importPasswords(
   };
 }
 
-function resolveExtensionName(extensionDir: string, manifest: { name?: unknown; default_locale?: unknown }): string {
+async function readEnabledChromiumExtensionIds(profileDir: string): Promise<Set<string>> {
+  const settings = new Map<string, { state?: unknown; disable_reasons?: unknown }>();
+  for (const fileName of ["Preferences", "Secure Preferences"]) {
+    const prefPath = path.join(profileDir, fileName);
+    if (!existsSync(prefPath)) continue;
+    try {
+      const stat = await lstat(prefPath);
+      if (!stat.isFile()) continue;
+      const parsed = JSON.parse(await readFile(prefPath, "utf8")) as {
+        extensions?: { settings?: Record<string, { state?: unknown; disable_reasons?: unknown }> };
+      };
+      const map = parsed.extensions?.settings;
+      if (!map || typeof map !== "object") continue;
+      for (const [id, entry] of Object.entries(map)) {
+        if (entry && typeof entry === "object") {
+          settings.set(id, entry);
+        }
+      }
+    } catch {
+      // Ignore unreadable preference file.
+    }
+  }
+
+  const enabled = new Set<string>();
+  for (const [id, entry] of settings) {
+    const isEnabledState = entry.state === 1;
+    const reasons = entry.disable_reasons;
+    const noDisableReasons =
+      reasons === undefined ||
+      reasons === null ||
+      reasons === 0 ||
+      (Array.isArray(reasons) && reasons.length === 0);
+    if (isEnabledState && noDisableReasons) {
+      enabled.add(id);
+    }
+  }
+  return enabled;
+}
+
+async function resolveExtensionName(
+  extensionDir: string,
+  manifest: { name?: unknown; default_locale?: unknown },
+): Promise<string> {
   const rawName = typeof manifest.name === "string" ? manifest.name.trim() : "";
   const match = rawName.match(/^__MSG_([A-Za-z0-9_@]+)__$/);
   if (!match) return rawName || path.basename(path.dirname(extensionDir));
@@ -596,7 +668,7 @@ function resolveExtensionName(extensionDir: string, manifest: { name?: unknown; 
   const messagesPath = path.join(extensionDir, "_locales", locale, "messages.json");
   if (!existsSync(messagesPath)) return rawName;
   try {
-    const messages = JSON.parse(readFileSync(messagesPath, "utf8")) as Record<string, { message?: unknown }>;
+    const messages = JSON.parse(await readFile(messagesPath, "utf8")) as Record<string, { message?: unknown }>;
     const key = match[1];
     const entry = messages[key] ?? Object.entries(messages).find(([k]) => k.toLowerCase() === key.toLowerCase())?.[1];
     if (typeof entry?.message === "string" && entry.message.trim()) return entry.message.trim();
@@ -606,21 +678,28 @@ function resolveExtensionName(extensionDir: string, manifest: { name?: unknown; 
   return rawName;
 }
 
-function copyDirectorySafely(sourceDir: string, destDir: string, budget: { remaining: number }): void {
-  mkdirSync(destDir, { recursive: true, mode: 0o700 });
-  for (const entry of readdirSync(sourceDir, { withFileTypes: true })) {
+async function copyDirectorySafely(
+  sourceDir: string,
+  destDir: string,
+  budget: { remaining: number; copiedFiles: number },
+): Promise<void> {
+  await mkdir(destDir, { recursive: true, mode: 0o700 });
+  const entries = await readdir(sourceDir, { withFileTypes: true });
+  for (const entry of entries) {
     const srcPath = path.join(sourceDir, entry.name);
-    const stat = lstatSync(srcPath);
+    const stat = await lstat(srcPath);
     if (stat.isSymbolicLink()) continue;
     const dstPath = path.join(destDir, entry.name);
     if (stat.isDirectory()) {
-      copyDirectorySafely(srcPath, dstPath, budget);
+      await copyDirectorySafely(srcPath, dstPath, budget);
     } else if (stat.isFile()) {
       budget.remaining -= stat.size;
       if (budget.remaining < 0) {
         throw new Error("Extension size exceeds the safety limit.");
       }
-      copyFileSync(srcPath, dstPath);
+      await copyFile(srcPath, dstPath);
+      budget.copiedFiles++;
+      if (budget.copiedFiles % 50 === 0) await yieldEventLoop();
     }
   }
 }
@@ -641,7 +720,7 @@ export async function importExtensions(
   }
 
   const extensionsRoot = path.join(profile.profileDir, "Extensions");
-  if (!existsSync(extensionsRoot) || !lstatSync(extensionsRoot).isDirectory()) {
+  if (!existsSync(extensionsRoot) || !(await lstat(extensionsRoot)).isDirectory()) {
     return {
       category: "extensions",
       status: "skipped",
@@ -652,14 +731,15 @@ export async function importExtensions(
     };
   }
 
+  const enabledIds = await readEnabledChromiumExtensionIds(profile.profileDir);
   const destRoot = path.join(target.accountRoot, "extensions");
-  mkdirSync(destRoot, { recursive: true, mode: 0o700 });
+  await mkdir(destRoot, { recursive: true, mode: 0o700 });
 
   const indexPath = path.join(target.accountRoot, "imported-extensions.json");
   const existingMap = new Map<string, ImportedExtensionRecord>();
   if (existsSync(indexPath)) {
     try {
-      const existing = JSON.parse(readFileSync(indexPath, "utf8")) as { extensions?: ImportedExtensionRecord[] };
+      const existing = JSON.parse(await readFile(indexPath, "utf8")) as { extensions?: ImportedExtensionRecord[] };
       for (const ext of existing.extensions ?? []) {
         if (ext?.id) existingMap.set(ext.id, ext);
       }
@@ -673,16 +753,22 @@ export async function importExtensions(
   let warningCode: BrowserImportIssueCode | null = null;
   let warningMessage: string | null = null;
 
-  const extDirs = readdirSync(extensionsRoot, { withFileTypes: true })
+  const extDirs = (await readdir(extensionsRoot, { withFileTypes: true }))
     .filter((entry) => entry.isDirectory() && /^[a-z0-9_-]{4,64}$/i.test(entry.name))
     .slice(0, MAX_EXTENSIONS);
 
   for (const extEntry of extDirs) {
     const extId = extEntry.name;
+    // Only auto-load extensions explicitly enabled in source Preferences / Secure Preferences.
+    if (!enabledIds.has(extId)) {
+      skippedCount++;
+      continue;
+    }
+
     const extPath = path.join(extensionsRoot, extId);
     let versions: string[];
     try {
-      versions = readdirSync(extPath, { withFileTypes: true })
+      versions = (await readdir(extPath, { withFileTypes: true }))
         .filter((v) => v.isDirectory() && /^[A-Za-z0-9._-]+$/.test(v.name))
         .map((v) => v.name)
         .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
@@ -699,14 +785,14 @@ export async function importExtensions(
 
     const versionDir = path.join(extPath, latestVersion);
     const manifestPath = path.join(versionDir, "manifest.json");
-    if (!existsSync(manifestPath) || !lstatSync(manifestPath).isFile()) {
+    if (!existsSync(manifestPath) || !(await lstat(manifestPath)).isFile()) {
       skippedCount++;
       continue;
     }
 
     let manifest: { name?: unknown; version?: unknown; default_locale?: unknown };
     try {
-      manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+      manifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
         name?: unknown;
         version?: unknown;
         default_locale?: unknown;
@@ -716,44 +802,70 @@ export async function importExtensions(
       continue;
     }
 
-    const targetDir = path.join(destRoot, extId, latestVersion);
+    const extDestRoot = path.join(destRoot, extId);
+    const targetDir = path.join(extDestRoot, latestVersion);
+    const stamp = `${process.pid}-${Date.now()}`;
+    const stagingRoot = path.join(destRoot, `.staging-${extId}-${stamp}`);
+    const stagingVersionDir = path.join(stagingRoot, latestVersion);
+    const backupRoot = path.join(destRoot, `.backup-${extId}-${stamp}`);
+    const hadPrevious = existsSync(extDestRoot);
+
     try {
-      rmSync(path.join(destRoot, extId), { recursive: true, force: true });
-      copyDirectorySafely(versionDir, targetDir, { remaining: MAX_EXTENSION_BYTES });
+      await copyDirectorySafely(versionDir, stagingVersionDir, {
+        remaining: MAX_EXTENSION_BYTES,
+        copiedFiles: 0,
+      });
     } catch {
-      rmSync(path.join(destRoot, extId), { recursive: true, force: true });
+      await rm(stagingRoot, { recursive: true, force: true });
       skippedCount++;
       warningCode ??= "partial_failure";
       warningMessage ??= "Some extensions could not be copied.";
       continue;
     }
 
-    const loaded = true;
-    if (target.session.extensions?.loadExtension) {
-      try {
-        await target.session.extensions.loadExtension(targetDir, { allowFileAccess: false });
-      } catch {
-        rmSync(path.join(destRoot, extId), { recursive: true, force: true });
-        existingMap.delete(extId);
-        skippedCount++;
-        warningCode ??= "partial_failure";
-        warningMessage ??= "Some Chrome extensions use APIs unsupported by the built-in browser.";
-        continue;
+    // Transactional swap: preserve existing working extension until replacement loads cleanly.
+    let swapped = false;
+    try {
+      if (hadPrevious) {
+        await rename(extDestRoot, backupRoot);
       }
+      await rename(stagingRoot, extDestRoot);
+      swapped = true;
+
+      if (target.session.extensions?.loadExtension) {
+        await target.session.extensions.loadExtension(targetDir, { allowFileAccess: false });
+      }
+      if (hadPrevious) {
+        await rm(backupRoot, { recursive: true, force: true });
+      }
+    } catch {
+      if (swapped) {
+        await rm(extDestRoot, { recursive: true, force: true });
+      }
+      await rm(stagingRoot, { recursive: true, force: true });
+      if (hadPrevious && existsSync(backupRoot)) {
+        await rename(backupRoot, extDestRoot);
+      } else if (!hadPrevious) {
+        existingMap.delete(extId);
+      }
+      skippedCount++;
+      warningCode ??= "partial_failure";
+      warningMessage ??= "Some Chrome extensions use APIs unsupported by the built-in browser.";
+      continue;
     }
 
     existingMap.set(extId, {
       id: extId,
       version: typeof manifest.version === "string" ? manifest.version : latestVersion,
-      name: resolveExtensionName(versionDir, manifest),
+      name: await resolveExtensionName(versionDir, manifest),
       path: targetDir,
-      loaded,
+      loaded: true,
     });
     importedCount++;
   }
 
   if (importedCount > 0 || existingMap.size > 0 || existsSync(indexPath)) {
-    writePrivateAtomic(
+    await writePrivateAtomic(
       indexPath,
       JSON.stringify({ version: 1, updatedAt: new Date().toISOString(), extensions: [...existingMap.values()] }, null, 2),
     );
@@ -778,7 +890,7 @@ export async function loadPersistedBrowserExtensions(
   if (!existsSync(indexPath)) return;
   let records: ImportedExtensionRecord[];
   try {
-    const parsed = JSON.parse(readFileSync(indexPath, "utf8")) as { extensions?: ImportedExtensionRecord[] };
+    const parsed = JSON.parse(await readFile(indexPath, "utf8")) as { extensions?: ImportedExtensionRecord[] };
     records = parsed.extensions ?? [];
   } catch {
     return;
