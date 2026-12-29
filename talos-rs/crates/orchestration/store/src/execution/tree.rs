@@ -26,7 +26,9 @@ impl SqliteExecutionStore {
         sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM child_sessions c
             JOIN sessions s ON s.session_key=c.session_id
-            WHERE c.root_id=? AND c.side_generation IS NOT NULL AND s.active_turn_id IS NOT NULL)",
+            JOIN child_sessions side ON side.root_id=c.root_id AND side.side_generation IS NOT NULL
+                AND instr(c.agent_path || '/', side.agent_path || '/')=1
+            WHERE c.root_id=? AND s.active_turn_id IS NOT NULL)",
         )
         .bind(root)
         .fetch_one(&mut **tx)
@@ -130,7 +132,6 @@ impl SqliteExecutionStore {
                     generation: generation as u64,
                     title,
                     progress: String::new(),
-                    can_report: false,
                 })
             }
             Some((tree_root_session_id, path, parent, None, None)) => {
@@ -181,12 +182,20 @@ impl SqliteExecutionStore {
             String,
             String,
         );
+        // Delegated work below a Side is visible only inside that Side's subtree.
+        // Filter before pagination, including for exact-path agent operations.
         let rows:Vec<Row>=sqlx::query_as("SELECT c.session_id,c.agent_path,c.provider_kind,c.parent_json,c.model_json,c.created_at,c.last_activity,
             s.active_turn_id IS NOT NULL,c.user_id,c.workspace_id FROM child_sessions c LEFT JOIN sessions s ON c.session_id=s.session_key
             WHERE c.root_id=? AND (? IS NULL OR c.agent_path=?)
             AND (? IS NULL OR (c.side_generation IS NOT NULL)=?)
+            AND (? IS NOT 0 OR NOT EXISTS (
+                SELECT 1 FROM child_sessions side
+                WHERE side.root_id=c.root_id AND side.side_generation IS NOT NULL
+                  AND instr(c.agent_path, side.agent_path || '/')=1
+                  AND NOT EXISTS (SELECT 1 FROM child_sessions caller WHERE caller.session_id=?
+                    AND caller.root_id=side.root_id AND instr(caller.agent_path || '/',side.agent_path || '/')=1)))
             AND (c.side_generation IS NULL OR ? IS NULL OR c.side_generation=(SELECT generation FROM sessions WHERE session_key=c.root_id)) ORDER BY c.last_activity DESC,c.session_id ASC LIMIT ?")
-            .bind(root).bind(path.map(AgentPath::as_str)).bind(path.map(AgentPath::as_str)).bind(side).bind(side).bind(side).bind(limit.map_or(-1,|n|n as i64))
+            .bind(root).bind(path.map(AgentPath::as_str)).bind(path.map(AgentPath::as_str)).bind(side).bind(side).bind(side).bind(&scope.session_id).bind(side).bind(limit.map_or(-1,|n|n as i64))
             .fetch_all(&self.pool).await.map_err(database_error)?;
         rows.into_iter()
             .map(
@@ -560,7 +569,8 @@ async fn register(
             return Err(conflict());
         }
     } else {
-        let parent:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM child_sessions WHERE session_id=? AND root_id=? AND agent_path=? AND user_id=? AND workspace_id=? AND side_generation IS NULL)")
+        let parent:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM child_sessions WHERE session_id=? AND root_id=? AND agent_path=? AND user_id=? AND workspace_id=?
+            AND (side_generation IS NULL OR side_generation=(SELECT generation FROM sessions WHERE session_key=root_id)))")
             .bind(&sub.parent.session_id).bind(root).bind(parent_path.as_str()).bind(&scope.workspace.user_id).bind(&scope.workspace.workspace_id)
             .fetch_one(&mut **tx).await.map_err(database_error)?;
         if !parent {

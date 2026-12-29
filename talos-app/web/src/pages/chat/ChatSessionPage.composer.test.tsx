@@ -79,6 +79,22 @@ describe("ChatSessionPage composer", () => {
     }
   });
 
+  it("shows a return button only while reading history and hides it on manual or explicit return", async () => {
+    const { container } = renderSessionPage();
+    const viewport = container.querySelector<HTMLElement>("[data-history-viewport]")!;
+    Object.defineProperties(viewport, { scrollHeight: { value: 1000 }, clientHeight: { value: 400 } });
+    const button = () => screen.queryByRole("button", { name: i18n.t("chat:scrollToBottom") });
+    expect(button()).toBeNull();
+    fireEvent.scroll(viewport, { target: { scrollTop: 220 } });
+    expect(button()).toBeVisible();
+    fireEvent.scroll(viewport, { target: { scrollTop: 600 } });
+    expect(button()).toBeNull();
+    fireEvent.scroll(viewport, { target: { scrollTop: 220 } });
+    fireEvent.click(button()!);
+    await waitFor(() => expect(viewport.scrollTop).toBe(1000));
+    expect(button()).toBeNull();
+  });
+
   it("revalidates staged files against the saved Session model without dropping or reuploading them", async () => {
     mocks.realComposer = true;
     const model = (id: string) => ({ modelRef: { provider: "mock", id }, reasoningEffort: null });
@@ -132,7 +148,7 @@ describe("ChatSessionPage composer", () => {
     const command = () => (mocks.composerProps as { onSide?: (text: string) => Promise<void> }).onSide;
     await waitFor(() => expect(command()).toBeDefined());
     await act(async () => { await command()?.("Progress?"); });
-    expect(apiMocks.sideChat.mock.calls[1]?.[0]).toMatchObject({ sessionId: "sess-1", action: { type: "ask", text: "Progress?", sideId: null } });
+    expect(apiMocks.sideChat.mock.calls[1]?.[0]).toMatchObject({ sessionId: "sess-1", action: { type: "ask", input: { content: [{ type: "text", text: "Progress?" }] }, sideId: null } });
     expect(mocks.openWindow).toHaveBeenCalledWith(expect.objectContaining({ kind: "sideChat", sessionId: "sess-1", id: "discussion" }));
     expect(mocks.sendTurn).not.toHaveBeenCalled();
     expect(mocks.sendText).not.toHaveBeenCalled();

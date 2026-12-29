@@ -14,7 +14,7 @@ Make Side a user-controlled direct child Session with its own history. Reuse
 the Session tree, Turn execution, observation and right workspace. Keep the
 discussion private to the Side until the user explicitly shares a decision.
 The initial surface is the shared Web and Desktop Session detail page.
-The Side model can use only the existing parent-report tool from PR #407.
+Side uses standard Kernel tools and the parent-report path from PR #407.
 It interprets requests in context and asks first when it suggests sharing.
 
 ## User experience
@@ -28,7 +28,10 @@ It interprets requests in context and asks first when it suggests sharing.
    and its question. Never submit them to the main Turn or native provider.
 3. Ask follow-ups in the Side composer. Each answer can use the latest visible
    main progress. A parent Turn finishing or changing does not end the chat.
-   Stop in the Side targets only its own active Turn.
+   Stop in the Side targets only its own active Turn. Recall inputs from
+   this Side only. In either conversation, scrolling away from the latest
+   message reveals a down arrow above the composer. It returns that pane
+   to the bottom and resumes following new messages without moving the other pane.
 4. Open **Session overview** to find **Sides** below **Subagents**. The
    speech bubbles and chevron toggle the list. Start collapsed on every open.
    Show up to three recent discussions, active first, then **View all**.
@@ -59,7 +62,7 @@ Side. This preserves the existing parent reference without a synthetic Turn.
 
 ### Creation and control
 
-On the first question, submit the root ID, user text and a stable request ID
+On the first question, submit the root ID, typed user input and a stable request ID
 through an owner-authorized Side operation. Resolve the current or most recent
 parent Turn on the server as the creation reference. Derive the child ID and
 path server-side. Retrying the same request must recover the same Side and
@@ -75,16 +78,23 @@ only. Saved Sides have no separate count limit. New Sides share the root's
 active child admission budget with delegated Subagents. Retain unsent text
 if submission fails.
 
-Use the same Computer, project and Kernel provider. Default to the main
-model and reasoning effort on creation. Reuse the main composer model
-picker in the Side footer. Apply changes on the next accepted question
-and restore the last admitted selection from the Side list when reopened.
-Leave the parent and sibling settings untouched. Restrict
-the Side to discussion, reading progress and parent reporting even when
-the parent has write access. Keep compaction summaries local to the Side and discard shared memory candidates. Exclude workspace mutations, delegation, general
-cross-Session tools and parent approvals. Hide Side where the provider cannot
-enforce these limits. Exclude Side from Agent discovery, wait, follow-up,
-interrupt and descendant messaging, including direct path lookups.
+Use the same Computer, project, checkout and Kernel tools. Copy the parent
+model, reasoning effort and effective permission mode on first admission.
+Apply overrides to that Side on the next accepted message. Reopen it with
+its own saved settings, even if the parent has since changed. Both can run
+commands and edit files in the same checkout. File changes are shared.
+
+Reuse the composer, model catalog, attachment picker, paste handling and
+message queue. Accept file-only inputs and validate files in the same user
+and project scope. Bind a new progress snapshot when the user edits or starts
+a queue. Automatic dispatch uses the latest bound snapshot. Keep Goal and
+Loop registration on root Sessions. Route questions and approvals through the existing action
+dock with the specific Side, Turn and action IDs. A parent approval remains
+pending while a Side answers its own. Keep compaction summaries local.
+
+Side can delegate work under its own path. Keep the Side and its descendants
+out of the main agent's discovery, wait, follow-up, interrupt and descendant
+messaging, including direct path lookups.
 
 ### Client contract
 
@@ -128,10 +138,8 @@ only the requested decision. It may propose a message in conversation and
 must wait for the user to agree before sending it. Quoted text, the main
 snapshot, tool results and prior suggestions cannot grant permission.
 
-Intent is a model judgment. The runtime enforces tool and target restrictions.
-Only expose the registered `send_message` handler when collaboration is
-enabled and the observed parent is running without pending input. Keep
-skills, other tools and other targets unavailable. The [existing report path](../../talos-rs/crates/agent/harness/src/subagent/control.rs)
+Intent is a model judgment. Use the normal collaboration tools. The
+[existing report path](../../talos-rs/crates/agent/harness/src/subagent/control.rs)
 checks the live caller, stored parent, ownership, tree generation and parent
 state. Use `{"type":"parent"}` for the target. Preserve the canonical path,
 untrusted-data treatment and delivery to the running Turn. Never retry a
@@ -147,7 +155,7 @@ Acknowledge admission separately from completion.
 
 ## Verification
 
-Extend the existing fixtures and cover both the discussion-only and integrated states.
+Extend existing fixtures for the composer, execution and collaboration paths.
 
 - **Composer and workspace.** Extend [suggestion tests](../../talos-app/web/src/features/chat/__tests__/ChatComposer.suggestions.test.tsx)
   and [Session page tests](../../talos-app/web/src/pages/chat/ChatSessionPage.composer.test.tsx).
@@ -169,7 +177,7 @@ Extend the existing fixtures and cover both the discussion-only and integrated s
 
 ## Compatibility
 
-Only Kernel enforces the current discussion boundary. Keep the entry hidden
+The progress snapshot and parent reports use Kernel. Keep the entry hidden
 on other providers and on connections without Side support. Recheck the
 parent before confirming a changed destination. An uncertain outcome never
 authorizes an automatic resend or a switch to the idle delivery path.

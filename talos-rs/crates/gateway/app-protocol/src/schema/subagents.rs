@@ -30,5 +30,8 @@ pub(super) fn imports() -> String {
 }
 
 pub fn generate_typescript() -> String {
-    typescript::generate(declarations(), "AgentProviderKind, ModelSelection")
+    typescript::generate(
+        declarations(),
+        "AgentProviderKind, AgentUserInput, ModelSelection, UserPermissionMode",
+    )
 }

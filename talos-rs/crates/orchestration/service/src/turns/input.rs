@@ -179,6 +179,34 @@ impl crate::TalosService {
         Ok(response)
     }
 
+    /// Only the owner can enqueue input or answer a pending action. A delegated
+    /// child has no owner-controlled Side context and cannot use this path.
+    pub(super) async fn load_input_session(
+        &self,
+        actor: &crate::Actor,
+        id: &str,
+    ) -> TalosResult<talos_store::session::SessionRecord> {
+        let binding = self.access.load_observation_binding(actor, id).await?;
+        let mut record = self.sessions.resolve_settings(binding).await?;
+        if let Some(root) = &record.tree_root_session_id {
+            let store = self.turns.core.execution_store()?;
+            let scope = store
+                .session_scope(root)
+                .await?
+                .ok_or_else(TalosError::authorization_denied)?;
+            let generation = store
+                .history_generation(&scope)
+                .await?
+                .ok_or_else(TalosError::authorization_denied)?;
+            let saved = self.side_context(&scope, id, generation).await?;
+            record.conf.model_selection = Some(saved.model_selection);
+            record.conf.user_permission_mode = saved.permission_mode;
+        } else if !self.sessions.supports_execution(id).await? {
+            return self.sessions.resolve_read_only_settings(record).await;
+        }
+        Ok(record)
+    }
+
     pub async fn submit_turn_input(
         &self,
         actor: &crate::Actor,
@@ -186,18 +214,15 @@ impl crate::TalosService {
     ) -> crate::ServiceResult<SubmitTurnInputResponse> {
         let identity = request.identity.clone();
         let load = || async {
+            let session = self.load_input_session(actor, &identity.session_id).await?;
             if matches!(request.input, SubmitTurnInput::UserActionResponse { .. }) {
-                let binding = self
-                    .access
-                    .load_root_binding(actor, &identity.session_id)
-                    .await?;
                 self.sessions
-                    .ensure_execution_supported(&binding.id)
+                    .ensure_execution_supported(&identity.session_id)
                     .await?;
-                self.sessions.resolve_settings(binding).await
-            } else {
-                self.access.load_session(actor, &identity.session_id).await
+            } else if session.session_kind != talos_types::SessionKind::Standard {
+                return Err(TalosError::authorization_denied());
             }
+            Ok(session)
         };
         let mut session = load().await?;
         // Replay may expose the committed question before its local execution

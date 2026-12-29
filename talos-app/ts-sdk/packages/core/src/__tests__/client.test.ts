@@ -19,7 +19,7 @@ describe("TalosClient", () => {
     const client = createHttpClient(request).forComputer("computer-1");
     const question = {
       sessionId: "root/a",
-      action: { type: "ask" as const, sideId: null, clientRequestId: "first", text: "Progress?" },
+      action: { type: "ask" as const, sideId: null, clientRequestId: "first", input: { content: [{ type: "text" as const, text: "Progress?" }] } },
     };
     await client.sessions.sideChat(question);
     expect(request).toHaveBeenCalledExactlyOnceWith(

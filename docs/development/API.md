@@ -110,15 +110,20 @@ and a tagged `action`. Only the root owner can manage these discussions.
 | Action type | Fields | Result |
 | --- | --- | --- |
 | `list` | `cursor` (initially null) | `list` with `data` and `nextCursor` for the current root history |
-| `ask` | `sideId` (null to create), `clientRequestId`, `text`, optional `modelSelection` | `accepted` with the child `turn` |
+| `ask` | `sideId` (null to create), `clientRequestId`, `input` (AgentUserInput), optional `modelSelection` and `userPermissionMode` | `accepted` with the child `turn` |
 | `stop` | `turn` with the exact child `sessionId` and `turnId` | `stopped` |
 | `startMain` | `sideId`, `clientRequestId`, `text` | `shared` with the accepting parent `turn` |
 
-Each list entry includes the model selection from the last admitted Side Turn.
-An omitted selection inherits the root model on creation and retains the
-Side model on follow-up. A supplied selection must match the Computer's
-Kernel catalog. Admission persists it only for the Side and includes it in
-the retry identity.
+Each list entry returns the last admitted `modelSelection` and `effectiveMode`.
+On creation, omitted settings inherit the root's model, reasoning effort and
+effective permission mode. Later messages keep the Side's own settings.
+Explicit model selections must match the Computer's Kernel catalog.
+The retry identity includes the ordered input and both overrides.
+
+Use the standard input builder for text, skills and files, including images.
+Side runs with the ordinary Kernel tools and shares the parent's checkout.
+Address queue operations and Turn input, including approval responses, to
+the child ID. Delegated children remain under agent control.
 
 The first question requires a running or completed root Turn. Retry a lost
 response with the same request ID and unchanged action. Observe the returned
@@ -128,8 +133,8 @@ the root. A clear invalidates its old Side chats.
 
 Submit ordinary questions, requests to share and replies to proposals with
 `ask`. The model interprets the owner's intent. It can send a requested
-decision directly and must ask first for its own suggestions. The only
-available tool is `send_message` targeting `{"type":"parent"}` when the
+decision directly and must ask first for its own suggestions. Use
+`send_message` targeting `{"type":"parent"}` when the
 parent is running without pending input and collaboration is enabled.
 Reports retain their canonical path and untrusted-data treatment. An
 `accepted` response acknowledges the Side question. Check the tool result

@@ -1,8 +1,9 @@
 import { ArrowLeft } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { AppProtocol } from "@talos/sdk-browser";
 import { isActiveSubagent, modelInfoForRef, useChildTranscript, useModelsQuery, useSessionQuery, useSubagents } from "@/features/chat";
+import { ScrollToBottomButton } from "@/pages/chat/ScrollToBottomButton";
 import { useChatSessionAutoScroll } from "@/pages/chat/useChatSessionAutoScroll";
 import { useNowMs } from "@/shared/hooks/useNowMs";
 import { formatDuration } from "@/shared/lib/formatDuration";
@@ -29,26 +30,31 @@ function AgentTime({ agent, now }: { agent: Agent; now: number }) {
   </time>;
 }
 
-export function ChildTranscript({ sessionId, streaming, transcript }: {
+export function ChildTranscript({ sessionId, streaming, transcript, followLatest }: {
+  followLatest?: React.Ref<() => void>;
   sessionId: string; streaming: boolean; transcript: ReturnType<typeof useChildTranscript>;
 }) {
   const { t } = useTranslation("chat");
   const { blocks, history, active, disconnected, retryTimeline } = transcript;
   const scroll = useChatSessionAutoScroll({ blocks, sessionId, isStreaming: streaming, isLoadingOlderHistory: history.isFetchingNextPage });
-  return <div className="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]" ref={scroll.viewportRef} onScroll={event => scroll.handleScroll(event.currentTarget)}>
-    <div ref={scroll.contentRef} className="mx-auto w-full max-w-[920px] space-y-4 px-7 pb-6 pt-5">
-      {history.hasNextPage && <Button variant="ghost" className="mx-auto flex text-xs" disabled={history.isFetching}
-        onClick={() => { scroll.preserveHistoryPosition(); history.fetchNextPage(); }}>
-        {t(history.olderPageError ? "olderHistoryFailed" : "loadOlderHistory")}
-      </Button>}
-      {history.error || active.error || disconnected ? <Button variant="ghost" onClick={() => {
-        void history.refetch(); void active.refetch(); retryTimeline();
-      }}>{t("subagents.error")} · {t("subagents.retry")}</Button> : null}
-      {blocks.length ? <MessageList blocks={blocks} emptyTitle="" emptyDetail="" /> :
-        !history.error && !active.error && <p className="text-sm text-muted">{t("subagents.loading")}</p>}
-      <div ref={scroll.endRef} />
+  useImperativeHandle(followLatest, () => scroll.followLatest, [scroll.followLatest]);
+  return <>
+    <div data-history-viewport="" className="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]" ref={scroll.viewportRef} onScroll={event => scroll.handleScroll(event.currentTarget)}>
+      <div ref={scroll.contentRef} className="mx-auto w-full max-w-[920px] space-y-4 px-7 pb-6 pt-5">
+        {history.hasNextPage && <Button variant="ghost" className="mx-auto flex text-xs" disabled={history.isFetching}
+          onClick={() => { scroll.preserveHistoryPosition(); history.fetchNextPage(); }}>
+          {t(history.olderPageError ? "olderHistoryFailed" : "loadOlderHistory")}
+        </Button>}
+        {history.error || active.error || disconnected ? <Button variant="ghost" onClick={() => {
+          void history.refetch(); void active.refetch(); retryTimeline();
+        }}>{t("subagents.error")} · {t("subagents.retry")}</Button> : null}
+        {blocks.length ? <MessageList blocks={blocks} emptyTitle="" emptyDetail="" /> :
+          !history.error && !active.error && <p className="text-sm text-muted">{t("subagents.loading")}</p>}
+        <div ref={scroll.endRef} />
+      </div>
     </div>
-  </div>;
+    {followLatest && scroll.readingHistory && <ScrollToBottomButton onClick={scroll.followLatest} />}
+  </>;
 }
 
 function AgentDetail({ agent, computerId, back }: { agent: Agent; computerId: string; back: () => void }) {

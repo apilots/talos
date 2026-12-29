@@ -36,9 +36,7 @@ impl SubagentService {
             request.target,
             SendMessageTarget::Relative(RelativeAgentTarget::Parent {})
         );
-        let caller = self
-            .authorize_operation(&request.caller, reports_to_parent)
-            .await?;
+        let caller = self.authorize_caller(&request.caller).await?;
         let (subagent, provider_kind, bound_agent_id) = match &request.target {
             SendMessageTarget::Subagent(target) => {
                 let child = self.resolve_target(&caller, target).await?;
@@ -124,11 +122,15 @@ impl SubagentService {
             .parent()
             .ok_or_else(TalosError::authorization_denied)?;
         let same_tree = match self.store.tree_identity(&parent.session_id).await? {
-            SessionTreeIdentity::Side { .. } => false,
             SessionTreeIdentity::Primary => {
                 parent.session_id == caller.tree_root_session_id && expected == AgentPath::root()
             }
-            SessionTreeIdentity::Subagent {
+            SessionTreeIdentity::Side {
+                tree_root_session_id,
+                path,
+                ..
+            }
+            | SessionTreeIdentity::Subagent {
                 tree_root_session_id,
                 path,
                 ..

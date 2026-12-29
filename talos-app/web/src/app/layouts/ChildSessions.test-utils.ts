@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   events: vi.fn<(id: string, after: string | undefined, onEvent: unknown, signal: AbortSignal) => Promise<void>>(() => new Promise(() => undefined)),
   activeTurn: vi.fn(),
   sideChat: vi.fn(),
+  upload: vi.fn(),
   subagents: vi.fn(),
 }));
 
@@ -18,10 +19,12 @@ vi.mock("@/shared/api/client", async original => ({
     fs: { gitCheckout: api.gitCheckout },
     capabilities: { read: () => ({ sessionArtifacts: true }) },
     artifacts: { list: api.artifacts },
-    models: { list: () => Promise.resolve({ models: ["Main", "Alternate"].map(name => ({
-      provider: "test", id: name, name,
+    models: { list: () => Promise.resolve({ defaultPermissionMode: "askForApproval", models: ["Main", "Alternate"].map(name => ({
+      provider: "test", id: name, name, input: ["text", "image", "file"],
       selection_capabilities: { reasoning: "effort", reasoning_efforts: ["medium", "high"], default_reasoning_effort: "medium" },
     })) }) },
+    messageQueue: { list: () => Promise.resolve({ revision: 0, maxMessages: 10, messages: [] }) },
+    files: { upload: api.upload },
     sessions: api,
     turns: { events: api.events },
   }),

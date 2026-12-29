@@ -206,14 +206,6 @@ impl SubagentService {
         &self,
         caller: &AgentCaller,
     ) -> TalosResult<AuthorizedCaller> {
-        self.authorize_operation(caller, false).await
-    }
-
-    async fn authorize_operation(
-        &self,
-        caller: &AgentCaller,
-        reports_to_parent: bool,
-    ) -> TalosResult<AuthorizedCaller> {
         if caller.session_id.trim().is_empty()
             || caller.turn_id.trim().is_empty()
             || caller
@@ -251,10 +243,7 @@ impl SubagentService {
                 path,
                 ..
             } => {
-                if !reports_to_parent
-                    || parent.session_id != tree_root_session_id
-                    || path.depth() != 1
-                {
+                if parent.session_id != tree_root_session_id || path.depth() != 1 {
                     return Err(TalosError::authorization_denied());
                 }
                 let root = self

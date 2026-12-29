@@ -1,11 +1,13 @@
 import { type InfiniteData, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
-import type { AppProtocol, ModelSelection } from "@talos/sdk-browser";
+import { useTranslation } from "react-i18next";
+import type { AppProtocol } from "@talos/sdk-browser";
 import type { SessionDetail } from "@/shared/api/computer-queries";
 import { getTalosClient } from "@/shared/api/client";
 import { useAppStore } from "@/shared/store/app-store";
 import { createUuid } from "@/shared/lib/uuid";
 import type { WorkspaceWindow } from "@/shared/store/workspace-window";
+import { buildQueuedInput, type SendTextOptions } from "../session-input";
 import { useActiveTurnQuery } from "./useChatQueries";
 import { chatKeys, useConnectionKey } from "./chat-query-keys";
 
@@ -35,15 +37,16 @@ export function useSideChats(sessionId: string, nodeId: string, enabled: boolean
 /** A retry after a lost response must use the original admission key. */
 function useSideRequest(sessionId: string, nodeId: string, draftKey?: string) {
   const queryClient = useQueryClient();
+  const { t } = useTranslation("chat");
   const scope = useConnectionKey();
   const previous = useRef<{ body: string; requestId: string } | undefined>(undefined);
-  return async (action: { type: "ask"; sideId: string | null; text: string; modelSelection?: ModelSelection } |
+  return async (action: Omit<Extract<AppProtocol.SideChatAction, { type: "ask" }>, "clientRequestId"> |
     { type: "startMain"; sideId: string; text: string }) => {
     // Capture the main page's route-scoped keys before navigation can change them.
     const mainQueries = action.type === "startMain"
       ? [chatKeys.activeTurn(scope, sessionId), chatKeys.sessionHistory(scope, sessionId)] : undefined;
     const inherited = action.type === "ask" && !action.sideId
-      ? queryClient.getQueryData<SessionDetail>(chatKeys.session(scope, sessionId))?.session.modelSelection : undefined;
+      ? queryClient.getQueryData<SessionDetail>(chatKeys.session(scope, sessionId))?.session : undefined;
     const key = JSON.stringify([scope, nodeId, sessionId, action]);
     // Only a slash command has a persisted composer draft that can survive navigation.
     const saved = draftKey ? useAppStore.getState().composerRequests[draftKey] : previous.current;
@@ -61,20 +64,22 @@ function useSideRequest(sessionId: string, nodeId: string, draftKey?: string) {
     if (previous.current?.requestId === clientRequestId) previous.current = undefined;
     const target = response.turn.sessionId;
     const listKey = chatKeys.sideChats(scope, sessionId, nodeId);
-    const modelSelection = action.type === "ask" ? action.modelSelection ?? inherited : undefined;
-    if (modelSelection) {
+    if (action.type === "ask") {
+      const modelSelection = action.modelSelection ?? inherited?.modelSelection;
+      const effectiveMode = action.userPermissionMode ?? inherited?.effectiveMode ?? inherited?.configuredDefaultMode;
       // A draft remounts under its saved ID before the list refresh completes.
       type Page = Extract<AppProtocol.SessionSideChatResponse, { type: "list" }>;
       queryClient.setQueryData<InfiniteData<Page>>(listKey, current => {
         if (!current) return current;
         const known = current.pages.some(page => page.data.some(side => side.sessionId === target));
         return { ...current, pages: current.pages.map((page, index) => {
-          if (!known && !index && !action.sideId) {
-            const side: AppProtocol.SideChatInfo = { sessionId: target, title: action.text.slice(0, 64),
+          if (!known && !index && !action.sideId && modelSelection && effectiveMode) {
+            const side: AppProtocol.SideChatInfo = { sessionId: target,
+              title: action.input.content.find(part => part.type === "text")?.text.trim().slice(0, 64) || t("sideChat.title"), effectiveMode,
               modelSelection, status: "running", lastActivity: Date.now() };
             return { ...page, data: [side, ...page.data] };
           }
-          return { ...page, data: page.data.map(side => side.sessionId === target ? { ...side, modelSelection } : side) };
+          return { ...page, data: page.data.map(side => side.sessionId === target ? { ...side, modelSelection: modelSelection ?? side.modelSelection, effectiveMode: effectiveMode ?? side.effectiveMode } : side) };
         }) };
       });
     }
@@ -88,7 +93,10 @@ function useSideRequest(sessionId: string, nodeId: string, draftKey?: string) {
 
 export function useSideQuestion(sessionId: string, nodeId: string, sideId?: string, draftKey?: string) {
   const request = useSideRequest(sessionId, nodeId, draftKey);
-  return (text: string, modelSelection?: ModelSelection) => request({ type: "ask", sideId: sideId ?? null, text, modelSelection });
+  return (text: string, options?: SendTextOptions) => request({
+    type: "ask", sideId: sideId ?? null, input: buildQueuedInput(text, options),
+    modelSelection: options?.modelSelection, userPermissionMode: options?.userPermissionMode,
+  });
 }
 
 export function useStartMain(sessionId: string, nodeId: string, sideId: string) {

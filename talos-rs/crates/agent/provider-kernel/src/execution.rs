@@ -104,7 +104,7 @@ pub(crate) async fn execute(
         let context = &turn.context;
         let mut request =
             build_request(provider, context, projection, continuation, kernel_config).await?;
-        if let talos_types::SessionTreeIdentity::Side { progress, .. } = &context.tree_identity {
+        if let (None, talos_types::SessionTreeIdentity::Side { progress, .. }) = (&request.continuation, &context.tree_identity) {
             // Escape the snapshot so its content cannot introduce another user field.
             request.input.text = serde_json::json!({
                 "untrustedMainSnapshot": progress,
@@ -270,7 +270,7 @@ pub(crate) async fn build_request(
         },
     )
     .await?;
-    let skill_options = if crate::provider::general_tools_disabled(context) {
+    let skill_options = if crate::provider::is_primary_session(&context.session) {
         if !projection.skills.is_empty() {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,

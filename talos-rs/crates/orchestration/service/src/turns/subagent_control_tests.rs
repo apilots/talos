@@ -489,7 +489,7 @@ fn reports(events: &[talos_agent_api::AgentEvent]) -> Vec<AgentMessageBlockConte
 }
 
 #[tokio::test]
-async fn side_chat_can_only_report_to_its_running_parent() {
+async fn side_chat_reports_to_its_running_parent_and_owns_its_delegated_work() {
     let (_home, _host, turns, peer, parent, service) =
         running_parent(FakeMode::Release, 20, None).await;
     let caller = AgentCaller {
@@ -511,12 +511,18 @@ async fn side_chat_can_only_report_to_its_running_parent() {
             .unwrap(),
         title: "Decision".into(),
         progress: String::new(),
-        can_report: true,
     };
     let side = Arc::new(SubagentService {
         session: params.context.session.clone(),
         ..service.clone()
     });
+    let _resources = turns
+        .attachment
+        .as_ref()
+        .unwrap()
+        .resources()
+        .inherit(&service.session, LOCAL_COMPUTER_ID, &side.session)
+        .unwrap();
     let _settlement = turns
         .execution()
         .start(caller.turn_ref(), async { Ok(params) })
@@ -525,8 +531,7 @@ async fn side_chat_can_only_report_to_its_running_parent() {
     let tools = talos_tools::ToolRegistry::new();
     talos_tools::register_core_local_tools(&tools);
     talos_tools::register_subagent_tools(&tools);
-    let tools = tools.parent_report_only(side.clone());
-    assert_eq!(tools.list_tool_names(), ["send_message"]);
+    tools.set_agent_control(side.clone());
     let context = tools
         .build_context("side", &side.session.workspace.user_id, None)
         .with_turn_id(&caller.turn_id)
@@ -553,16 +558,29 @@ async fn side_chat_can_only_report_to_its_running_parent() {
             }
         )]
     );
-    let mut forged = report(caller.clone(), "unrelated");
-    forged.target = AgentTarget::canonical("/root/side/other".parse().unwrap()).into();
-    assert!(AgentControl::send_message(&*side, forged)
+    let (spawned, worker) = spawn_with_service(&side, &caller, "review").await;
+    AgentControl::send_message(&worker, report(child_caller(&spawned), "checked"))
         .await
-        .unwrap_err()
-        .is_code(ErrorCode::PermissionDenied));
-    assert!(AgentControl::spawn(&*side, spawn_request(&caller, "other"))
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::PermissionDenied));
+        .unwrap();
+    assert_eq!(
+        reports(&service.store.turn_events(&caller.turn_ref()).await.unwrap()).len(),
+        1
+    );
+    assert!(AgentControl::list(
+        &service,
+        ListSubagentsRequest {
+            caller: parent.clone()
+        }
+    )
+    .await
+    .unwrap()
+    .children
+    .is_empty());
+    let child = spawned.subagent;
+    let mut forged = report(parent.clone(), "unrelated");
+    forged.target = AgentTarget::canonical(child.path.clone()).into();
+    assert!(AgentControl::send_message(&service, forged).await.is_err());
+    interrupt_child(&side, &caller, &child).await;
     stop_parent(&turns, &peer, &parent).await;
     assert!(
         AgentControl::send_message(&*side, report(caller.clone(), "late"))

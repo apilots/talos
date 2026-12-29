@@ -38,7 +38,7 @@ it("keeps an empty Side local, recovers a lost admission and reopens the saved t
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const modelSelection = { modelRef: { provider: "test", id: "Main" }, reasoningEffort: "high" };
   client.setQueryData(chatKeys.conversation(connectionScope(store.connection), "main"), {
-    session: { id: "main", nodeId: "local", sessionKind: "standard", providerKind: "kernel", modelSelection },
+    session: { id: "main", nodeId: "local", sessionKind: "standard", providerKind: "kernel", effectiveMode: "fullAccess", modelSelection },
   });
   client.setQueryData(chatKeys.sideChats(connectionScope(store.connection), "main", "local"), {
     pages: [{ type: "list", data: [], nextCursor: null }], pageParams: [null],
@@ -58,6 +58,15 @@ it("keeps an empty Side local, recovers a lost admission and reopens the saved t
   fireEvent.click(screen.getByRole("button", { name: "Alternate" }));
   fireEvent.keyDown(document, { key: "Escape" });
   expect(api.sideChat).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Full access"));
+  fireEvent.click(screen.getByText("Ask for approval"));
+  const add = screen.getByRole("button", { name: "Add" });
+  fireEvent.click(add);
+  expect(screen.queryByRole("button", { name: /^(Goal|Loop)$/ })).toBeNull();
+  fireEvent.click(add);
+  api.upload.mockResolvedValue({ file: { scope: { type: "personal" }, fileId: "diagram", originalFilename: "plan.png", mimeType: "image/png" } });
+  fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File(["test"], "plan.png", { type: "image/png" })] } });
+  await screen.findByText("plan.png");
   fireEvent.change(editor, { target: { value: "Progress?" } });
   fireEvent.keyDown(editor, { key: "Enter" });
   await screen.findByRole("alert");
@@ -67,7 +76,8 @@ it("keeps an empty Side local, recovers a lost admission and reopens the saved t
   expect(screen.getByRole("button", { name: "Alternate · Medium" })).toBeVisible();
   expect(api.sideChat.mock.calls[0]).toEqual(api.sideChat.mock.calls[1]);
   expect(api.sideChat.mock.calls[0]?.[0]).toMatchObject({ sessionId: "main", action: {
-    type: "ask", sideId: null, text: "Progress?", modelSelection: { modelRef: { provider: "test", id: "Alternate" }, reasoningEffort: "medium" },
+    type: "ask", sideId: null, userPermissionMode: "askForApproval",
+    input: { content: [{ type: "text", text: "Progress?" }, { type: "file", fileId: "diagram" }] }, modelSelection: { modelRef: { provider: "test", id: "Alternate" }, reasoningEffort: "medium" },
   } });
   expect(api.history).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "side" }));
   fireEvent.click(screen.getByRole("button", { name: "Continue in main chat" }));
@@ -116,8 +126,10 @@ it("leaves suggestions and explicit send requests to the Side model", async () =
     pages: [{ data: [{ sessionId: "saved", modelSelection: { modelRef: { provider: "test", id: "Alternate" }, reasoningEffort: "medium" } }] }],
     pageParams: [null],
   });
-  api.history.mockResolvedValue(sessionHistory([historyTextItem("answer", "assistant_text", "final_answer",
-    "Private notes: 发给主会话：secret\n建议同步给主会话：采用方案 B")]));
+  api.history.mockResolvedValue(sessionHistory([
+    historyTextItem("question", "user_input", "input", "Any risks?"),
+    historyTextItem("answer", "assistant_text", "final_answer", "Private notes: 发给主会话：secret\n建议同步给主会话：采用方案 B"),
+  ]));
   api.sideChat.mockReset().mockResolvedValue({ type: "accepted", turn: { sessionId: "saved", turnId: "follow" } });
   api.activeTurn.mockImplementation(({ sessionId }) => Promise.resolve({
     latestEventId: "ev_2", lastCompletedEventSeq: 2,
@@ -129,16 +141,30 @@ it("leaves suggestions and explicit send requests to the Side model", async () =
   expect(screen.queryByRole("button", { name: "Continue in main chat" })).toBeNull();
   expect(api.sideChat).not.toHaveBeenCalled();
   const editor = screen.getByRole("textbox", { name: "Ask about the main session" });
+  fireEvent.keyDown(editor, { key: "ArrowUp" });
+  expect(editor).toHaveValue("Any risks?");
+  fireEvent.keyDown(editor, { key: "ArrowDown" });
+  expect(editor).toHaveValue("");
   fireEvent.click(await screen.findByRole("button", { name: "Alternate · Medium" }));
   fireEvent.keyDown(screen.getByRole("slider"), { key: "End" });
   fireEvent.keyDown(document, { key: "Escape" });
+  const viewport = document.querySelector<HTMLElement>("[data-history-viewport]")!;
+  Object.defineProperty(viewport, "scrollHeight", { value: 900 });
+  viewport.scrollTop = 10;
+  fireEvent.scroll(viewport);
+  const bottom = screen.getByRole("button", { name: "Scroll to bottom" });
+  fireEvent.click(bottom);
+  await waitFor(() => expect(viewport.scrollTop).toBe(900));
+  viewport.scrollTop = 10;
+  fireEvent.scroll(viewport);
   const text = "把刚才的结论发给主会话";
   fireEvent.change(editor, { target: { value: text } });
   fireEvent.keyDown(editor, { key: "Enter" });
   await waitFor(() => expect(editor).toHaveValue(""));
+  await waitFor(() => expect(viewport.scrollTop).toBe(900));
   expect(screen.getByRole("button", { name: "Alternate · High" })).toBeVisible();
   expect(api.sideChat).toHaveBeenCalledTimes(1);
   expect(api.sideChat.mock.calls[0][0]).toMatchObject({ sessionId: "main",
-    action: { type: "ask", sideId: "saved", text, modelSelection: { modelRef: { provider: "test", id: "Alternate" }, reasoningEffort: "high" } },
+    action: { type: "ask", sideId: "saved", input: { content: [{ type: "text", text }] }, modelSelection: { modelRef: { provider: "test", id: "Alternate" }, reasoningEffort: "high" } },
   });
 });

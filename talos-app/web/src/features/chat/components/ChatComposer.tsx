@@ -27,7 +27,7 @@ import { ComposerCommandResponse } from "./command-response";
 
 export function ChatComposer({
   placeholder, draft, initialMode, initialFileIds, onInputChange,
-  nodeId, automationCommands, nativeSlashPassthrough, onSwarm, checkingSwarm, onSide, checkingSide, textOnly = false,
+  nodeId, automationCommands, nativeSlashPassthrough, onSwarm, checkingSwarm, onSide, checkingSide, inputLabel,
   onDraftChange, onSend, onCommand,
   commandResponse, commandStatus, onDismissCommandResponse,
   onCancel, inputHistory,
@@ -69,7 +69,7 @@ export function ChatComposer({
   const composerSuggestions = useComposerSuggestions({
     commands: commandIds,
     cursorIndex,
-    enabled: !disabled && !textOnly,
+    enabled: !disabled,
     isComposing, nodeId,
     value: draft,
   });
@@ -138,7 +138,7 @@ export function ChatComposer({
         />
         <div>
           <textarea
-            aria-label={textOnly ? placeholder : t("chat:askTalos")}
+            aria-label={inputLabel ?? t("chat:askTalos")}
             className={cn(
               "[field-sizing:content] max-h-40 w-full resize-none overflow-y-auto border-0 bg-transparent px-4 sm:px-5 text-[14px] leading-[1.6] text-ink outline-none placeholder:text-muted",
               compact ? "min-h-10 py-3" : "min-h-12 py-4",
@@ -186,7 +186,7 @@ export function ChatComposer({
         </div>
 
         <div className="flex flex-wrap items-center gap-1 px-2 pb-2 pt-1.5 sm:px-3 sm:pb-3">
-          {!textOnly && <ComposerAttachments
+          <ComposerAttachments
             onAutomationMode={!disabled && (automationCommands ?? automation?.commands)?.length ? (mode) => { editMode(mode); editorRef.current?.focus(); } : undefined}
             availableFiles={attachmentDraft.availableFiles}
             disabled={Boolean(attachmentsDisabled || submitting)}
@@ -198,7 +198,7 @@ export function ChatComposer({
             onSelect={attachmentDraft.select}
             onUpload={attachmentDraft.upload}
             supportedKinds={supportedAttachmentKinds}
-          />}
+          />
 
           <ComposerRunControls
             permissions={!modelSetupRequired && onPermissionModeChange && (

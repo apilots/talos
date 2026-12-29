@@ -344,11 +344,13 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
     if (action.type === "list") return onlyKeys(action, "type", "cursor") && (action.cursor === null || nonBlank(action.cursor));
     if (action.type === "stop") return onlyKeys(action, "type", "turn") && isRecord(action.turn)
       && onlyKeys(action.turn, "sessionId", "turnId") && nonBlank(action.turn.sessionId) && nonBlank(action.turn.turnId);
-    if (!nonBlank(action.clientRequestId) || !nonBlank(action.text)) return false;
+    if (!nonBlank(action.clientRequestId)) return false;
     if (!(action.type === "ask" && action.sideId === null) && !nonBlank(action.sideId)) return false;
-    if (action.type === "ask") return onlyKeys(action, "type", "sideId", "clientRequestId", "text", "modelSelection")
+    if (action.type === "ask") return onlyKeys(action, "type", "sideId", "clientRequestId", "input", "modelSelection", "userPermissionMode")
+      && agentUserInput(action.input)
+      && (action.userPermissionMode === undefined || (typeof action.userPermissionMode === "string" && ["askForApproval", "approveForMe", "fullAccess"].includes(action.userPermissionMode)))
       && (action.modelSelection === undefined || isRecord(action.modelSelection));
-    return action.type === "startMain" && onlyKeys(action, "type", "sideId", "clientRequestId", "text");
+    return action.type === "startMain" && nonBlank(action.text) && onlyKeys(action, "type", "sideId", "clientRequestId", "text");
   },
   "session/subagents": sessionParams,
   "swarm/list": sessionParams,

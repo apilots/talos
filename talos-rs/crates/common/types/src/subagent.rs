@@ -32,10 +32,6 @@ pub enum SessionTreeIdentity {
         #[serde(skip)]
         #[ts(skip)]
         progress: String,
-        /// Only expose parent reporting for an observed running Turn without pending input.
-        #[serde(skip)]
-        #[ts(skip)]
-        can_report: bool,
     },
     Subagent {
         parent: crate::AgentTurnRef,
@@ -639,7 +635,11 @@ pub enum SideChatAction {
         side_id: Option<String>,
         #[schemars(rename = "clientRequestId")]
         client_request_id: String,
-        text: String,
+        input: crate::AgentUserInput,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(rename = "userPermissionMode")]
+        #[ts(optional)]
+        user_permission_mode: Option<crate::UserPermissionMode>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(rename = "modelSelection")]
         #[ts(optional)]
@@ -662,6 +662,7 @@ pub enum SideChatAction {
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct SideChatInfo {
+    pub effective_mode: crate::UserPermissionMode,
     pub model_selection: crate::ModelSelection,
     pub session_id: String,
     pub title: String,

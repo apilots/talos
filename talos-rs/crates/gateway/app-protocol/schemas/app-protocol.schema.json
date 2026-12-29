@@ -20358,6 +20358,9 @@
             "clientRequestId": {
               "type": "string"
             },
+            "input": {
+              "$ref": "#/definitions/AgentUserInput"
+            },
             "modelSelection": {
               "anyOf": [
                 {
@@ -20374,19 +20377,26 @@
                 "null"
               ]
             },
-            "text": {
-              "type": "string"
-            },
             "type": {
               "enum": [
                 "ask"
               ],
               "type": "string"
+            },
+            "userPermissionMode": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/UserPermissionMode"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
             "clientRequestId",
-            "text",
+            "input",
             "type"
           ],
           "type": "object"
@@ -20442,6 +20452,9 @@
     },
     "SideChatInfo": {
       "properties": {
+        "effectiveMode": {
+          "$ref": "#/definitions/UserPermissionMode"
+        },
         "lastActivity": {
           "format": "uint64",
           "minimum": 0.0,
@@ -20461,6 +20474,7 @@
         }
       },
       "required": [
+        "effectiveMode",
         "lastActivity",
         "modelSelection",
         "sessionId",

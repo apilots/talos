@@ -7,6 +7,7 @@ export {
   isSessionNotFound,
   startTimelineTurn,
 } from "./api";
+export { buildSessionInputHistory } from "./session-input-history";
 export { ChatComposer } from "./components/ChatComposer";
 export type { ChatComposerProps } from "./components/ChatComposer.types";
 export {
@@ -49,5 +50,7 @@ export { restoreComposerRequest } from "./composer-request";
 
 export { useComposerGitPlacement, type ComposerGitDraft } from "./hooks/useComposerGitPlacement";
 
+export { useSessionMessageQueue } from "./hooks/useSessionMessageQueue";
+export { buildQueuedInput } from "./session-input";
 export { useSideChats, useStartMain, useSideQuestion, sideChatWindow, stopSideChat } from "./hooks/useSideChats";
 export { isActiveSubagent, useSubagents, useChildTranscript, useConversationBlocks } from "./hooks/useSubagents";

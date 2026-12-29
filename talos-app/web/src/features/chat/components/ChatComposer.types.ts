@@ -36,7 +36,7 @@ export interface MessageQueueController {
 
 export interface ChatComposerProps {
   placeholder?: string;
-  textOnly?: boolean;
+  inputLabel?: string;
   onSide?: (question: string) => Promise<void>;
   checkingSide?: boolean;
   onSwarm?: (objective: string) => Promise<void>;

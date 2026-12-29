@@ -81,18 +81,34 @@ async fn side_chat_observes_a_live_tool_without_answering_its_approval() {
     use talos_types::{SessionSideChatRequest, SessionSideChatResponse, SideChatAction};
 
     let workspace = tempfile::tempdir().unwrap();
-    let marker = workspace.path().join("hidden-argument");
+    let marker = test_config(workspace.path())
+        .resolve_workspace("default", "user-1")
+        .unwrap()
+        .root
+        .join("hidden-argument");
     let (service, llm, gate) = live_approval_service(workspace.path(), &marker).await;
     let actor = Actor::regular("user-1");
     let parent = start_batch(&service, &actor, &gate, UserPermissionMode::AskForApproval).await;
     let action = wait_for_action(&service, &actor, &parent, "call-1", true).await;
+    // Give both sessions the same batch, including identical tool call IDs.
+    llm.calls.store(0, Ordering::SeqCst);
     let request = SessionSideChatRequest {
         session_id: parent.session_id.clone(),
         action: SideChatAction::Ask {
             side_id: None,
             model_selection: None,
             client_request_id: "observe".into(),
-            text: "What is the current step?".into(),
+            user_permission_mode: None,
+            input: talos_types::AgentUserInput {
+                content: vec![
+                    talos_types::AgentUserContent::Text {
+                        text: "What is the current step?".into(),
+                    },
+                    AgentUserContent::File {
+                        file_id: "side-file".into(),
+                    },
+                ],
+            },
         },
     };
     let SessionSideChatResponse::Accepted { turn } =
@@ -100,7 +116,7 @@ async fn side_chat_observes_a_live_tool_without_answering_its_approval() {
     else {
         panic!("Side question was not accepted");
     };
-    wait_for_handoff(&service, &actor, &turn.session_id, &turn.turn_id).await;
+    wait_for_action(&service, &actor, &turn, "call-1", true).await;
     assert_eq!(
         wait_for_action(&service, &actor, &parent, "call-1", true).await,
         action
@@ -108,7 +124,9 @@ async fn side_chat_observes_a_live_tool_without_answering_its_approval() {
     {
         let requests = llm.requests.lock().unwrap();
         let side = &requests[1];
-        assert!(side.tools.as_ref().is_none_or(Vec::is_empty));
+        for name in ["Read", "Bash", "Edit", "Write"] {
+            assert!(side.tools.iter().flatten().any(|tool| tool.name == name));
+        }
         assert!(side
             .messages
             .iter()
@@ -121,8 +139,34 @@ async fn side_chat_observes_a_live_tool_without_answering_its_approval() {
         assert!(snapshot.contains("Keep the note private."));
         assert!(snapshot.contains(GATE_TOOL));
         assert!(!input.content.contains("hidden-argument"));
-        assert!(input.attachments.as_ref().is_none_or(Vec::is_empty));
+        assert_eq!(input.attachments.as_ref().unwrap().len(), 1);
     }
+    gate.release.notify_waiters();
+    let side_action = wait_for_action(&service, &actor, &turn, "call-1", false).await;
+    assert!(!marker.exists());
+    service
+        .submit_turn_input(
+            &actor,
+            SubmitTurnInputRequest {
+                identity: turn.clone(),
+                input: SubmitTurnInput::UserActionResponse {
+                    action_id: side_action,
+                    response: UserActionResponse::SandboxApproval(
+                        talos_types::SandboxApprovalDecision::AllowOnce,
+                    ),
+                },
+                client_request_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    gate.release.notify_one();
+    wait_for_handoff(&service, &actor, &turn.session_id, &turn.turn_id).await;
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "x");
+    assert_eq!(
+        wait_for_action(&service, &actor, &parent, "call-1", false).await,
+        action
+    );
     let events = recover_agent_events(&service, &actor, &turn.session_id).await;
     assert!(!serde_json::to_string(&events)
         .unwrap()
@@ -131,7 +175,6 @@ async fn side_chat_observes_a_live_tool_without_answering_its_approval() {
         .cancel_active_turn(&actor, &parent.session_id, &parent.turn_id)
         .await
         .unwrap();
-    assert!(!marker.exists());
 }
 
 #[tokio::test]
