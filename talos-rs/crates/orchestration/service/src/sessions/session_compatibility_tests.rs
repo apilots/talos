@@ -130,7 +130,6 @@ async fn ordinary_creation_model_list_and_idempotency_enforce_a12_rules() {
 #[tokio::test]
 async fn dedicated_agent_creation_and_retire_enforce_one_to_one_and_fail_closed() {
     use talos_storage::Storage;
-    use talos_store::agent::AgentStore;
     use talos_types::AgentProviderKind;
 
     let actor = Actor::regular("member-user");
@@ -178,7 +177,8 @@ async fn dedicated_agent_creation_and_retire_enforce_one_to_one_and_fail_closed(
         .await
         .unwrap();
     talos_store::agent::SqliteAgentStore::new(storage.clone())
-        .observe(&[agent_protocol::AgentDefinitionObservation {
+        .seed_definitions(&[talos_types::AgentDefinitionInfo {
+            description: String::new(),
             agent_id: "agent-a".into(),
             conversation_session_id: Some(agent_session.into()),
             name: "Agent A".into(),
@@ -248,7 +248,6 @@ async fn dedicated_agent_creation_and_retire_enforce_one_to_one_and_fail_closed(
 #[tokio::test]
 async fn fork_enforces_ordinary_primary_only_and_idempotent_replay_after_parent_deletion() {
     use talos_storage::Storage;
-    use talos_store::agent::AgentStore;
     use talos_types::{AgentProviderKind, SessionForkRequest};
 
     let storage = Arc::new(
@@ -368,7 +367,8 @@ async fn fork_enforces_ordinary_primary_only_and_idempotent_replay_after_parent_
         .await
         .unwrap();
     talos_store::agent::SqliteAgentStore::new(storage.clone())
-        .observe(&[agent_protocol::AgentDefinitionObservation {
+        .seed_definitions(&[talos_types::AgentDefinitionInfo {
+            description: String::new(),
             agent_id: "agent-fork".into(),
             conversation_session_id: Some(agent_id.into()),
             name: "Fork Agent".into(),

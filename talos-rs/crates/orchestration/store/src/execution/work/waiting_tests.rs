@@ -140,7 +140,7 @@ async fn peer_request_links_parallel_responders_only_while_authorized() {
     for sql in [
         "INSERT INTO agent_teams(team_id,user_id,name,name_key) VALUES('team','alice','Team','team')",
         "UPDATE agents SET team_id='team'",
-        "INSERT INTO agents(agent_id,user_id,conversation_session_id,name_key,team_id)
+        "INSERT INTO agents(agent_id,user_id,conversation_session_id,name,team_id)
             VALUES('leader','alice','primary','leader','team')",
     ] {
         sqlx::query(sql).execute(&store.pool).await.unwrap();

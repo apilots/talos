@@ -24,8 +24,8 @@ use talos_storage::{SqliteStorage, Storage};
 use talos_store::agent::{AgentStore, SqliteAgentStore};
 use talos_store::session::{SessionStore, SqliteSessionStore};
 use talos_types::{
-    AgentProviderKind, AgentProviderUnavailableReason, AgentRef, AutomationAction, GoalStatus,
-    LoopAction, LoopSchedule, SessionGoal, LOCAL_COMPUTER_ID,
+    AgentProviderKind, AgentProviderUnavailableReason, AutomationAction, GoalStatus, LoopAction,
+    LoopSchedule, SessionGoal,
 };
 use tokio::sync::Notify;
 
@@ -279,22 +279,17 @@ impl HostFixture {
             rec.session_kind = SessionKind::Primary;
             ctx.session.session_kind = SessionKind::Primary;
             self.agents
-                .save_binding(
-                    &AgentRef {
-                        node_id: LOCAL_COMPUTER_ID.into(),
-                        agent_id: aid.into(),
-                    },
-                    &agent_protocol::AgentDefinitionObservation {
-                        agent_id: aid.into(),
-                        name: format!("Agent {aid}"),
-                        enabled: true,
-                        provider_kind: AgentProviderKind::Kernel,
-                        provider_available: true,
-                        definition_revision: 1,
-                        system: false,
-                        conversation_session_id: Some(sid.into()),
-                    },
-                )
+                .seed_definitions(&[talos_types::AgentDefinitionInfo {
+                    description: String::new(),
+                    agent_id: aid.into(),
+                    name: format!("Agent {aid}"),
+                    enabled: true,
+                    provider_kind: AgentProviderKind::Kernel,
+                    provider_available: true,
+                    definition_revision: 1,
+                    system: false,
+                    conversation_session_id: Some(sid.into()),
+                }])
                 .await
                 .unwrap();
         }
@@ -669,7 +664,9 @@ async fn reauthorization_rejects_revoked_access_and_missing_bindings_explicitly(
         .await
         .unwrap();
     f.manager
-        .update_agent_definition(
+        .agents()
+        .unwrap()
+        .update(
             env_ctx,
             AgentDefinitionUpdateParams {
                 agent_id: TEST_AGENT_ID.into(),
@@ -685,10 +682,14 @@ async fn reauthorization_rejects_revoked_access_and_missing_bindings_explicitly(
         .await;
 
     f.agents
-        .retire_definition(&AgentRef {
-            node_id: LOCAL_COMPUTER_ID.into(),
-            agent_id: "retired-agent".into(),
-        })
+        .retire_definition(
+            &f.manager
+                .agents()
+                .unwrap()
+                .read_definition("retired-agent")
+                .unwrap(),
+            "user-1",
+        )
         .await
         .unwrap();
     f.assert_rejected("dedicated-retired", now, ErrorCode::Conflict)

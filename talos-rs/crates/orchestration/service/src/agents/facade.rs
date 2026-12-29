@@ -1,12 +1,12 @@
-//! Product orchestration; executable definitions remain in local agent YAML.
+//! Coordinate SQLite commits and local Agent runtime publication.
 use crate::{Actor, TalosService};
 use agent_protocol::{
-    AgentDefinitionCreateParams, AgentDefinitionDeleteParams, AgentDefinitionObservation,
-    AgentDefinitionReadParams, AgentDefinitionUpdateParams, AgentPresentation,
+    AgentDefinitionCreateParams, AgentDefinitionDeleteParams, AgentDefinitionReadParams,
+    AgentDefinitionUpdateParams, AgentPresentation,
 };
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::agent::{AgentNameClaim, AgentStore};
+use talos_store::agent::AgentStore;
 use talos_types::*;
 
 pub(super) async fn read_definition(
@@ -69,7 +69,21 @@ impl TalosService {
         Ok(node_id)
     }
 
-    /// Install the presentation and inventory projection for Agent management.
+    pub fn with_agent_runtime(mut self, runtime: super::AgentDefinitions) -> Self {
+        self.agent_runtime = Some(runtime);
+        self
+    }
+
+    pub(super) fn definitions(&self) -> TalosResult<&super::AgentDefinitions> {
+        self.agent_runtime.as_ref().ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Agent runtime is unavailable.",
+            )
+        })
+    }
+
+    /// Install the local Agent store.
     pub fn with_agent_management(mut self, store: Arc<dyn AgentStore>) -> Self {
         self.sessions.set_agent_metadata(store.clone());
         self.agent_metadata = Some(store);
@@ -208,6 +222,20 @@ impl TalosService {
         actor: &Actor,
         request: AgentCreateRequest,
     ) -> TalosResult<AgentInfo> {
+        let service = self.clone();
+        let actor = actor.clone();
+        self.turns
+            .run_foreground_admission(
+                async move { service.create_agent_inner(&actor, request).await },
+            )
+            .await
+    }
+
+    async fn create_agent_inner(
+        &self,
+        actor: &Actor,
+        request: AgentCreateRequest,
+    ) -> TalosResult<AgentInfo> {
         let local = self.agent_target(actor, &request.agent_ref).await?;
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
@@ -249,41 +277,27 @@ impl TalosService {
                 "Agent already exists with different settings.",
             ));
         }
-        if let Some(requested_team_id) = request.team_id.as_deref() {
-            let teams = catalog.list_teams(&actor.user_id).await?;
-            if !teams.iter().any(|team| team.team_id == requested_team_id) {
-                return Err(TalosError::new(
-                    ErrorCode::ResourceNotFound,
-                    "Team was not found.",
-                ));
-            }
-        }
-        let claim = catalog.reserve_name(&local, &request.name).await?;
-        let result = environment
-            .create_agent_definition(
-                crate::access::environment_context(actor),
-                AgentDefinitionCreateParams {
-                    agent_id: local.agent_id.clone(),
-                    name: request.name.clone(),
-                    enabled: request.enabled,
-                    description: request.description,
-                    provider_kind: request.provider_kind,
-                },
-            )
-            .await;
-        let definition = self
-            .settle_agent_name_claim(catalog, &local, &request.name, claim, result)
-            .await?;
+        let definitions = self.definitions()?;
+        let publication = definitions.begin_change().await;
+        let (definition, plan) = definitions.prepare_create(AgentDefinitionCreateParams {
+            agent_id: local.agent_id.clone(),
+            name: request.name,
+            enabled: request.enabled,
+            description: request.description,
+            provider_kind: request.provider_kind,
+        })?;
         let change = presentation(request.avatar, request.model_selection, 0)?;
         let saved = catalog
             .save_agent_with_team(
                 &local,
                 &actor.user_id,
-                &AgentDefinitionObservation::from(&definition),
+                &definition,
                 &change,
                 request.team_id.as_deref(),
             )
             .await?;
+        plan.publish();
+        drop(publication);
         let metadata = Some(Self::decode_presentation(&local, saved.presentation)?);
         let public_ref = self.public_agent_ref(actor, &local).await?;
         Ok(agent_info(
@@ -296,6 +310,20 @@ impl TalosService {
     }
     /// Returns the confirmed definition and user presentation.
     pub async fn update_agent(
+        &self,
+        actor: &Actor,
+        request: AgentUpdateRequest,
+    ) -> TalosResult<AgentInfo> {
+        let service = self.clone();
+        let actor = actor.clone();
+        self.turns
+            .run_foreground_admission(
+                async move { service.update_agent_inner(&actor, request).await },
+            )
+            .await
+    }
+
+    async fn update_agent_inner(
         &self,
         actor: &Actor,
         request: AgentUpdateRequest,
@@ -346,36 +374,25 @@ impl TalosService {
                 "Agent metadata changed; reload it before saving.",
             ));
         }
-        let claim = catalog.reserve_name(&local, &request.name).await?;
-        let result = environment
-            .update_agent_definition(
-                crate::access::environment_context(actor),
-                AgentDefinitionUpdateParams {
-                    agent_id: local.agent_id.clone(),
-                    expected_definition_revision: request.expected_definition_revision,
-                    name: request.name.clone(),
-                    enabled: request.enabled,
-                    description: request.description,
-                },
-            )
-            .await;
-        let definition = self
-            .settle_agent_name_claim(catalog, &local, &request.name, claim, result)
-            .await?;
+        let definitions = self.definitions()?;
+        let publication = definitions.begin_change().await;
+        let (definition, plan) = definitions.prepare_update(AgentDefinitionUpdateParams {
+            agent_id: local.agent_id.clone(),
+            expected_definition_revision: request.expected_definition_revision,
+            name: request.name,
+            enabled: request.enabled,
+            description: request.description,
+        })?;
         let change = presentation(
             request.avatar,
             request.model_selection,
             request.expected_metadata_revision.unwrap_or_default(),
         )?;
         let saved = catalog
-            .save_agent_with_team(
-                &local,
-                &actor.user_id,
-                &AgentDefinitionObservation::from(&definition),
-                &change,
-                None,
-            )
+            .save_agent_with_team(&local, &actor.user_id, &definition, &change, None)
             .await?;
+        plan.publish();
+        drop(publication);
         let metadata = Some(Self::decode_presentation(&local, saved.presentation)?);
         let public_ref = self.public_agent_ref(actor, &local).await?;
         Ok(agent_info(
@@ -414,25 +431,41 @@ impl TalosService {
         actor: &Actor,
         request: AgentDeleteRequest,
     ) -> TalosResult<AgentDeleteResponse> {
+        let service = self.clone();
+        let actor = actor.clone();
+        self.turns
+            .run_foreground_admission(
+                async move { service.delete_agent_inner(&actor, request).await },
+            )
+            .await
+    }
+
+    async fn delete_agent_inner(
+        &self,
+        actor: &Actor,
+        request: AgentDeleteRequest,
+    ) -> TalosResult<AgentDeleteResponse> {
         let local = self.agent_target(actor, &request.agent_ref).await?;
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
         let catalog = self.agent_metadata_store()?;
-        let (_inventory, environment) =
-            self.active_agent_environment(actor, &local.node_id).await?;
-        catalog
-            .check_deletable(&local.agent_id, &actor.user_id)
+        let (_inventory, _) = self.active_agent_environment(actor, &local.node_id).await?;
+        let definitions = self.definitions()?;
+        let publication = definitions.begin_change().await;
+        let plan = definitions
+            .prepare_delete(AgentDefinitionDeleteParams {
+                agent_id: local.agent_id.clone(),
+                expected_definition_revision: request.expected_definition_revision,
+            })
             .await?;
-        environment
-            .delete_agent_definition(
-                crate::access::environment_context(actor),
-                AgentDefinitionDeleteParams {
-                    agent_id: local.agent_id.clone(),
-                    expected_definition_revision: request.expected_definition_revision,
-                },
-            )
-            .await?;
-        catalog.retire_definition(&local).await?;
+        match definitions.read_definition(&local.agent_id) {
+            Ok(current) => catalog.retire_definition(&current, &actor.user_id).await?,
+            Err(error) if error.is_code(ErrorCode::ResourceNotFound) => {}
+            Err(error) => return Err(error),
+        }
+        plan.publish();
+        drop(publication);
+        definitions.await_removal(&local.agent_id).await?;
         let public_ref = self.public_agent_ref(actor, &local).await?;
         Ok(AgentDeleteResponse {
             agent_ref: public_ref,
@@ -495,38 +528,6 @@ impl TalosService {
             Some(request.client_request_id),
         )
         .await
-    }
-    /// Keep an uncertain write reserved until the execution runtime confirms it.
-    pub(super) async fn settle_agent_name_claim(
-        &self,
-        catalog: &dyn AgentStore,
-        target: &AgentRef,
-        name: &str,
-        claim: AgentNameClaim,
-        result: TalosResult<AgentDefinitionInfo>,
-    ) -> TalosResult<AgentDefinitionInfo> {
-        let (AgentNameClaim::New, Err(error)) = (claim, &result) else {
-            return result;
-        };
-        let release = match error.error_code() {
-            // The environment rejects these requests before writing the definition.
-            ErrorCode::Conflict | ErrorCode::PermissionDenied | ErrorCode::ProviderUnavailable => {
-                true
-            }
-            // A malformed reply can share these codes with a rejection after dispatch.
-            ErrorCode::InvalidRequest | ErrorCode::ResourceNotFound => self
-                .refresh_agent_inventory_locked(&target.node_id)
-                .await
-                .inspect_err(talos_logging::report_error)
-                .is_ok(),
-            _ => false,
-        };
-        if release {
-            if let Err(release_error) = catalog.release_name(target, name).await {
-                talos_logging::report_error(&release_error);
-            }
-        }
-        result
     }
 }
 pub(super) fn agent_info(

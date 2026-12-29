@@ -1,6 +1,6 @@
 //! Application orchestration for owner-scoped Agent Teams, Leader handoff, and Team moves.
 use crate::{Actor, TalosService};
-use agent_protocol::{AgentDefinitionObservation, NodeEnvironment};
+use agent_protocol::NodeEnvironment;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::agent::{AgentTeamRecord, SavedAgentState, Successor};
 use talos_types::*;
@@ -92,6 +92,20 @@ impl TalosService {
         actor: &Actor,
         request: AgentLeaderHandoffRequest,
     ) -> TalosResult<AgentLeaderHandoffResponse> {
+        let service = self.clone();
+        let actor = actor.clone();
+        self.turns
+            .run_foreground_admission(async move {
+                service.handoff_agent_leader_inner(&actor, request).await
+            })
+            .await
+    }
+
+    async fn handoff_agent_leader_inner(
+        &self,
+        actor: &Actor,
+        request: AgentLeaderHandoffRequest,
+    ) -> TalosResult<AgentLeaderHandoffResponse> {
         let local = self.agent_target(actor, &request.agent_ref).await?;
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
@@ -124,48 +138,10 @@ impl TalosService {
             (None, Some(new_spec)) => {
                 talos_config::validate_agent_id(&new_spec.agent_id)?;
                 Self::validate_agent_avatar(environment.as_ref(), actor, &new_spec.avatar).await?;
-                self.recover_agent_merges(environment.as_ref()).await?;
-                // Validate leader state before creating a new definition unless this is an idempotent replay.
-                let leader_membership = catalog
-                    .read_agent_membership(&local.agent_id, &actor.user_id)
-                    .await?;
-                let leader_presentation = catalog
-                    .read_agent_presentation(&local.agent_id, &actor.user_id)
-                    .await?;
-                let is_replay = leader_membership.role == Some(AgentRole::Member)
-                    && leader_presentation.as_ref().map(|p| p.revision)
-                        == Some(request.expected_leader_revision.saturating_add(1));
-                if !is_replay {
-                    if leader_membership.team_id.is_none() {
-                        return Err(TalosError::new(
-                            ErrorCode::InvalidRequest,
-                            "Leader Agent does not belong to a Team.",
-                        ));
-                    }
-                    if leader_membership.role != Some(AgentRole::Leader)
-                        || leader_presentation.as_ref().map(|p| p.revision)
-                            != Some(request.expected_leader_revision)
-                    {
-                        return Err(TalosError::new(
-                            ErrorCode::Conflict,
-                            "Team leadership changed; reload before retrying.",
-                        ));
-                    }
-                }
-                // On replay, validate against the published definition without allocating a new Primary.
-                let session_id = if is_replay {
-                    String::new()
-                } else {
-                    uuid::Uuid::new_v4().to_string()
-                };
-                let definition = environment
-                    .prepare_successor(
-                        crate::access::environment_context(actor),
-                        super::merge::successor(&new_spec),
-                        session_id,
-                        false,
-                    )
-                    .await?;
+                let definitions = self.definitions()?;
+                let _publication = definitions.begin_change().await;
+                let (definition, plan) =
+                    definitions.prepare_create(super::merge::successor(&new_spec))?;
                 let change = super::facade::presentation(
                     new_spec.avatar.clone(),
                     new_spec.model_selection.clone(),
@@ -178,12 +154,12 @@ impl TalosService {
                         request.expected_leader_revision,
                         Successor::New {
                             spec: &new_spec,
-                            definition: &AgentDefinitionObservation::from(&definition),
+                            definition: &definition,
                             change: &change,
                         },
                     )
                     .await?;
-                self.recover_agent_merges(environment.as_ref()).await?;
+                plan.publish();
                 outcome
             }
             _ => {

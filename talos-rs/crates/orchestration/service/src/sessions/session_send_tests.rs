@@ -186,6 +186,7 @@ async fn agent_send_replays_in_the_scoped_workspace_and_denies_session_send() {
     )
     .unwrap()
     .with_runtime_policy(RuntimePolicy::SharedServer)
+    .with_agent_runtime(runtime.agent_definitions())
     .with_agent_management(Arc::new(talos_store::agent::SqliteAgentStore::new(storage)));
 
     let alice = Actor::regular("alice").with_access_token("alice");

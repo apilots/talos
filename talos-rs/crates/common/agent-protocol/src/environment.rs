@@ -47,9 +47,6 @@ macro_rules! for_each_environment_method {
             (git_checkout, (std::path::PathBuf), talos_types::GitCheckoutResponse, (|_: &std::path::PathBuf| false))
             (list_agent_definitions, (), $crate::AgentDefinitionListResult, (|_: &()| false))
             (read_agent_definition, ($crate::AgentDefinitionReadParams), talos_types::AgentDefinitionInfo, (|_: &$crate::AgentDefinitionReadParams| false))
-            (create_agent_definition, ($crate::AgentDefinitionCreateParams), talos_types::AgentDefinitionInfo, (|_: &$crate::AgentDefinitionCreateParams| false))
-            (update_agent_definition, ($crate::AgentDefinitionUpdateParams), talos_types::AgentDefinitionInfo, (|_: &$crate::AgentDefinitionUpdateParams| false))
-            (delete_agent_definition, ($crate::AgentDefinitionDeleteParams), (), (|_: &$crate::AgentDefinitionDeleteParams| false))
             (list_agent_providers, (), talos_types::AgentProviderListResponse, (|_: &()| false))
             (session_activity, (talos_types::SessionActivityRequest), talos_types::SessionActivityResponse, (|_: &talos_types::SessionActivityRequest| false))
             // Config
@@ -137,24 +134,11 @@ pub fn valid_environment_context(context: &EnvironmentContext) -> bool {
 /// Callers authorize the selected node; network adapters additionally verify its lease
 /// and actor. Implementations own path validation and I/O, never product persistence.
 pub trait NodeEnvironment: Send + Sync {
-    /// Validate a successor without publication, or publish the committed fixed Primary.
-    fn prepare_successor(
-        &self,
-        _context: EnvironmentContext,
-        _params: crate::AgentDefinitionCreateParams,
-        _session_id: String,
-        _publish: bool,
-    ) -> AgentFuture<'_, AgentResult<talos_types::AgentDefinitionInfo>> {
-        Box::pin(async { Err(talos_error::TalosError::authorization_denied()) })
-    }
-
     /// Host-only candidates for local registration retirement. Never exposed over RPC.
     fn local_active_session_ids(&self) -> AgentFuture<'_, AgentResult<Vec<String>>> {
         Box::pin(async { Err(talos_error::TalosError::authorization_denied()) })
     }
 
-    // Inventory reads observe earlier definition writes on the same Connect stream,
-    // including writes whose replies were lost.
     for_each_environment_method!(environment_method_signatures);
 
     fn publish_artifact(

@@ -159,9 +159,6 @@ impl TalosService {
             .transpose()?;
         let alias = self.local_computer(actor).await?.node_id;
         let store = self.agent_metadata_store()?;
-        if !actor.user_id.trim().is_empty() {
-            store.ensure_default_team(&actor.user_id).await?;
-        }
         let params = AgentCatalogParams {
             agent_id: request.agent_id,
             team_id: request.team_id,

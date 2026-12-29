@@ -74,7 +74,7 @@ pub(super) async fn has_unresolved_operations(
 }
 
 const MEMBERSHIP: &str = "SELECT team_id, role FROM agents
-    WHERE agent_id = ? AND pending = 0 AND retired = 0 AND system = 0 AND user_id = ?";
+    WHERE agent_id = ? AND retired = 0 AND system = 0 AND user_id = ?";
 
 fn membership(row: &talos_storage::Row) -> TalosResult<AgentMembership> {
     Ok(AgentMembership {
@@ -89,7 +89,7 @@ async fn team_has_leader(
     team_id: &str,
 ) -> TalosResult<bool> {
     tx.exists(
-        "SELECT 1 FROM agents WHERE pending = 0 AND retired = 0 AND system = 0
+        "SELECT 1 FROM agents WHERE retired = 0 AND system = 0
            AND user_id = ? AND team_id = ? AND role = 'leader' LIMIT 1",
         &[user_id, team_id],
     )
@@ -103,7 +103,7 @@ async fn has_other_team_members(
     agent_id: &str,
 ) -> TalosResult<bool> {
     tx.exists(
-        "SELECT 1 FROM agents WHERE pending = 0 AND retired = 0 AND system = 0
+        "SELECT 1 FROM agents WHERE retired = 0 AND system = 0
            AND user_id = ? AND team_id = ? AND agent_id <> ? LIMIT 1",
         &[user_id, team_id, agent_id],
     )
@@ -138,7 +138,7 @@ async fn read_saved_state_in(
         .query(
             "SELECT shape, color, file_id, model_selection, revision, created_at, updated_at, team_id, role
              FROM agents
-             WHERE agent_id = ? AND pending = 0 AND retired = 0 AND system = 0
+             WHERE agent_id = ? AND retired = 0 AND system = 0
                AND user_id = ? AND revision > 0",
             &[agent_id, user_id],
         )
@@ -183,56 +183,6 @@ pub(super) async fn ensure_default_team_in(
         decode_team_row(row)?
     };
 
-    // Import owned ungrouped Agents once, selecting earliest created_at then agent_id as Leader.
-    let ungrouped = transaction
-        .query(
-            "SELECT a.agent_id
-             FROM agents a
-             LEFT JOIN sessions s
-               ON a.conversation_session_id IS NOT NULL
-              AND s.session_key = a.conversation_session_id
-              AND s.retired = 0
-             WHERE a.pending = 0
-               AND a.retired = 0
-               AND a.system = 0
-               AND a.team_id IS NULL
-               AND (
-                   a.user_id = ?
-                   OR (
-                       a.user_id = ''
-                       AND s.session_key IS NOT NULL
-                       AND COALESCE(
-                           NULLIF(json_extract(s.binding_json, '$.workspace.user_id'), ''),
-                           NULLIF(s.workspace_user_id, ''),
-                           s.user_id
-                       ) = ?
-                   )
-               )
-             ORDER BY a.created_at ASC, a.agent_id ASC",
-            &[user_id, user_id],
-        )
-        .await?;
-    if !ungrouped.is_empty() {
-        let mut has_leader = team_has_leader(transaction, user_id, &default_team.team_id).await?;
-        for row in ungrouped {
-            let agent_id = row.req_str("agent_id", ERR_TEAM)?;
-            let role = if !has_leader {
-                has_leader = true;
-                "leader"
-            } else {
-                "member"
-            };
-            transaction
-                .execute(
-                    "UPDATE agents
-                     SET user_id = ?, team_id = ?, role = ?
-                     WHERE agent_id = ? AND pending = 0 AND retired = 0 AND system = 0 AND team_id IS NULL",
-                    &[user_id, &default_team.team_id, role, &agent_id],
-                )
-                .await?;
-        }
-    }
-
     Ok(default_team)
 }
 
@@ -274,7 +224,7 @@ pub(super) async fn assign_team_on_save_in(
         .exists(
             "SELECT 1 AS has_leader
              FROM agents
-             WHERE pending = 0 AND retired = 0 AND system = 0
+             WHERE retired = 0 AND system = 0
                AND user_id = ? AND team_id = ? AND role = 'leader'
                AND agent_id <> ?
              LIMIT 1",
@@ -290,7 +240,7 @@ pub(super) async fn assign_team_on_save_in(
         .execute(
             "UPDATE agents
              SET team_id = ?, role = ?
-             WHERE agent_id = ? AND pending = 0 AND retired = 0 AND system = 0 AND user_id = ?",
+             WHERE agent_id = ? AND retired = 0 AND system = 0 AND user_id = ?",
             &[&target_team_id, role_str, agent_id, user_id],
         )
         .await?;
@@ -304,16 +254,6 @@ pub(super) async fn assign_team_on_save_in(
 }
 
 impl SqliteAgentStore {
-    pub(super) async fn ensure_default_team_rows(
-        &self,
-        user_id: &str,
-    ) -> TalosResult<AgentTeamRecord> {
-        let now = chrono::Utc::now().timestamp().to_string();
-        let mut transaction = self.storage.begin_transaction().await?;
-        let result = ensure_default_team_in(transaction.as_mut(), user_id, &now).await;
-        finish_write(transaction, result).await
-    }
-
     pub(super) async fn list_teams_rows(&self, user_id: &str) -> TalosResult<Vec<AgentTeamRecord>> {
         if user_id.trim().is_empty() {
             return Err(TalosError::authorization_denied());
@@ -421,40 +361,59 @@ impl SqliteAgentStore {
             None => Ok(AgentMembership::default()),
         }
     }
+}
 
-    pub(super) async fn check_deletable_row(
-        &self,
-        agent_id: &str,
-        user_id: &str,
-    ) -> TalosResult<()> {
-        if agent_id.is_empty() || user_id.is_empty() {
-            return Err(TalosError::authorization_denied());
-        }
-        let mut transaction = self.storage.begin_transaction().await?;
-        let result = async {
-            let rows = transaction.query(MEMBERSHIP, &[agent_id, user_id]).await?;
-            let Some(row) = rows.first() else {
-                return Ok(());
-            };
-            if has_unresolved_operations(transaction.as_mut(), agent_id).await? {
-                return Err(TalosError::new(
-                    ErrorCode::Conflict,
-                    "Resolve pending Agent deliveries before deleting this Agent.",
-                ));
-            }
-            let member = membership(row)?;
-            if let (Some(team), Some(AgentRole::Leader)) = (member.team_id, member.role) {
-                if has_other_team_members(transaction.as_mut(), user_id, &team, agent_id).await? {
-                    return Err(TalosError::new(
-                        ErrorCode::Conflict,
-                        "Hand off Team leadership to another member before deleting the Leader.",
-                    ));
-                }
-            }
-            Ok(())
-        }
-        .await;
-        transaction.rollback().await?;
-        result
+pub(super) async fn retire_in(
+    transaction: &mut dyn StorageTransaction,
+    expected: &AgentDefinitionInfo,
+    user_id: &str,
+) -> TalosResult<()> {
+    let agent_id = &expected.agent_id;
+    if agent_id.is_empty() || user_id.is_empty() {
+        return Err(TalosError::authorization_denied());
     }
+    let rows = transaction.query(
+        "SELECT team_id,role,user_id,name,description,enabled,provider_kind,conversation_session_id
+         FROM agents WHERE agent_id=? AND retired=0 AND system=0",
+        &[agent_id],
+    ).await?;
+    let Some(row) = rows.first() else {
+        return Ok(());
+    };
+    if row
+        .opt_non_empty("user_id")
+        .is_some_and(|owner| owner != user_id)
+    {
+        return Err(TalosError::authorization_denied());
+    }
+    if row.opt_non_empty("conversation_session_id") != expected.conversation_session_id
+        || row.req_str("name", ERR_TEAM)? != expected.name
+        || row.req_str("description", ERR_TEAM)? != expected.description
+        || row.req_str("provider_kind", ERR_TEAM)? != expected.provider_kind.as_str()
+        || row.get_i64("enabled") != Some(i64::from(expected.enabled))
+    {
+        return Err(TalosError::new(
+            ErrorCode::Conflict,
+            "Agent definition changed; reload before deleting.",
+        ));
+    }
+    if has_unresolved_operations(transaction, agent_id).await? {
+        return Err(TalosError::new(
+            ErrorCode::Conflict,
+            "Resolve pending Agent deliveries before deleting this Agent.",
+        ));
+    }
+    let member = membership(row)?;
+    if let (Some(team), Some(AgentRole::Leader)) = (member.team_id, member.role) {
+        if has_other_team_members(transaction, user_id, &team, agent_id).await? {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Hand off Team leadership to another member before deleting the Leader.",
+            ));
+        }
+    }
+    transaction.execute("UPDATE agents SET retired=1,name='',description='',user_id='',team_id=NULL,
+            role=NULL,shape=NULL,color=NULL,file_id=NULL,model_selection=NULL,revision=0,updated_at=0
+            WHERE agent_id=? AND retired=0", &[agent_id]).await?;
+    Ok(())
 }

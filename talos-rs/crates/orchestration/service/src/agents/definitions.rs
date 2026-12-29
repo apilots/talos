@@ -5,13 +5,10 @@ use super::{
 };
 use crate::config::ConfigReloadPlan;
 use agent_protocol::*;
-use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, RwLock};
 use talos_agent::{AgentDefinition, AgentDefinitionLoader, ProviderInstanceKey};
-use talos_config::{
-    AgentDefinitionConfig, AgentProviderConfig, AgentWorkspaceScope, YamlConfigStore,
-};
+use talos_config::{AgentDefinitionConfig, AgentProviderConfig, AgentWorkspaceScope};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{
     AgentDefinitionInfo, AgentProviderKind, AgentProviderUnavailableReason as Reason,
@@ -23,7 +20,6 @@ pub struct AgentDefinitions {
     providers: Arc<RwLock<Vec<ProviderRuntime>>>,
     definitions: Arc<RwLock<Vec<AgentRuntime>>>,
     target_harnesses: crate::agents::InstanceHarnesses,
-    inventory_changes: tokio::sync::watch::Sender<()>,
     retired: crate::agents::retired::RetiredHarnesses,
 }
 
@@ -65,19 +61,13 @@ impl AgentDefinitions {
             .map(|definition| prepare_agent_with_factory(factory.as_ref(), definition, &config))
             .collect::<TalosResult<Vec<_>>>()?;
         target_harnesses.replace(routes(&providers, &definitions));
-        let (inventory_changes, _) = tokio::sync::watch::channel(());
         Ok(Self {
             factory,
             providers: Arc::new(RwLock::new(providers)),
             definitions: Arc::new(RwLock::new(definitions)),
             target_harnesses,
-            inventory_changes,
             retired: crate::agents::retired::RetiredHarnesses::default(),
         })
-    }
-
-    pub fn updates(&self) -> tokio::sync::watch::Receiver<()> {
-        self.inventory_changes.subscribe()
     }
 
     pub fn harnesses(&self) -> Vec<(ProviderInstanceKey, Arc<dyn AgentHarness>)> {
@@ -91,33 +81,25 @@ impl AgentDefinitions {
         &self.target_harnesses
     }
 
-    pub fn definition_observations(&self) -> Vec<AgentDefinitionObservation> {
-        self.definitions
+    fn definition_observations(&self) -> Vec<AgentDefinitionObservation> {
+        let runtimes = self
+            .definitions
             .read()
             .expect("Execution definitions lock")
-            .iter()
+            .clone();
+        runtimes
+            .into_iter()
             .map(|runtime| {
                 let definition = runtime
                     .definition
                     .read()
-                    .expect("Execution definition lock");
-                AgentDefinitionObservation {
-                    system: is_system_agent(&definition.id),
-                    agent_id: definition.id.clone(),
-                    conversation_session_id: definition.conversation_session_id.clone(),
-                    name: definition.name.clone(),
-                    enabled: definition.enabled,
-                    provider_kind: definition.provider_kind(),
-                    provider_available: runtime.available_harness(self, &definition).is_some(),
-                    definition_revision: definition.revision,
-                }
+                    .expect("Execution definition lock")
+                    .clone();
+                AgentDefinitionObservation::from(
+                    &definition.info(runtime.available_harness(self, &definition).is_some()),
+                )
             })
             .collect()
-    }
-
-    fn definition_store(&self) -> YamlConfigStore {
-        let config = self.factory.config().read().expect("Execution config lock");
-        YamlConfigStore::with_env_path(config.source_path(), config.talos_paths().env_file)
     }
 
     fn runtime(&self, id: &str) -> Option<AgentRuntime> {
@@ -203,7 +185,8 @@ impl AgentDefinitions {
                 let definition = runtime
                     .definition
                     .read()
-                    .expect("Execution definition lock");
+                    .expect("Execution definition lock")
+                    .clone();
                 runtime
                     .available_harness(self, &definition)
                     .cloned()
@@ -217,7 +200,8 @@ impl AgentDefinitions {
         let definition = runtime
             .definition
             .read()
-            .expect("Execution definition lock");
+            .expect("Execution definition lock")
+            .clone();
         Ok(definition.info(runtime.available_harness(self, &definition).is_some()))
     }
 
@@ -243,51 +227,26 @@ impl AgentDefinitions {
         ))
     }
 
-    fn prepare_definitions(&self, next: &[AgentDefinitionConfig]) -> TalosResult<ConfigReloadPlan> {
-        let mut candidate = self
-            .factory
-            .config()
-            .read()
-            .expect("Execution config lock")
-            .clone();
-        candidate.agent.agents = candidate.resolve_agent_definitions(next)?;
-        self.prepare_config(candidate)
-    }
-
-    fn resolve_definitions(
-        &self,
-        definitions: &[AgentDefinitionConfig],
-    ) -> TalosResult<Vec<AgentDefinitionConfig>> {
-        self.factory
-            .config()
-            .read()
-            .expect("Execution config lock")
-            .resolve_agent_definitions(definitions)
-    }
-
     pub fn prepare_config(&self, candidate: talos_config::Config) -> TalosResult<ConfigReloadPlan> {
         let config = self.factory.config().clone();
-        let definitions = AgentDefinitionLoader::load(&candidate.agent)?;
-        let mut current = self
+        // Only Agent mutations may change membership. Global defaults can
+        // reconfigure existing providers without replacing their routes.
+        let runtimes = self
             .definitions
             .read()
             .expect("Execution definitions lock")
-            .iter()
-            .map(|runtime| (runtime.agent_id.clone(), runtime.clone()))
-            .collect::<HashMap<_, _>>();
-        let mut prepared = Vec::with_capacity(definitions.len());
-        let mut provider_updates = Vec::new();
-        for definition in definitions {
-            // Disabled definitions retain exact Session routes, including after restart.
-            let runtime = match current.remove(&definition.id) {
-                Some(runtime) => {
-                    let update = (runtime.prepare_config)(&candidate, &definition)?;
-                    provider_updates.push((runtime.definition.clone(), update, definition));
-                    runtime
-                }
-                None => prepare_agent_with_factory(self.factory.as_ref(), definition, &candidate)?,
-            };
-            prepared.push(runtime);
+            .clone();
+        if runtimes.len() != candidate.agent.agents.len() {
+            return Err(revision_conflict());
+        }
+        let mut provider_updates = Vec::with_capacity(runtimes.len());
+        for (runtime, entry) in runtimes.into_iter().zip(&candidate.agent.agents) {
+            if runtime.agent_id != entry.id {
+                return Err(revision_conflict());
+            }
+            let definition = AgentDefinitionLoader::resolve(&candidate.agent, entry)?;
+            let update = (runtime.prepare_config)(&candidate, &definition)?;
+            provider_updates.push((runtime.definition, update, definition));
         }
         let provider_reloads = self
             .providers
@@ -296,40 +255,21 @@ impl AgentDefinitions {
             .iter()
             .map(|runtime| (runtime.prepare_config)(&candidate))
             .collect::<TalosResult<Vec<_>>>()?;
-        let retired = current
-            .into_values()
-            .map(|runtime| (Some(runtime.agent_id), runtime.retired, runtime.harness))
-            .collect::<Vec<_>>();
         let manager = self.clone();
         Ok(ConfigReloadPlan::new(move || {
-            let harnesses = {
-                let mut config = config.write().expect("Execution config lock");
-                let providers = manager.providers.read().expect("Execution providers lock");
-                let mut runtimes = manager
-                    .definitions
-                    .write()
-                    .expect("Execution definitions lock");
-                for update in provider_reloads {
-                    update.publish();
-                }
-                for (binding, update, definition) in provider_updates {
-                    update.publish();
-                    *binding.write().expect("Execution definition lock") = definition;
-                }
-                *config = candidate;
-                *runtimes = prepared;
-                routes(&providers, &runtimes)
-            };
-            for (_, retired_flag, _) in &retired {
-                retired_flag.store(true, Ordering::Release);
+            let mut config = config.write().expect("Execution config lock");
+            let _runtimes = manager
+                .definitions
+                .write()
+                .expect("Execution definitions lock");
+            for update in provider_reloads {
+                update.publish();
             }
-            manager.target_harnesses.replace(harnesses);
-            manager.retired.retire(
-                retired
-                    .into_iter()
-                    .filter_map(|(agent_id, _, harness)| harness.map(|h| (agent_id, h))),
-            );
-            manager.inventory_changes.send_replace(());
+            for (binding, update, definition) in provider_updates {
+                update.publish();
+                *binding.write().expect("Execution definition lock") = definition;
+            }
+            *config = candidate;
         }))
     }
 
@@ -369,208 +309,11 @@ impl AgentDefinitions {
             self.read_definition(&params.agent_id)
         })
     }
-    pub fn create(
-        &self,
-        _context: EnvironmentContext,
-        params: AgentDefinitionCreateParams,
-    ) -> AgentFuture<'_, TalosResult<AgentDefinitionInfo>> {
-        self.create_with_primary(params, String::new(), true)
-    }
-
-    pub(crate) fn create_with_primary(
-        &self,
-        params: AgentDefinitionCreateParams,
-        session_id: String,
-        publish: bool,
-    ) -> AgentFuture<'_, TalosResult<AgentDefinitionInfo>> {
-        Box::pin(async move {
-            let mut params = params;
-            params.name = params.name.trim().to_owned();
-            talos_config::validate_agent_id(&params.agent_id)?;
-            if is_system_agent(&params.agent_id) {
-                return Err(TalosError::new(
-                    ErrorCode::PermissionDenied,
-                    "System Agent identities are reserved.",
-                ));
-            }
-            validate_fields(&params.name)?;
-            let _publication = self.factory.plugin_manager().begin_publication().await;
-            let store = self.definition_store();
-            let previous = store.load_agent_definitions_raw()?;
-            let resolved = self.resolve_definitions(&previous)?;
-            if let Some(existing) = self.match_existing_create(&params)? {
-                definition_index(&resolved, &params.agent_id, existing.definition_revision)?;
-                if !session_id.is_empty()
-                    && existing.conversation_session_id.as_ref() != Some(&session_id)
-                {
-                    return Err(disk_conflict());
-                }
-                if !existing.provider_available {
-                    return Err(provider_unavailable());
-                }
-                return Ok(existing);
-            }
-            self.require_default_provider(params.provider_kind)?;
-            if resolved
-                .iter()
-                .any(|definition| definition.id.trim() == params.agent_id)
-            {
-                return Err(disk_conflict());
-            }
-            let mut next = previous.clone();
-            let definition = AgentDefinitionConfig {
-                id: params.agent_id.clone(),
-                name: params.name,
-                enabled: params.enabled,
-                description: nonempty_description(params.description),
-                workspace_scope: AgentWorkspaceScope::Agent,
-                conversation_session_id: Some(if session_id.is_empty() {
-                    uuid::Uuid::new_v4().to_string()
-                } else {
-                    session_id
-                }),
-                provider: (params.provider_kind != AgentProviderKind::Kernel)
-                    .then(|| provider_config(params.provider_kind)),
-            };
-            next.push(definition);
-            let plan = self.prepare_definitions(&next)?;
-            if !publish {
-                let mut candidate = self
-                    .factory
-                    .config()
-                    .read()
-                    .expect("Execution config lock")
-                    .clone();
-                candidate.agent.agents = candidate.resolve_agent_definitions(&next)?;
-                return AgentDefinitionLoader::load(&candidate.agent)?
-                    .into_iter()
-                    .find(|definition| definition.id == params.agent_id)
-                    .map(|definition| definition.info(true))
-                    .ok_or_else(disk_conflict);
-            }
-            store.save_agent_definition(&previous, previous.len(), next.last())?;
-            plan.publish();
-            self.read_definition(&params.agent_id)
-        })
-    }
-    pub fn update(
-        &self,
-        _context: EnvironmentContext,
-        params: AgentDefinitionUpdateParams,
-    ) -> AgentFuture<'_, TalosResult<AgentDefinitionInfo>> {
-        Box::pin(async move {
-            let mut params = params;
-            params.name = params.name.trim().to_owned();
-            validate_fields(&params.name)?;
-            let _publication = self.factory.plugin_manager().begin_publication().await;
-            let existing = self.read_definition(&params.agent_id)?;
-            if existing.system {
-                return Err(TalosError::new(
-                    ErrorCode::PermissionDenied,
-                    "System Agent definitions are read-only.",
-                ));
-            }
-            let store = self.definition_store();
-            let previous = store.load_agent_definitions_raw()?;
-            let resolved = self.resolve_definitions(&previous)?;
-            let index =
-                definition_index(&resolved, &params.agent_id, existing.definition_revision)?;
-            // Equal retries need no second YAML write after an uncertain coordinated response.
-            if existing.name == params.name
-                && existing.enabled == params.enabled
-                && existing.description == params.description
-            {
-                return Ok(existing);
-            }
-            if params.expected_definition_revision != existing.definition_revision {
-                return Err(disk_conflict());
-            }
-            let mut next = previous.clone();
-            let definition = &mut next[index];
-            if existing.name != params.name {
-                definition.name = params.name;
-            }
-            definition.enabled = params.enabled;
-            definition.description = nonempty_description(params.description);
-            let plan = self.prepare_definitions(&next)?;
-            store.save_agent_definition(&previous, index, next.get(index))?;
-            plan.publish();
-            self.read_definition(&params.agent_id)
-        })
-    }
-    pub fn delete(
-        &self,
-        _context: EnvironmentContext,
-        params: AgentDefinitionDeleteParams,
-    ) -> AgentFuture<'_, TalosResult<()>> {
-        Box::pin(async move {
-            let publication = self.factory.plugin_manager().begin_publication().await;
-            let Some(removed) = self.runtime(&params.agent_id) else {
-                let raw = self.definition_store().load_agent_definitions_raw()?;
-                if self
-                    .resolve_definitions(&raw)?
-                    .iter()
-                    .any(|definition| definition.id.trim() == params.agent_id)
-                {
-                    return Err(disk_conflict());
-                }
-                drop(publication);
-                self.retired
-                    .await_agent(&params.agent_id, std::time::Duration::from_secs(5))
-                    .await?;
-                return Ok(());
-            };
-            if is_system_agent(&params.agent_id) {
-                return Err(TalosError::new(
-                    ErrorCode::PermissionDenied,
-                    "System Agents cannot be deleted.",
-                ));
-            }
-            let mut admission = removed
-                .admission_gate
-                .clone()
-                .try_write_owned()
-                .map_err(|_| busy())?;
-            if self
-                .factory
-                .execution_store()
-                .has_unfinished_agent_turns(&params.agent_id)
-                .await?
-            {
-                return Err(busy());
-            }
-            let store = self.definition_store();
-            let previous = store.load_agent_definitions_raw()?;
-            let published_revision = removed
-                .definition
-                .read()
-                .expect("Execution definition lock")
-                .revision;
-            if params.expected_definition_revision != published_revision {
-                return Err(disk_conflict());
-            }
-            let index = definition_index(
-                &self.resolve_definitions(&previous)?,
-                &params.agent_id,
-                published_revision,
-            )?;
-            let mut next = previous.clone();
-            next.remove(index);
-            let plan = self.prepare_definitions(&next)?;
-            store.save_agent_definition(&previous, index, /*replacement*/ None)?;
-            plan.publish();
-            *admission = false;
-            drop(admission);
-            drop(publication);
-            // Provider resources close once through the single retirement owner.
-            // Canonical history and files stay intact.
-            self.retired
-                .await_agent(&params.agent_id, std::time::Duration::from_secs(5))
-                .await?;
-            Ok(())
-        })
-    }
 }
+
+mod changes;
+#[cfg(any(test, feature = "test-support"))]
+mod fixtures;
 
 pub(crate) fn routes(
     providers: &[ProviderRuntime],
@@ -659,25 +402,10 @@ fn validate_fields(name: &str) -> TalosResult<()> {
     }
     Ok(())
 }
-fn definition_index(
-    definitions: &[AgentDefinitionConfig],
-    id: &str,
-    published: u64,
-) -> TalosResult<usize> {
-    let index = definitions
-        .iter()
-        .position(|definition| definition.id.trim() == id)
-        .ok_or_else(disk_conflict)?;
-    if definitions[index].content_revision()? != published {
-        return Err(disk_conflict());
-    }
-    Ok(index)
-}
-
 fn nonempty_description(description: String) -> Option<String> {
     (!description.is_empty()).then_some(description)
 }
-fn disk_conflict() -> TalosError {
+fn revision_conflict() -> TalosError {
     TalosError::new(
         ErrorCode::Conflict,
         "Agent definition changed; reload before retrying.",

@@ -216,6 +216,8 @@ impl ExecutionRuntime {
         startup: crate::assembly::ExecutionStartup,
     ) -> TalosResult<Self> {
         let (execution_namespace, execution_store) = startup.initialize().await?;
+        let mut config = config;
+        AgentDefinitions::load_bindings(&mut config, &execution_store).await?;
         let local_history = Arc::new(ExecutionHistory(execution_store.clone()));
         let active_config = Arc::new(RwLock::new(config.clone()));
         let provider_router = model_router(active_config.clone(), llm_provider_factory.clone());

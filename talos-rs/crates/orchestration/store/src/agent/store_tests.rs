@@ -19,25 +19,23 @@ fn definition() -> AgentDefinitionInfo {
         system: false,
     }
 }
-fn observation(value: &AgentDefinitionInfo) -> agent_protocol::AgentDefinitionObservation {
-    agent_protocol::AgentDefinitionObservation::from(value)
-}
-
 #[tokio::test]
 async fn confirmed_removal_retires_inventory_and_preserves_binding() {
     let (storage, store) = store().await;
-    store.observe(&[observation(&definition())]).await.unwrap();
-    store.observe(&[]).await.unwrap();
+    store.seed_definitions(&[definition()]).await.unwrap();
+    store
+        .retire_definition(&definition(), "user-1")
+        .await
+        .unwrap();
     let page = store
         .query_catalog(AgentCatalogParams::default())
         .await
         .unwrap();
     assert!(page.is_empty());
-    let retired: i64 =
-        sqlx::query_scalar("SELECT retired FROM agents WHERE agent_id='reviewer' AND pending=0")
-            .fetch_one(storage.pool())
-            .await
-            .unwrap();
+    let retired: i64 = sqlx::query_scalar("SELECT retired FROM agents WHERE agent_id='reviewer'")
+        .fetch_one(storage.pool())
+        .await
+        .unwrap();
     assert_eq!(retired, 1);
 }
 
@@ -49,10 +47,7 @@ async fn catalog_filters_by_agent_id() {
     let mut second = definition();
     second.agent_id = "beta".into();
     second.name = "Beta".into();
-    store
-        .observe(&[observation(&first), observation(&second)])
-        .await
-        .unwrap();
+    store.seed_definitions(&[first, second]).await.unwrap();
     let page = store
         .query_catalog(AgentCatalogParams::default())
         .await
@@ -74,7 +69,7 @@ async fn catalog_filters_by_agent_id() {
 }
 
 #[tokio::test]
-async fn unified_single_row_preserves_presentation_across_observations_and_computes_activity() {
+async fn unified_single_row_preserves_presentation_and_computes_activity() {
     let (storage, store) = store().await;
     let target = AgentRef {
         node_id: LOCAL_COMPUTER_ID.into(),
@@ -82,7 +77,7 @@ async fn unified_single_row_preserves_presentation_across_observations_and_compu
     };
     let mut def = definition();
     def.conversation_session_id = Some("conv-1".into());
-    let obs = observation(&def);
+    let obs = def;
     let initial = agent_protocol::AgentPresentation {
         shape: "orbit".into(),
         color: "blue".into(),
@@ -109,15 +104,13 @@ async fn unified_single_row_preserves_presentation_across_observations_and_compu
         updated_at: created.updated_at,
     };
     let saved = store
-        .save_agent_presentation("reviewer", "alice", &updated_presentation)
+        .save_agent_with_team(&target, "alice", &obs, &updated_presentation, None)
         .await
         .unwrap();
-    assert_eq!(saved.revision, 2);
+    assert_eq!(saved.presentation.revision, 2);
 
-    // Re-observing the definition must preserve presentation and keep strictly 1 row.
-    store.observe(std::slice::from_ref(&obs)).await.unwrap();
     let row_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM agents WHERE agent_id='reviewer' AND pending=0")
+        sqlx::query_scalar("SELECT COUNT(*) FROM agents WHERE agent_id='reviewer'")
             .fetch_one(storage.pool())
             .await
             .unwrap();
@@ -138,7 +131,7 @@ async fn unified_single_row_preserves_presentation_across_observations_and_compu
 
     // Conflict when bob or stale revision tries to update.
     assert!(store
-        .save_agent_presentation("reviewer", "bob", &updated_presentation)
+        .save_agent_with_team(&target, "bob", &obs, &updated_presentation, None)
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
@@ -168,8 +161,26 @@ async fn unified_single_row_preserves_presentation_across_observations_and_compu
     assert_eq!(bob_catalog[0].activity, None);
     assert!(bob_catalog[0].presentation.is_none());
 
+    assert!(store.retire_definition(&obs, "bob").await.is_err());
+    assert!(store
+        .read_agent_presentation("reviewer", "alice")
+        .await
+        .unwrap()
+        .is_some());
+    let mut stale = obs.clone();
+    stale.name = "Another version".into();
+    assert!(store
+        .retire_definition(&stale, "alice")
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+    stale.conversation_session_id = Some("another-primary".into());
+    assert!(store
+        .save_agent_with_team(&target, "alice", &stale, &preset_presentation(2), None)
+        .await
+        .is_err());
     // Retire and recreate with the same agent_id on the single row.
-    store.retire_definition(&target).await.unwrap();
+    store.retire_definition(&obs, "alice").await.unwrap();
     assert!(store
         .read_agent_presentation("reviewer", "alice")
         .await
@@ -182,7 +193,7 @@ async fn unified_single_row_preserves_presentation_across_observations_and_compu
         .presentation;
     assert_eq!(recreated.revision, 1);
     let row_count_after: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM agents WHERE agent_id='reviewer' AND pending=0")
+        sqlx::query_scalar("SELECT COUNT(*) FROM agents WHERE agent_id='reviewer'")
             .fetch_one(storage.pool())
             .await
             .unwrap();
@@ -190,13 +201,13 @@ async fn unified_single_row_preserves_presentation_across_observations_and_compu
 }
 
 #[tokio::test]
-async fn reobserving_retired_agent_preserves_presentation_while_explicit_delete_clears_it() {
+async fn explicit_delete_clears_presentation() {
     let (_storage, store) = store().await;
     let target = AgentRef {
         node_id: LOCAL_COMPUTER_ID.into(),
         agent_id: "reviewer".into(),
     };
-    let obs = observation(&definition());
+    let obs = definition();
     let model_selection = talos_types::ModelSelection {
         model_ref: talos_types::ModelRef {
             provider: "anthropic".into(),
@@ -221,16 +232,6 @@ async fn reobserving_retired_agent_preserves_presentation_while_explicit_delete_
         .presentation;
     assert_eq!(created.revision, 1);
 
-    // An older snapshot omitting the agent retires it without deleting presentation.
-    store.observe(&[]).await.unwrap();
-    assert!(store
-        .read_agent_presentation("reviewer", "alice")
-        .await
-        .unwrap()
-        .is_none());
-
-    // A fresh snapshot restores owner, avatar, model selection, and revision.
-    store.observe(std::slice::from_ref(&obs)).await.unwrap();
     let restored = store
         .read_agent_presentation("reviewer", "alice")
         .await
@@ -242,8 +243,8 @@ async fn reobserving_retired_agent_preserves_presentation_while_explicit_delete_
     assert_eq!(restored.revision, 1);
 
     // Explicit deletion clears presentation so re-observing does not resurrect it.
-    store.retire_definition(&target).await.unwrap();
-    store.observe(&[obs]).await.unwrap();
+    store.retire_definition(&obs, "alice").await.unwrap();
+    store.seed_definitions(&[obs]).await.unwrap();
     assert!(store
         .read_agent_presentation("reviewer", "alice")
         .await
@@ -277,73 +278,6 @@ fn def_with(id: &str, name: &str, conv: Option<&str>, system: bool) -> AgentDefi
     }
 }
 
-#[tokio::test]
-async fn team_import_assigns_only_owned_non_system_agents_and_picks_earliest_leader() {
-    let (storage, store) = store().await;
-    // Seed an unowned agent, a system agent, an agent owned via fixed conversation,
-    // and an agent with established owner user_id.
-    let unowned = observation(&def_with("unowned", "Unowned", None, false));
-    let system_agent = observation(&def_with("sys", "System", None, true));
-    let conv_owned = observation(&def_with("conv-agent", "ConvAgent", Some("conv-a"), false));
-    let direct_owned = observation(&def_with("direct-agent", "DirectAgent", None, false));
-    store
-        .observe(&[unowned, system_agent, conv_owned, direct_owned])
-        .await
-        .unwrap();
-
-    // Give direct-agent an owner and later created_at; conv-agent earlier created_at via session.
-    sqlx::query(
-        "UPDATE agents SET user_id = 'alice', created_at = 200 WHERE agent_id = 'direct-agent'",
-    )
-    .execute(storage.pool())
-    .await
-    .unwrap();
-    sqlx::query("UPDATE agents SET created_at = 100 WHERE agent_id = 'conv-agent'")
-        .execute(storage.pool())
-        .await
-        .unwrap();
-    storage
-        .execute(
-            "INSERT INTO sessions(session_key, user_id, provider_kind) VALUES('conv-a', 'alice', 'kernel')",
-            &[],
-        )
-        .await
-        .unwrap();
-
-    let teams = store.list_teams("alice").await.unwrap();
-    assert_eq!(teams.len(), 1);
-    assert_eq!(teams[0].name, DEFAULT_TEAM_NAME);
-    assert!(teams[0].is_default);
-    let default_id = teams[0].team_id.clone();
-
-    let conv_m = store
-        .read_agent_membership("conv-agent", "alice")
-        .await
-        .unwrap();
-    assert_eq!(conv_m.team_id.as_deref(), Some(default_id.as_str()));
-    assert_eq!(conv_m.role, Some(talos_types::AgentRole::Leader));
-
-    let direct_m = store
-        .read_agent_membership("direct-agent", "alice")
-        .await
-        .unwrap();
-    assert_eq!(direct_m.team_id.as_deref(), Some(default_id.as_str()));
-    assert_eq!(direct_m.role, Some(talos_types::AgentRole::Member));
-
-    // Unowned and system agents must NOT be claimed.
-    let unowned_m = store
-        .read_agent_membership("unowned", "alice")
-        .await
-        .unwrap();
-    assert!(unowned_m.team_id.is_none());
-    let sys_m = store.read_agent_membership("sys", "alice").await.unwrap();
-    assert!(sys_m.team_id.is_none());
-
-    // Replay preserves existing roles.
-    let teams_again = store.list_teams("alice").await.unwrap();
-    assert_eq!(teams_again, teams);
-}
-
 async fn team_pair(store: &SqliteAgentStore) -> (SavedAgentState, SavedAgentState) {
     async fn save(store: &SqliteAgentStore, id: &str, team: Option<&str>) -> SavedAgentState {
         let target = AgentRef {
@@ -354,7 +288,7 @@ async fn team_pair(store: &SqliteAgentStore) -> (SavedAgentState, SavedAgentStat
             .save_agent_with_team(
                 &target,
                 "alice",
-                &observation(&def_with(id, id, None, false)),
+                &def_with(id, id, None, false),
                 &preset_presentation(0),
                 team,
             )
@@ -370,7 +304,6 @@ async fn team_pair(store: &SqliteAgentStore) -> (SavedAgentState, SavedAgentStat
 async fn handoff_replays_original_revisions_and_rejects_competing_updates() {
     let (_, store) = store().await;
     let (leader, member) = team_pair(&store).await;
-    store.check_deletable("beta", "alice").await.unwrap();
     let handoff = || {
         store.handoff_leader(
             "alice",
@@ -472,8 +405,8 @@ async fn agent_merge_preserves_work_and_routine_provenance_and_revalidates_confl
         node_id: LOCAL_COMPUTER_ID.into(),
         agent_id: id.into(),
     };
-    let source = observation(&def_with("alpha", "Alpha", Some("a"), false));
-    let mut next = observation(&def_with("beta", "Beta", Some("b"), false));
+    let source = def_with("alpha", "Alpha", Some("a"), false);
+    let mut next = def_with("beta", "Beta", Some("b"), false);
     next.provider_kind = AgentProviderKind::Codex;
     for row in [&source, &next] {
         store
@@ -537,7 +470,6 @@ async fn agent_merge_preserves_work_and_routine_provenance_and_revalidates_confl
     };
     let commit = || MergeCommit {
         plan: plan.clone(),
-        source_revision: 1,
         new_agent: None,
         primary: primary.clone(),
         automation: Some((context.clone(), "peer".into())),
@@ -555,7 +487,6 @@ async fn agent_merge_preserves_work_and_routine_provenance_and_revalidates_confl
         .commit_merge("alice", &request, commit())
         .await
         .is_err());
-    assert!(store.merge_cleanup().await.unwrap().is_empty());
     storage
         .execute("DELETE FROM automation_definitions WHERE id='loop'", &[])
         .await
@@ -595,8 +526,6 @@ async fn agent_merge_preserves_work_and_routine_provenance_and_revalidates_confl
         )
         .await
         .unwrap());
-    assert_eq!(store.merge_cleanup().await.unwrap().len(), 1);
-    store.observe(&[source, next]).await.unwrap();
     assert_eq!(
         store
             .query_catalog(AgentCatalogParams::default())

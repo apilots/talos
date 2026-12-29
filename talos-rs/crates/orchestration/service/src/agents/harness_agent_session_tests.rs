@@ -31,7 +31,7 @@ async fn personal_subagents_inherit_the_admitted_parent_scope_and_resume() {
 
     let journal = execution.execution_store();
     let pool = talos_store::test_fixtures::pool(&journal);
-    sqlx::query("INSERT INTO agents(agent_id,user_id,conversation_session_id) VALUES(?,'owner',?)")
+    sqlx::query("UPDATE agents SET user_id='owner' WHERE agent_id=? AND conversation_session_id=?")
         .bind(&definition.agent_id)
         .bind(&root.context.session.session_id)
         .execute(pool)

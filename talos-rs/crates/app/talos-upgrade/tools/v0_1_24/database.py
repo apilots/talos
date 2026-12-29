@@ -417,15 +417,15 @@ def relationships(db, result):
             result["pending"].append("agent:" + agent["agent_id"])
             continue
         db.execute(
-            "INSERT INTO agents(agent_id,user_id,conversation_session_id,name_key,system,retired,created_at,updated_at) "
-            "VALUES(?,?,?,lower(trim(?)),?,?,?,?)",
+            "INSERT INTO agents(agent_id,user_id,conversation_session_id,name,system,retired,created_at,updated_at) "
+            "VALUES(?,?,?,trim(?),?,?,?,?)",
             (
                 agent["agent_id"],
                 owner[0] if owner else "",
                 key,
                 "" if agent["system"] else agent["name"],
                 agent["system"],
-                agent["retired"],
+                1,  # Historical bindings cannot supply executable definitions.
                 agent["created_at"],
                 agent["observed_at"],
             ),

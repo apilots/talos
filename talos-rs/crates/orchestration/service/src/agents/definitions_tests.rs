@@ -98,19 +98,13 @@ async fn definition_reads_wait_for_an_admitted_publication() {
 }
 
 #[tokio::test]
-async fn definition_edits_are_retryable_and_reject_external_revision_changes() {
+async fn definition_edits_are_retryable_and_reject_stale_revisions() {
     let home = tempfile::tempdir().unwrap();
     let execution = build_execution_runtime(home.path()).await;
     let definitions = execution.agent_definitions();
     let mut params = create();
     params.description.clear();
     let first = definitions.create(context(), params.clone()).await.unwrap();
-    let store = definitions.definition_store();
-    let stored = store.load_agent_definitions_raw().unwrap();
-    assert_eq!(stored.len(), 1);
-    assert_eq!(stored[0].id, first.agent_id);
-    assert!(stored[0].provider.is_none());
-    assert!(stored[0].description.is_none());
     assert!(first.description.is_empty());
     assert_eq!(definitions.create(context(), params).await.unwrap(), first);
 
@@ -128,41 +122,12 @@ async fn definition_edits_are_retryable_and_reject_external_revision_changes() {
         changed
     );
 
-    let previous = store.load_agent_definitions_raw().unwrap();
-    let mut next = previous.clone();
-    next[0].name = "Edited on disk".into();
-    store
-        .save_agent_definition(&previous, 0, next.first())
-        .unwrap();
-    let updated_revision = next[0].content_revision().unwrap();
-    let additional = AgentDefinitionConfig {
-        id: "yaml-agent".into(),
-        name: "From YAML".into(),
-        ..Default::default()
-    };
-    store
-        .save_agent_definition(&next, 1, Some(&additional))
-        .unwrap();
-    edit.expected_definition_revision = changed.definition_revision;
-    edit.name = "Must not overwrite disk edit".into();
+    edit.name = "Stale edit".into();
     assert!(definitions
         .update(context(), edit)
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
-    assert!(definitions
-        .delete(
-            context(),
-            AgentDefinitionDeleteParams {
-                agent_id: first.agent_id.clone(),
-                expected_definition_revision: changed.definition_revision,
-            },
-        )
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::Conflict));
-
-    let updates = execution.agent_definitions().updates();
     execution
         .manager()
         .config()
@@ -170,33 +135,10 @@ async fn definition_edits_are_retryable_and_reject_external_revision_changes() {
         .reload_config(Default::default())
         .await
         .unwrap();
-    assert!(updates.has_changed().unwrap());
-    let reloaded = definitions.read_definition(&first.agent_id).unwrap();
-    assert_eq!(reloaded.name, "Edited on disk");
-    assert_eq!(reloaded.definition_revision, updated_revision);
-    assert!(execution
-        .harnesses()
-        .iter()
-        .any(|(key, _)| key == &talos_agent::ProviderInstanceKey::Agent("yaml-agent".into())));
-    let manual = definitions.read_definition("yaml-agent").unwrap();
-    assert!(manual.description.is_empty());
-    let renamed = definitions
-        .update(
-            context(),
-            AgentDefinitionUpdateParams {
-                agent_id: manual.agent_id,
-                expected_definition_revision: manual.definition_revision,
-                name: "Renamed in UI".into(),
-                enabled: manual.enabled,
-                description: manual.description,
-            },
-        )
-        .await
-        .unwrap();
-    assert!(renamed.description.is_empty());
-    assert!(store.load_agent_definitions_raw().unwrap()[1]
-        .description
-        .is_none());
+    assert_eq!(
+        definitions.read_definition(&first.agent_id).unwrap(),
+        changed
+    );
     execution.shutdown().await.unwrap();
 }
 
@@ -339,6 +281,23 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
             .unwrap(),
         Some(saved)
     );
+    // This harness fixture has no delivery or settlement workers.
+    let journal = execution.execution_store();
+    let pool = talos_store::test_fixtures::pool(&journal);
+    sqlx::query("UPDATE execution_events SET settled=1,automation_pending=0,usage_pending=0 WHERE session_id=?")
+        .bind(&session_id).execute(pool).await.unwrap();
+    let events = journal
+        .read_history_events(AgentSessionEventsParams {
+            session: params.context.session.clone(),
+            after_cursor: None,
+            limit: 100,
+        })
+        .await
+        .unwrap();
+    talos_store::test_fixtures::acknowledge(&journal, &events)
+        .await
+        .unwrap();
+    drop(journal);
     execution
         .agent_definitions()
         .delete(
@@ -736,12 +695,11 @@ async fn delete_rechecks_unsettled_turns_and_deliveries_under_the_admission_gate
     };
     let journal = execution.execution_store();
     let pool = talos_store::test_fixtures::pool(&journal);
-    sqlx::raw_sql(
-        "INSERT INTO agents(agent_id,conversation_session_id) VALUES('agent-id','home');
-         INSERT INTO sessions(session_key,provider_kind,kind,delivered_offset) VALUES('home','kernel','primary',1);
-         INSERT INTO execution_events(event_offset,session_id,generation,turn_id,sequence,settlement_json)
-         VALUES(1,'home',0,'turn',1,'{}');",
-    ).execute(pool).await.unwrap();
+    let session = agent.conversation_session_id.unwrap();
+    sqlx::query("INSERT INTO sessions(session_key,provider_kind,kind,delivered_offset) VALUES(?,'kernel','primary',1)")
+        .bind(&session).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO execution_events(event_offset,session_id,generation,turn_id,sequence,settlement_json)
+         VALUES(1,?,0,'turn',1,'{}')").bind(&session).execute(pool).await.unwrap();
     // Terminal committed, no active Turn and no operation yet.
     let delete = || definitions.delete(context(), params.clone());
     assert!(delete().await.unwrap_err().is_code(ErrorCode::Conflict));

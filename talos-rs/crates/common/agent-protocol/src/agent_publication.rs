@@ -1,4 +1,4 @@
-//! Owner-separated redacted observations carried by the existing node publication owner.
+//! Runtime inventory without private configuration or instructions.
 use talos_types::{AgentDefinitionInfo, AgentProviderKind};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

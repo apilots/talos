@@ -1,4 +1,4 @@
-//! Execution-owned durable definition management; no product metadata or launch secrets.
+//! Agent runtime inputs and inventory reads.
 use serde::{Deserialize, Serialize};
 use talos_types::AgentProviderKind;
 

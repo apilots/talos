@@ -90,9 +90,9 @@ impl SqliteExecutionStore {
                      AND o.state IN ('pending','admitted')
                  ), live AS NOT MATERIALIZED (
                     SELECT o.*,a.user_id,t.active_turn_id,t.kind FROM agent_operations o
-                    JOIN agents a ON a.agent_id=o.sender AND NOT a.pending AND NOT a.retired
+                    JOIN agents a ON a.agent_id=o.sender AND NOT a.retired
                     JOIN agents b ON b.agent_id=o.recipient AND b.user_id=a.user_id
-                      AND NOT b.pending AND NOT b.retired AND (a.agent_id=b.agent_id OR a.team_id=b.team_id)
+                      AND NOT b.retired AND (a.agent_id=b.agent_id OR a.team_id=b.team_id)
                     JOIN sessions t ON t.session_key=o.target_session AND t.generation=o.target_generation
                       AND t.user_id=a.user_id AND NOT t.retired AND t.binding_json IS NOT NULL
                     JOIN agent_session_roots r ON r.session_id=t.session_key AND r.agent_id=b.agent_id

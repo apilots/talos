@@ -112,6 +112,10 @@ impl TestDefinitionsRuntime {
                 talos_plugin::PluginStateStore::new(home.join("plugins")),
             ),
         );
+        let mut config = config;
+        crate::agents::AgentDefinitions::load_bindings(&mut config, &store)
+            .await
+            .unwrap();
         let config_lock = std::sync::Arc::new(std::sync::RwLock::new(config.clone()));
         let factory = std::sync::Arc::new(TestAgentFactory {
             config: config_lock.clone(),

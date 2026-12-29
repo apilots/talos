@@ -37,21 +37,6 @@ macro_rules! plugin_environment_method {
 }
 use agent_protocol::managed_files::*;
 impl NodeEnvironment for Manager {
-    fn prepare_successor(
-        &self,
-        context: agent_protocol::EnvironmentContext,
-        params: agent_protocol::AgentDefinitionCreateParams,
-        session_id: String,
-        publish: bool,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<talos_types::AgentDefinitionInfo>> {
-        Box::pin(async move {
-            actor(&context)?;
-            self.agents()?
-                .create_with_primary(params, session_id, publish)
-                .await
-        })
-    }
-
     fn publish_artifact(
         &self,
         context: EnvironmentContext,
@@ -226,42 +211,6 @@ impl NodeEnvironment for Manager {
             actor(&context)?;
             let definitions = self.agents()?;
             definitions.read(context, params).await
-        })
-    }
-
-    fn create_agent_definition(
-        &self,
-        context: EnvironmentContext,
-        params: agent_protocol::AgentDefinitionCreateParams,
-    ) -> AgentFuture<'_, TalosResult<talos_types::AgentDefinitionInfo>> {
-        Box::pin(async move {
-            actor(&context)?;
-            let definitions = self.agents()?;
-            definitions.create(context, params).await
-        })
-    }
-
-    fn update_agent_definition(
-        &self,
-        context: EnvironmentContext,
-        params: agent_protocol::AgentDefinitionUpdateParams,
-    ) -> AgentFuture<'_, TalosResult<talos_types::AgentDefinitionInfo>> {
-        Box::pin(async move {
-            actor(&context)?;
-            let definitions = self.agents()?;
-            definitions.update(context, params).await
-        })
-    }
-
-    fn delete_agent_definition(
-        &self,
-        context: EnvironmentContext,
-        params: agent_protocol::AgentDefinitionDeleteParams,
-    ) -> AgentFuture<'_, TalosResult<()>> {
-        Box::pin(async move {
-            actor(&context)?;
-            let definitions = self.agents()?;
-            definitions.delete(context, params).await
         })
     }
 

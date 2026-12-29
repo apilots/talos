@@ -159,6 +159,8 @@ impl ExecutionManagement {
         let store = Arc::new(store.with_runtime_lease(startup.namespace.clone()));
         store.set_profile_timezone(&config.agent.kernel.timezone)?;
         let data_dir = config.talos_paths().data_dir.clone();
+        let mut config = config.clone();
+        talos_service::agents::AgentDefinitions::load_bindings(&mut config, &store).await?;
         let settings = Arc::new(std::sync::RwLock::new(config.clone()));
         let worktrees = crate::assembly::runtime::build_worktree_service(
             store.clone(),

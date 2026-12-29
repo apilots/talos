@@ -96,8 +96,7 @@ pub(super) async fn resolve(
     let sql = format!(
         "SELECT s.session_key,s.user_id,s.generation,s.project_id,a.agent_id,{provider},
              {TREE_COLUMNS}
-             FROM sessions s LEFT JOIN agents a ON a.pending=0 AND
-             a.conversation_session_id=COALESCE(s.tree_root_session_id,s.session_key)
+             FROM sessions s LEFT JOIN agents a ON a.conversation_session_id=COALESCE(s.tree_root_session_id,s.session_key)
              {join}
              WHERE {filter} AND (? IS NULL OR s.user_id=?)
              AND s.settings IS NOT NULL AND s.retired=0 AND s.read_only=0

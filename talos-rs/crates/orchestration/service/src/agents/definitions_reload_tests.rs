@@ -3,6 +3,7 @@ use crate::agents::ProviderBinder;
 use crate::plugins::PluginManagerService;
 use crate::test_support::harness::{FakeMode, FakeProvider};
 use crate::test_support::turn::run_params;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use talos_config::ExternalAgentLaunchConfig;
 
@@ -81,10 +82,9 @@ impl ReloadTestFixture {
             )
             .await
     }
-    fn publish_agents(&self, keep: &[&str]) {
-        let mut next = self.config.clone();
-        next.agent.agents.retain(|a| keep.contains(&a.id.as_str()));
-        self.definitions.prepare_config(next).unwrap().publish();
+    fn retire(&self, id: &str) {
+        self.definitions
+            .remove_runtime(self.definitions.runtime(id).unwrap());
     }
 }
 
@@ -112,12 +112,6 @@ async fn setup_reload_fixture(agent_ids: &[&str]) -> ReloadTestFixture {
             _: &Config,
             binder: &mut ProviderBinder,
         ) -> TalosResult<AgentRuntime> {
-            if def.name == "INVALID_RELOAD" {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "simulated validation failure",
-                ));
-            }
             let provider = FakeProvider::new(FakeMode::Release);
             self.providers
                 .lock()
@@ -248,7 +242,7 @@ fn make_fake_harness(
 }
 
 #[tokio::test]
-async fn reload_during_active_turn_keeps_unchanged_reuses_live_handle_and_drains_retired_once() {
+async fn retiring_one_runtime_preserves_other_routes_and_drains_once() {
     use talos_agent::AgentRunSettlement;
     let f = setup_reload_fixture(&["alpha", "beta"]).await;
     let alpha_before = f
@@ -273,11 +267,11 @@ async fn reload_during_active_turn_keeps_unchanged_reuses_live_handle_and_drains
     exec.admission.permit.consume().await.unwrap();
     alpha_provider.wait_started().await;
 
-    // 1. Failed reload leaves previous snapshot completely unchanged.
+    // Global configuration changes cannot insert new Agent routes.
     let mut invalid = f.config.clone();
     invalid.agent.agents.push(AgentDefinitionConfig {
         id: "gamma".into(),
-        name: "INVALID_RELOAD".into(),
+        name: "Gamma".into(),
         enabled: true,
         ..Default::default()
     });
@@ -295,8 +289,8 @@ async fn reload_during_active_turn_keeps_unchanged_reuses_live_handle_and_drains
         &beta_before
     ));
 
-    // 2. Valid reload removes alpha while keeping beta unchanged.
-    f.publish_agents(&["beta"]);
+    // Retire alpha while keeping beta unchanged.
+    f.retire("alpha");
     assert!(Arc::ptr_eq(
         &f.harnesses
             .harness(&ProviderInstanceKey::Agent("beta".into()))
@@ -355,28 +349,29 @@ async fn reload_during_active_turn_keeps_unchanged_reuses_live_handle_and_drains
         .unwrap();
     assert_eq!(alpha_provider.shutdown_count.load(Ordering::SeqCst), 1);
 
-    f.publish_agents(&[]);
+    f.retire("beta");
     f.drain(5000).await.unwrap();
     assert_eq!(beta_provider.shutdown_count.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
-async fn reload_releases_each_drained_harness_without_an_explicit_wait() {
+async fn retirement_releases_each_drained_harness_without_an_explicit_wait() {
     let f = setup_reload_fixture(&["alpha"]).await;
     let key = ProviderInstanceKey::Agent("alpha".into());
     for _ in 0..3 {
         let provider = f.provider("alpha");
         let retired = Arc::downgrade(&f.harnesses.harness(&key).unwrap());
-        f.publish_agents(&[]);
+        f.retire("alpha");
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             while retired.upgrade().is_some() {
                 tokio::task::yield_now().await;
             }
         })
         .await
-        .expect("successful reload must release its last Harness reference");
+        .expect("retirement must release its last Harness reference");
         assert_eq!(provider.shutdown_count.load(Ordering::SeqCst), 1);
-        f.publish_agents(&["alpha"]);
+        f.definitions
+            .install_test_binding(f.config.agent.agents[0].clone());
     }
 }
 
@@ -420,14 +415,14 @@ async fn failed_drain_retains_unresolved_instance_and_succeeds_on_retry() {
     let key = ProviderInstanceKey::Agent("alpha".into());
     let retired = Arc::downgrade(&f.harnesses.harness(&key).unwrap());
 
-    f.publish_agents(&["beta"]);
+    f.retire("alpha");
     assert!(f
         .drain(5000)
         .await
         .unwrap_err()
         .is_code(ErrorCode::InternalError));
     assert_eq!(alpha.shutdown_count.load(Ordering::SeqCst), 1);
-    f.publish_agents(&[]);
+    f.retire("beta");
     assert!(f.drain(5000).await.is_err());
     assert_eq!(beta.shutdown_count.load(Ordering::SeqCst), 1);
 
@@ -449,9 +444,9 @@ async fn panic_inside_drain_task_is_not_dropped_by_second_retirement_or_host_shu
         .get("alpha")
         .unwrap()
         .store(true, Ordering::Release);
-    f.publish_agents(&["beta"]);
+    f.retire("alpha");
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    f.publish_agents(&[]);
+    f.retire("beta");
 
     let err = f.drain(5000).await.unwrap_err();
     assert!(
@@ -495,7 +490,7 @@ async fn drain_retired_timeout_borrows_task_without_detaching_or_duplicating() {
     let alpha = f.provider("alpha");
     alpha.block_shutdown.store(true, Ordering::Release);
 
-    f.publish_agents(&[]);
+    f.retire("alpha");
     assert!(f.drain(50).await.unwrap_err().is_code(ErrorCode::Timeout));
     assert_eq!(alpha.shutdown_count.load(Ordering::SeqCst), 0);
     assert!(f.drain(20).await.unwrap_err().is_code(ErrorCode::Timeout));

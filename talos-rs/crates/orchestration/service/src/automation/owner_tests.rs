@@ -10,7 +10,7 @@ use std::sync::RwLock;
 use std::time::Duration;
 use talos_config::{AgentDefinitionConfig, Config, TalosPaths, WorkspaceDefinition};
 use talos_storage::SqliteStorage;
-use talos_store::agent::{AgentStore, SqliteAgentStore};
+use talos_store::agent::SqliteAgentStore;
 use talos_store::project::SqliteProjectStore;
 use talos_store::session::{SessionStore, SqliteSessionStore};
 use talos_types::{AutomationAction, AutomationTurnOrigin, GoalAction};
@@ -98,22 +98,17 @@ async fn seed_session_record(
     };
     if let Some(agent_id) = agent {
         agents
-            .save_binding(
-                &talos_types::AgentRef {
-                    node_id: talos_types::LOCAL_COMPUTER_ID.into(),
-                    agent_id: agent_id.into(),
-                },
-                &agent_protocol::AgentDefinitionObservation {
-                    agent_id: agent_id.into(),
-                    name: "Autonomous Agent".into(),
-                    enabled: true,
-                    provider_kind: talos_types::AgentProviderKind::Kernel,
-                    provider_available: true,
-                    definition_revision: 1,
-                    system: false,
-                    conversation_session_id: Some(id.into()),
-                },
-            )
+            .seed_definitions(&[talos_types::AgentDefinitionInfo {
+                description: String::new(),
+                agent_id: agent_id.into(),
+                name: "Autonomous Agent".into(),
+                enabled: true,
+                provider_kind: talos_types::AgentProviderKind::Kernel,
+                provider_available: true,
+                definition_revision: 1,
+                system: false,
+                conversation_session_id: Some(id.into()),
+            }])
             .await
             .unwrap();
     }

@@ -268,12 +268,8 @@ pub fn validate_agent_id(id: &str) -> TalosResult<()> {
     Ok(())
 }
 
-/// Config-file representation of an Agent definition.
-///
-/// The config layer owns parsing and schema shape. The Harness layer converts
-/// this into an AgentDefinition domain object before building a Provider.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+/// In-memory Agent binding. Serialization is used only for content revisions.
+#[derive(Debug, Clone, Serialize)]
 pub struct AgentDefinitionConfig {
     /// Stable Agent id for dedicated Agent binding and Harness lookup.
     pub id: String,
@@ -357,7 +353,8 @@ pub struct AgentConfig {
     /// Default Kernel Provider settings.
     pub kernel: AgentKernelConfig,
 
-    /// Optional multi-agent definitions. Empty means the default agent is synthesized.
+    /// Active runtime bindings loaded from SQLite, never part of the configuration file.
+    #[serde(skip)]
     pub agents: Vec<AgentDefinitionConfig>,
 }
 

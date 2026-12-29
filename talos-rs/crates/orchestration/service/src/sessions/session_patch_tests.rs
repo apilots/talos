@@ -1,6 +1,5 @@
 use crate::test_support::service_fixture::*;
 use talos_storage::Storage;
-use talos_store::agent::AgentStore;
 
 #[tokio::test]
 async fn personal_conversation_rejects_directory_writes_before_persistence() {
@@ -44,7 +43,8 @@ async fn personal_conversation_rejects_directory_writes_before_persistence() {
     let actor = Actor::regular("member-user");
     storage.execute("INSERT OR IGNORE INTO agent_nodes(node_id,display_name,created_at,updated_at) VALUES('local','Local',0,0)", &[]).await.unwrap();
     talos_store::agent::SqliteAgentStore::new(storage)
-        .observe(&[agent_protocol::AgentDefinitionObservation {
+        .seed_definitions(&[talos_types::AgentDefinitionInfo {
+            description: String::new(),
             agent_id: "agent-a".into(),
             conversation_session_id: Some(session_id.into()),
             name: "Agent".into(),

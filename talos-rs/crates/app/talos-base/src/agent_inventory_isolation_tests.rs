@@ -1,10 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use agent_protocol::AgentDefinitionCreateParams;
 use talos_config::{Config, ProviderModelConfig, TalosPaths};
 use talos_error::{ErrorCode, SessionOwnerKind};
 use talos_service::Actor;
-use talos_store::agent::{AgentStore, SqliteAgentStore};
 use talos_types::{
     AgentAvatar, AgentAvatarColor, AgentAvatarShape, AgentCreateRequest, AgentDeleteRequest,
     AgentListRequest, AgentProviderKind, AgentReadRequest, AgentRef, AgentUpdateRequest, ModelRef,
@@ -59,140 +57,6 @@ async fn open_tui_runtime(config: Config, kind: SessionOwnerKind) -> TalosApplic
     )
     .await
     .unwrap()
-}
-
-async fn pending_claim_count(runtime: &TalosApplicationRuntime) -> i64 {
-    let row = runtime
-        .host
-        .stores
-        .storage
-        .query(
-            "SELECT COUNT(*) AS count FROM agents WHERE pending = 1",
-            &[],
-        )
-        .await
-        .unwrap()
-        .into_iter()
-        .next()
-        .unwrap();
-    row.get_i64("count").unwrap()
-}
-
-#[tokio::test]
-async fn tui_startup_and_refresh_preserve_desktop_name_reservations_and_reject_case_collision() {
-    let home = tempfile::tempdir().unwrap();
-    let config = isolated_home_config(home.path());
-    let desktop = open_desktop_runtime(config.clone()).await;
-    let alice = Actor::regular("alice").with_access_token("alice");
-
-    // Pause Desktop create after reserving "Reviewer" in SQLite before YAML publication.
-    let catalog = SqliteAgentStore::new(desktop.host.stores.storage.clone());
-    let reviewer_ref = AgentRef {
-        node_id: LOCAL_COMPUTER_ID.into(),
-        agent_id: "reviewer".into(),
-    };
-    catalog
-        .reserve_name(&reviewer_ref, "Reviewer")
-        .await
-        .unwrap();
-    assert_eq!(pending_claim_count(&desktop).await, 1);
-
-    // Start TUI (`Cli`) against the same TALOS_HOME and exercise read-only discovery.
-    let tui = open_tui_runtime(config, SessionOwnerKind::Cli).await;
-    tui.service
-        .list_agent_providers(
-            &Actor::auth_disabled(),
-            talos_types::GetNodeRequest {
-                node_id: LOCAL_COMPUTER_ID.into(),
-            },
-        )
-        .await
-        .unwrap();
-    tui.service
-        .list_agents(
-            &Actor::auth_disabled(),
-            AgentListRequest {
-                node_id: Some(LOCAL_COMPUTER_ID.into()),
-                agent_id: None,
-                team_id: None,
-                query: None,
-                cursor: None,
-                limit: Some(50),
-            },
-        )
-        .await
-        .unwrap();
-    tui.execution
-        .as_ref()
-        .unwrap()
-        .environment()
-        .list_agent_definitions(agent_protocol::EnvironmentContext {
-            user_id: alice.user_id.clone(),
-            username: None,
-            workspace_id: None,
-        })
-        .await
-        .unwrap();
-
-    // TUI must never clear Desktop's pending name reservation.
-    assert_eq!(pending_claim_count(&desktop).await, 1);
-
-    // A competing Desktop management request with different casing must be rejected.
-    let err = desktop
-        .service
-        .create_agent(
-            &alice,
-            AgentCreateRequest {
-                agent_ref: AgentRef {
-                    node_id: LOCAL_COMPUTER_ID.into(),
-                    agent_id: "competing-reviewer".into(),
-                },
-                name: "REVIEWER".into(),
-                enabled: true,
-                description: String::new(),
-                provider_kind: AgentProviderKind::Kernel,
-                avatar: AgentAvatar::Preset {
-                    shape: AgentAvatarShape::Orbit,
-                    color: AgentAvatarColor::Blue,
-                },
-                model_selection: None,
-                team_id: None,
-            },
-        )
-        .await
-        .unwrap_err();
-    assert!(
-        err.is_code(ErrorCode::Conflict),
-        "expected Conflict, got {err:?}"
-    );
-    assert_eq!(pending_claim_count(&desktop).await, 1);
-
-    // The original creator can still finish publishing its reserved name.
-    let created = desktop
-        .service
-        .create_agent(
-            &alice,
-            AgentCreateRequest {
-                agent_ref: reviewer_ref,
-                name: "Reviewer".into(),
-                enabled: true,
-                description: "Original owner".into(),
-                provider_kind: AgentProviderKind::Kernel,
-                avatar: AgentAvatar::Preset {
-                    shape: AgentAvatarShape::Orbit,
-                    color: AgentAvatarColor::Blue,
-                },
-                model_selection: None,
-                team_id: None,
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(created.summary.name, "Reviewer");
-    assert_eq!(pending_claim_count(&desktop).await, 0);
-
-    tui.shutdown().await.unwrap();
-    desktop.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -337,7 +201,7 @@ async fn stale_tui_snapshot_never_hides_or_overwrites_newly_published_desktop_ag
         .stores
         .storage
         .query(
-            "SELECT user_id, retired, revision FROM agents WHERE agent_id = 'reviewer' AND pending = 0",
+            "SELECT user_id, retired, revision FROM agents WHERE agent_id = 'reviewer'",
             &[],
         )
         .await
@@ -355,7 +219,7 @@ async fn stale_tui_snapshot_never_hides_or_overwrites_newly_published_desktop_ag
 }
 
 #[tokio::test]
-async fn interrupted_management_writes_recover_across_restart_preserving_deletions() {
+async fn desktop_restart_restores_definitions_and_preserves_deletions() {
     let home = tempfile::tempdir().unwrap();
     let config = isolated_home_config(home.path());
     let alice = Actor::regular("alice").with_access_token("alice");
@@ -380,7 +244,7 @@ async fn interrupted_management_writes_recover_across_restart_preserving_deletio
         agent_options: None,
     };
 
-    {
+    let draft = {
         let desktop = open_desktop_runtime(config.clone()).await;
         let created_deleted = desktop
             .service
@@ -392,8 +256,8 @@ async fn interrupted_management_writes_recover_across_restart_preserving_deletio
                     enabled: true,
                     description: String::new(),
                     provider_kind: AgentProviderKind::Kernel,
-                    avatar: updated_avatar,
-                    model_selection: Some(model_selection),
+                    avatar: updated_avatar.clone(),
+                    model_selection: Some(model_selection.clone()),
                     team_id: None,
                 },
             )
@@ -411,49 +275,30 @@ async fn interrupted_management_writes_recover_across_restart_preserving_deletio
             .await
             .unwrap();
 
-        let catalog = SqliteAgentStore::new(desktop.host.stores.storage.clone());
-        let environment = desktop
+        let path = config.source_path();
+        let original = std::fs::read(&path).unwrap();
+        let draft = desktop
             .service
-            .local_execution_environment(&alice, LOCAL_COMPUTER_ID)
-            .await
-            .unwrap();
-        let ctx = agent_protocol::EnvironmentContext {
-            user_id: alice.user_id.clone(),
-            username: None,
-            workspace_id: None,
-        };
-
-        // Simulate crash mid-write before background inventory watcher can reconcile.
-        if let Some(task) = desktop.host.agent_inventory.lock().await.take() {
-            task.abort();
-        }
-
-        // Leave one published definition pending. Service tests cover the full recovery matrix.
-        catalog.reserve_name(&draft_ref, "Draft Bot").await.unwrap();
-        environment
-            .create_agent_definition(
-                ctx,
-                AgentDefinitionCreateParams {
-                    agent_id: draft_ref.agent_id.clone(),
+            .create_agent(
+                &alice,
+                AgentCreateRequest {
+                    agent_ref: draft_ref.clone(),
                     name: "Draft Bot".into(),
                     enabled: true,
-                    description: "Created in YAML before crash".into(),
+                    description: "Draft notes".into(),
                     provider_kind: AgentProviderKind::Kernel,
+                    avatar: updated_avatar.clone(),
+                    model_selection: Some(model_selection.clone()),
+                    team_id: None,
                 },
             )
             .await
             .unwrap();
-
-        assert_eq!(pending_claim_count(&desktop).await, 1);
-
+        assert_eq!(std::fs::read(&path).unwrap(), original);
         desktop.shutdown().await.unwrap();
-    }
-
-    // Restart the management runtime (Desktop); startup reconciles SQLite catalog & recovers writes.
-    let reloaded_config = config.reload().unwrap();
-    let restarted = open_desktop_runtime(reloaded_config).await;
-    assert_eq!(pending_claim_count(&restarted).await, 0);
-
+        draft
+    };
+    let restarted = open_desktop_runtime(config.reload().unwrap()).await;
     let draft_after = restarted
         .service
         .read_agent(
@@ -464,14 +309,17 @@ async fn interrupted_management_writes_recover_across_restart_preserving_deletio
         )
         .await
         .unwrap();
-    assert_eq!(draft_after.summary.name, "Draft Bot");
+    assert_eq!(draft_after.definition, draft.definition);
+    assert_eq!(draft_after.summary.metadata, draft.summary.metadata);
+    assert_eq!(draft_after.summary.team_id, draft.summary.team_id);
+    assert_eq!(draft_after.summary.role, draft.summary.role);
     // Explicit deletion stays retired and cleared after management restart.
     let retired_row = restarted
         .host
         .stores
         .storage
         .query(
-            "SELECT retired, user_id, revision FROM agents WHERE agent_id = 'retired-bot' AND pending = 0",
+            "SELECT retired, user_id, revision FROM agents WHERE agent_id = 'retired-bot'",
             &[],
         )
         .await
