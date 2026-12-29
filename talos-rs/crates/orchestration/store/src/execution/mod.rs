@@ -60,7 +60,7 @@ fn complete_identity(scope: &AgentSessionContext) -> bool {
             .is_none_or(|id| !id.trim().is_empty())
 }
 
-pub const EXECUTION_ACTIVATION: &str = "PRAGMA user_version = 6;";
+pub const EXECUTION_ACTIVATION: &str = "PRAGMA user_version = 7;";
 pub const EXECUTION_SCHEMA: &str = concat!(
     include_str!("../../../../../../conf/migrations/sqlite/0001_init.sql"),
     include_str!("../../../../../../conf/migrations/sqlite/0002_session_artifacts.sql"),
@@ -68,6 +68,7 @@ pub const EXECUTION_SCHEMA: &str = concat!(
     include_str!("../../../../../../conf/migrations/sqlite/0004_session_kind.sql"),
     include_str!("../../../../../../conf/migrations/sqlite/0005_agent_teams.sql"),
     include_str!("../../../../../../conf/migrations/sqlite/0006_worktree_receipts.sql"),
+    include_str!("../../../../../../conf/migrations/sqlite/0007_agent_definitions.sql"),
 );
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -121,6 +122,36 @@ impl BindingCheck {
 }
 
 impl SqliteExecutionStore {
+    /// Read active Agent routes, including disabled Agents with existing Sessions.
+    pub async fn agent_definitions(
+        &self,
+    ) -> TalosResult<Vec<(agent_protocol::AgentDefinitionCreateParams, String)>> {
+        let rows = sqlx::query_as::<_, (String, String, bool, String, String, String)>(
+            "SELECT agent_id,name,enabled,description,provider_kind,conversation_session_id
+             FROM agents WHERE retired=0 AND system=0 AND conversation_session_id IS NOT NULL
+             ORDER BY rowid",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| TalosError::internal_with_source("Load Agent definitions.", error))?;
+        rows.into_iter()
+            .map(
+                |(agent_id, name, enabled, description, provider, session)| {
+                    Ok((
+                        agent_protocol::AgentDefinitionCreateParams {
+                            agent_id,
+                            name,
+                            enabled,
+                            description,
+                            provider_kind: talos_types::AgentProviderKind::parse(&provider)?,
+                        },
+                        session,
+                    ))
+                },
+            )
+            .collect()
+    }
+
     /// Retain the runtime's namespace locks across store clones and detached Turn tasks.
     pub fn with_runtime_lease(mut self, lease: std::sync::Arc<dyn Send + Sync>) -> Self {
         // Once published, even the original initializer is a runtime writer;

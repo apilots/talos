@@ -157,43 +157,16 @@ pub struct EffectiveWorkspace {
 }
 
 impl crate::Config {
-    /// Resolve an admitted binding against the current layout after a Workspace move.
-    /// A removed Agent must never fall back to the wider User workspace.
-    pub fn resolve_bound_workspace(
-        &self,
-        workspace: &EffectiveWorkspace,
-        bound_agent_id: Option<&str>,
-    ) -> TalosResult<EffectiveWorkspace> {
-        let Some(agent_id) = bound_agent_id else {
-            return self.resolve_workspace(&workspace.workspace_id, &workspace.user_id);
-        };
-        let definition = self
-            .agent
-            .agents
-            .iter()
-            .find(|definition| definition.id.trim() == agent_id)
-            .ok_or_else(TalosError::authorization_denied)?;
-        self.resolve_scoped_agent_workspace(
-            &workspace.workspace_id,
-            &workspace.user_id,
-            agent_id,
-            definition.workspace_scope,
-        )
-    }
-
     /// Resolve workspace layout for a validated Agent definition.
-    pub fn resolve_scoped_agent_workspace(
+    pub fn resolve_agent_workspace(
         &self,
         workspace_id: &str,
         user_id: &str,
         agent_id: &str,
-        scope: crate::AgentWorkspaceScope,
     ) -> TalosResult<EffectiveWorkspace> {
         let mut workspace = self.resolve_workspace(workspace_id, user_id)?;
-        if scope == crate::AgentWorkspaceScope::Agent {
-            crate::validate_agent_id(agent_id)?;
-            workspace.root = workspace.root.join("agents").join(agent_id);
-        }
+        crate::validate_agent_id(agent_id)?;
+        workspace.root = workspace.root.join("agents").join(agent_id);
         Ok(workspace)
     }
 }

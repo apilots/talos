@@ -55,25 +55,4 @@ impl InstanceHarnesses {
             .expect("InstanceHarnesses lock poisoned");
         *guard = next;
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn remove_if_same(
-        &self,
-        key: &ProviderInstanceKey,
-        expected: &Arc<dyn AgentHarness>,
-    ) -> bool {
-        let mut guard = self
-            .harnesses
-            .write()
-            .expect("InstanceHarnesses lock poisoned");
-        let matches = guard
-            .get(key)
-            .is_some_and(|current| Arc::ptr_eq(current, expected));
-        if matches {
-            let mut next = (**guard).clone();
-            next.remove(key);
-            *guard = Arc::new(next);
-        }
-        matches
-    }
 }

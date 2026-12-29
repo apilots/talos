@@ -1,15 +1,11 @@
 //! Thin product capability adapter for personal Computers and single-node Server storage.
 use super::ComputerManagement;
 use crate::Actor;
-use agent_protocol::{AgentDefinitionObservation, KeyedLocks};
+use agent_protocol::KeyedLocks;
 use std::sync::{Arc, RwLock};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::{
-    agent::AgentStore,
-    node::{
-        ListNodesParams, NodeListScope, NodeRecord, NodeStore, RenameNodeParams,
-        SetNodeStatusParams,
-    },
+use talos_store::node::{
+    ListNodesParams, NodeListScope, NodeRecord, NodeStore, RenameNodeParams, SetNodeStatusParams,
 };
 use talos_types::*;
 
@@ -27,7 +23,6 @@ enum ProductNodes {
     },
     Local {
         store: Arc<dyn NodeStore>,
-        agent_catalog: Option<Arc<dyn AgentStore>>,
         management: Arc<RwLock<Option<Arc<dyn ComputerManagement>>>>,
         #[cfg(any(test, feature = "test-support"))]
         test_available_nodes: Arc<RwLock<std::collections::HashSet<String>>>,
@@ -51,21 +46,12 @@ impl NodeAccess {
         Self {
             kind: ProductNodes::Local {
                 store,
-                agent_catalog: None,
                 management: Default::default(),
                 #[cfg(any(test, feature = "test-support"))]
                 test_available_nodes: Default::default(),
             },
             admission,
         }
-    }
-
-    #[must_use]
-    pub fn with_agent_catalog_store(mut self, catalog: Arc<dyn AgentStore>) -> Self {
-        if let ProductNodes::Local { agent_catalog, .. } = &mut self.kind {
-            *agent_catalog = Some(catalog);
-        }
-        self
     }
 
     pub fn is_local(&self) -> bool {
@@ -79,23 +65,6 @@ impl NodeAccess {
                 .get(LOCAL_COMPUTER_ID)
                 .await?
                 .map(NodeRecord::into_info)),
-        }
-    }
-
-    pub async fn observe_agent_inventory(
-        &self,
-        observations: &[AgentDefinitionObservation],
-    ) -> TalosResult<()> {
-        match &self.kind {
-            ProductNodes::Local {
-                agent_catalog: Some(catalog),
-                ..
-            } => catalog.observe(observations).await,
-            ProductNodes::Local {
-                agent_catalog: None,
-                ..
-            }
-            | ProductNodes::Computer { .. } => Err(unavailable()),
         }
     }
 

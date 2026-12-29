@@ -35,7 +35,7 @@ def checksum(path):
 
 def resources(db, source, stage, result):
     pending = result["pending"]
-    result.update(projects={}, agents={}, file_owners={})
+    result.update(projects={}, file_owners={})
     for project in db.execute("SELECT * FROM prod.projects ORDER BY id"):
         remote = project["execution_node_id"] != "embedded"
         result["projects"][project["project_id"]] = dict(
@@ -401,35 +401,6 @@ def acp_binding(db, source, session, entry):
 
 
 def relationships(db, result):
-    for agent in db.execute(
-        "SELECT * FROM prod.agent_definition_observations WHERE node_id='embedded'"
-    ):
-        key = agent["conversation_session_id"] or None
-        result["agents"][agent["agent_id"]] = dict(
-            conversation_session=key,
-            system=bool(agent["system"]),
-            provider=agent["provider_kind"],
-        )
-        owner = db.execute(
-            "SELECT user_id FROM sessions WHERE session_key=?", (key,)
-        ).fetchone()
-        if key and not owner:
-            result["pending"].append("agent:" + agent["agent_id"])
-            continue
-        db.execute(
-            "INSERT INTO agents(agent_id,user_id,conversation_session_id,name_key,system,retired,created_at,updated_at) "
-            "VALUES(?,?,?,lower(trim(?)),?,?,?,?)",
-            (
-                agent["agent_id"],
-                owner[0] if owner else "",
-                key,
-                "" if agent["system"] else agent["name"],
-                agent["system"],
-                agent["retired"],
-                agent["created_at"],
-                agent["observed_at"],
-            ),
-        )
     children = db.execute("""
         SELECT p.*,s.provider_kind FROM prod.sessions p JOIN sessions s USING(session_key)
         WHERE length(p.parent_session_id)>0 ORDER BY p.id""")

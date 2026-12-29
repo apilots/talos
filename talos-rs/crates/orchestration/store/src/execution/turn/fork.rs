@@ -373,7 +373,7 @@ async fn ensure_forkable_source(
     .map_err(database_error)?;
     if has_agents_table {
         let bound_to_agent: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM agents WHERE pending=0 AND conversation_session_id=?)",
+            "SELECT EXISTS(SELECT 1 FROM agents WHERE conversation_session_id=?)",
         )
         .bind(session_id)
         .fetch_one(&mut *conn)

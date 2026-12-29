@@ -74,7 +74,7 @@ impl SqliteExecutionStore {
         let input: Option<String> = sqlx::query_scalar(
             "SELECT json_extract(a.request_json,'$.params.input') FROM turn_admissions a
              JOIN sessions s ON s.session_key=a.session_id AND s.generation=a.generation
-             JOIN agents g ON g.conversation_session_id=s.session_key AND g.pending=0 AND g.retired=0
+             JOIN agents g ON g.conversation_session_id=s.session_key AND g.retired=0
              JOIN primary_user_inputs u ON u.session_id=a.session_id AND u.generation=a.generation
                AND u.turn_id=a.turn_id AND u.event_offset BETWEEN a.first_offset AND a.last_offset
              WHERE g.agent_id=? AND s.kind='primary' AND a.session_id=? AND a.turn_id=?
@@ -163,9 +163,9 @@ impl SqliteExecutionStore {
             }
         }
         let peers = sqlx::query_as(
-            "SELECT b.agent_id,b.name_key,b.role FROM agents a JOIN agents b USING(user_id,team_id)
-             WHERE a.agent_id=? AND NOT a.pending AND NOT a.retired AND a.user_id<>''
-               AND NOT b.pending AND NOT b.retired AND NOT b.system
+            "SELECT b.agent_id,b.name,b.role FROM agents a JOIN agents b USING(user_id,team_id)
+             WHERE a.agent_id=? AND NOT a.retired AND a.user_id<>''
+               AND NOT b.retired AND NOT b.system
                AND b.conversation_session_id IS NOT NULL AND b.role IS NOT NULL AND a.agent_id<>b.agent_id
              ORDER BY b.role,b.agent_id LIMIT 64",
         )

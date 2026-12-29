@@ -12,7 +12,6 @@ use crate::{
     WorktreeConfig,
 };
 
-mod agent_definitions;
 mod agent_providers;
 mod memory;
 pub use memory::InMemoryLlmConfigStore;

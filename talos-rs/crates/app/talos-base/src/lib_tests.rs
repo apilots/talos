@@ -7,9 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(all(feature = "server", feature = "relay-client"))]
 use std::sync::Arc;
-use talos_config::{
-    AgentDefinitionConfig, AgentProviderConfig, Config, ProviderModelConfig, TalosPaths,
-};
+use talos_config::{Config, ProviderModelConfig, TalosPaths};
 use tokio::time::Duration;
 
 #[path = "upload_process_test.rs"]
@@ -331,114 +329,6 @@ fn runtime_config_rejects_invalid_profile_usage_retention() {
     assert!(error
         .to_string()
         .contains("profile_usage_retention.retention_days"));
-}
-
-#[tokio::test]
-async fn application_runtime_registers_configured_default_agent() {
-    let mut config = Config::default();
-    let workspace = isolate_runtime_workspace(&mut config, "runtime-agent");
-    config.gateway.auth = false;
-    config.storage.connection_string = ":memory:".to_string();
-    config.llm.model = "global-model".to_string();
-    config.llm.anthropic.models = vec![provider_model("global-model")];
-    config.agent.agents = vec![AgentDefinitionConfig {
-        conversation_session_id: None,
-        workspace_scope: Default::default(),
-        id: "reviewer".to_string(),
-        name: "Reviewer".to_string(),
-        enabled: true,
-        description: Some("Review agent".to_string()),
-        provider: Some(AgentProviderConfig::Kernel {
-            kernel: Box::new(config.agent.kernel.clone()),
-        }),
-    }];
-
-    let runtime = build_application_runtime_with_migration_dir(config, &test_migrations_dir())
-        .await
-        .expect("runtime should build with configured agent");
-
-    runtime
-        .service
-        .ensure_new_session_eligible(
-            &talos_service::Actor::regular("user"),
-            talos_types::AgentProviderKind::Kernel,
-            Some("reviewer"),
-            None,
-        )
-        .await
-        .expect("configured agent should be eligible for new sessions");
-    runtime.shutdown().await.unwrap();
-    let _ = fs::remove_dir_all(workspace);
-}
-
-#[tokio::test]
-async fn application_runtime_checks_agent_eligibility_explicitly() {
-    let mut config = Config::default();
-    let workspace = isolate_runtime_workspace(&mut config, "runtime-disabled-agent");
-    config.gateway.auth = false;
-    config.storage.connection_string = ":memory:".to_string();
-    config.llm.model = "global-model".to_string();
-    config.llm.anthropic.models = vec![provider_model("global-model")];
-    config.agent.agents = vec![
-        AgentDefinitionConfig {
-            conversation_session_id: None,
-            workspace_scope: Default::default(),
-            id: "disabled".to_string(),
-            name: "Disabled".to_string(),
-            enabled: false,
-            description: None,
-            provider: None,
-        },
-        AgentDefinitionConfig {
-            conversation_session_id: None,
-            workspace_scope: Default::default(),
-            id: "enabled".to_string(),
-            name: "Enabled".to_string(),
-            enabled: true,
-            description: None,
-            provider: Some(AgentProviderConfig::Kernel {
-                kernel: Box::new(config.agent.kernel.clone()),
-            }),
-        },
-    ];
-
-    let runtime = build_application_runtime_with_migration_dir(config, &test_migrations_dir())
-        .await
-        .expect("runtime should build with enabled agent");
-
-    runtime
-        .service
-        .ensure_new_session_eligible(
-            &talos_service::Actor::regular("user"),
-            talos_types::AgentProviderKind::Kernel,
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    runtime
-        .service
-        .ensure_new_session_eligible(
-            &talos_service::Actor::regular("user"),
-            talos_types::AgentProviderKind::Kernel,
-            Some("enabled"),
-            None,
-        )
-        .await
-        .unwrap();
-    let err = runtime
-        .service
-        .ensure_new_session_eligible(
-            &talos_service::Actor::regular("user"),
-            talos_types::AgentProviderKind::Kernel,
-            Some("disabled"),
-            None,
-        )
-        .await
-        .unwrap_err();
-    assert!(err.is_code(talos_error::ErrorCode::Conflict));
-    runtime.shutdown().await.unwrap();
-    let _ = fs::remove_dir_all(workspace);
 }
 
 #[cfg(feature = "server")]

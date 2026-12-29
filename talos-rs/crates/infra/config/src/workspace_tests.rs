@@ -44,12 +44,7 @@ fn resolves_anonymous_as_a_regular_persistent_user_scope() {
 fn agent_binds_complete_workspace_below_the_user_container() {
     let mut config = crate::Config::default().with_runtime_paths(paths());
     let admitted = config
-        .resolve_scoped_agent_workspace(
-            DEFAULT_WORKSPACE_ID,
-            "alice",
-            "reviewer",
-            crate::AgentWorkspaceScope::Agent,
-        )
+        .resolve_agent_workspace(DEFAULT_WORKSPACE_ID, "alice", "reviewer")
         .unwrap();
     assert_eq!(
         admitted,
@@ -61,40 +56,12 @@ fn agent_binds_complete_workspace_below_the_user_container() {
     );
 
     config.workspaces.definitions[0].root_prefix = "moved".into();
-    config.agent.agents = vec![crate::AgentDefinitionConfig {
-        id: "reviewer".into(),
-        workspace_scope: crate::AgentWorkspaceScope::Agent,
-        ..Default::default()
-    }];
     let current = config
-        .resolve_bound_workspace(&admitted, Some("reviewer"))
+        .resolve_agent_workspace(&admitted.workspace_id, &admitted.user_id, "reviewer")
         .unwrap();
     assert_eq!(
         current.root,
         paths().talos_home.join("moved/alice/agents/reviewer")
-    );
-    config.agent.agents.clear();
-    assert!(config
-        .resolve_bound_workspace(&admitted, Some("reviewer"))
-        .unwrap_err()
-        .is_code(ErrorCode::PermissionDenied));
-}
-
-#[test]
-fn existing_default_agent_retains_the_user_workspace_binding() {
-    let mut config = crate::Config::default().with_runtime_paths(paths());
-    config.agent.agents = vec![crate::AgentDefinitionConfig {
-        id: "default".into(),
-        ..Default::default()
-    }];
-    let user = config
-        .resolve_workspace(DEFAULT_WORKSPACE_ID, "alice")
-        .unwrap();
-    assert_eq!(
-        config
-            .resolve_bound_workspace(&user, Some("default"))
-            .unwrap(),
-        user
     );
 }
 
