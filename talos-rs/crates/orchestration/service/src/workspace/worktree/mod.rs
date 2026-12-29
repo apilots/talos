@@ -38,6 +38,8 @@ impl WorktreeControl for WorktreeService {
 }
 
 #[cfg(test)]
+mod inventory_edge_tests;
+#[cfg(test)]
 mod inventory_tests;
 #[cfg(test)]
 mod worktree_tests;

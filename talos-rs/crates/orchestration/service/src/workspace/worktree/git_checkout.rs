@@ -291,8 +291,30 @@ impl TalosService {
                 "Worktree management is unavailable on this Computer.",
             )
         })?;
+        let canonical = super::target::canonicalize_existing_ancestor(&request.checkout)
+            .await
+            .unwrap_or_else(|_| request.checkout.clone());
+        let session_ids: Vec<String> = worktrees
+            .store
+            .list_worktree_bindings()
+            .await?
+            .into_iter()
+            .filter(|row| {
+                row.binding.checkout_root == canonical
+                    || row.binding.checkout_root == request.checkout
+            })
+            .map(|row| row.session_id)
+            .collect();
+        let unbound_directories = self
+            .sessions
+            .session_unbound_directories(&session_ids)
+            .await?;
         worktrees
-            .remove_inventory_checkout(&request.checkout, request.merged_into.as_deref())
+            .remove_inventory_checkout(
+                &request.checkout,
+                request.merged_into.as_deref(),
+                &unbound_directories,
+            )
             .await
     }
 }

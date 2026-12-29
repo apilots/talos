@@ -91,6 +91,7 @@ impl WorktreeService {
         &self,
         checkout: &Path,
         merged_into: Option<&str>,
+        unbound_directories: &HashMap<String, PathBuf>,
     ) -> TalosResult<WorktreeInventoryRemoveResponse> {
         if !checkout.is_absolute() {
             return Err(TalosError::new(
@@ -104,7 +105,9 @@ impl WorktreeService {
             .await
             .map_err(super::path_error)?;
         if !exists {
-            return self.remove_missing_inventory_checkout(checkout).await;
+            return self
+                .remove_missing_inventory_checkout(checkout, unbound_directories)
+                .await;
         }
 
         let canonical = tokio::fs::canonicalize(checkout)
@@ -121,7 +124,7 @@ impl WorktreeService {
         self.ensure_checkout_inactive(&binding.checkout_root, checkout)
             .await?;
         let unbinds = self
-            .prepare_inventory_unbinds(&binding.checkout_root, checkout)
+            .prepare_inventory_unbinds(&binding.checkout_root, checkout, unbound_directories)
             .await?;
 
         let branch_raw = git(&binding.checkout_root, &["branch", "--show-current"]).await?;
@@ -167,13 +170,16 @@ impl WorktreeService {
     async fn remove_missing_inventory_checkout(
         &self,
         checkout: &Path,
+        unbound_directories: &HashMap<String, PathBuf>,
     ) -> TalosResult<WorktreeInventoryRemoveResponse> {
         let canonical = super::target::canonicalize_existing_ancestor(checkout)
             .await
             .unwrap_or_else(|_| checkout.to_path_buf());
         let bindings = self.store.list_worktree_bindings().await?;
         self.ensure_checkout_inactive(&canonical, checkout).await?;
-        let unbinds = self.prepare_inventory_unbinds(&canonical, checkout).await?;
+        let unbinds = self
+            .prepare_inventory_unbinds(&canonical, checkout, unbound_directories)
+            .await?;
 
         let mut metadata_targets: Vec<(PathBuf, PathBuf, PathBuf)> = Vec::new();
         let mut seen_metadata = BTreeSet::new();
@@ -206,6 +212,12 @@ impl WorktreeService {
                     metadata_targets.push(target);
                 }
             }
+            if metadata_targets.len() > 1 {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "The missing worktree path matches multiple repositories and cannot be removed safely.",
+                ));
+            }
         }
 
         if unbinds.is_empty() && metadata_targets.is_empty() {
@@ -232,6 +244,7 @@ impl WorktreeService {
         &self,
         checkout_root: &Path,
         requested: &Path,
+        unbound_directories: &HashMap<String, PathBuf>,
     ) -> TalosResult<Vec<(WorktreeBindingRow, Option<NativeMove>)>> {
         let bindings = self.store.list_worktree_bindings().await?;
         let mut planned = Vec::new();
@@ -258,11 +271,21 @@ impl WorktreeService {
                             "Cannot remove a worktree while an external Agent session is attached. Switch or unbind that session first.",
                         ));
                     } else {
+                        let target_dir =
+                            unbound_directories.get(&row.session_id).ok_or_else(|| {
+                                TalosError::new(
+                                    ErrorCode::Conflict,
+                                    "Cannot determine the original directory for the attached Agent session.",
+                                )
+                            })?;
+                        let restored_cwd = tokio::fs::canonicalize(target_dir)
+                            .await
+                            .map_err(super::path_error)?;
                         let mut next = prior.clone();
                         next.fresh = true;
                         next.moving_to = None;
                         next.revision += 1;
-                        next.cwd = scope.workspace.root.clone();
+                        next.cwd = restored_cwd;
                         let provider = provider_id(scope.provider_kind)
                             .ok_or_else(TalosError::authorization_denied)?;
                         Some(NativeMove {
@@ -347,10 +370,7 @@ impl WorktreeService {
         let mut discovered: BTreeMap<PathBuf, DiscoveredWorktree> = BTreeMap::new();
         let mut repo_root: Option<PathBuf> = None;
 
-        if tokio::fs::try_exists(common)
-            .await
-            .map_err(super::path_error)?
-        {
+        if matches!(tokio::fs::try_exists(common).await, Ok(true)) {
             if let Ok(output) = git(
                 common,
                 &["--git-dir=.", "worktree", "list", "--porcelain", "-z"],
@@ -379,9 +399,9 @@ impl WorktreeService {
                         continue;
                     };
                     let raw = PathBuf::from(raw_path);
-                    let exists = tokio::fs::try_exists(&raw)
-                        .await
-                        .map_err(super::path_error)?;
+                    let Ok(exists) = tokio::fs::try_exists(&raw).await else {
+                        continue;
+                    };
                     let checkout = if exists {
                         tokio::fs::canonicalize(&raw).await.unwrap_or(raw)
                     } else {
@@ -422,9 +442,9 @@ impl WorktreeService {
             for row in rows {
                 let checkout = row.binding.checkout_root.clone();
                 if !discovered.contains_key(&checkout) {
-                    let exists = tokio::fs::try_exists(&checkout)
-                        .await
-                        .map_err(super::path_error)?;
+                    let Ok(exists) = tokio::fs::try_exists(&checkout).await else {
+                        continue;
+                    };
                     discovered.insert(
                         checkout.clone(),
                         DiscoveredWorktree {
