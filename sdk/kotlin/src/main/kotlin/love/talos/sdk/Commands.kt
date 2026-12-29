@@ -36,9 +36,10 @@ internal class ComputerCommands(private val http: Transport) : CommandsGateway {
         return "v1/sessions/${http.segment(id)}"
     }
 
-    private fun checked(response: JsonObject, id: String, project: String?): JsonObject {
+    private fun checked(response: JsonObject, id: String, project: String?, receipt: Boolean = false): JsonObject {
         val row = response.obj("session")
-        if (row.required("userId") != http.userId || row.required("nodeId") != node ||
+        val owner = row.required("nodeId")
+        if (row.required("userId") != http.userId || (owner != node && !(receipt && owner == "local")) ||
             row.required("id") != id || row.required("sessionKind") != "standard" ||
             (row["boundAgentId"] ?: JsonNull) != JsonNull ||
             (row["projectId"] ?: JsonNull) != JsonPrimitive(project)) fail(FORBIDDEN)
@@ -49,6 +50,11 @@ internal class ComputerCommands(private val http: Transport) : CommandsGateway {
         // A stale screen or changed project must never mutate a different session.
         val path = path(sessionId)
         checked(http.get(path, mapOf("passive" to "true")), sessionId, projectId)
-        checked(http.post("$path/${action.name.lowercase()}"), sessionId, projectId)
+        val result = checked(http.post("$path/${action.name.lowercase()}"), sessionId, projectId, receipt = true)
+        // Context mutations return the Gateway-local alias. Confirm through the routed
+        // read before reporting success, without replaying the mutation.
+        if (result.required("nodeId") != node) {
+            checked(http.get(path, mapOf("passive" to "true")), sessionId, projectId)
+        }
     }
 }

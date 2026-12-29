@@ -11,14 +11,18 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import love.talos.account.AccountPhase
 import love.talos.account.AccountScreen
 import love.talos.home.HomeScreen
+import love.talos.home.HomeBrowseState
 import love.talos.home.HomeSource
 import love.talos.home.ProjectState
 import love.talos.home.ComputerChooser
@@ -57,8 +61,13 @@ class MainActivity : ComponentActivity() {
                 val account by model.account.collectAsStateWithLifecycle()
                 val workspace by model.workspace.collectAsStateWithLifecycle()
                 val owner = workspace
-                if (owner == null) AccountScreen(account, model::perform)
+                if (owner == null || account.phase != AccountPhase.Directory) AccountScreen(account, model::perform)
                 else key(owner) {
+                    if (account.refreshing) {
+                        Dialog({}, DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)) {
+                            androidx.compose.material3.CircularProgressIndicator()
+                        }
+                    }
                     Sessions(owner, account.computers, account.username.orEmpty(), model::computers) { model.logout() }
                 }
             }
@@ -119,8 +128,9 @@ private fun Sessions(root: Workspace, directory: List<AccountComputer>, username
             }
         }
     }
+    val browse = remember(root, combined, if (combined) null else owner) { HomeBrowseState() }
     key(owner) {
-        SessionDestination(owner, username, switch, logout, combined, hosts, peers, failures, choice, sectionState,
+        SessionDestination(owner, username, switch, logout, browse, combined, hosts, peers, failures, choice, sectionState,
             { choice = it; requested = null }, { selected = it }, { combined = it },
             { requested = it; refresh++ })
     }
@@ -129,7 +139,7 @@ private fun Sessions(root: Workspace, directory: List<AccountComputer>, username
 @Composable
 private fun SessionDestination(
     owner: Workspace, username: String, switch: () -> Unit, logout: () -> Unit,
-    combined: Boolean, hosts: List<AccountComputer>, peers: Map<String, Workspace>, failures: Map<String, Boolean>,
+    browse: HomeBrowseState, combined: Boolean, hosts: List<AccountComputer>, peers: Map<String, Workspace>, failures: Map<String, Boolean>,
     choice: Choose?, sectionState: MutableState<Section>, choose: (Choose?) -> Unit, select: (String) -> Unit, combine: (Boolean) -> Unit, reload: (String?) -> Unit,
 ) {
     val list by owner.list.collectAsStateWithLifecycle()
@@ -193,7 +203,7 @@ private fun SessionDestination(
                 profile = { section = Section.ACCOUNT },
                 teams = { if (aggregate) choose(Choose.TEAMS) else section = Section.TEAMS },
                 workspace = { if (aggregate) choose(Choose.WORKSPACE) else section = Section.WORKSPACE },
-                sources = if (aggregate) sources else null, computerId = owner.computer.id, containsMessage = owner::containsMessage)
+                sources = if (aggregate) sources else null, computerId = owner.computer.id, containsMessage = owner::containsMessage, browse = browse)
         }
     } else {
         BackHandler { owner.back() }

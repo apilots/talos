@@ -10,21 +10,28 @@ class TeamTranscriptTest {
         val snapshot = Snapshot(emptyList(), null, false, false, false, teamReceipts = listOf(
             first, first.copy(kind = "reply", text = "@other", agentIds = listOf("other")),
             first.copy(kind = "activity", turnId = "later", agentIds = listOf("peer", "another")),
+            first.copy(id = "next", turnId = "later", requestId = "second", agentIds = listOf("peer")),
             first.copy(requestId = "", agentIds = listOf("other")),
         ))
         val links = snapshot.teamLinks("me")
-        assertEquals(listOf("peer", "another"), links.flatMap { it.contacts }.map { it.peer })
+        assertEquals(listOf("r" to "peer", "r" to "another", "second" to "peer"),
+            links.flatMap { it.contacts }.map { it.request to it.peer })
         assertEquals(listOf("f"), links.flatMap { it.files }.map { it.id })
         val contact = links.first().contacts.single()
-        assertTrue(contact.includes("me", TeamMessage("peer", "me", "reply")))
-        assertTrue(contact.includes("me", TeamMessage("me", "peer", "question")))
-        assertFalse(contact.includes("me", TeamMessage("peer", "another", "private")))
+        assertTrue(contact.includes(TeamMessage("peer", "me", "reply")))
+        assertTrue(contact.includes(TeamMessage("me", "peer", "question")))
+        assertFalse(contact.includes(TeamMessage("peer", "another", "private")))
     }
 
     @Test fun firstForwardRequiresFreshSenderAndAllRecipientsOnTheSameTeam() {
         val source = TeamMember(TeamRef("mac", "a"), "A", "team", "leader", true, true, false, "kernel", 1, "reserved")
         val peer = source.copy(agentRef = TeamRef("mac", "b"), name = "B", conversationSessionId = "peer")
         fun valid(current: TeamMember) = validRecipients(source, listOf(peer), listOf(source, current))
+        val other = peer.copy(agentRef = TeamRef("mac", "c"), name = "C", conversationSessionId = "third")
+        val recipients = listOf(peer, other)
+        assertTrue(validRecipients(source, recipients, listOf(source, other, peer)))
+        assertFalse(validRecipients(source, recipients, listOf(source, peer)))
+        assertFalse(validRecipients(source, recipients, listOf(source, peer, other.copy(enabled = false))))
         assertTrue(valid(peer))
         assertFalse(valid(peer.copy(name = "renamed")))
         assertFalse(valid(peer.copy(conversationSessionId = "other")))

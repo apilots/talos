@@ -17,8 +17,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.res.stringResource
+import love.talos.ui.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -29,6 +31,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import love.talos.sdk.SessionSummary
 import love.talos.ui.TalosColors
+
+/** Scoped to this account and Computer, never saved to the Android state bundle. */
+class HomeBrowseState {
+    internal var filter by mutableStateOf(HomeFilter.RECENT)
+    internal var search by mutableStateOf<String?>(null)
+    internal var submission by mutableIntStateOf(0)
+}
 
 @Composable
 fun HomeScreen(
@@ -52,6 +61,7 @@ fun HomeScreen(
     sources: List<HomeSource>? = null,
     computerId: String = "",
     containsMessage: (suspend (String, String) -> Boolean)? = null,
+    browse: HomeBrowseState = remember(username, computerId, computer) { HomeBrowseState() },
 ) {
     if (projects.catalog || projects.opened != null) {
         BackHandler { actions.leaveProject() }
@@ -60,14 +70,18 @@ fun HomeScreen(
         }
         return
     }
-    var filter by remember { mutableStateOf(HomeFilter.RECENT) }
+    val filter = browse.filter
     var account by remember(username) { mutableStateOf(false) }
-    var search by remember(username, computer) { mutableStateOf<String?>(null) }
-    BackHandler(enabled = search != null && !account) { search = null }
+    val search = browse.search
+    fun updateSearch(text: String?) {
+        browse.search = text
+        browse.submission = 0
+    }
+    BackHandler(enabled = search != null && !account) { updateSearch(null) }
     Box(Modifier.fillMaxSize().background(TalosColors.base).safeDrawingPadding()) {
         Column {
             HomeHeader(
-                filter = filter, onFilter = { filter = it },
+                filter = filter, onFilter = { browse.filter = it },
                 username = username,
                 computer = computer,
                 loading = loading,
@@ -76,10 +90,10 @@ fun HomeScreen(
                 onAccount = profile ?: { account = true },
                 onComputers = onComputers,
                 onRefresh = onRefresh,
-                onSearch = { search = if (search == null) "" else null },
+                onSearch = { updateSearch(if (search == null) "" else null) },
             )
-            var submission by remember(username, computerId, search, filter) { mutableIntStateOf(0) }
-            if (search != null) SearchField(search.orEmpty(), { submission++ }) { search = it }
+            val submission = browse.submission
+            if (search != null) SearchField(search, { browse.submission++ }, ::updateSearch)
             val query = search.orEmpty().trim()
             val local = HomeSource(computerId, computer, sessions, projects, loading, failed, hasMore, onRefresh,
                 onMore, onOpen, containsMessage = containsMessage)
@@ -180,13 +194,14 @@ private fun HomeHeader(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box {
+                    val narrow = LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 350
+                    if (!narrow) Box {
                         Icon(Icons.Default.LaptopMac, null, Modifier.size(19.dp))
                         if (!failed && !loading) {
                             Spacer(Modifier.align(Alignment.TopEnd).size(7.dp).background(TalosColors.green, CircleShape))
                         }
                     }
-                    Text(computer, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    Text(computer, Modifier.weight(1f, fill = false), maxLines = if (narrow) 2 else 1, overflow = TextOverflow.Ellipsis,
                         fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp), tint = TalosColors.muted)
                 }
@@ -237,5 +252,5 @@ private fun SearchField(query: String, submit: () -> Unit, onQuery: (String) -> 
             },
         )
     }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(Unit) { if (query.isEmpty()) focus.requestFocus() }
 }

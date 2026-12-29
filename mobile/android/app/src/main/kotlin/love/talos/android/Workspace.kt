@@ -21,6 +21,7 @@ internal class Workspace(
     private val vault: Vault,
     private val user: String,
     val computer: AccountComputer,
+    private val draftScope: CoroutineScope = parent,
     private val expired: () -> Unit,
 ) : ProjectActions {
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
@@ -47,7 +48,7 @@ internal class Workspace(
         currentCoroutineContext().ensureActive()
         scope.ensureActive()
         if (!active || target.preferencesNodeId != entry.id) throw TalosException(TalosException.Reason.FORBIDDEN)
-        return peers.getOrPut(entry.id) { Workspace(scope, target, vault, user, entry, expired) }
+        return peers.getOrPut(entry.id) { Workspace(scope, target, vault, user, entry, draftScope, expired) }
     }
 
     fun retainPeers(online: Set<String>) {
@@ -273,7 +274,7 @@ internal class Workspace(
         page?.cancel()
         projectJob?.cancel()
         selected.value?.close()
-        selected.value = Conversation(scope, gateway, vault, user, computer.id, row, project = project, expired = expired)
+        selected.value = Conversation(scope, gateway, vault, user, computer.id, row, project = project, draftScope = draftScope, expired = expired)
     }
 
     fun back() {
@@ -299,6 +300,8 @@ internal class Workspace(
 
     fun close() {
         active = false
+        selected.value?.close()
+        peers.values.forEach { it.close() }
         scope.cancel()
     }
 }

@@ -57,13 +57,17 @@ class ContractTest {
 
     @Test
     fun loginVerifiesIdentityBeforeDiscoveringComputers() = runBlocking {
-        server.enqueue(MockResponse().setBody(
-            """{"service":"talos-connections","status":"healthy","auth_enabled":true,"cloud_auth_url":"https://cloud.talos.love"}""",
-        ))
-        success("""{"relay":true}""")
-        api.checkService()
-        assertEquals("/health", request().path)
-        assertEquals("/v1/capabilities", request().path)
+        repeat(2) {
+            server.enqueue(MockResponse().setBody(
+                """{"service":"talos-connections","status":"healthy","auth_enabled":true,"cloud_auth_url":"https://cloud.talos.love"}""",
+            ))
+            success("""{"relay":true}""")
+            api.checkService()
+            val health = request()
+            assertEquals("/health", health.path)
+            assertEquals(0, health.sequenceNumber)
+            assertEquals("/v1/capabilities", request().path)
+        }
         success(
             """{"login_id":"x+y","user_code":"ABCD","login_url":"https://cloud.talos.love/authorize","interval_ms":1200,"expires_at_ms":1800000000000}""",
         )

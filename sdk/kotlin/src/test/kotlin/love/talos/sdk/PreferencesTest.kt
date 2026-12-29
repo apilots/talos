@@ -9,7 +9,7 @@ import kotlin.test.*
 class PreferencesTest {
     private val server = MockWebServer()
     private val gateway = Connections(server.url("/")).gateway(Credential("owner", "Alex", "token"), "mac")
-    private val profile = """{"asOfDate":"2024-03-01","dailyUsage":[
+    private val profile = """{"usageAvailable":true,"asOfDate":"2024-03-01","dailyUsage":[
         {"date":"2024-02-28","usageAvailable":true,"usage":{"total_tokens":4294967295}},
         {"date":"2024-02-29","usageAvailable":true,"usage":{"total_tokens":0}},
         {"date":"2024-03-01","usageAvailable":false,"usage":{"total_tokens":10}}],
@@ -38,6 +38,10 @@ class PreferencesTest {
         assertNull(usage.buckets(false).last().tokens)
         assertTrue(usage.total(true).partial)
         assertEquals(4294967295L, usage.total(false).tokens)
+        respond(profile.replaceFirst("true", "false"))
+        val unavailable = gateway.profileUsage()
+        assertNull(unavailable.cacheReads)
+        assertEquals(usage.days, unavailable.days)
         respond(profile.replace("2024-03-01", "2024-02-30"))
         assertEquals(INVALID_RESPONSE, assertFailsWith<TalosException> { gateway.profileUsage() }.reason)
     }

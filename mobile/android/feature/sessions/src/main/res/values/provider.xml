@@ -29,4 +29,6 @@
     <string name="provider_auto_desc">Approve safe operations automatically in “%1$s” on “%2$s”? Risky commands still require confirmation.</string>
     <string name="provider_full_desc">Grant “%1$s” full access on “%2$s”? This removes sandbox restrictions for this session.</string>
     <string name="provider_new">New session · %1$s</string>
+    <string name="provider_recheck">Check model options</string>
+    <string name="provider_input">Select a model that supports these attachments</string>
 </resources>

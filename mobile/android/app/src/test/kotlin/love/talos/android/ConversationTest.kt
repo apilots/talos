@@ -12,12 +12,14 @@ import org.junit.Test
 
 internal class MemoryVault : Vault {
     var saved: Credential? = null
+    var failReceipt = false
     private val drafts = mutableMapOf<Triple<String, String, String?>, Draft>()
     override suspend fun credential() = saved
     override suspend fun save(credential: Credential) { saved = credential }
     override suspend fun read(user: String, computer: String, session: String?) =
         drafts[Triple(user, computer, session)] ?: Draft()
     override suspend fun write(user: String, computer: String, session: String?, draft: Draft) {
+        check(!failReceipt || draft != Draft())
         drafts[Triple(user, computer, session)] = draft
     }
     override suspend fun clear() { drafts.clear(); saved = null }
@@ -120,6 +122,59 @@ class ConversationTest {
         assertEquals(1, gateway.requests.size)
     }
 
+    @Test fun identicalSessionIdsAcrossProjectsRetainOnlyTheirOwnDrafts() = runTest {
+        fun chat(project: String?) = Conversation(backgroundScope, gateway, vault, "user", "mac",
+            SessionSummary("same", "Title", 1, false, "codex", project)) { fail() }.also { runCurrent() }
+        val first = chat("a")
+        first.edit("private")
+        first.attach(Attachment("file", projectId = "a"))
+        first.changeOptions(ProviderOptions("kernel"))
+        assertNull(first.chat.value.options)
+        first.close()
+        listOf("b", null).forEach {
+            val other = chat(it)
+            assertEquals("", other.chat.value.draft)
+            assertTrue(other.chat.value.files.isEmpty())
+            other.close()
+        }
+        val restored = chat("a")
+        assertEquals("private", restored.chat.value.draft)
+        assertEquals("file", restored.chat.value.files.single().id)
+    }
+
+    @Test fun acceptedReceiptSurvivesLocalCleanupFailureWithoutResubmission() = runTest {
+        val chat = open()
+        vault.failReceipt = true
+        chat.edit("once")
+        chat.send()
+        runCurrent()
+        assertEquals(Problem.STORAGE, chat.chat.value.problem)
+        assertEquals(gateway.requests.single().first, chat.chat.value.sessionId)
+        vault.failReceipt = false
+        chat.retry()
+        runCurrent()
+        assertEquals(1, gateway.requests.size)
+        assertNull(chat.chat.value.pending)
+        assertNull(chat.chat.value.problem)
+        assertEquals(Draft(), vault.read("user", "mac", null))
+    }
+
+    @Test fun fileOnlyDraftRequiresTextInAutomationModes() = runTest {
+        val chat = open()
+        chat.attach(Attachment("file"))
+        for (mode in listOf(Mode.GOAL, Mode.LOOP)) {
+            chat.changeMode(mode)
+            chat.send()
+            runCurrent()
+            assertNull(chat.chat.value.problem)
+            assertTrue(gateway.requests.isEmpty())
+        }
+        chat.changeMode(null)
+        chat.send()
+        runCurrent()
+        assertEquals(1, gateway.requests.size)
+    }
+
     @Test fun admissionAndFollowUpClearTheirOwnDrafts() = runTest {
         val chat = open()
         chat.edit("first")
@@ -133,7 +188,7 @@ class ConversationTest {
         runCurrent()
         assertEquals(2, gateway.requests.size)
         assertEquals(session, gateway.requests.last().first)
-        assertTrue(vault.read("user", "mac", session).text.isEmpty())
+        assertTrue(vault.read("user", "mac", "/session/$session").text.isEmpty())
         assertTrue(vault.read("user", "mac", null).text.isEmpty())
         assertEquals(listOf("first", "follow up"), chat.chat.value.snapshot?.messages?.map { it.text })
     }
@@ -159,6 +214,27 @@ class ConversationTest {
         assertNull(gateway.sentOptions)
     }
 
+    @Test fun receivedFollowUpDoesNotReplayWhenCleanupFails() = runTest {
+        val chat = open()
+        gateway.running = true
+        chat.edit("first")
+        chat.send()
+        runCurrent()
+        vault.failReceipt = true
+        chat.edit("steer")
+        chat.send(FollowUpRoute.STEER)
+        runCurrent()
+        assertEquals(Problem.STORAGE, chat.chat.value.problem)
+        vault.failReceipt = false
+        chat.retry()
+        runCurrent()
+        assertEquals(1, gateway.followUps)
+        assertNull(chat.chat.value.pending)
+        assertNull(chat.chat.value.problem)
+        assertEquals(1, gateway.streams)
+        chat.close()
+    }
+
     @Test fun uncertainQueueWriteRefreshesWithoutPostingADuplicate() = runTest {
         val chat = open()
         gateway.running = true
@@ -168,7 +244,10 @@ class ConversationTest {
         gateway.loseResponse = true
         chat.edit("check")
         chat.send(FollowUpRoute.QUEUE)
+        chat.visible(false)
+        chat.visible(true)
         runCurrent()
+        assertFalse(chat.chat.value.loading)
         assertEquals(Problem.UNCONFIRMED, chat.chat.value.problem)
         chat.retry()
         runCurrent()
@@ -227,6 +306,11 @@ class ConversationTest {
         workspace.open()
         runCurrent()
         assertEquals("private", workspace.chat.value!!.chat.value.draft)
+        val old = workspace.chat.value!!
+        old.edit("last keystroke")
         workspace.close()
+        old.edit("late callback")
+        runCurrent()
+        assertEquals("last keystroke", open().chat.value.draft)
     }
 }

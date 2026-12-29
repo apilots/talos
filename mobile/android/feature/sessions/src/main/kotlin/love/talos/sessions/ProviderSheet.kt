@@ -13,7 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
+import love.talos.ui.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,7 +70,15 @@ fun ProviderSheet(
                 val fresh = gateway.providerCatalog(kind)
                 currentCoroutineContext().ensureActive()
                 catalog = fresh
-                draft = draft.copy(defaultInput = fresh.defaultInput)
+                val selected = draft.model?.let { old ->
+                    fresh.models.firstOrNull { it.provider == old.provider && it.id == old.id }
+                }
+                draft = draft.copy(
+                    model = selected,
+                    effort = draft.effort?.takeIf { selected != null && it in selected.efforts } ?: selected?.defaultEffort,
+                    permission = draft.permission?.takeIf { it in fresh.permissions },
+                    defaultInput = fresh.defaultInput,
+                )
                 onOptions(draft)
             } else {
                 val fresh = gateway.providerSettings(sessionId, kind, agentId)
@@ -131,7 +139,11 @@ fun ProviderSheet(
                 providers.forEach { choice ->
                     ProviderChoice(providerName(choice), choice == kind, true, icon = { ProviderIcon(choice, 24.dp) }) {
                         showProviders = false
-                        if (kind != choice) draft = ProviderOptions(choice)
+                        if (kind != choice) {
+                            // Invalidate the old model, effort and access before starting the new catalog request.
+                            draft = ProviderOptions(choice)
+                            onOptions(draft)
+                        }
                     }
                 }
                 Text(stringResource(R.string.provider_locked), color = TalosColors.muted)

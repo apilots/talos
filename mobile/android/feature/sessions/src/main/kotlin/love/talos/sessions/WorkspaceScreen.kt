@@ -16,7 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.stringResource
+import love.talos.ui.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -150,6 +150,7 @@ internal fun <T> WorkspaceList(
     poll: Boolean = false,
     group: ((T) -> String)? = null,
     onLoaded: (List<T>) -> Unit = {},
+    matches: ((T) -> Boolean)? = null,
     emptyLabel: Int = R.string.workspace_empty,
     load: suspend (String?) -> WorkspacePage<T>,
     row: @Composable (T) -> Unit,
@@ -203,13 +204,14 @@ internal fun <T> WorkspaceList(
     if (error != 0) TextButton({ state.refresh() }) {
         Text(stringResource(error) + " " + stringResource(R.string.chat_retry))
     }
+    val visible = if (matches == null) items else items.filter(matches)
     LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        if (!loading && error == 0 && items.isEmpty()) item {
+        if (!loading && error == 0 && visible.isEmpty()) item {
             Text(stringResource(emptyLabel), Modifier.padding(vertical = 24.dp), color = TalosColors.muted)
         }
-        items(items.size) { index ->
-            val item = items[index]
-            if (group != null && (index == 0 || group(item) != group(items[index - 1]))) {
+        items(visible.size) { index ->
+            val item = visible[index]
+            if (group != null && (index == 0 || group(item) != group(visible[index - 1]))) {
                 Text(group(item), Modifier.padding(top = 14.dp, bottom = 5.dp),
                     style = MaterialTheme.typography.labelMedium, color = TalosColors.muted)
             }

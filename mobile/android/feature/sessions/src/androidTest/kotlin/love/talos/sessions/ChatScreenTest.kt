@@ -27,10 +27,12 @@ class ChatScreenTest {
 
     private fun label(id: Int) = InstrumentationRegistry.getInstrumentation().targetContext.getString(id)
 
-    private fun showChat(isNew: Boolean = false) {
+    private var selectedMode by mutableStateOf<love.talos.sdk.Mode?>(null)
+    private var settings by mutableStateOf<love.talos.sdk.ProviderOptions?>(null)
+    private fun showChat(isNew: Boolean = false, files: List<love.talos.sdk.Attachment> = emptyList()) {
         compose.setContent {
             ChatScreen(
-                title = "",
+                title = "", attachments = files, mode = selectedMode, options = settings,
                 computer = "Test laptop",
                 provider = "kernel",
                 snapshot = snapshot,
@@ -48,6 +50,26 @@ class ChatScreenTest {
                 onRetry = { retries++; offline = false },
             )
         }
+    }
+
+    @Test
+    fun changingProviderAndTaskRevalidatesAFileOnlyDraft() {
+        showChat(isNew = true, files = listOf(love.talos.sdk.Attachment("note", "check.md", "text/markdown", 4)))
+        val send = compose.onNodeWithContentDescription(label(R.string.chat_send))
+        send.assertIsEnabled()
+        for (task in love.talos.sdk.Mode.entries) {
+            compose.runOnIdle { selectedMode = task }
+            send.assertIsNotEnabled()
+        }
+        compose.runOnIdle {
+            selectedMode = null
+            settings = love.talos.sdk.ProviderOptions("codex")
+        }
+        send.assertIsNotEnabled()
+        compose.runOnIdle { settings = settings?.copy(defaultInput = listOf("text")) }
+        send.assertIsNotEnabled()
+        compose.runOnIdle { settings = settings?.copy(defaultInput = listOf("text", "file")) }
+        send.assertIsEnabled()
     }
 
     @Test

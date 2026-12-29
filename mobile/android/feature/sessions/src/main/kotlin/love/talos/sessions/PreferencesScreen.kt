@@ -18,10 +18,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.stringResource
+import love.talos.ui.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,6 +43,9 @@ private enum class Page(val title: Int) {
     Theme(R.string.pref_appearance), Locale(R.string.pref_language),
 }
 
+private val TalosException.accessDenied get() =
+    reason == TalosException.Reason.FORBIDDEN || reason == TalosException.Reason.UNAUTHORIZED
+
 internal class PreferenceRead<T> {
     var data by mutableStateOf<T?>(null)
     var error by mutableStateOf<Int?>(null)
@@ -54,7 +59,7 @@ internal class PreferenceRead<T> {
             data = result
         } catch (failure: TalosException) {
             currentCoroutineContext().ensureActive()
-            error = if (failure.reason == TalosException.Reason.FORBIDDEN) R.string.pref_denied else R.string.pref_failed
+            error = if (failure.accessDenied) R.string.pref_denied else R.string.pref_failed
         }
     }
 
@@ -74,11 +79,11 @@ internal class PreferenceRead<T> {
 fun PreferencesScreen(
     gateway: Gateway, computer: String, username: String, onSwitch: () -> Unit, onLogout: () -> Unit,
     onBack: () -> Unit, openSettings: Boolean = false,
-) {
-    var stack by remember(gateway) { mutableStateOf(if (openSettings) listOf(Page.Settings) else listOf(Page.Profile)) }
+) = key(gateway) {
+    var stack by remember { mutableStateOf(if (openSettings) listOf(Page.Settings) else listOf(Page.Profile)) }
     val page = stack.last()
-    var host by remember(gateway) { mutableStateOf(computer) }
-    var target by remember(gateway) { mutableStateOf(gateway) }
+    var host by remember { mutableStateOf(computer) }
+    var target by remember { mutableStateOf(gateway) }
     var refresh by remember { mutableIntStateOf(0) }
     var switching by remember { mutableStateOf(false) }
     var switchFailed by remember { mutableStateOf(false) }
@@ -107,15 +112,18 @@ fun PreferencesScreen(
             }
         }
     }
-    LaunchedEffect(usage, page) {
-        when (page) {
-            Page.Profile, Page.Usage -> usage.load { target.profileUsage() }
-            Page.Instructions -> identity.load { target.workspaceIdentity() }
-            Page.Settings, Page.Policy -> {
-                unconfirmed = false
-                policy.load { target.sessionMessageSendPolicy() }
+    LaunchedEffect(owner, usage, page) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (saving) return@repeatOnLifecycle
+            when (page) {
+                Page.Profile, Page.Usage -> usage.load { target.profileUsage() }
+                Page.Instructions -> identity.load { target.workspaceIdentity() }
+                Page.Settings, Page.Policy -> {
+                    unconfirmed = false
+                    policy.load { target.sessionMessageSendPolicy() }
+                }
+                else -> Unit
             }
-            else -> Unit
         }
     }
     Column(Modifier.fillMaxSize().background(TalosColors.base).safeDrawingPadding()) {
@@ -210,10 +218,17 @@ fun PreferencesScreen(
                             Entry(Icons.Default.DarkMode, Page.Theme.title, stringResource(device.appearance.title)) { push(Page.Theme) }
                             Entry(Icons.Default.Language, Page.Locale.title, stringResource(device.language.title)) { push(Page.Locale) }
                         }
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(R.string.pref_computer), color = TalosColors.muted)
-                            Spacer(Modifier.weight(1f))
-                            ComputerMenu()
+                        if (stackSettings()) {
+                            Column {
+                                Text(stringResource(R.string.pref_computer), color = TalosColors.muted)
+                                ComputerMenu()
+                            }
+                        } else {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(stringResource(R.string.pref_computer), color = TalosColors.muted)
+                                Spacer(Modifier.weight(1f))
+                                ComputerMenu()
+                            }
                         }
                         if (!switching) Group {
                             val status = policy.data?.label ?: policy.error
@@ -287,8 +302,10 @@ fun PreferencesScreen(
                                                     target.setFollowUpPolicy(route, current)
                                                     policy.data = route
                                                 } catch (failure: TalosException) {
-                                                    if (failure.reason == TalosException.Reason.FORBIDDEN) policy.error = R.string.pref_denied
-                                                    else unconfirmed = true
+                                                    if (failure.accessDenied) {
+                                                        policy.data = null
+                                                        policy.error = R.string.pref_denied
+                                                    } else unconfirmed = true
                                                 } finally {
                                                     saving = false
                                                 }
@@ -324,12 +341,23 @@ private fun Group(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
+private fun stackSettings() =
+    LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 370
+
+@Composable
 private fun Entry(icon: ImageVector, title: Int, status: String = "", click: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = click).heightIn(min = 60.dp).padding(14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Icon(icon, null, tint = TalosColors.dim)
-        Text(stringResource(title), Modifier.weight(1f))
-        if (status.isNotEmpty()) Text(status, Modifier.widthIn(max = 126.dp), color = TalosColors.muted, fontSize = 14.sp)
+        if (status.isNotEmpty() && stackSettings()) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(stringResource(title))
+                Text(status, color = TalosColors.muted, fontSize = 14.sp)
+            }
+        } else {
+            Text(stringResource(title), Modifier.weight(1f))
+            if (status.isNotEmpty()) Text(status, Modifier.widthIn(max = 126.dp), color = TalosColors.muted, fontSize = 14.sp)
+        }
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = TalosColors.muted)
     }
 }

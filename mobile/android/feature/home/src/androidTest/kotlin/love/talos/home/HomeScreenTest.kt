@@ -35,9 +35,13 @@ class HomeScreenTest {
         override suspend fun browse(path: String?) = error("unused")
     }
 
+    private val browse = HomeBrowseState()
+    private var inDetail by mutableStateOf(false)
+
     private fun showHome() {
         compose.setContent {
-            HomeScreen(
+            if (!inDetail) HomeScreen(
+                browse = browse,
                 username = "Alex",
                 computer = "Laptop",
                 sessions = sessions,
@@ -54,6 +58,22 @@ class HomeScreenTest {
                 actions = actions,
             )
         }
+    }
+
+    @Test
+    fun returningFromDetailRestoresSearchAndFilter() {
+        sessions = listOf(running, next)
+        showHome()
+        compose.onNodeWithContentDescription(label(R.string.home_search)).performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("First")
+        compose.runOnIdle { browse.filter = HomeFilter.ACTIVE }
+        compose.onNode(hasText("First") and !hasSetTextAction()).assertIsDisplayed()
+        compose.runOnIdle { inDetail = true }
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.runOnIdle { inDetail = false }
+        compose.onNode(hasSetTextAction()).assertTextContains("First")
+        compose.onAllNodesWithText(label(R.string.home_active)).assertCountEquals(2)
+        compose.onNodeWithText("Second").assertDoesNotExist()
     }
 
     @Test

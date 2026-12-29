@@ -57,6 +57,9 @@ internal class Connections(origin: HttpUrl = "https://connections.talos.love".to
     private val root = Transport(origin)
 
     override suspend fun checkService() {
+        // A resumed client can still have idle sockets on the previous network.
+        // Recheck over a fresh connection without interrupting active requests or replaying writes.
+        root.discardIdleConnections()
         val health = root.get("health")
         if (health.string("service") != "talos-connections" || health.string("status") != "healthy" ||
             health["auth_enabled"] != JsonPrimitive(true)

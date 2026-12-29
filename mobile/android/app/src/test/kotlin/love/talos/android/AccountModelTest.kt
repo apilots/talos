@@ -72,6 +72,96 @@ class AccountModelTest {
     }
 
     @Test
+    fun retryAfterPollingOutageUsesTheExistingGrant() = runTest {
+        start()
+        api.pollError = TalosException.Reason.NETWORK
+        model.perform(AccountAction.SignIn(true))
+        val original = model.requests.first()
+        advanceUntilIdle()
+        assertEquals(AccountPhase.Failure(AccountFailure.Service), state.phase)
+        assertTrue(api.cancelled.isEmpty())
+        api.pollError = null
+        api.verifyError = TalosException.Reason.NETWORK
+        api.results.add(LoginResult.Authenticated(alice))
+        model.perform(AccountAction.Retry)
+        runCurrent()
+        assertTrue(state.registering)
+        assertEquals(original.userCode, state.userCode)
+        advanceUntilIdle()
+        assertEquals(AccountPhase.Failure(AccountFailure.Service), state.phase)
+        assertNull(vault.saved)
+        assertTrue(api.logoutAttempts.isEmpty())
+        api.verifyError = null
+        model.perform(AccountAction.Retry)
+        advanceUntilIdle()
+        assertEquals(listOf(alice, alice), api.verified)
+        assertEquals(AccountPhase.Directory, state.phase)
+        assertSame(alice, vault.saved)
+        assertEquals(1, api.starts)
+    }
+
+    @Test
+    fun networkLossDoesNotReportALockedKeystore() = runTest {
+        api.networkLost = true
+        start(alice)
+        assertEquals(AccountPhase.Failure(AccountFailure.Service), state.phase)
+        assertEquals(alice, vault.saved)
+        api.networkLost = false
+        model.perform(AccountAction.Retry)
+        runCurrent()
+        assertEquals(AccountPhase.Directory, state.phase)
+    }
+
+    @Test
+    fun foregroundRetryPreservesTheChatAndRejectsAChangedIdentity() = runTest {
+        start(alice)
+        model.perform(AccountAction.Select("desk"))
+        val workspace = requireNotNull(model.workspace.value)
+        workspace.open()
+        runCurrent()
+        val chat = requireNotNull(workspace.chat.value)
+        chat.edit("private")
+        model.visible(false)
+        api.stalled = true
+        model.visible(true)
+        advanceTimeBy(FOREGROUND_CHECK_MS)
+        runCurrent()
+        assertEquals(AccountPhase.Failure(AccountFailure.Service), state.phase)
+        assertSame(workspace, model.workspace.value)
+        api.stalled = false
+        model.visible(false)
+        api.verifyError = TalosException.Reason.NETWORK
+        model.visible(true)
+        runCurrent()
+        assertEquals(AccountPhase.Failure(AccountFailure.Service), state.phase)
+        chat.send()
+        runCurrent()
+        assertTrue(api.gateway.requests.isEmpty())
+        api.verifyError = null
+        api.stalled = true
+        model.perform(AccountAction.Retry)
+        runCurrent()
+        assertEquals(AccountPhase.Connecting, state.phase)
+        advanceTimeBy(FOREGROUND_CHECK_MS)
+        runCurrent()
+        assertEquals(AccountPhase.Failure(AccountFailure.Service), state.phase)
+        api.stalled = false
+        model.perform(AccountAction.Retry)
+        runCurrent()
+        assertSame(chat, model.workspace.value?.chat?.value)
+        assertEquals("private", chat.chat.value.draft)
+        assertFalse(chat.chat.value.loading)
+        model.visible(false)
+        api.verifiedAs = bob
+        model.visible(true)
+        runCurrent()
+        assertNull(model.workspace.value)
+        assertNull(vault.saved)
+        assertEquals(AccountPhase.Failure(AccountFailure.InvalidSession), state.phase)
+        assertTrue(vault.read("a", "desk", null).text.isEmpty())
+    }
+
+    @Test
     fun cancelledBrowserRequestCannotBeReopenedOrCompleteLogin() = runTest {
         start()
         model.perform(AccountAction.SignIn(false))
@@ -175,13 +265,28 @@ class AccountModelTest {
         val logoutAttempts = mutableListOf<Credential>()
         val cancelled = mutableListOf<String>()
         val connections = mutableListOf<Pair<String, String>>()
+        val gateway = TestGateway()
+        var verifiedAs: Credential? = null
+        var starts = 0
+        var pollError: TalosException.Reason? = null
         var logoutUnavailable = false
         var verifyError: TalosException.Reason? = null
         var directoryError: TalosException.Reason? = null
 
-        override suspend fun checkService() = Unit
-        override suspend fun startLogin() = LoginAttempt("login", "https://example.test", "CODE", Long.MAX_VALUE, 10)
-        override suspend fun pollLogin(loginId: String) = results.removeFirst()
+        var stalled = false
+        var networkLost = false
+        override suspend fun checkService() {
+            if (networkLost) throw java.net.UnknownHostException()
+            if (stalled) kotlinx.coroutines.awaitCancellation()
+        }
+        override suspend fun startLogin(): LoginAttempt {
+            starts++
+            return LoginAttempt("login", "https://example.test", "CODE", Long.MAX_VALUE, 10)
+        }
+        override suspend fun pollLogin(loginId: String): LoginResult {
+            pollError?.let { throw TalosException(it) }
+            return results.removeFirst()
+        }
         override suspend fun cancelLogin(loginId: String) {
             cancelled.add(loginId)
         }
@@ -189,7 +294,7 @@ class AccountModelTest {
         override suspend fun verify(credential: Credential): Credential {
             verified.add(credential)
             verifyError?.let { throw TalosException(it) }
-            return credential
+            return verifiedAs ?: credential
         }
 
         override suspend fun computers(credential: Credential): List<Computer> {
@@ -204,7 +309,7 @@ class AccountModelTest {
 
         override fun gateway(credential: Credential, nodeId: String): Gateway {
             connections.add(credential.userId to nodeId)
-            return TestGateway()
+            return gateway
         }
     }
 }

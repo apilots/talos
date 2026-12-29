@@ -4,12 +4,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
+import love.talos.ui.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
-import love.talos.sdk.Gateway
 import love.talos.sdk.PluginSkill
+import love.talos.sdk.WorkspaceGateway
 import love.talos.sdk.WorkspacePage
 import love.talos.ui.TalosColors
 
@@ -26,22 +26,19 @@ internal fun insertPlugin(input: TextFieldValue, name: String): TextFieldValue {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun WorkspacePluginPicker(gateway: Gateway, onSelect: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun WorkspacePluginPicker(gateway: WorkspaceGateway, onSelect: (String) -> Unit, onDismiss: () -> Unit) {
     val state = remember(gateway) { WorkspaceActions() }
-    var query by remember { mutableStateOf("") }
-    var catalog by remember(gateway, state.revision) { mutableStateOf<List<PluginSkill>?>(null) }
+    var query by remember(gateway) { mutableStateOf("") }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = TalosColors.panel) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(.8f).padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.workspace_plugins), style = MaterialTheme.typography.titleLarge)
             WorkspaceSearch(query) { query = it }
             val term = query.trim()
-            WorkspaceList(state, term, { item: PluginSkill -> item.name }, load = {
-                val entries = catalog ?: gateway.pluginSkills().also { catalog = it }
-                WorkspacePage(entries.filter {
-                    it.name.contains(term, true) || it.label.contains(term, true) || it.summary.contains(term, true)
-                })
-            }) { item ->
+            WorkspaceList(state, gateway, { item: PluginSkill -> item.name },
+                matches = { it.name.contains(term, true) || it.label.contains(term, true) || it.summary.contains(term, true) },
+                emptyLabel = if (term.isBlank()) R.string.workspace_empty else R.string.workspace_no_matches,
+                load = { WorkspacePage(gateway.pluginSkills()) }) { item ->
                 WorkspaceRow(item.label, item.summary) {
                     onSelect(item.name)
                     onDismiss()

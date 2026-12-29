@@ -43,6 +43,7 @@
     <string name="team_count">%1$d 位成员</string>
     <string name="team_untitled">任务详情</string>
     <string name="team_peers">联系团队成员</string>
+    <string name="team_recipients">请 %1$s 转交给 %2$s</string>
     <string name="team_note">写下要转交的内容</string>
     <string name="team_insert">确认转交</string>
     <string name="team_forward">请转交给 %1$s：%2$s</string>

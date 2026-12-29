@@ -13,8 +13,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
+import love.talos.ui.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import love.talos.sdk.*
 import love.talos.ui.TalosColors
@@ -59,8 +62,6 @@ internal fun WorkspaceMemories(gateway: Gateway, computer: String, state: Worksp
     var query by remember { mutableStateOf("") }
     var tab by remember { mutableIntStateOf(0) }
     var date by remember { mutableStateOf<LocalDate?>(null) }
-    var selected by remember { mutableStateOf<WorkspaceMemory?>(null) }
-    var fullDay by remember(selected) { mutableStateOf<String?>(null) }
     WorkspaceSearch(query) { query = it }
     val labels = listOf(R.string.workspace_all, R.string.workspace_preference, R.string.workspace_decision,
         R.string.workspace_fact, R.string.workspace_task, R.string.workspace_episode)
@@ -80,13 +81,23 @@ internal fun WorkspaceMemories(gateway: Gateway, computer: String, state: Worksp
         }
     }
     val filter = memoryFilter(query, MemoryKind.entries.getOrNull(tab - 1), date, ZoneId.systemDefault())
+    var selected by remember(filter) { mutableStateOf<WorkspaceMemory?>(null) }
+    var fullDay by remember(selected) { mutableStateOf<String?>(null) }
+    var available by remember(filter) { mutableStateOf(emptyList<WorkspaceMemory>()) }
     WorkspaceList(state, filter, { item: WorkspaceMemory -> item.id }, group = { it.sourceDate },
+        onLoaded = { entries ->
+            available = entries
+            if (entries.none { it.id == selected?.id }) selected = null
+        },
         emptyLabel = if (filter == MemoryFilter()) R.string.workspace_empty else R.string.workspace_no_matches, load = { cursor ->
         if (filter.query.isNotBlank() && cursor == null) delay(300)
         gateway.memories(filter, cursor)
     }) { item ->
         WorkspaceRow(item.title, memoryMetadata(item, labels)) {
-            state.run(scope, mutation = false) { selected = gateway.memory(item) }
+            state.run(scope, mutation = false) {
+                val detail = gateway.memory(item)
+                if (item in available) selected = detail
+            }
         }
     }
     selected?.let { item ->
@@ -123,12 +134,15 @@ internal fun WorkspaceFiles(gateway: Gateway, state: WorkspaceActions) {
     var projectId by remember { mutableStateOf<String?>(null) }
     var folders by remember { mutableStateOf(false) }
     var path by remember { mutableStateOf<String?>(null) }
-    var selected by remember { mutableStateOf<Attachment?>(null) }
-    LaunchedEffect(state.revision) {
-        try {
-            projects = gateway.projects()
-        } catch (_: TalosException) {
-            state.notice = R.string.workspace_error
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, state.revision) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            try {
+                projects = gateway.projects()
+            } catch (failure: TalosException) {
+                state.notice = workspaceFailure(failure)
+                if (state.notice == R.string.workspace_forbidden) projects = emptyList()
+            }
         }
     }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -152,7 +166,18 @@ internal fun WorkspaceFiles(gateway: Gateway, state: WorkspaceActions) {
         }
         return
     }
-    WorkspaceList(state, projectId, { file: Attachment -> file.id }, load = {
+    if (projectId != null) {
+        val project = projects.singleOrNull { it.id == projectId }
+        if (project == null) {
+            Text(stringResource(R.string.workspace_forbidden))
+            return
+        }
+        SelectionContainer { Text(project.directory, color = TalosColors.muted) }
+    }
+    var selected by remember(projectId) { mutableStateOf<Attachment?>(null) }
+    WorkspaceList(state, projectId, { file: Attachment -> file.id }, onLoaded = { files ->
+        if (files.none { it == selected }) selected = null
+    }, load = {
         val page = gateway.computerFiles(projectId, it)
         WorkspacePage(page.files.filter { file -> file.projectId == projectId }, page.nextCursor)
     }) { file ->

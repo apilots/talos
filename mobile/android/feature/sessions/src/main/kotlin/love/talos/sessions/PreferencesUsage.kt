@@ -14,7 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.res.stringResource
+import love.talos.ui.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -107,14 +107,19 @@ internal fun UsageChart(profile: ProfileUsage) {
         val count = current.tokens
         if (count != null) Text(count.formatted(), fontWeight = FontWeight.SemiBold, fontSize = 30.sp)
         else Text(stringResource(R.string.pref_no_data), color = TalosColors.muted)
+        if (count != null && current.partial) {
+            Text(stringResource(R.string.pref_partial), color = TalosColors.muted, fontSize = 12.sp)
+        }
         if (total.tokens != null) {
             val peak = buckets.maxOf { it.tokens ?: 0L }
             Row(Modifier.fillMaxWidth()) {
                 buckets.forEachIndexed { index, day ->
                     val value = day.tokens?.let { "${it.formatted()} Tokens" } ?: stringResource(R.string.pref_no_data)
+                    val range = if (weekly) "${day.start} – ${day.end}" else day.start.toString()
+                    val coverage = if (day.tokens != null && day.partial) ", " + stringResource(R.string.pref_partial) else ""
                     Column(Modifier.weight(1f).selectable(selected == index) {
                         selected = if (selected == index) null else index
-                    }.semantics { contentDescription = "${day.start}, $value" },
+                    }.semantics { contentDescription = "$range, $value$coverage" },
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         UsageBar(day, peak, selected == null || selected == index, compact = false)
                         Text(if (weekly) "${day.start.monthValue}/${day.start.dayOfMonth}"

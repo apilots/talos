@@ -38,6 +38,7 @@ internal class Conversation(
     private val computer: String,
     val row: SessionSummary?,
     val project: SessionProject? = null,
+    private val draftScope: CoroutineScope = parent,
     private val expired: () -> Unit,
 ) {
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
@@ -50,7 +51,12 @@ internal class Conversation(
     private var visible = true
     private var restored = false
     private val projectId = row?.projectId ?: project?.id
-    private fun draftKey(id: String?) = id ?: projectId?.let { "project-draft:$it" }
+    private fun draftKey(id: String?): String? = when {
+        projectId != null && id != null -> "/project/${projectId.length}:$projectId/$id"
+        projectId != null -> "project-draft:$projectId"
+        id != null -> "/session/$id"
+        else -> null
+    }
     private var uploading = false
     fun uploadBusy(value: Boolean) { uploading = value }
 
@@ -89,6 +95,9 @@ internal class Conversation(
     private fun restore() = scope.launch {
         try {
             val draft = vault.read(user, computer, draftKey(row?.id))
+            ensureActive()
+            require(draft.files.all { it.projectId == null || it.projectId == projectId })
+            require(row == null || draft.sessionId == null || draft.sessionId == row.id)
             restored = true
             if (draft.requestId != null && draft.sessionId != null) {
                 pending = draft
@@ -107,7 +116,9 @@ internal class Conversation(
         }
     }
 
-    private fun write(id: String?, draft: Draft) = parent.launch {
+    // Enqueue before navigation can cancel this chat or reopen its draft.
+    private fun write(id: String?, draft: Draft) = draftScope.launch(start = CoroutineStart.UNDISPATCHED) {
+        ensureActive()
         try {
             vault.write(user, computer, draftKey(id), draft)
         } catch (e: Exception) {
@@ -118,7 +129,7 @@ internal class Conversation(
 
     fun edit(value: String) {
         val now = state.value
-        if (!restored || pending != null || now.sending) return
+        if (!scope.isActive || !restored || pending != null || now.sending) return
         state.update { it.copy(draft = value, problem = it.problem.takeUnless { p -> p == Problem.SEND }) }
         draftJob?.cancel()
         draftJob = scope.launch {
@@ -138,7 +149,7 @@ internal class Conversation(
         visible = active
         if (!active) {
             stream?.cancel()
-            state.update { it.copy(loading = true) }
+            state.update { it.copy(loading = !it.sending && !it.stopping) }
             flush()
         } else if (restored) {
             if (state.value.sessionId == null || state.value.problem in setOf(Problem.UNCONFIRMED, Problem.STORAGE)) {
@@ -148,11 +159,14 @@ internal class Conversation(
     }
 
     fun deleted() {
+        if (!scope.isActive) return
         draftJob?.cancel()
         write(state.value.sessionId, Draft())
     }
 
     fun close() {
+        if (!scope.isActive) return
+        visible = false
         flush()
         scope.cancel()
     }
@@ -161,19 +175,21 @@ internal class Conversation(
         options = if (sessionId == null) options?.copy(permission = null) else null, gitPlacement = gitPlacement)
 
     fun changeOptions(value: ProviderOptions) {
-        if (!restored || pending != null || state.value.sending) return
+        if (!scope.isActive || !restored || pending != null || state.value.sending) return
+        val now = state.value
+        if (now.sessionId != null && value.provider != (row?.providerKind ?: now.options?.provider ?: "kernel")) return
         state.update { it.copy(options = value) }
         updateFiles(state.value.files)
     }
 
     fun changePlacement(value: GitPlacement?) {
-        if (!restored || pending != null || state.value.sending || state.value.sessionId != null) return
+        if (!scope.isActive || !restored || pending != null || state.value.sending || state.value.sessionId != null) return
         state.update { it.copy(gitPlacement = value) }
         updateFiles(state.value.files)
     }
 
     fun changeMode(mode: Mode?) {
-        if (!restored || pending != null || state.value.sending) return
+        if (!scope.isActive || !restored || pending != null || state.value.sending) return
         state.update { it.copy(mode = mode) }
         updateFiles(state.value.files)
     }
@@ -184,7 +200,8 @@ internal class Conversation(
         val now = state.value
         if (!visible || !restored || uploading || pending != null || now.sending || now.stopping || now.loading ||
             (now.snapshot?.activeTurnId != null) != (route != null) || now.snapshot?.cancelling == true ||
-            (route == FollowUpRoute.STEER && now.snapshot?.waitingForInput == true) || (now.draft.isBlank() && now.files.isEmpty()) || now.problem != null) return
+            (route == FollowUpRoute.STEER && now.snapshot?.waitingForInput == true) ||
+            (now.draft.isBlank() && (now.files.isEmpty() || now.mode != null)) || now.problem != null) return
         flush()
         val draft = Draft(now.draft, UUID.randomUUID().toString(), now.sessionId ?: UUID.randomUUID().toString(),
             files = now.files, mode = now.mode, activeTurn = now.snapshot?.activeTurnId, route = route,
@@ -208,6 +225,7 @@ internal class Conversation(
                         return@launch
                     }
                     gateway.cancelMode(now.sessionId, command)
+                    ensureActive()
                     state.update { it.copy(sending = false, draft = "", mode = null, revision = it.revision + 1) }
                     write(now.sessionId, Draft())
                 }
@@ -236,9 +254,11 @@ internal class Conversation(
                     gateway.followUp(id, requireNotNull(request.activeTurn), requestId, request.text,
                         requireNotNull(request.route), projectId, request.files, request.activation)
                     ensureActive()
-                    vault.write(user, computer, draftKey(source), Draft())
                     pending = null
-                    state.update { it.copy(sending = false, pending = null, revision = it.revision + 1) }
+                    state.update { it.copy(pending = null, revision = it.revision + 1) }
+                    vault.write(user, computer, draftKey(source), Draft())
+                    ensureActive()
+                    state.update { it.copy(sending = false) }
                     observe()
                     return@launch
                 }
@@ -251,9 +271,11 @@ internal class Conversation(
                 }
                 val confirmed = request.copy(acceptedTurn = admission.turnId)
                 // An accepted receipt binds the destination even before the history catches up.
-                vault.write(user, computer, draftKey(source), if (admission.status == AdmissionStatus.ACCEPTED) Draft() else confirmed)
                 pending = confirmed
-                state.update { it.copy(sessionId = id, sending = false, gitPlacement = null, revision = it.revision + 1) }
+                state.update { it.copy(sessionId = id, gitPlacement = null, revision = it.revision + 1) }
+                vault.write(user, computer, draftKey(source), if (admission.status == AdmissionStatus.ACCEPTED) Draft() else confirmed)
+                ensureActive()
+                state.update { it.copy(sending = false) }
                 observe()
             } catch (e: TalosException) {
                 ensureActive()
@@ -296,13 +318,27 @@ internal class Conversation(
     }
 
     fun retry() {
-        if (state.value.sending || state.value.stopping || state.value.loading) return
+        if (!visible || state.value.sending || state.value.stopping || state.value.loading) return
         when (state.value.problem) {
             Problem.UNCONFIRMED -> pending?.let(::recoverUnconfirmed)
             Problem.STORAGE -> when {
                 !restored -> restore()
                 pending != null -> pending?.let(::recoverUnconfirmed)
-                else -> { state.update { it.copy(problem = null) }; write(state.value.sessionId, state.value.unsent()) }
+                else -> {
+                    state.update { it.copy(loading = true) }
+                    scope.launch {
+                        try {
+                            val now = state.value
+                            vault.write(user, computer, draftKey(now.sessionId), now.unsent())
+                            ensureActive()
+                            state.update { it.copy(loading = false, problem = null) }
+                            observe()
+                        } catch (_: Exception) {
+                            ensureActive()
+                            state.update { it.copy(loading = false, problem = Problem.STORAGE) }
+                        }
+                    }
+                }
             }
             Problem.SEND -> state.update { it.copy(problem = null) }
             else -> observe()
@@ -321,7 +357,7 @@ internal class Conversation(
                 ensureActive()
                 val current = state.value.snapshot?.prependingHistory(page, cursor)
                 state.update { it.copy(snapshot = current ?: it.snapshot, loadingOlder = false) }
-                if (current == null && !state.value.sending) observe()
+                if (current == null && !state.value.sending && state.value.problem == null) observe()
             } catch (e: TalosException) {
                 ensureActive()
                 state.update { it.copy(loadingOlder = false, olderFailed = true) }

@@ -9,8 +9,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
+import love.talos.ui.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import love.talos.sdk.*
 import love.talos.ui.TalosColors
 
@@ -37,17 +38,20 @@ internal fun WorkspacePlugins(gateway: Gateway, computer: String, state: Workspa
     var tab by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<WorkspacePlugin?>(null) }
+    LifecycleStartEffect(gateway) {
+        onStopOrDispose { if (!state.busy) selected = null }
+    }
     WorkspaceSearch(query) { query = it }
     WorkspaceTabs(PluginKind.entries.map { it.label }, tab, !state.busy) { tab = it }
     val kind = PluginKind.entries[tab]
     val term = query.trim()
     val heading = stringResource(if (kind == PluginKind.SKILL) R.string.workspace_local_skills else R.string.workspace_installed)
-    var catalog by remember(gateway, kind, state.revision) { mutableStateOf<List<WorkspacePlugin>?>(null) }
-    WorkspaceList(state, kind to term, { item: WorkspacePlugin -> item.id },
+    WorkspaceList(state, kind, { item: WorkspacePlugin -> item.id },
         group = { heading }, emptyLabel = if (term.isBlank()) R.string.workspace_empty else R.string.workspace_no_matches,
+        matches = { it.name.contains(term, true) || it.summary.contains(term, true) },
+        onLoaded = { entries -> if (entries.none { it.id == selected?.id }) selected = null },
         load = {
-            val entries = catalog ?: gateway.workspacePlugins(kind == PluginKind.SKILL).also { catalog = it }
-            WorkspacePage(entries.filter { it.kind == kind && (it.name.contains(term, true) || it.summary.contains(term, true)) })
+            WorkspacePage(gateway.workspacePlugins(kind == PluginKind.SKILL).filter { it.kind == kind })
         }) { item ->
         WorkspaceRow(item.name, item.summary, kind.icon, stringResource(item.status)) { selected = item }
     }

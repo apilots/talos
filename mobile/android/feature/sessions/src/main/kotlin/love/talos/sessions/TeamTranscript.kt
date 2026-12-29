@@ -11,8 +11,10 @@ import love.talos.ui.TalosColors
 import java.text.DateFormat
 import java.util.Date
 
-internal data class TeamContact(val request: String, val peer: String, val time: Double? = null, val handoff: Boolean = false) {
-    fun includes(source: String, message: TeamMessage) = source != peer &&
+internal data class TeamContact(val source: String, val request: String, val peer: String, val time: Double? = null, val handoff: Boolean = false) {
+    val key get() = "receipt:${request.length}:$request:$peer"
+
+    fun includes(message: TeamMessage) = source != peer &&
         ((message.sender == source && message.recipient == peer) ||
             (message.sender == peer && message.recipient == source))
 }
@@ -27,7 +29,7 @@ internal fun Snapshot.teamLinks(source: String): List<TeamLinks> {
             if (receipt.kind !in setOf("activity", "handoff") || receipt.requestId.isBlank()) return@flatMap emptyList()
             receipt.agentIds.mapNotNull { peer ->
                 if (peer == source || peer.isBlank() || !seen.add(receipt.requestId to peer)) null
-                else TeamContact(receipt.requestId, peer, receipt.occurredAt, receipt.kind == "handoff")
+                else TeamContact(source, receipt.requestId, peer, receipt.occurredAt, receipt.kind == "handoff")
             }
         }
         val attachments = receipts.flatMap { it.fileIds }.filter { it.isNotBlank() && files.add(it) }.map { Attachment(it) }
@@ -50,8 +52,9 @@ internal class TeamTranscript(
 internal fun TeamContactLink(contact: TeamContact, members: List<TeamMember>, open: (TeamContact) -> Unit) {
     TextButton(onClick = { open(contact) }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(members.find { it.id == contact.source }?.name ?: contact.source, Modifier.weight(1f, fill = false))
             Text(if (contact.handoff) "→" else "↔")
-            Text(members.find { it.id == contact.peer }?.name ?: contact.peer)
+            Text(members.find { it.id == contact.peer }?.name ?: contact.peer, Modifier.weight(1f, fill = false))
             contact.time?.let {
                 Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date((it * 1000).toLong())), color = TalosColors.muted)
             }

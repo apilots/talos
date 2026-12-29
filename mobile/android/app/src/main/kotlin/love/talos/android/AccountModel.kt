@@ -9,6 +9,8 @@ import love.talos.account.*
 import love.talos.sdk.*
 import love.talos.storage.Vault
 
+// Bound the foreground gate independently of the longer timeouts used for turns and SSE.
+internal const val FOREGROUND_CHECK_MS = 10_000L
 private const val SERVICE = "connections.talos.love"
 
 internal class AccountModel(private val api: Talos, private val vault: Vault) : ViewModel() {
@@ -21,6 +23,7 @@ internal class AccountModel(private val api: Talos, private val vault: Vault) : 
 
     private var credential: Credential? = null
     private var attempt: LoginAttempt? = null
+    private var loginRetry: CompletableDeferred<Unit>? = null
     private var job: Job? = null
     private var revoke: Deferred<Boolean>? = null
     private val foreground = MutableStateFlow(false)
@@ -30,36 +33,56 @@ internal class AccountModel(private val api: Talos, private val vault: Vault) : 
     fun visible(value: Boolean) {
         foreground.value = value
         val owner = current.value
-        if (owner == null) {
-            if (value && state.value.phase == AccountPhase.Directory) refresh()
-        } else if (!value) {
-            job?.cancel()
-            owner.visible(false)
-        } else {
-            val user = credential ?: return
-            replace {
-                try {
-                    api.verify(user)
-                    val computers = api.computers(user)
-                    currentCoroutineContext().ensureActive()
-                    if (current.value !== owner) return@replace
-                    state.update { it.copy(computers = computers.map { c ->
-                        AccountComputer(c.nodeId, c.displayName, c.available)
-                    }) }
-                    owner.retainPeers(computers.filter { it.available }.mapTo(mutableSetOf()) { it.nodeId })
-                    if (computers.any { it.nodeId == owner.computer.id && it.available }) owner.visible(true)
-                    else this@AccountModel.computers()
-                } catch (e: TalosException) {
-                    currentCoroutineContext().ensureActive()
-                    if (e.reason == TalosException.Reason.UNAUTHORIZED) expired()
-                    else {
-                        owner.close()
-                        current.value = null
-                        state.update { it.copy(directoryError = true, refreshing = false) }
-                    }
-                }
+        if (!value) {
+            if (owner != null || state.value.phase == AccountPhase.Directory) job?.cancel()
+            owner?.visible(false)
+        } else if (owner != null || state.value.phase == AccountPhase.Directory) {
+            resumeAccount()
+        }
+    }
+
+    private fun resumeAccount() {
+        val user = credential ?: return
+        val owner = current.value
+        state.update {
+            if (it.phase is AccountPhase.Failure) AccountState(SERVICE, username = user.username)
+            else it.copy(refreshing = true)
+        }
+        replace {
+            // A fresh connection and a paged directory may each need their own network window.
+            foregroundCheck { api.checkService() }
+            val verified = foregroundCheck { verify(user) }
+            val computers = if (owner == null) emptyList() else foregroundCheck {
+                api.computers(verified).map { AccountComputer(it.nodeId, it.displayName, it.available) }
+            }
+            currentCoroutineContext().ensureActive()
+            credential = verified
+            if (owner == null) {
+                state.update { it.copy(username = verified.username) }
+                directory(verified)
+                return@replace
+            }
+            if (current.value !== owner) return@replace
+            state.value = AccountState(SERVICE, AccountPhase.Directory, verified.username, computers = computers)
+            val online = computers.filter { it.available }.mapTo(mutableSetOf()) { it.id }
+            if (owner.computer.id in online) {
+                owner.retainPeers(online)
+                owner.visible(true)
+            } else {
+                owner.close()
+                current.value = null
             }
         }
+    }
+
+    private suspend fun <T : Any> foregroundCheck(check: suspend () -> T): T =
+        withTimeoutOrNull(FOREGROUND_CHECK_MS) { check() }
+            ?: throw TalosException(TalosException.Reason.NETWORK)
+
+    private suspend fun verify(user: Credential): Credential {
+        val verified = api.verify(user)
+        if (verified.userId != user.userId) throw TalosException(TalosException.Reason.UNAUTHORIZED)
+        return verified
     }
 
     fun open(request: LoginAttempt, launch: (String) -> Boolean) {
@@ -76,7 +99,11 @@ internal class AccountModel(private val api: Talos, private val vault: Vault) : 
             AccountAction.Retry -> when ((state.value.phase as? AccountPhase.Failure)?.reason) {
                 AccountFailure.Denied, AccountFailure.Expired, AccountFailure.InvalidSession -> signIn(false)
                 AccountFailure.Cleanup -> logout()
-                else -> connect()
+                else -> when {
+                    current.value != null -> resumeAccount()
+                    loginRetry != null -> loginRetry?.complete(Unit)
+                    else -> connect()
+                }
             }
             AccountAction.Refresh -> refresh()
             AccountAction.Logout -> logout()
@@ -98,9 +125,12 @@ internal class AccountModel(private val api: Talos, private val vault: Vault) : 
                     TalosException.Reason.FORBIDDEN -> fail(AccountFailure.Access)
                     else -> fail(AccountFailure.Service)
                 }
-            } catch (_: Exception) {
+            } catch (_: VaultFailure) {
                 ensureActive()
                 fail(AccountFailure.Storage)
+            } catch (_: Exception) {
+                ensureActive()
+                fail(AccountFailure.Service)
             }
         }
     }
@@ -109,18 +139,32 @@ internal class AccountModel(private val api: Talos, private val vault: Vault) : 
         state.value = AccountState(SERVICE, AccountPhase.Failure(reason), credential?.username)
     }
 
+    private class VaultFailure : Exception()
+
+    private suspend fun <T> credentialStorage(block: suspend () -> T): T = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        throw VaultFailure()
+    }
+
     private fun connect() = replace {
         state.value = AccountState(SERVICE)
-        val saved = vault.credential()
+        val saved = credentialStorage { vault.credential() }
+        currentCoroutineContext().ensureActive()
         credential = saved
-        api.checkService()
         if (saved == null) state.value = AccountState(SERVICE, AccountPhase.SignedOut)
-        else enter(api.verify(saved))
+        else {
+            api.checkService()
+            enter(verify(saved))
+        }
     }
 
     private suspend fun enter(user: Credential) {
         currentCoroutineContext().ensureActive()
-        vault.save(user)
+        credentialStorage { vault.save(user) }
+        currentCoroutineContext().ensureActive()
         revoke = null
         credential = user
         attempt = null
@@ -128,23 +172,64 @@ internal class AccountModel(private val api: Talos, private val vault: Vault) : 
         directory(user)
     }
 
+    // Keep the in-memory grant (or issued credential) until an explicit retry or cancellation.
+    private suspend fun awaitLoginRetry(resume: AccountState) {
+        currentCoroutineContext().ensureActive()
+        val retry = CompletableDeferred<Unit>()
+        loginRetry = retry
+        fail(AccountFailure.Service)
+        try { retry.await() } finally { loginRetry = null }
+        foreground.first { it }
+        state.value = resume
+    }
+
+    private suspend fun verifyLogin(candidate: Credential): Credential {
+        while (true) {
+            try {
+                return verify(candidate)
+            } catch (error: TalosException) {
+                if (error.reason != TalosException.Reason.NETWORK && error.reason != TalosException.Reason.UNAVAILABLE) throw error
+                awaitLoginRetry(AccountState(SERVICE))
+            }
+        }
+    }
+
     private fun signIn(registering: Boolean) = replace {
         state.value = AccountState(SERVICE)
         api.checkService()
         val request = api.startLogin()
+        currentCoroutineContext().ensureActive()
         attempt = request
-        state.value = AccountState(SERVICE, AccountPhase.Waiting, userCode = request.userCode, registering = registering)
+        val waiting = AccountState(SERVICE, AccountPhase.Waiting, userCode = request.userCode, registering = registering)
+        state.value = waiting
         browser.trySend(request)
         var interval = request.intervalMs
         try {
             while (true) {
-                delay(interval)
+                delay(minOf(interval, request.expiresAtMs - System.currentTimeMillis()))
                 foreground.first { it }
                 if (System.currentTimeMillis() >= request.expiresAtMs) {
                     fail(AccountFailure.Expired)
                     break
                 }
-                when (val result = api.pollLogin(request.loginId)) {
+                val result = try {
+                    api.pollLogin(request.loginId)
+                } catch (error: TalosException) {
+                    currentCoroutineContext().ensureActive()
+                    when (error.reason) {
+                        TalosException.Reason.UNAUTHORIZED -> { fail(AccountFailure.Expired); break }
+                        TalosException.Reason.FORBIDDEN -> { fail(AccountFailure.Denied); break }
+                        else -> {
+                            awaitLoginRetry(waiting)
+                            continue
+                        }
+                    }
+                }
+                if (!currentCoroutineContext().isActive && result is LoginResult.Authenticated) {
+                    withContext(NonCancellable) { runCatching { api.logout(result.credential) } }
+                }
+                currentCoroutineContext().ensureActive()
+                when (result) {
                     is LoginResult.Pending -> interval = result.intervalMs
                     LoginResult.Denied -> { fail(AccountFailure.Denied); break }
                     LoginResult.Expired -> { fail(AccountFailure.Expired); break }
@@ -153,7 +238,7 @@ internal class AccountModel(private val api: Talos, private val vault: Vault) : 
                         attempt = null
                         state.value = AccountState(SERVICE)
                         try {
-                            enter(api.verify(result.credential))
+                            enter(verifyLogin(result.credential))
                         } finally {
                             if (credential == null) withContext(NonCancellable) {
                                 runCatching { api.logout(result.credential) }
@@ -183,6 +268,7 @@ internal class AccountModel(private val api: Talos, private val vault: Vault) : 
             currentCoroutineContext().ensureActive()
             state.update { it.copy(computers = rows, refreshing = false) }
         } catch (e: TalosException) {
+            currentCoroutineContext().ensureActive()
             if (e.reason == TalosException.Reason.UNAUTHORIZED) throw e
             state.update { it.copy(refreshing = false, directoryError = true) }
         }
@@ -196,12 +282,16 @@ internal class AccountModel(private val api: Talos, private val vault: Vault) : 
     private fun select(id: String) {
         val user = credential ?: return
         val directory = state.value
-        if (directory.refreshing || directory.directoryError || current.value != null) return
+        if (!foreground.value || directory.phase != AccountPhase.Directory || directory.refreshing ||
+            directory.directoryError || current.value != null) return
         val row = directory.computers.singleOrNull { it.id == id && it.available } ?: return
-        current.value = Workspace(viewModelScope, api.gateway(user, id), vault, user.userId, row, ::expired)
+        current.value = Workspace(viewModelScope, api.gateway(user, id), vault, user.userId, row, expired = ::expired)
     }
 
     fun computers() {
+        if (current.value == null) return
+        job?.cancel()
+        state.update { it.copy(refreshing = false) }
         current.value?.close()
         current.value = null
         refresh()
@@ -227,9 +317,11 @@ internal class AccountModel(private val api: Talos, private val vault: Vault) : 
             }
             if (invalid) fail(AccountFailure.InvalidSession)
             else {
-                val remote = revoke?.await() ?: true
-                currentCoroutineContext().ensureActive()
-                state.value = AccountState(SERVICE, AccountPhase.SignedOut, localLogoutOnly = !remote)
+                state.value = AccountState(SERVICE, AccountPhase.SignedOut)
+                if (revoke?.await() == false) {
+                    currentCoroutineContext().ensureActive()
+                    state.update { it.copy(localLogoutOnly = true) }
+                }
             }
         }
     }

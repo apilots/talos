@@ -29,4 +29,6 @@
     <string name="provider_auto_desc">将在“%2$s”的会话“%1$s”中自动批准安全操作，风险命令仍需确认。</string>
     <string name="provider_full_desc">允许会话“%1$s”在“%2$s”上完全访问？这将解除当前会话的沙箱限制。</string>
     <string name="provider_new">新会话 · %1$s</string>
+    <string name="provider_recheck">重新检查模型选项</string>
+    <string name="provider_input">请选择支持这些附件的模型</string>
 </resources>

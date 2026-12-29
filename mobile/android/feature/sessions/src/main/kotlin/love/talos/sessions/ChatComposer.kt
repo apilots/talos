@@ -17,7 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.res.stringResource
+import love.talos.ui.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -85,7 +85,8 @@ internal fun ChatComposer(
     }
     val editable = !sending && !hasPendingMessage && !command.busy
     val uploads = remember { UploadQueue() }
-    val enabled = editable && canSend && !uploads.busy && (draft.isNotBlank() || attachments.isNotEmpty()) && value.composition == null
+    val hasContent = draft.isNotBlank() || (mode == null && attachments.isNotEmpty())
+    val enabled = editable && canSend && !uploads.busy && hasContent && value.composition == null
     val shape = RoundedCornerShape(26.dp)
     val hint = stringResource(when {
         mode == Mode.GOAL -> R.string.goal_hint

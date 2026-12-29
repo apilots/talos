@@ -6,6 +6,7 @@ import android.view.ContextThemeWrapper
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import love.talos.ui.LocalTalosResources
 import love.talos.ui.TalosTheme
 import java.util.Locale
 
@@ -57,5 +58,7 @@ fun PreferencesTheme(content: @Composable () -> Unit) {
     }
     CompositionLocalProvider(
         LocalPreferences provides prefs, LocalConfiguration provides config, LocalContext provides local,
+        // Dialogs create their own Android context. Keep their strings in the chosen app language.
+        LocalTalosResources provides local.resources,
     ) { TalosTheme(content) }
 }

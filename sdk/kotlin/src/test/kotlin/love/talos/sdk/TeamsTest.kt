@@ -12,6 +12,7 @@ class TeamsTest {
     private val ref = """{"nodeId":"mac","agentId":"ada"}"""
     private val summary = """{"agentRef":$ref,"name":"Ada","teamId":"research","role":"leader",
         "providerKind":"kernel","enabled":true,"available":true,"system":false,"definitionRevision":2,
+        "activity":{"lastActivityAt":1700000000},
         "conversationSessionId":"primary","metadata":{"agentRef":$ref,"metadataRevision":4,
         "avatar":{"type":"preset","shape":"orbit","color":"blue"},"modelSelection":{"modelRef":{"id":"m","provider":"x"}}}}"""
     private val profile = """{"summary":$summary,"definition":{"agentId":"ada","providerKind":"kernel",
@@ -28,6 +29,7 @@ class TeamsTest {
     @Test fun directoryChecksComputerAndEditPreservesModelAndRevisions() = runBlocking {
         success("""{"data":[$summary]}""")
         val member = gateway.teamMembers("research").single()
+        assertEquals(1700000000L, member.activity?.lastActivityAt)
         assertEquals("/v1/agents?limit=100&nodeId=mac&teamId=research", server.takeRequest().path)
         success(profile)
         gateway.saveMember(TeamDraft("ada", "research", "Ada", "Review"), member)

@@ -43,6 +43,7 @@
     <string name="team_count">%1$d members</string>
     <string name="team_untitled">Work details</string>
     <string name="team_peers">Contact teammates</string>
+    <string name="team_recipients">Ask %1$s to forward to %2$s</string>
     <string name="team_note">Note to forward</string>
     <string name="team_insert">Confirm and forward</string>
     <string name="team_forward">Please forward to %1$s — %2$s</string>

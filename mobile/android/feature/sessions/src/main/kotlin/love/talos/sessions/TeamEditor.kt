@@ -7,7 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
+import love.talos.ui.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import love.talos.sdk.*
@@ -39,7 +39,7 @@ private fun TeamOptions(title: String, choices: List<Pair<String, String>>, valu
 @Composable
 internal fun TeamEditor(
     gateway: Gateway, edit: TeamEdit, team: AgentTeam?, teams: List<AgentTeam>, roster: List<TeamMember>,
-    dismiss: () -> Unit, refresh: (String?) -> Unit,
+    computer: String, dismiss: () -> Unit, refresh: (String?) -> Unit,
 ) {
     val action = edit.action
     val member = edit.member
@@ -51,19 +51,22 @@ internal fun TeamEditor(
     var successor by remember { mutableStateOf<TeamMember?>(null) }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    var loadFailed by remember { mutableStateOf(false) }
+    var retry by remember { mutableIntStateOf(0) }
     var providers by remember { mutableStateOf(emptyList<String>()) }
     var catalog by remember(draft.provider) { mutableStateOf<ProviderCatalog?>(null) }
     val configuring = action == TeamAction.EDIT || action == TeamAction.ADD
     val loading = configuring && catalog == null
     val needsSuccessor = action == TeamAction.HANDOFF ||
         (action == TeamAction.MOVE && member?.leader == true && roster.size > 1)
-    LaunchedEffect(edit, draft.provider, original) {
+    LaunchedEffect(edit, draft.provider, original, retry) {
         if (!configuring) return@LaunchedEffect
+        loadFailed = false
         try {
             if (action == TeamAction.ADD && providers.isEmpty()) {
                 providers = gateway.providers()
                 if (providers.isEmpty()) {
-                    failed = true
+                    loadFailed = true
                     return@LaunchedEffect
                 }
                 if (draft.provider !in providers) {
@@ -82,7 +85,7 @@ internal fun TeamEditor(
             }
             catalog = gateway.providerCatalog(draft.provider, original?.id)
         } catch (_: TalosException) {
-            failed = true
+            loadFailed = true
         }
     }
     fun close() {
@@ -93,11 +96,13 @@ internal fun TeamEditor(
     WorkersSheet(stringResource(action.title), ::close) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (failed) {
+            Text(listOfNotNull(computer, team?.name, member?.name).joinToString(" · "), color = TalosColors.dim)
+            if (loadFailed) {
+                TextButton(onClick = { retry++ }) { Text(stringResource(R.string.worker_retry)) }
+            } else if (failed) {
                 TextButton(onClick = { refresh(null) }) { Text(stringResource(R.string.team_action_failed)) }
             } else if (loading || saving) LinearProgressIndicator(Modifier.fillMaxWidth())
             else {
-                if (member != null) Text("${team?.name} · ${member.name}", color = TalosColors.dim)
                 val named = action in listOf(TeamAction.NEW, TeamAction.ADD, TeamAction.EDIT)
                 if (named) OutlinedTextField(draft.name, { draft = draft.copy(name = it) },
                     Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.team_name)) })
@@ -110,7 +115,9 @@ internal fun TeamEditor(
                     }
                     if (action == TeamAction.ADD) {
                         TeamOptions(stringResource(R.string.team_provider), providers.map { it to providerName(it) },
-                            draft.provider) { draft = draft.copy(provider = it, selection = null) }
+                            draft.provider) { if (draft.provider != it) draft = draft.copy(provider = it, selection = null) }
+                    } else {
+                        Text(stringResource(R.string.team_provider) + " · " + providerName(draft.provider))
                     }
                     catalog?.let { models ->
                         val options = draft.selection ?: original?.metadata?.options(draft.provider, models)

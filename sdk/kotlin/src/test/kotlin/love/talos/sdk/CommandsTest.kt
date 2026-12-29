@@ -36,6 +36,26 @@ class CommandsTest {
         assertEquals("/v1/sessions/session/compact", server.takeRequest().path)
     }
 
+    @Test fun localContextReceiptsNeedASecondOwnerReadAndNeverReplayTheWrite() = runBlocking {
+        for (action in ContextAction.entries) {
+            success(row)
+            success(row.replace("mac", "local"))
+            success(row)
+            gateway.changeContext("session", "project", action)
+            assertEquals("GET", server.takeRequest().method)
+            assertEquals("POST", server.takeRequest().method)
+            val confirmation = server.takeRequest()
+            assertEquals("GET", confirmation.method)
+            assertEquals("mac", confirmation.getHeader("x-talos-computer"))
+        }
+        success(row)
+        success(row.replace("mac", "local"))
+        success(row.replace("mac", "different"))
+        assertEquals(TalosException.Reason.FORBIDDEN, assertFailsWith<TalosException> {
+            gateway.changeContext("session", "project", ContextAction.CLEAR)
+        }.reason)
+    }
+
     @Test fun suggestionsUseTheCurrentComputer() = runBlocking {
         val skill = """{"name":"review","scope":"plugin","enabled":true,"description":"Read",
             "metadata":{"display_name":"Review"}}"""

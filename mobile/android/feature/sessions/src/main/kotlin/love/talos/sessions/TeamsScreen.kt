@@ -6,20 +6,27 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
+import love.talos.ui.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
 import love.talos.sdk.*
 import love.talos.ui.TalosColors
+import java.text.DateFormat
+import java.util.Date
 
 @Composable
 internal fun TeamHeader(title: String, subtitle: String, back: () -> Unit, actions: @Composable RowScope.() -> Unit) {
@@ -41,13 +48,18 @@ fun TeamsScreen(gateway: Gateway, computer: String, onBack: () -> Unit, drafts: 
     var teams by remember { mutableStateOf(emptyList<AgentTeam>()) }
     var members by remember { mutableStateOf(emptyList<TeamMember>()) }
     var current by remember { mutableStateOf<String?>(null) }
-    var chat by remember { mutableStateOf<TeamMember?>(null) }
+    val chats = remember { mutableStateListOf<TeamChatRoute>() }
+    val chatState = rememberSaveableStateHolder()
+    val directoryState = rememberLazyListState()
+    val rosterState = remember(current) { LazyListState() }
     var edit by remember { mutableStateOf<TeamEdit?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
-    var query by remember(current) { mutableStateOf("") }
+    var directoryQuery by remember { mutableStateOf("") }
+    var rosterQuery by remember(current) { mutableStateOf("") }
     val team = teams.find { it.teamId == current }
+    val query = if (team == null) directoryQuery else rosterQuery
     val roster = members.filter { it.teamId == current }.sortedByDescending { it.leader }
     LaunchedEffect(revision) {
         loading = true
@@ -74,16 +86,24 @@ fun TeamsScreen(gateway: Gateway, computer: String, onBack: () -> Unit, drafts: 
     }
     fun back() {
         when {
-            chat != null -> { chat = null; revision++ }
+            chats.isNotEmpty() -> {
+                chatState.removeState(chats.size)
+                chats.removeAt(chats.lastIndex)
+                if (chats.isEmpty()) revision++
+            }
             current != null -> current = null
             else -> onBack()
         }
     }
     BackHandler { back() }
     Column(Modifier.fillMaxSize().background(TalosColors.base).safeDrawingPadding()) {
-        val member = chat
-        if (member != null && team != null) {
-            key(member.id) { TeamChat(gateway, member, roster, "${team.name} · $computer", ::back, drafts) { chat = it } }
+        val route = chats.lastOrNull()
+        if (route != null && team != null) {
+            chatState.SaveableStateProvider(chats.size) {
+                TeamChat(gateway, route, roster, "${team.name} · $computer", ::back, drafts) {
+                    chats.add(TeamChatRoute(it))
+                }
+            }
         } else {
             TeamHeader(team?.name ?: stringResource(R.string.team_title), computer, ::back) {
                 IconButton(onClick = { revision++ }, enabled = !loading) {
@@ -98,14 +118,14 @@ fun TeamsScreen(gateway: Gateway, computer: String, onBack: () -> Unit, drafts: 
             Column(Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (failed) TextButton(onClick = { revision++ }) { Text(stringResource(R.string.worker_retry)) }
                 else {
-                    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
+                    OutlinedTextField(query, { if (team == null) directoryQuery = it else rosterQuery = it }, Modifier.fillMaxWidth(), singleLine = true,
                         leadingIcon = { Icon(Icons.Default.Search, null) }, placeholder = { Text(stringResource(R.string.team_search)) })
                     fun matches(row: TeamMember) = listOf(row.name, row.providerKind, row.description).any { it.contains(query, true) }
                     if (team == null) {
                         val filtered = teams.filter { row -> row.name.contains(query, true) ||
                             members.any { it.teamId == row.teamId && matches(it) } }
                         if (!loading && filtered.isEmpty()) EmptyTeams(query, R.string.team_empty)
-                        LazyColumn {
+                        LazyColumn(state = directoryState) {
                             items(filtered, key = { it.teamId }) { row ->
                                 val rows = members.filter { it.teamId == row.teamId }
                                 ListItem(
@@ -124,10 +144,16 @@ fun TeamsScreen(gateway: Gateway, computer: String, onBack: () -> Unit, drafts: 
                     } else {
                         val filtered = roster.filter(::matches)
                         if (!loading && filtered.isEmpty()) EmptyTeams(query, R.string.team_empty_members)
-                        LazyColumn {
-                            items(filtered, key = { it.id }) { row ->
-                                TeamMemberRow(gateway, row, roster.size, teams.size, !loading,
-                                    { chat = row }, { edit = TeamEdit(it, row) })
+                        LazyColumn(state = rosterState) {
+                            for ((leader, group) in filtered.groupBy { it.leader }) {
+                                item {
+                                    Text(stringResource(if (leader) R.string.team_leader else R.string.team_members),
+                                        Modifier.padding(top = 12.dp).semantics { heading() }, color = TalosColors.muted)
+                                }
+                                items(group, key = { it.id }) { row ->
+                                    TeamMemberRow(gateway, row, roster.size, teams.size, !loading, revision,
+                                        { chats.add(TeamChatRoute(row)) }, { edit = TeamEdit(it, row) })
+                                }
                             }
                         }
                     }
@@ -136,7 +162,7 @@ fun TeamsScreen(gateway: Gateway, computer: String, onBack: () -> Unit, drafts: 
         }
     }
     edit?.let { action ->
-        TeamEditor(gateway, action, team, teams, roster, { edit = null }) { id ->
+        TeamEditor(gateway, action, team, teams, roster, computer, { edit = null }) { id ->
             edit = null
             if (id != null) current = id
             revision++
@@ -151,16 +177,20 @@ private fun EmptyTeams(query: String, empty: Int) {
 
 @Composable
 private fun TeamMemberRow(
-    gateway: Gateway, member: TeamMember, count: Int, teamCount: Int, enabled: Boolean,
+    gateway: Gateway, member: TeamMember, count: Int, teamCount: Int, enabled: Boolean, revision: Int,
     open: () -> Unit, edit: (TeamAction) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     var preview by remember(member) { mutableStateOf("") }
-    LaunchedEffect(member) {
+    var waiting by remember(member) { mutableStateOf(false) }
+    LaunchedEffect(member, revision) {
+        waiting = false
+        preview = ""
         try {
             val id = member.conversationSessionId
             if (id != null && gateway.verifyPrimary(member, id)) {
                 val state = gateway.snapshot(id)
+                waiting = state.waitingForInput || state.pendingAction != null
                 preview = state.messages.lastOrNull { !it.isUser && !it.isNotice && it.text.isNotBlank() }
                     ?.text?.take(200).orEmpty()
             }
@@ -180,13 +210,20 @@ private fun TeamMemberRow(
             TeamAvatar(gateway, member.metadata)
         },
         supportingContent = {
-            Text(listOfNotNull(if (member.leader) stringResource(R.string.team_leader) else null,
-                providerName(member.providerKind), when {
-                    !member.enabled -> stringResource(R.string.team_disabled)
-                    !member.available -> stringResource(R.string.team_unavailable)
-                    else -> null
-                }).joinToString(" · "), color = TalosColors.muted)
-            if (preview.isNotBlank()) Text(preview, maxLines = 2, color = TalosColors.dim)
+            val status = when {
+                waiting -> stringResource(R.string.team_waiting)
+                !member.enabled -> stringResource(R.string.team_disabled)
+                !member.available -> stringResource(R.string.team_unavailable)
+                else -> member.activity?.let {
+                    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                        .format(Date(it.lastActivityAt * 1000))
+                }
+            }
+            Column {
+                Text(listOfNotNull(providerName(member.providerKind), status).joinToString(" · "),
+                    color = if (waiting) TalosColors.gold else TalosColors.muted)
+                if (preview.isNotBlank()) Text(preview, maxLines = 2, color = TalosColors.dim)
+            }
         },
         trailingContent = {
             Box {

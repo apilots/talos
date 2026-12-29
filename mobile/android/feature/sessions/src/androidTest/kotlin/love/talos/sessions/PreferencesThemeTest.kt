@@ -6,12 +6,12 @@ import android.content.SharedPreferences
 import androidx.compose.material3.Text
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.test.assertIsDisplayed
+import love.talos.ui.stringResource
+import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.test.platform.app.InstrumentationRegistry
+import love.talos.sdk.*
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -47,12 +47,63 @@ class PreferencesThemeTest {
                     settings = LocalPreferences.current
                     val locale = LocalConfiguration.current.locales[0].language
                     Text(locale + " " + stringResource(R.string.pref_settings))
+                    androidx.compose.ui.window.Dialog(onDismissRequest = {}) {
+                        Text("Dialog " + stringResource(R.string.pref_settings))
+                    }
                 }
             }
         }
         compose.onNodeWithText("zh 设置").assertIsDisplayed()
+        compose.onNodeWithText("Dialog 设置").assertIsDisplayed()
         compose.runOnIdle { settings.choose(Language.English) }
         compose.onNodeWithText("en Settings").assertIsDisplayed()
+        compose.waitUntil(5_000) { compose.onNodeWithText("Dialog Settings").isDisplayed() }
+        compose.onNodeWithText("Dialog Settings").assertIsDisplayed()
+        compose.onNodeWithText("Dialog 设置").assertDoesNotExist()
         assertEquals(Language.English, DevicePreferences(isolated).language)
+    }
+
+    @Test
+    fun policyKeepsConfirmedChoiceUntilReloadAndHidesControlsOnDeniedWrite() {
+        var confirmed = FollowUpRoute.QUEUE
+        var writes = 0
+        val gateway = object : WorkspaceTestGateway() {
+            override suspend fun checkConnections() = Unit
+            override suspend fun preferencesComputers() = emptyList<Computer>()
+            override suspend fun sessionMessageSendPolicy() = confirmed
+            override suspend fun setFollowUpPolicy(route: FollowUpRoute, previous: FollowUpRoute?) {
+                assertEquals(confirmed, previous)
+                when (++writes) {
+                    1 -> throw TalosException(TalosException.Reason.NETWORK)
+                    2 -> confirmed = route
+                    else -> throw TalosException(TalosException.Reason.UNAUTHORIZED)
+                }
+            }
+        }
+        DevicePreferences(isolated).choose(Language.English)
+        lateinit var settings: DevicePreferences
+        compose.setContent {
+            CompositionLocalProvider(LocalContext provides isolated) {
+                PreferencesTheme {
+                    settings = LocalPreferences.current
+                    PreferencesScreen(gateway, "Mac", "Alex", {}, {}, {}, openSettings = true)
+                }
+            }
+        }
+        compose.onNodeWithText("Messages during a task").performScrollTo().performClick()
+        compose.onNodeWithText("Steer the current task").performScrollTo().performClick()
+        compose.onNodeWithText("Could not confirm", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Queue messages").assertIsSelected().assertIsNotEnabled()
+        compose.runOnIdle { settings.choose(Language.Chinese) }
+        compose.onNodeWithText("排队发送").assertIsSelected().assertIsNotEnabled()
+        compose.onNodeWithText("重新读取设置").performScrollTo().performClick()
+        compose.onNodeWithText("引导当前任务").assertIsEnabled().performScrollTo().performClick()
+        compose.onNodeWithText("引导当前任务").assertIsSelected()
+        compose.onNodeWithText("排队发送").performScrollTo().performClick()
+        compose.onNodeWithText("无权限").assertIsDisplayed()
+        compose.onNodeWithText("引导当前任务").assertDoesNotExist()
+        compose.onNodeWithText("重新读取设置").performScrollTo().performClick()
+        compose.onNodeWithText("引导当前任务").assertIsSelected()
+        compose.runOnIdle { assertEquals(3, writes) }
     }
 }

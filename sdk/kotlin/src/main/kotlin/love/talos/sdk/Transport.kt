@@ -60,6 +60,7 @@ internal class Transport(
     val nodeId: String? = null,
 ) {
     val userId get() = credential?.userId ?: fail(INVALID_REQUEST)
+    fun discardIdleConnections() = client.connectionPool.evictAll()
     fun account() = scoped(credential ?: fail(INVALID_REQUEST))
     val host get() = origin.host
     suspend fun availableComputers() = Connections(origin).computers(credential ?: fail(INVALID_REQUEST))

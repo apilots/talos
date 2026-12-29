@@ -53,6 +53,7 @@ private class Profile(
     val dailyUsage: List<Day>,
     val modelUsage: List<Model>,
     val usage: Usage?,
+    val usageAvailable: Boolean,
 ) {
     @Serializable class Day(val date: String, val usageAvailable: Boolean, val usage: Usage)
     @Serializable class Model(val modelRef: Ref, val usageAvailable: Boolean, val usage: Usage)
@@ -75,7 +76,7 @@ private class Profile(
             val models = modelUsage.map {
                 ModelUsage(it.modelRef.provider, it.modelRef.id, it.usage.total_tokens.checked().takeIf { _ -> it.usageAvailable })
             }
-            return ProfileUsage(days, models, usage?.cache_read_input_tokens?.checked())
+            return ProfileUsage(days, models, if (usageAvailable) usage?.cache_read_input_tokens?.checked() else null)
         } catch (_: DateTimeException) {
             fail()
         }

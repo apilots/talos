@@ -48,6 +48,9 @@ data class TeamMetadata(
 }
 
 @Serializable
+data class TeamActivitySummary(val lastActivityAt: Long)
+
+@Serializable
 data class TeamMember(
     val agentRef: TeamRef,
     val name: String,
@@ -61,6 +64,7 @@ data class TeamMember(
     val conversationSessionId: String? = null,
     val metadata: TeamMetadata? = null,
     val description: String = "",
+    val activity: TeamActivitySummary? = null,
 ) {
     val id get() = agentRef.agentId
     val leader get() = role == "leader"

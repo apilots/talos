@@ -3,6 +3,7 @@ package love.talos.sessions
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -11,7 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
+import love.talos.ui.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -25,11 +26,27 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
 
+// Keep the originating exchange and unsent note in memory while visiting a peer.
+internal class TeamChatRoute(val member: TeamMember) {
+    var contact by mutableStateOf<TeamContact?>(null)
+    var collaboration by mutableStateOf(false)
+    var peers by mutableStateOf(false)
+    var selected by mutableStateOf(emptySet<String>())
+    var note by mutableStateOf("")
+
+    fun closePeers() {
+        peers = false
+        selected = emptySet()
+        note = ""
+    }
+}
+
 @Composable
 internal fun TeamChat(
-    gateway: Gateway, member: TeamMember, members: List<TeamMember>, subtitle: String,
+    gateway: Gateway, destination: TeamChatRoute, members: List<TeamMember>, subtitle: String,
     back: () -> Unit, drafts: TeamDrafts, openPeer: (TeamMember) -> Unit,
 ) {
+    val member = destination.member
     val session = member.conversationSessionId
     var restored by remember { mutableStateOf(false) }
     var storageError by remember { mutableStateOf(false) }
@@ -50,9 +67,7 @@ internal fun TeamChat(
     var routines by remember { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
     var provider by remember { mutableStateOf(false) }
-    var peers by remember { mutableStateOf(false) }
     var work by remember { mutableStateOf(false) }
-    var collaboration by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(session, revision, owner) {
@@ -89,7 +104,6 @@ internal fun TeamChat(
         }
     }
     val state = snapshot
-    var contact by remember { mutableStateOf<TeamContact?>(null) }
     val links = remember(state?.teamReceipts) { state?.teamLinks(member.id).orEmpty() }
     val established = state != null && !failed && !reserved
     val queue = if (established) rememberTeamQueue(gateway, member, state?.activeTurnId, revision) else null
@@ -175,8 +189,8 @@ internal fun TeamChat(
                     DropdownMenuItem(text = { Text(stringResource(label)) }, enabled = enabled,
                         onClick = { menu = false; show() })
                 }
-                choice(R.string.team_collaboration, established) { collaboration = true }
-                choice(R.string.team_peers, ready && members.size > 1) { peers = true }
+                choice(R.string.team_collaboration, established) { destination.collaboration = true }
+                choice(R.string.team_peers, ready && members.size > 1) { destination.peers = true }
                 choice(R.string.provider_model_title, established && !busy) { provider = true }
                 choice(R.string.team_library, established) { library = true }
                 choice(R.string.team_work, true) { work = true }
@@ -194,7 +208,7 @@ internal fun TeamChat(
                     Text(stringResource(R.string.team_primary, member.name), color = TalosColors.muted)
                 else -> WorkersTranscript(gateway, session, state, member.providerKind,
                     { gateway.loadAttachment(it) }, { gateway.attachment(it) }, { snapshot }, { snapshot = it },
-                    TeamTranscript(gateway, member, members, state.completedTurnIds + listOfNotNull(state.activeTurnId), links) { contact = it })
+                    TeamTranscript(gateway, member, members, state.completedTurnIds + listOfNotNull(state.activeTurnId), links) { destination.contact = it })
             }
         }
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -254,20 +268,17 @@ internal fun TeamChat(
         ProviderSheet(gateway, subtitle, session, member.providerKind, null,
             !ready || state.activeTurnId != null, {}, { provider = false }, agentId = member.id)
     }
-    if (peers) TeamPeers(gateway, member, members, canContact, openPeer, { peers = false }) { message ->
+    if (destination.peers) TeamPeers(gateway, destination, members, canContact, openPeer) { message ->
         if (canContact && draft.isEmpty() && files.isEmpty() && snapshot?.activeTurnId == state?.activeTurnId) {
             edit(message, emptyList())
             send()
         }
-        peers = false
+        destination.closePeers()
     }
     if (work) TeamWork(gateway, member) { work = false }
     val primary = session
-    if ((collaboration || contact != null) && primary != null && established) {
-        TeamActivity(gateway, primary, member.id, members, links.flatMap { it.contacts }, contact) {
-            collaboration = false
-            contact = null
-        }
+    if ((destination.collaboration || destination.contact != null) && primary != null && established) {
+        TeamActivity(gateway, primary, destination, members, links.flatMap { it.contacts }, openPeer)
     }
 }
 
@@ -359,21 +370,22 @@ private fun TeamWork(
 
 @Composable
 private fun TeamActivity(
-    gateway: Gateway, session: String, source: String, members: List<TeamMember>,
-    contacts: List<TeamContact>, initial: TeamContact?, close: () -> Unit,
+    gateway: Gateway, session: String, destination: TeamChatRoute, members: List<TeamMember>,
+    contacts: List<TeamContact>, openPeer: (TeamMember) -> Unit,
 ) {
+    val source = destination.member
     var rows by remember { mutableStateOf<List<TeamDelegation>?>(null) }
     var awaiting by remember { mutableStateOf<Pair<TeamMember, SessionSummary>?>(null) }
     var cancel by remember { mutableStateOf<TeamDelegation?>(null) }
     var cancelFailed by remember { mutableStateOf(false) }
-    var exchange by remember { mutableStateOf(initial) }
-    var messages by remember { mutableStateOf<List<TeamMessage>?>(null) }
+    val request = destination.contact
+    var messages by remember(request) { mutableStateOf<List<TeamMessage>?>(null) }
     var failed by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
     val owner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    val request = exchange
+    val history = rememberLazyListState()
     fun name(id: String) = members.find { it.id == id }?.name ?: id
     LaunchedEffect(request, revision, busy, owner) {
         if (busy) return@LaunchedEffect
@@ -382,10 +394,16 @@ private fun TeamActivity(
             try {
                 while (isActive) {
                     if (request == null) rows = gateway.delegations(session)
-                    else messages = gateway.exchange(session, request.request).filter { request.includes(source, it) }
+                    else {
+                        val result = gateway.exchange(session, request.request)
+                        ensureActive()
+                        messages = result.filter(request::includes)
+                    }
                     delay(5000)
                 }
             } catch (_: TalosException) {
+                ensureActive()
+                if (request == null) rows = null else messages = null
                 failed = true
             }
         }
@@ -419,26 +437,28 @@ private fun TeamActivity(
             })
     }
     WorkersSheet(stringResource(if (request == null) R.string.team_collaboration else R.string.team_exchange),
-        close, if (request == null || initial != null) null else ({ exchange = null })) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+        onDismiss = { destination.contact = null; destination.collaboration = false },
+        back = if (request != null && destination.collaboration) ({ destination.contact = null }) else null) {
+        // Keep the sheet anchor stable when the first network page replaces the spinner.
+        Column(Modifier.fillMaxWidth().fillMaxHeight(.62f).padding(horizontal = 20.dp)) {
             if (cancelFailed) Text(stringResource(R.string.team_action_failed), color = TalosColors.gold)
             when {
-                failed -> TextButton(onClick = { revision++ }) { Text(stringResource(R.string.worker_retry)) }
-                request != null -> when {
-                    messages == null -> CircularProgressIndicator()
-                    messages.isNullOrEmpty() -> Text(stringResource(R.string.team_empty_exchange))
-                    else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(messages.orEmpty()) { message ->
-                            Text("${name(message.sender)} → ${name(message.recipient)}", color = TalosColors.mint)
-                            AssistantMarkdown(message.text)
-                            HorizontalDivider(color = TalosColors.line)
-                        }
+                failed && request != null -> TextButton(onClick = { revision++ }) { Text(stringResource(R.string.worker_retry)) }
+                request != null -> {
+                    val lines = messages
+                    if (lines == null) CircularProgressIndicator()
+                    else TeamExchange(source, members.find { it.id == request.peer }, request, lines, openPeer) {
+                        TeamAvatar(gateway, it?.metadata, 36.dp)
                     }
                 }
-                rows == null -> CircularProgressIndicator()
-                rows.isNullOrEmpty() && contacts.isEmpty() -> Text(stringResource(R.string.team_no_collaboration))
-                else -> LazyColumn {
-                    items(rows.orEmpty()) { row ->
+                else -> LazyColumn(state = history) {
+                    if (failed) item {
+                        TextButton(onClick = { revision++ }) { Text(stringResource(R.string.worker_retry)) }
+                    } else if (rows == null) item { CircularProgressIndicator() }
+                    else if (rows.isNullOrEmpty() && contacts.isEmpty()) item {
+                        Text(stringResource(R.string.team_no_collaboration))
+                    }
+                    items(if (failed) emptyList() else rows.orEmpty(), key = { "active:${it.id}" }) { row ->
                         Text(name(row.agentId), fontSize = 18.sp)
                         Text(stringResource(when {
                             row.waitingSessionIds.isNotEmpty() -> R.string.team_waiting
@@ -466,15 +486,15 @@ private fun TeamActivity(
                             }) { Text(stringResource(R.string.team_untitled) + " · " + id, maxLines = 1) }
                         }
                         Row {
-                            TextButton(enabled = !busy, onClick = { messages = null; exchange = TeamContact(row.requestId, row.agentId) }) {
+                            TextButton(enabled = !busy, onClick = { destination.contact = TeamContact(source.id, row.requestId, row.agentId) }) {
                                 Text(stringResource(R.string.team_exchange), color = TalosColors.blue)
                             }
                             TextButton(enabled = !busy, onClick = { cancel = row }) { Text(stringResource(R.string.team_cancel), color = MaterialTheme.colorScheme.error) }
                         }
                         HorizontalDivider(color = TalosColors.line)
                     }
-                    items(contacts.asReversed()) { item ->
-                        TeamContactLink(item, members) { messages = null; exchange = it }
+                    items(contacts.asReversed(), key = { it.key }) { item ->
+                        TeamContactLink(item, members) { destination.contact = it }
                     }
                 }
             }
@@ -484,11 +504,12 @@ private fun TeamActivity(
 
 @Composable
 private fun TeamPeers(
-    gateway: Gateway, member: TeamMember, roster: List<TeamMember>, enabled: Boolean,
-    openPeer: (TeamMember) -> Unit, close: () -> Unit, forward: (String) -> Unit,
+    gateway: Gateway, destination: TeamChatRoute, roster: List<TeamMember>, enabled: Boolean,
+    openPeer: (TeamMember) -> Unit, forward: (String) -> Unit,
 ) {
-    var selected by remember { mutableStateOf(emptySet<String>()) }
-    var note by remember { mutableStateOf("") }
+    val member = destination.member
+    val selected = destination.selected
+    val note = destination.note
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -500,12 +521,12 @@ private fun TeamPeers(
     val recipients = peers.filter { it.id in selected }
     val targets = recipients.joinToString { "${it.name} (${it.id})" }
     val message = stringResource(R.string.team_forward, targets, note.trim())
-    WorkersSheet(stringResource(R.string.team_peers), close) {
+    WorkersSheet(stringResource(R.string.team_peers), destination::closePeers) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).imePadding().verticalScroll(rememberScrollState())) {
             peers.forEach { peer ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(peer.id in selected, enabled = peer.enabled && peer.available && !busy,
-                        onCheckedChange = { selected = if (it) selected + peer.id else selected - peer.id })
+                        onCheckedChange = { destination.selected = if (it) destination.selected + peer.id else destination.selected - peer.id })
                     TeamAvatar(gateway, peer.metadata, 30.dp)
                     Text(peer.name, Modifier.weight(1f).padding(horizontal = 8.dp))
                     TextButton(enabled = !busy && peer.conversationSessionId != null, onClick = { openPeer(peer) }) {
@@ -513,7 +534,10 @@ private fun TeamPeers(
                     }
                 }
             }
-            OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), enabled = !busy,
+            if (recipients.isNotEmpty()) {
+                Text(stringResource(R.string.team_recipients, member.name, targets), color = TalosColors.dim)
+            }
+            OutlinedTextField(note, { destination.note = it }, Modifier.fillMaxWidth(), enabled = !busy,
                 label = { Text(stringResource(R.string.team_note)) })
             if (!enabled) Text(stringResource(R.string.team_forward_unavailable), color = TalosColors.muted)
             if (failed) Text(stringResource(R.string.team_verify_failed), color = TalosColors.gold)

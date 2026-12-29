@@ -89,5 +89,5 @@ Exercise the UI and check server state again after each change. MockLLM
 checks protocol behavior, not the performance or quality of a live model.
 Remove the temporary registration and containers after validation.
 
-See the [mobile standard](../STANDARD.md), [client contract](../contracts/README.md)
+See the [Android acceptance matrix](ACCEPTANCE.md), [mobile standard](../STANDARD.md), [client contract](../contracts/README.md)
 and [delivery gates](../../spec/feat-072-talos-mobile/design.md).

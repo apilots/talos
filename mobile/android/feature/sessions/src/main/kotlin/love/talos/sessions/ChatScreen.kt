@@ -15,7 +15,7 @@ import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
+import love.talos.ui.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -92,6 +92,11 @@ fun ChatScreen(
     }
     val problem = error ?: if (offline) stringResource(R.string.chat_offline, computer) else null
     val kind = if (isNew) options?.provider ?: provider else provider
+    val awaitingCatalog = isNew && options != null && options.defaultInput == null
+    val inputKinds = options?.model?.input ?: options?.defaultInput
+    val incompatible = isNew && inputKinds != null && attachments.any {
+        (if (it.isImage) "image" else "file") !in inputKinds
+    }
     val writable = ready && problem == null && !active && pendingText == null
     var models by remember(gateway, sessionId) { mutableStateOf(false) }
     var git by remember(gateway, sessionId) { mutableStateOf(false) }
@@ -165,6 +170,11 @@ fun ChatScreen(
                 snapshot?.waitingForInput == true && !cancelling ->
                     Text(stringResource(R.string.chat_waiting), Modifier.status(), color = TalosColors.gold)
             }
+            if (!models && (awaitingCatalog || incompatible)) {
+                TextButton(onClick = { models = true }, enabled = writable) {
+                    Text(stringResource(if (awaitingCatalog) R.string.provider_recheck else R.string.provider_input))
+                }
+            }
             ChatComposer(
                 draft = draft,
                 provider = kind,
@@ -175,7 +185,7 @@ fun ChatScreen(
                 sending = sending,
                 hasPendingMessage = pendingText != null,
                 running = active && !cancelling && !offline && snapshot?.waitingForInput != true,
-                canSend = ready && problem == null && (!active || route != null) && (isNew || snapshot != null) && pendingText == null,
+                canSend = ready && !awaitingCatalog && !incompatible && problem == null && (!active || route != null) && (isNew || snapshot != null) && pendingText == null,
                 onDraft = onDraft,
                 onSend = if (route == null) onSend else ({ onFollowUp(route) }),
                 mode = mode, onMode = onMode, route = route, modes = activity?.modes,
