@@ -65,6 +65,14 @@ pub trait AgentHarness: Send + Sync {
         params: AgentInputParams,
     ) -> AgentFuture<'_, AgentResult<AgentAdmission>>;
 
+    /// Subscribe to reports that the live invocation has yet to consume.
+    fn pending_reports(
+        &self,
+        _identity: &talos_agent_api::AgentTurnRef,
+    ) -> Option<tokio::sync::watch::Receiver<usize>> {
+        None
+    }
+
     /// Interrupt one exact live invocation and settle its resources.
     fn interrupt(
         &self,

@@ -446,6 +446,7 @@ async fn resumed_screenshots_share_request_limits_with_user_attachments() {
                 crate::UserInput {
                     text: "reference".into(),
                     file_ids: vec!["user.png".into()],
+                    ..Default::default()
                 },
             )])
         }
@@ -671,6 +672,7 @@ async fn trimmed_upload_groups_survive_a_wait_in_admission_order() {
         context.entries.push(Entry::live(live(crate::UserInput {
             text: text.into(),
             file_ids: ids.map(String::from).to_vec(),
+            ..Default::default()
         })));
     }
     assert_eq!(context.attachment_tokens(), 22);
@@ -771,6 +773,7 @@ fn resume_budget_counts_applied_steer_and_the_open_batch_before_dispatch() {
     pending.deferred_inputs.push(crate::UserInput {
         text: "later ".repeat(500),
         file_ids: vec!["unresolved".into()],
+        ..Default::default()
     });
     let error = working_context::check_resume_budget(&prepared, &context, &pending).unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::ContextWindowExceeded));

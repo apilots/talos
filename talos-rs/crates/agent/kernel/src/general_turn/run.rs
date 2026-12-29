@@ -94,6 +94,7 @@ pub async fn run_general_turn_with_resume(
                 initial: crate::UserInput {
                     text: input.to_owned(),
                     file_ids: ctx.input.file_ids.clone(),
+                    ..Default::default()
                 },
                 selected: skill_options
                     .as_ref()

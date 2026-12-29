@@ -72,6 +72,7 @@ fn agent_target_serde_uses_an_explicit_tagged_shape() {
     let descendant: AgentTarget =
         serde_json::from_str(r#"{"type":"descendant","path":"/root/research"}"#).unwrap();
 
+    assert!(serde_json::from_str::<AgentTarget>(r#"{"type":"parent"}"#).is_err());
     assert_eq!(direct.as_str(), "research");
     assert_eq!(descendant.as_str(), "/root/research");
     assert!(serde_json::from_str::<AgentTarget>(r#""/root/research""#).is_err());

@@ -347,16 +347,21 @@ async fn model_boundary_waits_for_admission_and_seals_only_after_the_last_input(
         .await
         .unwrap();
     let (sender, mut receiver) = crate::SessionTurnInputReceiver::channel();
-    let first = completed_user_message();
+    let mut first = completed_user_message();
+    first.message_id = format!("{}first", AgentMessage::SUBAGENT_REPORT_PREFIX);
     let mut second = first.clone();
-    second.message_id = "second".into();
+    second.message_id = format!("{}second", AgentMessage::SUBAGENT_REPORT_PREFIX);
     let (_, reservation) = pipeline.reserve_input(first.clone(), false).await.unwrap();
     let (tx, rx) = tokio::sync::oneshot::channel();
+    let pending = sender.pending_reports();
     let publish = sender
         .reserve(first.clone(), move |ack| {
             let _ = tx.send(ack);
         })
         .unwrap();
+    assert_eq!(*pending.borrow(), 0);
+    receiver.restore_deferred_reports(2);
+    assert_eq!(*pending.borrow(), 2);
     let (deliveries, ()) = tokio::join!(biased;
         receiver.drain_admitted(&sink, talos_run_control::InputBoundary::FinalAnswer),
         async {
@@ -364,12 +369,16 @@ async fn model_boundary_waits_for_admission_and_seals_only_after_the_last_input(
             reservation.commit().await.unwrap();
         }
     );
-    let (deliveries, pending) = deliveries.unwrap();
-    assert!(!pending);
+    let (deliveries, has_steering) = deliveries.unwrap();
+    assert!(!has_steering);
     assert_eq!(deliveries.len(), 1);
     let delivery = deliveries.into_iter().next().unwrap();
     assert_eq!(delivery.input(), &first);
+    assert!(delivery.input().is_subagent_report());
+    assert_eq!(*pending.borrow(), 1);
     delivery.accept();
+    assert_eq!(*pending.borrow(), 0);
+    assert!(!sender.pending_reports().has_changed().unwrap());
     rx.await.unwrap().unwrap();
     let (tx, rx) = tokio::sync::oneshot::channel();
     sender
@@ -384,5 +393,6 @@ async fn model_boundary_waits_for_admission_and_seals_only_after_the_last_input(
             .unwrap(),
     );
     assert!(rx.await.unwrap().is_err());
+    assert_eq!(*pending.borrow(), 0);
     assert!(sender.reserve(first, |_| {}).is_err());
 }

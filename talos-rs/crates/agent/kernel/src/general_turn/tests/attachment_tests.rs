@@ -72,6 +72,7 @@ fn add_attachment_input(ctx: &mut InvocationContext) {
     ctx.input = UserInput {
         text: String::new(),
         file_ids: vec!["image-1".to_string(), "document-1".to_string()],
+        ..Default::default()
     };
     ctx.resolved_attachments = vec![
         crate::ResolvedAttachment {

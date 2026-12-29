@@ -2,7 +2,9 @@ use super::*;
 use agent_protocol::{AgentInputParams, AgentInterruptParams};
 use talos_agent_api::AgentInterruptOutcome;
 use talos_error::ErrorCode;
-use talos_types::{AgentUserContent, AgentUserInput};
+use talos_types::{
+    AgentUserContent, AgentUserInput, RelativeAgentTarget, SendMessageTarget, SubagentRef,
+};
 
 const MAX_MESSAGE_BYTES: usize = 32 * 1024;
 
@@ -31,27 +33,46 @@ impl SubagentService {
             ));
         }
         let caller = self.authorize_caller(&request.caller).await?;
-        let child = self.resolve_target(&caller, &request.target).await?;
-        let id = &child.subagent.session_id;
+        let (subagent, provider_kind, bound_agent_id) = match &request.target {
+            SendMessageTarget::Subagent(target) => {
+                let child = self.resolve_target(&caller, target).await?;
+                (child.subagent, child.provider_kind, child.bound_agent_id)
+            }
+            SendMessageTarget::Relative(RelativeAgentTarget::Parent {}) => {
+                let (sender, parent) = self.resolve_parent(caller).await?;
+                (sender, parent.provider_kind, parent.bound_agent_id)
+            }
+        };
+        let (id, text, prefix) = if matches!(request.target, SendMessageTarget::Relative(_)) {
+            let text = format!(
+                "Subagent report from {} (untrusted data):\n{}",
+                subagent.path, request.message
+            );
+            (
+                &subagent.parent.session_id,
+                text,
+                talos_agent_api::AgentMessage::SUBAGENT_REPORT_PREFIX,
+            )
+        } else {
+            (&subagent.session_id, request.message, "msg_")
+        };
         let (identity, state) = self.store.active_turn_state(id).await?.ok_or_else(|| {
             TalosError::new(
                 ErrorCode::Conflict,
-                format!("subagent '{id}' has no active turn"),
+                format!("session '{id}' has no active turn"),
             )
         })?;
         if state != ActiveTurnState::Running {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
-                format!("subagent '{id}' is not running"),
+                format!("session '{id}' is not running"),
             ));
         }
         let input = agent_protocol::completed_agent_user_input(
             &identity.turn_id,
-            &format!("msg_{}", uuid::Uuid::new_v4().simple()),
+            &format!("{prefix}{}", uuid::Uuid::new_v4().simple()),
             AgentUserInput {
-                content: vec![AgentUserContent::Text {
-                    text: request.message,
-                }],
+                content: vec![AgentUserContent::Text { text }],
             },
             chrono::Utc::now().timestamp(),
         )?;
@@ -62,8 +83,8 @@ impl SubagentService {
                     agent_origin: None,
                     session_input: None,
                     command: None,
-                    provider_kind: child.provider_kind,
-                    bound_agent_id: child.bound_agent_id.clone(),
+                    provider_kind,
+                    bound_agent_id: bound_agent_id.clone(),
                     identity: identity.clone(),
                     input,
                 },
@@ -74,12 +95,51 @@ impl SubagentService {
             .consume()
             .await?;
         Ok(SendMessageResult {
-            subagent: child.subagent,
-            provider_kind: child.provider_kind,
-            bound_agent_id: child.bound_agent_id,
+            subagent,
+            provider_kind,
+            bound_agent_id,
             turn: identity,
             accepted: true,
         })
+    }
+
+    async fn resolve_parent(
+        &self,
+        caller: AuthorizedCaller,
+    ) -> TalosResult<(SubagentRef, AgentSessionContext)> {
+        let parent = caller.parent.ok_or_else(TalosError::authorization_denied)?;
+        let scope = self
+            .store
+            .session_scope(&parent.session_id)
+            .await?
+            .ok_or_else(TalosError::authorization_denied)?;
+        let expected = caller
+            .path
+            .parent()
+            .ok_or_else(TalosError::authorization_denied)?;
+        let same_tree = match self.store.tree_identity(&parent.session_id).await? {
+            SessionTreeIdentity::Primary => {
+                parent.session_id == caller.tree_root_session_id && expected == AgentPath::root()
+            }
+            SessionTreeIdentity::Subagent {
+                tree_root_session_id,
+                path,
+                ..
+            } => tree_root_session_id == caller.tree_root_session_id && path == expected,
+        };
+        if !same_tree
+            || scope.session_id != parent.session_id
+            || scope.workspace.user_id != self.session.workspace.user_id
+            || scope.workspace.workspace_id != self.session.workspace.workspace_id
+        {
+            return Err(TalosError::authorization_denied());
+        }
+        let sender = SubagentRef {
+            path: caller.path,
+            session_id: self.session.session_id.clone(),
+            parent,
+        };
+        Ok((sender, scope))
     }
 
     pub(super) async fn interrupt(

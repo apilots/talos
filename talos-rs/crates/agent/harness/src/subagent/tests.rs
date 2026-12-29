@@ -104,7 +104,7 @@ async fn list_from_a_subagent_exposes_only_its_descendants_after_restart() {
         &service,
         SendSubagentMessageRequest {
             caller: request.caller.clone(),
-            target: request.target.clone(),
+            target: request.target.clone().into(),
             message: "steer".into(),
         },
     )

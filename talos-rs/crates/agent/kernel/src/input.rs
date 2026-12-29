@@ -11,6 +11,9 @@ pub struct UserInput {
     /// Ordered file references resolved only for the current model turn.
     #[serde(default)]
     pub file_ids: Vec<String>,
+    /// Preserve runtime provenance across deferred input and continuation replay.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub subagent_report: bool,
 }
 
 /// Ordered, authorized file content prepared for one Kernel model Turn.
