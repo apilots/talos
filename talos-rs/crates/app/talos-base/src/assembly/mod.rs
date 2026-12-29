@@ -6,6 +6,7 @@ mod config_reload;
 mod factory;
 mod hooks;
 pub(crate) mod host;
+mod live_config;
 #[cfg(feature = "acp-provisioning")]
 mod provisioning;
 pub(crate) mod runtime;

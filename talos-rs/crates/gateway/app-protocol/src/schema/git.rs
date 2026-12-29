@@ -17,6 +17,17 @@ fn declarations() -> Vec<(String, String)> {
         talos_types::GitCheckoutContext,
         talos_types::GitBranchRef,
         talos_types::GitBranchKind,
+        talos_types::GitPrMergeMethod,
+        talos_types::GitConfig,
+        talos_types::WorktreeConfig,
+        talos_types::WorktreeInventoryListRequest,
+        talos_types::WorktreeInventoryState,
+        talos_types::WorktreeInventorySession,
+        talos_types::WorktreeInventoryItem,
+        talos_types::WorktreeInventoryRepo,
+        talos_types::WorktreeInventoryListResponse,
+        talos_types::WorktreeInventoryRemoveRequest,
+        talos_types::WorktreeInventoryRemoveResponse,
     )
 }
 

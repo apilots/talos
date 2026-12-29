@@ -7,17 +7,26 @@ import { actionClasses } from "@/shared/ui/controlStyles";
 import { cn } from "@/shared/lib/cn";
 import { desktopBrowserRequest } from "./desktop-browser";
 import { parseBrowserAddress } from "./browser-address";
+import {
+  formatBrowserAddressForDisplay,
+  useDesktopBrowserPreferences,
+} from "@/shared/lib/browser-preferences";
 
 /** DOM geometry only. The real website remains isolated in an Electron native view. */
 export function DesktopBrowserPage({ tab, selected }: { tab: DesktopBrowserTab; selected: boolean }) {
   const { t } = useTranslation("webPreview");
   const sessionId = useAppStore(state => state.desktopBrowser?.sessionId);
   const hostError = useAppStore(state => state.desktopBrowser?.error);
-  const [address, setAddress] = useState(tab.url === "about:blank" ? "" : tab.url);
-  const [error, setError] = useState(false);
+  const { show_full_url: showFullUrl } = useDesktopBrowserPreferences();
+  const fullUrl = tab.url === "about:blank" ? "" : tab.url;
+  const displayUrl = formatBrowserAddressForDisplay(tab.url, showFullUrl);
+  const [draftAddress, setDraftAddress] = useState<string | null>(null);
+  const [focused, setFocused] = useState(false);
   const editing = useRef(false);
+  const [error, setError] = useState(false);
   const viewport = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (!editing.current) setAddress(tab.url === "about:blank" ? "" : tab.url); }, [tab.url]);
+  const inputValue = draftAddress ?? (focused ? fullUrl : displayUrl);
+  useEffect(() => { if (!editing.current) setDraftAddress(null); }, [tab.url]);
   useEffect(() => {
     const element = viewport.current;
     if (!element || !sessionId || !selected) return;
@@ -54,11 +63,25 @@ export function DesktopBrowserPage({ tab, selected }: { tab: DesktopBrowserTab; 
         <button type="button" className={button} aria-label={t("forward")} disabled={!tab.forward} onClick={() => act("forward")}><ArrowRight size={15} /></button>
         <button type="button" className={button} aria-label={t("refresh")} onClick={() => act("reload")}><RotateCw size={15} className={tab.loading ? "animate-spin motion-reduce:animate-none" : undefined} /></button>
         <form className="flex h-9 min-w-0 flex-1 items-center rounded-full border border-border bg-card focus-within:ring-2 focus-within:ring-brand/20" onSubmit={event => {
-          event.preventDefault();const url = parseBrowserAddress(address);
-          if (!url) { setError(true);return; }editing.current = false;act("navigate", url);
+          event.preventDefault();
+          const candidate = draftAddress ?? fullUrl;
+          const url = parseBrowserAddress(candidate);
+          if (!url) { setError(true); return; }
+          editing.current = false;
+          act("navigate", url);
         }}>
           <Globe2 size={14} className="ml-3 shrink-0 text-muted" />
-          <input aria-label={t("address")} value={address} onFocus={() => { editing.current = true; }} onBlur={() => { editing.current = false; }} onChange={event => setAddress(event.target.value)} autoComplete="off" spellCheck={false} className="h-full min-w-0 flex-1 bg-transparent px-2 text-xs text-ink outline-none" />
+          <input
+            aria-label={t("address")}
+            title={fullUrl}
+            value={inputValue}
+            onFocus={() => { editing.current = true; setFocused(true); }}
+            onBlur={() => { editing.current = false; setFocused(false); }}
+            onChange={event => setDraftAddress(event.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            className="h-full min-w-0 flex-1 bg-transparent px-2 text-xs text-ink outline-none"
+          />
           <button type="submit" className={button} aria-label={t("go")}><ArrowRight size={15} /></button>
         </form>
       </div>

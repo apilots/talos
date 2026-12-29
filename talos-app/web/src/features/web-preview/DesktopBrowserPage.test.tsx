@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "@/shared/i18n/setup";
 import { useAppStore } from "@/shared/store/app-store";
+import { setDesktopBrowserPreferences } from "@/shared/lib/browser-preferences";
 import { DesktopBrowserPage } from "./DesktopBrowserPage";
 import { desktopBrowserRequest } from "./desktop-browser";
 vi.mock("./desktop-browser", () => ({ desktopBrowserRequest: vi.fn(() => Promise.resolve(null)) }));
@@ -60,4 +61,28 @@ it("preserves an edited address during host navigation and submits real native n
   expect(desktopBrowserRequest).toHaveBeenLastCalledWith({ kind: "back", sessionId: "bound", tabId: "1" });
   expect(screen.getByRole("button", { name: "Forward" })).toBeDisabled();
   await act(async() => {});
+});
+
+it("submits the full original URL when clicking Go while show_full_url is false", async () => {
+  const user = userEvent.setup();
+  setDesktopBrowserPreferences({
+    link_open_destination: "in_app",
+    local_url_open_destination: "in_app",
+    show_full_url: false,
+  });
+  const full = "https://example.com/docs?tab=1#top";
+  render(<DesktopBrowserPage tab={{ ...tab, url: full }} selected />);
+  const address = screen.getByRole("textbox", { name: "Web address" });
+  expect(address).toHaveValue("example.com/docs");
+
+  // Focus expands to full URL; clicking Go blurs before submit and must preserve full URL
+  await user.click(address);
+  expect(address).toHaveValue(full);
+  await user.click(screen.getByRole("button", { name: "Go to address" }));
+  expect(desktopBrowserRequest).toHaveBeenLastCalledWith({
+    kind: "navigate",
+    sessionId: "bound",
+    tabId: "1",
+    url: full,
+  });
 });

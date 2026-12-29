@@ -15,6 +15,13 @@ pub struct WorktreeRemoval {
     pub approval: Option<GitWorktreeRemoval>,
 }
 
+pub struct WorktreeBindingRow {
+    pub session_id: String,
+    pub user_id: String,
+    pub binding: SessionWorktreeBinding,
+    pub active_turn: bool,
+}
+
 pub struct WorktreeOperationRecord {
     pub source: SessionWorktreeBinding,
     pub removal: Option<WorktreeRemoval>,
@@ -85,6 +92,29 @@ impl SqliteExecutionStore {
             .fetch_optional(&self.pool)
             .await
             .map_err(database_error)
+    }
+
+    pub async fn list_worktree_bindings(&self) -> TalosResult<Vec<WorktreeBindingRow>> {
+        let rows: Vec<(String, String, String, i64)> = sqlx::query_as(
+            "SELECT w.session_id, w.user_id, w.binding_json,
+                    CASE WHEN s.active_turn_id IS NOT NULL THEN 1 ELSE 0 END
+             FROM worktree_bindings w
+             LEFT JOIN sessions s ON s.session_key = w.session_id
+             ORDER BY w.checkout_root, w.session_id",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(database_error)?;
+        rows.into_iter()
+            .map(|(session_id, user_id, raw, active)| {
+                Ok(WorktreeBindingRow {
+                    session_id,
+                    user_id,
+                    binding: decode(&raw)?,
+                    active_turn: active != 0,
+                })
+            })
+            .collect()
     }
 
     pub async fn claim_worktree(
