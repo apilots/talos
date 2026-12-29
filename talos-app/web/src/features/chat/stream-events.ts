@@ -369,7 +369,7 @@ export function applyStreamEvent(
       : { status: "failed", result: { messages, metrics, failure: event.payload.data } };
     const notices = accumulator.notices();
     completed = {
-      identity: event.identity, result, pendingSteering: stream?.pendingSteering,
+      identity: event.identity, result, pendingSteering: sameTurn ? stream?.pendingSteering : undefined,
       notices: notices.filter(notice => !isPrecedingNotice(notice)),
       precedingNotices: [...new Map([
         ...notices.filter(isPrecedingNotice),
@@ -597,7 +597,7 @@ export function clearInactiveTurnSnapshot(
   state.setSessionStatus(sessionId, undefined);
   state.setTimelineLive(sessionId, false);
   state.setStreamMeta(sessionId, {
-    automationInput: undefined,
+    automationInput: undefined, pendingSteering: undefined, steeringEnded: undefined,
     activeTurnId: undefined,
     activeMessageId: undefined,
     isStreaming: false,

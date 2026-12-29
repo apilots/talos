@@ -98,17 +98,12 @@ impl KernelAgentEventMapper {
 
     pub(crate) async fn map(&mut self, event: AgentKernelEvent) -> AgentResult<()> {
         match event.payload {
-            AgentKernelEventPayload::UserInput(_) => {
-                // Kernel consumes live input at a model boundary. Keep the next response in
-                // a new message so canonical history cannot place it before the User's steer.
-                self.close_reasoning().await?;
-                if let Some(message) = self.agent_message.take() {
-                    self.sink
-                        .complete_message(&message, AgentMessageStatus::Completed)
-                        .await?;
-                }
+            AgentKernelEventPayload::SteeringBoundary(ack) => {
+                self.close_for_input().await?;
+                let _ = ack.try_send(());
                 Ok(())
             }
+            AgentKernelEventPayload::UserInput(_) => self.close_for_input().await,
             AgentKernelEventPayload::TurnMetrics(data) => {
                 let mut metrics = map_metrics(data.metrics);
                 metrics.usage = data.usage;
@@ -326,6 +321,16 @@ impl KernelAgentEventMapper {
             )
         })?;
         Ok((message.message_id(), tool.handle.block_id()))
+    }
+
+    async fn close_for_input(&mut self) -> AgentResult<()> {
+        self.close_reasoning().await?;
+        if let Some(message) = self.agent_message.take() {
+            self.sink
+                .complete_message(&message, AgentMessageStatus::Completed)
+                .await?;
+        }
+        Ok(())
     }
 
     async fn agent_message(&mut self) -> AgentResult<AgentMessageHandle> {

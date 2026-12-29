@@ -203,6 +203,82 @@ async fn test_retry_turn_rejects_running_active_turn() {
 }
 
 #[tokio::test]
+async fn withdraw_steer_uses_saved_session_identity_and_replays_the_receipt() {
+    let identity = AgentTurnRef::new("mock-session", "running");
+    let (state, _, store) = state_with_journal(TestStateConfig {
+        execution_fixture: Some(
+            running_agent_events(&identity.session_id, &identity.turn_id).await,
+        ),
+        ..Default::default()
+    })
+    .await;
+    let scope = store
+        .session_scope(&identity.session_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!scope.workspace.root.as_os_str().is_empty());
+    let input = agent_protocol::completed_agent_user_input(
+        &identity.turn_id,
+        "steer",
+        talos_agent_api::AgentUserInput {
+            content: vec![talos_agent_api::AgentUserContent::Text {
+                text: "later".into(),
+            }],
+        },
+        11,
+    )
+    .unwrap();
+    let command = agent_protocol::AgentExecutionCommand::Input {
+        params: Box::new(agent_protocol::AgentInputParams {
+            identity: identity.clone(),
+            provider_kind: scope.provider_kind,
+            bound_agent_id: None,
+            command: None,
+            agent_origin: None,
+            session_input: None,
+            input: input.clone(),
+        }),
+    };
+    let mut checkpoint = store.checkpoint(&identity).await.unwrap().unwrap();
+    checkpoint.last_sequence += 1;
+    store
+        .admit(
+            &scope,
+            &command,
+            vec![CanonicalAgentEvent {
+                identity: identity.clone(),
+                sequence: checkpoint.last_sequence,
+                occurred_at: 11,
+                payload: CanonicalAgentEventPayload::SteeringSubmitted(input),
+            }],
+            &checkpoint,
+        )
+        .await
+        .unwrap();
+    let mut events = state.event_service.subscribe_live_events();
+    let app = test_router(state);
+    let body = serde_json::json!({"identity": identity, "messageId": "steer", "clientRequestId": "withdraw"}).to_string();
+    let withdraw = || post_json(app.clone(), "/v1/turns/input/withdraw", body.clone(), None);
+    let response = withdraw().await;
+    let status = response.status();
+    let payload: Value = response_json(response).await;
+    assert_eq!(status, StatusCode::OK, "{payload}");
+    assert_eq!(payload["data"]["outcome"], "withdrawn");
+    assert_eq!(
+        payload["data"]["revision"],
+        events.try_recv().unwrap().event_seq
+    );
+    assert_eq!(response_json::<Value>(withdraw().await).await, payload);
+    assert!(events.try_recv().is_err());
+    assert!(store
+        .pending_steering(&scope, &[identity.turn_id], i64::MAX)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
 async fn submit_turn_input_handler_resumes_a_waiting_user_action() {
     let action = pending_dynamic_action("action-dynamic", "call-1", "Tool");
     let execution_fixture = waiting_agent_events("mock-session", "turn-dynamic", action).await;

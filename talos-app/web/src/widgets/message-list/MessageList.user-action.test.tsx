@@ -28,6 +28,15 @@ describe("MessageList user actions", () => {
     expect(cancel).not.toHaveBeenCalled();
   });
 
+  it("keeps the current thinking indicator above a pending steer", () => {
+    render(<MessageList presentation="agent" emptyDetail="" emptyTitle="" blocks={[
+      { kind: "timeline", id: "active", live: true, items: [] },
+      { kind: "user", id: "pending", turnId: "turn", messageId: "pending", text: "Follow up", fileIds: [],
+        steering: { sessionId: "session", status: "pending" } },
+    ]} />);
+    expect(screen.getByTestId("agent-thinking-indicator")).toBeTruthy();
+  });
+
   it("marks user messages as scroll anchors with their render identity", () => {
     const { container } = render(
       <MessageList

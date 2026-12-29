@@ -126,10 +126,7 @@ export function useSessionMessageQueue(sessionId: string, pollWhileIdle = false)
     steer: (messageId: string, turnId: string) =>
       runQueueAction(
         async () => {
-          const client = await getTalosClient({ sessionId });
-          if (activeContextCompaction(useAppStore.getState().streams[sessionId])) {
-            throw new TalosApiError({ code: AppProtocol.ErrorCode.Conflict, message: "Context is compacting. Wait for it to finish before sending.", localization: null });
-          }
+          const client = await clientForDispatch(sessionId);
           return client.turns.input({
             identity: { sessionId, turnId },
             input: { type: "queuedMessage", messageId },
@@ -140,11 +137,19 @@ export function useSessionMessageQueue(sessionId: string, pollWhileIdle = false)
       ),
     start: (messageId?: string) =>
       runQueueAction(
-        async () => (await getTalosClient({ sessionId })).messageQueue.start({
+        async () => (await clientForDispatch(sessionId)).messageQueue.start({
           sessionId,
           messageId: messageId ?? null,
         }),
         "Failed to start queued message.",
       ),
   };
+}
+
+async function clientForDispatch(sessionId: string) {
+  const client = await getTalosClient({ sessionId });
+  if (activeContextCompaction(useAppStore.getState().streams[sessionId])) {
+    throw new TalosApiError({ code: AppProtocol.ErrorCode.Conflict, message: "Context is compacting. Wait for it to finish before sending.", localization: null });
+  }
+  return client;
 }

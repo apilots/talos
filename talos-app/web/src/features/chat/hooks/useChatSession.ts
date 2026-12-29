@@ -69,6 +69,7 @@ export function useChatSession(
     sessionAvailable,
     streamState,
   });
+  const compacting = Boolean(activeContextCompaction(streamState));
   const pendingInput = streamState?.pendingInput;
   const pendingInputServerMessageId = streamState?.pendingInput?.serverMessageId;
   const {
@@ -285,8 +286,8 @@ export function useChatSession(
     messageQueue: {
       ...messageQueue,
       activeTurnId,
-      canStart: !isStreaming && !activeTurnId && !streamState?.pendingUserAction,
-      canSteer: dynamicInput && !contextCompaction && !streamState?.pendingUserAction && activeTurn?.state !== "waitingForInput",
+      canStart: !compacting && !isStreaming && !activeTurnId && !streamState?.pendingUserAction,
+      canSteer: dynamicInput && !compacting && !streamState?.pendingUserAction && activeTurn?.state !== "waitingForInput",
       start: async (messageId?: string) => {
         const response = await messageQueue.start(messageId);
         await activeTurnQuery.refetch();

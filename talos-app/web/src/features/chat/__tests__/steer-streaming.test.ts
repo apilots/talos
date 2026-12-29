@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { applyStreamEvent, buildBlocksFromHistorySnapshot, restoreActiveTurn } from "../stream-events";
+import { applyStreamEvent, buildBlocksFromHistorySnapshot, clearInactiveTurnSnapshot, restoreActiveTurn } from "../stream-events";
 import { buildSessionBlocks } from "../hooks/useSessionBlocks";
 import { useAppStore } from "@/shared/store/app-store";
 import { activeTurn, baseEvent, sessionHistory, turnCompleted, itemCompleted, itemStarted, textDelta, userInputStarted, withMessage } from "./streaming-fixtures";
@@ -47,6 +47,9 @@ describe("same-turn user input streaming", () => {
     const history = buildBlocksFromHistorySnapshot({ ...sessionHistory([]), data: [turn] });
     expect(history.blocks.at(-1)).toMatchObject({ kind: "user", messageId: "msg-c", steering: { status: "undelivered" } });
     expect(history.blocks.some(block => block.kind === "notice")).toBe(false);
+    clearInactiveTurnSnapshot("sess-1");
+    expect(useAppStore.getState().streams["sess-1"].pendingSteering).toBeUndefined();
+    expect(rows().some(row => row.steering)).toBe(false);
   });
 
   it("keeps accepted input visible until its matching canonical message arrives", () => {

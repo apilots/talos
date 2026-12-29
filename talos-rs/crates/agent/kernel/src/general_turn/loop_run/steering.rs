@@ -1,8 +1,8 @@
 //! A pending input may be withdrawn during attachment I/O, trimming or
 //! request construction. Restore all speculative state before retrying.
+use super::super::attachments;
 use super::*;
 
-#[derive(Default)]
 pub(super) struct SteeringCandidate {
     pending: Vec<(String, crate::UserInput)>,
     baseline: Option<GeneralTurnLoopState>,
@@ -17,34 +17,55 @@ impl SteeringCandidate {
         prepared: &PreparedGeneralTurn,
         state: &mut GeneralTurnLoopState,
         config: &AgentKernelConfig,
+        tools: &dyn ToolExecutorPort,
+        provider: &dyn LlmProvider,
         instruction: Option<&ChatMessage>,
-    ) -> TalosResult<Option<Self>> {
-        let Some(source) = &prepared.inputs else {
-            return Ok(Some(Self::default()));
-        };
-        let pending = source.pending().await?;
-        if pending.is_empty() {
-            return Ok(Some(Self::default()));
-        }
-        let baseline = state.clone();
-        let result: TalosResult<()> = async {
-            for (_, input) in &pending {
-                append_running_message(state, source.prepare(input.clone()).await?);
+    ) -> TalosResult<(Self, bool)> {
+        let mut messages = take_running_messages(prepared, InputBoundary::BeforeModel).await?;
+        let mut received = false;
+        loop {
+            received |= !messages.is_empty();
+            apply_running_messages(prepared, state, messages).await?;
+            let pending = pending_messages(prepared).await?;
+            let baseline = (!pending.is_empty()).then(|| state.clone());
+            let result: TalosResult<()> = async {
+                if let Some(source) = &prepared.inputs {
+                    for (_, input) in &pending {
+                        append_running_message(state, source.prepare(input.clone()).await?);
+                    }
+                }
+                // Count all user attachments before selecting and resolving tool images.
+                attachments::limit_tool_images(prepared, &mut state.context.entries);
+                enforce_working_context_budget(prepared, state, config, instruction).await?;
+                attachments::resolve_tool_images(
+                    prepared,
+                    &mut state.context.entries,
+                    tools,
+                    provider,
+                )
+                .await
             }
-            enforce_working_context_budget(prepared, state, config, instruction).await
-        }
-        .await;
-        if let Err(error) = result {
-            *state = baseline;
-            if source.pending().await? != pending {
-                return Ok(None);
+            .await;
+            if let Err(error) = result {
+                if let Some(original) = baseline {
+                    *state = original;
+                    if pending_messages(prepared).await? != pending {
+                        messages =
+                            take_running_messages(prepared, InputBoundary::BeforeModel).await?;
+                        continue;
+                    }
+                }
+                return Err(error);
             }
-            return Err(error);
+            // New inbox deliveries during file I/O must precede the next request.
+            messages = take_running_messages(prepared, InputBoundary::BeforeModel).await?;
+            if messages.is_empty() {
+                return Ok((Self { pending, baseline }, received));
+            }
+            if let Some(original) = baseline {
+                *state = original;
+            }
         }
-        Ok(Some(Self {
-            pending,
-            baseline: Some(baseline),
-        }))
     }
 
     pub(super) async fn dispatch(
@@ -61,7 +82,7 @@ impl SteeringCandidate {
             .iter()
             .map(|(id, _)| id.clone())
             .collect::<Vec<_>>();
-        if !source.dispatch(&ids).await? {
+        if !source.dispatch(&ids, prepared.stream_tx.as_ref()).await? {
             if let Some(original) = self.baseline {
                 *state = original;
             }

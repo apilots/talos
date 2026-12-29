@@ -7,6 +7,7 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use super::super::{conflict, database_error, decode, encode, SqliteExecutionStore};
 use super::RecordRange;
 
+type ForkEvent = (i64, i64, i64, Option<String>);
 type ForkCheckpoint = (String, i64, String, Option<i64>, Option<i64>);
 
 /// A replay requires no further work. Dropping a prepared fork releases both
@@ -23,7 +24,7 @@ pub struct PreparedSessionFork<'a> {
     turn: &'a str,
     generation: u64,
     cutoff: i64,
-    source_records: Vec<(i64, i64, i64)>,
+    source_records: Vec<ForkEvent>,
     events: Vec<RecordRange>,
     anchors: Vec<RecordRange>,
     checkpoints: Vec<ForkCheckpoint>,
@@ -108,9 +109,12 @@ impl SqliteExecutionStore {
                 "Fork requires a committed terminal Turn.",
             )
         })?;
-        let source_records: Vec<(i64, i64, i64)> = sqlx::query_as(
-            "SELECT event_offset,body_offset,body_bytes FROM execution_events
-             WHERE session_id=? AND generation=? AND event_offset<=? ORDER BY event_offset",
+        let source_records: Vec<ForkEvent> = sqlx::query_as(
+            "SELECT e.event_offset,e.body_offset,e.body_bytes,w.notice_json FROM execution_events e
+             LEFT JOIN timeline w ON e.event_kind='steeringSubmitted'
+               AND w.session_id=e.session_id AND w.generation=e.generation AND w.turn_id=e.turn_id
+               AND w.notice_key='withdraw:'||e.message_id
+             WHERE e.session_id=? AND e.generation=? AND e.event_offset<=? ORDER BY e.event_offset",
         )
         .bind(&source.session_id)
         .bind(generation as i64)
@@ -128,7 +132,7 @@ impl SqliteExecutionStore {
         .fetch_all(&mut *snapshot).await.map_err(database_error)?;
         let events = source_records
             .iter()
-            .map(|(_, offset, bytes)| RecordRange {
+            .map(|(_, offset, bytes, _)| RecordRange {
                 offset: *offset,
                 bytes: *bytes,
             })
@@ -245,7 +249,7 @@ impl PreparedSessionFork<'_> {
         }
 
         let mut offsets = HashMap::with_capacity(ranges.len());
-        for ((original, _, _), RecordRange { offset, bytes }) in
+        for ((original, _, _, withdrawal), RecordRange { offset, bytes }) in
             source_records.into_iter().zip(&ranges)
         {
             let new: i64 = sqlx::query_scalar(
@@ -269,6 +273,25 @@ impl PreparedSessionFork<'_> {
                 .execute(&mut *tx)
                 .await
                 .map_err(database_error)?;
+            // Copy the withdrawal inside its Turn's prefix, before its terminal
+            // cursor. Only the source Session owns the original request receipt.
+            if let Some(raw) = withdrawal {
+                let mut notice: talos_agent_api::TimelineSystemNotice = decode(&raw)?;
+                notice.identity.session_id.clone_from(&target.session_id);
+                let talos_agent_api::SystemNoticeContent::SteeringWithdrawn(id) =
+                    &notice.notice.content
+                else {
+                    return Err(conflict());
+                };
+                sqlx::query("INSERT INTO timeline(session_id,generation,turn_id,notice_key,notice_json) VALUES(?,0,?,?,?)")
+                    .bind(&target.session_id)
+                    .bind(&notice.identity.turn_id)
+                    .bind(format!("withdraw:{id}"))
+                    .bind(encode(&notice)?)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(database_error)?;
+            }
             offsets.insert(original, new);
         }
 

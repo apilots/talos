@@ -2,7 +2,7 @@
 
 import { getChatSessionMocks, resetChatSessionMocks } from "./useChatSession.test-support";
 import { applyStreamEvent } from "../stream-events";
-import { contextCompactionStarted } from "../__tests__/streaming-fixtures";
+import { contextCompactionCompleted, contextCompactionStarted } from "../__tests__/streaming-fixtures";
 
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -304,6 +304,12 @@ describe("useChatSession", () => {
     mocks.messageQueueAdd.mockClear();
     const { result } = renderHook(() => useChatSession("session-1", 1));
     await expect(result.current.sendText("Keep this input")).rejects.toMatchObject({ code: AppProtocol.ErrorCode.Conflict });
+    expect(result.current.messageQueue.canSteer).toBe(false);
+    expect(result.current.messageQueue.canStart).toBe(false);
+    const done = contextCompactionCompleted("compact-1", 2, "applied", "Compaction complete");
+    done.event.data.identity.sessionId = "session-1";
+    act(() => { applyStreamEvent("session-1", done); });
+    expect(result.current.messageQueue.canSteer).toBe(true);
     expect(mocks.messageQueueAdd).not.toHaveBeenCalled();
     expect(mocks.send).not.toHaveBeenCalled();
   });

@@ -123,7 +123,7 @@ pub async fn execute_general_turn_loop_with_policy(
                     break answer;
                 }
             }
-            let received = prepare_model_context(
+            let (candidate, received) = SteeringCandidate::prepare(
                 &prepared,
                 &mut state,
                 &kernel_config,
@@ -135,17 +135,6 @@ pub async fn execute_general_turn_loop_with_policy(
             if received {
                 previous_answer = None;
             }
-            let Some(candidate) = SteeringCandidate::prepare(
-                &prepared,
-                &mut state,
-                &kernel_config,
-                instruction.as_ref(),
-            )
-            .await?
-            else {
-                finalization = cause;
-                continue;
-            };
             if previous_answer.is_some() && candidate.is_empty() {
                 continue;
             }
@@ -353,36 +342,6 @@ pub async fn execute_general_turn_loop_with_policy(
     let executed = finalize_general_turn_artifacts(state, final_text, stop_reason);
     emit_general_turn_finalization_stream(&prepared, &executed).await;
     Ok(executed)
-}
-
-async fn prepare_model_context(
-    prepared: &PreparedGeneralTurn,
-    state: &mut GeneralTurnLoopState,
-    config: &AgentKernelConfig,
-    tools: &dyn ToolExecutorPort,
-    provider: &dyn LlmProvider,
-    instruction: Option<&ChatMessage>,
-) -> TalosResult<bool> {
-    let mut messages = take_running_messages(prepared, InputBoundary::BeforeModel).await?;
-    let mut received = false;
-    loop {
-        received |= !messages.is_empty();
-        apply_running_messages(prepared, state, messages).await?;
-        super::attachments::limit_tool_images(prepared, &mut state.context.entries);
-        enforce_working_context_budget(prepared, state, config, instruction).await?;
-        super::attachments::resolve_tool_images(
-            prepared,
-            &mut state.context.entries,
-            tools,
-            provider,
-        )
-        .await?;
-        // Include admissions that completed during file I/O before sending the request.
-        messages = take_running_messages(prepared, InputBoundary::BeforeModel).await?;
-        if messages.is_empty() {
-            return Ok(received);
-        }
-    }
 }
 
 async fn emit_turn_metrics_stream_event(

@@ -20,15 +20,19 @@ afterEach(async () => { resetTalosClientFactory(); await i18n.changeLanguage("en
 describe("useSessionMessageQueue", () => {
   it("rechecks compaction after connecting to the owner before promoting a queue item", async () => {
     const input = vi.fn();
-    setTalosClientFactory(() => ({ turns: { input } }) as unknown as TalosWebClient);
+    const start = vi.fn();
+    setTalosClientFactory(() => ({ turns: { input }, messageQueue: { start } }) as unknown as TalosWebClient);
     const { result } = renderHook(() => useSessionMessageQueue("sess-1"));
     await act(async () => {
       const promotion = result.current.steer("queued", "turn-1");
+      const starting = result.current.start("queued");
       applyStreamEvent("sess-1", contextCompactionStarted("compact", "summarizing", null, 1, "threshold_exceeded"));
       await expect(promotion).rejects.toMatchObject({ code: "conflict" });
+      await expect(starting).rejects.toMatchObject({ code: "conflict" });
       useAppStore.getState().resetStream("sess-1");
     });
     expect(input).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
   });
 
   it("retranslates a queued operation failure without retrying the operation", async () => {

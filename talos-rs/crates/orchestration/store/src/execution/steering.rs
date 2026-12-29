@@ -49,7 +49,23 @@ impl SqliteExecutionStore {
         }
         let _lease = self.session_gate(id)?.write_owned().await;
         let mut tx = self.pool.begin().await.map_err(database_error)?;
-        let (generation, active) = Self::reserve_writer_binding(&mut tx, scope).await?;
+        // A gateway request carries the authorized saved IDs, without the live
+        // workspace root or agent definition. Lock and validate that identity
+        // before inspecting receipts. Execution writers retain the exact check.
+        let locked = sqlx::query(
+            "UPDATE sessions SET generation=generation WHERE session_key=? AND retired=0",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        if locked.rows_affected() != 1 {
+            return Err(TalosError::authorization_denied());
+        }
+        let (generation, active) =
+            Self::binding_snapshot(&mut tx, scope, super::BindingCheck::History)
+                .await?
+                .ok_or_else(conflict)?;
         let generation = generation as i64;
         let saved: Option<String> = sqlx::query_scalar(
             "SELECT response_json FROM steering_withdrawals

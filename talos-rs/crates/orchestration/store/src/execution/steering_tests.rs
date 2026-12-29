@@ -47,8 +47,10 @@ async fn steering_withdrawal_and_dispatch_are_ordered_and_replayable() {
         .withdraw_turn_input(&scope, withdrawal("message", "one"))
         .await
         .is_err());
+    let mut gateway = scope.clone();
+    gateway.workspace.root.clear();
     let (receipt, notice) = store
-        .withdraw_turn_input(&scope, withdrawal("a", "one"))
+        .withdraw_turn_input(&gateway, withdrawal("a", "one"))
         .await
         .unwrap();
     assert_eq!(receipt.outcome, Outcome::Withdrawn);
@@ -91,4 +93,39 @@ async fn steering_withdrawal_and_dispatch_are_ordered_and_replayable() {
         .unwrap();
     assert!(notice.is_none());
     assert_eq!(late.outcome, Outcome::AlreadyDelivered);
+
+    crate::execution::tests::finish_turn(&store, &scope, "turn", 5).await;
+    let child = AgentSessionContext {
+        session_id: "fork".into(),
+        ..scope.clone()
+    };
+    let crate::SessionFork::Prepared(fork) = store
+        .prepare_session_fork(&scope, &child, "turn")
+        .await
+        .unwrap()
+    else {
+        panic!("expected a new fork");
+    };
+    fork.commit().await.unwrap();
+    store.retire(&scope).await.unwrap();
+    assert!(store
+        .withdraw_turn_input(&gateway, withdrawal("a", "one"))
+        .await
+        .is_err());
+    assert!(store
+        .pending_steering(&child, &turns, i64::MAX)
+        .await
+        .unwrap()
+        .is_empty());
+    let (outcome, _) = store
+        .withdraw_turn_input(
+            &child,
+            WithdrawTurnInputRequest {
+                identity: AgentTurnRef::new("fork", "turn"),
+                ..withdrawal("a", "one")
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome.outcome, Outcome::AlreadyWithdrawn);
 }

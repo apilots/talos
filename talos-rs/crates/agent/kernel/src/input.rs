@@ -50,7 +50,11 @@ pub trait TurnInputs: Send + Sync + std::fmt::Debug {
     async fn pending(&self) -> talos_error::TalosResult<Vec<(String, UserInput)>> {
         Ok(Vec::new())
     }
-    async fn dispatch(&self, _ids: &[String]) -> talos_error::TalosResult<bool> {
+    async fn dispatch(
+        &self,
+        _ids: &[String],
+        _events: Option<&tokio::sync::mpsc::Sender<crate::AgentKernelEvent>>,
+    ) -> talos_error::TalosResult<bool> {
         Ok(true)
     }
 

@@ -435,26 +435,69 @@ async fn resumed_screenshots_share_request_limits_with_user_attachments() {
             })
         }
     }
-    for (image_bytes, expected) in [
+    #[derive(Debug)]
+    struct ImageSteer(Attachment);
+    #[async_trait::async_trait]
+    impl crate::TurnInputs for ImageSteer {
+        async fn pending(&self) -> TalosResult<Vec<(String, crate::UserInput)>> {
+            Ok(vec![(
+                "steer".into(),
+                crate::UserInput {
+                    text: "reference".into(),
+                    file_ids: vec!["user.png".into()],
+                },
+            )])
+        }
+        async fn take(&self, _: crate::InputBoundary) -> TalosResult<Vec<crate::UserInput>> {
+            Ok(vec![])
+        }
+        async fn prepare(&self, input: crate::UserInput) -> TalosResult<crate::ActiveTurnInput> {
+            let mut active = super::tests::test_active_input(input);
+            active.message = ChatMessage::user_with_attachments("reference", vec![self.0.clone()])?;
+            active.attachment_tokens = talos_llm_provider::MAX_ATTACHMENT_TOKENS;
+            Ok(active)
+        }
+        async fn dispatch(
+            &self,
+            ids: &[String],
+            _: Option<&tokio::sync::mpsc::Sender<crate::AgentKernelEvent>>,
+        ) -> TalosResult<bool> {
+            assert_eq!(ids, ["steer"]);
+            Ok(true)
+        }
+        async fn take_final(&self) -> TalosResult<(Vec<crate::UserInput>, bool)> {
+            Ok((vec![], false))
+        }
+    }
+    for (steer, image_bytes, expected) in [
         (
+            false,
             2 * 1024 * 1024,
             vec!["file-2", "file-3", "file-4", "file-5"],
         ),
-        (6 * 1024 * 1024, vec!["file-4", "file-5"]),
+        (false, 6 * 1024 * 1024, vec!["file-4", "file-5"]),
+        (
+            true,
+            2 * 1024 * 1024,
+            vec!["file-2", "file-3", "file-4", "file-5"],
+        ),
+        (true, 6 * 1024 * 1024, vec!["file-4", "file-5"]),
     ] {
         let mut prepared = prepared_with_budget(55_000);
-        prepared.attachment_tokens = talos_llm_provider::MAX_ATTACHMENT_TOKENS;
         prepared.image_input_enabled = true;
-        prepared.messages = vec![ChatMessage::user_with_attachments(
-            "reference",
-            vec![Attachment::new(
-                AttachmentKind::Image,
-                "user.png",
-                "image/png",
-                vec![1; 3 * 1024 * 1024].into(),
-            )],
-        )
-        .unwrap()];
+        let image = Attachment::new(
+            AttachmentKind::Image,
+            "user.png",
+            "image/png",
+            vec![1; 3 * 1024 * 1024].into(),
+        );
+        if steer {
+            prepared.inputs = Some(Arc::new(ImageSteer(image)));
+        } else {
+            prepared.attachment_tokens = talos_llm_provider::MAX_ATTACHMENT_TOKENS;
+            prepared.messages =
+                vec![ChatMessage::user_with_attachments("reference", vec![image]).unwrap()];
+        }
         let original: Vec<_> = (0..6)
             .map(|index| {
                 let mut message = ChatMessage::tool(

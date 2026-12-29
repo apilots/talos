@@ -34,7 +34,11 @@ impl crate::TurnInputs for Steering {
             })
             .collect())
     }
-    async fn dispatch(&self, ids: &[String]) -> TalosResult<bool> {
+    async fn dispatch(
+        &self,
+        ids: &[String],
+        _: Option<&tokio::sync::mpsc::Sender<crate::AgentKernelEvent>>,
+    ) -> TalosResult<bool> {
         let mut pending = self.ids.lock().unwrap();
         assert_eq!(ids, pending.as_slice());
         if ids.len() == 2 {
