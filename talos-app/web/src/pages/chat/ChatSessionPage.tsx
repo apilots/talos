@@ -197,7 +197,7 @@ export function ChatSessionContent({ sessionId, agentRef, delegatedActions, exec
             void sessionHistoryQuery.fetchNextPage();
           }}
           renderTurnActions={!agentRef && session?.sessionKind === "standard" && session.modelSelection?.agentOptions == null
-            ? (turnId, standalone) => <ForkTurnAction key={turnId} sessionId={sessionId} turnId={turnId} computerId={nodeId} standalone={standalone} />
+            ? (turnId) => <ForkTurnAction key={turnId} sessionId={sessionId} turnId={turnId} computerId={nodeId} />
             : undefined}
           canRetryResponse={canRetryResponse}
           contentRef={autoScroll.contentRef}

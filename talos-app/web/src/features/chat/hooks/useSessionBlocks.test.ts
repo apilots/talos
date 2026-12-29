@@ -3,10 +3,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import {
+  baseEvent,
   historyTextItem,
   itemStarted,
   sessionHistory,
   textDelta,
+  turnCompleted,
   userInputStarted,
 } from "../__tests__/streaming-fixtures";
 import { applyStreamEvent, buildBlocksFromHistorySnapshot } from "../stream-events";
@@ -87,6 +89,27 @@ describe("buildSessionBlocks", () => {
         items: [expect.objectContaining({ text: "after steer" }) as unknown],
       }) as unknown,
     ]);
+  });
+
+  it("confirms only the last segment after a steer, even without a metrics event", () => {
+    const history = sessionHistory([
+      historyTextItem("input", "user_input", "input", "Start"),
+      historyTextItem("first", "assistant_text", "final_answer", "First answer"),
+      historyTextItem("steer", "user_input", "input", "Continue"),
+      historyTextItem("last", "assistant_text", "final_answer", "Last answer"),
+    ]);
+    const messages = history.data[0].result.result.messages;
+    messages.forEach((data, index) => {
+      applyStreamEvent("sess-1", baseEvent({ type: "messageCompleted", data }, index + 1));
+    });
+    const live = () => useAppStore.getState().streams["sess-1"].blocks;
+    const owners = (blocks: ReturnType<typeof live>) =>
+      blocks.filter((block) => block.kind === "timeline").map((block) => block.completedTurnId);
+    expect(owners(live())).toEqual([undefined, undefined]);
+
+    applyStreamEvent("sess-1", turnCompleted(messages.length + 1));
+    expect(owners(live())).toEqual([undefined, "turn-1"]);
+    expect(owners(buildBlocksFromHistorySnapshot(history).blocks)).toEqual([undefined, "turn-1"]);
   });
 
   it("renders an attachment-only pending input after admission", () => {

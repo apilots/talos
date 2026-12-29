@@ -12,7 +12,6 @@ export function CopyableBlock({
   notHelpfulLabel,
   responseActions,
   responseCompletedAtMs,
-  responseActionInset = false,
   variant = "hover",
 }: {
   children: ReactNode;
@@ -23,8 +22,7 @@ export function CopyableBlock({
   notHelpfulLabel?: string;
   responseActions?: ReactNode;
   responseCompletedAtMs?: number | null;
-  responseActionInset?: boolean;
-  variant?: "hover" | "response";
+  variant?: "hover" | "response" | "none";
 }) {
   const { i18n } = useTranslation();
   const date = responseCompletedAtMs && Number.isFinite(responseCompletedAtMs) ? new Date(responseCompletedAtMs) : null;
@@ -35,7 +33,7 @@ export function CopyableBlock({
       {children}
       {variant === "response" ? (
         <div
-          className={responseActionInset ? "ml-11 mt-2 flex items-center gap-0.5 md:ml-12" : "mt-2 flex items-center gap-0.5"}
+          className="mt-2 flex items-center gap-0.5"
           data-response-actions="true"
         >
           <button
@@ -72,7 +70,7 @@ export function CopyableBlock({
             </time>
           ) : null}
         </div>
-      ) : (
+      ) : variant === "hover" ? (
         <button
           aria-label={copied ? copiedLabel : copyLabel}
           className="absolute right-2 top-2 z-10 flex size-8 items-center justify-center rounded-[0.7rem] border border-border/70 bg-card text-muted opacity-0 transition hover:border-brand/35 hover:text-brand focus:opacity-100 focus:outline-none focus:ring-2 focus:ring-brand/30 group-hover:opacity-100"
@@ -82,7 +80,7 @@ export function CopyableBlock({
         >
           {copied ? <Check size={15} /> : <Copy size={15} />}
         </button>
-      )}
+      ) : null}
     </div>
   );
 }
