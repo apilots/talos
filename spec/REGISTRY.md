@@ -8,6 +8,7 @@ Run `python3 scripts/check_spec_registry.py --next feat` to display the next fea
 
 | ID | Directory | Status |
 | --- | --- | --- |
+| feat-073 | [Pending steering in the conversation](feat-073-pending-steering/design.md) | draft |
 | feat-072 | [Settings: Browser, Git, and Worktrees Management](feat-072-settings-git-worktree-browser/design.md) | draft |
 | feat-071 | [Shared Worktrees for Kernel and ACP](feat-071-shared-worktrees/design.md) | active |
 | fix-014 | [Kernel Turn context across user actions](fix-014-kernel-turn-recovery/design.md) | active |
