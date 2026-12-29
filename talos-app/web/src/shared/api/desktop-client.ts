@@ -104,6 +104,8 @@ export function createDesktopTalosClient(
     fs: {
       gitCheckout: (request) => client.readGitCheckout(request),
       gitWorktree: (request) => client.manageGitWorktree(request),
+      gitWorktreeInventoryList: (request = {}) => client.listGitWorktreeInventory(request),
+      gitWorktreeInventoryRemove: (request) => client.removeGitWorktreeInventory(request),
       directory: {
         read: (query) =>
           client.readFsDirectory({ ...query, path: query?.path ?? null }),

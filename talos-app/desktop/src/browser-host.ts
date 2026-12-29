@@ -25,6 +25,16 @@ export class DesktopBrowserHost {
     if(!account && create){if(this.accounts.size>=2)throw new Error("Browser account capacity exceeded.");account=new WebsiteAccount(user,agentStart=>this.workspace.publish(user, null, agentStart));this.accounts.set(user,account);}
     return account;
   }
+  /** Strictly human-initiated Desktop autofill; never exposed to agent browser tools. */
+  async fillAccountCredential(
+    user: string,
+    tabId: string,
+    credential: { originUrl: string; username: string; password: string },
+  ): Promise<boolean> {
+    const account = this.account(user, false);
+    if (!account) return false;
+    return account.fillCredential(tabId, credential);
+  }
   private chrome: ChromeConnection | undefined;
   private chromeOwner: string | undefined;
   private chromeRevision = 0;

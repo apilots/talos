@@ -41,6 +41,10 @@ pub const PORTABLE_SKILLS: &[BuiltinSkill] = &[
         contents: include_str!("../builtins/worktree/SKILL.md"),
     },
     BuiltinSkill {
+        name: "git",
+        contents: include_str!("../builtins/git/SKILL.md"),
+    },
+    BuiltinSkill {
         name: "artifacts",
         contents: include_str!("../builtins/artifacts/SKILL.md"),
     },

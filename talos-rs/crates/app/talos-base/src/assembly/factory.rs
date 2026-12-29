@@ -282,6 +282,10 @@ impl DefinitionFactory {
                         plugins.skill_roots(&skills)
                     }
                 }),
+                git_config: Some(Arc::new({
+                    let current = self.config.clone();
+                    move || super::live_config::load_live_git_config(&current)
+                })),
             }),
             session_artifacts: crate::SESSION_ARTIFACTS,
             provider_id: provider_id.into(),
@@ -328,6 +332,7 @@ impl DefinitionFactory {
         let skill_roots_resolver = Arc::new(PluginSkillRootsResolver {
             gateway: self.harness_gateway.clone(),
             plugins: plugin_manager.clone(),
+            config: active_config.clone(),
         });
         let session_artifact_store: Arc<
             dyn talos_agent_provider_kernel::KernelSessionArtifactStore,

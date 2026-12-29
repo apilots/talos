@@ -82,10 +82,29 @@ pub(super) async fn snapshot(
     expires_at: i64,
 ) -> TalosResult<GitWorktreeRemoval> {
     let root = &target.binding.checkout_root;
+    let (head, merge_commit) = verify_merged_into(root, &target.branch, &merged_into).await?;
+    verify_clean_worktree(root).await?;
+    Ok(GitWorktreeRemoval {
+        operation_id,
+        checkout: root.clone(),
+        branch: target.branch.clone(),
+        head,
+        merged_into,
+        merge_commit,
+        expires_at,
+        state: GitWorktreeRemovalState::PendingApproval,
+    })
+}
+
+pub(super) async fn verify_merged_into(
+    root: &Path,
+    expected_branch: &str,
+    merged_into: &str,
+) -> TalosResult<(String, String)> {
     let branch = git(root, &["branch", "--show-current"]).await?;
-    if target.branch.is_empty()
-        || branch.trim_end() != target.branch
-        || merged_into == format!("refs/heads/{}", target.branch)
+    if expected_branch.is_empty()
+        || branch.trim_end() != expected_branch
+        || merged_into == format!("refs/heads/{expected_branch}")
         || !(merged_into.starts_with("refs/heads/") || merged_into.starts_with("refs/remotes/"))
     {
         return Err(TalosError::new(
@@ -93,13 +112,13 @@ pub(super) async fn snapshot(
             "Select a different, fully qualified integration branch for an attached worktree.",
         ));
     }
-    git(root, &["check-ref-format", &merged_into]).await?;
+    git(root, &["check-ref-format", merged_into]).await?;
     let refs = git(
         root,
         &[
             "for-each-ref",
             "--format=%(refname)%00%(objectname)%00%(symref)",
-            &merged_into,
+            merged_into,
         ],
     )
     .await?;
@@ -136,6 +155,10 @@ pub(super) async fn snapshot(
             e,
         )
     })?;
+    Ok((head.into(), merge_commit.into()))
+}
+
+pub(super) async fn verify_clean_worktree(root: &Path) -> TalosResult<()> {
     // Git status deliberately skips assume-unchanged and sparse index entries.
     // A normal worktree remove may discard local changes hidden by either flag.
     let index = git(root, &["ls-files", "-v", "-z"]).await?;
@@ -167,14 +190,9 @@ pub(super) async fn snapshot(
             "Keep the worktree until all changes, untracked and ignored files have been cleared.",
         ));
     }
-    Ok(GitWorktreeRemoval {
-        operation_id,
-        checkout: root.clone(),
-        branch: target.branch.clone(),
-        head: head.into(),
-        merged_into,
-        merge_commit: merge_commit.into(),
-        expires_at,
-        state: GitWorktreeRemovalState::PendingApproval,
-    })
+    Ok(())
+}
+
+pub(super) async fn is_dirty(root: &Path) -> bool {
+    verify_clean_worktree(root).await.is_err()
 }

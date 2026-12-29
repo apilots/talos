@@ -6,7 +6,7 @@ Status: implemented
 
 A user enters a Computer view before assigning work. In view A the user operates A only. To work on B, the user opens B's view. B may be remote even when the client runs on A. Switching views changes the target for new work. It never redirects an existing Turn, upload, preview or queued item. The same account on both machines does not make their files interchangeable.
 
-This supersedes the cross-machine file lookup and aggregation rules in [refactor-053](../refactor-053-worker-ownership/design.md). Preserve the existing client APIs and same-machine behavior. Deliberately retire transparent access to another machine's files by ID, including historical references. No transfer, replication or global file library is in scope.
+This supersedes the cross-machine file lookup and aggregation rules in [refactor-053](../archive/2026/refactor-053-worker-ownership/design.md). Preserve the existing client APIs and same-machine behavior. Deliberately retire transparent access to another machine's files by ID, including historical references. No transfer, replication or global file library is in scope.
 
 ## Resolve the target once
 

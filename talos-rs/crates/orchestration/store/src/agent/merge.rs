@@ -2,7 +2,7 @@
 use super::*;
 use crate::session::{SessionRecord, SqliteSessionStore};
 use crate::sqlite_helpers::{decode_json, encode_json, StorageTxQueryExt};
-use talos_types::{AgentMergeRequest, AgentMergeResponse, AgentNewSuccessorSpec};
+use talos_types::{AgentMergeRequest, AgentMergeResponse};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergePlan {
@@ -13,19 +13,9 @@ pub struct MergePlan {
     team_id: String,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct MergeCleanup {
-    pub source: String,
-    /// Only merges retire the source definition. Handoffs publish a successor only.
-    pub source_revision: Option<u64>,
-    pub new_successor: Option<AgentNewSuccessorSpec>,
-    pub target_session: String,
-}
-
 pub struct MergeCommit {
     pub plan: MergePlan,
-    pub source_revision: u64,
-    pub new_agent: Option<(AgentDefinitionObservation, AgentPresentation)>,
+    pub new_agent: Option<(AgentDefinitionInfo, AgentPresentation)>,
     pub primary: SessionRecord,
     pub automation: Option<(agent_protocol::AgentContext, String)>,
 }
@@ -42,7 +32,7 @@ pub(super) async fn require_unused_successor(
     id: &str,
 ) -> TalosResult<()> {
     if tx
-        .exists("SELECT 1 FROM agents WHERE agent_id=? AND pending=0", &[id])
+        .exists("SELECT 1 FROM agents WHERE agent_id=?", &[id])
         .await?
     {
         return Err(TalosError::new(
@@ -53,26 +43,14 @@ pub(super) async fn require_unused_successor(
     Ok(())
 }
 
-pub(super) async fn is_merged(tx: &mut dyn StorageTransaction, id: &str) -> TalosResult<bool> {
-    tx.exists(
-        "SELECT 1 FROM agents WHERE agent_id=? AND pending=0 AND merged_into_agent_id IS NOT NULL",
-        &[id],
-    )
-    .await
-}
-
 impl SqliteAgentStore {
     pub(super) async fn read_merge_receipt(
         &self,
         user: &str,
         source: &str,
     ) -> TalosResult<Option<AgentMergeResponse>> {
-        self.storage.query("SELECT merge_receipt FROM agents WHERE user_id=? AND agent_id=? AND pending=0 AND merge_receipt IS NOT NULL", &[user,source]).await?
+        self.storage.query("SELECT merge_receipt FROM agents WHERE user_id=? AND agent_id=? AND merge_receipt IS NOT NULL", &[user,source]).await?
             .first().map(|row|decode_json(&row.req_str("merge_receipt", ERR_METADATA)?,ERR_METADATA)).transpose()
-    }
-    pub(super) async fn pending_merge_cleanup(&self) -> TalosResult<Vec<MergeCleanup>> {
-        self.storage.query("SELECT merge_cleanup FROM agents WHERE merge_cleanup IS NOT NULL ORDER BY updated_at,agent_id", &[]).await?.iter()
-            .map(|row|decode_json(&row.req_str("merge_cleanup",ERR_METADATA)?, ERR_METADATA)).collect()
     }
 }
 
@@ -103,11 +81,19 @@ pub(super) async fn plan(
             "Choose a distinct successor.",
         ));
     }
-    let agents=tx.query("SELECT s.team_id,s.conversation_session_id,l.agent_id AS leader
+    let agents = tx
+        .query(
+            "SELECT s.team_id,s.conversation_session_id,l.agent_id AS leader
         FROM agents s JOIN agents l ON l.user_id=s.user_id AND l.team_id=s.team_id
-         AND l.pending=0 AND l.retired=0 AND l.system=0 AND l.role='leader'
-        WHERE s.agent_id=? AND s.user_id=? AND s.pending=0 AND s.retired=0 AND s.system=0 AND s.revision=?",
-        &[source,user,&request.expected_metadata_revision.to_string()]).await?;
+         AND l.retired=0 AND l.system=0 AND l.role='leader'
+        WHERE s.agent_id=? AND s.user_id=? AND s.retired=0 AND s.system=0 AND s.revision=?",
+            &[
+                source,
+                user,
+                &request.expected_metadata_revision.to_string(),
+            ],
+        )
+        .await?;
     let agent = agents.first().ok_or_else(conflict)?;
     let team_id = agent.req_str("team_id", ERR_METADATA)?;
     let source_session = agent
@@ -120,7 +106,7 @@ pub(super) async fn plan(
     } else if !tx
         .exists(
             "SELECT 1 FROM agents WHERE agent_id=? AND user_id=? AND team_id=?
-        AND pending=0 AND retired=0 AND system=0 AND revision=? AND conversation_session_id=?",
+        AND retired=0 AND system=0 AND revision=? AND conversation_session_id=?",
             &[
                 target,
                 user,
@@ -269,32 +255,26 @@ pub(super) async fn commit(
         {
             return Err(conflict());
         }
-        upsert_observation(tx, &definition, &now).await?;
-        SqliteAgentStore::clear_name_reservation(
-            tx,
-            &AgentRef {
-                node_id: request.agent_ref.node_id.clone(),
-                agent_id: target.clone(),
-            },
-            &definition.name,
-        )
-        .await?;
+        save_definition(tx, &definition, &now).await?;
         save_presentation_in(tx, target, user, &presentation, &now).await?;
     }
-    let cleanup = MergeCleanup {
-        source: source.clone(),
-        source_revision: Some(change.source_revision),
-        new_successor: request.new_successor.clone(),
-        target_session: current.target_session.clone(),
-    };
     current.preview.committed = true;
-    tx.execute("UPDATE agents SET retired=1,role=NULL,name_key='',revision=revision+1,updated_at=?,
-        merged_into_agent_id=?,merge_receipt=?,merge_cleanup=? WHERE agent_id=? AND pending=0 AND user_id=?",
-        &[&now,target,&encode_json(&current.preview,ERR_METADATA)?,&encode_json(&cleanup,ERR_METADATA)?,source,user]).await?;
+    tx.execute(
+        "UPDATE agents SET retired=1,role=NULL,revision=revision+1,updated_at=?,
+        merged_into_agent_id=?,merge_receipt=? WHERE agent_id=? AND user_id=?",
+        &[
+            &now,
+            target,
+            &encode_json(&current.preview, ERR_METADATA)?,
+            source,
+            user,
+        ],
+    )
+    .await?;
     if tx
         .execute(
             "UPDATE agents SET team_id=?,role=?,revision=revision+?,updated_at=?
-        WHERE agent_id=? AND pending=0 AND retired=0 AND system=0 AND user_id=?",
+        WHERE agent_id=? AND retired=0 AND system=0 AND user_id=?",
             &[
                 &current.team_id,
                 if &current.preview.leader_agent_id == target {

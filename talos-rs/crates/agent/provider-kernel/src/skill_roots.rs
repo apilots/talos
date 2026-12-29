@@ -12,6 +12,11 @@ pub trait SkillRootsResolver: Send + Sync {
 
     /// Resolve bounded roots for the supplied effective Kernel configuration.
     fn skill_roots(&self, kernel_config: &AgentKernelConfig) -> TalosResult<SkillRoots>;
+
+    /// Load current Computer-scoped Git preferences for Git-directory Turns.
+    fn git_config(&self) -> Option<talos_config::GitConfig> {
+        None
+    }
 }
 
 /// Resolver used when no external skill installation source is configured.

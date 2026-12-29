@@ -1,15 +1,53 @@
 //! Applies typed branch and worktree placement in the execution environment.
 use super::{git, git_identity, linked_checkout, path_error, target};
 use std::path::Path;
+use std::time::Duration;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{GitPlacement, SessionWorktreeBinding};
 
+const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
+
+#[derive(Debug, Clone)]
+pub(crate) struct PlacementOptions {
+    pub branch_prefix: String,
+    pub fetch_before_create: bool,
+}
+
+impl Default for PlacementOptions {
+    fn default() -> Self {
+        Self {
+            branch_prefix: talos_config::DEFAULT_GIT_BRANCH_PREFIX.to_string(),
+            fetch_before_create: false,
+        }
+    }
+}
+
+#[allow(dead_code)]
 pub(crate) async fn place(
     target: &Path,
     directory: &Path,
     expected_common_directory: Option<&Path>,
     operation_id: &str,
     placement: GitPlacement,
+) -> TalosResult<SessionWorktreeBinding> {
+    place_with_options(
+        target,
+        directory,
+        expected_common_directory,
+        operation_id,
+        placement,
+        &PlacementOptions::default(),
+    )
+    .await
+}
+
+pub(crate) async fn place_with_options(
+    target: &Path,
+    directory: &Path,
+    expected_common_directory: Option<&Path>,
+    operation_id: &str,
+    placement: GitPlacement,
+    options: &PlacementOptions,
 ) -> TalosResult<SessionWorktreeBinding> {
     let source = git_identity(directory).await?;
     if expected_common_directory.is_some_and(|expected| expected != source.git_common_directory) {
@@ -39,11 +77,16 @@ pub(crate) async fn place(
             if name != identity.name {
                 return Err(TalosError::authorization_denied());
             }
-            let branch = format!("talos/{name}");
+            let branch = identity
+                .branch
+                .unwrap_or_else(|| format!("{}{name}", options.branch_prefix));
             let (binding, created) = match tokio::fs::symlink_metadata(checkout).await {
                 Ok(entry) if entry.is_dir() => (linked_checkout(checkout).await?, false),
                 Ok(_) => return Err(TalosError::authorization_denied()),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    if options.fetch_before_create {
+                        fetch_remotes_if_configured(root).await?;
+                    }
                     let commit = worktree_commit(root, base_ref.as_deref()).await?;
                     let path = checkout.to_str().ok_or_else(|| {
                         TalosError::new(
@@ -171,6 +214,43 @@ async fn commit_for(directory: &Path, base: Option<&str>) -> TalosResult<String>
     )
     .await
     .map(|commit| commit.trim_end().into())
+}
+
+async fn fetch_remotes_if_configured(directory: &Path) -> TalosResult<()> {
+    let remotes = git(directory, &["remote"]).await?;
+    if remotes.trim().is_empty() {
+        return Ok(());
+    }
+    let mut command = tokio::process::Command::new("git");
+    command
+        .current_dir(directory)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .args(["-c", "core.hooksPath=/dev/null", "fetch", "--prune"]);
+    let output = tokio::time::timeout(FETCH_TIMEOUT, command.output())
+        .await
+        .map_err(|_| {
+            TalosError::new(
+                ErrorCode::Timeout,
+                "Fetching remote updates before creating the worktree timed out.",
+            )
+        })?
+        .map_err(|error| {
+            TalosError::internal_with_source("Run Git fetch before creating the worktree.", error)
+        })?;
+    if !output.status.success() {
+        return Err(TalosError::new(
+            ErrorCode::Conflict,
+            "Could not fetch remote updates before creating the worktree.",
+        )
+        .context(format!("git fetch --prune exited with {}", output.status)));
+    }
+    Ok(())
 }
 
 async fn mutate(directory: &Path, operation: &[&str]) -> TalosResult<()> {

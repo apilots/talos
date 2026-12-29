@@ -1,9 +1,12 @@
 export { SettingsPersonalizationSection } from "./SettingsPersonalizationSection";
 export { SettingsAppearanceSection } from "./SettingsAppearanceSection";
+export { SettingsBrowserSection } from "./browser/SettingsBrowserSection";
 export { SettingsGeneralSection } from "./SettingsGeneralSection";
+export { SettingsGitSection } from "./git/SettingsGitSection";
 export { SettingsMcpServersSection } from "./SettingsMcpServersSection";
 export { SettingsModelsSection } from "./SettingsModelsSection";
 export { SettingsProfileSection } from "./SettingsProfileSection";
 export { SettingsServerSection } from "./SettingsServerSection";
 export { SettingsWebSearchSection } from "./SettingsWebSearchSection";
+export { SettingsWorktreesSection } from "./worktrees/SettingsWorktreesSection";
 export { SettingsNavigation } from "./SettingsNavigation";

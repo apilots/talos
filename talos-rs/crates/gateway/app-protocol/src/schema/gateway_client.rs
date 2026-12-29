@@ -69,11 +69,26 @@ fn kebab_path(wire: &str) -> String {
 
 fn default_param_expr(wire: &str) -> Option<&'static str> {
     match wire {
-        "agent/list" | "agentTeam/list" | "auth/logout" | "auth/session/read"
-        | "auth/session/clear" | "computer/list" | "config/reload" | "file/list"
-        | "mcp/server/list" | "memory/entry/list" | "memory/file/list" | "model/list"
-        | "plugin/source/list" | "profile/read" | "project/list" | "skills/refresh"
-        | "user/current" | "workspace/doc/list" | "workspace/info" => Some("{}"),
+        "agent/list"
+        | "agentTeam/list"
+        | "auth/logout"
+        | "auth/session/read"
+        | "auth/session/clear"
+        | "computer/list"
+        | "config/reload"
+        | "file/list"
+        | "git/worktree/inventory/list"
+        | "mcp/server/list"
+        | "memory/entry/list"
+        | "memory/file/list"
+        | "model/list"
+        | "plugin/source/list"
+        | "profile/read"
+        | "project/list"
+        | "skills/refresh"
+        | "user/current"
+        | "workspace/doc/list"
+        | "workspace/info" => Some("{}"),
         "skills/list" => Some("{ include_disabled: false }"),
         "fs/directory/read" => Some("{ path: null }"),
         _ => None,
@@ -97,6 +112,8 @@ fn http_route_spec(
             wire,
             "git/checkout/read"
                 | "git/worktree/manage"
+                | "git/worktree/inventory/list"
+                | "git/worktree/inventory/remove"
                 | "skills/read"
                 | "skills/resolve"
                 | "desktop/open"

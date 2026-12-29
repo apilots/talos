@@ -103,6 +103,7 @@ export type ChatRenderBlock =
   | {
       id: string;
       kind: "timeline";
+      /** Set only on the final segment of a server-confirmed successful Turn. */
       completedTurnId?: string;
       items: ChatTimelineItem[];
       metrics?: ChatTurnMetrics | null;

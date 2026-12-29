@@ -5,6 +5,7 @@ import "@testing-library/jest-dom/vitest";
 import "@/shared/i18n/setup";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Plugin } from "@talos/sdk-browser";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SettingsMcpServersSection } from "./SettingsMcpServersSection";
@@ -78,15 +79,22 @@ describe("SettingsMcpServersSection", () => {
     vi.clearAllMocks();
   });
 
-  it("shows only plugin enablement for the built-in Browser", async () => {
+  it("renders a read-only guidance row linking to Browser settings for the built-in Browser", async () => {
     const plugin = mcpPlugin(true); plugin.id = "plugin_db03ad38c5bfbfed8f9bdd34";
-    if (plugin.definition.kind === "mcp_server") plugin.definition.plugin.server.display_name = "Browser";
+    if (plugin.definition.kind === "mcp_server") plugin.definition.plugin.server.display_name = "Talos Browser";
     apiMocks.listManagedMcpPlugins.mockResolvedValue({ plugins: [plugin], warnings: [] });
-    render(<SettingsMcpServersSection />, { wrapper: createQueryWrapper() });
-    await screen.findByText("Browser");
+    render(
+      <MemoryRouter>
+        <SettingsMcpServersSection />
+      </MemoryRouter>,
+      { wrapper: createQueryWrapper() },
+    );
+    await screen.findByText("Talos Browser");
     expect(screen.queryByRole("button", { name: "Uninstall" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open MCP plugin" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Disable" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Disable" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Enable" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Configure in Browser" })).toHaveAttribute("href", "/settings/browser");
     expect(screen.queryByRole("textbox", { name: "Command to launch" })).not.toBeInTheDocument();
   });
 

@@ -21,3 +21,17 @@ it("limits worktree recovery to session-scoped operations and requires a target 
   expect(() => invoke({ action: "list", directory: "/repo" })).toThrow();
   expect(() => invoke({ action: "remove", sessionId })).toThrow();
 });
+
+it("allows browser, git, worktree config and Computer-level worktree inventory RPCs", () => {
+  for (const path of ["browser", "git", "worktree"] as const) {
+    expect(() => assertDesktopRendererInvoke("config/get", { path, nodeId: "computer-1" })).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("config/update", {
+      value: { type: path, value: {} }, nodeId: "computer-1",
+    })).not.toThrow();
+  }
+  expect(() => assertDesktopRendererInvoke("git/worktree/inventory/list", { nodeId: "computer-1" })).not.toThrow();
+  expect(() => assertDesktopRendererInvoke("git/worktree/inventory/remove", {
+    nodeId: "computer-1", checkout: "/tmp/wt/demo",
+  })).not.toThrow();
+  expect(() => assertDesktopRendererInvoke("git/worktree/inventory/remove", { checkout: "" })).toThrow();
+});

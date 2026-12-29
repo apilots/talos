@@ -46,6 +46,18 @@ impl ConfigService {
                 .config_store
                 .load_session_message_send_policy()
                 .map(|policy| ConfigResponse::SessionMessageSendPolicy { policy }),
+            ConfigPath::Browser => self
+                .config_store
+                .load_browser_preferences()
+                .map(|config| ConfigResponse::Browser { config }),
+            ConfigPath::Git => self
+                .config_store
+                .load_git_config()
+                .map(|config| ConfigResponse::Git { config }),
+            ConfigPath::Worktree => self
+                .config_store
+                .load_worktree_config()
+                .map(|config| ConfigResponse::Worktree { config }),
         }
     }
 
@@ -103,6 +115,18 @@ impl ConfigService {
             ConfigValue::SessionMessageSendPolicy(policy) => {
                 self.config_store.save_session_message_send_policy(policy)?;
                 Ok(ConfigResponse::SessionMessageSendPolicy { policy })
+            }
+            ConfigValue::Browser(config) => {
+                let config = self.config_store.save_browser_preferences(&config)?;
+                Ok(ConfigResponse::Browser { config })
+            }
+            ConfigValue::Git(config) => {
+                let config = self.config_store.save_git_config(&config)?;
+                Ok(ConfigResponse::Git { config })
+            }
+            ConfigValue::Worktree(config) => {
+                let config = self.config_store.save_worktree_config(&config)?;
+                Ok(ConfigResponse::Worktree { config })
             }
         }
     }

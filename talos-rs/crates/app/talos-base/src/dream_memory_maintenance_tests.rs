@@ -70,17 +70,6 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
         ));
     let mut agent_kernel = config.agent.kernel.clone();
     agent_kernel.timezone = "Pacific/Kiritimati".to_string();
-    config.agent.agents = vec![talos_config::AgentDefinitionConfig {
-        conversation_session_id: None,
-        workspace_scope: Default::default(),
-        id: "dream-agent".to_string(),
-        name: "Dream Agent".to_string(),
-        enabled: true,
-        description: None,
-        provider: Some(talos_config::AgentProviderConfig::Kernel {
-            kernel: Box::new(agent_kernel.clone()),
-        }),
-    }];
     config.llm.provider = "anthropic".to_string();
     config.llm.model = "default-maintenance-model".to_string();
     config.llm.anthropic.models = vec![
@@ -198,8 +187,6 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     });
     config.llm.anthropic.api_key = None;
     config.llm.anthropic.base_url = Some("http://127.0.0.1:9".into());
-    // The control plane need not instantiate the Agent that owns this Session.
-    config.agent.agents.clear();
     config.agent.kernel.timezone = "Pacific/Honolulu".into();
     let execution = crate::assembly::ExecutionRuntime::build_with_browser_host(
         exec_config

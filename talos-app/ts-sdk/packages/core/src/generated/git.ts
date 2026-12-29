@@ -39,3 +39,25 @@ export type GitBranchRef = {
 fullRef: string, name: string, kind: GitBranchKind, };
 
 export type GitBranchKind = "local" | "remoteTracking";
+
+export type GitPrMergeMethod = "merge" | "squash" | "rebase";
+
+export type GitConfig = { branch_prefix: string, pr_merge_method: GitPrMergeMethod, always_force_push: boolean, create_draft_prs: boolean, commit_instructions: string, pr_instructions: string, };
+
+export type WorktreeConfig = { root?: string | null, fetch_before_create: boolean, ask_before_delete: boolean, };
+
+export type WorktreeInventoryListRequest = { nodeId?: string | null, };
+
+export type WorktreeInventoryState = "active" | "idle" | "missing";
+
+export type WorktreeInventorySession = { sessionId: string, title?: string | null, activeTurn: boolean, };
+
+export type WorktreeInventoryItem = { checkout: string, branch?: string | null, state: WorktreeInventoryState, dirty: boolean, sessions: Array<WorktreeInventorySession>, };
+
+export type WorktreeInventoryRepo = { repoRoot: string, repoName: string, items: Array<WorktreeInventoryItem>, };
+
+export type WorktreeInventoryListResponse = { defaultRoot: string, repos: Array<WorktreeInventoryRepo>, };
+
+export type WorktreeInventoryRemoveRequest = { nodeId?: string | null, checkout: string, mergedInto?: string | null, };
+
+export type WorktreeInventoryRemoveResponse = { removed: boolean, checkout: string, branch?: string | null, };

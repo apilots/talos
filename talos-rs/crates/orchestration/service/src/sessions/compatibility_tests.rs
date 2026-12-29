@@ -1,5 +1,4 @@
 use super::*;
-use agent_protocol::AgentDefinitionObservation;
 use talos_store::agent::{AgentStore, SqliteAgentStore};
 use talos_types::{AgentProviderKind, AgentRef, LOCAL_COMPUTER_ID};
 
@@ -31,21 +30,26 @@ async fn session_projection_preserves_ordinary_wire_and_retired_personal_identit
     };
     let mut params = create_session_params(source(), &target.agent_id, None);
     params.session_id = Some("reviewer-primary".into());
+    let definition = talos_types::AgentDefinitionInfo {
+        description: String::new(),
+        agent_id: target.agent_id.clone(),
+        conversation_session_id: params.session_id.clone(),
+        name: "Agent".into(),
+        enabled: true,
+        provider_kind: AgentProviderKind::Kernel,
+        provider_available: true,
+        definition_revision: 1,
+        system: false,
+    };
     catalog
-        .observe(&[AgentDefinitionObservation {
-            agent_id: target.agent_id.clone(),
-            conversation_session_id: params.session_id.clone(),
-            name: "Agent".into(),
-            enabled: true,
-            provider_kind: AgentProviderKind::Kernel,
-            provider_available: true,
-            definition_revision: 1,
-            system: false,
-        }])
+        .seed_definitions(std::slice::from_ref(&definition))
         .await
         .unwrap();
     let session = service.create_session(params).await.unwrap();
-    catalog.retire_definition(&target).await.unwrap();
+    catalog
+        .retire_definition(&definition, "user-1")
+        .await
+        .unwrap();
 
     let personal_record = service.load_record(&session.id).await.unwrap().unwrap();
     let personal = service.session_info(&personal_record).await.unwrap();
@@ -151,7 +155,8 @@ pub(super) async fn dedicated_session(
     let mut request = create_session_params(source(), "agent-1", None);
     request.session_id = Some("dedicated-session".into());
     SqliteAgentStore::new(storage)
-        .observe(&[AgentDefinitionObservation {
+        .seed_definitions(&[talos_types::AgentDefinitionInfo {
+            description: String::new(),
             agent_id: "agent-1".into(),
             conversation_session_id: request.session_id.clone(),
             name: "Agent".into(),

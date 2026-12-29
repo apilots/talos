@@ -50,37 +50,6 @@ fn resolves_anonymous_workspace() {
 }
 
 #[test]
-fn agent_definitions_do_not_change_user_workspace_resolution() {
-    let mut config = test_config();
-    let mut agent_kernel = config.agent.kernel.clone();
-    agent_kernel.workspace_dir = "/agent-owned-path-must-be-ignored".to_string();
-    config.agent.agents = vec![talos_config::AgentDefinitionConfig {
-        conversation_session_id: None,
-        workspace_scope: Default::default(),
-        id: "alternate-agent".to_string(),
-        name: "Alternate".to_string(),
-        enabled: true,
-        description: None,
-        provider: Some(talos_config::AgentProviderConfig::Kernel {
-            kernel: Box::new(agent_kernel),
-        }),
-    }];
-
-    let workspace = EffectiveWorkspaceResolver::new(config)
-        .resolve_for_actor(&Actor::regular("user_1"))
-        .expect("workspace should resolve independently from Agent definitions");
-
-    assert_eq!(
-        workspace.user_workspace_dir,
-        PathBuf::from("/tmp/talos-workspace/user_1")
-    );
-    assert_eq!(
-        workspace.config.agent.kernel.workspace_dir,
-        "/tmp/talos-workspace/user_1"
-    );
-}
-
-#[test]
 fn rejects_unsafe_user_id() {
     let resolver = EffectiveWorkspaceResolver::new(test_config());
     let error = resolver

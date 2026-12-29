@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { SettingsPageState } from "../hooks/useSettingsPage";
 import { Panel } from "@/shared/ui/Panel";
 import { FieldBlock, OverviewCard, SectionHeader } from "./SectionPrimitives";
+import { SettingsUpdatesSection } from "./SettingsUpdatesSection";
 import { SettingsComposerSection } from "./SettingsComposerSection";
 
 export function SettingsGeneralSection({
@@ -49,6 +50,7 @@ export function SettingsGeneralSection({
           </FieldBlock>
         </div>
       </Panel>
+      {import.meta.env.VITE_TALOS_DESKTOP === "1" && <SettingsUpdatesSection />}
       <SettingsComposerSection canManageConfig={canManageConfig} />
     </div>
   );

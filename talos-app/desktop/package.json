@@ -30,6 +30,7 @@
     "@talos/sdk-core": "workspace:*",
     "app-path": "^4.0.0",
     "open": "^11.0.4",
+    "ps-list": "^9.0.0",
     "range-parser": "1.2.1",
     "undici": "7.25.0",
     "which": "^7.0.0"

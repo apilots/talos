@@ -243,6 +243,14 @@ impl HttpServer {
                 get(read_directory_handler).post(create_directory_handler),
             )
             .route("/v1/git/checkout/read", post(fs::read_git_checkout_handler))
+            .route(
+                "/v1/git/worktree/inventory/list",
+                post(fs::list_git_worktree_inventory_handler),
+            )
+            .route(
+                "/v1/git/worktree/inventory/remove",
+                post(fs::remove_git_worktree_inventory_handler),
+            )
             .merge(computers::routes())
             .merge(agents::routes())
             .route(

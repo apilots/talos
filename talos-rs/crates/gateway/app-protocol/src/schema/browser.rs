@@ -14,6 +14,8 @@ fn declarations() -> Vec<(String, String)> {
         talos_types::BrowserHostUpload,
         talos_types::BrowserHostFile,
         talos_types::BrowserDownloadReceipt,
+        talos_types::BrowserLinkOpenDestination,
+        talos_types::BrowserPreferencesConfig,
     )
 }
 

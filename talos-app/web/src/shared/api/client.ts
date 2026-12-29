@@ -57,7 +57,10 @@ export type TalosWebClient = {
   >;
   projects: Methods<BrowserTalosClient["projects"], "list" | "create" | "patch" | "delete">;
   files: Methods<BrowserTalosClient["files"], "upload" | "list" | "read" | "content" | "update" | "delete" | "preview">;
-  fs: Methods<BrowserTalosClient["fs"], "gitCheckout" | "gitWorktree"> & {
+  fs: Methods<
+    BrowserTalosClient["fs"],
+    "gitCheckout" | "gitWorktree" | "gitWorktreeInventoryList" | "gitWorktreeInventoryRemove"
+  > & {
     directory: Methods<BrowserTalosClient["fs"]["directory"], "read" | "create">;
   };
   memory: Methods<BrowserTalosClient["memory"], "list" | "get" | "put" | "search" | "listEntries" | "getEntry">;

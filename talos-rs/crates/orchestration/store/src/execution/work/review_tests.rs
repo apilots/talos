@@ -24,7 +24,7 @@ async fn review_is_bound_to_the_completed_revision_even_when_changes_overtake_th
         let store = open_store(&dir).await;
         for statement in [
             "INSERT INTO agent_teams(team_id,user_id,name,name_key) VALUES('team','alice','Team','team')",
-            "INSERT INTO agents(agent_id,user_id,conversation_session_id,name_key,team_id,role) VALUES
+            "INSERT INTO agents(agent_id,user_id,conversation_session_id,name,team_id,role) VALUES
                 ('linus','alice','session','linus','team','leader'),
                 ('turing','alice','peer','turing','team','member')",
             "INSERT INTO agent_work(work_id,owner_id,request_id,objective,outcome,updated_at)

@@ -6,18 +6,19 @@ use talos_error::{TalosError, TalosResult};
 use talos_fs::FileSystem;
 
 use crate::{
-    model_readiness_for_llm, AgentProviderDefaults, AgentProviderKind, EnvSecretStore, LlmConfig,
-    LlmConfigRead, ProviderConfig, ProviderKeyStatus, RuntimeEnv, SessionMessageSendPolicy,
-    WebSearchProviderRuntimeConfig, WebSearchToolConfig,
+    model_readiness_for_llm, AgentProviderDefaults, AgentProviderKind, BrowserPreferencesConfig,
+    EnvSecretStore, GitConfig, LlmConfig, LlmConfigRead, ProviderConfig, ProviderKeyStatus,
+    RuntimeEnv, SessionMessageSendPolicy, WebSearchProviderRuntimeConfig, WebSearchToolConfig,
+    WorktreeConfig,
 };
 
-mod agent_definitions;
 mod agent_providers;
 mod memory;
 pub use memory::InMemoryLlmConfigStore;
 mod custom_provider;
 mod host;
 mod native_jobs;
+mod sections;
 
 const ANTHROPIC_API_KEY_ENV: &str = "TALOS_LLM_ANTHROPIC_API_KEY";
 const OPENAI_API_KEY_ENV: &str = "TALOS_LLM_OPENAI_API_KEY";
@@ -62,6 +63,18 @@ pub trait ConfigStore: Send + Sync {
 
     fn save_session_message_send_policy(&self, policy: SessionMessageSendPolicy)
         -> TalosResult<()>;
+
+    fn load_browser_preferences(&self) -> TalosResult<BrowserPreferencesConfig>;
+    fn save_browser_preferences(
+        &self,
+        config: &BrowserPreferencesConfig,
+    ) -> TalosResult<BrowserPreferencesConfig>;
+
+    fn load_git_config(&self) -> TalosResult<GitConfig>;
+    fn save_git_config(&self, config: &GitConfig) -> TalosResult<GitConfig>;
+
+    fn load_worktree_config(&self) -> TalosResult<WorktreeConfig>;
+    fn save_worktree_config(&self, config: &WorktreeConfig) -> TalosResult<WorktreeConfig>;
 
     /// Replace only agent.kernel.tools.web_search and persist provider API keys to env.
     fn save_web_search(&self, web_search: &WebSearchToolConfig)
@@ -235,38 +248,41 @@ impl ConfigStore for YamlConfigStore {
     }
 
     fn load_session_message_send_policy(&self) -> TalosResult<SessionMessageSendPolicy> {
-        let root = parse_yaml_root(&self.read_config_text()?)?;
-        let value = root["agent"]["message_queue"].get("default_send_policy");
-        match value {
-            None => Ok(SessionMessageSendPolicy::default()),
-            Some(value) => serde_yaml::from_value(value.clone()).map_err(|error| {
-                TalosError::internal_with_source("Invalid session message send policy.", error)
-            }),
-        }
+        sections::load_session_message_send_policy(self)
     }
 
     fn save_session_message_send_policy(
         &self,
         policy: SessionMessageSendPolicy,
     ) -> TalosResult<()> {
-        let _lock = talos_fs::std_fs().with_file_lock(&self.lock_path())?;
-        let mut root = parse_yaml_root(&self.read_config_text()?)?;
-        let root_map = root
-            .as_mapping_mut()
-            .ok_or_else(|| TalosError::internal("config file root is not a yaml mapping"))?;
-        let agent = nested_mapping(root_map, "agent")?;
-        let queue = nested_mapping(agent, "message_queue")?;
-        let value = serde_yaml::to_value(policy).map_err(|error| {
-            TalosError::internal_with_source(
-                "Failed to serialize session message send policy.",
-                error,
-            )
-        })?;
-        queue.insert("default_send_policy".into(), value);
-        let output = serde_yaml::to_string(&root).map_err(|error| {
-            TalosError::internal_with_source("Failed to serialize YAML configuration.", error)
-        })?;
-        talos_fs::std_fs().write_file(&self.config_path, &output)
+        sections::save_session_message_send_policy(self, policy)
+    }
+
+    fn load_browser_preferences(&self) -> TalosResult<BrowserPreferencesConfig> {
+        sections::load_browser(self)
+    }
+
+    fn save_browser_preferences(
+        &self,
+        config: &BrowserPreferencesConfig,
+    ) -> TalosResult<BrowserPreferencesConfig> {
+        sections::save_browser(self, config)
+    }
+
+    fn load_git_config(&self) -> TalosResult<GitConfig> {
+        sections::load_git(self)
+    }
+
+    fn save_git_config(&self, config: &GitConfig) -> TalosResult<GitConfig> {
+        sections::save_git(self, config)
+    }
+
+    fn load_worktree_config(&self) -> TalosResult<WorktreeConfig> {
+        sections::load_worktree(self)
+    }
+
+    fn save_worktree_config(&self, config: &WorktreeConfig) -> TalosResult<WorktreeConfig> {
+        sections::save_worktree(self, config)
     }
 
     fn save_web_search(

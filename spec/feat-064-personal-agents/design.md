@@ -24,7 +24,7 @@ provider-specific controls, login and new Kernel execution capabilities are outs
 this requirement. It does not require ACP binaries or an ACP protocol migration.
 
 Worker module ownership and the single execution Harness follow
-[Worker business modules](../refactor-049-worker-business-modules/design.md).
+[Worker business modules](../archive/2026/refactor-049-worker-business-modules/design.md).
 
 ## Layers and modules
 

@@ -188,8 +188,8 @@ impl ExecutionManagement {
                 })
                 .map(talos_agent::ProviderInstanceKey::Shared)
                 .collect();
-        for definition in talos_agent::AgentDefinitionLoader::load(&config.agent)? {
-            targets.insert(talos_agent::ProviderInstanceKey::Agent(definition.id));
+        for (definition, _) in store.agent_definitions().await? {
+            targets.insert(talos_agent::ProviderInstanceKey::Agent(definition.agent_id));
         }
         Ok(Some(Self {
             environment,

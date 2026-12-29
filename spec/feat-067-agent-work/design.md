@@ -2,7 +2,7 @@
 
 **feat-067 · Draft** · [Registry](../REGISTRY.md) · [Runtime baseline](https://github.com/apilots/talos/commit/7a14390cf70d67bff55a303c0c729c5e20b82225)
 
-[Session communication #292](https://github.com/apilots/talos/issues/292) shipped for [ordinary Sessions](communication.md). [Agent Work #295](https://github.com/apilots/talos/issues/295) proposes the behavior below on the [single-node runtime](../refactor-056-server-worker-boundary/design.md).
+[Session communication #292](https://github.com/apilots/talos/issues/292) shipped for [ordinary Sessions](communication.md). [Agent Work #295](https://github.com/apilots/talos/issues/295) proposes the behavior below on the [single-node runtime](../archive/2026/refactor-056-server-worker-boundary/design.md).
 
 [refactor-058](../refactor-058-harness-extraction/design.md) shipped in [#367](https://github.com/apilots/talos/pull/367). #295 adds Agent collaboration rules, two Session kinds and their storage changes to that runtime. Keep one execution path and preserve #292 for Standard Sessions.
 

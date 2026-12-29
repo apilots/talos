@@ -118,6 +118,95 @@ async fn send_policy_is_local_and_does_not_reload_or_interrupt_a_turn() {
 }
 
 #[tokio::test]
+async fn browser_git_worktree_updates_do_not_reload_or_block_active_turns() {
+    use talos_config::{
+        BrowserLinkOpenDestination, BrowserPreferencesConfig, GitConfig, GitPrMergeMethod,
+        WorktreeConfig,
+    };
+
+    let gate = Arc::new(tokio::sync::RwLock::new(()));
+    let _turn = gate.clone().read_owned().await;
+    let store = Arc::new(InMemoryLlmConfigStore::new(Default::default()));
+    let service = ConfigService::new(
+        store,
+        gate,
+        Arc::new(|_| panic!("browser/git/worktree updates must not reload execution runtime")),
+    );
+
+    let browser = BrowserPreferencesConfig {
+        link_open_destination: BrowserLinkOpenDestination::SystemBrowser,
+        local_url_open_destination: BrowserLinkOpenDestination::InApp,
+        show_full_url: true,
+    };
+    let saved_browser = service
+        .update_config(ConfigUpdateRequest {
+            node_id: None,
+            value: ConfigValue::Browser(browser.clone()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(saved_browser, ConfigResponse::Browser { config: browser });
+
+    let git = GitConfig {
+        branch_prefix: "feat/".into(),
+        pr_merge_method: GitPrMergeMethod::Merge,
+        always_force_push: true,
+        create_draft_prs: true,
+        commit_instructions: "Short imperative subject.".into(),
+        pr_instructions: "Link issue.".into(),
+    };
+    let saved_git = service
+        .update_config(ConfigUpdateRequest {
+            node_id: None,
+            value: ConfigValue::Git(git.clone()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(saved_git, ConfigResponse::Git { config: git });
+
+    let invalid_git = service
+        .update_config(ConfigUpdateRequest {
+            node_id: None,
+            value: ConfigValue::Git(GitConfig {
+                branch_prefix: "-invalid/".into(),
+                ..Default::default()
+            }),
+        })
+        .await;
+    assert!(invalid_git.is_err());
+
+    let worktree = WorktreeConfig {
+        root: Some(
+            std::env::temp_dir()
+                .join("talos-wt-test")
+                .to_string_lossy()
+                .into_owned(),
+        ),
+        fetch_before_create: true,
+        ask_before_delete: false,
+    };
+    let saved_wt = service
+        .update_config(ConfigUpdateRequest {
+            node_id: None,
+            value: ConfigValue::Worktree(worktree.clone()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(saved_wt, ConfigResponse::Worktree { config: worktree });
+
+    let invalid_wt = service
+        .update_config(ConfigUpdateRequest {
+            node_id: None,
+            value: ConfigValue::Worktree(WorktreeConfig {
+                root: Some("relative/dir".into()),
+                ..Default::default()
+            }),
+        })
+        .await;
+    assert!(invalid_wt.is_err());
+}
+
+#[tokio::test]
 async fn update_config_saves_web_search_and_invokes_reload_hook() {
     let calls = Arc::new(AtomicUsize::new(0));
     let calls_for_hook = calls.clone();
