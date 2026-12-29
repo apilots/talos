@@ -7,8 +7,11 @@ import "@/shared/i18n/setup";
 import { useAppStore } from "@/shared/store/app-store";
 import { setDesktopBrowserPreferences } from "@/shared/lib/browser-preferences";
 import { DesktopBrowserPage } from "./DesktopBrowserPage";
-import { desktopBrowserRequest } from "./desktop-browser";
-vi.mock("./desktop-browser", () => ({ desktopBrowserRequest: vi.fn(() => Promise.resolve(null)) }));
+import { desktopBrowserRequest, queryDesktopBrowserHistory } from "./desktop-browser";
+vi.mock("./desktop-browser", () => ({
+  desktopBrowserRequest: vi.fn(() => Promise.resolve(null)),
+  queryDesktopBrowserHistory: vi.fn(() => Promise.resolve([])),
+}));
 const tab = { id: "1", title: "Page", url: "https://example.test/", back: true, forward: false, loading: false };
 beforeEach(() => {
   vi.clearAllMocks();useAppStore.setState({ desktopBrowser: { sessionId: "bound", revision: 1, error: null, tabs: [], revealTabId: null } });
@@ -85,4 +88,25 @@ it("submits the full original URL when clicking Go while show_full_url is false"
     tabId: "1",
     url: full,
   });
+});
+
+it("populates imported browser history suggestions when typing in the address bar", async () => {
+  vi.mocked(queryDesktopBrowserHistory).mockResolvedValue([
+    { url: "https://talos.example/docs", title: "Talos Docs", visitCount: 5, lastVisitTime: 1750000000000 },
+  ]);
+  const user = userEvent.setup();
+  render(<DesktopBrowserPage tab={tab} selected />);
+  const address = screen.getByRole("textbox", { name: "Web address" });
+
+  await user.click(address);
+  await user.clear(address);
+  await user.type(address, "talos");
+
+  await waitFor(() => {
+    expect(queryDesktopBrowserHistory).toHaveBeenLastCalledWith("talos", 8);
+  });
+  const listId = address.getAttribute("list");
+  expect(listId).toBeTruthy();
+  const datalist = document.getElementById(listId!);
+  expect(datalist?.querySelector('option[value="https://talos.example/docs"]')).not.toBeNull();
 });

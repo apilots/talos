@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Globe2, RotateCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { DesktopBrowserTab } from "@talos/sdk-app-server/desktop";
+import type { DesktopBrowserTab, ImportedBrowserHistoryEntry } from "@talos/sdk-app-server/desktop";
 import { useAppStore } from "@/shared/store/app-store";
 import { actionClasses } from "@/shared/ui/controlStyles";
 import { cn } from "@/shared/lib/cn";
-import { desktopBrowserRequest } from "./desktop-browser";
+import { desktopBrowserRequest, queryDesktopBrowserHistory } from "./desktop-browser";
 import { parseBrowserAddress } from "./browser-address";
 import {
   formatBrowserAddressForDisplay,
@@ -22,11 +22,21 @@ export function DesktopBrowserPage({ tab, selected }: { tab: DesktopBrowserTab; 
   const displayUrl = formatBrowserAddressForDisplay(tab.url, showFullUrl);
   const [draftAddress, setDraftAddress] = useState<string | null>(null);
   const [focused, setFocused] = useState(false);
+  const [historySuggestions, setHistorySuggestions] = useState<ImportedBrowserHistoryEntry[]>([]);
+  const historyListId = useId();
   const editing = useRef(false);
   const [error, setError] = useState(false);
   const viewport = useRef<HTMLDivElement>(null);
   const inputValue = draftAddress ?? (focused ? fullUrl : displayUrl);
   useEffect(() => { if (!editing.current) setDraftAddress(null); }, [tab.url]);
+  useEffect(() => {
+    if (!focused || !sessionId) return;
+    let active = true;
+    void queryDesktopBrowserHistory(inputValue.trim() || undefined, 8)
+      .then((entries) => { if (active) setHistorySuggestions(entries); })
+      .catch(() => { if (active) setHistorySuggestions([]); });
+    return () => { active = false; };
+  }, [focused, sessionId, inputValue]);
   useEffect(() => {
     const element = viewport.current;
     if (!element || !sessionId || !selected) return;
@@ -73,6 +83,7 @@ export function DesktopBrowserPage({ tab, selected }: { tab: DesktopBrowserTab; 
           <Globe2 size={14} className="ml-3 shrink-0 text-muted" />
           <input
             aria-label={t("address")}
+            list={historySuggestions.length > 0 ? historyListId : undefined}
             title={fullUrl}
             value={inputValue}
             onFocus={() => { editing.current = true; setFocused(true); }}
@@ -82,6 +93,13 @@ export function DesktopBrowserPage({ tab, selected }: { tab: DesktopBrowserTab; 
             spellCheck={false}
             className="h-full min-w-0 flex-1 bg-transparent px-2 text-xs text-ink outline-none"
           />
+          {historySuggestions.length > 0 ? (
+            <datalist id={historyListId}>
+              {historySuggestions.map((entry) => (
+                <option key={entry.url} label={entry.title || undefined} value={entry.url} />
+              ))}
+            </datalist>
+          ) : null}
           <button type="submit" className={button} aria-label={t("go")}><ArrowRight size={15} /></button>
         </form>
       </div>

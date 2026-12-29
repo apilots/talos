@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   getBrowserConfig: vi.fn(),
   updateBrowserConfig: vi.fn(),
   clearDesktopBrowsingData: vi.fn(),
+  listBrowserImportSources: vi.fn(),
+  importBrowserData: vi.fn(),
   hasDesktopBridge: true,
 }));
 
@@ -57,7 +59,17 @@ vi.mock("@/features/web-preview/desktop-browser", () => ({
 }));
 
 vi.mock("@/shared/api/desktop-client", () => ({
-  getDesktopBridge: () => (mocks.hasDesktopBridge ? { browserWorkspace: {} } : undefined),
+  getDesktopBridge: () =>
+    mocks.hasDesktopBridge
+      ? {
+          browserWorkspace: {},
+          browserImport: {
+            listBrowserImportSources: mocks.listBrowserImportSources,
+            importBrowserData: mocks.importBrowserData,
+            queryImportedBrowserHistory: vi.fn(),
+          },
+        }
+      : undefined,
 }));
 
 const browserPlugin = (enabled = true): Plugin => ({
@@ -108,6 +120,21 @@ describe("SettingsBrowserSection", () => {
       Promise.resolve({ type: "browser", config }),
     );
     mocks.clearDesktopBrowsingData.mockResolvedValue(null);
+    mocks.listBrowserImportSources.mockResolvedValue({
+      status: "success",
+      data: {
+        sources: [
+          {
+            profileId: "profile-0123456789abcdef01234567",
+            browserFamily: "chrome",
+            browserName: "Google Chrome",
+            profileName: "whoami",
+            isRunning: false,
+            available: { passwords: true, cookies: true, history: true, extensions: false },
+          },
+        ],
+      },
+    });
   });
 
   afterEach(() => {
@@ -138,6 +165,9 @@ describe("SettingsBrowserSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear browsing data" }));
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     await waitFor(() => expect(mocks.clearDesktopBrowsingData).toHaveBeenCalledOnce());
+
+    fireEvent.click(screen.getByRole("button", { name: "Import…" }));
+    expect(await screen.findByText("Import from your browser")).toBeInTheDocument();
     expect(document.body.textContent).not.toContain("talos.yaml");
     expect(document.body.textContent).not.toContain("runtime.json");
   });
@@ -170,6 +200,7 @@ describe("SettingsBrowserSection", () => {
 
     expect(await screen.findByText("General preferences")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Clear browsing data" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Import…" })).not.toBeInTheDocument();
     expect(getDesktopBrowserPreferences().show_full_url).toBe(false);
   });
 
@@ -180,6 +211,7 @@ describe("SettingsBrowserSection", () => {
     expect(enableSwitch).toBeDisabled();
     expect(screen.getByRole("button", { name: "Pause agent" })).toBeDisabled();
     expect(screen.queryByText("General preferences")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Import…" })).not.toBeInTheDocument();
     expect(mocks.getBrowserConfig).not.toHaveBeenCalled();
   });
 });
