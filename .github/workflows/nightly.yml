@@ -1,6 +1,7 @@
 name: Desktop Nightly
 
 on:
+  workflow_dispatch:
   schedule:
     - cron: "17 18 * * *" # 02:17 Asia/Shanghai
 
