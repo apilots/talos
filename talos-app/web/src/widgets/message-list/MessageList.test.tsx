@@ -32,7 +32,7 @@ describe("MessageList", () => {
       expect(container.querySelector(".markdown-body ul")).not.toBeNull();
       expect(container.querySelector(".markdown-body pre code")?.textContent).toContain("const value = 1;");
       expect(container.querySelector('[data-response-surface="plain"]')).not.toBeNull();
-      expect(container.querySelector('[data-response-actions="true"]')).not.toBeNull();
+      expect(container.querySelector('[data-response-actions="true"]')).toBeNull();
     });
   });
 
@@ -87,23 +87,41 @@ describe("MessageList", () => {
     });
   });
 
-  it("groups completed answer actions and time, but gives an answerless Turn a standalone action", () => {
+  it("shows one complete action row under only the last answer of a successful Turn", () => {
     const completedAtMs = Date.UTC(2026, 11, 15, 3, 0);
-    render(<MessageList blocks={[
-      { kind: "timeline", id: "answer", completedTurnId: "t1", live: false, items: [{
-        kind: "assistant_text", phase: "final_answer", status: "completed", itemId: "a1",
-        startedAtMs: completedAtMs - 1000, completedAtMs, text: "The release notes are ready.",
+    const answer = {
+      kind: "assistant_text", phase: "final_answer", status: "completed", itemId: "a1",
+      startedAtMs: completedAtMs - 1000, completedAtMs, text: "The release notes are ready.",
+    } as const;
+    const renderTurnActions = vi.fn((id: string) => <button type="button">More actions for {id}</button>);
+    const { container } = render(<MessageList blocks={[
+      { kind: "timeline", id: "answer", completedTurnId: "t1", live: false, items: [
+        { ...answer, itemId: "earlier", text: "First result." }, answer,
+      ] },
+      { kind: "timeline", id: "empty", completedTurnId: "t2", live: false, items: [] },
+      { kind: "timeline", id: "tool-only", completedTurnId: "t3", live: false, items: [{
+        kind: "tool_call", phase: "acting", status: "completed", itemId: "tool", callId: "call",
+        toolName: "Shell", arguments: {}, progress: [], startedAtMs: 1,
       }] },
-      { kind: "timeline", id: "tool-only", completedTurnId: "t2", live: false, items: [] },
-    ]} emptyTitle="" emptyDetail=""
-      renderTurnActions={(_id, standalone) => <button type="button">{standalone ? "Branch directly" : "More actions"}</button>} />);
+      { kind: "timeline", id: "blank", completedTurnId: "t4", live: false, items: [{ ...answer, text: "  \n " }] },
+      { kind: "timeline", id: "blank-last", completedTurnId: "t5", live: false, items: [
+        { ...answer, text: "Earlier text" }, { ...answer, itemId: "last", text: "  " },
+      ] },
+      { kind: "timeline", id: "partial", live: false, items: [{ ...answer, text: "Stopped here" }] },
+      { kind: "timeline", id: "running", live: true, items: [{ ...answer, text: "Still working" }] },
+    ]} emptyTitle="" emptyDetail="" renderTurnActions={renderTurnActions} />);
 
-    const more = screen.getByRole("button", { name: "More actions" });
+    expect(renderTurnActions.mock.calls).toEqual([["t1"]]);
+    expect(container.querySelectorAll("[data-response-actions]")).toHaveLength(1);
+    const more = screen.getByRole("button", { name: "More actions for t1" });
     const row = more.closest('[data-response-actions="true"]') as HTMLElement;
+    expect(row.previousElementSibling?.textContent).toBe(answer.text);
     expect(within(row).getByRole("button", { name: "Copy block" })).toBeTruthy();
     expect(within(row).getByRole("button", { name: /^Helpful$/ })).toBeTruthy();
     expect(within(row).getByRole("time").getAttribute("datetime")).toBe(new Date(completedAtMs).toISOString());
-    expect(screen.getByRole("button", { name: "Branch directly" }).closest('[data-response-actions="true"]')).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Copy block" })).toHaveLength(1);
+    expect(screen.getByText("Stopped here")).toBeTruthy();
+    expect(screen.queryByText("…")).toBeNull();
   });
 
   it("does not show a copy action on user messages", () => {
@@ -126,7 +144,7 @@ describe("MessageList", () => {
     expect(screen.queryByRole("button", { name: "Copy block" })).toBeNull();
   });
 
-  it("copies the original markdown for text blocks", async () => {
+  it("copies only the last successful answer as original markdown", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
@@ -137,10 +155,14 @@ describe("MessageList", () => {
       <MessageList
         blocks={[
           {
-            id: "assistant-live",
-            kind: "assistant",
-            text: "# Partial\n\nFull **markdown** body.",
-            live: true,
+            id: "answers",
+            kind: "timeline",
+            completedTurnId: "turn-1",
+            live: false,
+            items: [
+              { itemId: "first", kind: "assistant_text", phase: "final_answer", status: "completed", startedAtMs: 1, text: "First answer" },
+              { itemId: "last", kind: "assistant_text", phase: "final_answer", status: "completed", startedAtMs: 2, text: "# Partial\n\nFull **markdown** body." },
+            ],
           },
         ]}
         emptyDetail=""

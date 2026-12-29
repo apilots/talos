@@ -337,10 +337,18 @@ export function updateTimelineToolInStream(
   return { ...stream, isStreaming: true, blocks };
 }
 
-export function setTimelineLiveInStream(stream: StreamSessionState, live: boolean) {
-  const blocks = stream.blocks.map((block) =>
-    block.kind === "timeline" ? { ...block, live } : block,
-  );
+export function setTimelineLiveInStream(
+  stream: StreamSessionState,
+  sessionId: string,
+  live: boolean,
+  completedTurnId?: string,
+) {
+  // A steer splits one Turn into segments. Only the final segment owns its actions.
+  const completedId = completedTurnId && timelineBlockId(stream.blocks, sessionId, completedTurnId);
+  const blocks = stream.blocks.map((block) => {
+    if (block.kind !== "timeline") return block;
+    return block.id === completedId ? { ...block, live, completedTurnId } : { ...block, live };
+  });
   return { ...stream, blocks };
 }
 
