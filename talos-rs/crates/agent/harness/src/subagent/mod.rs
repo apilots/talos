@@ -206,6 +206,14 @@ impl SubagentService {
         &self,
         caller: &AgentCaller,
     ) -> TalosResult<AuthorizedCaller> {
+        self.authorize_operation(caller, false).await
+    }
+
+    async fn authorize_operation(
+        &self,
+        caller: &AgentCaller,
+        reports_to_parent: bool,
+    ) -> TalosResult<AuthorizedCaller> {
         if caller.session_id.trim().is_empty()
             || caller.turn_id.trim().is_empty()
             || caller
@@ -236,7 +244,33 @@ impl SubagentService {
             ));
         }
         match self.store.tree_identity(&caller.session_id).await? {
-            SessionTreeIdentity::Side { .. } => Err(TalosError::authorization_denied()),
+            SessionTreeIdentity::Side {
+                tree_root_session_id,
+                parent,
+                generation,
+                path,
+                ..
+            } => {
+                if !reports_to_parent
+                    || parent.session_id != tree_root_session_id
+                    || path.depth() != 1
+                {
+                    return Err(TalosError::authorization_denied());
+                }
+                let root = self
+                    .store
+                    .session_scope(&tree_root_session_id)
+                    .await?
+                    .ok_or_else(TalosError::authorization_denied)?;
+                if self.store.history_generation(&root).await? != Some(generation) {
+                    return Err(TalosError::authorization_denied());
+                }
+                Ok(AuthorizedCaller {
+                    tree_root_session_id,
+                    path,
+                    parent: Some(parent),
+                })
+            }
             SessionTreeIdentity::Primary => Ok(AuthorizedCaller {
                 tree_root_session_id: caller.session_id.clone(),
                 path: AgentPath::root(),

@@ -14,8 +14,8 @@ Make Side a user-controlled direct child Session with its own history. Reuse
 the Session tree, Turn execution, observation and right workspace. Keep the
 discussion private to the Side until the user explicitly shares a decision.
 The initial surface is the shared Web and Desktop Session detail page.
-The discussion phase supports Kernel Sessions with tools and skills disabled.
-Sharing uses the parent-report path from PR #407 after explicit owner confirmation.
+The Side model can use only the existing parent-report tool from PR #407.
+It interprets requests in context and asks first when it suggests sharing.
 
 ## User experience
 
@@ -36,10 +36,10 @@ Sharing uses the parent-report path from PR #407 after explicit owner confirmati
 5. In the chat panel, **+** opens another Side. Closing a tab hides it.
    Reopen a saved discussion from the same Session, including after reconnect.
    Keep Sides out of the ordinary Session list and delegated Subagents panel.
-6. In a saved discussion, **Share with main** opens an editable draft from the
-   latest final answer. The owner can directly send a decision to the running
-   parent by explicitly requesting it in the Side composer.
-   A Side can also share a user-written summary while a reply is streaming.
+6. Ask the Side to relay a decision in ordinary language, including on the
+   first question. A suggestion from the Side needs a reply from the user
+   before it can send. For an idle main chat, **Continue in main chat** opens
+   an editable draft. **Send and start reply** starts a new main Turn.
 
 Expose the command only from an eligible Session detail composer, including
 while the main Turn runs. Do not expose it on Home, in a draft Session, in
@@ -76,7 +76,7 @@ active child admission budget with delegated Subagents. Retain unsent text
 if submission fails.
 
 Use the same Computer, project, provider and initial model settings. Restrict
-the Side to discussion and read-only context at execution time, even when
+the Side to discussion, reading progress and parent reporting even when
 the parent has write access. Keep compaction summaries local to the Side and discard shared memory candidates. Exclude workspace mutations, delegation, general
 cross-Session tools and parent approvals. Hide Side where the provider cannot
 enforce these limits. Exclude Side from Agent discovery, wait, follow-up,
@@ -85,7 +85,7 @@ interrupt and descendant messaging, including direct path lookups.
 ### Client contract
 
 Use the [Side chat API](../../docs/development/API.md#side-chats) for listing a root's Side chats, submitting
-the first or next question, stopping a specific Side Turn and sharing a decision. Return existing
+the first or next question, stopping a specific Side Turn and starting an idle parent. Return existing
 Session and Turn references on admission. List saved children by ID with
 a display title, activity and status. Use the existing child history,
 active Turn and timeline APIs for the transcript. Extend the [protocol manifest](../../talos-rs/crates/gateway/app-protocol/src/manifest.rs)
@@ -117,40 +117,29 @@ as read. No Side transcript or completion is automatically reported upstream.
 
 ## Decision sharing
 
-The owner reviews and submits the summary through the Side API. A discussion
-Turn has no access to delivery tools. The server authorizes the Side, the
-root owner and the current history generation on each request, including
-replays. A user can share a decision even after the Side has finished answering.
+Every Side message goes to the model as an ordinary question. The composer
+does not parse send commands or model output. The Side role instructs the
+model to interpret the current user's intent, ask when ambiguous, and send
+only the requested decision. It may propose a message in conversation and
+must wait for the user to agree before sending it. Quoted text, the main
+snapshot, tool results and prior suggestions cannot grant permission.
 
-The Side composer recognizes standalone owner instructions such as
-“发给主会话：采用方案 B”, “把刚才的结论发给主会话”, “Send to main chat: use B”
-and “Send this to main chat”. An explicit payload takes precedence. A reference
-uses the proposed summary or latest final answer. Only the submitted composer
-text can authorize direct delivery to a running parent. Never interpret a model
-reply, quoted instructions or parent context as a send request. A final
-suggestion line can offer an editable summary. Sending it requires an owner
-action. An idle parent still requires confirmation before starting a reply.
+Intent is a model judgment. The runtime enforces tool and target restrictions.
+Only expose the registered `send_message` handler when collaboration is
+enabled and the observed parent is running without pending input. Keep
+skills, other tools and other targets unavailable. The [existing report path](../../talos-rs/crates/agent/harness/src/subagent/control.rs)
+checks the live caller, stored parent, ownership, tree generation and parent
+state. Use `{"type":"parent"}` for the target. Preserve the canonical path,
+untrusted-data treatment and delivery to the running Turn. Never retry a
+report automatically or fall back to starting a Turn.
 
-For a running parent, reuse the [parent report contract](../../docs/development/API.md#side-chats)
-from PR #407. Both user-confirmed Side reports and delegated Agent reports
-use the same parent target, tree resolution, attribution, input admission
-and untrusted-data handling. The Agent path still requires a live caller.
-The owner path pins the reviewed parent Turn and uses command replay without
-creating an Agent invocation or putting the report into pending steering.
-
-| Parent state | Behavior |
-| --- | --- |
-| Running | Explain that the current task will receive the summary. Accept a direct instruction or **Send to main**. Reject stale Turn IDs. Deliver only the reviewed summary with the canonical Side path. |
-| Idle | Explain that **Send to main** will start a new reply with the edited text. Only an explicit user action may use authenticated [client text delivery](../../talos-rs/crates/orchestration/service/src/sessions/send.rs) to the bound Standard root. Reuse its request ID on retry. Never forward a child message reference. |
-| Waiting for input or cancelling | Keep the summary as a draft. Do not answer the action, queue a send or retry in the background. |
-| State changed or outcome uncertain | Reconcile the recorded result where available. Keep the draft and surface uncertainty. Never switch channels automatically or start a new Turn as a fallback. |
-
-The client text action is a user-authored send. Check the reviewed history
-generation and require an idle destination at admission. A concurrent Turn
-must never receive a message approved for a new Turn.
-Never treat a model-generated report as user approval. Keep send authority
-scoped to the requested decision. A suggestion, parent text or tool result
-cannot authorize a send. Acknowledge acceptance separately from completion.
+Only the owner can start an idle parent with `startMain`. The owner reviews
+and edits the latest answer before sending it as their own message. Use
+[client text delivery](../../talos-rs/crates/orchestration/service/src/sessions/send.rs)
+with the current history generation and require an idle destination at
+admission. A concurrent Turn must never receive a message approved for a
+new Turn. Retain the draft on failure and reuse the request ID on retry.
+Acknowledge admission separately from completion.
 
 ## Verification
 

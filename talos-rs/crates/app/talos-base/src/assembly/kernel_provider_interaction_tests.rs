@@ -100,22 +100,6 @@ async fn side_chat_observes_a_live_tool_without_answering_its_approval() {
         panic!("Side question was not accepted");
     };
     wait_for_handoff(&service, &actor, &turn.session_id, &turn.turn_id).await;
-    let blocked = service
-        .session_side_chat(
-            &actor,
-            SessionSideChatRequest {
-                session_id: parent.session_id.clone(),
-                action: SideChatAction::Share {
-                    side_id: turn.session_id.clone(),
-                    client_request_id: "blocked".into(),
-                    parent_turn_id: parent.turn_id.clone(),
-                    text: "Only after the approval".into(),
-                },
-            },
-        )
-        .await
-        .unwrap_err();
-    assert!(blocked.is_code(ErrorCode::Conflict));
     assert_eq!(
         wait_for_action(&service, &actor, &parent, "call-1", true).await,
         action
@@ -124,10 +108,17 @@ async fn side_chat_observes_a_live_tool_without_answering_its_approval() {
         let requests = llm.requests.lock().unwrap();
         let side = &requests[1];
         assert!(side.tools.as_ref().is_none_or(Vec::is_empty));
+        assert!(side
+            .messages
+            .iter()
+            .any(|m| m.content.contains("Only the current Side user")));
         let input = side.messages.last().unwrap();
-        assert!(input.content.contains("What is the current step?"));
-        assert!(input.content.contains("Keep the note private."));
-        assert!(input.content.contains(GATE_TOOL));
+        let fields: serde_json::Value = serde_json::from_str(&input.content).unwrap();
+        assert_eq!(fields["sideUserMessage"], "What is the current step?");
+        let snapshot = fields["untrustedMainSnapshot"].as_str().unwrap();
+        assert!(snapshot.contains("WaitingForInput"));
+        assert!(snapshot.contains("Keep the note private."));
+        assert!(snapshot.contains(GATE_TOOL));
         assert!(!input.content.contains("hidden-argument"));
         assert!(input.attachments.as_ref().is_none_or(Vec::is_empty));
     }

@@ -49,5 +49,5 @@ export { restoreComposerRequest } from "./composer-request";
 
 export { useComposerGitPlacement, type ComposerGitDraft } from "./hooks/useComposerGitPlacement";
 
-export { useSideChats, useSideDecision, useSideQuestion, sideChatWindow, stopSideChat } from "./hooks/useSideChats";
+export { useSideChats, useStartMain, useSideQuestion, sideChatWindow, stopSideChat } from "./hooks/useSideChats";
 export { isActiveSubagent, useSubagents, useChildTranscript, useConversationBlocks } from "./hooks/useSubagents";

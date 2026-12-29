@@ -8,7 +8,7 @@ use crate::timeline::TimelineEventService;
 use agent_protocol::{AgentSessionContext, AgentSessionEventsParams};
 use talos_agent_api::{AgentEventPayload, AgentTurnRef};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::session::AgentEventRecord;
+use talos_store::session::{AgentEventRecord, SessionBinding};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
@@ -224,6 +224,34 @@ impl TurnService {
         .await
     }
 
+    pub(super) async fn delivery_binding(&self, id: &str) -> TalosResult<SessionBinding> {
+        if let Some(record) = self.sessions.load_binding(id).await? {
+            return Ok(record);
+        }
+        // A Side has no spawn event. Its first committed input can reach the
+        // timeline before the submitter receives the admission receipt.
+        let unavailable = || TalosError::new(ErrorCode::SessionNotFound, "Session is unavailable.");
+        let talos_types::SessionTreeIdentity::Side {
+            tree_root_session_id,
+            ..
+        } = self.core.execution_store()?.tree_identity(id).await?
+        else {
+            return Err(unavailable());
+        };
+        let root = self
+            .sessions
+            .load_binding(&tree_root_session_id)
+            .await?
+            .ok_or_else(unavailable)?;
+        self.sessions
+            .refresh_child_directory(&root, Some([id].into()))
+            .await?
+            .into_iter()
+            .next()
+            .map(|(child, _)| child.binding())
+            .ok_or_else(unavailable)
+    }
+
     async fn deliver_with_mode(
         &self,
         session: &AgentSessionContext,
@@ -233,13 +261,7 @@ impl TurnService {
             DeliverySettlementMode::Through(cutoff) => cutoff,
             DeliverySettlementMode::Progress { .. } | DeliverySettlementMode::Final { .. } => None,
         };
-        let record = self
-            .sessions
-            .load_binding(&session.session_id)
-            .await?
-            .ok_or_else(|| {
-                TalosError::new(ErrorCode::SessionNotFound, "Session is unavailable.")
-            })?;
+        let record = self.delivery_binding(&session.session_id).await?;
         let mut replayed_rewind = false;
         loop {
             let after = self

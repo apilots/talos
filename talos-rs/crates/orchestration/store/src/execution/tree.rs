@@ -130,6 +130,7 @@ impl SqliteExecutionStore {
                     generation: generation as u64,
                     title,
                     progress: String::new(),
+                    can_report: false,
                 })
             }
             Some((tree_root_session_id, path, parent, None, None)) => {

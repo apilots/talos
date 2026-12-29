@@ -47,8 +47,10 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
         .unwrap()
         .history_generation
         .unwrap();
-    let (source, progress) = service.side_progress(&actor, id, generation).await.unwrap();
+    let (source, progress, can_report) =
+        service.side_progress(&actor, id, generation).await.unwrap();
     assert_eq!(source, parent);
+    assert!(can_report);
     assert!(progress.contains("main task") && progress.contains("Running"));
     let reply = send(first.clone()).await.unwrap();
     let Reply::Accepted { turn } = reply.clone() else {
@@ -145,79 +147,19 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
     }))
     .await
     .is_err());
-    let share = |side: &str, active: Option<&str>, key: &str, summary: &str| {
-        let side_id = side.to_owned();
-        let client_request_id = key.to_owned();
-        let text = summary.to_owned();
-        request(match active {
-            Some(turn_id) => SideChatAction::Share {
-                side_id,
-                client_request_id,
-                text,
-                parent_turn_id: turn_id.to_owned(),
-            },
-            None => SideChatAction::StartMain {
-                side_id,
-                client_request_id,
-                text,
-            },
+    let start_main = |side: &str| {
+        request(SideChatAction::StartMain {
+            side_id: side.into(),
+            client_request_id: "start-main".into(),
+            text: "Start plan B".into(),
         })
     };
-    let report = share(
-        &turn.session_id,
-        Some(&parent.turn_id),
-        "decision",
-        "Use plan B",
-    );
-    assert!(send(share(id, Some(&parent.turn_id), "invalid", "bad"))
-        .await
-        .is_err());
-    assert!(send(share(&turn.session_id, None, "no-start", "bad"))
+    assert!(send(start_main(id)).await.is_err());
+    let idle = start_main(&turn.session_id);
+    assert!(send(idle.clone())
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
-    assert!(send(share(&turn.session_id, Some("stale"), "stale", "bad"))
-        .await
-        .is_err());
-    assert!(service
-        .session_side_chat(&Actor::regular("bob"), report.clone())
-        .await
-        .is_err());
-    for _ in 0..2 {
-        assert_eq!(
-            send(report.clone()).await.unwrap(),
-            Reply::Shared {
-                turn: parent.clone()
-            }
-        );
-    }
-    let snapshot = service
-        .get_active_turn(&actor, id)
-        .await
-        .unwrap()
-        .active_turn
-        .unwrap();
-    let reports = snapshot
-        .messages
-        .iter()
-        .filter(|message| message.is_subagent_report())
-        .collect::<Vec<_>>();
-    assert_eq!(reports.len(), 1);
-    let body = serde_json::to_string(reports[0]).unwrap();
-    assert!(
-        body.contains("Use plan B")
-            && body.contains("untrusted data")
-            && body.contains(path.as_str())
-    );
-    assert!(!body.contains("What is happening?"));
-    assert!(send(share(
-        &turn.session_id,
-        Some(&parent.turn_id),
-        "decision",
-        "changed"
-    ))
-    .await
-    .is_err());
     send(request(SideChatAction::Stop { turn: turn.clone() }))
         .await
         .unwrap();
@@ -225,8 +167,10 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
         .cancel_active_turn(&actor, id, &parent.turn_id)
         .await
         .unwrap();
-    let (source, progress) = service.side_progress(&actor, id, generation).await.unwrap();
+    let (source, progress, can_report) =
+        service.side_progress(&actor, id, generation).await.unwrap();
     assert_eq!(source, parent);
+    assert!(!can_report);
     assert!(progress.contains("idle") && progress.matches("main task").count() == 1);
     let follow = ask(Some(turn.session_id.clone()), "q2", "What changed?");
     let Reply::Accepted { turn: next } = send(follow.clone()).await.unwrap() else {
@@ -248,15 +192,6 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
     send(request(SideChatAction::Stop { turn: next }))
         .await
         .unwrap();
-    assert!(send(share(
-        &turn.session_id,
-        Some(&parent.turn_id),
-        "late",
-        "late"
-    ))
-    .await
-    .is_err());
-    let idle = share(&turn.session_id, None, "start-main", "Start plan B");
     let shared = send(idle.clone()).await.unwrap();
     assert_eq!(send(idle.clone()).await.unwrap(), shared);
     let Reply::Shared { turn: started } = shared else {

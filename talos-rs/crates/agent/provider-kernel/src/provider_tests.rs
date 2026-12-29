@@ -421,7 +421,7 @@ async fn primary_disabled_tools_rejects_definitions_and_execution() {
         &provider.compaction_memory(&ctx),
         &provider.dream_memory_store
     ));
-    assert!(!tools_disabled(&ctx));
+    assert!(!general_tools_disabled(&ctx));
     ctx.tree_identity = talos_types::SessionTreeIdentity::Side {
         tree_root_session_id: "main".into(),
         parent: AgentTurnRef::new("main", "parent"),
@@ -429,8 +429,9 @@ async fn primary_disabled_tools_rejects_definitions_and_execution() {
         title: "Question".into(),
         path: "/root/side".parse().unwrap(),
         progress: "private observation".into(),
+        can_report: true,
     };
-    assert!(tools_disabled(&ctx));
+    assert!(general_tools_disabled(&ctx));
     assert!(!Arc::ptr_eq(
         &provider.compaction_memory(&ctx),
         &provider.dream_memory_store

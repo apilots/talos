@@ -5,7 +5,6 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use talos_agent_api::{AgentInterruptOutcome, AgentMessageBlockContent, AgentRunResult};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::session::SessionRecord;
 use talos_types::{
     AgentPath, AgentProviderKind, AgentTurnRef, AgentUserContent, AgentUserInput,
     IdempotentCommand, SessionHistoryRequest, SessionHistorySort, SessionKind,
@@ -92,44 +91,31 @@ impl TalosService {
                     next_cursor: page.next_cursor,
                 })
             }
-            SideChatAction::Share {
-                side_id,
-                client_request_id,
-                text,
-                parent_turn_id,
-            } => {
-                self.share_side_decision(
-                    actor,
-                    &root,
-                    &scope,
-                    generation,
-                    Decision {
-                        side_id,
-                        client_request_id,
-                        parent_turn_id: Some(parent_turn_id),
-                        text,
-                    },
-                )
-                .await
-            }
             SideChatAction::StartMain {
                 side_id,
                 client_request_id,
                 text,
             } => {
-                self.share_side_decision(
-                    actor,
-                    &root,
-                    &scope,
-                    generation,
-                    Decision {
-                        side_id,
-                        client_request_id,
-                        parent_turn_id: None,
-                        text,
-                    },
-                )
-                .await
+                validate_side_input(&client_request_id, &text)?;
+                self.side_identity(&scope, &side_id, generation).await?;
+                self.access
+                    .load_observation_binding(actor, &side_id)
+                    .await?;
+                let request = talos_types::SessionSendRequest {
+                    session_id: root.id.clone(),
+                    client_request_id: format!("side-share:{side_id}:{client_request_id}"),
+                    input: talos_types::SessionSendInput::Text { text },
+                };
+                let reply = self
+                    .turns
+                    .session_send(
+                        &root,
+                        request,
+                        super::tools::send::SendTarget::Idle { generation },
+                    )
+                    .await?;
+                self.turns.observe_execution(&root, u64::MAX);
+                Ok(Reply::Shared { turn: reply.turn })
             }
             SideChatAction::Stop { turn } => {
                 self.side_identity(&scope, &turn.session_id, generation)
@@ -193,7 +179,7 @@ impl TalosService {
                     check_side(&scope, &existing, generation)?;
                     if let Some(replay) = store.command_replay(&child, &command).await? {
                         return self
-                            .side_accepted(&root, AgentTurnRef::new(child_id, replay.turn_id))
+                            .side_accepted(AgentTurnRef::new(child_id, replay.turn_id))
                             .await;
                     }
                     if side_id.is_none() {
@@ -213,7 +199,8 @@ impl TalosService {
                 {
                     return Err(TalosError::authorization_denied());
                 }
-                let (parent, progress) = self.side_progress(actor, id, generation).await?;
+                let (parent, progress, can_report) =
+                    self.side_progress(actor, id, generation).await?;
                 let mut context = self
                     .sessions
                     .build_prepared_agent_context(&root, parent.clone(), None)
@@ -223,10 +210,12 @@ impl TalosService {
                 context.permission_mode = Some(talos_types::UserPermissionMode::AskForApproval);
                 context.tree_identity = if let SessionTreeIdentity::Side {
                     progress: snapshot,
+                    can_report: allowed,
                     ..
                 } = &mut existing
                 {
                     *snapshot = progress;
+                    *allowed = can_report;
                     let binding = self
                         .access
                         .load_observation_binding(actor, &child_id)
@@ -245,12 +234,22 @@ impl TalosService {
                         generation,
                         title: text.trim().chars().take(64).collect(),
                         progress,
+                        can_report,
                     }
                 };
                 let peer = self.turns.core.require_peer_id()?;
                 let binding = self.turns.core.bind_session(context, &peer)?;
-                let bind = self.turns.core.default_binder();
-                let binder: super::QueueResourceBinder = Arc::new(move |session, _| bind(session));
+                let binder: super::QueueResourceBinder = if let Some(host) = &self.turns.attachment
+                {
+                    let host = host.clone();
+                    Arc::new(move |session, _| {
+                        let (host, root, child) = (host.clone(), scope.clone(), session.clone());
+                        Box::pin(async move { host.bind_side(&root, &child).await })
+                    })
+                } else {
+                    let bind = self.turns.core.default_binder();
+                    Arc::new(move |session, _| bind(session))
+                };
                 let started = self
                     .turns
                     .execution()
@@ -265,7 +264,7 @@ impl TalosService {
                         None,
                     )
                     .await?;
-                self.side_accepted(&root, AgentTurnRef::new(child_id, started.turn_id))
+                self.side_accepted(AgentTurnRef::new(child_id, started.turn_id))
                     .await
             }
         }
@@ -283,17 +282,8 @@ impl TalosService {
         Ok(identity)
     }
 
-    async fn side_accepted(&self, root: &SessionRecord, turn: AgentTurnRef) -> TalosResult<Reply> {
-        if self
-            .sessions
-            .load_binding(&turn.session_id)
-            .await?
-            .is_none()
-        {
-            self.sessions
-                .refresh_child_directory(&root.binding(), Some([turn.session_id.as_str()].into()))
-                .await?;
-        }
+    async fn side_accepted(&self, turn: AgentTurnRef) -> TalosResult<Reply> {
+        self.turns.delivery_binding(&turn.session_id).await?;
         Ok(Reply::Accepted { turn })
     }
 
@@ -302,7 +292,7 @@ impl TalosService {
         actor: &Actor,
         id: &str,
         generation: u64,
-    ) -> TalosResult<(AgentTurnRef, String)> {
+    ) -> TalosResult<(AgentTurnRef, String, bool)> {
         for _ in 0..3 {
             let live = self.get_active_turn(actor, id).await?;
             let history = self
@@ -333,10 +323,15 @@ impl TalosService {
                 .or_else(|| latest.map(|t| &t.identity))
                 .ok_or_else(no_parent)?
                 .clone();
-            let state = live
-                .active_turn
-                .as_ref()
-                .map_or("idle".to_owned(), |a| format!("{:?}", a.active_turn.state));
+            let state = live.active_turn.as_ref().map(|a| {
+                if a.pending_input.is_some() {
+                    talos_agent_api::ActiveTurnState::WaitingForInput
+                } else {
+                    a.active_turn.state
+                }
+            });
+            let can_report = state == Some(talos_agent_api::ActiveTurnState::Running);
+            let state = state.map_or_else(|| "idle".to_owned(), |state| format!("{state:?}"));
             let mut lines = Vec::new();
             let mut remaining = talos_tools::tools::session::MAX_SESSION_RESULT_BYTES - 256;
             let mut truncated = history.next_cursor.is_some();
@@ -401,6 +396,7 @@ impl TalosService {
                     chrono::Utc::now().to_rfc3339(),
                     lines.join("\n")
                 ),
+                can_report,
             ));
         }
         Err(TalosError::new(
@@ -453,10 +449,6 @@ fn no_parent() -> TalosError {
         "Side chat requires a current main Session Turn.",
     )
 }
-
-#[path = "side_decision.rs"]
-mod decision;
-use decision::Decision;
 
 #[cfg(test)]
 #[path = "side_chat_tests.rs"]

@@ -5,7 +5,7 @@ import { getTalosClient } from "@/shared/api/client";
 import { useAppStore } from "@/shared/store/app-store";
 import { createUuid } from "@/shared/lib/uuid";
 import type { WorkspaceWindow } from "@/shared/store/workspace-window";
-import { getActiveTurn } from "../api";
+import { useActiveTurnQuery } from "./useChatQueries";
 import { chatKeys, useConnectionKey } from "./chat-query-keys";
 
 export function sideChatWindow(sessionId: string, nodeId: string, saved?: { sessionId: string; title: string }): Extract<WorkspaceWindow, { kind: "sideChat" }> {
@@ -37,7 +37,10 @@ function useSideRequest(sessionId: string, nodeId: string, draftKey?: string) {
   const scope = useConnectionKey();
   const previous = useRef<{ body: string; requestId: string } | undefined>(undefined);
   return async (action: { type: "ask"; sideId: string | null; text: string } |
-    { type: "share"; sideId: string; text: string; parentTurnId: string } | { type: "startMain"; sideId: string; text: string }) => {
+    { type: "startMain"; sideId: string; text: string }) => {
+    // Capture the main page's route-scoped keys before navigation can change them.
+    const mainQueries = action.type === "startMain"
+      ? [chatKeys.activeTurn(scope, sessionId), chatKeys.sessionHistory(scope, sessionId)] : undefined;
     const key = JSON.stringify([scope, nodeId, sessionId, action]);
     // Only a slash command has a persisted composer draft that can survive navigation.
     const saved = draftKey ? useAppStore.getState().composerRequests[draftKey] : previous.current;
@@ -54,7 +57,8 @@ function useSideRequest(sessionId: string, nodeId: string, draftKey?: string) {
       (response.type === "shared" && response.turn.sessionId !== sessionId)) throw new Error("Unexpected Side chat target.");
     if (previous.current?.requestId === clientRequestId) previous.current = undefined;
     const target = response.turn.sessionId;
-    for (const queryKey of [chatKeys.sideChats(scope, sessionId, nodeId), chatKeys.activeTurn(scope, target, nodeId), chatKeys.sessionHistory(scope, target, nodeId)]) {
+    const queries = mainQueries ?? [chatKeys.activeTurn(scope, target, nodeId), chatKeys.sessionHistory(scope, target, nodeId)];
+    for (const queryKey of [chatKeys.sideChats(scope, sessionId, nodeId), ...queries]) {
       void queryClient.invalidateQueries({ queryKey });
     }
     return response.turn;
@@ -66,17 +70,16 @@ export function useSideQuestion(sessionId: string, nodeId: string, sideId?: stri
   return (text: string) => request({ type: "ask", sideId: sideId ?? null, text });
 }
 
-export function useSideDecision(sessionId: string, nodeId: string, sideId: string) {
+export function useStartMain(sessionId: string, nodeId: string, sideId: string) {
   const request = useSideRequest(sessionId, nodeId);
+  const streaming = useAppStore(state => state.streams[sessionId]?.isStreaming);
+  const parent = useActiveTurnQuery(sessionId, !streaming);
   return {
-    checkParent: async () => {
-      const { activeTurn } = await getActiveTurn(sessionId, nodeId);
-      if (!activeTurn) return null;
-      if (activeTurn.pendingInput || activeTurn.state !== "running") return undefined;
-      return activeTurn.identity.turnId;
-    },
-    share: (text: string, parentTurnId: string | null) => request(parentTurnId === null
-      ? { type: "startMain", sideId, text } : { type: "share", sideId, text, parentTurnId }),
+    idle: !streaming && parent.isSuccess && !parent.data.activeTurn,
+    start: (text: string) => request({ type: "startMain", sideId, text }).catch(async error => {
+      await parent.refetch();
+      throw error;
+    }),
   };
 }
 

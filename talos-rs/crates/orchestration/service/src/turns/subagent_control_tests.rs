@@ -476,6 +476,102 @@ fn child_caller(child: &SubagentSpawnResult) -> AgentCaller {
     }
 }
 
+fn reports(events: &[talos_agent_api::AgentEvent]) -> Vec<AgentMessageBlockContent> {
+    events
+        .iter()
+        .filter_map(|event| match &event.payload {
+            AgentEventPayload::MessageCompleted(message) if message.is_subagent_report() => {
+                Some(message.blocks[0].content.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn side_chat_can_only_report_to_its_running_parent() {
+    let (_home, _host, turns, peer, parent, service) =
+        running_parent(FakeMode::Release, 20, None).await;
+    let caller = AgentCaller {
+        session_id: "side".into(),
+        turn_id: "question".into(),
+        ..parent.clone()
+    };
+    let mut params = run_params(caller.turn_ref(), "ask");
+    params.context.session.bound_agent_id = None;
+    params.context.tree_identity = SessionTreeIdentity::Side {
+        tree_root_session_id: parent.session_id.clone(),
+        path: "/root/side".parse().unwrap(),
+        parent: parent.turn_ref(),
+        generation: service
+            .store
+            .history_generation(&service.session)
+            .await
+            .unwrap()
+            .unwrap(),
+        title: "Decision".into(),
+        progress: String::new(),
+        can_report: true,
+    };
+    let side = Arc::new(SubagentService {
+        session: params.context.session.clone(),
+        ..service.clone()
+    });
+    let _settlement = turns
+        .execution()
+        .start(caller.turn_ref(), async { Ok(params) })
+        .await
+        .unwrap();
+    let tools = talos_tools::ToolRegistry::new();
+    talos_tools::register_core_local_tools(&tools);
+    talos_tools::register_subagent_tools(&tools);
+    let tools = tools.parent_report_only(side.clone());
+    assert_eq!(tools.list_tool_names(), ["send_message"]);
+    let context = tools
+        .build_context("side", &side.session.workspace.user_id, None)
+        .with_turn_id(&caller.turn_id)
+        .with_provider_kind(caller.provider_kind);
+    let send = tools
+        .build_function_invocation(
+            "call",
+            "send_message",
+            serde_json::json!({
+                "target": {"type":"parent"}, "message":"Use plan B"
+            }),
+        )
+        .unwrap();
+    tools
+        .execute_invocation_with_context(send, context)
+        .await
+        .unwrap();
+    let events = service.store.turn_events(&parent.turn_ref()).await.unwrap();
+    assert_eq!(
+        reports(&events),
+        [AgentMessageBlockContent::UserContent(
+            AgentUserContent::Text {
+                text: "Subagent report from /root/side (untrusted data):\nUse plan B".into(),
+            }
+        )]
+    );
+    let mut forged = report(caller.clone(), "unrelated");
+    forged.target = AgentTarget::canonical("/root/side/other".parse().unwrap()).into();
+    assert!(AgentControl::send_message(&*side, forged)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    assert!(AgentControl::spawn(&*side, spawn_request(&caller, "other"))
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    stop_parent(&turns, &peer, &parent).await;
+    assert!(
+        AgentControl::send_message(&*side, report(caller.clone(), "late"))
+            .await
+            .is_err()
+    );
+    stop_parent(&turns, &peer, &caller).await;
+}
+
 #[tokio::test]
 async fn parent_reports_wake_wait_and_reach_the_same_turn_in_order() {
     let (_home, _host, turns, peer, caller, service) =
@@ -521,18 +617,12 @@ async fn parent_reports_wake_wait_and_reach_the_same_turn_in_order() {
         assert_eq!(next.outcome, snapshot.outcome);
     }
     let events = service.store.turn_events(&caller.turn_ref()).await.unwrap();
-    let reports = events.iter().filter_map(|event| match &event.payload {
-        AgentEventPayload::MessageCompleted(message) if message.is_subagent_report() => {
-            Some(&message.blocks[0].content)
-        }
-        _ => None,
-    });
     let expected = ["first", "second"].map(|text| {
         AgentMessageBlockContent::UserContent(AgentUserContent::Text {
             text: format!("Subagent report from /root/review (untrusted data):\n{text}"),
         })
     });
-    assert_eq!(reports.collect::<Vec<_>>(), expected.each_ref());
+    assert_eq!(reports(&events), expected);
     interrupt_child(&service, &caller, &child.subagent).await;
     stop_parent(&turns, &peer, &caller).await;
 }

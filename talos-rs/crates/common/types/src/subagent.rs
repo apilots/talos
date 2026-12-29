@@ -32,6 +32,10 @@ pub enum SessionTreeIdentity {
         #[serde(skip)]
         #[ts(skip)]
         progress: String,
+        /// Only expose parent reporting for an observed running Turn without pending input.
+        #[serde(skip)]
+        #[ts(skip)]
+        can_report: bool,
     },
     Subagent {
         parent: crate::AgentTurnRef,
@@ -633,16 +637,6 @@ pub enum SideChatAction {
     Ask {
         #[schemars(rename = "sideId")]
         side_id: Option<String>,
-        #[schemars(rename = "clientRequestId")]
-        client_request_id: String,
-        text: String,
-    },
-    /// Only report to the running parent Turn reviewed by the owner.
-    Share {
-        #[schemars(rename = "sideId")]
-        side_id: String,
-        #[schemars(rename = "parentTurnId")]
-        parent_turn_id: String,
         #[schemars(rename = "clientRequestId")]
         client_request_id: String,
         text: String,

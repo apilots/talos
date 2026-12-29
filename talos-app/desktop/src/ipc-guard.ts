@@ -346,8 +346,6 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
       && onlyKeys(action.turn, "sessionId", "turnId") && nonBlank(action.turn.sessionId) && nonBlank(action.turn.turnId);
     if (!nonBlank(action.clientRequestId) || !nonBlank(action.text)) return false;
     if (!(action.type === "ask" && action.sideId === null) && !nonBlank(action.sideId)) return false;
-    if (action.type === "share") return onlyKeys(action, "type", "sideId", "parentTurnId", "clientRequestId", "text")
-      && nonBlank(action.parentTurnId);
     return (action.type === "ask" || action.type === "startMain") && onlyKeys(action, "type", "sideId", "clientRequestId", "text");
   },
   "session/subagents": sessionParams,

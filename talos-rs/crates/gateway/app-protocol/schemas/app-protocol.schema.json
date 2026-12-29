@@ -20383,38 +20383,6 @@
         },
         {
           "additionalProperties": false,
-          "description": "Only report to the running parent Turn reviewed by the owner.",
-          "properties": {
-            "clientRequestId": {
-              "type": "string"
-            },
-            "parentTurnId": {
-              "type": "string"
-            },
-            "sideId": {
-              "type": "string"
-            },
-            "text": {
-              "type": "string"
-            },
-            "type": {
-              "enum": [
-                "share"
-              ],
-              "type": "string"
-            }
-          },
-          "required": [
-            "clientRequestId",
-            "parentTurnId",
-            "sideId",
-            "text",
-            "type"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
           "description": "Explicitly send a user message to start an idle parent.",
           "properties": {
             "clientRequestId": {

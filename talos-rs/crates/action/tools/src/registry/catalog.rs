@@ -22,6 +22,23 @@ impl ToolRegistry {
         self.mcp_manager.set(manager);
     }
 
+    /// Keep the registered collaboration handler and policy, without exposing any
+    /// other handler, plugin or deferred tool to a Side invocation.
+    pub fn parent_report_only(&self, control: Arc<dyn crate::AgentControl>) -> Self {
+        let restricted =
+            Self::new_with_policy_and_sandbox(self.get_policy().clone(), self.sandbox.clone());
+        let name = "send_message";
+        if let (Some(spec), Some(handler)) = (self.specs.get(name), self.handlers.get(name)) {
+            if spec.source == ToolSource::Collaboration && self.get_policy().is_allowed(name) {
+                let mut spec = spec.clone();
+                spec.definition.description = r#"Send only the user's requested decision to the running main chat with target {"type":"parent"}. Ask before sending a suggestion of your own."#.into();
+                restricted.register_handler(name, spec, handler.clone());
+                restricted.set_agent_control(control);
+            }
+        }
+        restricted
+    }
+
     pub fn tool_catalog(&self) -> ToolCatalog {
         self.build_catalog(false)
     }

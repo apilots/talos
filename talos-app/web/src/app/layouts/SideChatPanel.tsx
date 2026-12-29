@@ -1,12 +1,11 @@
 import { MessageCirclePlus, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChatComposer, sideChatWindow, stopSideChat, useChildTranscript, useSessionQuery, useSideQuestion } from "@/features/chat";
+import { ChatComposer, sideChatWindow, stopSideChat, useChildTranscript, useSessionQuery, useSideQuestion, useStartMain } from "@/features/chat";
 import { useAppStore } from "@/shared/store/app-store";
 import { workspaceOwnerKey } from "@/shared/store/workspace-state";
 import type { WorkspaceWindow } from "@/shared/store/workspace-window";
 import { Button } from "@/shared/ui/Button";
-import { useSideDecisionPanel } from "./SideDecision";
 import { ChildTranscript } from "./SubagentsPanel";
 
 type SideTab = Extract<WorkspaceWindow, { kind: "sideChat" }>;
@@ -34,7 +33,6 @@ function SavedDiscussion(props: Props) {
     .flatMap(message => message.blocks.flatMap(({ content }) =>
       content.type === "assistantText" && content.data.phase === "finalAnswer" ? [content.data.text] : []))
     .join("\n") : "";
-  const decision = useSideDecisionPanel({ sessionId: props.window.sessionId, nodeId, sideId: id, answer });
   return <>
     {unavailable && <div className="p-4 text-sm text-muted">
       <p>{t("sideChat.unavailable")}</p>
@@ -42,16 +40,51 @@ function SavedDiscussion(props: Props) {
     </div>}
     <div hidden={unavailable} className="h-full min-h-0">
       <Discussion {...props} visible={props.visible && !unavailable} turnId={turnId}
-        sendIfRequested={decision.sendIfRequested} loading={unavailable || transcript.history.isPending || transcript.active.isPending}>
+        loading={unavailable || transcript.history.isPending || transcript.active.isPending}>
         {!unavailable && <ChildTranscript sessionId={id} streaming={Boolean(turnId)} transcript={transcript} />}
-        {decision.panel}
+        <StartMain tab={props.window} answer={answer} />
       </Discussion>
     </div>
   </>;
 }
 
-function Discussion({ window: tab, visible, children, turnId, loading, sendIfRequested }: Props & {
-  sendIfRequested?: ReturnType<typeof useSideDecisionPanel>["sendIfRequested"];
+function StartMain({ tab, answer }: { tab: SideTab; answer: string }) {
+  const { t } = useTranslation("chat");
+  const { idle, start } = useStartMain(tab.sessionId, tab.nodeId, tab.id);
+  const [draft, setDraft] = useState<string>();
+  const [state, setState] = useState<"ready" | "sending" | "uncertain">("ready");
+  const busy = state === "sending";
+  if (draft === undefined) return idle && answer ? (
+    <Button variant="ghost" className="mx-3 shrink-0 self-end px-3 py-1.5 text-xs" onClick={() => setDraft(answer)}>
+      {t("sideDecision.review")}
+    </Button>
+  ) : null;
+  const send = async () => {
+    setState("sending");
+    try {
+      await start(draft.trim());
+      setDraft(undefined);
+      setState("ready");
+    } catch {
+      setState("uncertain");
+    }
+  };
+  return <section className="mx-3 shrink-0 rounded-xl border border-divider bg-card p-3">
+    <label className="block text-xs font-medium text-ink">{t("sideDecision.summary")}
+      <textarea value={draft} rows={3} disabled={busy} onChange={event => setDraft(event.target.value)}
+        className="mt-2 block max-h-40 w-full resize-y rounded-lg border border-border bg-surface p-2 text-sm font-normal outline-none focus:ring-2 focus:ring-brand" />
+    </label>
+    <p role="status" className="my-2 text-xs text-muted">
+      {state === "uncertain" ? t("sideDecision.uncertain") : idle ? t("sideDecision.idle") : t("sideDecision.blocked")}
+    </p>
+    <div className="flex justify-end gap-1">
+      <Button className="px-3 py-1.5 text-xs" variant="ghost" disabled={busy} onClick={() => { setDraft(undefined); setState("ready"); }}>{t("sideDecision.cancel")}</Button>
+      <Button className="px-3 py-1.5 text-xs" disabled={busy || !idle || !draft.trim()} onClick={() => void send()}>{t("sideDecision.send")}</Button>
+    </div>
+  </section>;
+}
+
+function Discussion({ window: tab, visible, children, turnId, loading }: Props & {
   children?: React.ReactNode; turnId?: string; loading?: boolean;
 }) {
   const { t } = useTranslation("chat");
@@ -72,12 +105,8 @@ function Discussion({ window: tab, visible, children, turnId, loading, sendIfReq
     if (!question || turnId) return;
     const owner = useAppStore.getState().workspaceOwner;
     if (owner?.context.kind !== "session" || owner.context.sessionId !== sessionId) return;
-    const direct = await sendIfRequested?.(question);
-    if (direct === "pending") return;
-    if (!direct) {
-      const turn = await ask(question);
-      if (tab.draft) useAppStore.getState().bindSideChat(workspaceOwnerKey(owner), id, turn.sessionId, question.slice(0, 64));
-    }
+    const turn = await ask(question);
+    if (tab.draft) useAppStore.getState().bindSideChat(workspaceOwnerKey(owner), id, turn.sessionId, question.slice(0, 64));
     setText(value => value === text ? "" : value);
     setError(false);
   };
