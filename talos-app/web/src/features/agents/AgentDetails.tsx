@@ -90,15 +90,15 @@ export function AgentDetails({ agent, initialTab = "activity", inheritedSessionI
                 <button type="button" aria-label={t("stopDelegation", { name })}
                   className="rounded-lg px-2 py-1 text-[11px] hover:bg-hover disabled:opacity-40"
                   disabled={!agent.available || stop.isPending || delegations.stop.isPending || delegations.branches.isError}
-                  onClick={() => delegations.stop.mutate(id)}>{t("stop")}</button>
+                  onClick={() => delegations.stop.mutate({ id, requestId })}>{t("stop")}</button>
               </div>;
             })}
           </div>;
         })}
         {delegations.branches.isError && <p role="alert" className="text-danger">{t("delegationsFailed")}</p>}
-        {delegations.stop.isError && <p role="alert" className="text-danger">{t("stopFailed")}</p>}
         {progress.activity.map(({ id, notice }) => <p key={id} className="break-words text-muted">{systemNoticeMessage(notice, agentNames)}</p>)}
       </div> : null}
+      {boundSession && delegations?.stopError && <p role="alert" className="text-xs text-danger">{delegations.stopError}</p>}
       {inheritedSessionIds?.length ? <AgentArchive sessionIds={inheritedSessionIds} nodeId={agent.agentRef.nodeId} /> : null}
       {native && active && boundSession && reachable && agent.available && !activeTurn.isPending
         ? <AgentSessionActivity primary={boundSession.sessionKind === "primary"} key={boundSession.id} agentId={agent.agentRef.agentId} sessionId={boundSession.id}
