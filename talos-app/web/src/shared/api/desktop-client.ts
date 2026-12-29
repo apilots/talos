@@ -75,6 +75,7 @@ export function createDesktopTalosClient(
       clear: client.sessions.clear,
       fork: client.sessions.fork,
       activity: client.sessions.activity,
+      sideChat: client.sessions.sideChat,
       subagents: client.sessions.subagents,
       history: client.sessions.history,
       list: (query) =>

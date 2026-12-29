@@ -8,6 +8,7 @@ Run `python3 scripts/check_spec_registry.py --next feat` to display the next fea
 
 | ID | Directory | Status |
 | --- | --- | --- |
+| feat-074 | [Side chats in Session details](feat-074-session-side-chat/design.md) | active |
 | feat-073 | [Pending steering in the conversation](feat-073-pending-steering/design.md) | active |
 | feat-072 | [Settings: Browser, Git, and Worktrees Management](feat-072-settings-git-worktree-browser/design.md) | draft |
 | feat-071 | [Shared Worktrees for Kernel and ACP](feat-071-shared-worktrees/design.md) | active |

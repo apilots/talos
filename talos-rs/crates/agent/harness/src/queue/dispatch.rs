@@ -5,6 +5,7 @@ use talos_types::{AgentTurnRef, QueuedMessageSource, TurnCommandStatus};
 use uuid::Uuid;
 
 pub enum LocalInputSource<'a> {
+    Side(agent_protocol::AgentCommandIdentity),
     Queue(Option<&'a str>),
     Worktree(&'a str),
     Session(&'a agent_protocol::SessionInputOrigin),
@@ -160,6 +161,17 @@ impl Execution {
         let mut session_input = None;
         let mut agent_origin = None;
         let (message_id, command) = match source {
+            LocalInputSource::Side(command) => {
+                if !matches!(
+                    binding.context().tree_identity,
+                    talos_types::SessionTreeIdentity::Side { .. }
+                ) {
+                    return Err(TalosError::authorization_denied());
+                }
+                request_id = command.request_id.clone();
+                turn_id = format!("turn_{}", Uuid::new_v4().simple());
+                (format!("msg_{}", Uuid::new_v4().simple()), Some(command))
+            }
             LocalInputSource::Worktree(operation) => {
                 turn_id = format!("turn_switch_{operation}");
                 request_id = format!("switch_{operation}");

@@ -16,6 +16,47 @@ const MAX_AGENT_PATH_BYTES: usize = 512;
 const MAX_AGENT_PATH_DEPTH: usize = 8;
 const MAX_AGENT_PATH_SEGMENT_BYTES: usize = 64;
 
+/// Execution identity of a root, delegated child or owner-controlled Side chat.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SessionTreeIdentity {
+    #[default]
+    Primary,
+    Side {
+        parent: crate::AgentTurnRef,
+        tree_root_session_id: String,
+        path: crate::AgentPath,
+        generation: u64,
+        title: String,
+        /// Bound to this invocation only. Never persist parent content in the child journal.
+        #[serde(skip)]
+        #[ts(skip)]
+        progress: String,
+    },
+    Subagent {
+        parent: crate::AgentTurnRef,
+        tree_root_session_id: String,
+        path: crate::AgentPath,
+    },
+}
+
+impl SessionTreeIdentity {
+    /// Child Sessions share the root's workspace and execution budget.
+    pub fn tree_root_session_id(&self) -> Option<&str> {
+        match self {
+            Self::Primary => None,
+            Self::Side {
+                tree_root_session_id,
+                ..
+            }
+            | Self::Subagent {
+                tree_root_session_id,
+                ..
+            } => Some(tree_root_session_id),
+        }
+    }
+}
+
 /// Canonical logical address of one node inside a Primary Session Agent tree.
 ///
 /// This type owns path parsing and ancestry rules. Session IDs remain the
@@ -562,4 +603,96 @@ pub enum SessionSubagentStatus {
     Completed,
     Failed,
     Interrupted,
+}
+
+/// Owner actions scoped to one Standard root on the selected Computer.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct SessionSideChatRequest {
+    pub session_id: String,
+    pub action: SideChatAction,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum SideChatAction {
+    List {
+        cursor: Option<String>,
+    },
+    Ask {
+        #[schemars(rename = "sideId")]
+        side_id: Option<String>,
+        #[schemars(rename = "clientRequestId")]
+        client_request_id: String,
+        text: String,
+    },
+    /// Only report to the running parent Turn reviewed by the owner.
+    Share {
+        #[schemars(rename = "sideId")]
+        side_id: String,
+        #[schemars(rename = "parentTurnId")]
+        parent_turn_id: String,
+        #[schemars(rename = "clientRequestId")]
+        client_request_id: String,
+        text: String,
+    },
+    /// Explicitly send a user message to start an idle parent.
+    StartMain {
+        #[schemars(rename = "sideId")]
+        side_id: String,
+        #[schemars(rename = "clientRequestId")]
+        client_request_id: String,
+        text: String,
+    },
+    Stop {
+        turn: AgentTurnRef,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+pub struct SideChatInfo {
+    pub session_id: String,
+    pub title: String,
+    pub status: SessionSubagentStatus,
+    #[ts(type = "number")]
+    pub last_activity: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum SessionSideChatResponse {
+    List {
+        data: Vec<SideChatInfo>,
+        #[schemars(rename = "nextCursor")]
+        next_cursor: Option<String>,
+    },
+    Accepted {
+        turn: AgentTurnRef,
+    },
+    Shared {
+        turn: AgentTurnRef,
+    },
+    Stopped,
 }

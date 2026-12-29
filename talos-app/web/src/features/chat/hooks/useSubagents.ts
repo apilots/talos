@@ -82,10 +82,10 @@ export function useChildTranscript(sessionId: string, computerId: string) {
   const streamState = useAppStore(state => state.streams[sessionId]);
   const history = useSessionHistoryQuery(sessionId, true, computerId);
   const active = useActiveTurnQuery(sessionId, true, computerId);
-  const { retryTimeline } = useChatSessionTimelineLifecycle({
+  const { retryTimeline, observedTurnId } = useChatSessionTimelineLifecycle({
     sessionId, observerComputerId: computerId, sessionAvailable: true, streamState,
     sessionHistoryQuery: history, activeTurnQuery: active,
   });
   const blocks = useSessionBlocks({ sessionId, streamState, sessionHistory: history.data });
-  return { blocks, history, active, retryTimeline, disconnected: streamState?.showReconnectControls };
+  return { blocks, history, active, observedTurnId, retryTimeline, disconnected: streamState?.showReconnectControls };
 }

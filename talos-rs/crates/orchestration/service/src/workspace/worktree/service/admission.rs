@@ -145,7 +145,15 @@ impl WorktreeService {
                         return Err(TalosError::new(ErrorCode::ActiveTurnRunning,
                             "Worktree mutation requires the primary Session and finished child Turns."));
                     }
-                    SessionTreeIdentity::Primary | SessionTreeIdentity::Subagent { .. } => {}
+                    // A discussion holds no checkout tools and must not block the root.
+                    SessionTreeIdentity::Side { .. }
+                        if active.session.session_id == request.session_id =>
+                    {
+                        return Err(TalosError::authorization_denied());
+                    }
+                    SessionTreeIdentity::Primary
+                    | SessionTreeIdentity::Subagent { .. }
+                    | SessionTreeIdentity::Side { .. } => {}
                 }
             }
         }

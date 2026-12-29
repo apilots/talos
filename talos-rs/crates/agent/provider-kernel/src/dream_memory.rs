@@ -1,6 +1,10 @@
+use std::{future::Future, pin::Pin, sync::Arc};
 use talos_error::TalosResult;
 use talos_llm_provider::{ChatMessage, ChatResponse};
-use talos_memory::MemoryScope;
+use talos_memory::{
+    DreamMemoryDate, DreamMemoryDayRevision, DreamMemoryDaySnapshot, DreamMemoryFormationStore,
+    DreamMemoryWriteRequest, MemoryScope,
+};
 
 use crate::KernelAgentProvider;
 
@@ -15,7 +19,48 @@ pub type MemoryModel = std::sync::Arc<
         + Sync,
 >;
 
+/// Compaction still saves child-local summaries. No workspace candidates leave a Side.
+pub(crate) struct PrivateDreamMemory;
+
+impl DreamMemoryFormationStore for PrivateDreamMemory {
+    fn read_day<'a>(
+        &'a self,
+        _scope: &'a MemoryScope,
+        date: DreamMemoryDate,
+    ) -> Pin<Box<dyn Future<Output = TalosResult<DreamMemoryDaySnapshot>> + Send + 'a>> {
+        Box::pin(async move {
+            Ok(DreamMemoryDaySnapshot::new(
+                date,
+                DreamMemoryDayRevision::Missing,
+                Vec::new(),
+            ))
+        })
+    }
+
+    fn write<'a>(
+        &'a self,
+        _scope: &'a MemoryScope,
+        _request: DreamMemoryWriteRequest,
+    ) -> Pin<Box<dyn Future<Output = TalosResult<()>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
 impl KernelAgentProvider {
+    pub(crate) fn compaction_memory(
+        &self,
+        turn: &talos_agent::AgentContext,
+    ) -> Arc<dyn DreamMemoryFormationStore> {
+        if matches!(
+            &turn.tree_identity,
+            talos_types::SessionTreeIdentity::Side { .. }
+        ) {
+            Arc::new(PrivateDreamMemory)
+        } else {
+            self.dream_memory_store.clone()
+        }
+    }
+
     pub(crate) async fn form_session_memory<F, Fut>(
         &self,
         context: talos_agent::AgentSessionContext,

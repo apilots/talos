@@ -101,6 +101,38 @@ A completed Turn can include multiple `sessionInputs` in `session/history`.
 Each pairs its destination message ID with the original message ID and the
 roles of the author and sender. Source Session and account IDs stay private.
 
+## Side chats
+
+Use `session/sideChat` or `POST /v1/sessions/{sessionId}/side-chat` on the
+selected Computer. The body carries the Standard Kernel root `sessionId`
+and a tagged `action`. Only the root owner can manage these discussions.
+
+| Action type | Fields | Result |
+| --- | --- | --- |
+| `list` | `cursor` (initially null) | `list` with `data` and `nextCursor` for the current root history |
+| `ask` | `sideId` (null to create), `clientRequestId`, `text` | `accepted` with the child `turn` |
+| `stop` | `turn` with the exact child `sessionId` and `turnId` | `stopped` |
+| `share` | `sideId`, `parentTurnId`, `clientRequestId`, `text` | `shared` with the running parent `turn` |
+| `startMain` | `sideId`, `clientRequestId`, `text` | `shared` with the accepting parent `turn` |
+
+The first question requires a running or completed root Turn. Retry a lost
+response with the same request ID and unchanged action. Observe the returned
+child through the existing history, active Turn and timeline APIs. Each
+question reads bounded visible progress. Tools and skill execution are
+disabled. Stop running Sides before clearing the root. A clear
+invalidates its old Side chats.
+
+Sharing requires an owner action. An explicit owner instruction in the
+Side composer may authorize a running report. A model suggestion always
+requires confirmation. Use `share`
+for a running parent. It reuses the parent report format, including the
+canonical path and untrusted-data treatment. Only `startMain` permits starting
+an idle parent. It requires the same history generation and an idle target
+at admission. Never append to a concurrent Turn or switch actions automatically.
+Keep the draft when the target changes, needs input or is stopping. Retry
+an uncertain submission with the same action, request ID and text. The
+`shared` response acknowledges admission. Observe completion on the parent.
+
 ## Compatibility review
 
 Review affected callers and replay paths for changes to fields, defaults, errors,

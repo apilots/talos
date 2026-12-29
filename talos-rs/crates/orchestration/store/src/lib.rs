@@ -12,7 +12,8 @@ pub mod session;
 mod sqlite_helpers;
 
 pub use execution::{
-    timeline, work, CommandReplay, ProfileRetention, SqliteExecutionAutomationStore, SwarmDispatch,
+    timeline, work, ChildFilter, CommandReplay, ProfileRetention, SqliteExecutionAutomationStore,
+    SwarmDispatch,
 };
 pub use execution::{
     CancelledDispatchBoundary, ExecutionHistoryMessages, ExecutionTitleText, NativeBindingKey,

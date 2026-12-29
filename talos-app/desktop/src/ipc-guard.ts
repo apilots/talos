@@ -338,6 +338,18 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
         && typeof id === "string" && id.trim().length > 0);
   },
   "session/history": sessionParams,
+  "session/sideChat": value => {
+    if (!isRecord(value) || !onlyKeys(value, "sessionId", "action") || !nonBlank(value.sessionId) || !isRecord(value.action)) return false;
+    const action = value.action;
+    if (action.type === "list") return onlyKeys(action, "type", "cursor") && (action.cursor === null || nonBlank(action.cursor));
+    if (action.type === "stop") return onlyKeys(action, "type", "turn") && isRecord(action.turn)
+      && onlyKeys(action.turn, "sessionId", "turnId") && nonBlank(action.turn.sessionId) && nonBlank(action.turn.turnId);
+    if (!nonBlank(action.clientRequestId) || !nonBlank(action.text)) return false;
+    if (!(action.type === "ask" && action.sideId === null) && !nonBlank(action.sideId)) return false;
+    if (action.type === "share") return onlyKeys(action, "type", "sideId", "parentTurnId", "clientRequestId", "text")
+      && nonBlank(action.parentTurnId);
+    return (action.type === "ask" || action.type === "startMain") && onlyKeys(action, "type", "sideId", "clientRequestId", "text");
+  },
   "session/subagents": sessionParams,
   "swarm/list": sessionParams,
   "swarm/get": (value) => sessionParams(value) && hasString(value, "taskId"),

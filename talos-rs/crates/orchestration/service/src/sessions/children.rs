@@ -4,6 +4,7 @@ use agent_protocol::AgentSessionContext;
 use std::collections::HashSet;
 use talos_error::{TalosError, TalosResult};
 use talos_store::session::{SessionBinding, SessionRecord, SessionTreeIdentity};
+use talos_store::ChildFilter;
 use talos_types::DEFAULT_SESSION_TITLE;
 
 impl SessionService {
@@ -47,6 +48,7 @@ impl SessionService {
                         cursor,
                         limit: Some(100),
                     },
+                    ChildFilter::All,
                 )
                 .await?;
             if let Some(child) = page
@@ -59,11 +61,12 @@ impl SessionService {
                 {
                     return Err(TalosError::authorization_denied());
                 }
-                return Ok(SessionTreeIdentity::Subagent {
-                    tree_root_session_id: root.id,
-                    parent: child.subagent.parent,
-                    path: child.subagent.path,
-                });
+                return self
+                    .execution_store
+                    .as_ref()
+                    .ok_or_else(TalosError::authorization_denied)?
+                    .tree_identity(&row.id)
+                    .await;
             }
             let Some(next) = page.page.next_cursor else {
                 return Err(TalosError::authorization_denied());
@@ -78,16 +81,19 @@ impl SessionService {
         request: talos_types::SessionSubagentsRequest,
     ) -> TalosResult<talos_types::SessionSubagentsResponse> {
         let scope = self.build_agent_session_context(&root.binding()).await?;
-        let page = self.subagent_page(&scope, request).await?;
+        let page = self
+            .subagent_page(&scope, request, ChildFilter::Delegated)
+            .await?;
         self.project_child_page(root, &scope, page)
             .await
             .map(|(page, _)| page)
     }
 
-    async fn subagent_page(
+    pub(crate) async fn subagent_page(
         &self,
         scope: &AgentSessionContext,
         request: talos_types::SessionSubagentsRequest,
+        filter: ChildFilter,
     ) -> TalosResult<agent_protocol::ChildPage> {
         self.session_gate.check_session_identity(scope)?;
         let store = self.execution_store.as_ref().ok_or_else(|| {
@@ -97,10 +103,10 @@ impl SessionService {
             )
         })?;
         store.check_tree_owner(scope, None).await?;
-        crate::turns::subagent::session_page(store, scope, request).await
+        crate::turns::subagent::filtered_page(store, scope, request, filter).await
     }
 
-    async fn project_child_page(
+    pub(crate) async fn project_child_page(
         &self,
         root: &SessionRecord,
         scope: &AgentSessionContext,
@@ -173,7 +179,9 @@ impl SessionService {
             cursor,
             limit: Some(100),
         };
-        let mut batch = self.subagent_page(&scope, request(None)).await?;
+        let mut batch = self
+            .subagent_page(&scope, request(None), ChildFilter::All)
+            .await?;
         // Retirement clears the execution tree before product deletion. A retry
         // still owns cleanup, but there are no children to inherit root settings.
         if batch.children.is_empty()
@@ -201,7 +209,9 @@ impl SessionService {
             let Some(next) = page.next_cursor else {
                 return Ok(found);
             };
-            batch = self.subagent_page(&scope, request(Some(next))).await?;
+            batch = self
+                .subagent_page(&scope, request(Some(next)), ChildFilter::All)
+                .await?;
         }
     }
 }

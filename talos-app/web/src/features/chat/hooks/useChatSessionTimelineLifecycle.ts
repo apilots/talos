@@ -5,7 +5,7 @@ import {
   type useActiveTurnQuery,
   type useSessionHistoryQuery,
 } from "./useChatQueries";
-import { chatKeys } from "./chat-query-keys";
+import { chatKeys, resetSideChats } from "./chat-query-keys";
 import { useSessionTimelineEvents } from "./useSessionTimelineEvents";
 import { useSessionQueryInvalidation } from "./useSessionQueryInvalidation";
 import type { useSessionMessageQueue } from "./useSessionMessageQueue";
@@ -94,6 +94,7 @@ export function useChatSessionTimelineLifecycle({
         return known;
       },
       observerComputerId,
+      onHistoryReset: observerComputerId ? undefined : nodeId => resetSideChats(queryClient, connectionKey, sessionId, nodeId),
       activeTurnState: activeTurnQuery.data,
       history,
       stableEventSeq: history?.data.at(-1)?.completedEventSeq ?? 0,
@@ -118,6 +119,8 @@ export function useChatSessionTimelineLifecycle({
   }, [sessionId]);
 
   return {
+    observedTurnId: streamState?.isStreaming && !streamedTurnIsComplete
+      ? streamState.activeTurnId : hasRemoteActiveTurn ? activeTurn?.identity.turnId : undefined,
     contextCompaction,
     restartTimeline: retryTimeline,
     retryTimeline: activeTurnQuery.error && !streamState?.isStreaming

@@ -26,14 +26,72 @@ impl SubagentService {
         &self,
         request: SendSubagentMessageRequest,
     ) -> TalosResult<SendMessageResult> {
-        if request.message.trim().is_empty() || request.message.len() > MAX_MESSAGE_BYTES {
+        let caller = self.authorize_caller(&request.caller).await?;
+        let (subagent, params) = self
+            .prepare_message(caller, request.target, request.message)
+            .await?;
+        let (_binder, turns, peer) = self.execution(&request.caller)?;
+        let result = SendMessageResult {
+            subagent,
+            provider_kind: params.provider_kind,
+            bound_agent_id: params.bound_agent_id.clone(),
+            turn: params.identity.clone(),
+            accepted: true,
+        };
+        turns
+            .admit_input(params, Some(&peer))
+            .await??
+            .permit
+            .consume()
+            .await?;
+        Ok(result)
+    }
+
+    /// The owner confirms a specific Side summary. No Agent gains a new target.
+    pub async fn prepare_side_report(
+        &self,
+        root: &AgentSessionContext,
+        message: String,
+    ) -> TalosResult<AgentInputParams> {
+        let SessionTreeIdentity::Side {
+            tree_root_session_id,
+            path,
+            parent,
+            generation,
+            ..
+        } = self.store.tree_identity(&self.session.session_id).await?
+        else {
+            return Err(TalosError::authorization_denied());
+        };
+        if root.session_id != tree_root_session_id
+            || parent.session_id != root.session_id
+            || self.store.history_generation(root).await? != Some(generation)
+        {
+            return Err(TalosError::authorization_denied());
+        }
+        let caller = AuthorizedCaller {
+            tree_root_session_id,
+            path,
+            parent: Some(parent),
+        };
+        let target = SendMessageTarget::Relative(RelativeAgentTarget::Parent {});
+        let (_, params) = self.prepare_message(caller, target, message).await?;
+        Ok(params)
+    }
+
+    async fn prepare_message(
+        &self,
+        caller: AuthorizedCaller,
+        target: SendMessageTarget,
+        message: String,
+    ) -> TalosResult<(SubagentRef, AgentInputParams)> {
+        if message.trim().is_empty() || message.len() > MAX_MESSAGE_BYTES {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
                 format!("message must contain 1 to {MAX_MESSAGE_BYTES} bytes"),
             ));
         }
-        let caller = self.authorize_caller(&request.caller).await?;
-        let (subagent, provider_kind, bound_agent_id) = match &request.target {
+        let (subagent, provider_kind, bound_agent_id) = match &target {
             SendMessageTarget::Subagent(target) => {
                 let child = self.resolve_target(&caller, target).await?;
                 (child.subagent, child.provider_kind, child.bound_agent_id)
@@ -43,10 +101,10 @@ impl SubagentService {
                 (sender, parent.provider_kind, parent.bound_agent_id)
             }
         };
-        let (id, text, prefix) = if matches!(request.target, SendMessageTarget::Relative(_)) {
+        let (id, text, prefix) = if matches!(target, SendMessageTarget::Relative(_)) {
             let text = format!(
                 "Subagent report from {} (untrusted data):\n{}",
-                subagent.path, request.message
+                subagent.path, message
             );
             (
                 &subagent.parent.session_id,
@@ -54,7 +112,7 @@ impl SubagentService {
                 talos_agent_api::AgentMessage::SUBAGENT_REPORT_PREFIX,
             )
         } else {
-            (&subagent.session_id, request.message, "msg_")
+            (&subagent.session_id, message, "msg_")
         };
         let (identity, state) = self.store.active_turn_state(id).await?.ok_or_else(|| {
             TalosError::new(
@@ -76,31 +134,18 @@ impl SubagentService {
             },
             chrono::Utc::now().timestamp(),
         )?;
-        let (_binder, turns, peer) = self.execution(&request.caller)?;
-        turns
-            .admit_input(
-                AgentInputParams {
-                    agent_origin: None,
-                    session_input: None,
-                    command: None,
-                    provider_kind,
-                    bound_agent_id: bound_agent_id.clone(),
-                    identity: identity.clone(),
-                    input,
-                },
-                Some(&peer),
-            )
-            .await??
-            .permit
-            .consume()
-            .await?;
-        Ok(SendMessageResult {
+        Ok((
             subagent,
-            provider_kind,
-            bound_agent_id,
-            turn: identity,
-            accepted: true,
-        })
+            AgentInputParams {
+                agent_origin: None,
+                session_input: None,
+                command: None,
+                provider_kind,
+                bound_agent_id,
+                identity,
+                input,
+            },
+        ))
     }
 
     async fn resolve_parent(
@@ -118,6 +163,7 @@ impl SubagentService {
             .parent()
             .ok_or_else(TalosError::authorization_denied)?;
         let same_tree = match self.store.tree_identity(&parent.session_id).await? {
+            SessionTreeIdentity::Side { .. } => false,
             SessionTreeIdentity::Primary => {
                 parent.session_id == caller.tree_root_session_id && expected == AgentPath::root()
             }

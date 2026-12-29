@@ -244,6 +244,21 @@ impl ResourceAccessService {
             {
                 return Err(TalosError::authorization_denied());
             }
+            if let Some(store) = &self.sessions.execution_store {
+                if let talos_types::SessionTreeIdentity::Side {
+                    generation,
+                    tree_root_session_id,
+                    ..
+                } = store.tree_identity(session_id).await?
+                {
+                    let scope = self.sessions.build_agent_session_context(&root).await?;
+                    if tree_root_session_id != root.id
+                        || store.history_generation(&scope).await? != Some(generation)
+                    {
+                        return Err(TalosError::authorization_denied());
+                    }
+                }
+            }
         }
         Ok(record)
     }

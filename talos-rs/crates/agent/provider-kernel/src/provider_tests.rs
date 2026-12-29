@@ -17,10 +17,9 @@ use talos_llm_provider::{
     ChatRequest, ChatResponse, ChatStream, LlmProvider, LlmProviderRouter, ReasoningOutput, Usage,
 };
 use talos_memory::{
-    DreamMemoryDate, DreamMemoryDayRevision, DreamMemoryDaySnapshot, DreamMemoryFormationStore,
-    DreamMemoryWriteRequest, MemoryProducer, MemoryScope, UserWorkspaceMemoryDocument,
-    UserWorkspaceMemoryEntry, UserWorkspaceMemoryEntryQuery, UserWorkspaceMemoryProducer,
-    UserWorkspaceMemoryReader, UserWorkspaceMemorySnapshot,
+    MemoryProducer, MemoryScope, UserWorkspaceMemoryDocument, UserWorkspaceMemoryEntry,
+    UserWorkspaceMemoryEntryQuery, UserWorkspaceMemoryProducer, UserWorkspaceMemoryReader,
+    UserWorkspaceMemorySnapshot,
 };
 use talos_skills::SkillRoots;
 use talos_tools::ToolRegistry;
@@ -32,7 +31,7 @@ use crate::FileKernelSessionArtifactStore;
 struct StaticRouter(Arc<dyn LlmProvider>);
 #[derive(Default)]
 struct TextProvider;
-struct NoopDreamMemoryStore;
+use crate::dream_memory::PrivateDreamMemory;
 struct MissingUserWorkspaceMemory;
 struct TestSkillRootsResolver;
 struct EmptyHistory;
@@ -112,30 +111,6 @@ impl LlmProvider for TextProvider {
 impl LlmProviderRouter for StaticRouter {
     fn provider_for(&self, _model_ref: &ModelRef) -> TalosResult<Arc<dyn LlmProvider>> {
         Ok(self.0.clone())
-    }
-}
-
-impl DreamMemoryFormationStore for NoopDreamMemoryStore {
-    fn read_day<'a>(
-        &'a self,
-        _scope: &'a MemoryScope,
-        date: DreamMemoryDate,
-    ) -> Pin<Box<dyn Future<Output = TalosResult<DreamMemoryDaySnapshot>> + Send + 'a>> {
-        Box::pin(async move {
-            Ok(DreamMemoryDaySnapshot::new(
-                date,
-                DreamMemoryDayRevision::Missing,
-                Vec::new(),
-            ))
-        })
-    }
-
-    fn write<'a>(
-        &'a self,
-        _scope: &'a MemoryScope,
-        _request: DreamMemoryWriteRequest,
-    ) -> Pin<Box<dyn Future<Output = TalosResult<()>> + Send + 'a>> {
-        Box::pin(async { Ok(()) })
     }
 }
 
@@ -338,7 +313,7 @@ fn provider_params(
         session_artifact_store,
         session_history_reader: Arc::new(EmptyHistory),
         memory_progress_store: Arc::new(MemoryProgress::default()),
-        dream_memory_store: Arc::new(NoopDreamMemoryStore),
+        dream_memory_store: Arc::new(PrivateDreamMemory),
         user_workspace_memory_reader: Arc::new(MissingUserWorkspaceMemory),
         attachment_reader: Arc::new(UnexpectedAttachmentReader),
         rich_input: rich_input(),
@@ -438,6 +413,31 @@ async fn ordinary_and_dedicated_kernel_sessions_keep_provider_kind_separate_from
 
 #[tokio::test]
 async fn primary_disabled_tools_rejects_definitions_and_execution() {
+    let root = tempfile::tempdir().unwrap();
+    let mut ctx = context(AgentTurnRef::new("child", "turn"), root.path());
+    ctx.session.session_kind = talos_types::SessionKind::Standard;
+    let provider = provider(root.path());
+    assert!(Arc::ptr_eq(
+        &provider.compaction_memory(&ctx),
+        &provider.dream_memory_store
+    ));
+    assert!(!tools_disabled(&ctx));
+    ctx.tree_identity = talos_types::SessionTreeIdentity::Side {
+        tree_root_session_id: "main".into(),
+        parent: AgentTurnRef::new("main", "parent"),
+        generation: 0,
+        title: "Question".into(),
+        path: "/root/side".parse().unwrap(),
+        progress: "private observation".into(),
+    };
+    assert!(tools_disabled(&ctx));
+    assert!(!Arc::ptr_eq(
+        &provider.compaction_memory(&ctx),
+        &provider.dream_memory_store
+    ));
+    assert!(!serde_json::to_string(&ctx)
+        .unwrap()
+        .contains("private observation"));
     let disabled = PrimaryDisabledTools;
     assert!(disabled.get_tool_definitions().is_empty());
     assert!(disabled

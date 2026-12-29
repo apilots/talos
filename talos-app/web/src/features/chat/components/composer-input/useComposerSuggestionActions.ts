@@ -14,6 +14,7 @@ interface ComposerSuggestionActionsOptions {
   modelTriggerRef: RefObject<HTMLButtonElement | null>;
   moveCursorToPosition: (cursorIndex: number) => void;
   onAutomationMode?: (mode: "goal" | "loop") => void;
+  onSide?: () => void;
   onCommand?: ChatComposerProps["onCommand"];
   onDraftChange: (value: string) => void;
   onResetHistory: () => void;
@@ -26,6 +27,7 @@ export function useComposerSuggestionActions({
   nativeSlashPassthrough,
   modelTriggerRef,
   moveCursorToPosition,
+  onSide,
   onCommand,
   onAutomationMode,
   onDraftChange,
@@ -46,6 +48,11 @@ export function useComposerSuggestionActions({
       return;
     }
 
+    if (suggestion.id === "side") {
+      session.cancelCurrentTrigger();
+      onSide?.();
+      return;
+    }
     const next = replaceComposerTrigger(draft, trigger, "");
     onDraftChange(next.value);
     if (suggestion.id === "model") {

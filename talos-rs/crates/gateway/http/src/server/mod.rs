@@ -94,7 +94,8 @@ use self::sessions::{
     clear_session_handler, close_session_handler, compact_session_handler, count_sessions_handler,
     delete_session_handler, fork_session_handler, get_session_handler, get_session_history_handler,
     list_sessions_handler, patch_session_handler, rebuild_session_view_handler,
-    send_session_message_handler, session_activity_handler, session_subagents_handler,
+    send_session_message_handler, session_activity_handler, session_side_chat_handler,
+    session_subagents_handler,
 };
 use self::skills::list_skills_handler;
 use self::state::HttpApiState;
@@ -358,6 +359,10 @@ impl HttpServer {
             .route(
                 "/v1/sessions/:session_id/activity",
                 post(session_activity_handler),
+            )
+            .route(
+                "/v1/sessions/:session_id/side-chat",
+                post(session_side_chat_handler),
             )
             .route(
                 "/v1/sessions/:session_id/subagents",

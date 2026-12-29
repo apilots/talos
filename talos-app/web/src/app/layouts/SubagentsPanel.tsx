@@ -29,11 +29,12 @@ function AgentTime({ agent, now }: { agent: Agent; now: number }) {
   </time>;
 }
 
-function Transcript({ agent, computerId }: { agent: Agent; computerId: string }) {
+export function ChildTranscript({ sessionId, streaming, transcript }: {
+  sessionId: string; streaming: boolean; transcript: ReturnType<typeof useChildTranscript>;
+}) {
   const { t } = useTranslation("chat");
-  const sessionId = agent.subagent.sessionId;
-  const { blocks, history, active, disconnected, retryTimeline } = useChildTranscript(sessionId, computerId);
-  const scroll = useChatSessionAutoScroll({ blocks, sessionId, isStreaming: isActiveSubagent(agent), isLoadingOlderHistory: history.isFetchingNextPage });
+  const { blocks, history, active, disconnected, retryTimeline } = transcript;
+  const scroll = useChatSessionAutoScroll({ blocks, sessionId, isStreaming: streaming, isLoadingOlderHistory: history.isFetchingNextPage });
   return <div className="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]" ref={scroll.viewportRef} onScroll={event => scroll.handleScroll(event.currentTarget)}>
     <div ref={scroll.contentRef} className="mx-auto w-full max-w-[920px] space-y-4 px-7 pb-6 pt-5">
       {history.hasNextPage && <Button variant="ghost" className="mx-auto flex text-xs" disabled={history.isFetching}
@@ -52,6 +53,7 @@ function Transcript({ agent, computerId }: { agent: Agent; computerId: string })
 
 function AgentDetail({ agent, computerId, back }: { agent: Agent; computerId: string; back: () => void }) {
   const { t } = useTranslation("chat");
+  const transcript = useChildTranscript(agent.subagent.sessionId, computerId);
   const { data } = useModelsQuery(computerId);
   const { modelRef, reasoningEffort } = agent.modelSelection;
   const model = modelInfoForRef(data?.models, modelRef)?.name || modelRef.id;
@@ -73,7 +75,7 @@ function AgentDetail({ agent, computerId, back }: { agent: Agent; computerId: st
         {effort && <span className="shrink-0 whitespace-pre">{` · ${effort}`}</span>}
       </span>
     </header>
-    <Transcript agent={agent} computerId={computerId} />
+    <ChildTranscript sessionId={agent.subagent.sessionId} streaming={isActiveSubagent(agent)} transcript={transcript} />
   </div>;
 }
 

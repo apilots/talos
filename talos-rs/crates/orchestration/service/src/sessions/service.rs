@@ -616,13 +616,7 @@ impl SessionService {
             id: session_id,
             provider_kind: params.provider_kind,
             bound_agent_id: params.bound_agent_id,
-            tree_root_session_id: match tree_identity {
-                SessionTreeIdentity::Primary => None,
-                SessionTreeIdentity::Subagent {
-                    tree_root_session_id,
-                    ..
-                } => Some(tree_root_session_id),
-            },
+            tree_root_session_id: tree_identity.tree_root_session_id().map(str::to_owned),
             workspace_id: params.workspace_id,
             title: DEFAULT_SESSION_TITLE.to_string(),
             user_id: params.user_id,

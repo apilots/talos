@@ -46,11 +46,10 @@ async fn start_batch(
     AgentTurnRef::new("session-1", &started.turn_id)
 }
 
-#[tokio::test]
-async fn cancelling_live_approval_stops_the_reader_and_discards_the_queued_tool() {
-    let workspace = tempfile::tempdir().unwrap();
-    let root = workspace.path();
-    let marker = root.join("approval");
+async fn live_approval_service(
+    root: &Path,
+    marker: &Path,
+) -> (TalosService, Arc<ScriptedResumeLlm>, Arc<GateTool>) {
     let llm = Arc::new(ScriptedResumeLlm {
         batch: [
             (GATE_TOOL, "{}".into()),
@@ -74,6 +73,81 @@ async fn cancelling_live_approval_stops_the_reader_and_discards_the_queued_tool(
     params.tool_registry = Arc::new(registry);
     params.kernel_config.tool_parallelism = 3;
     let service = test_service(root, KernelAgentProvider::new(params).unwrap()).await;
+    (service, llm, gate)
+}
+
+#[tokio::test]
+async fn side_chat_observes_a_live_tool_without_answering_its_approval() {
+    use talos_types::{SessionSideChatRequest, SessionSideChatResponse, SideChatAction};
+
+    let workspace = tempfile::tempdir().unwrap();
+    let marker = workspace.path().join("hidden-argument");
+    let (service, llm, gate) = live_approval_service(workspace.path(), &marker).await;
+    let actor = Actor::regular("user-1");
+    let parent = start_batch(&service, &actor, &gate, UserPermissionMode::AskForApproval).await;
+    let action = wait_for_action(&service, &actor, &parent, "call-1", true).await;
+    let request = SessionSideChatRequest {
+        session_id: parent.session_id.clone(),
+        action: SideChatAction::Ask {
+            side_id: None,
+            client_request_id: "observe".into(),
+            text: "What is the current step?".into(),
+        },
+    };
+    let SessionSideChatResponse::Accepted { turn } =
+        service.session_side_chat(&actor, request).await.unwrap()
+    else {
+        panic!("Side question was not accepted");
+    };
+    wait_for_handoff(&service, &actor, &turn.session_id, &turn.turn_id).await;
+    let blocked = service
+        .session_side_chat(
+            &actor,
+            SessionSideChatRequest {
+                session_id: parent.session_id.clone(),
+                action: SideChatAction::Share {
+                    side_id: turn.session_id.clone(),
+                    client_request_id: "blocked".into(),
+                    parent_turn_id: parent.turn_id.clone(),
+                    text: "Only after the approval".into(),
+                },
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(blocked.is_code(ErrorCode::Conflict));
+    assert_eq!(
+        wait_for_action(&service, &actor, &parent, "call-1", true).await,
+        action
+    );
+    {
+        let requests = llm.requests.lock().unwrap();
+        let side = &requests[1];
+        assert!(side.tools.as_ref().is_none_or(Vec::is_empty));
+        let input = side.messages.last().unwrap();
+        assert!(input.content.contains("What is the current step?"));
+        assert!(input.content.contains("Keep the note private."));
+        assert!(input.content.contains(GATE_TOOL));
+        assert!(!input.content.contains("hidden-argument"));
+        assert!(input.attachments.as_ref().is_none_or(Vec::is_empty));
+    }
+    let events = recover_agent_events(&service, &actor, &turn.session_id).await;
+    assert!(!serde_json::to_string(&events)
+        .unwrap()
+        .contains("Keep the note private."));
+    service
+        .cancel_active_turn(&actor, &parent.session_id, &parent.turn_id)
+        .await
+        .unwrap();
+    assert!(!marker.exists());
+}
+
+#[tokio::test]
+async fn cancelling_live_approval_stops_the_reader_and_discards_the_queued_tool() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    let marker = root.join("approval");
+    let (service, llm, gate) = live_approval_service(root, &marker).await;
     let actor = Actor::regular("user-1");
     let identity = start_batch(&service, &actor, &gate, UserPermissionMode::AskForApproval).await;
     let action_id = wait_for_action(&service, &actor, &identity, "call-1", true).await;

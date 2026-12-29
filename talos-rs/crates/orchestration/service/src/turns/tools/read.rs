@@ -194,7 +194,7 @@ pub(super) async fn read_session(
     Ok(page)
 }
 
-pub(super) fn project(turn: &AgentTurnRef, message: &AgentMessage) -> Option<SessionToolReadItem> {
+pub(crate) fn project(turn: &AgentTurnRef, message: &AgentMessage) -> Option<SessionToolReadItem> {
     let role = match message.role {
         // Reports use the live User input channel but must retain agent lineage on forward.
         AgentMessageRole::User if message.is_subagent_report() => SessionToolReadRole::Agent,

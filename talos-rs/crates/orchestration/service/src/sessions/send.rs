@@ -52,7 +52,14 @@ impl TalosService {
             .ensure_execution_supported(&current.id)
             .await?;
         let current = self.sessions.resolve_settings(current).await?;
-        let reply = self.turns.session_send(&current, request).await?;
+        let reply = self
+            .turns
+            .session_send(
+                &current,
+                request,
+                crate::turns::tools::send::SendTarget::Current,
+            )
+            .await?;
         self.turns.observe_execution(&current, u64::MAX);
         Ok(reply)
     }

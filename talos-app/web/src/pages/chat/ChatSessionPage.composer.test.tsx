@@ -26,11 +26,13 @@ vi.mock("@/shared/store/app-store", async () => {
 
 const mocks = getChatSessionPageMocks();
 const apiMocks = vi.hoisted(() => ({
+  sideChat: vi.fn(),
   list: vi.fn(),
   upload: vi.fn(),
 }));
 
 vi.mock("@/shared/api/client", () => ({ getTalosClient: () => ({
+  sessions: { sideChat: apiMocks.sideChat },
   automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [] }) },
   skills: { list: apiMocks.list },
   files: { upload: apiMocks.upload },
@@ -107,6 +109,33 @@ describe("ChatSessionPage composer", () => {
     fireEvent.click(send);
     await waitFor(() => expect(mocks.sendTurn).toHaveBeenCalledWith({ fileIds: ["notes.txt", "chart.png"] }));
     expect(apiMocks.upload).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([false, true])("reserves private commands on a cached or empty root (fetched %s)", fetched => {
+    mocks.fetchedAfterMount = fetched;
+    if (!fetched) mocks.activeTurnId = "cached";
+    mocks.session = { ...mocks.session as object, sessionKind: "standard", providerKind: "kernel" };
+    mocks.draft = "/side private note";
+    renderSessionPage();
+    expect(mocks.composerProps).toMatchObject({ checkingSide: true, onSide: undefined });
+  });
+
+  it("routes a running Standard Session's Side question to its own child tab", async () => {
+    mocks.session = { ...mocks.session as object, sessionKind: "standard", providerKind: "kernel" };
+    mocks.draft = "/side Progress?";
+    mocks.activeTurnId = "main-turn";
+    mocks.isStreaming = true;
+    apiMocks.sideChat.mockReset().mockResolvedValue({ type: "list", data: [], nextCursor: null })
+      .mockResolvedValueOnce({ type: "list", data: [], nextCursor: null })
+      .mockResolvedValueOnce({ type: "accepted", turn: { sessionId: "discussion", turnId: "first" } });
+    renderSessionPage();
+    const command = () => (mocks.composerProps as { onSide?: (text: string) => Promise<void> }).onSide;
+    await waitFor(() => expect(command()).toBeDefined());
+    await act(async () => { await command()?.("Progress?"); });
+    expect(apiMocks.sideChat.mock.calls[1]?.[0]).toMatchObject({ sessionId: "sess-1", action: { type: "ask", text: "Progress?", sideId: null } });
+    expect(mocks.openWindow).toHaveBeenCalledWith(expect.objectContaining({ kind: "sideChat", sessionId: "sess-1", id: "discussion" }));
+    expect(mocks.sendTurn).not.toHaveBeenCalled();
+    expect(mocks.sendText).not.toHaveBeenCalled();
   });
 
   it("rejects a retired Computer lookup instead of acknowledging an unsent message", async () => {

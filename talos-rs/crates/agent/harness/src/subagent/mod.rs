@@ -19,7 +19,7 @@ mod admission;
 mod control;
 mod projection;
 mod session_page;
-pub use session_page::session_page;
+pub use session_page::{filtered_page, session_page};
 const MAX_AGENT_TREE_NODES: usize = 128;
 const MAX_WAIT_DURATION: Duration = Duration::from_secs(60);
 const MAX_AGENT_TREE_RESPONSE_BYTES: usize = 32 * 1024;
@@ -236,6 +236,7 @@ impl SubagentService {
             ));
         }
         match self.store.tree_identity(&caller.session_id).await? {
+            SessionTreeIdentity::Side { .. } => Err(TalosError::authorization_denied()),
             SessionTreeIdentity::Primary => Ok(AuthorizedCaller {
                 tree_root_session_id: caller.session_id.clone(),
                 path: AgentPath::root(),

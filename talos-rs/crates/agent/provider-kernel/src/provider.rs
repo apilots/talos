@@ -30,7 +30,15 @@ pub(crate) fn is_primary_session(context: &AgentSessionContext) -> bool {
     context.session_kind == talos_types::SessionKind::Primary
 }
 
-/// Zero-tool boundary for Primary Sessions: hides all tool definitions and fails
+pub(crate) fn tools_disabled(turn: &AgentContext) -> bool {
+    is_primary_session(&turn.session)
+        || matches!(
+            turn.tree_identity,
+            talos_types::SessionTreeIdentity::Side { .. }
+        )
+}
+
+/// Zero-tool boundary for Primary Sessions and Side chats: hides all tool definitions and fails
 /// closed if a model attempts to invoke or execute any tool.
 struct PrimaryDisabledTools;
 
@@ -271,7 +279,8 @@ impl KernelAgentProvider {
         )
     }
 
-    pub(crate) fn build_kernel(&self, context: &AgentSessionContext) -> AgentKernel {
+    pub(crate) fn build_kernel(&self, turn: &AgentContext) -> AgentKernel {
+        let context = &turn.session;
         let transcript = Arc::new(KernelTranscriptStore::new(
             self.session_artifact_store.clone(),
             context.workspace.root.clone(),
@@ -299,7 +308,7 @@ impl KernelAgentProvider {
         let (tool_definition_provider, tool_executor): (
             Arc<dyn ToolDefinitionProvider>,
             Arc<dyn ToolExecutorPort>,
-        ) = if is_primary_session(context) {
+        ) = if tools_disabled(turn) {
             let disabled = Arc::new(PrimaryDisabledTools);
             (disabled.clone(), disabled)
         } else {
@@ -311,7 +320,7 @@ impl KernelAgentProvider {
             llm_provider_router: self.llm_provider_router.clone(),
             tool_definition_provider,
             tool_executor,
-            dream_memory_store: self.dream_memory_store.clone(),
+            dream_memory_store: self.compaction_memory(turn),
             transcript,
             artifacts: self.session_artifact_store.clone(),
             prompt_context: Arc::new(self.prompt_context(context)),

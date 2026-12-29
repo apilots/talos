@@ -14,7 +14,6 @@ import { createTimelineEventBatcher } from "../timeline-event-batcher";
 import { getSessionGeneration, sessionGenerationScopeKey, useSessionGeneration } from "./rowIdentityLedger";
 
 const RECONNECT_DELAY_MS = 2_000;
-const EVENT_CURSOR_EXPIRED_CODE = AppProtocol.ErrorCode.EventCursorExpired;
 
 export function useSessionTimelineEvents(
   sessionId: string,
@@ -23,6 +22,7 @@ export function useSessionTimelineEvents(
   onTerminalTurn: (() => void | Promise<void>) | undefined,
   queue: Pick<ReturnType<typeof useSessionMessageQueue>, "onOpen" | "onDisconnect" | "onMessageQueueChanged"> | undefined,
   historyOptions: {
+    onHistoryReset?: (nodeId?: string) => void;
     onCompletedTurn?: (turn: SessionHistoryResponse["data"][number], eventId: string) => void;
     onNotice?: (event: import("@talos/sdk-browser").TimelineEvent) => void;
     onActiveTurnMetadata?: (snapshot: Pick<NonNullable<SessionActiveTurnResponse["activeTurn"]>, "identity" | "automationInput">) => boolean;
@@ -40,7 +40,7 @@ export function useSessionTimelineEvents(
   const sessionGeneration = useSessionGeneration(generationScopeKey);
   const historyGeneration = historyOptions.history?.historyGeneration;
   const stopSubscriptionRef = useRef<(() => void) | undefined>(undefined);
-  const prevGenerationRef = useRef(sessionGeneration);
+  const prevGenerationRef = useRef({ generationScopeKey, sessionGeneration });
   const [retryGeneration, setRetryGeneration] = useState(0);
   const onTerminalTurnRef = useRef(onTerminalTurn);
   onTerminalTurnRef.current = onTerminalTurn;
@@ -71,8 +71,10 @@ export function useSessionTimelineEvents(
     const isCurrentSubscription = (signal?: AbortSignal) =>
       !disposed && !signal?.aborted && connectionScope(useAppStore.getState().connection) === scope && getSessionGeneration(generationScopeKey) === activeGeneration;
     const stream = useAppStore.getState().streams[sessionId];
-    const generationChanged = prevGenerationRef.current !== sessionGeneration;
-    prevGenerationRef.current = sessionGeneration;
+    const generationChanged = prevGenerationRef.current.generationScopeKey === generationScopeKey
+      && prevGenerationRef.current.sessionGeneration !== sessionGeneration;
+    prevGenerationRef.current = { generationScopeKey, sessionGeneration };
+    if (generationChanged) historyOptionsRef.current.onHistoryReset?.(routeComputerId);
     const stableEventSeq = historyOptionsRef.current.stableEventSeq;
     let subscriptionCursor = generationChanged
       ? stream?.lastEventId
@@ -247,7 +249,7 @@ export function useSessionTimelineEvents(
           useAppStore.getState().setStreamMeta(sessionId, { observationConnected: false });
           queueRef.current?.onDisconnect();
           let subscriptionError = error;
-          const cursorExpired = error instanceof TalosApiError && error.code === EVENT_CURSOR_EXPIRED_CODE;
+          const cursorExpired = error instanceof TalosApiError && error.code === AppProtocol.ErrorCode.EventCursorExpired;
           const lagged = error instanceof TalosStreamTerminatedError && error.reason === "lagged";
           if (cursorExpired || lagged) {
             if (cursorExpired && subscriptionCursor !== undefined) expiredCursors.add(subscriptionCursor);

@@ -1,14 +1,23 @@
-import { Fragment, useState } from "react";
+import { Fragment, useId, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
-import { ChevronRight, Folder, GitBranch, Layers } from "lucide-react";
+import { Bot, ChevronRight, Folder, GitBranch, Layers, MessagesSquare } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useArtifactCollection } from "@/features/artifacts";
 import { AgentAvatar } from "@/features/agents";
-import { isActiveSubagent, useConnectionKey, useSubagents } from "@/features/chat";
+import { sideChatWindow, useSideChats, isActiveSubagent, useConnectionKey, useSubagents } from "@/features/chat";
 import { sessionCheckoutQuery } from "@/shared/api/session-checkout";
 import { useAppStore } from "@/shared/store/app-store";
 import { Button } from "@/shared/ui/Button";
+
+const menuRowClass = "flex min-h-10 w-full items-center gap-2 rounded-lg px-2 text-left hover:bg-hover focus-visible:ring-2 focus-visible:ring-brand";
+
+function MenuRowEnd({ count, more, expanded }: { count?: number; more?: boolean; expanded?: boolean }) {
+  return <>
+    <span aria-hidden="true" className="ml-auto text-xs tabular-nums text-muted">{count}{more && "+"}</span>
+    <ChevronRight size={15} aria-hidden="true" className={expanded ? "rotate-90 text-muted" : "text-muted"} />
+  </>;
+}
 
 const shapes = ["clover", "orbit", "petal", "hex", "arch", "kite"] as const;
 const colors = ["blue", "mint", "lilac", "orange", "cyan", "coral"] as const;
@@ -17,6 +26,40 @@ export function SubagentAvatar({ id, small }: { id: string; small?: boolean }) {
   const hash = Array.from(id).reduce((value, char) => (value * 31 + char.charCodeAt(0)) >>> 0, 0);
   return <AgentAvatar avatar={{ type: "preset", shape: shapes[hash % shapes.length], color: colors[hash % colors.length] }}
     className={small ? "!size-5" : "!size-6"} />;
+}
+
+function SidesSection({ sessionId, nodeId }: { sessionId: string; nodeId: string }) {
+  const { t } = useTranslation("chat");
+  const [expanded, setExpanded] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const listId = useId();
+  const openWindow = useAppStore(state => state.openWorkspaceWindow);
+  const sides = useSideChats(sessionId, nodeId, true);
+  if (!sides.data) return null;
+  const entries = [...new Map(sides.data.pages.flatMap(page => page.data.map(side => [side.sessionId, side] as const))).values()];
+  const visible = showAll ? entries : entries.slice(0, 3);
+  return <div className="mt-2 border-t border-divider pt-2">
+    <button type="button" aria-expanded={expanded} aria-controls={listId}
+      onClick={() => { setExpanded(!expanded); setShowAll(false); }}
+      className={menuRowClass}>
+      <MessagesSquare size={16} aria-hidden="true" />{t("sideChat.list")}
+      <MenuRowEnd count={sides.hasNextPage ? undefined : entries.length} expanded={expanded} />
+    </button>
+    <div id={listId} hidden={!expanded} className="ml-4 border-l border-divider pl-1">
+      {expanded && !entries.length && <p className="px-3 py-2 text-xs text-muted">{t("sideChat.empty")}</p>}
+      {expanded && visible.map(side => <Popover.Close key={side.sessionId} asChild>
+        <button type="button" className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-hover focus-visible:ring-2 focus-visible:ring-brand"
+          onClick={() => openWindow(sideChatWindow(sessionId, nodeId, side))}>
+          <span className="truncate">{side.title}</span>
+          {side.status === "running" && <span role="status" aria-label={t("sideChat.running")} className="ml-auto size-1.5 shrink-0 rounded-full bg-brand" />}
+        </button>
+      </Popover.Close>)}
+      {expanded && !showAll && entries.length > 3
+        ? <Button variant="ghost" className="text-xs text-muted" onClick={() => setShowAll(true)}>{t("sideChat.all")}</Button>
+        : expanded && sides.hasNextPage && <Button variant="ghost" disabled={sides.isFetching}
+          onClick={() => void sides.fetchNextPage()}>{t("subagents.more")}</Button>}
+    </div>
+  </div>;
 }
 
 export function SubagentsMenu({ sessionId, project, nodeId }: { sessionId: string; nodeId?: string; project?: string }) {
@@ -31,7 +74,8 @@ export function SubagentsMenu({ sessionId, project, nodeId }: { sessionId: strin
   const branch = current && (current.currentBranch?.replace(/^refs\/heads\//, "") ?? t("subagents.detachedHead"));
   const ProjectIcon = current ? GitBranch : Folder;
   const active = agents.filter(isActiveSubagent);
-  const avatars = (active.length ? active : agents).slice(0, 9);
+  const avatars = (active.length ? active : agents).slice(0, 3);
+  const subagentLabel = <><Bot size={16} aria-hidden="true" />Subagents</>;
   return <Popover.Root open={open} onOpenChange={setOpen}>
     <Popover.Trigger asChild>
       <Button variant="ghost" className="group size-[33px] shrink-0 rounded-full p-0 text-ink enabled:hover:bg-transparent" aria-label={t("subagents.overview")} title={t("subagents.overview")}>
@@ -59,23 +103,26 @@ export function SubagentsMenu({ sessionId, project, nodeId }: { sessionId: strin
             </div>
           </div>
         </div> : null}
-        <p className="px-2 py-1 text-xs text-muted">Subagents</p>
-        {query.isError
-          ? <button className="w-full rounded-lg p-2 text-left text-xs text-muted hover:bg-hover" onClick={() => void query.refetch()}>{t("subagents.error")} · {t("subagents.retry")}</button>
-          : avatars.length ? <Popover.Close asChild>
-            <button type="button" aria-label={t("subagents.open")} onClick={() => openWindow({ kind: "subagents", sessionId })}
-              className="flex min-h-10 w-full items-center gap-0.5 rounded-lg px-2 py-1.5 hover:bg-hover focus-visible:ring-2 focus-visible:ring-brand">
+        {query.isError ? <button type="button" className={menuRowClass} onClick={() => void query.refetch()}>
+          {subagentLabel}
+          <span className="ml-auto text-xs text-muted" title={t("subagents.error")}>{t("subagents.retry")}</span>
+        </button> : <Popover.Close asChild>
+          <button type="button" className={menuRowClass} aria-label={t("subagents.open")}
+            onClick={() => openWindow({ kind: "subagents", sessionId })}>
+            {subagentLabel}
+            {avatars.length > 0 && <span aria-hidden="true" className="flex min-w-0 -space-x-1 overflow-hidden">
               {avatars.map(({ subagent }) => <SubagentAvatar key={subagent.sessionId} id={subagent.sessionId} small />)}
-              <ChevronRight aria-hidden="true" className="ml-auto text-muted" size={15} />
-            </button>
-          </Popover.Close> : <p className="px-2 py-2 text-xs text-muted">{t(query.isPending ? "subagents.loading" : "subagents.empty")}</p>}
+            </span>}
+            <MenuRowEnd count={query.isSuccess ? agents.length : undefined} more={query.hasNextPage} />
+          </button>
+        </Popover.Close>}
+        {open && nodeId && <SidesSection sessionId={sessionId} nodeId={nodeId} />}
         <div className="mt-2 border-t border-divider pt-2">
           <Popover.Close asChild>
             <button type="button" aria-label={t("files:pageLabel")} onClick={() => openWindow({ kind: "artifacts", sessionId, nodeId })}
-              className="flex min-h-10 w-full items-center gap-2 rounded-lg px-2 text-left hover:bg-hover focus-visible:ring-2 focus-visible:ring-brand">
+              className={menuRowClass}>
               <Layers size={16} aria-hidden />{t("files:pageLabel")}
-              <span className="ml-auto text-xs text-muted">{artifacts.supported && artifacts.query.isSuccess && <>{artifacts.count}{artifacts.query.hasNextPage && "+"}</>}</span>
-              <ChevronRight size={15} aria-hidden className="text-muted" />
+              <MenuRowEnd count={artifacts.supported && artifacts.query.isSuccess ? artifacts.count : undefined} more={artifacts.supported && artifacts.query.hasNextPage} />
             </button>
           </Popover.Close>
         </div>

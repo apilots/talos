@@ -6702,6 +6702,24 @@
           "properties": {
             "method": {
               "enum": [
+                "session/sideChat"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SessionSideChatRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "session/subagents"
               ],
               "type": "string"
@@ -11087,6 +11105,9 @@
         "session/send": {
           "$ref": "#/definitions/SessionSendResponse"
         },
+        "session/sideChat": {
+          "$ref": "#/definitions/SessionSideChatResponse"
+        },
         "session/subagents": {
           "$ref": "#/definitions/SessionSubagentsResponse"
         },
@@ -11284,6 +11305,7 @@
         "session/patch",
         "session/rebuildView",
         "session/send",
+        "session/sideChat",
         "session/subagents",
         "skills/list",
         "skills/read",
@@ -20053,6 +20075,104 @@
       ],
       "type": "object"
     },
+    "SessionSideChatRequest": {
+      "additionalProperties": false,
+      "description": "Owner actions scoped to one Standard root on the selected Computer.",
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/SideChatAction"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SessionSideChatResponse": {
+      "oneOf": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "$ref": "#/definitions/SideChatInfo"
+              },
+              "type": "array"
+            },
+            "nextCursor": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "list"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "turn": {
+              "$ref": "#/definitions/AgentTurnRef"
+            },
+            "type": {
+              "enum": [
+                "accepted"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "turn",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "turn": {
+              "$ref": "#/definitions/AgentTurnRef"
+            },
+            "type": {
+              "enum": [
+                "shared"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "turn",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "stopped"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "SessionSourceProvider": {
       "description": "Concrete source provider.",
       "enum": [
@@ -20206,6 +20326,164 @@
       "required": [
         "nodeId",
         "status"
+      ],
+      "type": "object"
+    },
+    "SideChatAction": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "cursor": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "list"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "clientRequestId": {
+              "type": "string"
+            },
+            "sideId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "ask"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "clientRequestId",
+            "text",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Only report to the running parent Turn reviewed by the owner.",
+          "properties": {
+            "clientRequestId": {
+              "type": "string"
+            },
+            "parentTurnId": {
+              "type": "string"
+            },
+            "sideId": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "share"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "clientRequestId",
+            "parentTurnId",
+            "sideId",
+            "text",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Explicitly send a user message to start an idle parent.",
+          "properties": {
+            "clientRequestId": {
+              "type": "string"
+            },
+            "sideId": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "startMain"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "clientRequestId",
+            "sideId",
+            "text",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "turn": {
+              "$ref": "#/definitions/AgentTurnRef"
+            },
+            "type": {
+              "enum": [
+                "stop"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "turn",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SideChatInfo": {
+      "properties": {
+        "lastActivity": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/SessionSubagentStatus"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "lastActivity",
+        "sessionId",
+        "status",
+        "title"
       ],
       "type": "object"
     },
@@ -25453,6 +25731,9 @@
     "session_send_response": {
       "$ref": "#/definitions/SessionSendResponse"
     },
+    "session_side_chat_response": {
+      "$ref": "#/definitions/SessionSideChatResponse"
+    },
     "session_subagents_response": {
       "$ref": "#/definitions/SessionSubagentsResponse"
     },
@@ -25696,6 +25977,7 @@
     "session_loop",
     "session_rebuild_view_response",
     "session_send_response",
+    "session_side_chat_response",
     "session_subagents_response",
     "session_update_response",
     "skills_list_response",

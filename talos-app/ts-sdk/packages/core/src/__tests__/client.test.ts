@@ -14,6 +14,20 @@ describe("TalosClient", () => {
     );
   });
 
+  it("routes a Side question to its root on the selected Computer", async () => {
+    const request = vi.fn().mockResolvedValue({ type: "accepted", turn: { sessionId: "child", turnId: "turn" } });
+    const client = createHttpClient(request).forComputer("computer-1");
+    const question = {
+      sessionId: "root/a",
+      action: { type: "ask" as const, sideId: null, clientRequestId: "first", text: "Progress?" },
+    };
+    await client.sessions.sideChat(question);
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      "http://localhost:8080/v1/sessions/root%2Fa/side-chat",
+      { method: "POST", headers: { "x-talos-computer": "computer-1" }, body: JSON.stringify(question) },
+    );
+  });
+
   it("preserves history sort and cursor in the HTTP request", async () => {
     const request = vi.fn().mockResolvedValue({ data: [], nextCursor: null, lastStableEventId: null });
     const client = createHttpClient(request);

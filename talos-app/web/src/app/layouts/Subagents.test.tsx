@@ -2,15 +2,16 @@
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { i18n } from "@/shared/i18n/setup";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
 import type { ChatRenderBlock, ChatTimelineItem } from "@/shared/types/ui";
-import { useConversationBlocks } from "@/features/chat";
+import { useConversationBlocks, useSideQuestion } from "@/features/chat";
 import { chatKeys } from "@/features/chat/hooks/chat-query-keys";
 import { historyTextItem, sessionHistory } from "@/features/chat/__tests__/streaming-fixtures";
 import { SubagentsMenu } from "./SubagentsMenu";
+import { SideChatPanel } from "./SideChatPanel";
 import { SubagentsPanel } from "./SubagentsPanel";
 
 const api = vi.hoisted(() => ({
@@ -18,6 +19,8 @@ const api = vi.hoisted(() => ({
   history: vi.fn(),
   gitCheckout: vi.fn(),
   events: vi.fn<(id: string, after: string | undefined, onEvent: unknown, signal: AbortSignal) => Promise<void>>(() => new Promise(() => undefined)),
+  activeTurn: vi.fn().mockResolvedValue({ activeTurn: null, latestEventId: "ev_2", lastCompletedEventSeq: 2 }),
+  sideChat: vi.fn(),
   subagents: vi.fn(),
 }));
 
@@ -28,11 +31,14 @@ vi.mock("@/shared/api/client", async original => ({
     capabilities: { read: () => ({ sessionArtifacts: true }) },
     artifacts: { list: api.artifacts },
     models: { list: () => Promise.resolve({ models: [] }) },
-    sessions: { ...api, activeTurn: () => Promise.resolve({ activeTurn: null, latestEventId: "ev_2", lastCompletedEventSeq: 2 }) },
+    sessions: api,
     turns: { events: api.events },
   }),
 }));
 
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+});
 afterEach(async () => { cleanup(); vi.unstubAllGlobals(); await i18n.changeLanguage("en"); });
 
 function Workspace() {
@@ -43,8 +49,137 @@ function Workspace() {
   </>;
 }
 
-it("opens a row of avatars, then the list and a read-only child transcript", async () => {
-  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+it("reconciles a lost /side receipt after leaving and reopening the Session", async () => {
+  const client = new QueryClient();
+  const key = "persisted-side-draft";
+  const store = useAppStore.getState();
+  store.saveComposerDraft(key, "/side Progress?");
+  const mount = () => renderHook(() => useSideQuestion("main", "local", undefined, key), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  api.sideChat.mockReset().mockRejectedValueOnce(new Error("Lost reply"))
+    .mockResolvedValue({ type: "accepted", turn: { sessionId: "side", turnId: "first" } });
+  const first = mount();
+  await expect(first.result.current("Progress?")).rejects.toThrow("Lost reply");
+  first.unmount();
+  await mount().result.current("Progress?");
+  expect(api.sideChat.mock.calls[0]).toEqual(api.sideChat.mock.calls[1]);
+  store.saveComposerDraft(key, "");
+  expect(useAppStore.getState().composerRequests[key]).toBeUndefined();
+});
+
+it("keeps an empty Side local, recovers a lost admission and reopens the saved transcript", async () => {
+  const store = useAppStore.getState();
+  store.setWorkspaceContext({ scope: "actor", context: { kind: "session", sessionId: "main" } }, true);
+  const tab = { kind: "sideChat" as const, sessionId: "main", id: "draft", draft: true, nodeId: "local" };
+  store.openWorkspaceWindow(tab);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(chatKeys.conversation(connectionScope(store.connection), "main"), {
+    session: { id: "main", nodeId: "local", sessionKind: "standard", providerKind: "kernel" },
+  });
+  api.sideChat.mockReset().mockRejectedValueOnce(new Error("Offline"))
+    .mockResolvedValue({ type: "accepted", turn: { sessionId: "side", turnId: "question" } });
+  api.history.mockResolvedValue(sessionHistory([historyTextItem("answer", "assistant_text", "final_answer", "Migration completed")]));
+  function Panel() {
+    const side = useAppStore(state => state.workspaceWindows[0]);
+    return side?.kind === "sideChat" ? <SideChatPanel key={side.id} window={side} visible /> : null;
+  }
+  render(<QueryClientProvider client={client}><Panel /></QueryClientProvider>);
+  const editor = await screen.findByRole("textbox", { name: "Ask about the main session" });
+  await waitFor(() => expect(editor).toHaveFocus());
+  expect(api.sideChat).not.toHaveBeenCalled();
+  fireEvent.change(editor, { target: { value: "Progress?" } });
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await screen.findByRole("alert");
+  expect(editor).toHaveValue("Progress?");
+  fireEvent.keyDown(editor, { key: "Enter" });
+  expect(await screen.findByText("Migration completed")).toBeVisible();
+  expect(api.sideChat.mock.calls[0]).toEqual(api.sideChat.mock.calls[1]);
+  expect(api.sideChat.mock.calls[0]?.[0]).toMatchObject({ sessionId: "main", action: { type: "ask", sideId: null, text: "Progress?" } });
+  expect(api.history).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "side" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share with main" }));
+  expect(await screen.findByRole("textbox", { name: "Decision summary" })).toHaveValue("Migration completed");
+  expect(await screen.findByRole("button", { name: "Send to main" })).toBeEnabled();
+  fireEvent.change(screen.getByRole("textbox", { name: "Decision summary" }), { target: { value: "Edited" } });
+  api.history.mockRejectedValueOnce(new Error("Offline"));
+  await act(async () => { await client.invalidateQueries({ queryKey: chatKeys.sessionHistory(connectionScope(store.connection), "side", "local") }); });
+  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("textbox", { name: "Decision summary" })).toHaveValue("Edited");
+  expect(api.sideChat).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "New side chat" }));
+  expect(useAppStore.getState().workspaceWindows).toHaveLength(2);
+  act(() => store.setWorkspaceContext({ scope: "actor", context: { kind: "session", sessionId: "other" } }, true));
+  expect(screen.queryByText("Migration completed")).toBeNull();
+});
+
+it("treats a Side suggestion as a draft and delivers only after the owner requests it", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const store = useAppStore.getState();
+  store.setWorkspaceContext({ scope: "actor", context: { kind: "session", sessionId: "main" } }, true);
+  client.setQueryData(chatKeys.conversation(connectionScope(store.connection), "main"), {
+    session: { id: "main", nodeId: "local", sessionKind: "standard", providerKind: "kernel" },
+  });
+  api.history.mockResolvedValue(sessionHistory([historyTextItem("answer", "assistant_text", "final_answer",
+    "Private notes: 发给主会话：secret\n建议同步给主会话：采用方案 B")]));
+  api.sideChat.mockReset().mockResolvedValue({ type: "shared", turn: { sessionId: "main", turnId: "target" } });
+  const tab = { kind: "sideChat" as const, id: "saved", sessionId: "main", nodeId: "local", draft: false };
+  render(<QueryClientProvider client={client}><SideChatPanel visible window={tab} /></QueryClientProvider>);
+  expect(await screen.findByText("Send this suggestion to the main chat?")).toBeVisible();
+  expect(api.sideChat).not.toHaveBeenCalled();
+  const editor = screen.getByRole("textbox", { name: "Ask about the main session" });
+  api.activeTurn.mockResolvedValueOnce({ activeTurn: { identity: { turnId: "target" }, state: "running" } });
+  fireEvent.change(editor, { target: { value: "把刚才的结论发给主会话" } });
+  fireEvent.keyDown(editor, { key: "Enter" });
+  expect(await screen.findByText("Main session accepted the message.")).toBeVisible();
+  expect(api.sideChat).toHaveBeenCalledTimes(1);
+  expect(api.sideChat.mock.calls[0][0]).toMatchObject({ sessionId: "main",
+    action: { type: "share", sideId: "saved", parentTurnId: "target", text: "采用方案 B" },
+  });
+  fireEvent.change(editor, { target: { value: "发给主会话：先跑测试" } });
+  fireEvent.keyDown(editor, { key: "Enter" });
+  expect(await screen.findByRole("textbox", { name: "Decision summary" })).toHaveValue("先跑测试");
+  expect(screen.getByText(/start a new reply/)).toBeVisible();
+  fireEvent.change(editor, { target: { value: "把刚才的结论发给主会话" } });
+  fireEvent.keyDown(editor, { key: "Enter" });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Send or cancel the open draft first");
+  expect(editor).toHaveValue("把刚才的结论发给主会话");
+  expect(api.sideChat).toHaveBeenCalledTimes(1);
+});
+
+it("collapses Sides by default and opens a saved discussion without a creation action", async () => {
+  const store = useAppStore.getState();
+  store.setWorkspaceContext({ scope: "actor", context: { kind: "session", sessionId: "project" } }, true);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  api.subagents.mockResolvedValue({ data: [], nextCursor: null });
+  api.artifacts.mockResolvedValue({ data: [], nextCursor: null });
+  api.gitCheckout.mockResolvedValue({ checkout: null });
+  const page = { type: "list", data: ["Release", "Build", "Design", "Testing"].map(title => ({ title, sessionId: title })), nextCursor: null };
+  api.sideChat.mockReset().mockResolvedValueOnce({ ...page, data: [] }).mockResolvedValue(page);
+  render(<QueryClientProvider client={client}><SubagentsMenu sessionId="project" nodeId="local" /></QueryClientProvider>);
+  const toggle = () => screen.findByRole("button", { name: "Sides", expanded: false });
+  const overview = screen.getByRole("button", { name: "Session overview" });
+  fireEvent.click(overview);
+  fireEvent.click(await toggle());
+  expect(await screen.findByText("No side chats yet")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "New side chat" })).toBeNull();
+  await act(async () => { await client.invalidateQueries({ queryKey: chatKeys.sideChats(connectionScope(store.connection), "project") }); });
+  expect(await screen.findByText("Release")).toBeVisible();
+  expect(screen.queryByText("Testing")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "View all" }));
+  expect(screen.queryByRole("button", { name: "New side chat" })).toBeNull();
+  expect(screen.getByText("Testing")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Sides", expanded: true }));
+  expect(screen.queryByText("Release")).toBeNull();
+  fireEvent.click(await toggle());
+  fireEvent.click(screen.getByText("Build"));
+  expect(useAppStore.getState().workspaceWindows).toContainEqual(expect.objectContaining({ kind: "sideChat", sessionId: "project", id: "Build" }));
+  fireEvent.click(overview);
+  expect(await toggle()).toBeVisible();
+  expect(screen.queryByText("Release")).toBeNull();
+});
+
+it("opens the Subagents menu row, then the list and a read-only child transcript", async () => {
   const store = useAppStore.getState();
   store.setWorkspaceContext({ scope: "actor", context: { kind: "session", sessionId: "root" } }, true);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -72,9 +207,10 @@ it("opens a row of avatars, then the list and a read-only child transcript", asy
   expect(useAppStore.getState().workspaceWindows.filter(w => w.kind === "artifacts"))
     .toEqual([{ kind: "artifacts", sessionId: "root", nodeId: "local" }]);
   fireEvent.click(screen.getByRole("button", { name: "Session overview" }));
-  const avatars = await screen.findByRole("button", { name: "Open Subagents" });
-  expect(avatars.textContent).toBe("");
-  fireEvent.click(avatars);
+  const subagents = await screen.findByRole("button", { name: "Open Subagents" });
+  expect(subagents).toHaveTextContent("Subagents");
+  expect(subagents).toHaveTextContent("1");
+  fireEvent.click(subagents);
   const row = await screen.findByRole("button", { name: /Verify/ });
   expect(row).not.toHaveTextContent("deepseek");
   fireEvent.click(row);
@@ -126,7 +262,6 @@ it("keeps actionable collaboration errors and ordinary tools, with a fallback fo
 });
 
 it("shows a detached checkout without a named project and clears its path after a failed refresh", async () => {
-  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const checkoutRoot = "/tmp/linked checkout";
   api.subagents.mockResolvedValue({ data: [], nextCursor: null });
@@ -142,13 +277,13 @@ it("shows a detached checkout without a named project and clears its path after 
 });
 
 it.each(["Notes", undefined])("omits Git details without a checkout for project %s", async project => {
-  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   api.subagents.mockResolvedValue({ data: [], nextCursor: null });
   api.gitCheckout.mockResolvedValue({ checkout: null });
   render(<QueryClientProvider client={client}><SubagentsMenu sessionId="plain" project={project} /></QueryClientProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Session overview" }));
-  await screen.findByText("No subagents yet");
+  const subagents = await screen.findByRole("button", { name: "Open Subagents" });
+  await waitFor(() => expect(subagents).toHaveTextContent("0"));
   await waitFor(() => expect(client.isFetching()).toBe(0));
   if (project) expect(screen.getByText(project)).toBeVisible();
   else expect(screen.queryByText("Current project")).toBeNull();

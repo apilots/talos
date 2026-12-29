@@ -94,6 +94,8 @@ where
         let steering = self.inner.provider.supports_pending_steering()
             && params.agent_origin.is_none()
             && params.session_input.is_none()
+            // An owner-confirmed Side report uses command replay, but remains runtime context.
+            && !params.input.is_subagent_report()
             && params.input.user_action_response().is_none()
             && params
                 .command
