@@ -32,9 +32,9 @@ if [[ "${1:-}" == "--metadata" ]]; then
 fi
 VERSION="${1:?release version is required}"
 if [[ "${metadata_only}" == true ]]; then
-  [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-SNAPSHOT|-[1-9][0-9]*)?$ ]] || die "expected a Talos version"
+  [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-SNAPSHOT)?$ ]] || die "expected a Talos version"
 else
-  [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[1-9][0-9]*)?$ ]] || die "expected a formal version"
+  [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "expected a formal version"
 fi
 TAG="v${VERSION}"
 

@@ -6,13 +6,13 @@ import type { TalosDesktopBridge, TalosRuntimeState } from "./ipc";
 import { TALOS_IPC } from "./ipc";
 import type { AppProtocol } from "@talos/sdk-core";
 
-import type { DesktopUpdate } from "../../shared/desktop-updates";
+import type { DesktopUpdate, UpdateSettings } from "../../shared/desktop-updates";
 
 const bridge: TalosDesktopBridge = {
   updates: {
-    check: async () => {
-      unwrapTalosApiResponse<null>(await ipcRenderer.invoke(TALOS_IPC.updateCheck));
-    },
+    settings: async channel => unwrapTalosApiResponse<UpdateSettings | null>(
+      await ipcRenderer.invoke(TALOS_IPC.updateSettings, channel)),
+    check: async () => unwrapTalosApiResponse<string | null>(await ipcRenderer.invoke(TALOS_IPC.updateCheck)),
     install: async locale => {
       unwrapTalosApiResponse<null>(await ipcRenderer.invoke(TALOS_IPC.updateInstall, locale));
     },

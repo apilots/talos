@@ -20,12 +20,17 @@ import { TALOS_IPC, type TalosRuntimeState } from "./ipc";
 export function registerDesktopIpcHandlers(
   runtime: DesktopAppServerController,
   appIcons: Pick<DesktopAppIcons, "setAppIcon">,
-  updates: Pick<DesktopUpdates, "check" | "install">,
+  updates: Pick<DesktopUpdates, "settings" | "check" | "install">,
 ): void {
+  ipcMain.handle(TALOS_IPC.updateSettings, (event, channel: unknown) => ipcResponse(() => {
+    assertProductRenderer(event);
+    if (!isUpdatePage(event.sender.getURL())) return null;
+    if (channel !== undefined && channel !== "stable" && channel !== "nightly") throw new Error("Invalid update channel");
+    return updates.settings(channel);
+  }, "Could not access desktop update settings."));
   ipcMain.handle(TALOS_IPC.updateCheck, event => ipcResponse(async () => {
     assertProductRenderer(event);
-    if (isUpdatePage(event.sender.getURL())) await updates.check();
-    return null;
+    return isUpdatePage(event.sender.getURL()) ? await updates.check() : null;
   }, "Could not check for desktop updates."));
   ipcMain.handle(TALOS_IPC.updateInstall, (event, locale: unknown) => ipcResponse(async () => {
     assertProductRenderer(event);
