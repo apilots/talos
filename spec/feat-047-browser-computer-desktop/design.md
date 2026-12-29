@@ -1,6 +1,6 @@
 # 内置浏览器 MCP 与 Docker 远程桌面
 
-Status: implemented — 部分边界已被 [feat-050](../feat-050-desktop-browser-tabs/design.md)（Desktop 内嵌标签页）与 [refactor-056](../refactor-056-server-worker-boundary/design.md)（单节点 `talos-server` / `app-server` / `talos` 架构，退役 `talos-worker` 与 Managed Talo）取代；下文保留原始交付契约与协议边界，阅读时请以 `docs/architecture/` 与上述新 Spec 为准。
+Status: implemented — 部分边界已被 [feat-050](../feat-050-desktop-browser-tabs/design.md)（Desktop 内嵌标签页）与 [refactor-056](../archive/2026/refactor-056-server-worker-boundary/design.md)（单节点 `talos-server` / `app-server` / `talos` 架构，退役 `talos-worker` 与 Managed Talo）取代；下文保留原始交付契约与协议边界，阅读时请以 `docs/architecture/` 与上述新 Spec 为准。
 
 沿用历史 [Computer 与工作区](../archive/2026/feat-043-computer-workspace/design.md)、[分布式执行](../archive/2026/feat-042-distributed-agent-execution/design.md)、[客户端分层](../../docs/architecture/CLIENT_ARCHITECTURE.md)和[统一错误契约](../../docs/development/DEVELOPMENT.md#error-handling)。执行计划在仓库根忽略的 `IMPLEMENTATION_PLAN.md`；实际验证与 Review 记录在忽略的 `output/`，临时原型在忽略的 `design/browser-mcp/`。
 

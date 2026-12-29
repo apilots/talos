@@ -6,7 +6,7 @@
 
 ## Problem and decision
 
-One [Talos Computer](../refactor-056-server-worker-boundary/design.md) already runs a single [execution runtime](../../docs/architecture/RUNTIME_ARCHITECTURE.md). Today the directory named `agent/harness` contains the stateless `talos-agent` contracts and event pipeline. Stateful execution lives in `talos-service::turns`. Its [TurnService](https://github.com/apilots/talos/blob/5a60a587cd46fce9696c557ea2bdc6e97d4c0f76/talos-rs/crates/orchestration/service/src/turns/service.rs) also references product Sessions and Timeline. Moving the whole directory would reverse the Service dependency.
+One [Talos Computer](../archive/2026/refactor-056-server-worker-boundary/design.md) already runs a single [execution runtime](../../docs/architecture/RUNTIME_ARCHITECTURE.md). Today the directory named `agent/harness` contains the stateless `talos-agent` contracts and event pipeline. Stateful execution lives in `talos-service::turns`. Its [TurnService](https://github.com/apilots/talos/blob/5a60a587cd46fce9696c557ea2bdc6e97d4c0f76/talos-rs/crates/orchestration/service/src/turns/service.rs) also references product Sessions and Timeline. Moving the whole directory would reverse the Service dependency.
 
 Move the current `agent/harness` directory to `agent/core`, retaining the package name `talos-agent`. Extract the existing execution implementation into **`talos-harness`** at the vacated path. Keep one runtime, one queue and one admission path. Move code and its focused tests together. Delete the superseded implementation and forwarding code when callers switch.
 

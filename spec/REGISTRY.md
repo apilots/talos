@@ -19,13 +19,11 @@ Run `python3 scripts/check_spec_registry.py --next feat` to display the next fea
 | refactor-059 | [Agent Prompt Builder](refactor-059-agent-prompt-builder/design.md) | verified |
 | refactor-058 | [Extract the shared Agent Harness](refactor-058-harness-extraction/design.md) | active |
 | refactor-057 | [Connections cutover and one-time local upgrade](refactor-057-connections-cutover/design.md) | active |
-| refactor-056 | [Single-node Talos Server and Talos Connections](refactor-056-server-worker-boundary/design.md) | implemented |
 | refactor-055 | [ACP connection boundary](refactor-055-acp-connection-boundary/design.md) | draft |
 | refactor-054 | [One selected Computer per machine operation](refactor-054-selected-computer/design.md) | implemented |
 | feat-064 | [Personal Agents management](feat-064-personal-agents/design.md) | active |
 | feat-065 | [Third-party Agent Providers through ACP](feat-065-acp-harness/design.md) | draft |
 | feat-063 | [Session file access and composer placement](feat-063-session-preview-and-composer/design.md) | active |
-| feat-061 | [Worker tool PATH resolution](feat-061-worker-tool-path/design.md) | draft |
 | feat-060 | [Browser automation benchmarks](feat-060-browser-automation-benchmarks/design.md) | active |
 | feat-059 | [Phase two benchmark execution](feat-059-benchmark-execution/design.md) | active |
 | feat-058 | [Portable benchmark runs and official artifacts](feat-058-portable-benchmark-runs/design.md) | active |
@@ -57,4 +55,4 @@ Run `python3 scripts/check_spec_registry.py --next feat` to display the next fea
 The [archive](archive/) owns retired IDs.
 
 - May 8, 2026: archived implemented legacy designs `feat-001` through `feat-019`, `fix-001` through `fix-003`, and `refactor-001` through `refactor-017`.
-- December 29, 2026: archived retired Sync, Managed Talo, and pre-single-node Worker-split specs (`feat-042` through `feat-046`, `feat-054`, `feat-062`, `fix-007`, `refactor-046` through `refactor-053`) superseded by `refactor-056`.
+- December 29, 2026: archived retired Sync, Managed Talo, and Worker-era specs (`feat-042` through `feat-046`, `feat-054`, `feat-061`, `feat-062`, `fix-007`, `refactor-046` through `refactor-053`, and implemented `refactor-056`).
