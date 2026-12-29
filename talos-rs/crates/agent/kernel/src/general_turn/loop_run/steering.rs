@@ -4,14 +4,14 @@ use super::super::attachments;
 use super::*;
 
 pub(super) struct SteeringCandidate {
-    pending: Vec<(String, crate::UserInput)>,
+    ids: Vec<String>,
     baseline: Option<GeneralTurnLoopState>,
     notices: Vec<crate::ContextCompactionStreamData>,
 }
 
 impl SteeringCandidate {
     pub(super) fn is_empty(&self) -> bool {
-        self.pending.is_empty()
+        self.ids.is_empty()
     }
 
     pub(super) async fn prepare(
@@ -22,7 +22,7 @@ impl SteeringCandidate {
         provider: &dyn LlmProvider,
         instruction: Option<&ChatMessage>,
     ) -> TalosResult<(Self, bool)> {
-        let mut messages = take_running_messages(prepared, InputBoundary::BeforeModel).await?;
+        let (mut messages, _) = take_running_messages(prepared, InputBoundary::BeforeModel).await?;
         let mut received = false;
         loop {
             received |= !messages.is_empty();
@@ -60,7 +60,7 @@ impl SteeringCandidate {
                 if let Some(original) = baseline {
                     *state = original;
                     if pending_messages(prepared).await? != pending {
-                        messages =
+                        (messages, _) =
                             take_running_messages(prepared, InputBoundary::BeforeModel).await?;
                         continue;
                     }
@@ -69,11 +69,11 @@ impl SteeringCandidate {
                 return Err(error);
             }
             // New inbox deliveries during file I/O must precede the next request.
-            messages = take_running_messages(prepared, InputBoundary::BeforeModel).await?;
+            (messages, _) = take_running_messages(prepared, InputBoundary::BeforeModel).await?;
             if messages.is_empty() {
                 return Ok((
                     Self {
-                        pending,
+                        ids: pending.into_iter().map(|(id, _)| id).collect(),
                         baseline,
                         notices,
                     },
@@ -95,21 +95,16 @@ impl SteeringCandidate {
             return Ok(true);
         };
         // An initially empty snapshot must also be validated against late arrivals.
-        let ids = self
-            .pending
-            .iter()
-            .map(|(id, _)| id.clone())
-            .collect::<Vec<_>>();
-        if !source.dispatch(&ids, prepared.stream_tx.as_ref()).await? {
+        if !source
+            .dispatch(&self.ids, prepared.stream_tx.as_ref())
+            .await?
+        {
             if let Some(original) = self.baseline {
                 *state = original;
             }
             return Ok(false);
         }
         publish_notices(prepared, self.notices).await;
-        for (_, input) in self.pending {
-            emit_live_input_boundary(prepared, &input).await;
-        }
         Ok(true)
     }
 }
@@ -127,15 +122,6 @@ async fn publish_notices(
     }
 }
 
-pub(super) async fn take_final_messages(
-    prepared: &PreparedGeneralTurn,
-) -> TalosResult<(Vec<crate::UserInput>, bool)> {
-    match &prepared.inputs {
-        Some(inputs) => inputs.take_final().await,
-        None => Ok((Vec::new(), false)),
-    }
-}
-
 pub(super) async fn pending_messages(
     prepared: &PreparedGeneralTurn,
 ) -> TalosResult<Vec<(String, crate::UserInput)>> {
@@ -148,10 +134,10 @@ pub(super) async fn pending_messages(
 pub(super) async fn take_running_messages(
     prepared: &PreparedGeneralTurn,
     boundary: InputBoundary,
-) -> TalosResult<Vec<crate::UserInput>> {
+) -> TalosResult<(Vec<crate::UserInput>, bool)> {
     match &prepared.inputs {
         Some(inputs) => inputs.take(boundary).await,
-        None => Ok(Vec::new()),
+        None => Ok((Vec::new(), false)),
     }
 }
 
@@ -166,18 +152,14 @@ pub(super) async fn apply_running_messages(
             .as_ref()
             .ok_or_else(|| TalosError::internal("Missing Turn input provider"))?;
         let message = source.prepare(input).await?;
-        emit_live_input_boundary(prepared, &message.input).await;
+        emit_stream_event(
+            prepared.stream_tx.as_ref(),
+            AgentKernelEventPayload::UserInput(message.input.clone()),
+        )
+        .await;
         append_running_message(state, message);
     }
     Ok(())
-}
-
-async fn emit_live_input_boundary(prepared: &PreparedGeneralTurn, input: &crate::UserInput) {
-    emit_stream_event(
-        prepared.stream_tx.as_ref(),
-        AgentKernelEventPayload::UserInput(input.clone()),
-    )
-    .await;
 }
 
 fn append_running_message(state: &mut GeneralTurnLoopState, message: crate::ActiveTurnInput) {

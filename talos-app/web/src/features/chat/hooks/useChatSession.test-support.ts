@@ -124,7 +124,7 @@ export function resetChatSessionMocks() {
   mocks.createInitialTurnRequest.mockClear();
   mocks.activeTurnRefetch.mockClear();
   mocks.activeTurnQuery.mockClear();
-  mocks.sessionHistoryRefetch.mockClear();
+  mocks.sessionHistoryRefetch.mockReset();
   mocks.messageQueueStart.mockReset().mockResolvedValue(undefined);
   mocks.messageQueueAdd.mockReset().mockResolvedValue(undefined);
   mocks.submitTurnInput.mockReset().mockResolvedValue(undefined);

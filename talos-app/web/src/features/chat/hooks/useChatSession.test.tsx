@@ -232,51 +232,35 @@ describe("useChatSession", () => {
     expect(result.current.draft).toBe("");
   });
 
-  it("starts a new Turn only after a rejected Steer and confirmed completion of the exact target", async () => {
-    const identity = { sessionId: "session-1", turnId: "turn-1" };
-    mocks.activeTurn = { state: "running", identity };
-    mocks.submitTurnInput.mockRejectedValue(new TalosApiError({
-      code: AppProtocol.ErrorCode.ResourceNotFound, message: "Turn input is closed", localization: null,
-    }));
-    mocks.activeTurnRefetch.mockResolvedValueOnce({ isSuccess: true, data: { activeTurn: null, lastCompletedEventSeq: 9 } });
-    mocks.send.mockResolvedValueOnce(undefined);
-    mocks.sessionHistoryRefetch.mockResolvedValueOnce({ isSuccess: true, data: { data: [
-      { identity, completedEventSeq: 9, result: { status: "completed" } },
-    ] } });
-    const { result } = renderHook(() => useChatSession("session-1", 1, "steer"));
-    act(() => result.current.setDraft("Follow up"));
-    await act(() => result.current.sendTurn());
-    expect(mocks.send).toHaveBeenCalledExactlyOnceWith({ text: "Follow up", request: undefined });
-    expect(mocks.messageQueueAdd).not.toHaveBeenCalled();
-  });
-
   it.each([
-    ["turn-1", 9, "failed"], ["turn-2", 9, "completed"], ["turn-1", 8, "completed"],
-  ])("preserves the draft on a stale or unsuccessful terminal record (%s, %i, %s)", async (turnId, completedEventSeq, status) => {
+    { active: null, turnId: "turn-1", seq: 9, status: "completed", resend: true },
+    { active: "turn-2", turnId: "turn-1", seq: 9, status: "completed", resend: false },
+    { active: null, turnId: "turn-1", seq: 9, status: "failed", resend: false },
+    { active: null, turnId: "turn-2", seq: 9, status: "completed", resend: false },
+    { active: null, turnId: "turn-1", seq: 8, status: "completed", resend: false },
+  ])("routes a rejected Steer with active=$active and history=$turnId/$seq/$status", async ({ active, turnId, seq, status, resend }) => {
     const sessionId = "session-1";
     mocks.activeTurn = { state: "running", identity: { sessionId, turnId: "turn-1" } };
     const failure = new TalosApiError({ code: AppProtocol.ErrorCode.ResourceNotFound, message: "Closed", localization: null });
     mocks.submitTurnInput.mockRejectedValue(failure);
-    mocks.activeTurnRefetch.mockResolvedValueOnce({ isSuccess: true, data: { activeTurn: null, lastCompletedEventSeq: 9 } });
+    const activeTurn = active && { state: "running", identity: { sessionId, turnId: active } };
+    mocks.activeTurnRefetch.mockResolvedValueOnce({ isSuccess: true, data: { activeTurn, lastCompletedEventSeq: 9 } });
     mocks.sessionHistoryRefetch.mockResolvedValueOnce({ isSuccess: true, data: { data: [
-      { identity: { sessionId, turnId }, completedEventSeq, result: { status } },
+      { identity: { sessionId, turnId }, completedEventSeq: seq, result: { status } },
     ] } });
     const { result } = renderHook(() => useChatSession(sessionId, 1, "steer"));
     act(() => result.current.setDraft("Follow up"));
-    await expect(result.current.sendTurn()).rejects.toBe(failure);
-    expect(result.current.draft).toBe("Follow up");
-    expect(mocks.send).not.toHaveBeenCalled();
-    expect(mocks.messageQueueAdd).not.toHaveBeenCalled();
-  });
-
-  it("keeps the draft when the targeted Turn finishes before Steer is accepted", async () => {
-    mocks.activeTurn = { state: "running", identity: { sessionId: "session-1", turnId: "turn-1" } };
-    const failure = { code: AppProtocol.ErrorCode.ResourceNotFound };
-    mocks.submitTurnInput.mockRejectedValue(failure);
-    const { result } = renderHook(() => useChatSession("session-1", 1, "steer"));
-    act(() => result.current.setDraft("Keep this follow-up"));
-    await expect(result.current.sendTurn()).rejects.toBe(failure);
-    expect(result.current.draft).toBe("Keep this follow-up");
+    if (resend) {
+      mocks.send.mockResolvedValueOnce(undefined);
+      await act(() => result.current.sendTurn());
+      expect(mocks.send).toHaveBeenCalledExactlyOnceWith({ text: "Follow up", request: undefined });
+    } else {
+      await expect(result.current.sendTurn()).rejects.toBe(failure);
+      expect(result.current.draft).toBe("Follow up");
+      expect(mocks.send).not.toHaveBeenCalled();
+    }
+    expect(mocks.activeTurnRefetch).toHaveBeenCalledOnce();
+    expect(mocks.sessionHistoryRefetch).toHaveBeenCalledTimes(active ? 0 : 1);
     expect(mocks.messageQueueAdd).not.toHaveBeenCalled();
   });
 

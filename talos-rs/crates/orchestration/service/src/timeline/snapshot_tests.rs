@@ -149,30 +149,7 @@ async fn steering_snapshot_at_a_withdrawal_preserves_the_execution_sequence() {
         .await
         .unwrap()
         .unwrap();
-    let sequence = f.sequence + 1;
-    let input = agent_protocol::completed_agent_user_input(
-        &identity.turn_id,
-        "steer",
-        talos_agent_api::AgentUserInput {
-            content: vec![talos_agent_api::AgentUserContent::Text {
-                text: "later".into(),
-            }],
-        },
-        11,
-    )
-    .unwrap();
-    let command = agent_protocol::AgentExecutionCommand::Input {
-        params: Box::new(agent_protocol::AgentInputParams {
-            session_input: None,
-            agent_origin: None,
-            command: None,
-            provider_kind: scope.provider_kind,
-            bound_agent_id: scope.bound_agent_id.clone(),
-            identity: identity.clone(),
-            input: input.clone(),
-        }),
-    };
-    let mut checkpoint = f
+    let checkpoint = f
         .service
         .turn_checkpoint(
             &identity,
@@ -182,21 +159,9 @@ async fn steering_snapshot_at_a_withdrawal_preserves_the_execution_sequence() {
         )
         .await
         .unwrap();
-    checkpoint.last_sequence = sequence;
-    store
-        .admit(
-            &scope,
-            &command,
-            vec![AgentEvent {
-                identity: identity.clone(),
-                sequence,
-                occurred_at: 11,
-                payload: AgentEventPayload::SteeringSubmitted(input.clone()),
-            }],
-            &checkpoint,
-        )
-        .await
-        .unwrap();
+    let input =
+        talos_store::test_fixtures::admit_steer(&store, &scope, &identity, checkpoint, "steer")
+            .await;
     let before = f
         .service
         .read_active_turn(&identity.session_id)

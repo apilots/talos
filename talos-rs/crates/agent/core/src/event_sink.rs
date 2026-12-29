@@ -248,17 +248,10 @@ impl AgentEventPipeline {
         crate::event_admission::apply_user_message(&mut state.reducer, message)
     }
 
-    /// Reserve one User message while the runtime persists its admission facts.
+    /// Reserve a user message for immediate delivery or durable steering.
     ///
     /// Provider progress waits behind this reservation. Committing preserves
     /// the staged reducer state; dropping or aborting restores it.
-    pub async fn reserve_user_message(
-        &self,
-        message: AgentMessage,
-    ) -> AgentResult<(Vec<AgentEvent>, AgentEventReservation)> {
-        self.reserve_input(message, false).await
-    }
-
     pub async fn reserve_input(
         &self,
         message: AgentMessage,
@@ -432,11 +425,6 @@ pub struct AgentEventSink {
 }
 
 impl AgentEventSink {
-    pub(crate) async fn with_admission_barrier<T>(&self, take: impl FnOnce() -> T) -> T {
-        let _guard = self.inner.unreserved().await;
-        take()
-    }
-
     /// Start an Agent, Tool, or System message and return its scoped handle.
     pub async fn start_message(&self, role: AgentMessageRole) -> AgentResult<AgentMessageHandle> {
         if role == AgentMessageRole::User {

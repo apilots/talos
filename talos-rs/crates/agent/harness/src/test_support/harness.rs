@@ -326,10 +326,16 @@ impl AgentSession for FakeSession {
                     .map(|input| input.message_id)
                     .collect::<Vec<_>>();
                 assert!(!turn.events.dispatch_steering(&stale).await?);
-                let (raw, pending) = turn.input.drain_final(&turn.events).await?;
+                let (raw, pending) = turn
+                    .input
+                    .drain_admitted(&turn.events, talos_run_control::InputBoundary::FinalAnswer)
+                    .await?;
                 assert!(raw.is_empty() && pending);
                 assert!(turn.events.dispatch_steering(&["second".into()]).await?);
-                let (raw, pending) = turn.input.drain_final(&turn.events).await?;
+                let (raw, pending) = turn
+                    .input
+                    .drain_admitted(&turn.events, talos_run_control::InputBoundary::FinalAnswer)
+                    .await?;
                 assert!(raw.is_empty() && !pending);
                 self.provider.input_received.store(false, Ordering::Release);
                 self.provider.release.notified().await;

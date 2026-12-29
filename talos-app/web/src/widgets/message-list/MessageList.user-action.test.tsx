@@ -10,22 +10,28 @@ import { resetTalosClientFactory, setTalosClientFactory, type TalosWebClient } f
 describe("MessageList user actions", () => {
   afterEach(() => { cleanup(); resetTalosClientFactory(); });
 
-  it("withdraws only the selected steer and reports a delivery race without cancelling the Turn", async () => {
-    const withdrawInput = vi.fn().mockResolvedValue({ outcome: "alreadyDelivered" });
-    const cancel = vi.fn();
-    setTalosClientFactory(() => ({ turns: { withdrawInput }, sessions: { cancel } }) as unknown as TalosWebClient);
-    render(<MessageList emptyDetail="" emptyTitle="" blocks={["first", "second"].map(id => ({
+  it("retries withdrawal with the same ID and reports a delivery race", async () => {
+    const withdrawInput = vi.fn().mockRejectedValueOnce(new Error("Offline")).mockResolvedValue({ outcome: "alreadyDelivered" });
+    setTalosClientFactory(() => ({ turns: { withdrawInput } }) as unknown as TalosWebClient);
+    render(<MessageList emptyDetail="" emptyTitle="" blocks={["first", "second", "ended"].map(id => ({
       kind: "user", id, messageId: id, turnId: "turn", text: id, fileIds: [],
-      steering: { sessionId: "session", status: "pending" },
+      steering: { sessionId: "session", status: id === "ended" ? "undelivered" : "pending" },
     }))} />);
     expect(screen.getAllByText("Steering conversation")).toHaveLength(2);
-    fireEvent.keyDown(screen.getByRole("button", { name: "Actions for second" }), { key: "Enter" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Withdraw message" }));
-    expect(await screen.findByText("Already delivered. This message can no longer be withdrawn.")).toBeTruthy();
-    expect(withdrawInput).toHaveBeenCalledExactlyOnceWith({
+    expect(screen.queryByRole("button", { name: "Actions for ended" })).toBeNull();
+    const withdraw = async () => {
+      fireEvent.keyDown(screen.getByRole("button", { name: "Actions for second" }), { key: "Enter" });
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Withdraw message" }));
+    };
+    await withdraw();
+    await screen.findByText("Offline");
+    await withdraw();
+    await screen.findByText("Already delivered. This message can no longer be withdrawn.");
+    expect(withdrawInput).toHaveBeenCalledTimes(2);
+    expect(withdrawInput).toHaveBeenCalledWith({
       identity: { sessionId: "session", turnId: "turn" }, messageId: "second", clientRequestId: expect.any(String) as string,
     });
-    expect(cancel).not.toHaveBeenCalled();
+    expect(withdrawInput.mock.calls[1]).toEqual(withdrawInput.mock.calls[0]);
   });
 
   it("keeps the current thinking indicator above a pending steer", () => {

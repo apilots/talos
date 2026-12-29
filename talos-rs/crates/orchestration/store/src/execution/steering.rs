@@ -165,7 +165,7 @@ pub(super) async fn pending_in(
            AND a.turn_id=e.turn_id AND a.first_offset=e.event_offset
          JOIN timeline t ON t.execution_event_offset=e.event_offset
          WHERE e.session_id=?1 AND e.generation=?2 AND e.turn_id IN (SELECT value FROM json_each(?3))
-           AND e.event_kind='steeringSubmitted' AND t.event_seq<=?4
+           AND e.event_kind='steeringSubmitted' AND e.message_id IS NOT NULL AND t.event_seq<=?4
            AND NOT EXISTS (SELECT 1 FROM execution_events d JOIN timeline dt ON dt.execution_event_offset=d.event_offset
               WHERE d.session_id=e.session_id AND d.generation=e.generation AND d.turn_id=e.turn_id
                 AND d.message_id=e.message_id AND d.event_kind='messageCompleted' AND d.message_role='user' AND dt.event_seq<=?4)

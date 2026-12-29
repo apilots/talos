@@ -218,44 +218,8 @@ async fn withdraw_steer_uses_saved_session_identity_and_replays_the_receipt() {
         .unwrap()
         .unwrap();
     assert!(!scope.workspace.root.as_os_str().is_empty());
-    let input = agent_protocol::completed_agent_user_input(
-        &identity.turn_id,
-        "steer",
-        talos_agent_api::AgentUserInput {
-            content: vec![talos_agent_api::AgentUserContent::Text {
-                text: "later".into(),
-            }],
-        },
-        11,
-    )
-    .unwrap();
-    let command = agent_protocol::AgentExecutionCommand::Input {
-        params: Box::new(agent_protocol::AgentInputParams {
-            identity: identity.clone(),
-            provider_kind: scope.provider_kind,
-            bound_agent_id: None,
-            command: None,
-            agent_origin: None,
-            session_input: None,
-            input: input.clone(),
-        }),
-    };
-    let mut checkpoint = store.checkpoint(&identity).await.unwrap().unwrap();
-    checkpoint.last_sequence += 1;
-    store
-        .admit(
-            &scope,
-            &command,
-            vec![CanonicalAgentEvent {
-                identity: identity.clone(),
-                sequence: checkpoint.last_sequence,
-                occurred_at: 11,
-                payload: CanonicalAgentEventPayload::SteeringSubmitted(input),
-            }],
-            &checkpoint,
-        )
-        .await
-        .unwrap();
+    let checkpoint = store.checkpoint(&identity).await.unwrap().unwrap();
+    talos_store::test_fixtures::admit_steer(&store, &scope, &identity, checkpoint, "steer").await;
     let mut events = state.event_service.subscribe_live_events();
     let app = test_router(state);
     let body = serde_json::json!({"identity": identity, "messageId": "steer", "clientRequestId": "withdraw"}).to_string();

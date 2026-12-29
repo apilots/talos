@@ -24,7 +24,7 @@ pub use general_turn::{
 pub(crate) use general_turn::{
     run_general_turn_with_resume, GeneralTurnOutcome, GeneralTurnResult,
 };
-pub use input::{ActiveTurnInput, InputBoundary, ResolvedAttachment, TurnInputs, UserInput};
+pub use input::{ActiveTurnInput, ResolvedAttachment, TurnInputs, UserInput};
 pub use session::{
     InvocationSession, KernelTranscriptAuthPayload, KernelTranscriptCompactionPayload,
     KernelTranscriptEvent, KernelTranscriptPayload, KernelTranscriptService,
@@ -38,6 +38,7 @@ pub use session_context::{
     SessionPromptSummary, SessionToolExchangeContext, SessionToolExchangeOutcome,
     SessionToolResultContext,
 };
+pub use talos_run_control::InputBoundary;
 pub(crate) use tool_execution::{ToolExecutionInput, ToolExecutionOutput};
 pub(crate) use types::KernelRunItem;
 pub use types::{

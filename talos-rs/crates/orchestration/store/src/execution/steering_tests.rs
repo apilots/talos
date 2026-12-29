@@ -1,5 +1,5 @@
 use super::*;
-use crate::execution::test_fixtures::{checkpoint, command, event, session};
+use crate::execution::test_fixtures::{admit_steer, checkpoint, event, session};
 use crate::execution::tests::admitted_store;
 use talos_agent_api::{AgentEventPayload, AgentTurnRef};
 
@@ -16,25 +16,11 @@ async fn steering_withdrawal_and_dispatch_are_ordered_and_replayable() {
     let (_dir, store) = admitted_store().await;
     let scope = session();
     let turns = ["turn".to_owned()];
-    let mut inputs = vec![];
-    for (seq, id) in [(2, "a"), (3, "b")] {
-        let mut cmd = command();
-        let AgentExecutionCommand::Input { params } = &mut cmd else {
-            unreachable!()
-        };
-        params.input.message_id = id.into();
-        let message = params.input.clone();
-        inputs.push(message.clone());
-        store
-            .admit(
-                &scope,
-                &cmd,
-                vec![event(seq, AgentEventPayload::SteeringSubmitted(message))],
-                &checkpoint(seq),
-            )
-            .await
-            .unwrap();
-    }
+    let identity = AgentTurnRef::new("session", "turn");
+    let inputs = vec![
+        admit_steer(&store, &scope, &identity, checkpoint(1), "a").await,
+        admit_steer(&store, &scope, &identity, checkpoint(2), "b").await,
+    ];
     let pending = |through| store.pending_steering(&scope, &turns, through);
     assert_eq!(pending(i64::MAX).await.unwrap(), inputs);
     let mut other = scope.clone();

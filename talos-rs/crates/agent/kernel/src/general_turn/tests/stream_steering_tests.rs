@@ -1,19 +1,22 @@
 use super::*;
 
-// Publish both inputs between the first delta and model completion. Simulate a
-// concurrent withdrawal after preparing the candidate, before dispatch commits.
-#[derive(Debug, Default)]
+// Simulate withdrawals between final-answer admission and dispatch.
+#[derive(Debug)]
 struct Steering {
-    ids: Arc<std::sync::Mutex<Vec<String>>>,
+    ids: std::sync::Mutex<Option<Vec<String>>>,
     withdraw_all: bool,
     withdraw_on_compaction: bool,
-    calls: AtomicUsize,
 }
 
 #[async_trait]
 impl crate::TurnInputs for Steering {
-    async fn take(&self, _: crate::InputBoundary) -> TalosResult<Vec<UserInput>> {
-        Ok(vec![])
+    async fn take(&self, boundary: crate::InputBoundary) -> TalosResult<(Vec<UserInput>, bool)> {
+        let mut ids = self.ids.lock().unwrap();
+        let pending = boundary == crate::InputBoundary::FinalAnswer
+            && !ids
+                .get_or_insert_with(|| vec!["discard".into(), "keep".into()])
+                .is_empty();
+        Ok((vec![], pending))
     }
     async fn prepare(&self, input: UserInput) -> TalosResult<crate::ActiveTurnInput> {
         Ok(test_active_input(input))
@@ -23,6 +26,8 @@ impl crate::TurnInputs for Steering {
             .ids
             .lock()
             .unwrap()
+            .as_deref()
+            .unwrap_or_default()
             .iter()
             .map(|id| {
                 (
@@ -42,8 +47,7 @@ impl crate::TurnInputs for Steering {
     async fn set_compacting(&self, active: bool) {
         if active && self.withdraw_on_compaction {
             let mut ids = self.ids.lock().unwrap();
-            assert_eq!(ids.len(), 2);
-            ids.clear();
+            assert_eq!(ids.replace(vec![]).unwrap().len(), 2);
         }
     }
     async fn dispatch(
@@ -52,79 +56,35 @@ impl crate::TurnInputs for Steering {
         _: Option<&tokio::sync::mpsc::Sender<crate::AgentKernelEvent>>,
     ) -> TalosResult<bool> {
         let mut pending = self.ids.lock().unwrap();
-        assert_eq!(ids, pending.as_slice());
+        assert_eq!(ids, pending.as_deref().unwrap_or_default());
         if ids.len() == 2 {
             assert!(
                 !self.withdraw_on_compaction,
                 "oversized input should trigger trimming"
             );
-            pending.remove(0);
-            if self.withdraw_all {
-                pending.clear();
-            }
+            *pending = Some(if self.withdraw_all {
+                vec![]
+            } else {
+                vec!["keep".into()]
+            });
             return Ok(false);
         }
-        pending.clear();
+        if let Some(ids) = pending.as_mut() {
+            ids.clear();
+        }
         Ok(true)
     }
 }
 
-#[async_trait]
-impl LlmProvider for Steering {
-    fn name(&self) -> &str {
-        "steering"
-    }
-    fn default_model(&self) -> String {
-        self.name().into()
-    }
-    async fn chat(&self, _: ChatRequest) -> TalosResult<ChatResponse> {
-        unreachable!()
-    }
-    async fn stream(&self, _: ChatRequest) -> TalosResult<ChatStream> {
-        unreachable!()
-    }
-    async fn stream_model_blocks(&self, request: ChatRequest) -> TalosResult<ModelBlockStream> {
-        let round = self.calls.fetch_add(1, Ordering::SeqCst);
-        let (tx, rx) = mpsc::channel(1);
-        let ids = self.ids.clone();
-        tokio::spawn(async move {
-            let text = if round == 0 { "Fir" } else { "Updated" };
-            for (index, event) in answer_events(text, ModelOutputPhase::Unknown, None)
-                .into_iter()
-                .enumerate()
-            {
-                tx.send(Ok(event)).await.unwrap();
-                if round == 0 && index == 1 {
-                    // Capacity one guarantees the Kernel has received the first delta.
-                    let permit = tx.reserve().await.unwrap();
-                    *ids.lock().unwrap() = vec!["discard".into(), "keep".into()];
-                    permit.send(Ok(assistant_delta("assistant_text", "st")));
-                }
-            }
-        });
-        if round > 0 {
-            assert_eq!(round, 1);
-            assert!(!self.withdraw_all);
-            let messages: Vec<_> = request
-                .messages
-                .iter()
-                .map(|m| m.content.as_str())
-                .collect();
-            assert!(!messages.contains(&"discard"));
-            assert!(messages.ends_with(&["First", "keep"]), "{messages:?}");
-        }
-        Ok(ModelBlockStream::new(rx))
-    }
-}
-
 #[tokio::test]
-async fn steering_during_output_continues_the_same_turn_unless_all_inputs_are_withdrawn() {
+async fn withdrawal_rebuilds_the_candidate_or_finishes_without_an_extra_model_call() {
     for (withdraw_all, withdraw_on_compaction) in [(true, false), (false, false), (true, true)] {
-        let steering = Arc::new(Steering {
-            withdraw_all,
-            withdraw_on_compaction,
-            ..Default::default()
-        });
+        let provider = Arc::new(ScriptedModelBlockProvider::with_rounds(
+            "steering",
+            ["First", "Updated"]
+                .map(|text| answer_events(text, ModelOutputPhase::Unknown, None))
+                .into(),
+        ));
         let mut prepared = prepared_general_turn(
             "steering",
             "turn",
@@ -134,7 +94,11 @@ async fn steering_during_output_continues_the_same_turn_unless_all_inputs_are_wi
         );
         let (tx, mut rx) = mpsc::channel(64);
         prepared.stream_tx = Some(tx);
-        prepared.inputs = Some(steering.clone());
+        prepared.inputs = Some(Arc::new(Steering {
+            ids: Default::default(),
+            withdraw_all,
+            withdraw_on_compaction,
+        }));
         if withdraw_on_compaction {
             prepared.prompt_diagnostics.window_usage.window_resolved = true;
             prepared
@@ -144,30 +108,46 @@ async fn steering_during_output_continues_the_same_turn_unless_all_inputs_are_wi
         }
         let result = execute_general_turn_loop(
             prepared,
-            steering.clone(),
+            provider.clone(),
             Arc::new(ToolRegistry::new()),
             &AgentKernelConfig::default(),
         )
         .await
         .unwrap();
-        let mut delivered = vec![];
         while let Ok(event) = rx.try_recv() {
             assert!(
-                !matches!(event.payload, AgentKernelEventPayload::ContextCompaction(_)),
-                "withdrawal must discard speculative compaction notices"
+                !matches!(
+                    event.payload,
+                    AgentKernelEventPayload::ContextCompaction(_)
+                        | AgentKernelEventPayload::UserInput(_)
+                ),
+                "no speculative trim notices or duplicate user boundaries"
             );
-            if let AgentKernelEventPayload::UserInput(input) = event.payload {
-                delivered.push(input.text);
-            }
         }
+        let delivered: Vec<_> = result
+            .output_items
+            .iter()
+            .filter_map(|item| match item {
+                KernelRunItem::UserInput { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        let requests = provider.requests.lock().unwrap();
         if withdraw_all {
             assert_eq!(result.output_text, "First");
             assert!(delivered.is_empty());
-            assert_eq!(steering.calls.load(Ordering::SeqCst), 1);
+            assert_eq!(requests.len(), 1);
         } else {
             assert_eq!(result.output_text, "Updated");
             assert_eq!(delivered, ["keep"]);
-            assert_eq!(steering.calls.load(Ordering::SeqCst), 2);
+            assert_eq!(requests.len(), 2);
+            let messages: Vec<_> = requests[1]
+                .messages
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect();
+            assert!(!messages.contains(&"discard"));
+            assert!(messages.ends_with(&["First", "keep"]), "{messages:?}");
         }
     }
 }

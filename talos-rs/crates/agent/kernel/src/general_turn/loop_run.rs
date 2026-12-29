@@ -2,8 +2,7 @@ use super::*;
 use crate::InputBoundary;
 mod steering;
 use steering::{
-    apply_running_messages, pending_messages, take_final_messages, take_running_messages,
-    SteeringCandidate,
+    apply_running_messages, pending_messages, take_running_messages, SteeringCandidate,
 };
 
 #[cfg(test)]
@@ -114,7 +113,8 @@ pub async fn execute_general_turn_loop_with_policy(
             // A steer can disappear after a final answer while preparing its
             // continuation. Seal only when both inboxes are still empty.
             if let Some(answer) = previous_answer.take() {
-                let (late, has_pending) = take_final_messages(&prepared).await?;
+                let (late, has_pending) =
+                    take_running_messages(&prepared, InputBoundary::FinalAnswer).await?;
                 if !late.is_empty() {
                     apply_running_messages(&prepared, &mut state, late).await?;
                 } else if has_pending {
@@ -222,11 +222,13 @@ pub async fn execute_general_turn_loop_with_policy(
                 );
                 let (messages, has_pending) = if empty {
                     (
-                        take_running_messages(&prepared, InputBoundary::BeforeModel).await?,
+                        take_running_messages(&prepared, InputBoundary::BeforeModel)
+                            .await?
+                            .0,
                         !pending_messages(&prepared).await?.is_empty(),
                     )
                 } else {
-                    take_final_messages(&prepared).await?
+                    take_running_messages(&prepared, InputBoundary::FinalAnswer).await?
                 };
                 if empty && messages.is_empty() && !has_pending {
                     finalization = Some(if cause.is_some() {
@@ -317,9 +319,11 @@ pub async fn execute_general_turn_loop_with_policy(
     };
 
     if let Some(pending) = &mut state.pending_user_action {
-        pending
-            .deferred_inputs
-            .extend(take_running_messages(&prepared, InputBoundary::Waiting).await?);
+        pending.deferred_inputs.extend(
+            take_running_messages(&prepared, InputBoundary::Waiting)
+                .await?
+                .0,
+        );
         state.context.check_batch(pending)?;
         state.context.bind_tools(
             &prepared,

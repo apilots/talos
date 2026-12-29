@@ -449,8 +449,11 @@ async fn resumed_screenshots_share_request_limits_with_user_attachments() {
                 },
             )])
         }
-        async fn take(&self, _: crate::InputBoundary) -> TalosResult<Vec<crate::UserInput>> {
-            Ok(vec![])
+        async fn take(
+            &self,
+            _: crate::InputBoundary,
+        ) -> TalosResult<(Vec<crate::UserInput>, bool)> {
+            Ok((vec![], false))
         }
         async fn prepare(&self, input: crate::UserInput) -> TalosResult<crate::ActiveTurnInput> {
             let mut active = super::tests::test_active_input(input);
@@ -465,9 +468,6 @@ async fn resumed_screenshots_share_request_limits_with_user_attachments() {
         ) -> TalosResult<bool> {
             assert_eq!(ids, ["steer"]);
             Ok(true)
-        }
-        async fn take_final(&self) -> TalosResult<(Vec<crate::UserInput>, bool)> {
-            Ok((vec![], false))
         }
     }
     for (steer, image_bytes, expected) in [

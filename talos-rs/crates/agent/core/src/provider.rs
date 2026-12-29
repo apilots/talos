@@ -1,6 +1,6 @@
 use std::future::Future;
 
-use talos_run_control::{ActiveRunControl, Cancellation, RunTaskGroup};
+use talos_run_control::{ActiveRunControl, Cancellation, InputBoundary, RunTaskGroup};
 use talos_types::TokenUsage;
 use tokio::sync::mpsc;
 
@@ -191,48 +191,30 @@ pub struct SessionTurnInputReceiver {
 }
 
 impl SessionTurnInputReceiver {
-    /// Only seal a final answer when both the volatile and durable inboxes are empty.
-    pub async fn drain_final(
-        &mut self,
-        events: &AgentEventSink,
-    ) -> AgentResult<(Vec<SessionTurnInputDelivery>, bool)> {
-        events
-            .with_pending_barrier(|empty| {
-                let mut deliveries = Vec::new();
-                while let Ok(delivery) = self.receiver.try_recv() {
-                    deliveries.push(delivery);
-                }
-                if empty && deliveries.is_empty() {
-                    self.receiver.close();
-                }
-                (deliveries, !empty)
-            })
-            .await
-    }
-
     /// Create the bounded input channel shared by Harness and Provider.
     pub fn channel() -> (SessionTurnInputSender, Self) {
         let (sender, receiver) = mpsc::channel(SESSION_TURN_INPUT_CAPACITY);
         (SessionTurnInputSender { sender }, Self { receiver })
     }
 
-    /// Take a consistent prefix and optionally seal this invocation against
-    /// subsequent input. No attachment or model work runs under the lock.
+    /// At a final answer, seal only if both inboxes are empty under the admission lock.
     pub async fn drain_admitted(
         &mut self,
         events: &AgentEventSink,
-        close: impl FnOnce(bool) -> bool,
-    ) -> Vec<SessionTurnInputDelivery> {
+        boundary: InputBoundary,
+    ) -> AgentResult<(Vec<SessionTurnInputDelivery>, bool)> {
         events
-            .with_admission_barrier(|| {
+            .with_admission_barrier(boundary, |pending| {
                 let mut deliveries = Vec::new();
                 while let Ok(delivery) = self.receiver.try_recv() {
                     deliveries.push(delivery);
                 }
-                if close(deliveries.is_empty()) {
+                if boundary == InputBoundary::Waiting
+                    || (boundary == InputBoundary::FinalAnswer && !pending && deliveries.is_empty())
+                {
                     self.receiver.close();
                 }
-                deliveries
+                (deliveries, pending)
             })
             .await
     }

@@ -1,4 +1,5 @@
 use super::*;
+use talos_run_control::InputBoundary;
 
 impl AgentEventPipelineState {
     async fn pending(&self) -> AgentResult<Vec<AgentMessage>> {
@@ -24,13 +25,14 @@ impl AgentEventSink {
         self.inner.unreserved().await.pending().await
     }
 
-    pub(crate) async fn with_pending_barrier<T>(
+    pub(crate) async fn with_admission_barrier<T>(
         &self,
+        boundary: InputBoundary,
         take: impl FnOnce(bool) -> T,
     ) -> AgentResult<T> {
         let state = self.inner.unreserved().await;
-        let empty = state.pending().await?.is_empty();
-        Ok(take(empty))
+        let pending = boundary == InputBoundary::FinalAnswer && !state.pending().await?.is_empty();
+        Ok(take(pending))
     }
 
     /// Validate the prepared prefix under the admission barrier, then compare

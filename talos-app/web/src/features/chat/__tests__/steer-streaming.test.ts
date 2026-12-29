@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { applyStreamEvent, buildBlocksFromHistorySnapshot, clearInactiveTurnSnapshot, restoreActiveTurn } from "../stream-events";
 import { buildSessionBlocks } from "../hooks/useSessionBlocks";
+import { bindSubmissionAck } from "../hooks/rowIdentityLedger";
 import { useAppStore } from "@/shared/store/app-store";
 import { activeTurn, baseEvent, sessionHistory, turnCompleted, itemCompleted, itemStarted, textDelta, userInputStarted, withMessage } from "./streaming-fixtures";
 
@@ -18,8 +19,11 @@ describe("same-turn user input streaming", () => {
     };
     const a = steer("a");
     const b = steer("b");
+    const { ledger } = bindSubmissionAck(undefined, { clientMessageId: "local-b", messageId: b.messageId });
+    useAppStore.getState().setStreamMeta("sess-1", { rowIdentities: ledger });
     const snapshot = activeTurn({ pendingSteering: [a], lastSequence: 1, lastEventSeq: 1, lastEventId: "ev_1" });
     restoreActiveTurn("sess-1", snapshot);
+    expect(useAppStore.getState().streams["sess-1"].rowIdentities?.byMessageId[a.messageId]).toBeDefined();
     const rows = () => buildSessionBlocks({
       sessionId: "sess-1", streamState: useAppStore.getState().streams["sess-1"],
       history: buildBlocksFromHistorySnapshot(undefined), waitingResponseDetail: "", waitingResponseTitle: "",
@@ -27,7 +31,7 @@ describe("same-turn user input streaming", () => {
     }).filter(row => row.kind === "user");
     applyStreamEvent("sess-1", baseEvent({ type: "steeringSubmitted", data: b }, 2));
     expect(rows().map(row => row.steering?.status)).toEqual(["pending", "pending"]);
-    const before = rows()[1].id;
+    expect(rows()[1].rowKey).toBe("local-b");
     useAppStore.getState().setStreamError("sess-1", { code: "timeout", localization: null, message: "Stop timed out" });
     expect(rows().map(row => row.steering?.status)).toEqual(["pending", "pending"]);
     applyStreamEvent("sess-1", {
@@ -38,7 +42,7 @@ describe("same-turn user input streaming", () => {
     restoreActiveTurn("sess-1", snapshot);
     expect(rows().map(row => row.messageId)).toEqual([b.messageId]);
     applyStreamEvent("sess-1", baseEvent({ type: "messageCompleted", data: b }, 4));
-    expect(rows().map(row => [row.id, row.steering])).toEqual([[before, undefined]]);
+    expect(rows().map(row => [row.rowKey, row.steering])).toEqual([["local-b", undefined]]);
     applyStreamEvent("sess-1", baseEvent({ type: "steeringSubmitted", data: steer("c") }, 5));
     const turn = applyStreamEvent("sess-1", turnCompleted(6));
     expect(rows().at(-1)?.steering?.status).toBe("undelivered");
