@@ -659,7 +659,7 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
     assert_eq!(model_server.requests().len(), requests_after_title);
     // The successful title already settled s1. Exercise malformed paid title
     // replay on the other completed Session, which still needs its first title.
-    let failed_context = agent_protocol::AgentSessionContext {
+    let fallback_context = agent_protocol::AgentSessionContext {
         session_kind: talos_types::SessionKind::Standard,
         definition: None,
         provider_kind: talos_types::AgentProviderKind::Kernel,
@@ -669,28 +669,33 @@ async fn dream_maintenance_uses_bound_execution_policy_for_two_user_scopes() {
             .resolve_workspace("execution-only", "u2")
             .unwrap(),
     };
-    let failed_params = agent_protocol::AgentSessionTitleParams {
-        session: failed_context,
+    let fallback_params = agent_protocol::AgentSessionTitleParams {
+        session: fallback_context,
         identity: AgentTurnRef::new("s2", "turn-s2"),
         mode: agent_protocol::AgentSessionTitleMode::Generate,
     };
-    let failed = service
-        .generate_session_title(failed_params.clone())
+    let fallback = service
+        .generate_session_title(fallback_params.clone())
         .await
         .unwrap()
         .unwrap();
     assert_eq!(
-        service.generate_session_title(failed_params).await.unwrap(),
-        Some(failed.clone()),
+        service
+            .generate_session_title(fallback_params)
+            .await
+            .unwrap(),
+        Some(fallback.clone()),
         "Malformed paid title replay must retain the original execution result"
     );
     assert_eq!(model_server.requests().len(), requests_after_title + 1);
-    assert!(matches!(
-        failed.outcome,
-        agent_protocol::AgentSessionTitleOutcome::Failed { .. }
-    ));
+    assert_eq!(
+        fallback.outcome,
+        agent_protocol::AgentSessionTitleOutcome::Generated {
+            title: "remember u2".into(),
+        }
+    );
     assert!(
-        failed.model_usage.is_some(),
+        fallback.model_usage.is_some(),
         "Paid malformed title usage must remain replayable"
     );
     assert_eq!(
