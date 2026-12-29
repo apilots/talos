@@ -33,7 +33,7 @@ pub(crate) struct SessionService {
     pub(super) project_store: Arc<dyn ProjectStore>,
     pub(super) nodes: Option<crate::NodeAccess>,
     pub(super) environment: Option<Arc<dyn agent_protocol::NodeEnvironment>>,
-    pub(super) worktrees: Option<Arc<crate::workspace::WorktreeService>>,
+    pub(crate) worktrees: Option<Arc<crate::workspace::WorktreeService>>,
     pub(crate) execution_store: Option<Arc<talos_store::SqliteExecutionStore>>,
     pub(super) management_targets:
         Option<Arc<std::collections::HashSet<talos_agent::ProviderInstanceKey>>>,
@@ -154,7 +154,18 @@ impl SessionService {
         &self,
         record: &SessionRecord,
     ) -> TalosResult<Option<PathBuf>> {
-        if let Some(binding) = self.execution_worktree_binding(record).await? {
+        self.effective_directory(record, self.execution_worktree_binding(record).await?)
+            .await
+    }
+
+    // Preview verifies the checkout first. Turn admission keeps an unavailable
+    // checkout pinned so that Kernel can still chat without writing elsewhere.
+    async fn effective_directory(
+        &self,
+        record: &SessionRecord,
+        checkout: Option<talos_types::SessionWorktreeBinding>,
+    ) -> TalosResult<Option<PathBuf>> {
+        if let Some(binding) = checkout {
             return Ok(Some(binding.checkout_root));
         }
         self.resolve_unbound_directory(record).await
@@ -337,10 +348,10 @@ impl SessionService {
             Some(checkout) => Some(checkout),
             // Admission needs the persisted location, not permission to use it.
             // Keep stale paths pinned; checkout-dependent operations verify them separately.
-            None => match self.execution_worktree_snapshot(record).await? {
-                Some(binding) => Some(binding.checkout_root),
-                None => self.resolve_unbound_directory(record).await?,
-            },
+            None => {
+                self.effective_directory(record, self.execution_worktree_snapshot(record).await?)
+                    .await?
+            }
         };
         let model_selection = Self::persisted_model_selection(record)?.clone();
         let session_context = self.build_agent_session_context(&record.binding()).await?;
@@ -423,6 +434,7 @@ impl SessionService {
                 settings_changed: false,
             }));
         }
+        self.reject_pending_switch(&record.id).await?;
         let prepared = self.prepare_session_patch(record, patch).await?;
         self.commit_session_patch(prepared).await
     }

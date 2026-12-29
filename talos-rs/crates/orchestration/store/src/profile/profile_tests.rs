@@ -106,11 +106,18 @@ async fn model_call_usage_reuses_profile_aggregates_without_changing_session_cou
         .await
         .unwrap();
 
+    let mut missing = model_call("missing-request", TokenUsage::default());
+    missing.usage_available = false;
+    let missing = ProfileUsageUpdate::ModelCall(missing);
+    store.record_usage(missing.clone()).await.unwrap();
+    store.record_usage(missing).await.unwrap();
+
     let expected = TokenUsage {
         reasoning_tokens: Some(3),
         ..usage_with_cache(18, 5, 3, 6)
     };
     let summary = store.usage_summary("user-1").await.unwrap();
+    assert!(summary.usage_available);
     assert_eq!(summary.usage, expected);
     assert_eq!(summary.usage_session_count, 1);
     let daily = store
@@ -118,16 +125,18 @@ async fn model_call_usage_reuses_profile_aggregates_without_changing_session_cou
         .await
         .unwrap();
     assert_eq!(daily.len(), 1);
+    assert!(daily[0].usage_available);
     assert_eq!(daily[0].usage, expected);
     let models = store.model_usage("user-1", 2).await.unwrap();
     assert_eq!(models.len(), 1);
+    assert!(models[0].usage_available);
     assert_eq!(models[0].usage, expected);
     let kinds =
         sqlx::query_scalar::<_, String>("SELECT usage_kind FROM turn_usage ORDER BY id ASC")
             .fetch_all(store.storage.pool())
             .await
             .unwrap();
-    assert_eq!(kinds, ["turn", "dream", "dream"]);
+    assert_eq!(kinds, ["turn", "dream", "dream", "dream"]);
 }
 
 #[tokio::test]
@@ -292,15 +301,22 @@ async fn resume_without_new_usage_preserves_the_cumulative_snapshot() {
 }
 
 #[tokio::test]
-async fn turn_without_any_usage_remains_unavailable() {
+async fn turn_without_reported_usage_counts_as_zero() {
     let store = store().await;
     let mut terminal = update("request-2", StopReason::EndTurn, TokenUsage::default());
     terminal.usage_available = false;
     store.record_turn_usage(terminal).await.unwrap();
 
     let summary = store.usage_summary("user-1").await.unwrap();
-    assert_eq!(summary.usage, TokenUsage::default());
-    assert!(!summary.usage_available);
+    assert_eq!(summary.usage, usage_with_cache(0, 0, 0, 0));
+    assert!(summary.usage_available);
+    let counters: (i64, i64, bool) = sqlx::query_as(
+        "SELECT cache_creation_input_tokens, cache_read_input_tokens, usage_available FROM turn_usage",
+    )
+    .fetch_one(store.storage.pool())
+    .await
+    .unwrap();
+    assert_eq!(counters, (0, 0, false));
 }
 
 #[tokio::test]

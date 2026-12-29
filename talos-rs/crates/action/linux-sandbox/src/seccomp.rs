@@ -27,6 +27,9 @@ fn set_no_new_privs() -> Result<(), String> {
 fn restricted_network_filter() -> Result<BpfProgram, String> {
     let mut rules = BTreeMap::<i64, Vec<SeccompRule>>::new();
     for syscall in [
+        libc::SYS_mount,
+        libc::SYS_umount2,
+        libc::SYS_pivot_root,
         libc::SYS_ptrace,
         libc::SYS_process_vm_readv,
         libc::SYS_process_vm_writev,

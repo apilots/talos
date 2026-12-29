@@ -18,6 +18,10 @@ pub struct Adapter {
 }
 
 impl Adapter {
+    pub(crate) fn matches(&self, name: &str, version: &str) -> bool {
+        self.package == name && self.version == version
+    }
+
     fn directory(&self, home: &Path) -> PathBuf {
         home.join("tool-bin/acp")
             .join(self.command)

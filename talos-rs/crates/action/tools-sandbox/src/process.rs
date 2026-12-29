@@ -138,6 +138,16 @@ impl RunningToolProcess {
 }
 
 impl ToolSandboxPermit {
+    pub fn approved_worktree_gateway(
+        &self,
+    ) -> Option<talos_types::harness_gateway::HarnessGateway> {
+        let binding = self.binding().ok()?;
+        binding
+            .context
+            .approved_worktree
+            .then(|| binding.execution.manager().gateway.clone())
+    }
+
     pub fn spawn(
         &self,
         command: ToolProcessCommand,

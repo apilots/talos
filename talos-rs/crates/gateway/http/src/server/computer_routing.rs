@@ -71,7 +71,7 @@ pub(super) async fn route_computer_request(
     }
     if request
         .extensions()
-        .get::<super::auth::SystemArtifactPrincipal>()
+        .get::<super::auth::LocalSystemPrincipal>()
         .is_some()
     {
         if request.headers().contains_key("x-talos-computer") {

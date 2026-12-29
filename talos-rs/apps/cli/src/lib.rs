@@ -27,6 +27,15 @@ pub struct ApiCommand {
     command: Commands,
 }
 
+impl ApiCommand {
+    pub fn local_worktree(self) -> Option<talos_sdk::GitWorktreeRequest> {
+        match self.command {
+            Commands::Worktree(command) if self.gateway.is_none() => Some(command.into()),
+            _ => None,
+        }
+    }
+}
+
 pub fn parse(
     args: impl IntoIterator<Item = impl Into<std::ffi::OsString> + Clone>,
 ) -> Result<Mode, clap::Error> {
@@ -83,6 +92,9 @@ pub async fn run_api(
     out: &mut impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let result = match api.command {
+        Commands::Worktree(command) => {
+            serde_json::to_value(client.manage_git_worktree(command.into()).await?)?
+        }
         Commands::Swarm(command) => return swarm::execute(client, command, out).await,
         Commands::Plugin(command) => plugin::execute(client, command).await?,
         Commands::Models(cmd) => return execute_models_command(client, out, cmd).await,

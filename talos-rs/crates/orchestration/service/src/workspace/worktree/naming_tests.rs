@@ -78,7 +78,6 @@ async fn naming_runs_outside_lock_and_replay_uses_receipt_not_model_input() {
                 session_id: session.into(),
                 operation_id: session.into(),
                 directory: Some(repo.clone()),
-                caller: None,
                 command: WorktreeCommand::Place {
                     placement: GitPlacement::CreateWorktree {
                         branch_name: explicit.map(str::to_owned),
@@ -133,7 +132,6 @@ async fn rejected_create_worktree_skips_branch_name_generator_and_directory_crea
         session_id: "session-1".into(),
         operation_id: "op-rejected".into(),
         directory: Some(repo),
-        caller: None,
         command: WorktreeCommand::Place {
             placement: GitPlacement::CreateWorktree {
                 branch_name: None,

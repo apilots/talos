@@ -159,6 +159,12 @@ impl ApplicationHost {
                     talos_logging::report_error(&error);
                     continue;
                 }
+                if let Err(error) = service.recover_worktree_switches().await {
+                    talos_logging::report_error(&error);
+                }
+                if let Err(error) = service.recover_worktree_removals().await {
+                    talos_logging::report_error(&error);
+                }
                 if let Err(error) = service.recover_swarms().await {
                     talos_logging::report_error(&error);
                 }

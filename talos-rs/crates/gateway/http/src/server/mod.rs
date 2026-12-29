@@ -207,6 +207,10 @@ impl HttpServer {
 
     fn client_routes() -> Router<Arc<HttpApiState>> {
         Router::new()
+            .route(
+                "/v1/git/worktree/manage",
+                post(fs::manage_git_worktree_handler),
+            )
             .route("/v1/app/request", post(app_request::dispatch))
             .route(
                 "/v1/artifacts",
@@ -239,10 +243,6 @@ impl HttpServer {
                 get(read_directory_handler).post(create_directory_handler),
             )
             .route("/v1/git/checkout/read", post(fs::read_git_checkout_handler))
-            .route(
-                "/v1/git/worktree/manage",
-                post(fs::manage_git_worktree_handler),
-            )
             .merge(computers::routes())
             .merge(agents::routes())
             .route(

@@ -5,7 +5,7 @@ Jetpack Compose, coroutines and a Gradle project rooted here. No wrapper,
 manifest, application ID, signing configuration or minimum SDK is set yet.
 
 Follow the [mobile standard](../STANDARD.md), [client contract](../contracts/README.md)
-and [delivery gates](../../spec/feat-071-talos-mobile/design.md).
+and [delivery gates](../../spec/feat-072-talos-mobile/design.md).
 
 ## Engineering conventions
 

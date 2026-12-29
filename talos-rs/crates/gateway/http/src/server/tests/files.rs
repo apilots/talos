@@ -368,10 +368,8 @@ async fn preview_routes_deliver_browser_ranges_without_account_credentials_on_th
     );
 }
 
-#[tokio::test]
-async fn private_server_publication_is_immediately_readable_by_the_session_owner() {
-    let state = state_with_events(vec![events::turn_started("turn-publish")]).await;
-    let server = HttpServer::new(
+fn private_server(state: &HttpApiState) -> HttpServer {
+    HttpServer::new(
         state.gateway.clone(),
         state.app.clone(),
         state.event_service.clone(),
@@ -379,7 +377,69 @@ async fn private_server_publication_is_immediately_readable_by_the_session_owner
         test_config(),
         "127.0.0.1",
         0,
-    );
+    )
+}
+
+#[tokio::test]
+async fn private_server_worktree_requires_the_issuing_listener_and_no_routing_override() {
+    let state = state_with_events(vec![events::turn_started("turn-status")]).await;
+    let server = private_server(&state);
+    let token = crate::SystemToken::generate().unwrap();
+    let app = server.local_server_router("test-host", token.clone());
+    let route = "/v1/git/worktree/manage";
+    let request = |path: &str| {
+        let params = serde_json::json!({"action":"status","sessionId":"mock-session"});
+        let body = if path == route {
+            params
+        } else {
+            serde_json::json!({"method":"git/worktree/manage","params":params})
+        };
+        Request::builder()
+            .method("POST")
+            .uri(path)
+            .header(CONTENT_TYPE, "application/json")
+            .header("authorization", format!("Bearer {}", token.expose_secret()))
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    for router in [
+        server.router(),
+        server.local_router(),
+        server.local_server_router("test-host", crate::SystemToken::generate().unwrap()),
+    ] {
+        let response = router.oneshot(request(route)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+    for header in ["x-talos-computer", "x-talos-source-peer"] {
+        let mut req = request(route);
+        req.headers_mut().insert(header, "remote".parse().unwrap());
+        let response = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+    let response = app
+        .clone()
+        .oneshot(request("/v1/app/request"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    for invalid in [
+        serde_json::json!({"action":"remove", "sessionId":"mock-session"}),
+        serde_json::json!({"action":"status", "sessionId":"mock-session", "computerId":"remote"}),
+    ] {
+        let mut req = request(route);
+        *req.body_mut() = Body::from(invalid.to_string());
+        let response = app.clone().oneshot(req).await.unwrap();
+        assert!(response.status().is_client_error());
+    }
+    let response = app.oneshot(request(route)).await.unwrap();
+    let result: talos_types::GitWorktreeResponse = response_success_json(response).await;
+    assert!(result.checkout.is_none());
+}
+
+#[tokio::test]
+async fn private_server_publication_is_immediately_readable_by_the_session_owner() {
+    let state = state_with_events(vec![events::turn_started("turn-publish")]).await;
+    let server = private_server(&state);
     let mut image = b"\x89PNG\r\n\x1a\n".to_vec();
     image.resize(2 * 1024 * 1024 + 1, 0);
     let submit = async || {

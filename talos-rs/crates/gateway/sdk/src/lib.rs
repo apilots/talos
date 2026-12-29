@@ -28,7 +28,7 @@ mod connection;
 mod contract;
 mod login;
 pub use connection::{
-    connect_gateway, GatewayClientConfig, GatewayToken, LocalGatewayRegistration,
+    connect_gateway, connect_harness, GatewayClientConfig, GatewayToken, LocalGatewayRegistration,
 };
 pub use talos_types::swarm::{
     SwarmBoardListRequest, SwarmDecideRequest, SwarmGetRequest, SwarmListRequest,

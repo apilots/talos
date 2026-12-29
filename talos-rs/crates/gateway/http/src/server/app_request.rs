@@ -23,7 +23,7 @@ impl super::HttpServer {
     }
 
     /// Profile-local router for a Talos Server host, permitting its ephemeral
-    /// system bearer token exclusively on `POST /v1/artifacts`.
+    /// system bearer only for artifact publication and Session worktree management.
     pub fn local_server_router(
         &self,
         host_id: impl Into<String>,

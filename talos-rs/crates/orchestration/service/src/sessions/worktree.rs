@@ -8,6 +8,18 @@ use talos_types::{
 };
 
 impl SessionService {
+    pub(crate) async fn reject_pending_switch(&self, id: &str) -> TalosResult<()> {
+        if let Some(store) = &self.execution_store {
+            if store.pending_switch(id).await?.is_some() {
+                return Err(TalosError::new(
+                    ErrorCode::ActiveTurnRunning,
+                    "A worktree switch is settling.",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) async fn worktree_updates(
         &self,
         record: &SessionRecord,
@@ -41,7 +53,6 @@ impl SessionService {
                         .map(agent_protocol::placement_text_blocks)
                         .unwrap_or_default(),
                     directory,
-                    caller: None,
                     command,
                 },
             )
@@ -74,8 +85,18 @@ impl SessionService {
         record: &SessionRecord,
         command: WorktreeCommand,
     ) -> TalosResult<WorktreeResult> {
+        self.worktree_result_for_operation(record, command, uuid::Uuid::new_v4().to_string())
+            .await
+    }
+
+    pub(crate) async fn worktree_result_for_operation(
+        &self,
+        record: &SessionRecord,
+        command: WorktreeCommand,
+        operation_id: String,
+    ) -> TalosResult<WorktreeResult> {
         let mut updates = self
-            .worktree_updates(record, command, uuid::Uuid::new_v4().to_string(), None)
+            .worktree_updates(record, command, operation_id, None)
             .await?;
         while let Some(update) = updates.next().await {
             if let WorktreeUpdate::Completed(result) = update? {

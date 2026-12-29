@@ -18,6 +18,9 @@ export type { DesktopMediaFrame, DesktopStreamOpen, DesktopStreamSend, DesktopSt
 import type { FilePreviewDocument, FilePreviewDocumentUnavailable, FilePreviewSource, FilePreviewMetadata, FilePreviewPrepareRequest, FilePreviewDescriptor, FilePreviewReadRequest, FilePreviewContent, FilePreviewCloseRequest, FilePreviewCloseResponse } from "./file-preview";
 export type { FilePreviewDocument, FilePreviewDocumentUnavailable, FilePreviewSource, FilePreviewMetadata, FilePreviewPrepareRequest, FilePreviewDescriptor, FilePreviewReadRequest, FilePreviewContent, FilePreviewCloseRequest, FilePreviewCloseResponse };
 
+import type { NativeWorktreeRecovery, WorktreeSwitch, WorktreeSwitchState, WorktreeSwitchStatus, GitWorktreeRequest, GitWorktreeRemovalState, GitWorktreeRemoval, GitWorktreeResponse, WorktreeEntry, GitCheckoutRequest, GitCheckoutSource, GitCheckoutResponse, GitCheckoutContext, GitBranchRef, GitBranchKind } from "./git";
+export type { NativeWorktreeRecovery, WorktreeSwitch, WorktreeSwitchState, WorktreeSwitchStatus, GitWorktreeRequest, GitWorktreeRemovalState, GitWorktreeRemoval, GitWorktreeResponse, WorktreeEntry, GitCheckoutRequest, GitCheckoutSource, GitCheckoutResponse, GitCheckoutContext, GitBranchRef, GitBranchKind };
+
 import type { AgentPath, AgentTurnRef, SubagentRef, SubagentSpawnResult, SendMessageResult, SubagentOutcome, SubagentUpdateKind, SubagentUpdate, SubagentSnapshot, AgentTreeNode, AgentTreeSnapshot, SessionSubagentsRequest, SessionSubagentsResponse, SessionSubagent, SessionSubagentStatus, CollaborationToolResult } from "./subagents";
 export type { AgentPath, AgentTurnRef, SubagentRef, SubagentSpawnResult, SendMessageResult, SubagentOutcome, SubagentUpdateKind, SubagentUpdate, SubagentSnapshot, AgentTreeNode, AgentTreeSnapshot, SessionSubagentsRequest, SessionSubagentsResponse, SessionSubagent, SessionSubagentStatus, CollaborationToolResult };
 
@@ -434,32 +437,6 @@ export type ProjectStatusState = "available" | "missing" | "not_directory" | "pe
 export type ProjectUnavailableReason = "path_not_found" | "not_directory" | "permission_denied" | "nodeUnavailable";
 
 export type ProjectPatch = { name?: string, };
-
-export type GitWorktreeRequest = { "action": "status", sessionId: string, } | { "action": "list", sessionId: string, } | { "action": "rebind", sessionId: string, checkout: string, } | { "action": "unbind", sessionId: string, };
-
-export type GitWorktreeResponse = { checkout: string | null, unavailable: boolean, worktrees: Array<WorktreeEntry>, };
-
-export type WorktreeEntry = { checkout: string, branch: string | null, sessionId: string | null, };
-
-export type GitCheckoutRequest = { source: GitCheckoutSource, };
-
-export type GitCheckoutSource = { "kind": "project", projectId: string, } | { "kind": "session", sessionId: string, };
-
-export type GitCheckoutResponse = { checkout: GitCheckoutContext | null, };
-
-export type GitCheckoutContext = { checkoutRoot: string,
-/**
- * Fully qualified current branch. A detached checkout has no branch.
- */
-currentBranch: string | null, branches: Array<GitBranchRef>, };
-
-export type GitBranchRef = {
-/**
- * Full ref accepted by Git placement, such as refs/heads/main.
- */
-fullRef: string, name: string, kind: GitBranchKind, };
-
-export type GitBranchKind = "local" | "remoteTracking";
 
 export type FsDirectoryReadRequest = {
 /**

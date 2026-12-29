@@ -4,9 +4,7 @@ mod worktree_control;
 pub use session_control::{
     SessionControl, SessionListFuture, SessionReadFuture, SessionSendFuture,
 };
-pub use worktree_control::{
-    CheckoutFuture, CheckoutSnapshot, WorktreeControl, WorktreeUpdateStream,
-};
+pub use worktree_control::{CheckoutFuture, CheckoutSnapshot, WorktreeControl};
 mod image;
 pub use automation_control::{AutomationControl, AutomationControlFuture};
 pub use image::ToolImageStore;
@@ -109,7 +107,6 @@ pub mod tools {
     pub mod user_workspace_memory_update;
     pub mod web_fetch;
     pub mod web_search;
-    pub mod worktree;
     pub mod write;
 }
 
@@ -148,7 +145,6 @@ pub fn register_core_local_tools(registry: &ToolRegistry) {
     registry.register(Arc::new(AskUserQuestionTool));
     registry.register(Arc::new(AskUserFormTool));
     registry.register(Arc::new(AutomationTool));
-    registry.register(Arc::new(tools::worktree::WorktreeTool));
 }
 
 pub fn register_network_tools(registry: &ToolRegistry) {

@@ -60,7 +60,6 @@ fn build_prompt_builder<'a>(
         .session_prompt_context(session_id, session_prompt_context)
         .model_info(selected_model_info)
         .session_environment(session_environment)
-        .project_root(project_root)
         .session_continuity(session_continuity)
         .user_workspace_memory(user_workspace_memory)
         .dynamic_trim_policy(dynamic_trim_policy)
@@ -74,10 +73,12 @@ fn build_prompt_builder<'a>(
     })?;
     let mut provider = LocalSkillProvider::new(roots);
     if skill_options.publication_available {
-        provider = provider.with_publication_target(session_id);
+        provider = provider
+            .with_publication_target(session_id)
+            .with_worktree(LocalSkillProvider::git_directory(project_root.as_deref()));
     }
     let provider = std::sync::Arc::new(provider);
-    builder = builder.skills(
+    builder = builder.project_root(project_root).skills(
         provider,
         SkillPromptRequest {
             text: input.to_string(),

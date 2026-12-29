@@ -710,20 +710,10 @@ fn unconfigured_catalog_identifies_the_missing_default_model() {
 
 #[test]
 fn worktree_schema_matches_wire_field_names() {
-    let schema = serde_json::to_value(schemars::schema_for!(WorktreeAction)).unwrap();
-    let branch = schema["oneOf"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .flat_map(|variant| variant["properties"].as_object().unwrap().keys())
-        .find(|key| key.starts_with("branch"))
-        .unwrap();
-    let args = serde_json::json!({"action":"create", (branch):"fix-login"});
-    serde_json::from_value::<WorktreeAction>(args).unwrap();
     for (schema, fields) in [
         (
-            schemars::schema_for!(WorktreeAction),
-            &["branchName", "baseRef", "deleteBranch"][..],
+            schemars::schema_for!(WorktreeSwitch),
+            &["branchName", "baseRef"][..],
         ),
         (
             schemars::schema_for!(GitPlacement),
@@ -731,7 +721,13 @@ fn worktree_schema_matches_wire_field_names() {
         ),
         (
             schemars::schema_for!(GitWorktreeRequest),
-            &["sessionId"][..],
+            &[
+                "sessionId",
+                "branchName",
+                "baseRef",
+                "mergedInto",
+                "operationId",
+            ][..],
         ),
     ] {
         let json = serde_json::to_value(schema).unwrap();

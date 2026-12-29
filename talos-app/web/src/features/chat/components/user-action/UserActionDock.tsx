@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { UserActionPanel } from "./UserActionPanel";
 
 interface UserActionDockProps {
+  permissionBadge?: string;
   action?: PendingUserAction;
   disabled?: boolean;
   error?: string;
@@ -13,6 +14,7 @@ interface UserActionDockProps {
 }
 
 export function UserActionDock({
+  permissionBadge,
   action,
   disabled = false,
   error,
@@ -56,6 +58,7 @@ export function UserActionDock({
       ) : null}
       <div className={isCollapsed ? "hidden" : undefined}>
         <UserActionPanel
+          permissionBadge={permissionBadge}
           action={action}
           disabled={disabled}
           error={error}

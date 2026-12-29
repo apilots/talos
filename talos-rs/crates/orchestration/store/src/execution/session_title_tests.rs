@@ -76,31 +76,33 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
             42,
         )),
     };
-    {
-        let mut writer = store.pool.begin().await.unwrap();
-        sqlx::query("UPDATE sessions SET generation=generation WHERE session_key=?")
-            .bind("session")
-            .execute(&mut *writer)
-            .await
-            .unwrap();
-        let save = store.save_session_title(&params, &result);
-        tokio::pin!(save);
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(100), &mut save)
-                .await
-                .is_err(),
-            "A concurrent writer must serialize before title binding reads"
-        );
-        writer.commit().await.unwrap();
-        save.await.unwrap();
-    }
+    // Fail only accounting. The committed title must still be available after restart.
+    sqlx::query("CREATE TRIGGER reject_usage BEFORE INSERT ON turn_usage BEGIN SELECT RAISE(FAIL,'usage unavailable'); END")
+        .execute(&store.pool).await.unwrap();
+    let error = behind_writer(&store, store.save_session_title(&params, &result))
+        .await
+        .unwrap_err();
+    assert!(error.is_code(ErrorCode::InternalError));
+    sqlx::query("DROP TRIGGER reject_usage")
+        .execute(&store.pool)
+        .await
+        .unwrap();
     store.pool.close().await;
     let store = SqliteExecutionStore::open(&path).await.unwrap();
     assert!(!store.needs_session_title(&params).await.unwrap());
-    assert_eq!(
-        store.read_session_title(&params).await.unwrap(),
-        Some(result)
-    );
+    let replay = behind_writer(&store, store.read_session_title(&params))
+        .await
+        .unwrap();
+    assert_eq!(replay, Some(result));
+    assert_eq!(store.read_session_title(&params).await.unwrap(), replay);
+    let tokens: Vec<i64> = sqlx::query_scalar(
+        "SELECT total_tokens FROM turn_usage WHERE usage_kind='title' AND last_request_id=?",
+    )
+    .bind("execution-title-call")
+    .fetch_all(&store.pool)
+    .await
+    .unwrap();
+    assert_eq!(tokens, vec![3]);
     let mut other = params.clone();
     other.session.workspace.user_id = "other".into();
     assert!(store
@@ -136,6 +138,24 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
+}
+
+async fn behind_writer<T: std::fmt::Debug>(
+    store: &SqliteExecutionStore,
+    operation: impl std::future::Future<Output = TalosResult<T>>,
+) -> TalosResult<T> {
+    let mut writer = store.pool.begin().await.unwrap();
+    SqliteExecutionStore::reserve_writer_binding(&mut writer, &session())
+        .await
+        .unwrap();
+    tokio::pin!(operation);
+    let early = tokio::time::timeout(std::time::Duration::from_millis(100), &mut operation).await;
+    assert!(
+        early.is_err(),
+        "Title operation finished while the writer was held: {early:?}"
+    );
+    writer.commit().await.unwrap();
+    operation.await
 }
 
 async fn register_session(
@@ -179,4 +199,44 @@ async fn user_title_suppresses_generation_without_a_retained_result() {
     finish_turn(&store, &session(), "turn", 2).await;
     assert!(store.read_session_title(&params).await.unwrap().is_none());
     assert!(!store.needs_session_title(&params).await.unwrap());
+}
+
+#[tokio::test]
+async fn concurrent_title_saves_retain_each_result_and_record_each_call_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = SqliteExecutionStore::open(&directory.path().join("titles.db"))
+        .await
+        .unwrap();
+    let sessions = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let mut scopes = Vec::new();
+    for id in sessions {
+        let scope = test_fixtures::start(&store, id, None, 1).await;
+        finish_turn(&store, &scope, "turn", 2).await;
+        scopes.push(scope);
+    }
+    let save = async |scope: AgentSessionContext| {
+        let id = &scope.session_id;
+        let result = agent_protocol::AgentSessionTitleResult {
+            outcome: agent_protocol::AgentSessionTitleOutcome::Generated { title: id.clone() },
+            model_usage: Some(test_model_usage(id, "target", "inner", 42)),
+        };
+        let params = agent_protocol::AgentSessionTitleParams {
+            mode: agent_protocol::AgentSessionTitleMode::Generate,
+            identity: AgentTurnRef::new(id, "turn"),
+            session: scope,
+        };
+        store.save_session_title(&params, &result).await.unwrap();
+    };
+    futures_util::future::join_all(scopes.into_iter().map(save)).await;
+    // Reading through read_session_title would repair missing usage.
+    let retained: Vec<String> = sqlx::query_scalar(
+        "SELECT t.session_id FROM session_title_results t JOIN turn_usage u
+         ON u.session_id=t.session_id AND u.last_request_id=t.session_id
+         WHERE u.usage_kind='title' AND u.total_tokens=3
+         AND json_extract(t.result_json,'$.outcome.title')=t.session_id ORDER BY t.session_id",
+    )
+    .fetch_all(&store.pool)
+    .await
+    .unwrap();
+    assert_eq!(retained, sessions);
 }

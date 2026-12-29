@@ -14,6 +14,11 @@ export const composerResources = {
     providerFullAccessConfirmation: "Full access removes sandbox restrictions for chats that inherit this provider’s defaults on this computer. Continue?",
     fullAccessConfirmation: "Full access removes sandbox restrictions for this session. Continue?",
     worktree: {
+      freshContext: "The agent could not continue its previous conversation. Keep the visible chat history and start a fresh agent context on your next message?",
+      removeTitle: "Remove this worktree and keep its branch?",
+      removeDescription: "{{path}}\n{{branch}} ({{head}})\nMerged into {{ref}} ({{commit}})",
+      removeOnce: "Remove worktree",
+      removeFailed: "Could not remove the worktree. Check its status before retrying.",
       unavailable: "Worktree unavailable: {{path}}",
       rebind: "Rebind",
       unbind: "Unbind",
@@ -214,6 +219,11 @@ export const composerResources = {
     providerFullAccessConfirmation: "完全访问将移除这台电脑上使用此提供方默认设置的对话的沙箱限制，是否继续？",
     fullAccessConfirmation: "Full access 将移除此会话的沙箱限制，是否继续？",
     worktree: {
+      freshContext: "无法延续原有 Agent 上下文。是否保留聊天记录，并在下次发送消息时使用全新的 Agent 上下文？",
+      removeTitle: "删除此工作树并保留分支？",
+      removeDescription: "{{path}}\n{{branch}}（{{head}}）\n已合入 {{ref}}（{{commit}}）",
+      removeOnce: "删除工作树",
+      removeFailed: "无法删除工作树，请检查状态后重试。",
       unavailable: "工作树不可用：{{path}}",
       rebind: "重新绑定",
       unbind: "解除绑定",

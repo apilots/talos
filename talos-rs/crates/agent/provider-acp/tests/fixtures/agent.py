@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 
 log_path = Path(sys.argv[1])
+move_enabled = "--worktree-fork" in sys.argv
 sessions = {}
 active = set()
 pending_permissions = {}
@@ -13,6 +14,8 @@ late_echo_prompts = {}
 failed_imports = set()
 held_replay = None
 held_close = None
+held_cancel = None
+background_jobs = [{"type": "terminal", "terminalId": "term-1"}, {"type": "tool_call", "toolCallId": "job-1"}]
 close_policy = {}
 probe_count = log_path.with_suffix(".probes")
 
@@ -134,13 +137,18 @@ for line in sys.stdin:
     params = request.get("params", {})
     log({"method": method, "params": params})
     if method == "initialize":
-        respond(request, {"protocolVersion": 2, "info": {"name": "talos-acp-fixture", "version": "1"},
+        respond(request, {"protocolVersion": 2, "info": ({"name": "@agentclientprotocol/codex-acp", "version": "2.14.1"} if move_enabled else {"name": "talos-acp-fixture", "version": "1"}),
                           "capabilities": {"auth": {"status": {}}, "quota": {}, "session": {"prompt": {"image": {}, "audio": {}, "embeddedContext": {}}, "options": {}, "fork": {}, "systemPrompt": {}}}})
     elif method == "auth/status":
         signal = log_path.with_suffix(".signal")
         value = signal.read_text() if signal.exists() else None
         if value:
             signal.unlink()
+        if value == "finish-cancel":
+            assert held_cancel is not None
+            update(held_cancel, {"sessionUpdate": "state_update", "state": "idle",
+                                 "stopReason": "cancelled", "background": background_jobs})
+            held_cancel = None
         if value == "flood-replay":
             for _ in range(300):
                 text(held_replay["params"]["sessionId"], "earlier", "late")
@@ -192,12 +200,14 @@ for line in sys.stdin:
         respond(request, {"sessionId": session_id, "configOptions": options(session_id), "availableCommands": cmds})
     elif method == "session/fork":
         source = sessions[params["sessionId"]]
-        assert params["cwd"] == source["cwd"]
+        assert move_enabled or params["cwd"] == source["cwd"]
         boundary = next(i for i, (mid, _) in enumerate(source["history"]) if "after-" + mid == params["cursorId"])
         session_id = allocate()
-        sessions[session_id] = {**source, "history": source["history"][:boundary + 1]}
+        sessions[session_id] = {**source, "cwd": params["cwd"], "history": source["history"][:boundary + 1]}
         active.add(session_id)
         persist()
+        if move_enabled and log_path.with_suffix(".interrupt").exists():
+            sys.exit(0)
         cmds = [] if "--no-compact" in sys.argv else [{"type": "command", "name": "compact", "description": "Compact context"}]
         respond(request, {"sessionId": session_id, "configOptions": options(session_id), "availableCommands": cmds})
     elif method == "session/resume":
@@ -211,7 +221,7 @@ for line in sys.stdin:
         # A resumed native session can retain a long transcript independently of
         # Talos canonical history. Ordinary resume must not import that transcript.
         history = sessions[session_id]["history"]
-        if len(history) <= 256:
+        if not move_enabled and len(history) <= 256:
             history.extend([["retained-" + str(index), "retained native history"] for index in range(300)])
             persist()
         replay_from = params.get("replayFrom")
@@ -299,6 +309,17 @@ for line in sys.stdin:
         if value != "fast":
             respond(request, {"messageId": user_id})
         update(session_id, {"sessionUpdate": "user_message", "messageId": user_id, "content": prompt})
+        if value in ("cancel-with-background", "continue-with-background"):
+            update(session_id, {"sessionUpdate": "state_update", "state": "running", "background": background_jobs})
+            if value == "cancel-with-background":
+                held_cancel = session_id
+                text(session_id, message_id, "waiting for cancellation")
+            else:
+                update(session_id, {"sessionUpdate": "terminal_output_chunk", "terminalId": "term-1", "data": "ZA=="})
+                text(session_id, message_id, "continued")
+                update(session_id, {"sessionUpdate": "state_update", "state": "idle",
+                                    "stopReason": "end_turn", "background": background_jobs})
+            continue
         update(session_id, {"sessionUpdate": "state_update", "state": "running", "background": []})
         if value == "bad-mime":
             failed_imports.add(session_id)
@@ -423,8 +444,7 @@ for line in sys.stdin:
             text(session_id, message_id, "started")
             update(session_id, {"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn",
                                 "usage": {"totalTokens": 10, "inputTokens": 6, "outputTokens": 4},
-                                "background": [{"type": "terminal", "terminalId": "term-1"},
-                                               {"type": "tool_call", "toolCallId": "job-1"}]})
+                                "background": background_jobs})
             update(session_id, {"sessionUpdate": "terminal_output_chunk", "terminalId": "term-1", "data": "Yg=="})
             continue
         if value == "snapshot":
@@ -463,6 +483,9 @@ for line in sys.stdin:
     elif method == "session/cancel":
         session_id = params["sessionId"]
         assert session_id in active, request
+        if session_id == held_cancel:
+            update(session_id, {"sessionUpdate": "terminal_output_chunk", "terminalId": "term-1", "data": "Yw=="})
+            continue
         if session_id in failed_imports:
             # Defer cancellation until the fixture explicitly releases it.
             continue

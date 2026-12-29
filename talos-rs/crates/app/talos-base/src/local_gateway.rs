@@ -89,11 +89,68 @@ pub(super) async fn attach(host: &Arc<ApplicationHost>, host_id: &str, stop: &Ca
                     port,
                     token,
                 );
+                execution
+                    .harness_gateway
+                    .install_worktree_handler(|gateway, args, session| {
+                        Box::pin(run_worktree(gateway, args, session))
+                    });
             }
             host.local_gateway.install(task).await;
         }
         Err(error) => talos_logging::report_error(&error),
     }
+}
+
+// Only the original, approved arguments reach this parser. Never use a child
+// process's stdout to select a Gateway, operation, or target Session.
+fn local_worktree(
+    args: Vec<String>,
+    session: &str,
+) -> TalosResult<talos_types::GitWorktreeRequest> {
+    use talos_types::GitWorktreeRequest::*;
+    let denied = || {
+        TalosError::new(
+            talos_error::ErrorCode::PermissionDenied,
+            "Use a standalone talos worktree command with the current Session ID.",
+        )
+    };
+    let Ok(talos_cli::Mode::Gateway(api)) =
+        talos_cli::parse(std::iter::once("talos".to_owned()).chain(args))
+    else {
+        return Err(denied());
+    };
+    let request = api.local_worktree().ok_or_else(denied)?;
+    match &request {
+        Status { session_id }
+        | List { session_id }
+        | SwitchStatus { session_id, .. }
+        | Defer { session_id, .. }
+        | Remove { session_id, .. }
+        | Create { session_id, .. }
+        | Rebind { session_id, .. }
+        | Unbind { session_id }
+            if session_id == session =>
+        {
+            Ok(request)
+        }
+        _ => Err(denied()),
+    }
+}
+
+async fn run_worktree(
+    gateway: talos_types::harness_gateway::HarnessGateway,
+    args: Vec<String>,
+    session: String,
+) -> TalosResult<String> {
+    use talos_sdk::GatewayClient;
+    let request = local_worktree(args, &session)?;
+    let mut client = talos_sdk::connect_harness(&gateway).await?;
+    let response = client.manage_git_worktree(request).await;
+    let shutdown = client.shutdown().await;
+    let response = response?;
+    shutdown?;
+    serde_json::to_string_pretty(&response)
+        .map_err(|e| TalosError::internal_with_source("Cannot render worktree response", e))
 }
 
 async fn listen(

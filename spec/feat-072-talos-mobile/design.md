@@ -1,6 +1,6 @@
 # Talos Mobile clients
 
-**feat-071 · Draft** · [Registry](../REGISTRY.md) · Gateway baseline `335b35578`
+**feat-072 · Draft** · [Registry](../REGISTRY.md) · Gateway baseline `335b35578`
 
 ## Decision
 

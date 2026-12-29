@@ -70,6 +70,17 @@
     },
     {
       "names": [
+        "mount",
+        "pivot_root",
+        "umount2"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "includes": { "caps": ["CAP_SYS_CHROOT"] },
+      "comment": "Bubblewrap builds the tool root inside its own user and mount namespaces. No container capability is added.",
+      "args": []
+    },
+    {
+      "names": [
         "accept",
         "accept4",
         "access",

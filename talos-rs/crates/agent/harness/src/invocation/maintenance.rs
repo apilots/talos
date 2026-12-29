@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dashmap::mapref::entry::Entry;
+use futures_util::{stream::FuturesUnordered, StreamExt};
 use talos_agent_api::AgentStopReason;
 use talos_error::TalosError;
 use talos_run_control::{
@@ -177,67 +178,94 @@ where
 
     /// Stop admission and settle active operations without closing Provider resources.
     pub async fn stop_execution(&self, timeout: Duration) -> AgentResult<()> {
+        let deadline = self.stop_admission(timeout).await;
+        self.stop_operations(deadline).await
+    }
+
+    async fn stop_admission(&self, timeout: Duration) -> tokio::time::Instant {
         self.inner.idle_stop.cancel();
-        {
-            let _gate = self.inner.admission_gate.lock().await;
-            self.inner
-                .accepting
-                .store(false, std::sync::atomic::Ordering::Release);
-        }
-        let deadline = tokio::time::Instant::now() + timeout;
+        let _gate = self.inner.admission_gate.lock().await;
+        self.inner
+            .accepting
+            .store(false, std::sync::atomic::Ordering::Release);
+        tokio::time::Instant::now() + timeout
+    }
+
+    async fn stop_operations(&self, deadline: tokio::time::Instant) -> AgentResult<()> {
+        let force_cleanup = self.inner.provider.force_session_cleanup_on_shutdown();
         let active = self
             .inner
             .active
             .iter()
             .map(|operation| operation_control(operation.value()))
             .collect::<Vec<_>>();
-        for control in active {
-            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if remaining.is_zero() {
-                return Err(TalosError::new(
-                    talos_error::ErrorCode::Timeout,
-                    "Agent Harness shutdown timed out",
-                ));
-            }
-            let settlement = tokio::time::timeout(
-                remaining,
-                control.settle(RunTermination::Cancelled {
-                    policy: CancellationPolicy { grace: remaining },
-                }),
-            )
-            .await
-            .map_err(|_| {
+        let stops = active.into_iter().map(|control| async move {
+            let grace = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let timed_out = || {
                 TalosError::new(
                     talos_error::ErrorCode::Timeout,
                     "Agent Harness shutdown timed out",
                 )
-            })?;
+            };
+            // Polling settle starts cancellation even when an independent process has no grace left.
+            if grace.is_zero() && !force_cleanup {
+                return Err(timed_out());
+            }
+            let settlement = tokio::time::timeout_at(
+                deadline,
+                control.settle(RunTermination::Cancelled {
+                    policy: CancellationPolicy { grace },
+                }),
+            )
+            .await
+            .map_err(|_| timed_out())?;
             if !cleanup_confirmed(&settlement) {
                 return Err(cleanup_error(&settlement));
             }
-        }
+            Ok(())
+        });
+        let mut failure = None;
+        run_shutdown_steps(stops, force_cleanup, &mut failure).await?;
 
         loop {
             let active_changed = self.inner.active_changed.notified();
             tokio::pin!(active_changed);
             active_changed.as_mut().enable();
-            if self.inner.active.is_empty() {
-                break;
+            // A failed concurrent close can restore an older cleanup reservation.
+            let mut pending = false;
+            let live = self.inner.active.iter().any(|entry| match entry.value() {
+                ActiveOperation::CleanupPending { .. }
+                | ActiveOperation::MaintenanceCleanupPending { .. }
+                    if force_cleanup =>
+                {
+                    pending = true;
+                    false
+                }
+                _ => true,
+            });
+            if !live {
+                if pending {
+                    failure.get_or_insert_with(|| {
+                        TalosError::new(
+                            talos_error::ErrorCode::RunCleanupUnconfirmed,
+                            "Agent cleanup is still pending at shutdown",
+                        )
+                    });
+                }
+                return failure.map_or(Ok(()), Err);
             }
-            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if remaining.is_zero()
-                || tokio::time::timeout(remaining, active_changed)
-                    .await
-                    .is_err()
+            if tokio::time::timeout_at(deadline, active_changed)
+                .await
+                .is_err()
             {
-                return Err(TalosError::new(
-                    talos_error::ErrorCode::Timeout,
-                    "Agent Harness shutdown timed out waiting for active operations",
-                ));
+                return Err(failure.unwrap_or_else(|| {
+                    TalosError::new(
+                        talos_error::ErrorCode::Timeout,
+                        "Agent Harness shutdown timed out waiting for active operations",
+                    )
+                }));
             }
         }
-
-        Ok(())
     }
 
     /// Stop accepting new runs, let already-active runs finish within `timeout`,
@@ -281,36 +309,34 @@ where
         {
             return Ok(());
         }
-        let deadline = tokio::time::Instant::now() + timeout;
-        self.stop_execution(timeout).await?;
+        let deadline = self.stop_admission(timeout).await;
+        let force_cleanup = self.inner.provider.force_session_cleanup_on_shutdown();
+        let mut failure = match self.stop_operations(deadline).await {
+            Ok(()) => None,
+            Err(error) if force_cleanup => Some(error),
+            Err(error) => return Err(error),
+        };
         let cached_sessions = self
             .inner
             .sessions
             .iter()
             .map(|entry| (entry.key().clone(), entry.value().clone()))
             .collect::<Vec<_>>();
-        let mut failure = None;
         let closes = cached_sessions
             .into_iter()
             .map(|(key, cached)| self.shutdown_session(key, cached, deadline));
-        if self.inner.provider.force_session_cleanup_on_shutdown() {
-            // All independent processes get the same deadline, even when one
-            // adapter ignores close or returns an error.
-            for result in futures_util::future::join_all(closes).await {
-                if let Err(error) = result {
-                    if failure.is_some() {
-                        talos_logging::report_error(&error);
-                    } else {
-                        failure = Some(error);
-                    }
-                }
-            }
-        } else {
-            for close in closes {
-                close.await?;
-            }
+        run_shutdown_steps(closes, force_cleanup, &mut failure).await?;
+        record_shutdown_failure(&mut failure, self.shutdown_provider(deadline).await);
+        if let Some(error) = failure {
+            return Err(error);
         }
+        self.inner
+            .shutdown_done
+            .store(true, std::sync::atomic::Ordering::Release);
+        Ok(())
+    }
 
+    async fn shutdown_provider(&self, deadline: tokio::time::Instant) -> AgentResult<()> {
         let operation_id = format!("shutdown_{}", Uuid::new_v4().simple());
         let control = Arc::new(ActiveRunControl::new(RunControlScope::ProcessOperation {
             operation_id,
@@ -383,14 +409,7 @@ where
         if !cleanup_confirmed(&provider_settlement) {
             return Err(cleanup_error(&provider_settlement));
         }
-        result?;
-        if let Some(error) = failure {
-            return Err(error);
-        }
-        self.inner
-            .shutdown_done
-            .store(true, std::sync::atomic::Ordering::Release);
-        Ok(())
+        result
     }
 
     async fn shutdown_session(
@@ -770,5 +789,33 @@ fn operation_control(operation: &ActiveOperation) -> Arc<ActiveRunControl> {
         | ActiveOperation::Maintenance { control, .. }
         | ActiveOperation::MaintenanceCleanupPending { control, .. } => control.clone(),
         ActiveOperation::Running(invocation) => invocation.control.clone(),
+    }
+}
+
+// Independent processes share one deadline, even when a sibling fails cleanup.
+async fn run_shutdown_steps(
+    steps: impl Iterator<Item = impl std::future::Future<Output = AgentResult<()>>>,
+    force_cleanup: bool,
+    failure: &mut Option<TalosError>,
+) -> AgentResult<()> {
+    if force_cleanup {
+        let mut steps = steps.collect::<FuturesUnordered<_>>();
+        while let Some(result) = steps.next().await {
+            record_shutdown_failure(failure, result);
+        }
+    } else {
+        for step in steps {
+            step.await?;
+        }
+    }
+    Ok(())
+}
+
+fn record_shutdown_failure(first: &mut Option<TalosError>, result: AgentResult<()>) {
+    let Err(error) = result else { return };
+    if first.is_some() {
+        talos_logging::report_error(&error);
+    } else {
+        *first = Some(error);
     }
 }

@@ -136,20 +136,43 @@ pub async fn connect_gateway(config: GatewayClientConfig) -> TalosResult<AppServ
                 ));
             }
             let home = talos_config::resolve_talos_home();
-            // An empty profile would resolve registration and credentials against the project.
-            if home.as_os_str().is_empty() {
-                return Err(unavailable());
-            }
-            tokio::task::spawn_blocking(move || match (system_token, origin) {
-                (Some(token), Some(origin)) => connect_local_system(&home, &origin, token),
-                (None, origin) => connect_local(&home, origin.as_deref()),
-                (Some(_), None) => unreachable!("checked above"),
-            })
-            .await
-            .map_err(|e| TalosError::internal_with_source("Local Gateway discovery failed.", e))?
+            connect_attached(home, origin, system_token).await
         }
         _ => Err(invalid_address()),
     }
+}
+
+/// Use the host's pinned attachment without consulting shell or process overrides.
+pub async fn connect_harness(
+    gateway: &talos_types::harness_gateway::HarnessGateway,
+) -> TalosResult<AppServerClient> {
+    let mut env = std::collections::BTreeMap::new();
+    gateway.apply(&mut env);
+    let home = env.remove("TALOS_HOME").ok_or_else(unavailable)?;
+    let origin = env.remove("TALOS_GATEWAY_URL").ok_or_else(unavailable)?;
+    let token = env
+        .remove("TALOS_SYSTEM_TOKEN")
+        .map(|value| validate_system_token(value.into()))
+        .transpose()?;
+    connect_attached(home.into(), Some(origin), token).await
+}
+
+async fn connect_attached(
+    home: PathBuf,
+    origin: Option<String>,
+    system_token: Option<String>,
+) -> TalosResult<AppServerClient> {
+    // An empty profile would resolve registration and credentials against the project.
+    if home.as_os_str().is_empty() {
+        return Err(unavailable());
+    }
+    tokio::task::spawn_blocking(move || match (system_token, origin) {
+        (Some(token), Some(origin)) => connect_local_system(&home, &origin, token),
+        (None, origin) => connect_local(&home, origin.as_deref()),
+        (Some(_), None) => unreachable!("checked above"),
+    })
+    .await
+    .map_err(|e| TalosError::internal_with_source("Local Gateway discovery failed.", e))?
 }
 
 fn connect_local_system(

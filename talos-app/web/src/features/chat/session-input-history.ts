@@ -1,6 +1,11 @@
 import type { AppProtocol } from "@talos/sdk-browser";
 import type { PendingInput, SessionInputHistory, SessionInputHistoryItem } from "@/shared/types/ui";
 
+// Host continuations reference the original user message. They are not new input.
+export function isWorktreeContinuation(message: { turnId: string; messageId: string }) {
+  return message.turnId.startsWith("turn_switch_") && message.messageId === `msg_${message.turnId.slice(5)}`;
+}
+
 export function buildSessionInputHistory(
   history: AppProtocol.SessionHistoryResponse | undefined,
   pendingInput: PendingInput | undefined,
@@ -10,7 +15,7 @@ export function buildSessionInputHistory(
   let itemIndex = 0;
   (history?.data ?? []).forEach((turn) => {
     turn.result.result.messages.forEach((message) => {
-      if (message.role !== "user") {
+      if (message.role !== "user" || isWorktreeContinuation(message)) {
         return;
       }
       const text: string[] = [];

@@ -44,7 +44,7 @@ pub(crate) async fn place(
                 Ok(entry) if entry.is_dir() => (linked_checkout(checkout).await?, false),
                 Ok(_) => return Err(TalosError::authorization_denied()),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    let commit = commit_for(root, base_ref.as_deref()).await?;
+                    let commit = worktree_commit(root, base_ref.as_deref()).await?;
                     let path = checkout.to_str().ok_or_else(|| {
                         TalosError::new(
                             ErrorCode::InvalidRequest,
@@ -124,6 +124,34 @@ async fn validate_branch(directory: &Path, name: &str) -> TalosResult<()> {
     )
     .await?;
     Ok(())
+}
+
+async fn worktree_commit(directory: &Path, base: Option<&str>) -> TalosResult<String> {
+    let resolved;
+    let base = match base {
+        Some(name) if !name.starts_with("refs/") => {
+            let context = super::inspect(directory)
+                .await?
+                .checkout
+                .ok_or_else(TalosError::authorization_denied)?;
+            let mut matches = context
+                .branches
+                .into_iter()
+                .filter(|branch| branch.name == name);
+            resolved = matches
+                .next()
+                .filter(|_| matches.next().is_none())
+                .ok_or_else(|| {
+                    TalosError::new(
+                        ErrorCode::InvalidRequest,
+                        "Select an unambiguous local or remote-tracking branch.",
+                    )
+                })?;
+            Some(resolved.full_ref.as_str())
+        }
+        other => other,
+    };
+    commit_for(directory, base).await
 }
 
 async fn commit_for(directory: &Path, base: Option<&str>) -> TalosResult<String> {
