@@ -1,6 +1,7 @@
 import Foundation
 import TalosModels
 import TalosSDK
+import TalosWire
 import Testing
 
 private struct TrajectoryTransport: GatewayTransport {

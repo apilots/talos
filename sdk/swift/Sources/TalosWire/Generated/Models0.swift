@@ -1316,12 +1316,14 @@ extension GatewaySchema {
         public var pinned: GatewayField<Bool>
         public var resetPermissionMode: Bool?
         public var sessionId: String?
-        public init(conf: GatewayField<SessionConf> = .absent, currentDirectory: GatewayField<OptionalCurrentDirectoryPatch> = .absent, pinned: GatewayField<Bool> = .absent, resetPermissionMode: Bool? = nil, sessionId: String? = nil) {
+        public var title: GatewayField<String>
+        public init(conf: GatewayField<SessionConf> = .absent, currentDirectory: GatewayField<OptionalCurrentDirectoryPatch> = .absent, pinned: GatewayField<Bool> = .absent, resetPermissionMode: Bool? = nil, sessionId: String? = nil, title: GatewayField<String> = .absent) {
             self.conf = conf
             self.currentDirectory = currentDirectory
             self.pinned = pinned
             self.resetPermissionMode = resetPermissionMode
             self.sessionId = sessionId
+            self.title = title
         }
     }
     public struct SessionRebuildViewRequest: Codable, Sendable {
