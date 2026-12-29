@@ -77,11 +77,9 @@ pub(crate) async fn execute(
             let resume =
                 build_kernel_continuation(provider, &turn.context, reference, &id, response)
                     .await?;
+            let deferred = &resume.action.pending.deferred_inputs;
             turn.input.restore_deferred_reports(
-                resume
-                    .action
-                    .pending
-                    .deferred_inputs
+                deferred
                     .iter()
                     .filter(|input| input.subagent_report)
                     .count(),
@@ -174,8 +172,7 @@ impl TurnInputs for KernelInputs {
         deliveries
             .into_iter()
             .map(|delivery| match project_live_input(delivery.input()) {
-                Ok(mut input) => {
-                    input.subagent_report = delivery.is_subagent_report();
+                Ok(input) => {
                     delivery.accept();
                     Ok(input)
                 }

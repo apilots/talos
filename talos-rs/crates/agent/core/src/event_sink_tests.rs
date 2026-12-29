@@ -372,7 +372,7 @@ async fn model_boundary_waits_for_admission_and_seals_only_after_the_last_input(
     assert_eq!(deliveries.len(), 1);
     let delivery = deliveries.into_iter().next().unwrap();
     assert_eq!(delivery.input(), &first);
-    assert!(delivery.is_subagent_report());
+    assert!(delivery.input().is_subagent_report());
     assert_eq!(*pending.borrow(), 1);
     delivery.accept();
     assert_eq!(*pending.borrow(), 0);

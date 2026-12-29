@@ -2,7 +2,7 @@ use std::future::Future;
 
 use talos_run_control::{ActiveRunControl, Cancellation, RunTaskGroup};
 use talos_types::TokenUsage;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use talos_agent_api::{AgentContinuationRef, AgentMessage, AgentPendingInput, AgentStopReason};
 
@@ -107,11 +107,11 @@ impl std::fmt::Debug for AgentOperationControl {
 #[derive(Clone)]
 pub struct SessionTurnInputSender {
     sender: mpsc::Sender<SessionTurnInputDelivery>,
-    pending_reports: tokio::sync::watch::Sender<usize>,
+    pending_reports: watch::Sender<usize>,
 }
 
 impl SessionTurnInputSender {
-    pub fn pending_reports(&self) -> tokio::sync::watch::Receiver<usize> {
+    pub fn pending_reports(&self) -> watch::Receiver<usize> {
         self.pending_reports.subscribe()
     }
 
@@ -147,8 +147,12 @@ impl SessionTurnInputSender {
             }
             slot.send(SessionTurnInputDelivery {
                 input,
-                pending_reports,
-                receipt: Some(Box::new(receipt)),
+                receipt: Some(Box::new(move |result| {
+                    if let Some(pending) = pending_reports {
+                        pending.send_modify(|count| *count -= 1);
+                    }
+                    receipt(result);
+                })),
             });
         })
     }
@@ -159,7 +163,6 @@ type InputReceipt = Box<dyn FnOnce(AgentResult<()>) + Send + Sync>;
 /// One live input whose final acceptance must be acknowledged by Provider.
 pub struct SessionTurnInputDelivery {
     input: AgentMessage,
-    pending_reports: Option<tokio::sync::watch::Sender<usize>>,
     receipt: Option<InputReceipt>,
 }
 
@@ -167,11 +170,6 @@ impl SessionTurnInputDelivery {
     /// Borrow the canonical User message while Provider validates it.
     pub fn input(&self) -> &AgentMessage {
         &self.input
-    }
-
-    /// Only the Harness can mark a report. User text cannot select its origin.
-    pub fn is_subagent_report(&self) -> bool {
-        self.pending_reports.is_some()
     }
 
     /// Consume the delivery and confirm safe-boundary acceptance.
@@ -185,9 +183,6 @@ impl SessionTurnInputDelivery {
     }
 
     fn finish(&mut self, result: AgentResult<()>) {
-        if let Some(pending) = self.pending_reports.take() {
-            pending.send_modify(|count| *count -= 1);
-        }
         if let Some(receipt) = self.receipt.take() {
             receipt(result);
         }
@@ -207,7 +202,7 @@ impl Drop for SessionTurnInputDelivery {
 /// Session-owned receiver for typed input sent during one live Turn.
 pub struct SessionTurnInputReceiver {
     receiver: mpsc::Receiver<SessionTurnInputDelivery>,
-    pending_reports: tokio::sync::watch::Sender<usize>,
+    pending_reports: watch::Sender<usize>,
     deferred_reports: usize,
 }
 
@@ -215,7 +210,7 @@ impl SessionTurnInputReceiver {
     /// Create the bounded input channel shared by Harness and Provider.
     pub fn channel() -> (SessionTurnInputSender, Self) {
         let (sender, receiver) = mpsc::channel(SESSION_TURN_INPUT_CAPACITY);
-        let pending_reports = tokio::sync::watch::Sender::new(0);
+        let pending_reports = watch::Sender::new(0);
         (
             SessionTurnInputSender {
                 sender,

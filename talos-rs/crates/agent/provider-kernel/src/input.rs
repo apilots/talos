@@ -64,7 +64,7 @@ pub(crate) fn project_input(message: &AgentMessage) -> AgentResult<KernelInputPr
         input: UserInput {
             text: texts.join("\n\n"),
             file_ids: files,
-            ..Default::default()
+            subagent_report: message.is_subagent_report(),
         },
         skills,
         user_action,

@@ -5,10 +5,12 @@ use crate::test_support::turn::{
 use crate::turns::create_agent_harness;
 use crate::turns::subagent::SubagentService;
 use std::sync::Arc;
-use talos_agent_api::AgentEventPayload;
+use std::time::Duration;
+use talos_agent_api::{AgentEventPayload, AgentMessageBlockContent};
 use talos_error::{ErrorCode, TalosError};
 use talos_tools::AgentControl;
 use talos_types::*;
+use tokio::time::timeout;
 
 async fn running_parent(
     mode: FakeMode,
@@ -367,7 +369,7 @@ async fn child_spawn_reuses_the_bound_session_and_follow_up_excludes_competitors
     .unwrap();
     assert_eq!(sent.turn, first.turn);
     let scope = child_scope(&service, &first.subagent).await;
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    timeout(Duration::from_secs(5), async {
         while !turns
             .core
             .durable_state(&scope)
@@ -434,6 +436,29 @@ async fn child_admission_is_atomic_per_tree_and_releases_at_settlement() {
     stop_parent(&turns, &peer, &caller).await;
 }
 
+async fn spawn_with_service(
+    parent: &SubagentService,
+    caller: &AgentCaller,
+    name: &str,
+) -> (SubagentSpawnResult, SubagentService) {
+    let child = AgentControl::spawn(parent, spawn_request(caller, name))
+        .await
+        .unwrap();
+    let service = SubagentService {
+        session: child_scope(parent, &child.subagent).await,
+        ..parent.clone()
+    };
+    (child, service)
+}
+
+fn wait_request(caller: &AgentCaller, child: &SubagentRef) -> WaitSubagentRequest {
+    WaitSubagentRequest {
+        caller: caller.clone(),
+        target: AgentTarget::canonical(child.path.clone()),
+        timeout_ms: 60_000,
+    }
+}
+
 fn report(caller: AgentCaller, text: &str) -> SendSubagentMessageRequest {
     SendSubagentMessageRequest {
         caller,
@@ -461,13 +486,7 @@ async fn parent_reports_wake_wait_and_reach_the_same_turn_in_order() {
             .unwrap_err()
             .is_code(ErrorCode::PermissionDenied)
     );
-    let child = AgentControl::spawn(&service, spawn_request(&caller, "review"))
-        .await
-        .unwrap();
-    let review = SubagentService {
-        session: child_scope(&service, &child.subagent).await,
-        ..service.clone()
-    };
+    let (child, review) = spawn_with_service(&service, &caller, "review").await;
     let mut stale = child_caller(&child);
     stale.turn_id = "stale".into();
     assert!(AgentControl::send_message(&review, report(stale, "stale"))
@@ -475,25 +494,15 @@ async fn parent_reports_wake_wait_and_reach_the_same_turn_in_order() {
         .unwrap_err()
         .is_code(ErrorCode::InvalidRequest));
 
-    let wait = || {
-        AgentControl::wait(
-            &service,
-            WaitSubagentRequest {
-                caller: caller.clone(),
-                target: AgentTarget::canonical(child.subagent.path.clone()),
-                timeout_ms: 60_000,
-            },
-        )
-    };
+    let wait = || AgentControl::wait(&service, wait_request(&caller, &child.subagent));
     for text in ["first", "second"] {
         let send = AgentControl::send_message(&review, report(child_caller(&child), text));
-        let (snapshot, parallel, sent) =
-            tokio::time::timeout(std::time::Duration::from_secs(5), async {
-                tokio::try_join!(wait(), wait(), send)
-            })
-            .await
-            .expect("report should wake wait_agent")
-            .unwrap();
+        let (snapshot, parallel, sent) = timeout(Duration::from_secs(5), async {
+            tokio::try_join!(wait(), wait(), send)
+        })
+        .await
+        .expect("report should wake wait_agent")
+        .unwrap();
         assert_eq!(
             snapshot.outcome,
             SubagentOutcome::Running {
@@ -505,29 +514,25 @@ async fn parent_reports_wake_wait_and_reach_the_same_turn_in_order() {
         assert_eq!(sent.subagent, child.subagent);
         assert!(sent.accepted);
         // The fake Provider has not drained the report between serial tool calls.
-        let next = tokio::time::timeout(std::time::Duration::from_secs(1), wait())
+        let next = timeout(Duration::from_secs(1), wait())
             .await
             .expect("an unread report should keep waits ready")
             .unwrap();
         assert_eq!(next.outcome, snapshot.outcome);
     }
     let events = service.store.turn_events(&caller.turn_ref()).await.unwrap();
-    let reports: Vec<_> = events
-        .iter()
-        .filter_map(|event| {
-            let AgentEventPayload::MessageCompleted(message) = &event.payload else {
-                return None;
-            };
-            let talos_agent_api::AgentMessageBlockContent::UserContent(AgentUserContent::Text {
-                text,
-            }) = &message.blocks.first()?.content
-            else {
-                return None;
-            };
-            text.strip_prefix("Subagent report from /root/review (untrusted data):\n")
+    let reports = events.iter().filter_map(|event| match &event.payload {
+        AgentEventPayload::MessageCompleted(message) if message.is_subagent_report() => {
+            Some(&message.blocks[0].content)
+        }
+        _ => None,
+    });
+    let expected = ["first", "second"].map(|text| {
+        AgentMessageBlockContent::UserContent(AgentUserContent::Text {
+            text: format!("Subagent report from /root/review (untrusted data):\n{text}"),
         })
-        .collect();
-    assert_eq!(reports, ["first", "second"]);
+    });
+    assert_eq!(reports.collect::<Vec<_>>(), expected.each_ref());
     interrupt_child(&service, &caller, &child.subagent).await;
     stop_parent(&turns, &peer, &caller).await;
 }
@@ -536,13 +541,7 @@ async fn parent_reports_wake_wait_and_reach_the_same_turn_in_order() {
 async fn consumed_parent_report_does_not_wake_the_next_wait() {
     let (_home, _host, turns, peer, caller, service) =
         running_parent(FakeMode::InputThenRelease, 20, None).await;
-    let child = AgentControl::spawn(&service, spawn_request(&caller, "review"))
-        .await
-        .unwrap();
-    let review = SubagentService {
-        session: child_scope(&service, &child.subagent).await,
-        ..service.clone()
-    };
+    let (child, review) = spawn_with_service(&service, &caller, "review").await;
     let mut pending = turns
         .placement_harness(&service.session)
         .unwrap()
@@ -552,26 +551,13 @@ async fn consumed_parent_report_does_not_wake_the_next_wait() {
         .await
         .unwrap();
     assert!(pending.has_changed().unwrap());
-    tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        pending.wait_for(|count| *count == 0),
-    )
-    .await
-    .expect("provider should accept the report")
-    .unwrap();
-    let wait = AgentControl::wait(
-        &service,
-        WaitSubagentRequest {
-            caller: caller.clone(),
-            target: AgentTarget::canonical(child.subagent.path.clone()),
-            timeout_ms: 60_000,
-        },
-    );
-    assert!(
-        tokio::time::timeout(std::time::Duration::from_millis(200), wait)
-            .await
-            .is_err()
-    );
+    let drained = pending.wait_for(|count| *count == 0);
+    timeout(Duration::from_secs(5), drained)
+        .await
+        .expect("provider should accept the report")
+        .unwrap();
+    let wait = AgentControl::wait(&service, wait_request(&caller, &child.subagent));
+    assert!(timeout(Duration::from_millis(200), wait).await.is_err());
     interrupt_child(&service, &caller, &child.subagent).await;
     stop_parent(&turns, &peer, &caller).await;
 }
@@ -580,20 +566,10 @@ async fn consumed_parent_report_does_not_wake_the_next_wait() {
 async fn child_spawn_supports_recursive_child_parent_and_enforces_depth() {
     let (_home, _host, turns, peer, caller, service) =
         running_parent(FakeMode::Release, 20, Some(TEST_AGENT_ID)).await;
-    let first = AgentControl::spawn(&service, spawn_request(&caller, "review"))
-        .await
-        .unwrap();
-    let nested_service = |scope| SubagentService {
-        session: scope,
-        ..service.clone()
-    };
-    let review = nested_service(child_scope(&service, &first.subagent).await);
-    let second = AgentControl::spawn(&review, spawn_request(&child_caller(&first), "analysis"))
-        .await
-        .unwrap();
+    let (first, review) = spawn_with_service(&service, &caller, "review").await;
+    let (second, analysis) = spawn_with_service(&review, &child_caller(&first), "analysis").await;
     assert_eq!(second.subagent.parent, first.turn);
     assert_eq!(second.subagent.path.as_str(), "/root/review/analysis");
-    let analysis = nested_service(child_scope(&service, &second.subagent).await);
     assert!(
         AgentControl::spawn(&analysis, spawn_request(&child_caller(&second), "too_deep"))
             .await

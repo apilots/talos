@@ -325,6 +325,8 @@ def _assert_subagent_operation(case_id: str, output: str, expected_op: str) -> d
     inner = outer.get("result") if isinstance(outer, dict) and outer.get("operation") == expected_op else None
     if not isinstance(inner, dict):
         raise AssertionError(f"{case_id}: expected subagent_result for operation {expected_op!r}")
+    if expected_op == "sendMessage" and inner.get("accepted") is not True:
+        raise AssertionError(f"{case_id}: sendMessage result did not report accepted=true")
     return inner
 
 
@@ -381,17 +383,13 @@ def _agent_handler() -> HandlerResult:
                         },
                     }
                 }
-            if step == 2:
-                inner = _assert_subagent_operation(
-                    case_id, _match_tool_result(case_id, all_tool_results, "call_send_child_2"), "sendMessage"
-                )
-                if inner.get("accepted") is not True:
-                    raise AssertionError(f"{case_id}: sendMessage result did not report accepted=true")
+
+            def wait_for_child(next_step: int) -> dict[str, Any]:
                 require_tool(case_id, body, "wait_agent")
-                state["parent_step"] = 3
+                state["parent_step"] = next_step
                 return {
                     "tool": {
-                        "id": "call_wait_child_3",
+                        "id": f"call_wait_child_{next_step}",
                         "name": "wait_agent",
                         "arguments": {
                             "target": {"type": "directChild", "name": "child_echo"},
@@ -399,6 +397,12 @@ def _agent_handler() -> HandlerResult:
                         },
                     }
                 }
+
+            if step == 2:
+                _assert_subagent_operation(
+                    case_id, _match_tool_result(case_id, all_tool_results, "call_send_child_2"), "sendMessage"
+                )
+                return wait_for_child(3)
             if step in (3, 4):
                 inner = _assert_subagent_operation(
                     case_id, _match_tool_result(case_id, all_tool_results, f"call_wait_child_{step}"), "waitAgent"
@@ -407,13 +411,7 @@ def _agent_handler() -> HandlerResult:
                     raise AssertionError(f"{case_id}: missing attributed child progress in parent model input")
                 outcome = inner.get("outcome")
                 if step == 3 and isinstance(outcome, dict) and outcome.get("status") == "running":
-                    require_tool(case_id, body, "wait_agent")
-                    state["parent_step"] = 4
-                    return {"tool": {
-                        "id": "call_wait_child_4",
-                        "name": "wait_agent",
-                        "arguments": {"target": {"type": "directChild", "name": "child_echo"}, "timeoutMs": 30000},
-                    }}
+                    return wait_for_child(4)
                 if (
                     not isinstance(outcome, dict)
                     or outcome.get("status") != "completed"
@@ -441,11 +439,9 @@ def _agent_handler() -> HandlerResult:
                     "arguments": {"target": {"type": "parent"}, "message": "CHILD_PROGRESS"},
                 }}
             if step == 2:
-                report = _assert_subagent_operation(
+                _assert_subagent_operation(
                     case_id, _match_tool_result(case_id, all_tool_results, "call_report_parent"), "sendMessage"
                 )
-                if report.get("accepted") is not True:
-                    raise AssertionError(f"{case_id}: parent report was not accepted")
                 state.update(child_step=3, child_done=True)
                 delivered = any("Output exactly AGENT_CHILD_OK" in text for text in real_users[child_idx + 1 :])
                 return {"text": "AGENT_CHILD_OK" if delivered else "ORIGINAL_ONLY"}

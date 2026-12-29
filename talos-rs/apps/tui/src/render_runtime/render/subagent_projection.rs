@@ -180,14 +180,7 @@ mod tests {
             r#"{"target":{"type":"directChild","name":"review"}}"#,
             &[TalosContentItem::SubagentResult {
                 result: CollaborationToolResult::WaitAgent(SubagentSnapshot {
-                    subagent: SubagentRef {
-                        path: AgentPath::from_str("/root/review").expect("parse agent path"),
-                        session_id: "child-session".to_string(),
-                        parent: AgentTurnRef {
-                            session_id: "root-session".to_string(),
-                            turn_id: "root-turn".to_string(),
-                        },
-                    },
+                    subagent: review_child(),
                     provider_kind: AgentProviderKind::Kernel,
                     bound_agent_id: Some("reviewer".to_string()),
                     latest_update: None,
@@ -215,65 +208,57 @@ mod tests {
         );
     }
 
-    #[test]
-    fn projects_send_message_acknowledgement_without_bound_agent_id() {
-        let subagent = SubagentRef {
+    fn review_child() -> SubagentRef {
+        SubagentRef {
             path: AgentPath::from_str("/root/review").expect("parse agent path"),
             session_id: "child-session".to_string(),
-            parent: AgentTurnRef {
-                session_id: "root-session".to_string(),
-                turn_id: "root-turn".to_string(),
-            },
-        };
-        for (target, turn, summary, label) in [
-            (
-                r#"{"target":{"type":"directChild","name":"review"},"message":"focus"}"#,
-                AgentTurnRef::new("child-session", "child-turn"),
-                "message accepted by /root/review",
-                "agent",
-            ),
-            (
-                r#"{"target":{"type":"parent"},"message":"progress"}"#,
-                AgentTurnRef::new("root-session", "next-turn"),
-                "sent message to parent",
-                "from",
-            ),
-        ] {
-            let projection = project_subagent(
-                "send_message",
-                "call-message",
-                target,
-                &[TalosContentItem::SubagentResult {
-                    result: CollaborationToolResult::SendMessage(SendMessageResult {
-                        subagent: subagent.clone(),
-                        provider_kind: AgentProviderKind::Kernel,
-                        bound_agent_id: None,
-                        turn: turn.clone(),
-                        accepted: true,
-                    }),
-                }],
-                false,
-            )
-            .expect("project send message result");
-
-            assert_eq!(projection.summary, summary);
-            assert_eq!(
-                projection.preview_lines,
-                [
-                    format!("{label}: /root/review"),
-                    "provider: kernel".to_string()
-                ]
-            );
-            assert_eq!(
-                projection.output_lines,
-                [
-                    format!("{label}: /root/review"),
-                    "provider: kernel".to_string(),
-                    format!("session: {}", turn.session_id),
-                    format!("turn: {}", turn.turn_id)
-                ]
-            );
+            parent: AgentTurnRef::new("root-session", "root-turn"),
         }
+    }
+
+    fn assert_send_message(target: &str, turn: AgentTurnRef, summary: &str, label: &str) {
+        let projection = project_subagent(
+            "send_message",
+            "call-message",
+            target,
+            &[TalosContentItem::SubagentResult {
+                result: CollaborationToolResult::SendMessage(SendMessageResult {
+                    subagent: review_child(),
+                    provider_kind: AgentProviderKind::Kernel,
+                    bound_agent_id: None,
+                    turn: turn.clone(),
+                    accepted: true,
+                }),
+            }],
+            false,
+        )
+        .expect("project send message result");
+
+        assert_eq!(projection.summary, summary);
+        let expected = [
+            format!("{label}: /root/review"),
+            "provider: kernel".to_string(),
+            format!("session: {}", turn.session_id),
+            format!("turn: {}", turn.turn_id),
+        ];
+        assert_eq!(projection.preview_lines, expected[..2]);
+        assert_eq!(projection.output_lines, expected);
+    }
+
+    #[test]
+    fn projects_send_message_acknowledgement_without_bound_agent_id() {
+        assert_send_message(
+            r#"{"target":{"type":"directChild","name":"review"},"message":"focus"}"#,
+            AgentTurnRef::new("child-session", "child-turn"),
+            "message accepted by /root/review",
+            "agent",
+        );
+        assert_send_message(
+            r#"{"target":{"type":"parent"},"message":"progress"}"#,
+            AgentTurnRef::new("root-session", "next-turn"),
+            "sent message to parent",
+            "from",
+        );
     }
 
     #[test]

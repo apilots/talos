@@ -3,6 +3,7 @@ use crate::test_support::service_fixture::{
     configured_test_config, create_session_params, request_source, test_application_with_execution,
     Actor, SessionStore, TestAgentExecution, TestAgentExecutionMode,
 };
+use crate::test_support::{test_user_input, turn::input_params};
 use crate::turns::ExecutionAttachment;
 use talos_types::AgentCaller;
 
@@ -114,26 +115,17 @@ async fn check_kernel_send(namespace: &str) {
     assert_eq!(context.session.workspace, state.binding.workspace);
     assert_eq!(Some(context.model_selection), template.conf.model_selection);
     let report_id = "msg_subagent_report_123";
-    let mut report = crate::test_support::turn::input_params(&sent.turn, report_id);
+    let mut report = input_params(&sent.turn, report_id);
     report.bound_agent_id = state.binding.bound_agent_id.clone();
     report.input = agent_protocol::completed_agent_user_input(
         &sent.turn.turn_id,
         report_id,
-        crate::test_support::test_user_input("child progress"),
+        test_user_input("child progress"),
         1,
     )
     .unwrap();
-    service
-        .turns()
-        .placement_harness(&state.binding)
-        .unwrap()
-        .submit_input(report)
-        .await
-        .unwrap()
-        .permit
-        .consume()
-        .await
-        .unwrap();
+    let admitted = service.turns().submit_input(report).await.unwrap();
+    admitted.permit.consume().await.unwrap();
     service
         .cancel_active_turn(&alice, "target", &sent.turn.turn_id)
         .await
