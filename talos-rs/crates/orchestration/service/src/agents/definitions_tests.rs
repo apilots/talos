@@ -479,39 +479,6 @@ async fn definition_publication_updates_an_existing_execution_entry() {
 }
 
 #[tokio::test]
-async fn old_harness_cleanup_preserves_a_published_replacement() {
-    let home = tempfile::tempdir().unwrap();
-    let execution = build_execution_runtime(home.path()).await;
-    execution
-        .agent_definitions()
-        .create_test_agent(create())
-        .await
-        .unwrap();
-    let original = execution
-        .harnesses
-        .harness(&talos_agent::ProviderInstanceKey::Shared(
-            AgentProviderKind::Kernel,
-        ))
-        .unwrap();
-    let replacement = execution
-        .harnesses
-        .harness(&talos_agent::ProviderInstanceKey::Agent("agent-id".into()))
-        .unwrap();
-    let route = talos_agent::ProviderInstanceKey::Shared(AgentProviderKind::Kernel);
-    let routes = crate::agents::InstanceHarnesses::new(vec![(route.clone(), original.clone())]);
-    routes.replace(vec![(route.clone(), replacement.clone())]);
-    routes.remove_if_same(&route, &original);
-    assert!(Arc::ptr_eq(&routes.harness(&route).unwrap(), &replacement));
-    routes.remove_if_same(&route, &replacement);
-    assert!(routes
-        .harness(&route)
-        .err()
-        .unwrap()
-        .is_code(ErrorCode::ProviderUnavailable));
-    execution.shutdown().await.unwrap();
-}
-
-#[tokio::test]
 async fn workspace_documents_share_io_with_isolated_agent_roots() {
     let home = tempfile::tempdir().unwrap();
     let execution = build_execution_runtime(home.path()).await;

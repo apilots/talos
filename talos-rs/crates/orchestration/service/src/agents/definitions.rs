@@ -8,7 +8,7 @@ use agent_protocol::*;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, RwLock};
 use talos_agent::{AgentDefinition, ProviderInstanceKey};
-use talos_config::{AgentProviderConfig, AgentWorkspaceScope};
+use talos_config::AgentProviderConfig;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{
     AgentDefinitionInfo, AgentProviderKind, AgentProviderUnavailableReason as Reason,
@@ -136,18 +136,8 @@ impl AgentDefinitions {
                 config.resolve_workspace(workspace_id, &context.user_id)
             }
             ProviderInstanceKey::Agent(agent_id) => {
-                let runtime = self.runtime(agent_id).ok_or_else(not_found)?;
-                let scope = runtime
-                    .definition
-                    .read()
-                    .expect("Execution definition lock")
-                    .workspace_scope;
-                config.resolve_scoped_agent_workspace(
-                    workspace_id,
-                    &context.user_id,
-                    agent_id,
-                    scope,
-                )
+                self.runtime(agent_id).ok_or_else(not_found)?;
+                config.resolve_agent_workspace(workspace_id, &context.user_id, agent_id)
             }
         }
     }

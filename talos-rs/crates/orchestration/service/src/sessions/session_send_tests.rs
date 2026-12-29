@@ -361,12 +361,7 @@ async fn agent_send_replays_in_the_scoped_workspace_and_denies_session_send() {
         .unwrap_err()
         .is_code(ErrorCode::ResourceNotFound));
     let expected_workspace = config
-        .resolve_scoped_agent_workspace(
-            config.default_workspace_id(),
-            &alice.user_id,
-            agent_id,
-            talos_config::AgentWorkspaceScope::Agent,
-        )
+        .resolve_agent_workspace(config.default_workspace_id(), &alice.user_id, agent_id)
         .unwrap();
     let saved_scope = runtime
         .execution_store()

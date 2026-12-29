@@ -44,12 +44,7 @@ fn resolves_anonymous_as_a_regular_persistent_user_scope() {
 fn agent_binds_complete_workspace_below_the_user_container() {
     let mut config = crate::Config::default().with_runtime_paths(paths());
     let admitted = config
-        .resolve_scoped_agent_workspace(
-            DEFAULT_WORKSPACE_ID,
-            "alice",
-            "reviewer",
-            crate::AgentWorkspaceScope::Agent,
-        )
+        .resolve_agent_workspace(DEFAULT_WORKSPACE_ID, "alice", "reviewer")
         .unwrap();
     assert_eq!(
         admitted,
@@ -62,12 +57,7 @@ fn agent_binds_complete_workspace_below_the_user_container() {
 
     config.workspaces.definitions[0].root_prefix = "moved".into();
     let current = config
-        .resolve_scoped_agent_workspace(
-            &admitted.workspace_id,
-            &admitted.user_id,
-            "reviewer",
-            crate::AgentWorkspaceScope::Agent,
-        )
+        .resolve_agent_workspace(&admitted.workspace_id, &admitted.user_id, "reviewer")
         .unwrap();
     assert_eq!(
         current.root,

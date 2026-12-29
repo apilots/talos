@@ -24,7 +24,7 @@ async fn team_lifecycle_handoff_move_and_leader_delete_guard_work_end_to_end() {
         AgentTeamCreateRequest, AgentTeamListRequest,
     };
 
-    let (_temp, runtime, _, service, storage) = catalog_runtime().await;
+    let (_temp, runtime, service, storage) = catalog_runtime().await;
     let alice = Actor::regular("alice").with_access_token("alice");
     // Default Talos team is created lazily for owner.
     let initial_teams = service
@@ -210,7 +210,7 @@ async fn agent_merge_reserves_both_primaries_and_replays_after_commit() {
     // Exercise recovery and provider preservation in the same cross-provider merge.
     let provider = AgentProviderKind::Codex;
     use talos_types::{AgentMergeRequest, AgentReadRequest, AgentRole};
-    let (_home, runtime, _, service, storage) = catalog_runtime().await;
+    let (_home, runtime, service, storage) = catalog_runtime().await;
     let actor = Actor::regular("alice").with_access_token("alice");
     let source = service.create_agent(&actor, create("alpha")).await.unwrap();
     let mut existing = create("beta");
@@ -357,7 +357,7 @@ async fn agent_merge_reserves_both_primaries_and_replays_after_commit() {
 #[tokio::test]
 async fn routine_creation_initializes_only_the_owners_reserved_primary() {
     use talos_types::{AutomationAction, AutomationRequest, GoalAction, SessionKind};
-    let (_home, runtime, _, service, storage) = catalog_runtime().await;
+    let (_home, runtime, service, storage) = catalog_runtime().await;
     let sessions = SqliteSessionStore::new(storage).await.unwrap();
     service
         .install_session_automation(sessions.automation_store())

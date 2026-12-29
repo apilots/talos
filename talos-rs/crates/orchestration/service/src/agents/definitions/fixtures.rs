@@ -10,7 +10,6 @@ impl AgentDefinitions {
             enabled,
             revision: 1,
             provider: AgentProviderConfig::default(),
-            workspace_scope: AgentWorkspaceScope::User,
         }
     }
 

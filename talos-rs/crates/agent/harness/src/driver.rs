@@ -290,11 +290,10 @@ impl ExecutionCore {
         match &session.bound_agent_id {
             None => config
                 .resolve_workspace(&session.workspace.workspace_id, &session.workspace.user_id),
-            Some(agent_id) => config.resolve_scoped_agent_workspace(
+            Some(agent_id) => config.resolve_agent_workspace(
                 &session.workspace.workspace_id,
                 &session.workspace.user_id,
                 agent_id,
-                talos_config::AgentWorkspaceScope::Agent,
             ),
         }
     }

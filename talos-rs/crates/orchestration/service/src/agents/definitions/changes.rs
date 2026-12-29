@@ -22,7 +22,6 @@ pub(super) fn binding(
         name: params.name,
         enabled: params.enabled,
         description: params.description,
-        workspace_scope: AgentWorkspaceScope::Agent,
         conversation_session_id: Some(session),
         revision,
         provider: provider_config(params.provider_kind, config),

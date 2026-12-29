@@ -158,18 +158,15 @@ pub struct EffectiveWorkspace {
 
 impl crate::Config {
     /// Resolve workspace layout for a validated Agent definition.
-    pub fn resolve_scoped_agent_workspace(
+    pub fn resolve_agent_workspace(
         &self,
         workspace_id: &str,
         user_id: &str,
         agent_id: &str,
-        scope: crate::AgentWorkspaceScope,
     ) -> TalosResult<EffectiveWorkspace> {
         let mut workspace = self.resolve_workspace(workspace_id, user_id)?;
-        if scope == crate::AgentWorkspaceScope::Agent {
-            crate::validate_agent_id(agent_id)?;
-            workspace.root = workspace.root.join("agents").join(agent_id);
-        }
+        crate::validate_agent_id(agent_id)?;
+        workspace.root = workspace.root.join("agents").join(agent_id);
         Ok(workspace)
     }
 }

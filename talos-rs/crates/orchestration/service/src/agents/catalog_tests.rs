@@ -47,7 +47,7 @@ fn cursor_compares_the_local_alias_with_remote_computers() {
 
 #[tokio::test]
 async fn list_agents_rejects_foreign_node_and_preserves_cursor_pagination() {
-    let (_home, runtime, _, service, storage) = catalog_runtime().await;
+    let (_home, runtime, service, storage) = catalog_runtime().await;
     let actor = Actor::regular("user-1").with_access_token("user-1");
 
     let providers = service
@@ -158,7 +158,7 @@ async fn list_agents_rejects_foreign_node_and_preserves_cursor_pagination() {
 
 #[tokio::test]
 async fn selected_computer_scopes_list_agents_and_read_agent() {
-    let (_home, runtime, _, service, _) = catalog_runtime().await;
+    let (_home, runtime, service, _) = catalog_runtime().await;
     let actor = Actor::regular("user-1").with_access_token("user-1");
 
     let agent_a = service
@@ -233,26 +233,23 @@ async fn selected_computer_scopes_list_agents_and_read_agent() {
 #[tokio::test]
 async fn agent_avatar_create_and_update_use_the_definition_runtime() {
     use talos_types::{AgentCreateRequest, AgentUpdateRequest, FileScope, FileUploadRequest};
-    let (_home, runtime, files, service, _) = catalog_runtime().await;
+    let (_home, runtime, service, _) = catalog_runtime().await;
     let actor = Actor::regular("member-user");
-    let image = || FileUploadRequest {
+    let image = FileUploadRequest {
         filename: "avatar.png".into(),
         scope: FileScope::Personal,
         tags: vec![],
         metadata: Default::default(),
     };
-    let body = || -> crate::FileByteStream {
-        Box::pin(stream::iter([Ok(Bytes::from_static(
-            b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
-        ))]))
-    };
+    let body: crate::FileByteStream = Box::pin(stream::iter([Ok(Bytes::from_static(
+        b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
+    ))]));
     let local_file = service
         .files
-        .upload(&actor, image(), body())
+        .upload(&actor, image, body)
         .await
         .unwrap()
         .file;
-    let _uploaded_file = files.upload(&actor, image(), body()).await.unwrap().file;
     let id = "reviewer";
     {
         let node_id = talos_types::LOCAL_COMPUTER_ID.to_string();
@@ -309,7 +306,6 @@ async fn agent_avatar_create_and_update_use_the_definition_runtime() {
 async fn catalog_runtime() -> (
     tempfile::TempDir,
     crate::test_support::turn::TestDefinitionsRuntime,
-    Arc<crate::file::FileService>,
     TalosService,
     Arc<SqliteStorage>,
 ) {
@@ -322,9 +318,9 @@ async fn catalog_runtime() -> (
     let runtime =
         crate::test_support::turn::TestDefinitionsRuntime::open(home.path(), config.clone()).await;
     let files = FileService::connect(&config).await.unwrap();
-    let runtime = runtime.with_files(files.clone());
+    let runtime = runtime.with_files(files);
     let (service, _, storage) = runtime.service().await;
-    (home, runtime, files, service, storage)
+    (home, runtime, service, storage)
 }
 
 #[tokio::test]
@@ -333,7 +329,7 @@ async fn regular_user_can_manage_agents_on_managed_local_server() {
         AgentCreateRequest, AgentDeleteRequest, AgentReadRequest, AgentUpdateRequest,
     };
 
-    let (_home, runtime, _, service, storage) = catalog_runtime().await;
+    let (_home, runtime, service, storage) = catalog_runtime().await;
     let service = service.with_runtime_policy(RuntimePolicy::SharedServer);
     let user = Actor::regular("user-1").with_access_token("user-1");
     let target = AgentRef {
@@ -444,7 +440,7 @@ async fn regular_user_can_manage_agents_on_managed_local_server() {
 
 #[tokio::test]
 async fn failed_agent_writes_do_not_publish_or_claim_names() {
-    let (_home, runtime, _, service, storage) = catalog_runtime().await;
+    let (_home, runtime, service, storage) = catalog_runtime().await;
     let actor = Actor::regular("alice").with_access_token("alice");
     let service = service.with_runtime_policy(RuntimePolicy::SharedServer);
     sqlx::query(

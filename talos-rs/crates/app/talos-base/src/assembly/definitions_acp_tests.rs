@@ -356,7 +356,6 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             continue;
         }
         let mut definition = talos_service::agents::AgentDefinitions::test_binding(id, None, true);
-        definition.workspace_scope = talos_config::AgentWorkspaceScope::Agent;
         definition.conversation_session_id = Some(uuid::Uuid::new_v4().to_string());
         definition.provider = provider_config(kind);
         let mut launch = talos_config::ExternalAgentLaunchConfig {

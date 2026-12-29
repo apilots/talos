@@ -179,25 +179,25 @@ async fn unified_single_row_preserves_presentation_and_computes_activity() {
         .save_agent_with_team(&target, "alice", &stale, &preset_presentation(2), None)
         .await
         .is_err());
-    // Retire and recreate with the same agent_id on the single row.
+    // Historical conversations and work retain their original Agent identity.
     store.retire_definition(&obs, "alice").await.unwrap();
     assert!(store
         .read_agent_presentation("reviewer", "alice")
         .await
         .unwrap()
         .is_none());
-    let recreated = store
-        .save_agent_with_team(&target, "bob", &obs, &initial, None)
+    assert!(store
+        .save_agent_with_team(&target, "bob", &stale, &initial, None)
         .await
-        .unwrap()
-        .presentation;
-    assert_eq!(recreated.revision, 1);
-    let row_count_after: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM agents WHERE agent_id='reviewer'")
-            .fetch_one(storage.pool())
-            .await
-            .unwrap();
-    assert_eq!(row_count_after, 1);
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+    let retired: (bool, String) = sqlx::query_as(
+        "SELECT retired,conversation_session_id FROM agents WHERE agent_id='reviewer'",
+    )
+    .fetch_one(storage.pool())
+    .await
+    .unwrap();
+    assert_eq!(retired, (true, "conv-1".into()));
 }
 
 fn preset_presentation(revision: u64) -> agent_protocol::AgentPresentation {

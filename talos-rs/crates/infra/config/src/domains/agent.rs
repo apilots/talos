@@ -236,17 +236,6 @@ impl Default for AgentProviderConfig {
     }
 }
 
-/// Durable root layout for an Agent's complete workspace.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentWorkspaceScope {
-    /// Existing Agents use the complete user workspace root.
-    #[default]
-    User,
-    /// Scoped Agents use a dedicated immutable Agent-id child root.
-    Agent,
-}
-
 /// Validate an immutable Agent id used as one collision-free path segment.
 pub fn validate_agent_id(id: &str) -> TalosResult<()> {
     if id.is_empty()

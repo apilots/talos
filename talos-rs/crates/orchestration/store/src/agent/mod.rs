@@ -377,13 +377,10 @@ async fn save_definition(
             "INSERT INTO agents(agent_id,conversation_session_id,name,description,enabled,provider_kind,system,created_at)
              VALUES (?,NULLIF(?,''),?,?,?,?,?,?)
              ON CONFLICT(agent_id) DO UPDATE SET
-               conversation_session_id=excluded.conversation_session_id,
-               name=excluded.name,description=excluded.description,
-               enabled=excluded.enabled,provider_kind=excluded.provider_kind,
-               system=excluded.system,retired=0
-             WHERE agents.merged_into_agent_id IS NULL AND (agents.retired=1 OR
-               (agents.conversation_session_id IS excluded.conversation_session_id
-                AND agents.provider_kind=excluded.provider_kind))",
+               name=excluded.name,description=excluded.description,enabled=excluded.enabled
+             WHERE agents.retired=0 AND agents.merged_into_agent_id IS NULL
+               AND agents.conversation_session_id IS excluded.conversation_session_id
+               AND agents.provider_kind=excluded.provider_kind AND agents.system=excluded.system",
             &[
                 &value.agent_id,
                 value.conversation_session_id.as_deref().unwrap_or(""),

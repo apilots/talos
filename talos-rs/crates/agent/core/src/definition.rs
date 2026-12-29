@@ -15,8 +15,6 @@ pub struct AgentDefinition {
     pub conversation_session_id: Option<String>,
     /// Durable definition revision.
     pub revision: u64,
-    /// Complete workspace layout selected at definition creation.
-    pub workspace_scope: talos_config::AgentWorkspaceScope,
     /// Typed Provider configuration selected for this Agent.
     pub provider: AgentProviderConfig,
 }

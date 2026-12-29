@@ -110,11 +110,10 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
                     if definition.id != *id {
                         return Err(TalosError::authorization_denied());
                     }
-                    config.resolve_scoped_agent_workspace(
+                    config.resolve_agent_workspace(
                         &workspace.workspace_id,
                         &workspace.user_id,
                         id,
-                        definition.workspace_scope,
                     )?
                 }
                 _ => return Err(TalosError::authorization_denied()),
