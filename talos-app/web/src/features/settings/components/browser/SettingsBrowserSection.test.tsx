@@ -67,6 +67,8 @@ vi.mock("@/shared/api/desktop-client", () => ({
             listBrowserImportSources: mocks.listBrowserImportSources,
             importBrowserData: mocks.importBrowserData,
             queryImportedBrowserHistory: vi.fn(),
+            lookupImportedBrowserPasswords: vi.fn(),
+            fillImportedBrowserPassword: vi.fn(),
           },
         }
       : undefined,

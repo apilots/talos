@@ -1,9 +1,13 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createDecipheriv, createHash, pbkdf2Sync } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 import type { BrowserImportIssueCode } from "@talos/sdk-app-server/desktop";
 import type { BrowserCatalogEntry } from "./catalog";
+
+const execFileAsync = promisify(execFile);
 
 export class BrowserDecryptError extends Error {
   constructor(
@@ -16,34 +20,35 @@ export class BrowserDecryptError extends Error {
 }
 
 export interface OsSecretProvider {
-  getMacKeychainSecret(service: string): string | null;
-  getLinuxSecret(appName: string): string | null;
-  unprotectWindowsDpapi(encryptedBytes: Buffer): Buffer | null;
+  getMacKeychainSecret(service: string): Promise<string | null> | string | null;
+  getLinuxSecret(appName: string): Promise<string | null> | string | null;
+  unprotectWindowsDpapi(encryptedBytes: Buffer): Promise<Buffer | null> | Buffer | null;
 }
 
 export const defaultOsSecretProvider: OsSecretProvider = {
-  getMacKeychainSecret(service) {
+  async getMacKeychainSecret(service) {
     try {
-      return execFileSync(
+      const { stdout } = await execFileAsync(
         "/usr/bin/security",
         ["find-generic-password", "-w", "-s", service],
-        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 },
-      ).trim();
+        { encoding: "utf8", timeout: 10_000 },
+      );
+      return stdout.trim() || null;
     } catch {
       return null;
     }
   },
-  getLinuxSecret(appName) {
+  async getLinuxSecret(appName) {
     for (const args of [
       ["lookup", "application", appName],
       ["lookup", "xdg:schema", "chrome_libsecret_os_crypt_password_v2", "application", appName],
     ]) {
       try {
-        const value = execFileSync("secret-tool", args, {
+        const { stdout } = await execFileAsync("secret-tool", args, {
           encoding: "utf8",
-          stdio: ["ignore", "pipe", "ignore"],
           timeout: 5_000,
-        }).trim();
+        });
+        const value = stdout.trim();
         if (value) return value;
       } catch {
         // Fall through to next lookup or peanuts fallback.
@@ -51,7 +56,7 @@ export const defaultOsSecretProvider: OsSecretProvider = {
     }
     return null;
   },
-  unprotectWindowsDpapi(encryptedBytes) {
+  async unprotectWindowsDpapi(encryptedBytes) {
     try {
       const b64 = encryptedBytes.toString("base64");
       const script =
@@ -59,16 +64,16 @@ export const defaultOsSecretProvider: OsSecretProvider = {
         "$in = [Convert]::FromBase64String($env:TALOS_DPAPI_INPUT); " +
         "$out = [System.Security.Cryptography.ProtectedData]::Unprotect($in, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser); " +
         "[Convert]::ToBase64String($out)";
-      const result = execFileSync(
+      const { stdout } = await execFileAsync(
         "powershell.exe",
         ["-NoProfile", "-NonInteractive", "-Command", script],
         {
           encoding: "utf8",
           env: { ...process.env, TALOS_DPAPI_INPUT: b64 },
-          stdio: ["ignore", "pipe", "ignore"],
           timeout: 10_000,
         },
-      ).trim();
+      );
+      const result = stdout.trim();
       return result ? Buffer.from(result, "base64") : null;
     } catch {
       return null;
@@ -81,21 +86,21 @@ const CHROMIUM_CBC_IV = Buffer.alloc(16, 0x20);
 const LINUX_DEFAULT_SECRET = "peanuts";
 
 export interface ChromiumDecryptor {
-  decrypt(encryptedValue: Uint8Array, options?: { stripHostHash?: string }): string;
+  decrypt(encryptedValue: Uint8Array, options?: { stripHostHash?: string }): Promise<string>;
 }
 
-function readWindowsMasterKey(userDataDir: string, provider: OsSecretProvider): Buffer | null {
+async function readWindowsMasterKey(userDataDir: string, provider: OsSecretProvider): Promise<Buffer | null> {
   const localStatePath = path.join(userDataDir, "Local State");
   if (!existsSync(localStatePath)) return null;
   try {
-    const parsed = JSON.parse(readFileSync(localStatePath, "utf8")) as {
+    const parsed = JSON.parse(await readFile(localStatePath, "utf8")) as {
       os_crypt?: { encrypted_key?: unknown };
     };
     const encoded = parsed.os_crypt?.encrypted_key;
     if (typeof encoded !== "string" || !encoded) return null;
     const raw = Buffer.from(encoded, "base64");
     if (raw.subarray(0, 5).toString("utf8") !== "DPAPI") return null;
-    return provider.unprotectWindowsDpapi(raw.subarray(5));
+    return await provider.unprotectWindowsDpapi(raw.subarray(5));
   } catch {
     return null;
   }
@@ -134,52 +139,58 @@ export function createChromiumDecryptor(
   platform: NodeJS.Platform = process.platform,
   provider: OsSecretProvider = defaultOsSecretProvider,
 ): ChromiumDecryptor {
-  let cachedMacKey: Buffer | null | undefined;
+  let cachedMacKeyPromise: Promise<Buffer | null> | undefined;
   let cachedLinuxV10Key: Buffer | undefined;
-  let cachedLinuxV11Key: Buffer | undefined;
-  let cachedWinKey: Buffer | null | undefined;
+  let cachedLinuxV11KeyPromise: Promise<Buffer> | undefined;
+  let cachedWinKeyPromise: Promise<Buffer | null> | undefined;
 
-  const macKey = (): Buffer => {
-    if (cachedMacKey === undefined) {
-      const secret = spec.keychainService ? provider.getMacKeychainSecret(spec.keychainService) : null;
-      cachedMacKey = secret ? pbkdf2Sync(secret, CHROMIUM_SALT, 1003, 16, "sha1") : null;
+  const macKey = async (): Promise<Buffer> => {
+    if (!cachedMacKeyPromise) {
+      cachedMacKeyPromise = (async () => {
+        const secret = spec.keychainService ? await provider.getMacKeychainSecret(spec.keychainService) : null;
+        return secret ? pbkdf2Sync(secret, CHROMIUM_SALT, 1003, 16, "sha1") : null;
+      })();
     }
-    if (!cachedMacKey) {
+    const resolved = await cachedMacKeyPromise;
+    if (!resolved) {
       throw new BrowserDecryptError(
         "decryption_unavailable",
         `Could not access the system keychain entry for ${spec.displayName}.`,
       );
     }
-    return cachedMacKey;
+    return resolved;
   };
 
-  const linuxKey = (version: "v10" | "v11"): Buffer => {
+  const linuxKey = async (version: "v10" | "v11"): Promise<Buffer> => {
     if (version === "v10") {
       cachedLinuxV10Key ??= pbkdf2Sync(LINUX_DEFAULT_SECRET, CHROMIUM_SALT, 1, 16, "sha1");
       return cachedLinuxV10Key;
     }
-    if (cachedLinuxV11Key === undefined) {
-      const secret = (spec.linuxSecretApp ? provider.getLinuxSecret(spec.linuxSecretApp) : null) ?? LINUX_DEFAULT_SECRET;
-      cachedLinuxV11Key = pbkdf2Sync(secret, CHROMIUM_SALT, 1, 16, "sha1");
+    if (!cachedLinuxV11KeyPromise) {
+      cachedLinuxV11KeyPromise = (async () => {
+        const secret = (spec.linuxSecretApp ? await provider.getLinuxSecret(spec.linuxSecretApp) : null) ?? LINUX_DEFAULT_SECRET;
+        return pbkdf2Sync(secret, CHROMIUM_SALT, 1, 16, "sha1");
+      })();
     }
-    return cachedLinuxV11Key;
+    return cachedLinuxV11KeyPromise;
   };
 
-  const winKey = (): Buffer => {
-    if (cachedWinKey === undefined) {
-      cachedWinKey = readWindowsMasterKey(userDataDir, provider);
+  const winKey = async (): Promise<Buffer> => {
+    if (!cachedWinKeyPromise) {
+      cachedWinKeyPromise = readWindowsMasterKey(userDataDir, provider);
     }
-    if (!cachedWinKey) {
+    const resolved = await cachedWinKeyPromise;
+    if (!resolved) {
       throw new BrowserDecryptError(
         "decryption_unavailable",
         `Could not decrypt the local encryption key for ${spec.displayName}.`,
       );
     }
-    return cachedWinKey;
+    return resolved;
   };
 
   return {
-    decrypt(encryptedValue, options) {
+    async decrypt(encryptedValue, options) {
       const buf = Buffer.from(encryptedValue);
       if (buf.length === 0) return "";
       const prefix = buf.subarray(0, 3).toString("utf8");
@@ -199,7 +210,7 @@ export function createChromiumDecryptor(
           );
         }
         if (platform === "win32") {
-          const legacyPlain = provider.unprotectWindowsDpapi(buf);
+          const legacyPlain = await provider.unprotectWindowsDpapi(buf);
           if (!legacyPlain) {
             throw new BrowserDecryptError(
               "decryption_unavailable",
@@ -227,11 +238,11 @@ export function createChromiumDecryptor(
       try {
         let decrypted: Buffer;
         if (platform === "darwin") {
-          decrypted = decryptAes128Cbc(buf.subarray(3), macKey());
+          decrypted = decryptAes128Cbc(buf.subarray(3), await macKey());
         } else if (platform === "win32") {
-          decrypted = decryptAes256Gcm(buf, winKey());
+          decrypted = decryptAes256Gcm(buf, await winKey());
         } else {
-          decrypted = decryptAes128Cbc(buf.subarray(3), linuxKey(prefix));
+          decrypted = decryptAes128Cbc(buf.subarray(3), await linuxKey(prefix));
         }
         return stripDomainHashIfPresent(decrypted, options?.stripHostHash);
       } catch (error) {

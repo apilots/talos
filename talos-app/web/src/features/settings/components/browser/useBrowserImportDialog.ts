@@ -97,8 +97,17 @@ export function useBrowserImportDialog(
   }, [open, loadSources]);
 
   const selectedSource = sources.find((s) => s.profileId === selectedProfileId) ?? null;
+  const effectiveSelection: BrowserImportSelection = {
+    passwords: selection.passwords && (selectedSource?.available.passwords ?? false),
+    cookies: selection.cookies && (selectedSource?.available.cookies ?? false),
+    history: selection.history && (selectedSource?.available.history ?? false),
+    extensions: selection.extensions && (selectedSource?.available.extensions ?? false),
+  };
   const anySelected =
-    selection.passwords || selection.cookies || selection.history || selection.extensions;
+    effectiveSelection.passwords ||
+    effectiveSelection.cookies ||
+    effectiveSelection.history ||
+    effectiveSelection.extensions;
 
   const selectProfile = (profileId: string) => {
     setSelectedProfileId(profileId);
@@ -120,7 +129,7 @@ export function useBrowserImportDialog(
     setImportError(null);
     setResult(null);
     try {
-      const outcome = await importBrowserData(selectedSource.profileId, selection);
+      const outcome = await importBrowserData(selectedSource.profileId, effectiveSelection);
       if (!lifecycle.mounted || !lifecycle.open || seq !== lifecycle.importSeq) return;
       setResult(outcome);
       onImportedRef.current?.(outcome);
@@ -138,7 +147,7 @@ export function useBrowserImportDialog(
     sources,
     selectedProfileId,
     selectedSource,
-    selection,
+    effectiveSelection,
     anySelected,
     loading,
     importing,

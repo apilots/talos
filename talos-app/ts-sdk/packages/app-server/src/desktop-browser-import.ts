@@ -90,6 +90,32 @@ export interface ImportedBrowserHistoryResult {
   entries: ImportedBrowserHistoryEntry[];
 }
 
+export interface ImportedBrowserPasswordSummary {
+  /** Opaque desktop-issued identifier; raw passwords never cross IPC. */
+  id: string;
+  originUrl: string;
+  username: string;
+}
+
+export interface ImportedBrowserPasswordLookupRequest {
+  origin: string;
+  actorCredentials: AppProtocol.ActorCredentials | null;
+}
+
+export interface ImportedBrowserPasswordLookupResult {
+  credentials: ImportedBrowserPasswordSummary[];
+}
+
+export interface ImportedBrowserPasswordFillRequest {
+  tabId: string;
+  credentialId: string;
+  actorCredentials: AppProtocol.ActorCredentials | null;
+}
+
+export interface ImportedBrowserPasswordFillResult {
+  filled: boolean;
+}
+
 export interface DesktopBrowserImportBridge {
   listBrowserImportSources(
     request: BrowserImportListRequest,
@@ -100,4 +126,10 @@ export interface DesktopBrowserImportBridge {
   queryImportedBrowserHistory(
     request: ImportedBrowserHistoryQueryRequest,
   ): Promise<AppProtocol.ApiResponse<ImportedBrowserHistoryResult>>;
+  lookupImportedBrowserPasswords(
+    request: ImportedBrowserPasswordLookupRequest,
+  ): Promise<AppProtocol.ApiResponse<ImportedBrowserPasswordLookupResult>>;
+  fillImportedBrowserPassword(
+    request: ImportedBrowserPasswordFillRequest,
+  ): Promise<AppProtocol.ApiResponse<ImportedBrowserPasswordFillResult>>;
 }

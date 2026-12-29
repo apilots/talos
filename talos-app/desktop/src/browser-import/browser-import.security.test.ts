@@ -102,8 +102,10 @@ describe("BrowserImport P1/P2 Codex review hardening", () => {
         top_frame_site_key TEXT, has_cross_site_ancestor INTEGER
       );
     `);
-    cookiesDb.prepare("INSERT INTO cookies VALUES ('.ok.test', 'normal', 'v1', NULL, '/', 13400000000000000, 1, 1, 1, '', 0)").run();
-    cookiesDb.prepare("INSERT INTO cookies VALUES ('.chips.test', 'part', 'v2', NULL, '/', 13400000000000000, 1, 1, 0, 'https://top.test', 1)").run();
+    const futureUnix = Math.floor(Date.now() / 1000) + 86_400 * 30;
+    const futureWebkit = (BigInt(futureUnix) + 11_644_473_600n) * 1_000_000n;
+    cookiesDb.prepare("INSERT INTO cookies VALUES ('.ok.test', 'normal', 'v1', NULL, '/', ?, 1, 1, 1, '', 0)").run(futureWebkit);
+    cookiesDb.prepare("INSERT INTO cookies VALUES ('.chips.test', 'part', 'v2', NULL, '/', ?, 1, 1, 0, 'https://top.test', 1)").run(futureWebkit);
     cookiesDb.close();
 
     const ffRoot = path.join(rootDir, ".mozilla", "firefox");
@@ -117,8 +119,8 @@ describe("BrowserImport P1/P2 Codex review hardening", () => {
         isSecure INTEGER, isHttpOnly INTEGER, sameSite INTEGER, originAttributes TEXT
       );
     `);
-    ffCookies.prepare("INSERT INTO moz_cookies VALUES ('.ff.test', 'default_c', 'ok', '/', 1900000000, 1, 1, 1, '')").run();
-    ffCookies.prepare("INSERT INTO moz_cookies VALUES ('.ff.test', 'container_c', 'secret', '/', 1900000000, 1, 1, 1, '^userContextId=2')").run();
+    ffCookies.prepare("INSERT INTO moz_cookies VALUES ('.ff.test', 'default_c', 'ok', '/', ?, 1, 1, 1, '')").run(futureUnix);
+    ffCookies.prepare("INSERT INTO moz_cookies VALUES ('.ff.test', 'container_c', 'secret', '/', ?, 1, 1, 1, '^userContextId=2')").run(futureUnix);
     ffCookies.close();
 
     const setCookie = vi.fn().mockResolvedValue(undefined);
@@ -171,8 +173,8 @@ describe("BrowserImport P1/P2 Codex review hardening", () => {
       JSON.stringify({
         extensions: {
           settings: {
-            [enabledId]: { state: 1, disable_reasons: 0 },
-            [disabledId]: { state: 0, disable_reasons: 1 },
+            [enabledId]: { state: 1, disable_reasons: 0, path: `${enabledId}/1.0.0` },
+            [disabledId]: { state: 0, disable_reasons: 1, path: `${disabledId}/1.0.0` },
           },
         },
       }),
@@ -200,6 +202,17 @@ describe("BrowserImport P1/P2 Codex review hardening", () => {
     const v2Dir = path.join(profileDir, "Extensions", enabledId, "2.0.0");
     mkdirSync(v2Dir, { recursive: true });
     writeFileSync(path.join(v2Dir, "manifest.json"), JSON.stringify({ manifest_version: 3, name: "Enabled Ext v2", version: "2.0.0" }));
+    writeFileSync(
+      path.join(profileDir, "Preferences"),
+      JSON.stringify({
+        extensions: {
+          settings: {
+            [enabledId]: { state: 1, disable_reasons: 0, path: `${enabledId}/2.0.0` },
+            [disabledId]: { state: 0, disable_reasons: 1, path: `${disabledId}/1.0.0` },
+          },
+        },
+      }),
+    );
     loadExtension.mockRejectedValueOnce(new Error("Unsupported API in v2"));
 
     const second = await service.importData("alice", sources[0].profileId, {

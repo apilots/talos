@@ -13,6 +13,8 @@ export const TALOS_IPC = {
   browserImportListSources: "talos:browser-import-list-sources",
   browserImportRun: "talos:browser-import-run",
   browserImportQueryHistory: "talos:browser-import-query-history",
+  browserImportLookupPasswords: "talos:browser-import-lookup-passwords",
+  browserImportFillPassword: "talos:browser-import-fill-password",
   desktopFrame:"talos:desktop-frame",
   desktopFrameAck:"talos:desktop-frame-ack",
   connect: "talos:connect",

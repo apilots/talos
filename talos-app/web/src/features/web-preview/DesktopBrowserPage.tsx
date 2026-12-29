@@ -1,11 +1,21 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Globe2, RotateCw } from "lucide-react";
+import { ArrowLeft, ArrowRight, Globe2, KeyRound, RotateCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { DesktopBrowserTab, ImportedBrowserHistoryEntry } from "@talos/sdk-app-server/desktop";
+import type {
+  DesktopBrowserTab,
+  ImportedBrowserHistoryEntry,
+  ImportedBrowserPasswordSummary,
+} from "@talos/sdk-app-server/desktop";
 import { useAppStore } from "@/shared/store/app-store";
 import { actionClasses } from "@/shared/ui/controlStyles";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/shared/ui/DropdownMenu";
 import { cn } from "@/shared/lib/cn";
-import { desktopBrowserRequest, queryDesktopBrowserHistory } from "./desktop-browser";
+import {
+  desktopBrowserRequest,
+  fillDesktopBrowserPassword,
+  lookupDesktopBrowserPasswords,
+  queryDesktopBrowserHistory,
+} from "./desktop-browser";
 import { parseBrowserAddress } from "./browser-address";
 import {
   formatBrowserAddressForDisplay,
@@ -23,6 +33,7 @@ export function DesktopBrowserPage({ tab, selected }: { tab: DesktopBrowserTab; 
   const [draftAddress, setDraftAddress] = useState<string | null>(null);
   const [focused, setFocused] = useState(false);
   const [historySuggestions, setHistorySuggestions] = useState<ImportedBrowserHistoryEntry[]>([]);
+  const [savedCredentials, setSavedCredentials] = useState<ImportedBrowserPasswordSummary[]>([]);
   const historyListId = useId();
   const editing = useRef(false);
   const [error, setError] = useState(false);
@@ -37,6 +48,17 @@ export function DesktopBrowserPage({ tab, selected }: { tab: DesktopBrowserTab; 
       .catch(() => { if (active) setHistorySuggestions([]); });
     return () => { active = false; };
   }, [focused, sessionId, inputValue]);
+  useEffect(() => {
+    if (!sessionId || !/^https?:\/\//.test(tab.url)) {
+      setSavedCredentials([]);
+      return;
+    }
+    let active = true;
+    void lookupDesktopBrowserPasswords(tab.url)
+      .then((creds) => { if (active) setSavedCredentials(creds); })
+      .catch(() => { if (active) setSavedCredentials([]); });
+    return () => { active = false; };
+  }, [sessionId, tab.url]);
   useEffect(() => {
     const element = viewport.current;
     if (!element || !sessionId || !selected) return;
@@ -102,6 +124,28 @@ export function DesktopBrowserPage({ tab, selected }: { tab: DesktopBrowserTab; 
           ) : null}
           <button type="submit" className={button} aria-label={t("go")}><ArrowRight size={15} /></button>
         </form>
+        {savedCredentials.length > 0 ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button type="button" className={button} aria-label={t("fillSavedPassword")} title={t("fillSavedPassword")}>
+                <KeyRound size={15} />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {savedCredentials.map((cred) => (
+                <DropdownMenuItem
+                  key={cred.id}
+                  onSelect={() => {
+                    void fillDesktopBrowserPassword(tab.id, cred.id).catch(() => setError(true));
+                  }}
+                >
+                  <KeyRound size={13} className="shrink-0 text-muted" />
+                  <span className="truncate text-xs">{cred.username || cred.originUrl}</span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
       </div>
       {error || hostError ? <p role="alert" className="mt-2 text-xs text-danger">{t("browserFailed")}</p> : null}
     </div>

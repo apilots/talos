@@ -63,6 +63,8 @@ describe("BrowserImportButton & BrowserImportDialog", () => {
         listBrowserImportSources,
         importBrowserData,
         queryImportedBrowserHistory: queryImportedBrowserHistoryMock,
+        lookupImportedBrowserPasswords: vi.fn(),
+        fillImportedBrowserPassword: vi.fn(),
       },
     };
     listBrowserImportSources.mockResolvedValue({
@@ -86,6 +88,8 @@ describe("BrowserImportButton & BrowserImportDialog", () => {
         listBrowserImportSources,
         importBrowserData,
         queryImportedBrowserHistory: queryImportedBrowserHistoryMock,
+        lookupImportedBrowserPasswords: vi.fn(),
+        fillImportedBrowserPassword: vi.fn(),
       },
     };
     rerender(
@@ -272,5 +276,52 @@ describe("BrowserImportButton & BrowserImportDialog", () => {
       limit: 10,
       actorCredentials: { credential: { type: "existing_session_token", token: "tok-123" } },
     });
+  });
+
+  it("disables unavailable categories and excludes them from the submitted selection", async () => {
+    const partialSource: BrowserImportSource = {
+      profileId: "profile-aaaaaaaaaaaaaaaaaaaaaaaa",
+      browserFamily: "firefox",
+      browserName: "Firefox",
+      profileName: "default",
+      isRunning: false,
+      available: { passwords: false, cookies: true, history: true, extensions: false },
+    };
+    listBrowserImportSources.mockResolvedValueOnce({ status: "success", data: { sources: [partialSource] } });
+    importBrowserData.mockResolvedValueOnce({
+      status: "success",
+      data: {
+        profileId: partialSource.profileId,
+        browserName: "Firefox",
+        profileName: "default",
+        items: {
+          passwords: { category: "passwords", status: "skipped", importedCount: 0, skippedCount: 0 },
+          cookies: { category: "cookies", status: "imported", importedCount: 2, skippedCount: 0 },
+          history: { category: "history", status: "imported", importedCount: 3, skippedCount: 0 },
+          extensions: { category: "extensions", status: "skipped", importedCount: 0, skippedCount: 0 },
+        },
+      },
+    });
+
+    const user = userEvent.setup();
+    renderWithI18n(<BrowserImportDialog onOpenChange={() => {}} open />);
+
+    await screen.findByText("Close Firefox completely before importing");
+    expect(screen.getByRole("switch", { name: "Saved passwords" })).toBeDisabled();
+    expect(screen.getByRole("switch", { name: "Saved passwords" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("switch", { name: "Extensions" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    await waitFor(() => {
+      expect(importBrowserData).toHaveBeenCalledWith({
+        profileId: partialSource.profileId,
+        selection: { passwords: false, cookies: true, history: true, extensions: false },
+        actorCredentials: { credential: { type: "existing_session_token", token: "tok-123" } },
+      });
+    });
+
+    await user.click(screen.getByRole("switch", { name: "Cookies" }));
+    await user.click(screen.getByRole("switch", { name: "Browsing history" }));
+    expect(screen.getByRole("button", { name: "Import" })).toBeDisabled();
   });
 });

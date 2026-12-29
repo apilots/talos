@@ -23,7 +23,10 @@ export function registerDesktopIpcHandlers(
   runtime: DesktopAppServerController,
   appIcons: Pick<DesktopAppIcons, "setAppIcon">,
   updates: Pick<DesktopUpdates, "settings" | "check" | "install">,
-  browserImport: Pick<BrowserImportService, "listSources" | "importData" | "queryHistory"> = desktopBrowserImportService,
+  browserImport: Pick<
+    BrowserImportService,
+    "listSources" | "importData" | "queryHistory" | "lookupPasswordSummaries" | "resolvePasswordForFill"
+  > = desktopBrowserImportService,
 ): void {
   ipcMain.handle(TALOS_IPC.updateSettings, (event, channel: unknown) => ipcResponse(() => {
     assertProductRenderer(event);
@@ -133,6 +136,29 @@ export function registerDesktopIpcHandlers(
     const actor = await runtime.invoke<AppProtocol.UserCurrentResponse>("user/current", {}, { actorCredentials: options.actorCredentials });
     return browserImport.queryHistory(actor.user.user_id, { query: parsed.query, limit: parsed.limit });
   }, "Could not read imported browser history."));
+  ipcMain.handle(TALOS_IPC.browserImportLookupPasswords, (event, request: unknown) => ipcResponse(async () => {
+    assertProductRenderer(event);
+    const parsed = parseBrowserPasswordLookupRequest(request);
+    const options = assertDesktopRendererInvoke("user/current", {}, { actorCredentials: parsed.actorCredentials });
+    const actor = await runtime.invoke<AppProtocol.UserCurrentResponse>("user/current", {}, { actorCredentials: options.actorCredentials });
+    return browserImport.lookupPasswordSummaries(actor.user.user_id, parsed.origin);
+  }, "Could not inspect saved browser credentials."));
+  ipcMain.handle(TALOS_IPC.browserImportFillPassword, (event, request: unknown) => ipcResponse(async () => {
+    assertProductRenderer(event);
+    const parsed = parseBrowserPasswordFillRequest(request);
+    const options = assertDesktopRendererInvoke("user/current", {}, { actorCredentials: parsed.actorCredentials });
+    const actor = await runtime.invoke<AppProtocol.UserCurrentResponse>("user/current", {}, { actorCredentials: options.actorCredentials });
+    const credential = await browserImport.resolvePasswordForFill(actor.user.user_id, parsed.credentialId);
+    if (!credential) {
+      throw new TalosApiError({
+        code: AppProtocol.ErrorCode.InvalidRequest,
+        message: "Saved credential is no longer available.",
+        localization: null,
+      });
+    }
+    const filled = await desktopBrowserHost.fillAccountCredential(actor.user.user_id, parsed.tabId, credential);
+    return { filled };
+  }, "Could not fill the saved browser password."));
   ipcMain.handle(TALOS_IPC.desktopFrameAck,(event,requestId:unknown)=>{if(typeof requestId!=="string"||event.senderFrame!==event.sender.mainFrame)throw new Error("Invalid media acknowledgement.");desktopMediaHost.acknowledge(requestId,event.sender);});
   ipcMain.handle(TALOS_IPC.connect, () => ipcResponse(() => runtime.connect()));
   ipcMain.handle(
@@ -287,6 +313,70 @@ function parseBrowserHistoryQueryRequest(request: unknown): {
     limit: raw.limit,
     actorCredentials: raw.actorCredentials ?? null,
   };
+}
+
+function parseBrowserPasswordLookupRequest(request: unknown): {
+  origin: string;
+  actorCredentials: unknown;
+} {
+  if (!request || typeof request !== "object" || Array.isArray(request)) {
+    throw new TalosApiError({
+      code: AppProtocol.ErrorCode.InvalidRequest,
+      message: "Invalid credential lookup request.",
+      localization: null,
+    });
+  }
+  const raw = request as Record<string, unknown>;
+  if (typeof raw.origin !== "string" || !raw.origin.trim() || raw.origin.length > 512) {
+    throw new TalosApiError({
+      code: AppProtocol.ErrorCode.InvalidRequest,
+      message: "Invalid credential origin.",
+      localization: null,
+    });
+  }
+  try {
+    const parsed = new URL(raw.origin);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error("Unsupported scheme");
+    }
+  } catch {
+    throw new TalosApiError({
+      code: AppProtocol.ErrorCode.InvalidRequest,
+      message: "Invalid credential origin.",
+      localization: null,
+    });
+  }
+  return { origin: raw.origin, actorCredentials: raw.actorCredentials ?? null };
+}
+
+function parseBrowserPasswordFillRequest(request: unknown): {
+  tabId: string;
+  credentialId: string;
+  actorCredentials: unknown;
+} {
+  if (!request || typeof request !== "object" || Array.isArray(request)) {
+    throw new TalosApiError({
+      code: AppProtocol.ErrorCode.InvalidRequest,
+      message: "Invalid credential fill request.",
+      localization: null,
+    });
+  }
+  const raw = request as Record<string, unknown>;
+  if (typeof raw.tabId !== "string" || !raw.tabId.trim() || raw.tabId.length > 64) {
+    throw new TalosApiError({
+      code: AppProtocol.ErrorCode.InvalidRequest,
+      message: "Invalid browser tab identifier.",
+      localization: null,
+    });
+  }
+  if (typeof raw.credentialId !== "string" || !/^cred-[a-f0-9]{24}$/.test(raw.credentialId)) {
+    throw new TalosApiError({
+      code: AppProtocol.ErrorCode.InvalidRequest,
+      message: "Invalid saved credential identifier.",
+      localization: null,
+    });
+  }
+  return { tabId: raw.tabId, credentialId: raw.credentialId, actorCredentials: raw.actorCredentials ?? null };
 }
 
 /** Preserve the public envelope across IPC; native Error properties do not survive it. */

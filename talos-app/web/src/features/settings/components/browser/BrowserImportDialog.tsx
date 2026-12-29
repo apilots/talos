@@ -113,19 +113,22 @@ export function BrowserImportDialog({ open, onOpenChange, onImported }: BrowserI
               ) : null}
 
               <div className="divide-y divide-border overflow-hidden rounded-[1rem] border border-border bg-background/50">
-                {CATEGORIES.map(({ key, icon }) => (
-                  <BrowserImportOptionRow
-                    available={dialog.selectedSource?.available[key] ?? true}
-                    category={key}
-                    checked={dialog.selection[key]}
-                    disabled={dialog.importing}
-                    icon={icon}
-                    importing={dialog.importing}
-                    key={key}
-                    onToggle={dialog.toggleCategory}
-                    result={dialog.result?.items[key]}
-                  />
-                ))}
+                {CATEGORIES.map(({ key, icon }) => {
+                  const isAvailable = dialog.selectedSource?.available[key] ?? false;
+                  return (
+                    <BrowserImportOptionRow
+                      available={isAvailable}
+                      category={key}
+                      checked={dialog.effectiveSelection[key]}
+                      disabled={dialog.importing || !isAvailable}
+                      icon={icon}
+                      importing={dialog.importing}
+                      key={key}
+                      onToggle={dialog.toggleCategory}
+                      result={dialog.result?.items[key]}
+                    />
+                  );
+                })}
               </div>
             </>
           )}

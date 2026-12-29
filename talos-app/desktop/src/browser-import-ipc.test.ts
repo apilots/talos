@@ -5,6 +5,7 @@ import type { DesktopAppServerController } from "./app-server-controller";
 const fixture = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => Promise<unknown>>(),
   workspace: { accepts: vi.fn(), contextVersion: 0, unbind: vi.fn(), bind: vi.fn(), request: vi.fn() },
+  fillAccountCredential: vi.fn(),
 }));
 
 vi.mock("electron", () => ({
@@ -18,7 +19,12 @@ vi.mock("electron", () => ({
   safeStorage: { isEncryptionAvailable: () => false, encryptString: vi.fn(), decryptString: vi.fn() },
   session: { fromPartition: vi.fn() },
 }));
-vi.mock("./browser-host", () => ({ desktopBrowserHost: { workspace: fixture.workspace } }));
+vi.mock("./browser-host", () => ({
+  desktopBrowserHost: {
+    workspace: fixture.workspace,
+    fillAccountCredential: fixture.fillAccountCredential,
+  },
+}));
 
 import { desktopWindows } from "./desktop-window";
 import { registerDesktopIpcHandlers } from "./desktop-ipc";
@@ -76,6 +82,14 @@ function setup() {
         entries: [{ url: "https://talos.example/docs", title: "Talos Docs", visitCount: 3, lastVisitTime: 1750000000000 }],
       }),
     ),
+    lookupPasswordSummaries: vi.fn(() =>
+      Promise.resolve({
+        credentials: [{ id: "cred-0123456789abcdef01234567", originUrl: "https://app.test", username: "alice" }],
+      }),
+    ),
+    resolvePasswordForFill: vi.fn(() =>
+      Promise.resolve({ originUrl: "https://app.test", actionUrl: "", username: "alice", password: "pw", dateCreated: 0 }),
+    ),
   };
 
   registerDesktopIpcHandlers(
@@ -90,6 +104,8 @@ function setup() {
     listHandler: fixture.handlers.get(TALOS_IPC.browserImportListSources)!,
     runHandler: fixture.handlers.get(TALOS_IPC.browserImportRun)!,
     historyHandler: fixture.handlers.get(TALOS_IPC.browserImportQueryHistory)!,
+    lookupPwHandler: fixture.handlers.get(TALOS_IPC.browserImportLookupPasswords)!,
+    fillPwHandler: fixture.handlers.get(TALOS_IPC.browserImportFillPassword)!,
   };
 }
 
@@ -177,4 +193,38 @@ it("guards queryImportedBrowserHistory with feat-050 sender check, validation, a
   const res = await historyHandler(event, { query: "docs", limit: 25, actorCredentials: credentials });
   expect(res).toMatchObject({ status: "success" });
   expect(browserImport.queryHistory).toHaveBeenCalledWith("verified-alice", { query: "docs", limit: 25 });
+});
+
+it("guards password lookup and main-process fill IPC without exposing raw passwords", async () => {
+  const { browserImport, lookupPwHandler, fillPwHandler } = setup();
+  fixture.fillAccountCredential.mockResolvedValueOnce(true);
+  desktopWindows.add({ window: {} as BaseWindow, view: { webContents: sender } as unknown as WebContentsView });
+  const credentials = { credential: { type: "existing_session_token", token: "tok-pw" } };
+
+  expect(await lookupPwHandler(event, { origin: "file:///etc/passwd", actorCredentials: credentials })).toMatchObject({
+    status: "error",
+    error: { code: "invalidRequest" },
+  });
+  const lookedUp = await lookupPwHandler(event, { origin: "https://app.test/login", actorCredentials: credentials });
+  expect(lookedUp).toEqual({
+    status: "success",
+    data: { credentials: [{ id: "cred-0123456789abcdef01234567", originUrl: "https://app.test", username: "alice" }] },
+  });
+
+  expect(await fillPwHandler(event, { tabId: "1", credentialId: "bad-id", actorCredentials: credentials })).toMatchObject({
+    status: "error",
+    error: { code: "invalidRequest" },
+  });
+  const filled = await fillPwHandler(event, {
+    tabId: "1",
+    credentialId: "cred-0123456789abcdef01234567",
+    actorCredentials: credentials,
+  });
+  expect(filled).toEqual({ status: "success", data: { filled: true } });
+  expect(browserImport.resolvePasswordForFill).toHaveBeenCalledWith("verified-alice", "cred-0123456789abcdef01234567");
+  expect(fixture.fillAccountCredential).toHaveBeenCalledWith(
+    "verified-alice",
+    "1",
+    expect.objectContaining({ username: "alice", password: "pw" }),
+  );
 });

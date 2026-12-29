@@ -20,6 +20,11 @@ export type {
   ImportedBrowserHistoryEntry,
   ImportedBrowserHistoryQueryRequest,
   ImportedBrowserHistoryResult,
+  ImportedBrowserPasswordFillRequest,
+  ImportedBrowserPasswordFillResult,
+  ImportedBrowserPasswordLookupRequest,
+  ImportedBrowserPasswordLookupResult,
+  ImportedBrowserPasswordSummary,
 } from "./desktop-browser-import";
 
 import {

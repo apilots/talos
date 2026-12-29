@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { AppProtocol, TalosApiError } from "@talos/sdk-core";
 import { safeStorage as electronSafeStorage, session as electronSession } from "electron";
@@ -8,13 +9,15 @@ import type {
   BrowserImportSelection,
   BrowserImportSourcesResult,
   ImportedBrowserHistoryResult,
+  ImportedBrowserPasswordLookupResult,
+  ImportedBrowserPasswordSummary,
 } from "@talos/sdk-app-server/desktop";
 import { browserAccountPartition, browserAccountRoot } from "../browser-website";
 import { defaultOsSecretProvider, type OsSecretProvider } from "./crypto";
 import { BrowserProfileRegistry, type DiscoveryEnvironment } from "./discovery";
+import { importExtensions } from "./extensions-importer";
 import {
   importCookies,
-  importExtensions,
   importHistory,
   importPasswords,
   type BrowserSessionAdapter,
@@ -75,6 +78,9 @@ async function runCategorySafely(
 
 export class BrowserImportService {
   private readonly registry = new BrowserProfileRegistry();
+  private readonly inFlightAccounts = new Set<string>();
+  private readonly credentialSecret = randomBytes(32);
+  private readonly credentialRefs = new Map<string, { userId: string; originUrl: string; username: string }>();
   private readonly getDiscoveryEnvironment: () => DiscoveryEnvironment;
   private readonly listProcesses: ProcessLister;
   private readonly getAccountRoot: (userId: string) => string;
@@ -103,6 +109,10 @@ export class BrowserImportService {
       });
     this.getSafeStorage = deps.safeStorage ? () => deps.safeStorage! : () => electronSafeStorage;
     this.secretProvider = deps.secretProvider ?? defaultOsSecretProvider;
+  }
+
+  private credentialIdFor(userId: string, originUrl: string, username: string): string {
+    return `cred-${createHmac("sha256", this.credentialSecret).update(`${userId}\0${originUrl}\0${username}`).digest("hex").slice(0, 24)}`;
   }
 
   async listSources(): Promise<BrowserImportSourcesResult> {
@@ -142,65 +152,78 @@ export class BrowserImportService {
       });
     }
 
-    const profile = this.registry.get(profileId);
-    if (!profile) {
-      throw new TalosApiError({
-        code: AppProtocol.ErrorCode.InvalidRequest,
-        message: "The selected browser profile is no longer available. Refresh and try again.",
-        localization: null,
-      });
-    }
-
-    const env = this.getDiscoveryEnvironment();
-    let processes: readonly { name: string; cmd?: string }[];
-    try {
-      processes = await this.listProcesses();
-    } catch {
-      throw new TalosApiError({
-        code: AppProtocol.ErrorCode.ServiceUnavailable,
-        message: `Could not verify whether ${profile.spec.displayName} is closed. Close it and try again.`,
-        localization: null,
-      });
-    }
-
-    if (isBrowserRunning(profile.spec, processes, env.platform)) {
+    if (this.inFlightAccounts.has(userId)) {
       throw new TalosApiError({
         code: AppProtocol.ErrorCode.Conflict,
-        message: `Close ${profile.spec.displayName} completely before importing.`,
+        message: "A browser data import is already in progress for this account.",
         localization: null,
       });
     }
 
-    const target = {
-      accountRoot: this.getAccountRoot(userId),
-      session: this.getSession(userId),
-      safeStorage: this.getSafeStorage(),
-      platform: env.platform,
-      secretProvider: this.secretProvider,
-    };
+    this.inFlightAccounts.add(userId);
+    try {
+      const profile = this.registry.get(profileId);
+      if (!profile) {
+        throw new TalosApiError({
+          code: AppProtocol.ErrorCode.InvalidRequest,
+          message: "The selected browser profile is no longer available. Refresh and try again.",
+          localization: null,
+        });
+      }
 
-    const browserName = profile.spec.displayName;
-    const items: Record<BrowserImportCategory, BrowserImportItemResult> = {
-      passwords: selection.passwords
-        ? await runCategorySafely("passwords", browserName, () => importPasswords(profile, target))
-        : skippedResult("passwords"),
-      cookies: selection.cookies
-        ? await runCategorySafely("cookies", browserName, () => importCookies(profile, target))
-        : skippedResult("cookies"),
-      history: selection.history
-        ? await runCategorySafely("history", browserName, () => importHistory(profile, target))
-        : skippedResult("history"),
-      extensions: selection.extensions
-        ? await runCategorySafely("extensions", browserName, () => importExtensions(profile, target))
-        : skippedResult("extensions"),
-    };
+      const env = this.getDiscoveryEnvironment();
+      let processes: readonly { name: string; cmd?: string }[];
+      try {
+        processes = await this.listProcesses();
+      } catch {
+        throw new TalosApiError({
+          code: AppProtocol.ErrorCode.ServiceUnavailable,
+          message: `Could not verify whether ${profile.spec.displayName} is closed. Close it and try again.`,
+          localization: null,
+        });
+      }
 
-    return {
-      profileId: profile.profileId,
-      browserName: profile.spec.displayName,
-      profileName: profile.profileName,
-      items,
-    };
+      if (isBrowserRunning(profile.spec, processes, env.platform)) {
+        throw new TalosApiError({
+          code: AppProtocol.ErrorCode.Conflict,
+          message: `Close ${profile.spec.displayName} completely before importing.`,
+          localization: null,
+        });
+      }
+
+      const target = {
+        accountRoot: this.getAccountRoot(userId),
+        session: this.getSession(userId),
+        safeStorage: this.getSafeStorage(),
+        platform: env.platform,
+        secretProvider: this.secretProvider,
+      };
+
+      const browserName = profile.spec.displayName;
+      const items: Record<BrowserImportCategory, BrowserImportItemResult> = {
+        passwords: selection.passwords
+          ? await runCategorySafely("passwords", browserName, () => importPasswords(profile, target))
+          : skippedResult("passwords"),
+        cookies: selection.cookies
+          ? await runCategorySafely("cookies", browserName, () => importCookies(profile, target))
+          : skippedResult("cookies"),
+        history: selection.history
+          ? await runCategorySafely("history", browserName, () => importHistory(profile, target))
+          : skippedResult("history"),
+        extensions: selection.extensions
+          ? await runCategorySafely("extensions", browserName, () => importExtensions(profile, target))
+          : skippedResult("extensions"),
+      };
+
+      return {
+        profileId: profile.profileId,
+        browserName: profile.spec.displayName,
+        profileName: profile.profileName,
+        items,
+      };
+    } finally {
+      this.inFlightAccounts.delete(userId);
+    }
   }
 
   async queryHistory(
@@ -216,6 +239,37 @@ export class BrowserImportService {
     }
     const entries = await readImportedHistory(this.getAccountRoot(userId), options);
     return { entries };
+  }
+
+  /** Desktop-local credential lookup; returns opaque summaries only (never raw passwords to renderer). */
+  async lookupPasswordSummaries(
+    userId: string,
+    origin: string,
+  ): Promise<ImportedBrowserPasswordLookupResult> {
+    const matches = await this.lookupPasswords(userId, origin);
+    const credentials: ImportedBrowserPasswordSummary[] = matches.map((entry) => {
+      const id = this.credentialIdFor(userId, entry.originUrl, entry.username);
+      this.credentialRefs.set(id, { userId, originUrl: entry.originUrl, username: entry.username });
+      return {
+        id,
+        originUrl: entry.originUrl,
+        username: entry.username,
+      };
+    });
+    return { credentials };
+  }
+
+  /** Resolve a credential strictly in main process for human-initiated form fill. */
+  async resolvePasswordForFill(
+    userId: string,
+    credentialId: string,
+  ): Promise<ImportedPasswordEntry | null> {
+    const ref = this.credentialRefs.get(credentialId);
+    if (!ref || ref.userId !== userId) return null;
+    const matches = await this.lookupPasswords(userId, ref.originUrl);
+    return matches.find(
+      (entry) => entry.originUrl === ref.originUrl && entry.username === ref.username,
+    ) ?? null;
   }
 
   /** Desktop-local credential lookup for built-in browser autofill; never exposed to agent tools. */

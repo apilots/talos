@@ -6,7 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BROWSER_CATALOG } from "./catalog";
 import type { OsSecretProvider } from "./crypto";
-import { loadPersistedBrowserExtensions, type BrowserSessionAdapter } from "./importers";
+import { loadPersistedBrowserExtensions } from "./extensions-importer";
+import type { BrowserSessionAdapter } from "./importers";
 import type { SafeStorageAdapter } from "./store";
 import { isBrowserRunning } from "./process-guard";
 import { BrowserImportService } from "./service";
@@ -76,7 +77,8 @@ function buildSyntheticChromeFixture(homeDir: string, platform: NodeJS.Platform)
   const hostHash = createHash("sha256").update(".example.com", "utf8").digest();
   const cookiePlain = Buffer.concat([hostHash, Buffer.from("session-abc", "utf8")]);
   const encryptedCookie = platform === "darwin" ? encryptMacV10(cookiePlain) : encryptWinV10(cookiePlain);
-  const webkitExpiry = 13_400_000_000_000_000n;
+  const futureUnix = Math.floor(Date.now() / 1000) + 86_400 * 30;
+  const webkitExpiry = (BigInt(futureUnix) + 11_644_473_600n) * 1_000_000n;
   cookiesDb
     .prepare("INSERT INTO cookies VALUES (?, ?, '', ?, '/', ?, 1, 1, 1)")
     .run(".example.com", "sid", encryptedCookie, webkitExpiry);
@@ -118,7 +120,13 @@ function buildSyntheticChromeFixture(homeDir: string, platform: NodeJS.Platform)
   mkdirSync(path.join(extDir, "_locales", "en"), { recursive: true });
   writeFileSync(
     path.join(profileDir, "Preferences"),
-    JSON.stringify({ extensions: { settings: { abcdefghijklmnopabcdefghijklmnop: { state: 1 } } } }),
+    JSON.stringify({
+      extensions: {
+        settings: {
+          abcdefghijklmnopabcdefghijklmnop: { state: 1, path: "abcdefghijklmnopabcdefghijklmnop/1.2.3" },
+        },
+      },
+    }),
   );
   writeFileSync(
     path.join(extDir, "manifest.json"),
@@ -145,7 +153,8 @@ function buildSyntheticFirefoxFixture(homeDir: string): void {
       host TEXT, name TEXT, value TEXT, path TEXT, expiry INTEGER, isSecure INTEGER, isHttpOnly INTEGER, sameSite INTEGER
     );
   `);
-  cookiesDb.prepare("INSERT INTO moz_cookies VALUES ('.mozilla.test', 'ff_sid', 'plain-val', '/', 1900000000, 1, 1, 1)").run();
+  const futureFfExpiry = Math.floor(Date.now() / 1000) + 86_400 * 30;
+  cookiesDb.prepare("INSERT INTO moz_cookies VALUES ('.mozilla.test', 'ff_sid', 'plain-val', '/', ?, 1, 1, 1)").run(futureFfExpiry);
   cookiesDb.close();
   const placesDb = new DatabaseSync(path.join(profileDir, "places.sqlite"));
   placesDb.exec(`CREATE TABLE moz_places (url TEXT, title TEXT, visit_count INTEGER, last_visit_date INTEGER);`);

@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BROWSER_CATALOG } from "./catalog";
 import { BrowserDecryptError, createChromiumDecryptor, type OsSecretProvider } from "./crypto";
-import { loadPersistedBrowserExtensions } from "./importers";
+import { loadPersistedBrowserExtensions } from "./extensions-importer";
 import type { SafeStorageAdapter } from "./store";
 import { isBrowserRunning } from "./process-guard";
 import { BrowserImportService } from "./service";
@@ -132,7 +132,7 @@ describe("BrowserImport edge cases & review regressions", () => {
     mkdirSync(extDir, { recursive: true });
     writeFileSync(
       path.join(profileDir, "Preferences"),
-      JSON.stringify({ extensions: { settings: { [extId]: { state: 1 } } } }),
+      JSON.stringify({ extensions: { settings: { [extId]: { state: 1, path: `${extId}/2.0.0` } } } }),
     );
     writeFileSync(path.join(extDir, "manifest.json"), JSON.stringify({ manifest_version: 2, name: "Broken Ext", version: "2.0.0" }));
 
@@ -173,7 +173,7 @@ describe("BrowserImport edge cases & review regressions", () => {
     expect(bootLoad).not.toHaveBeenCalled();
   });
 
-  it("handles legacy Windows DPAPI blobs and rejects unknown version prefixes or invalid binary bytes", () => {
+  it("handles legacy Windows DPAPI blobs and rejects unknown version prefixes or invalid binary bytes", async () => {
     const chrome = BROWSER_CATALOG.find((item) => item.family === "chrome")!;
     const provider: OsSecretProvider = {
       getMacKeychainSecret: () => null,
@@ -183,13 +183,13 @@ describe("BrowserImport edge cases & review regressions", () => {
     };
 
     const winDecryptor = createChromiumDecryptor(chrome, rootDir, "win32", provider);
-    expect(winDecryptor.decrypt(Buffer.from("legacy-dpapi-blob"))).toBe("legacy-secret");
-    expect(() => winDecryptor.decrypt(Buffer.from("v21future-format"))).toThrow(BrowserDecryptError);
-    expect(() => winDecryptor.decrypt(Buffer.from("unrecognized-dpapi"))).toThrow(BrowserDecryptError);
+    await expect(winDecryptor.decrypt(Buffer.from("legacy-dpapi-blob"))).resolves.toBe("legacy-secret");
+    await expect(winDecryptor.decrypt(Buffer.from("v21future-format"))).rejects.toThrow(BrowserDecryptError);
+    await expect(winDecryptor.decrypt(Buffer.from("unrecognized-dpapi"))).rejects.toThrow(BrowserDecryptError);
 
     const macDecryptor = createChromiumDecryptor(chrome, rootDir, "darwin", provider);
-    expect(() => macDecryptor.decrypt(Buffer.from("v21future-format"))).toThrow(BrowserDecryptError);
-    expect(() => macDecryptor.decrypt(Buffer.from([0xff, 0xfe, 0x00, 0x01]))).toThrow(BrowserDecryptError);
+    await expect(macDecryptor.decrypt(Buffer.from("v21future-format"))).rejects.toThrow(BrowserDecryptError);
+    await expect(macDecryptor.decrypt(Buffer.from([0xff, 0xfe, 0x00, 0x01]))).rejects.toThrow(BrowserDecryptError);
   });
 
   it("does not write an empty vault when all passwords fail decryption and never overwrites an unreadable existing vault", async () => {

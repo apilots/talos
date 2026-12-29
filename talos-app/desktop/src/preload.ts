@@ -44,6 +44,8 @@ const bridge: TalosDesktopBridge = {
     listBrowserImportSources: request => ipcRenderer.invoke(TALOS_IPC.browserImportListSources, request),
     importBrowserData: request => ipcRenderer.invoke(TALOS_IPC.browserImportRun, request),
     queryImportedBrowserHistory: request => ipcRenderer.invoke(TALOS_IPC.browserImportQueryHistory, request),
+    lookupImportedBrowserPasswords: request => ipcRenderer.invoke(TALOS_IPC.browserImportLookupPasswords, request),
+    fillImportedBrowserPassword: request => ipcRenderer.invoke(TALOS_IPC.browserImportFillPassword, request),
   },
   onDesktopFrame:(handler)=>{
     const listener=(_event:IpcRendererEvent,frame:AppProtocol.DesktopMediaFrame & {requestId:string})=>{

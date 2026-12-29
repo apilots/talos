@@ -7,10 +7,17 @@ import "@/shared/i18n/setup";
 import { useAppStore } from "@/shared/store/app-store";
 import { setDesktopBrowserPreferences } from "@/shared/lib/browser-preferences";
 import { DesktopBrowserPage } from "./DesktopBrowserPage";
-import { desktopBrowserRequest, queryDesktopBrowserHistory } from "./desktop-browser";
+import {
+  desktopBrowserRequest,
+  fillDesktopBrowserPassword,
+  lookupDesktopBrowserPasswords,
+  queryDesktopBrowserHistory,
+} from "./desktop-browser";
 vi.mock("./desktop-browser", () => ({
   desktopBrowserRequest: vi.fn(() => Promise.resolve(null)),
   queryDesktopBrowserHistory: vi.fn(() => Promise.resolve([])),
+  lookupDesktopBrowserPasswords: vi.fn(() => Promise.resolve([])),
+  fillDesktopBrowserPassword: vi.fn(() => Promise.resolve(true)),
 }));
 const tab = { id: "1", title: "Page", url: "https://example.test/", back: true, forward: false, loading: false };
 beforeEach(() => {
@@ -109,4 +116,18 @@ it("populates imported browser history suggestions when typing in the address ba
   expect(listId).toBeTruthy();
   const datalist = document.getElementById(listId!);
   expect(datalist?.querySelector('option[value="https://talos.example/docs"]')).not.toBeNull();
+});
+
+it("shows the saved-password fill button for matching origins and triggers main-process fill on click", async () => {
+  vi.mocked(lookupDesktopBrowserPasswords).mockResolvedValue([
+    { id: "cred-0123456789abcdef01234567", originUrl: "https://example.test", username: "alice@example.test" },
+  ]);
+  const user = userEvent.setup();
+  render(<DesktopBrowserPage tab={tab} selected />);
+
+  const keyBtn = await screen.findByRole("button", { name: "Fill saved password" });
+  await user.click(keyBtn);
+  const item = await screen.findByRole("menuitem", { name: "alice@example.test" });
+  await user.click(item);
+  expect(fillDesktopBrowserPassword).toHaveBeenCalledWith("1", "cred-0123456789abcdef01234567");
 });
