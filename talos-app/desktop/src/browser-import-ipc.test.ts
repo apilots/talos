@@ -95,7 +95,7 @@ function setup() {
   registerDesktopIpcHandlers(
     { invoke } as unknown as DesktopAppServerController,
     { setAppIcon: vi.fn() },
-    { check: vi.fn(), install: vi.fn() },
+    { settings: vi.fn(), check: vi.fn(), install: vi.fn() },
     browserImport,
   );
   return {
