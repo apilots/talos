@@ -1,13 +1,7 @@
-use std::collections::HashSet;
-
-use talos_config::{AgentConfig, AgentDefinitionConfig, AgentProviderConfig};
-use talos_error::{TalosError, TalosResult};
+use talos_config::AgentProviderConfig;
 use talos_types::AgentDefinitionInfo;
 
 /// Resolved Agent definition used to build an AgentHarness.
-///
-/// This is the Harness domain object produced from configuration. It must not
-/// carry store records, Gateway DTOs, or concrete Provider clients.
 #[derive(Debug, Clone)]
 pub struct AgentDefinition {
     /// Stable Agent identity used by instance harness routing.
@@ -26,79 +20,6 @@ pub struct AgentDefinition {
     /// Typed Provider configuration selected for this Agent.
     pub provider: AgentProviderConfig,
 }
-
-/// Resolves runtime bindings against shared Provider defaults.
-///
-/// The loader owns config-to-domain validation only. It does not instantiate
-/// Provider implementations, register Agents, or read stores.
-pub struct AgentDefinitionLoader;
-
-impl AgentDefinitionLoader {
-    /// Load explicit Agent bindings from the runtime snapshot.
-    /// Ordinary Provider Sessions work without any configured Agent definitions.
-    pub fn load(config: &AgentConfig) -> TalosResult<Vec<AgentDefinition>> {
-        let mut seen_ids = HashSet::new();
-        config
-            .agents
-            .iter()
-            .map(|definition| {
-                let definition = Self::resolve(config, definition)?;
-                if !seen_ids.insert(definition.id.clone()) {
-                    return Err(TalosError::new(
-                        talos_error::ErrorCode::InvalidRequest,
-                        format!("duplicate agent definition id: {}", definition.id),
-                    ));
-                }
-                Ok(definition)
-            })
-            .collect()
-    }
-    pub fn resolve(
-        config: &AgentConfig,
-        definition: &AgentDefinitionConfig,
-    ) -> TalosResult<AgentDefinition> {
-        let id = definition.id.trim();
-        if id.is_empty() {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                "agent definition id cannot be empty".to_string(),
-            ));
-        }
-        if definition.workspace_scope == talos_config::AgentWorkspaceScope::Agent {
-            talos_config::validate_agent_id(&definition.id)?;
-        }
-        let provider = definition
-            .provider
-            .clone()
-            .unwrap_or_else(|| AgentProviderConfig::Kernel {
-                kernel: Box::new(config.kernel.clone()),
-            });
-
-        Ok(AgentDefinition {
-            id: id.to_string(),
-            name: non_empty_or(&definition.name, id),
-            enabled: definition.enabled,
-            description: definition.description.clone().unwrap_or_default(),
-            provider,
-            conversation_session_id: definition.conversation_session_id.clone(),
-            revision: definition.content_revision()?,
-            workspace_scope: definition.workspace_scope,
-        })
-    }
-}
-
-fn non_empty_or(value: &str, fallback: &str) -> String {
-    let value = value.trim();
-    if value.is_empty() {
-        fallback.to_string()
-    } else {
-        value.to_string()
-    }
-}
-
-#[cfg(test)]
-#[path = "definition_tests.rs"]
-mod tests;
 
 impl AgentDefinition {
     pub fn provider_kind(&self) -> talos_types::AgentProviderKind {

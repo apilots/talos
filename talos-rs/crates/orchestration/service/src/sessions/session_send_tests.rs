@@ -1,5 +1,5 @@
 use crate::test_support::service_fixture::*;
-use crate::{Actor, TalosService};
+use crate::Actor;
 use talos_error::ErrorCode;
 use talos_types::{SessionSendInput, SessionSendRequest};
 
@@ -108,10 +108,9 @@ async fn history_reads_session_input_provenance_from_the_execution_store() {
 
 #[tokio::test]
 async fn agent_send_replays_in_the_scoped_workspace_and_denies_session_send() {
-    use talos_store::node::NodeStore;
     use talos_types::{
         AgentAvatar, AgentAvatarColor, AgentAvatarShape, AgentCreateRequest, AgentProviderKind,
-        AgentRef, NodeStatus, RuntimePolicy,
+        AgentRef, RuntimePolicy,
     };
 
     let home = tempfile::tempdir().unwrap();
@@ -119,15 +118,6 @@ async fn agent_send_replays_in_the_scoped_workspace_and_denies_session_send() {
         .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()));
     config.apply_derived_paths();
     config.llm.anthropic.api_key = None;
-    std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
-    let mut value = serde_json::to_value(&config).unwrap();
-    value["logging"].as_object_mut().unwrap().remove("file");
-    value["storage"]
-        .as_object_mut()
-        .unwrap()
-        .remove("connection_string");
-    std::fs::write(config.source_path(), serde_json::to_vec(&value).unwrap()).unwrap();
-
     use crate::test_support::turn::{FakeMode, TestDefinitionsRuntime};
     let runtime = TestDefinitionsRuntime::with_provider(
         home.path(),
@@ -157,37 +147,8 @@ async fn agent_send_replays_in_the_scoped_workspace_and_denies_session_send() {
             }
         }),
     ).await;
-    let storage = Arc::new(SqliteStorage::from_pool(
-        talos_store::test_fixtures::pool(&runtime.store).clone(),
-    ));
-    let session_store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
-    let node_store = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
-    node_store
-        .upsert_local(NodeStatus::Enabled, 1)
-        .await
-        .unwrap();
-    let project_store = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
-    let event_service = Arc::new(TimelineEventService::new(session_store.clone()));
-    let coordinator_id = uuid::Uuid::new_v4().to_string();
-    let capabilities = runtime.capabilities(&coordinator_id);
-
-    let auth = Arc::new(TestAuthService);
-    let auth_service: Arc<dyn AuthService> = auth.clone();
-    let user_service: Arc<dyn UserService> = auth;
-    let service = TalosService::with_execution_capabilities(
-        crate::NodeAccess::local(node_store, Default::default()),
-        session_store,
-        project_store,
-        event_service,
-        config.clone(),
-        auth_service,
-        user_service,
-        capabilities,
-    )
-    .unwrap()
-    .with_runtime_policy(RuntimePolicy::SharedServer)
-    .with_agent_runtime(runtime.agent_definitions())
-    .with_agent_management(Arc::new(talos_store::agent::SqliteAgentStore::new(storage)));
+    let (service, _, _) = runtime.service().await;
+    let service = service.with_runtime_policy(RuntimePolicy::SharedServer);
 
     let alice = Actor::regular("alice").with_access_token("alice");
     let bob = Actor::regular("bob").with_access_token("bob");
@@ -508,16 +469,19 @@ async fn agent_send_replays_in_the_scoped_workspace_and_denies_session_send() {
     }
 
     // The existing peer Session must not bypass its newly disabled definition.
-    runtime
-        .agent_definitions()
-        .update(
-            crate::access::environment_context(&alice),
-            agent_protocol::AgentDefinitionUpdateParams {
-                agent_id: peer.definition.agent_id,
+    let metadata = peer.summary.metadata.unwrap();
+    service
+        .update_agent(
+            &alice,
+            talos_types::AgentUpdateRequest {
+                agent_ref: peer.summary.agent_ref.clone(),
                 expected_definition_revision: peer.definition.definition_revision,
+                expected_metadata_revision: Some(metadata.metadata_revision),
                 name: peer.definition.name,
                 enabled: false,
                 description: peer.definition.description,
+                avatar: metadata.avatar,
+                model_selection: metadata.model_selection,
             },
         )
         .await

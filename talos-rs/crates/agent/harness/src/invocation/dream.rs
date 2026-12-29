@@ -99,8 +99,26 @@ impl<P: AgentProvider> DefaultAgentHarness<P> {
         // and usage receipt stay bound to the originally admitted Session.
         if let Some(binding) = &self.inner.services.binding {
             let config = binding.config.read().expect("Execution config lock");
-            context.workspace = config
-                .resolve_bound_workspace(&context.workspace, context.bound_agent_id.as_deref())?;
+            let workspace = &context.workspace;
+            context.workspace = match (&context.bound_agent_id, &binding.definition) {
+                (None, None) => {
+                    config.resolve_workspace(&workspace.workspace_id, &workspace.user_id)?
+                }
+                (Some(id), Some(definition)) => {
+                    let definition = definition.read().expect("Agent definition lock");
+                    self.ensure_not_retired()?;
+                    if definition.id != *id {
+                        return Err(TalosError::authorization_denied());
+                    }
+                    config.resolve_scoped_agent_workspace(
+                        &workspace.workspace_id,
+                        &workspace.user_id,
+                        id,
+                        definition.workspace_scope,
+                    )?
+                }
+                _ => return Err(TalosError::authorization_denied()),
+            };
         }
         let provider = self.inner.provider.clone();
         let provider_control = AgentOperationControl::from_run_control(&control);

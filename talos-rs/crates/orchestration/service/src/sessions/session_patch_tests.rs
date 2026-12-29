@@ -3,10 +3,9 @@ use crate::test_support::service_fixture::*;
 #[tokio::test]
 async fn personal_conversation_rejects_directory_writes_before_persistence() {
     let home = tempfile::tempdir().unwrap();
-    let session_id = "personal-conversation";
-    let (runtime, service, store, _) =
-        crate::test_support::turn::application_with_personal_conversation(home.path(), session_id)
-            .await;
+    let (runtime, service, store, _, conversation) =
+        crate::test_support::turn::application_with_personal_conversation(home.path()).await;
+    let session_id = conversation.as_str();
     let actor = Actor::regular("member-user");
     let mut init = create_session_params(session_id, request_source(), None);
     init.provider_kind = None;

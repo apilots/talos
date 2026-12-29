@@ -5,11 +5,11 @@ use talos_types::{AgentPath, AgentTurnRef, SessionTreeIdentity};
 async fn personal_subagents_inherit_the_admitted_parent_scope_and_resume() {
     let home = tempfile::tempdir().unwrap();
     let execution = build_execution_runtime(home.path()).await;
-    let definition = execution
-        .agent_definitions()
-        .create(context(), create())
-        .await
-        .unwrap();
+    let (service, _, _) = execution.service().await;
+    let actor = crate::Actor::regular("owner").with_access_token("owner");
+    let request = crate::test_support::turn::agent_request("agent-id");
+    let created = service.create_agent(&actor, request.clone()).await.unwrap();
+    let definition = created.definition;
     let harness = execution
         .harnesses
         .harness(&talos_agent::ProviderInstanceKey::Agent(
@@ -31,12 +31,6 @@ async fn personal_subagents_inherit_the_admitted_parent_scope_and_resume() {
 
     let journal = execution.execution_store();
     let pool = talos_store::test_fixtures::pool(&journal);
-    sqlx::query("UPDATE agents SET user_id='owner' WHERE agent_id=? AND conversation_session_id=?")
-        .bind(&definition.agent_id)
-        .bind(&root.context.session.session_id)
-        .execute(pool)
-        .await
-        .unwrap();
     sqlx::raw_sql(
         "INSERT INTO agent_work(work_id,owner_id,request_id,current_root,objective,updated_at)
              VALUES('job','agent-id','turn','work-root','Review',1);
@@ -56,16 +50,18 @@ async fn personal_subagents_inherit_the_admitted_parent_scope_and_resume() {
         .unwrap()
         .unwrap();
 
-    execution
-        .agent_definitions()
-        .update(
-            context(),
-            AgentDefinitionUpdateParams {
-                agent_id: definition.agent_id.clone(),
+    service
+        .update_agent(
+            &actor,
+            talos_types::AgentUpdateRequest {
+                agent_ref: request.agent_ref.clone(),
                 expected_definition_revision: definition.definition_revision,
+                expected_metadata_revision: created.summary.metadata.map(|m| m.metadata_revision),
                 name: "Updated".into(),
+                description: "Changed".into(),
                 enabled: true,
-                description: String::new(),
+                avatar: request.avatar,
+                model_selection: None,
             },
         )
         .await
@@ -125,7 +121,7 @@ async fn personal_subagent_admission_keeps_the_fixed_root_and_owner_boundary() {
     let execution = build_execution_runtime(home.path()).await;
     let definition = execution
         .agent_definitions()
-        .create(context(), create())
+        .create_test_agent(create())
         .await
         .unwrap();
     let harness = execution

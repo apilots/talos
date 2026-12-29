@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(all(feature = "server", feature = "relay-client"))]
 use std::sync::Arc;
-use talos_config::{AgentDefinitionConfig, Config, ProviderModelConfig, TalosPaths};
+use talos_config::{Config, ProviderModelConfig, TalosPaths};
 use tokio::time::Duration;
 
 #[path = "upload_process_test.rs"]
@@ -329,62 +329,6 @@ fn runtime_config_rejects_invalid_profile_usage_retention() {
     assert!(error
         .to_string()
         .contains("profile_usage_retention.retention_days"));
-}
-
-#[tokio::test]
-async fn application_runtime_checks_agent_eligibility_explicitly() {
-    let mut config = Config::default();
-    let workspace = isolate_runtime_workspace(&mut config, "runtime-disabled-agent");
-    config.gateway.auth = false;
-    config.storage.connection_string = ":memory:".to_string();
-    config.llm.model = "global-model".to_string();
-    config.llm.anthropic.models = vec![provider_model("global-model")];
-    let runtime = build_application_runtime_with_migration_dir(config, &test_migrations_dir())
-        .await
-        .unwrap();
-    let definitions = runtime.host.execution.as_ref().unwrap().agent_definitions();
-    for (id, enabled) in [("disabled", false), ("enabled", true)] {
-        definitions.install_test_binding(AgentDefinitionConfig {
-            id: id.into(),
-            name: id.into(),
-            enabled,
-            ..Default::default()
-        });
-    }
-
-    runtime
-        .service
-        .ensure_new_session_eligible(
-            &talos_service::Actor::regular("user"),
-            talos_types::AgentProviderKind::Kernel,
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    runtime
-        .service
-        .ensure_new_session_eligible(
-            &talos_service::Actor::regular("user"),
-            talos_types::AgentProviderKind::Kernel,
-            Some("enabled"),
-            None,
-        )
-        .await
-        .unwrap();
-    let err = runtime
-        .service
-        .ensure_new_session_eligible(
-            &talos_service::Actor::regular("user"),
-            talos_types::AgentProviderKind::Kernel,
-            Some("disabled"),
-            None,
-        )
-        .await
-        .unwrap_err();
-    assert!(err.is_code(talos_error::ErrorCode::Conflict));
-    runtime.shutdown().await.unwrap();
-    let _ = fs::remove_dir_all(workspace);
 }
 
 #[cfg(feature = "server")]

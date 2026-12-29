@@ -122,7 +122,7 @@ async fn team_lifecycle_handoff_move_and_leader_delete_guard_work_end_to_end() {
         expected_successor_revision: None,
         new_successor: Some(successor("New lead".into())),
     };
-    // Inventory may already own the ID even when no definition is visible on disk.
+    // A competing writer may have claimed the successor ID.
     sqlx::query("INSERT INTO agents(agent_id,name) VALUES('gamma','reserved')")
         .execute(storage.pool())
         .await
@@ -282,7 +282,11 @@ async fn agent_merge_reserves_both_primaries_and_replays_after_commit() {
         .await
         .unwrap_err()
         .is_code(talos_error::ErrorCode::Conflict));
-    assert!(service.create_agent(&actor, create("alpha")).await.is_err());
+    assert!(service
+        .create_agent(&actor, create("alpha"))
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::Conflict));
     let beta = service
         .read_agent(
             &actor,
@@ -352,34 +356,9 @@ async fn agent_merge_reserves_both_primaries_and_replays_after_commit() {
 
 #[tokio::test]
 async fn routine_creation_initializes_only_the_owners_reserved_primary() {
-    use talos_store::node::NodeStore;
     use talos_types::{AutomationAction, AutomationRequest, GoalAction, SessionKind};
-    let (_home, runtime, _, _, _) = catalog_runtime().await;
-    let storage = Arc::new(SqliteStorage::from_pool(
-        talos_store::test_fixtures::pool(&runtime.store).clone(),
-    ));
-    let sessions = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
-    let nodes = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
-    nodes
-        .upsert_local(talos_types::NodeStatus::Enabled, 1)
-        .await
-        .unwrap();
-    let auth = Arc::new(TestAuthService);
-    let projects = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
-    let config = runtime.config.read().unwrap().clone();
-    let service = TalosService::with_execution_capabilities(
-        crate::NodeAccess::local(nodes, Default::default()),
-        sessions.clone(),
-        projects,
-        Arc::new(TimelineEventService::new(sessions.clone())),
-        config,
-        auth.clone(),
-        auth,
-        runtime.capabilities(&uuid::Uuid::new_v4().to_string()),
-    )
-    .unwrap()
-    .with_agent_runtime(runtime.agent_definitions())
-    .with_agent_management(Arc::new(SqliteAgentStore::new(storage)));
+    let (_home, runtime, _, service, storage) = catalog_runtime().await;
+    let sessions = SqliteSessionStore::new(storage).await.unwrap();
     service
         .install_session_automation(sessions.automation_store())
         .unwrap();

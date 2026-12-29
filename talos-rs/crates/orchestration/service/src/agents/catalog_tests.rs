@@ -1,31 +1,11 @@
 //! Catalog reads require live definitions from each authorized Computer.
 use crate::test_support::service_fixture::*;
+use crate::test_support::turn::agent_request as create;
 use crate::{Actor, TalosService};
-use talos_store::agent::SqliteAgentStore;
 use talos_types::{
     AgentAvatar, AgentAvatarColor, AgentAvatarShape, AgentListRequest, AgentProviderKind, AgentRef,
     GetNodeRequest, RuntimePolicy,
 };
-
-fn create(id: &str) -> talos_types::AgentCreateRequest {
-    let avatar = AgentAvatar::Preset {
-        shape: AgentAvatarShape::Orbit,
-        color: AgentAvatarColor::Blue,
-    };
-    talos_types::AgentCreateRequest {
-        agent_ref: AgentRef {
-            node_id: talos_types::LOCAL_COMPUTER_ID.into(),
-            agent_id: id.into(),
-        },
-        name: id.into(),
-        enabled: true,
-        description: String::new(),
-        provider_kind: AgentProviderKind::Kernel,
-        avatar,
-        model_selection: None,
-        team_id: None,
-    }
-}
 
 #[test]
 fn cursor_compares_the_local_alias_with_remote_computers() {
@@ -339,50 +319,11 @@ async fn catalog_runtime() -> (
     let mut config = configured_test_config()
         .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().into()));
     config.apply_derived_paths();
-    std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
-    let mut value = serde_json::to_value(&config).unwrap();
-    value["logging"].as_object_mut().unwrap().remove("file");
-    value["storage"]
-        .as_object_mut()
-        .unwrap()
-        .remove("connection_string");
-    std::fs::write(config.source_path(), serde_json::to_vec(&value).unwrap()).unwrap();
-    let disk_storage = SqliteStorage::new_with_max_connections(
-        config.talos_paths().sqlite_db.to_str().unwrap(),
-        1,
-    )
-    .await
-    .unwrap();
-    run_test_migrations(disk_storage.pool()).await;
-    drop(disk_storage);
-    let files = FileService::connect(&config).await.unwrap();
     let runtime =
-        crate::test_support::turn::TestDefinitionsRuntime::open(home.path(), config.clone())
-            .await
-            .with_files(files.clone());
-    let storage = Arc::new(
-        SqliteStorage::new_with_max_connections(":memory:", 1)
-            .await
-            .unwrap(),
-    );
-    let environment = Some(runtime.environment());
-    let (mut service, _) = test_application_with_storage(
-        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        config,
-        environment,
-        storage.clone(),
-    )
-    .await;
-    use talos_store::node::NodeStore;
-    let nodes = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
-    nodes
-        .upsert_local(talos_types::NodeStatus::Enabled, 1)
-        .await
-        .unwrap();
-    service.nodes = crate::NodeAccess::local(nodes, Default::default());
-    service = service
-        .with_agent_runtime(runtime.agent_definitions())
-        .with_agent_management(Arc::new(SqliteAgentStore::new(storage.clone())));
+        crate::test_support::turn::TestDefinitionsRuntime::open(home.path(), config.clone()).await;
+    let files = FileService::connect(&config).await.unwrap();
+    let runtime = runtime.with_files(files.clone());
+    let (service, _, storage) = runtime.service().await;
     (home, runtime, files, service, storage)
 }
 

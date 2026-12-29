@@ -8,29 +8,18 @@ use crate::test_support::turn::{
 };
 use std::sync::RwLock;
 use std::time::Duration;
-use talos_config::{AgentDefinitionConfig, Config, TalosPaths, WorkspaceDefinition};
+use talos_config::{Config, TalosPaths, WorkspaceDefinition};
 use talos_storage::SqliteStorage;
 use talos_store::agent::SqliteAgentStore;
 use talos_store::project::SqliteProjectStore;
 use talos_store::session::{SessionStore, SqliteSessionStore};
 use talos_types::{AutomationAction, AutomationTurnOrigin, GoalAction};
 
-fn config(home: &std::path::Path, agent: Option<(&str, &str)>) -> Arc<RwLock<Config>> {
+fn config(home: &std::path::Path) -> Arc<RwLock<Config>> {
     let mut cfg = Config::default()
         .with_runtime_paths(TalosPaths::from_home(home.to_owned()))
         .with_workspace_definition(WorkspaceDefinition::new("workspace-1", "/tmp"));
     crate::test_support::config::configure_model(&mut cfg);
-    if let Some((agent_id, session_id)) = agent {
-        cfg.agent.agents.push(AgentDefinitionConfig {
-            id: agent_id.into(),
-            name: "Autonomous Agent".into(),
-            enabled: true,
-            description: None,
-            conversation_session_id: Some(session_id.into()),
-            workspace_scope: talos_config::AgentWorkspaceScope::User,
-            provider: None,
-        });
-    }
     Arc::new(RwLock::new(cfg))
 }
 
@@ -121,7 +110,7 @@ async fn execution_host(
     agent: Option<(&str, &str)>,
     peer: &str,
 ) -> OwnerFixture {
-    let settings = config(home.path(), agent);
+    let settings = config(home.path());
     let plugins =
         PluginManagerService::with_manager(talos_plugin::PluginManager::with_state_store(
             settings.read().unwrap().agent.kernel.plugins.clone(),
@@ -135,7 +124,7 @@ async fn execution_host(
             ..talos_agent::AgentProvider::capabilities(&provider).clone()
         });
     let harnesses = crate::agents::InstanceHarnesses::default();
-    let definitions = crate::agents::definitions::AgentDefinitions::new(
+    let definitions = crate::agents::AgentDefinitions::with_bindings(
         Arc::new(TestAgentFactory {
             config: settings.clone(),
             store: store.clone(),
@@ -143,6 +132,12 @@ async fn execution_host(
             provider: provider.clone(),
         }),
         harnesses.clone(),
+        agent
+            .into_iter()
+            .map(|(id, session)| {
+                crate::agents::AgentDefinitions::test_binding(id, Some(session), true)
+            })
+            .collect(),
     )
     .unwrap();
     let manager = Arc::new(

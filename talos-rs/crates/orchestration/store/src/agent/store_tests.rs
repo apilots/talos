@@ -200,58 +200,6 @@ async fn unified_single_row_preserves_presentation_and_computes_activity() {
     assert_eq!(row_count_after, 1);
 }
 
-#[tokio::test]
-async fn explicit_delete_clears_presentation() {
-    let (_storage, store) = store().await;
-    let target = AgentRef {
-        node_id: LOCAL_COMPUTER_ID.into(),
-        agent_id: "reviewer".into(),
-    };
-    let obs = definition();
-    let model_selection = talos_types::ModelSelection {
-        model_ref: talos_types::ModelRef {
-            provider: "anthropic".into(),
-            id: "claude-sonnet".into(),
-        },
-        reasoning_effort: None,
-        agent_options: None,
-    };
-    let initial = agent_protocol::AgentPresentation {
-        shape: "orbit".into(),
-        color: "blue".into(),
-        file_id: String::new(),
-        model_selection: Some(model_selection.clone()),
-        revision: 0,
-        created_at: 0,
-        updated_at: 0,
-    };
-    let created = store
-        .save_agent_with_team(&target, "alice", &obs, &initial, None)
-        .await
-        .unwrap()
-        .presentation;
-    assert_eq!(created.revision, 1);
-
-    let restored = store
-        .read_agent_presentation("reviewer", "alice")
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(restored.shape, "orbit");
-    assert_eq!(restored.color, "blue");
-    assert_eq!(restored.model_selection, Some(model_selection));
-    assert_eq!(restored.revision, 1);
-
-    // Explicit deletion clears presentation so re-observing does not resurrect it.
-    store.retire_definition(&obs, "alice").await.unwrap();
-    store.seed_definitions(&[obs]).await.unwrap();
-    assert!(store
-        .read_agent_presentation("reviewer", "alice")
-        .await
-        .unwrap()
-        .is_none());
-}
-
 fn preset_presentation(revision: u64) -> agent_protocol::AgentPresentation {
     agent_protocol::AgentPresentation {
         shape: "orbit".into(),

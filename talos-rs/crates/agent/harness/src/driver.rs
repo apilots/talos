@@ -290,22 +290,12 @@ impl ExecutionCore {
         match &session.bound_agent_id {
             None => config
                 .resolve_workspace(&session.workspace.workspace_id, &session.workspace.user_id),
-            Some(agent_id) => {
-                let scope = config
-                    .agent
-                    .agents
-                    .iter()
-                    .find(|definition| definition.id.trim() == agent_id)
-                    .map_or(talos_config::AgentWorkspaceScope::User, |definition| {
-                        definition.workspace_scope
-                    });
-                config.resolve_scoped_agent_workspace(
-                    &session.workspace.workspace_id,
-                    &session.workspace.user_id,
-                    agent_id,
-                    scope,
-                )
-            }
+            Some(agent_id) => config.resolve_scoped_agent_workspace(
+                &session.workspace.workspace_id,
+                &session.workspace.user_id,
+                agent_id,
+                talos_config::AgentWorkspaceScope::Agent,
+            ),
         }
     }
 

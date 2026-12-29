@@ -112,10 +112,6 @@ impl TestDefinitionsRuntime {
                 talos_plugin::PluginStateStore::new(home.join("plugins")),
             ),
         );
-        let mut config = config;
-        crate::agents::AgentDefinitions::load_bindings(&mut config, &store)
-            .await
-            .unwrap();
         let config_lock = std::sync::Arc::new(std::sync::RwLock::new(config.clone()));
         let factory = std::sync::Arc::new(TestAgentFactory {
             config: config_lock.clone(),
@@ -124,7 +120,9 @@ impl TestDefinitionsRuntime {
             provider: FakeProvider::new(mode),
         });
         let harnesses = crate::agents::InstanceHarnesses::default();
-        let definitions = crate::agents::AgentDefinitions::new(factory, harnesses.clone()).unwrap();
+        let definitions = crate::agents::AgentDefinitions::open(factory, harnesses.clone())
+            .await
+            .unwrap();
         let worktrees = std::sync::Arc::new(crate::workspace::WorktreeService::new(
             store.clone(),
             config.talos_paths().talos_home.clone(),
@@ -240,6 +238,47 @@ impl TestDefinitionsRuntime {
         )
     }
 
+    pub(crate) async fn service(
+        &self,
+    ) -> (
+        crate::TalosService,
+        std::sync::Arc<talos_store::session::SqliteSessionStore>,
+        std::sync::Arc<talos_storage::SqliteStorage>,
+    ) {
+        use crate::test_support::service_fixture::*;
+        use talos_store::node::NodeStore;
+
+        let storage = Arc::new(SqliteStorage::from_pool(
+            talos_store::test_fixtures::pool(&self.store).clone(),
+        ));
+        let sessions = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
+        let nodes = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
+        nodes
+            .upsert_local(talos_types::NodeStatus::Enabled, 1)
+            .await
+            .unwrap();
+        let auth = Arc::new(TestAuthService);
+        let projects = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
+        let config = self.config.read().unwrap().clone();
+        let service = TalosService::with_execution_capabilities(
+            crate::NodeAccess::local(nodes, Default::default()),
+            sessions.clone(),
+            projects,
+            Arc::new(TimelineEventService::new(sessions.clone())),
+            config,
+            auth.clone(),
+            auth,
+            self.capabilities(&uuid::Uuid::new_v4().to_string()),
+        )
+        .unwrap()
+        .with_agent_runtime(self.agent_definitions())
+        .with_agent_management(Arc::new(talos_store::agent::SqliteAgentStore::new(
+            storage.clone(),
+        )));
+
+        (service, sessions, storage)
+    }
+
     pub(crate) async fn shutdown(&self) -> talos_error::TalosResult<()> {
         self.attachment.shutdown().await?;
         let _ = self
@@ -254,52 +293,55 @@ impl TestDefinitionsRuntime {
 }
 
 #[cfg(test)]
+pub(crate) fn agent_request(id: &str) -> talos_types::AgentCreateRequest {
+    use talos_types::{
+        AgentAvatar, AgentAvatarColor, AgentAvatarShape, AgentProviderKind, AgentRef,
+    };
+    let avatar = AgentAvatar::Preset {
+        shape: AgentAvatarShape::Orbit,
+        color: AgentAvatarColor::Blue,
+    };
+    talos_types::AgentCreateRequest {
+        agent_ref: AgentRef {
+            node_id: talos_types::LOCAL_COMPUTER_ID.into(),
+            agent_id: id.into(),
+        },
+        name: id.into(),
+        enabled: true,
+        description: String::new(),
+        provider_kind: AgentProviderKind::Kernel,
+        avatar,
+        model_selection: None,
+        team_id: None,
+    }
+}
+
+#[cfg(test)]
 pub(crate) async fn application_with_personal_conversation(
     home: &std::path::Path,
-    agent_session: &str,
 ) -> (
     TestDefinitionsRuntime,
     crate::TalosService,
     std::sync::Arc<talos_store::session::SqliteSessionStore>,
     std::sync::Arc<talos_storage::SqliteStorage>,
+    String,
 ) {
     use crate::test_support::service_fixture::*;
-    use talos_storage::Storage;
     let mut config = configured_test_config()
         .with_runtime_paths(talos_config::TalosPaths::from_home(home.into()));
     config.apply_derived_paths();
     let runtime = TestDefinitionsRuntime::open(home, config).await;
-    runtime
-        .definitions
-        .install_test_binding(talos_config::AgentDefinitionConfig {
-            id: "agent-a".into(),
-            name: "Agent A".into(),
-            enabled: true,
-            conversation_session_id: Some(agent_session.into()),
-            workspace_scope: talos_config::AgentWorkspaceScope::Agent,
-            ..Default::default()
-        });
-    let config = runtime.config.read().unwrap().clone();
-    let storage = Arc::new(SqliteStorage::from_pool(
-        talos_store::test_fixtures::pool(runtime.execution_store().as_ref()).clone(),
-    ));
-    let (service, store) = test_application_with_storage(
-        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        config,
-        Some(runtime.environment()),
-        storage.clone(),
+    let (service, store, storage) = runtime.service().await;
+    let actor = Actor::regular("member-user").with_access_token("member-user");
+    let info = service
+        .create_agent(&actor, agent_request("agent-a"))
+        .await
+        .unwrap();
+    (
+        runtime,
+        service,
+        store,
+        storage,
+        info.definition.conversation_session_id.unwrap(),
     )
-    .await;
-    storage
-        .execute(
-            "INSERT OR IGNORE INTO agent_nodes(node_id,display_name,created_at,updated_at) VALUES('local','Local',0,0)",
-            &[],
-        )
-        .await
-        .unwrap();
-    talos_store::agent::SqliteAgentStore::new(storage.clone())
-        .seed_definitions(&[runtime.definitions.read_definition("agent-a").unwrap()])
-        .await
-        .unwrap();
-    (runtime, service, store, storage)
 }

@@ -191,17 +191,6 @@ impl NodeEnvironment for Manager {
         })
     }
 
-    fn list_agent_definitions(
-        &self,
-        context: EnvironmentContext,
-    ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentDefinitionListResult>> {
-        Box::pin(async move {
-            actor(&context)?;
-            let definitions = self.agents()?;
-            definitions.list(context).await
-        })
-    }
-
     fn read_agent_definition(
         &self,
         context: EnvironmentContext,

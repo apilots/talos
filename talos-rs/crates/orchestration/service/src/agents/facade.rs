@@ -191,6 +191,11 @@ impl TalosService {
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
         let catalog = self.agent_metadata_store()?;
+        let _inventory = self
+            .execution_gate
+            .for_key(&local.node_id)
+            .read_owned()
+            .await;
         let environment = self.access.local_environment(actor, &local.node_id).await?;
         let definition = read_definition(environment.as_ref(), actor, &local.agent_id).await?;
         let metadata = catalog
@@ -243,6 +248,13 @@ impl TalosService {
         let (_inventory, environment) =
             self.active_agent_environment(actor, &local.node_id).await?;
         Self::validate_agent_avatar(environment.as_ref(), actor, &request.avatar).await?;
+        let params = AgentDefinitionCreateParams {
+            agent_id: local.agent_id.clone(),
+            name: request.name,
+            enabled: request.enabled,
+            description: request.description,
+            provider_kind: request.provider_kind,
+        };
         if let Some(value) = catalog
             .read_agent_presentation(&local.agent_id, &actor.user_id)
             .await?
@@ -252,10 +264,7 @@ impl TalosService {
                 .read_agent_membership(&local.agent_id, &actor.user_id)
                 .await?;
             let definition = read_definition(environment.as_ref(), actor, &local.agent_id).await?;
-            if definition.name == request.name.trim()
-                && definition.enabled == request.enabled
-                && definition.description == request.description
-                && definition.provider_kind == request.provider_kind
+            if super::AgentDefinitions::matches_create(&definition, &params)
                 && record.avatar == request.avatar
                 && record.model_selection == request.model_selection
                 && request
@@ -279,13 +288,7 @@ impl TalosService {
         }
         let definitions = self.definitions()?;
         let publication = definitions.begin_change().await;
-        let (definition, plan) = definitions.prepare_create(AgentDefinitionCreateParams {
-            agent_id: local.agent_id.clone(),
-            name: request.name,
-            enabled: request.enabled,
-            description: request.description,
-            provider_kind: request.provider_kind,
-        })?;
+        let (definition, plan) = definitions.prepare_create(params)?;
         let change = presentation(request.avatar, request.model_selection, 0)?;
         let saved = catalog
             .save_agent_with_team(

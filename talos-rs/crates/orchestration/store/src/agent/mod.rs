@@ -397,7 +397,10 @@ async fn save_definition(
         )
         .await?;
     if updated != 1 {
-        return Err(TalosError::authorization_denied());
+        return Err(TalosError::new(
+            ErrorCode::Conflict,
+            "Agent identity is already in use or its binding changed.",
+        ));
     }
     Ok(())
 }

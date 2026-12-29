@@ -11,7 +11,6 @@ fn reasoning_effort_uses_light_product_value() {
 fn test_default_config() {
     let config = Config::default();
     assert_eq!(config.agent.name, "talos");
-    assert!(config.agent.agents.is_empty());
     assert_eq!(config.agent.message_queue.max_messages_per_session, 10);
     assert_eq!(config.gateway.port, 18789);
     assert!(!config.gateway.auth);
@@ -168,13 +167,8 @@ fn memory_directory_must_not_escape_the_workspace() {
 }
 
 #[test]
-fn agent_definitions_are_runtime_only() {
+fn rejects_removed_agent_definitions_key() {
     assert!(serde_yaml::from_str::<Config>("agent:\n  agents: []").is_err());
-    let mut config = Config::default();
-    config.agent.agents.push(AgentDefinitionConfig::default());
-    assert!(serde_json::to_value(config).unwrap()["agent"]
-        .get("agents")
-        .is_none());
 }
 
 fn assert_compaction_defaults(compaction: &AgentKernelCompactionConfig) {

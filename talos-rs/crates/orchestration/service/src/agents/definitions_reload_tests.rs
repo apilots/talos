@@ -49,7 +49,6 @@ impl AgentHarness for ControllableHarness {
 
 struct ReloadTestFixture {
     home: tempfile::TempDir,
-    config: Config,
     definitions: AgentDefinitions,
     harnesses: crate::agents::InstanceHarnesses,
     providers: Arc<std::sync::Mutex<HashMap<String, FakeProvider>>>,
@@ -73,13 +72,10 @@ impl ReloadTestFixture {
     }
     async fn delete_rev(&self, id: &str, rev: u64) -> TalosResult<()> {
         self.definitions
-            .delete(
-                context(),
-                AgentDefinitionDeleteParams {
-                    agent_id: id.into(),
-                    expected_definition_revision: rev,
-                },
-            )
+            .delete_test_agent(AgentDefinitionDeleteParams {
+                agent_id: id.into(),
+                expected_definition_revision: rev,
+            })
             .await
     }
     fn retire(&self, id: &str) {
@@ -168,24 +164,6 @@ async fn setup_reload_fixture(agent_ids: &[&str]) -> ReloadTestFixture {
         ));
     config.apply_derived_paths();
     crate::test_support::config::configure_model(&mut config);
-    config.agent.agents = agent_ids
-        .iter()
-        .map(|id| AgentDefinitionConfig {
-            id: (*id).into(),
-            name: format!("Agent {id}"),
-            enabled: true,
-            ..Default::default()
-        })
-        .collect();
-    std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
-    let mut value = serde_json::to_value(&config).unwrap();
-    value["logging"].as_object_mut().unwrap().remove("file");
-    value["storage"]
-        .as_object_mut()
-        .unwrap()
-        .remove("connection_string");
-    std::fs::write(config.source_path(), serde_json::to_vec(&value).unwrap()).unwrap();
-
     let store = Arc::new(
         talos_store::SqliteExecutionStore::open(&home.path().join("execution.sqlite"))
             .await
@@ -205,10 +183,17 @@ async fn setup_reload_fixture(agent_ids: &[&str]) -> ReloadTestFixture {
         panic_flags: Arc::clone(&panic_flags),
     });
     let harnesses = crate::agents::InstanceHarnesses::default();
-    let definitions = AgentDefinitions::new(factory, harnesses.clone()).unwrap();
+    let definitions = AgentDefinitions::with_bindings(
+        factory,
+        harnesses.clone(),
+        agent_ids
+            .iter()
+            .map(|id| AgentDefinitions::test_binding(id, None, true))
+            .collect(),
+    )
+    .unwrap();
     ReloadTestFixture {
         home,
-        config,
         definitions,
         harnesses,
         providers,
@@ -266,28 +251,6 @@ async fn retiring_one_runtime_preserves_other_routes_and_drains_once() {
         .unwrap();
     exec.admission.permit.consume().await.unwrap();
     alpha_provider.wait_started().await;
-
-    // Global configuration changes cannot insert new Agent routes.
-    let mut invalid = f.config.clone();
-    invalid.agent.agents.push(AgentDefinitionConfig {
-        id: "gamma".into(),
-        name: "Gamma".into(),
-        enabled: true,
-        ..Default::default()
-    });
-    assert!(f.definitions.prepare_config(invalid).is_err());
-    assert!(Arc::ptr_eq(
-        &f.harnesses
-            .harness(&ProviderInstanceKey::Agent("alpha".into()))
-            .unwrap(),
-        &alpha_before
-    ));
-    assert!(Arc::ptr_eq(
-        &f.harnesses
-            .harness(&ProviderInstanceKey::Agent("beta".into()))
-            .unwrap(),
-        &beta_before
-    ));
 
     // Retire alpha while keeping beta unchanged.
     f.retire("alpha");
@@ -371,7 +334,7 @@ async fn retirement_releases_each_drained_harness_without_an_explicit_wait() {
         .expect("retirement must release its last Harness reference");
         assert_eq!(provider.shutdown_count.load(Ordering::SeqCst), 1);
         f.definitions
-            .install_test_binding(f.config.agent.agents[0].clone());
+            .install_test_binding(AgentDefinitions::test_binding("alpha", None, true));
     }
 }
 

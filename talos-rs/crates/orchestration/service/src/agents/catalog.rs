@@ -163,6 +163,12 @@ impl TalosService {
             agent_id: request.agent_id,
             team_id: request.team_id,
         };
+        // Read metadata and its in-memory definition from the same publication.
+        let _inventory = self
+            .execution_gate
+            .for_key(LOCAL_COMPUTER_ID)
+            .read_owned()
+            .await;
         let mut records = std::collections::HashMap::new();
         for record in store
             .list_agent_catalog_with_activity(params, &actor.user_id)
@@ -177,17 +183,13 @@ impl TalosService {
                 "An Agent catalog Computer is offline.",
             ));
         }
-        let environment = self
-            .access
+        self.access
             .local_environment(actor, LOCAL_COMPUTER_ID)
             .await?;
         // Routing uses the internal binding. The merge and its cursor use the
         // same Computer ID that clients receive in each Agent reference.
         let public_id = public_node_id(LOCAL_COMPUTER_ID, alias.as_deref());
-        let definitions = environment
-            .list_agent_definitions(crate::access::environment_context(actor))
-            .await?
-            .data;
+        let definitions = self.definitions()?.list().await;
         let query = request.query.unwrap_or_default().to_ascii_lowercase();
         let mut rows = Vec::new();
         for definition in definitions {

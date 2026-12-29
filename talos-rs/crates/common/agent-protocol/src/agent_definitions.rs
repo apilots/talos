@@ -3,11 +3,6 @@ use serde::{Deserialize, Serialize};
 use talos_types::AgentProviderKind;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AgentDefinitionListResult {
-    pub data: Vec<crate::AgentDefinitionObservation>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentDefinitionReadParams {
     pub agent_id: String,
 }

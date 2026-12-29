@@ -7,8 +7,8 @@ use crate::config::ConfigReloadPlan;
 use agent_protocol::*;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, RwLock};
-use talos_agent::{AgentDefinition, AgentDefinitionLoader, ProviderInstanceKey};
-use talos_config::{AgentDefinitionConfig, AgentProviderConfig, AgentWorkspaceScope};
+use talos_agent::{AgentDefinition, ProviderInstanceKey};
+use talos_config::{AgentProviderConfig, AgentWorkspaceScope};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{
     AgentDefinitionInfo, AgentProviderKind, AgentProviderUnavailableReason as Reason,
@@ -24,6 +24,11 @@ pub struct AgentDefinitions {
 }
 
 impl AgentRuntime {
+    fn info(&self, agents: &AgentDefinitions) -> AgentDefinitionInfo {
+        let definition = self.definition.read().expect("Execution definition lock");
+        definition.info(self.available_harness(agents, &definition).is_some())
+    }
+
     fn available_harness(
         &self,
         agents: &AgentDefinitions,
@@ -43,9 +48,25 @@ impl AgentRuntime {
 }
 
 impl AgentDefinitions {
-    pub fn new(
+    pub async fn open(
         factory: Arc<dyn RuntimeAgentFactory>,
         target_harnesses: crate::agents::InstanceHarnesses,
+    ) -> TalosResult<Self> {
+        let entries = factory.execution_store().agent_definitions().await?;
+        let bindings = {
+            let config = factory.config().read().expect("Execution config lock");
+            entries
+                .into_iter()
+                .map(|(params, session)| changes::binding(params, session, &config))
+                .collect::<TalosResult<Vec<_>>>()?
+        };
+        Self::with_bindings(factory, target_harnesses, bindings)
+    }
+
+    pub fn with_bindings(
+        factory: Arc<dyn RuntimeAgentFactory>,
+        target_harnesses: crate::agents::InstanceHarnesses,
+        bindings: Vec<AgentDefinition>,
     ) -> TalosResult<Self> {
         let config = factory
             .config()
@@ -56,7 +77,7 @@ impl AgentDefinitions {
             .into_iter()
             .map(|kind| prepare_provider_with_factory(factory.as_ref(), kind, &config))
             .collect::<TalosResult<Vec<_>>>()?;
-        let definitions = AgentDefinitionLoader::load(&config.agent)?
+        let definitions = bindings
             .into_iter()
             .map(|definition| prepare_agent_with_factory(factory.as_ref(), definition, &config))
             .collect::<TalosResult<Vec<_>>>()?;
@@ -81,25 +102,14 @@ impl AgentDefinitions {
         &self.target_harnesses
     }
 
-    fn definition_observations(&self) -> Vec<AgentDefinitionObservation> {
+    pub(super) async fn list(&self) -> Vec<AgentDefinitionInfo> {
+        let _publication = self.begin_change().await;
         let runtimes = self
             .definitions
             .read()
             .expect("Execution definitions lock")
             .clone();
-        runtimes
-            .into_iter()
-            .map(|runtime| {
-                let definition = runtime
-                    .definition
-                    .read()
-                    .expect("Execution definition lock")
-                    .clone();
-                AgentDefinitionObservation::from(
-                    &definition.info(runtime.available_harness(self, &definition).is_some()),
-                )
-            })
-            .collect()
+        runtimes.iter().map(|runtime| runtime.info(self)).collect()
     }
 
     fn runtime(&self, id: &str) -> Option<AgentRuntime> {
@@ -196,35 +206,7 @@ impl AgentDefinitions {
     }
 
     pub fn read_definition(&self, id: &str) -> TalosResult<AgentDefinitionInfo> {
-        let runtime = self.runtime(id).ok_or_else(not_found)?;
-        let definition = runtime
-            .definition
-            .read()
-            .expect("Execution definition lock")
-            .clone();
-        Ok(definition.info(runtime.available_harness(self, &definition).is_some()))
-    }
-
-    fn match_existing_create(
-        &self,
-        params: &AgentDefinitionCreateParams,
-    ) -> TalosResult<Option<AgentDefinitionInfo>> {
-        let existing = match self.read_definition(&params.agent_id) {
-            Ok(existing) => existing,
-            Err(error) if error.is_code(ErrorCode::ResourceNotFound) => return Ok(None),
-            Err(error) => return Err(error),
-        };
-        if existing.name == params.name
-            && existing.enabled == params.enabled
-            && existing.description == params.description
-            && existing.provider_kind == params.provider_kind
-        {
-            return Ok(Some(existing));
-        }
-        Err(TalosError::new(
-            ErrorCode::Conflict,
-            "Agent id already has a different definition.",
-        ))
+        Ok(self.runtime(id).ok_or_else(not_found)?.info(self))
     }
 
     pub fn prepare_config(&self, candidate: talos_config::Config) -> TalosResult<ConfigReloadPlan> {
@@ -236,15 +218,16 @@ impl AgentDefinitions {
             .read()
             .expect("Execution definitions lock")
             .clone();
-        if runtimes.len() != candidate.agent.agents.len() {
-            return Err(revision_conflict());
-        }
         let mut provider_updates = Vec::with_capacity(runtimes.len());
-        for (runtime, entry) in runtimes.into_iter().zip(&candidate.agent.agents) {
-            if runtime.agent_id != entry.id {
-                return Err(revision_conflict());
+        for runtime in runtimes {
+            let mut definition = runtime
+                .definition
+                .read()
+                .expect("Execution definition lock")
+                .clone();
+            if let AgentProviderConfig::Kernel { kernel } = &mut definition.provider {
+                **kernel = candidate.agent.kernel.clone();
             }
-            let definition = AgentDefinitionLoader::resolve(&candidate.agent, entry)?;
             let update = (runtime.prepare_config)(&candidate, &definition)?;
             provider_updates.push((runtime.definition, update, definition));
         }
@@ -288,17 +271,6 @@ impl AgentDefinitions {
 }
 
 impl AgentDefinitions {
-    pub fn list(
-        &self,
-        _context: EnvironmentContext,
-    ) -> AgentFuture<'_, TalosResult<AgentDefinitionListResult>> {
-        Box::pin(async move {
-            let _publication = self.factory.plugin_manager().begin_publication().await;
-            Ok(AgentDefinitionListResult {
-                data: self.definition_observations(),
-            })
-        })
-    }
     pub fn read(
         &self,
         _context: EnvironmentContext,
@@ -325,33 +297,19 @@ pub(crate) fn routes(
             routes.push((ProviderInstanceKey::Shared(provider.kind), harness.clone()));
         }
     }
-    let mut agent_routes = runtimes
-        .iter()
-        .filter_map(|runtime| {
-            let harness = runtime.harness.clone()?;
-            let disabled = !runtime
-                .definition
-                .read()
-                .expect("Execution definition lock")
-                .enabled;
-            Some((
-                disabled,
-                (
-                    ProviderInstanceKey::Agent(runtime.agent_id.clone()),
-                    harness,
-                ),
-            ))
-        })
-        .collect::<Vec<_>>();
-    agent_routes.sort_by_key(|(disabled, _)| *disabled);
-    routes.extend(agent_routes.into_iter().map(|(_, route)| route));
+    routes.extend(runtimes.iter().filter_map(|runtime| {
+        Some((
+            ProviderInstanceKey::Agent(runtime.agent_id.clone()),
+            runtime.harness.clone()?,
+        ))
+    }));
     routes
 }
 
-fn provider_config(kind: AgentProviderKind) -> AgentProviderConfig {
+fn provider_config(kind: AgentProviderKind, config: &talos_config::Config) -> AgentProviderConfig {
     match kind {
         AgentProviderKind::Kernel => AgentProviderConfig::Kernel {
-            kernel: Default::default(),
+            kernel: Box::new(config.agent.kernel.clone()),
         },
         AgentProviderKind::Codex => AgentProviderConfig::Codex {
             launch: Default::default(),
@@ -401,9 +359,6 @@ fn validate_fields(name: &str) -> TalosResult<()> {
         ));
     }
     Ok(())
-}
-fn nonempty_description(description: String) -> Option<String> {
-    (!description.is_empty()).then_some(description)
 }
 fn revision_conflict() -> TalosError {
     TalosError::new(

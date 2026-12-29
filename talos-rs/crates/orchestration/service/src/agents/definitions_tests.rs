@@ -29,19 +29,6 @@ async fn build_execution_runtime_with_path(
     // An unconfigured model produces a local setup error, never a supplier request.
     config.llm.anthropic.api_key = None;
     crate::test_support::config::configure_model(&mut config);
-    let config = if config.source_path().exists() {
-        config.reload().unwrap()
-    } else {
-        std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
-        let mut value = serde_json::to_value(&config).unwrap();
-        value["logging"].as_object_mut().unwrap().remove("file");
-        value["storage"]
-            .as_object_mut()
-            .unwrap()
-            .remove("connection_string");
-        std::fs::write(config.source_path(), serde_json::to_string(&value).unwrap()).unwrap();
-        config
-    };
     TestDefinitionsRuntime::open(home, config).await
 }
 fn create() -> AgentDefinitionCreateParams {
@@ -56,7 +43,7 @@ fn create() -> AgentDefinitionCreateParams {
 
 #[tokio::test]
 async fn definition_reads_wait_for_an_admitted_publication() {
-    use std::future::poll_fn;
+    use std::future::{poll_fn, Future};
     use std::task::Poll;
 
     let home = tempfile::tempdir().unwrap();
@@ -68,8 +55,8 @@ async fn definition_reads_wait_for_an_admitted_publication() {
         .plugin_manager()
         .begin_publication()
         .await;
-    let mut create = definitions.create(context(), params.clone());
-    let mut list = definitions.list(context());
+    let mut create = definitions.create_test_agent(params.clone());
+    let mut list = Box::pin(definitions.list());
     let mut read = definitions.read(
         context(),
         AgentDefinitionReadParams {
@@ -86,59 +73,13 @@ async fn definition_reads_wait_for_an_admitted_publication() {
     drop(publication);
 
     let created = create.await.unwrap();
-    let snapshot = list.await.unwrap();
+    let snapshot = list.await;
     let observed = snapshot
-        .data
         .iter()
         .find(|definition| definition.agent_id == created.agent_id)
         .unwrap();
     assert_eq!(observed.definition_revision, created.definition_revision);
     assert_eq!(read.await.unwrap(), created);
-    execution.shutdown().await.unwrap();
-}
-
-#[tokio::test]
-async fn definition_edits_are_retryable_and_reject_stale_revisions() {
-    let home = tempfile::tempdir().unwrap();
-    let execution = build_execution_runtime(home.path()).await;
-    let definitions = execution.agent_definitions();
-    let mut params = create();
-    params.description.clear();
-    let first = definitions.create(context(), params.clone()).await.unwrap();
-    assert!(first.description.is_empty());
-    assert_eq!(definitions.create(context(), params).await.unwrap(), first);
-
-    let mut edit = AgentDefinitionUpdateParams {
-        agent_id: first.agent_id.clone(),
-        expected_definition_revision: first.definition_revision,
-        name: "Updated".into(),
-        enabled: true,
-        description: "Changed".into(),
-    };
-    let changed = definitions.update(context(), edit.clone()).await.unwrap();
-    assert_ne!(changed.definition_revision, first.definition_revision);
-    assert_eq!(
-        definitions.update(context(), edit.clone()).await.unwrap(),
-        changed
-    );
-
-    edit.name = "Stale edit".into();
-    assert!(definitions
-        .update(context(), edit)
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::Conflict));
-    execution
-        .manager()
-        .config()
-        .unwrap()
-        .reload_config(Default::default())
-        .await
-        .unwrap();
-    assert_eq!(
-        definitions.read_definition(&first.agent_id).unwrap(),
-        changed
-    );
     execution.shutdown().await.unwrap();
 }
 
@@ -208,12 +149,11 @@ async fn admit(harness: &dyn AgentHarness, params: AgentRunParams) {
 async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal() {
     let home = tempfile::tempdir().unwrap();
     let execution = build_execution_runtime(home.path()).await;
-    std::fs::write(home.path().join(".env"), "AGENT_TEST_VALUE=expanded\n").unwrap();
-    let first = execution
-        .agent_definitions()
-        .create(context(), create())
-        .await
-        .unwrap();
+    let (service, _, _) = execution.service().await;
+    let actor = crate::Actor::regular("owner").with_access_token("owner");
+    let request = crate::test_support::turn::agent_request("agent-id");
+    let created = service.create_agent(&actor, request.clone()).await.unwrap();
+    let first = created.definition;
     let (_, harness) = execution
         .harnesses()
         .into_iter()
@@ -233,20 +173,24 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
         .workspace
         .root
         .ends_with("workspace-talos/owner/agents/agent-id"));
-    let changed = execution
-        .agent_definitions()
-        .update(
-            context(),
-            AgentDefinitionUpdateParams {
-                agent_id: first.agent_id.clone(),
+    let changed = service
+        .update_agent(
+            &actor,
+            talos_types::AgentUpdateRequest {
+                agent_ref: request.agent_ref.clone(),
                 expected_definition_revision: first.definition_revision,
-                name: "${AGENT_TEST_VALUE}".into(),
-                enabled: true,
+                expected_metadata_revision: created.summary.metadata.map(|m| m.metadata_revision),
+                name: "Updated".into(),
                 description: "Changed".into(),
+                enabled: true,
+                avatar: request.avatar,
+                model_selection: None,
             },
         )
         .await
-        .unwrap();
+        .unwrap()
+        .definition;
+    drop(service);
     assert!(execution
         .execution_store()
         .execution_state(&saved)
@@ -298,17 +242,18 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
         .await
         .unwrap();
     drop(journal);
-    execution
-        .agent_definitions()
-        .delete(
-            context(),
-            AgentDefinitionDeleteParams {
-                agent_id: first.agent_id.clone(),
+    let (service, _, _) = execution.service().await;
+    service
+        .delete_agent(
+            &actor,
+            talos_types::AgentDeleteRequest {
+                agent_ref: request.agent_ref,
                 expected_definition_revision: changed.definition_revision,
             },
         )
         .await
         .unwrap();
+    drop(service);
     // Replay of an admitted run still works offline from SqliteExecutionStore after Agent deletion.
     assert!(crate::turns::replay_admitted_run(
         &execution.execution_store(),
@@ -358,7 +303,7 @@ async fn session_maintenance_uses_the_execution_binding_and_preserves_identity_c
     // A managed Agent is present while an ordinary TUI Session uses the default route.
     execution
         .agent_definitions()
-        .create(context(), create())
+        .create_test_agent(create())
         .await
         .unwrap();
     let harness = execution
@@ -437,16 +382,10 @@ async fn disabled_definition_cannot_admit_a_new_session() {
     let execution = build_execution_runtime(home.path()).await;
     let mut definition = create();
     definition.enabled = false;
-    execution
+    let observed = execution
         .agent_definitions()
-        .create(context(), definition)
+        .create_test_agent(definition)
         .await
-        .unwrap();
-    let inventory = execution.agent_definitions().list(context()).await.unwrap();
-    let observed = inventory
-        .data
-        .iter()
-        .find(|observed| observed.agent_id == "agent-id")
         .unwrap();
     assert!(!observed.enabled);
     assert!(observed.provider_available);
@@ -506,7 +445,7 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         .unwrap()
         .is_code(ErrorCode::ResourceNotFound));
     let definitions = execution.agent_definitions();
-    let created = definitions.create(context(), create()).await.unwrap();
+    let created = definitions.create_test_agent(create()).await.unwrap();
     turns
         .test_execution()
         .maintain_session(
@@ -518,13 +457,10 @@ async fn definition_publication_updates_an_existing_execution_entry() {
         .await
         .unwrap();
     definitions
-        .delete(
-            context(),
-            AgentDefinitionDeleteParams {
-                agent_id: created.agent_id.clone(),
-                expected_definition_revision: created.definition_revision,
-            },
-        )
+        .delete_test_agent(AgentDefinitionDeleteParams {
+            agent_id: created.agent_id.clone(),
+            expected_definition_revision: created.definition_revision,
+        })
         .await
         .unwrap();
     assert!(turns
@@ -548,7 +484,7 @@ async fn old_harness_cleanup_preserves_a_published_replacement() {
     let execution = build_execution_runtime(home.path()).await;
     execution
         .agent_definitions()
-        .create(context(), create())
+        .create_test_agent(create())
         .await
         .unwrap();
     let original = execution
@@ -581,7 +517,7 @@ async fn workspace_documents_share_io_with_isolated_agent_roots() {
     let execution = build_execution_runtime(home.path()).await;
     let agent = execution
         .agent_definitions()
-        .create(context(), create())
+        .create_test_agent(create())
         .await
         .unwrap();
     let manager = execution.manager();
@@ -687,10 +623,13 @@ async fn workspace_documents_share_io_with_isolated_agent_roots() {
 async fn delete_rechecks_unsettled_turns_and_deliveries_under_the_admission_gate() {
     let home = tempfile::tempdir().unwrap();
     let execution = build_execution_runtime(home.path()).await;
-    let definitions = execution.agent_definitions();
-    let agent = definitions.create(context(), create()).await.unwrap();
-    let params = AgentDefinitionDeleteParams {
-        agent_id: agent.agent_id,
+    let (service, _, _) = execution.service().await;
+    let actor = crate::Actor::regular("owner").with_access_token("owner");
+    let request = crate::test_support::turn::agent_request("agent-id");
+    let created = service.create_agent(&actor, request.clone()).await.unwrap();
+    let agent = created.definition;
+    let params = talos_types::AgentDeleteRequest {
+        agent_ref: request.agent_ref,
         expected_definition_revision: agent.definition_revision,
     };
     let journal = execution.execution_store();
@@ -701,7 +640,7 @@ async fn delete_rechecks_unsettled_turns_and_deliveries_under_the_admission_gate
     sqlx::query("INSERT INTO execution_events(event_offset,session_id,generation,turn_id,sequence,settlement_json)
          VALUES(1,?,0,'turn',1,'{}')").bind(&session).execute(pool).await.unwrap();
     // Terminal committed, no active Turn and no operation yet.
-    let delete = || definitions.delete(context(), params.clone());
+    let delete = || service.delete_agent(&actor, params.clone());
     assert!(delete().await.unwrap_err().is_code(ErrorCode::Conflict));
     sqlx::raw_sql(
         "UPDATE execution_events SET settled=1;

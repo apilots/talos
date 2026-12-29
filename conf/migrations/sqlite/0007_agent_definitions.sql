@@ -1,9 +1,8 @@
--- Definitions are local product state. Preserve historical bindings without
--- importing executable definitions or temporary name claims from older builds.
+-- Agent Team has no released definitions to import.
 DROP VIEW eligible_agent_deliveries;
 DROP VIEW inherited_agent_sessions;
 DROP VIEW agent_session_roots;
-ALTER TABLE agents RENAME TO previous_agents;
+DROP TABLE agents;
 
 CREATE TABLE agents (
     agent_id TEXT PRIMARY KEY NOT NULL,
@@ -37,11 +36,6 @@ CREATE TABLE agents (
         )
     )
 );
-
-INSERT INTO agents(retired,agent_id,user_id,conversation_session_id,system,created_at,updated_at,shape,color,file_id,model_selection,revision,team_id,role,merged_into_agent_id,merge_receipt)
-SELECT 1,agent_id,user_id,conversation_session_id,system,created_at,updated_at,shape,color,file_id,model_selection,revision,team_id,role,merged_into_agent_id,merge_receipt
-FROM previous_agents WHERE pending=0;
-DROP TABLE previous_agents;
 
 CREATE UNIQUE INDEX active_agent_names ON agents(lower(name))
     WHERE retired=0 AND system=0 AND name<>'';

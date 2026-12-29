@@ -111,6 +111,10 @@ pub(crate) fn build_worktree_service(
 }
 
 impl ExecutionRuntime {
+    pub fn system_info(&self) -> &talos_types::NodeSystemInfo {
+        &self.system_info
+    }
+
     #[cfg(test)]
     pub(crate) async fn build(config: Config, resources: SessionResources) -> TalosResult<Self> {
         Self::build_with_browser_host(
@@ -216,8 +220,6 @@ impl ExecutionRuntime {
         startup: crate::assembly::ExecutionStartup,
     ) -> TalosResult<Self> {
         let (execution_namespace, execution_store) = startup.initialize().await?;
-        let mut config = config;
-        AgentDefinitions::load_bindings(&mut config, &execution_store).await?;
         let local_history = Arc::new(ExecutionHistory(execution_store.clone()));
         let active_config = Arc::new(RwLock::new(config.clone()));
         let provider_router = model_router(active_config.clone(), llm_provider_factory.clone());
@@ -372,7 +374,7 @@ impl ExecutionRuntime {
         let execution_host = Arc::new(std::sync::Mutex::new(None));
         let harnesses = InstanceHarnesses::default();
         let agents =
-            AgentDefinitions::new(Arc::new(definition_factory.clone()), harnesses.clone())?;
+            AgentDefinitions::open(Arc::new(definition_factory.clone()), harnesses.clone()).await?;
 
         let background_tasks = Arc::new(talos_guard_task::GuardTasks::default());
         let output_logs_changed = Arc::new(OnceLock::new());

@@ -1,6 +1,4 @@
-use agent_protocol::{
-    AgentDefinitionCreateParams, AgentDefinitionDeleteParams, EnvironmentContext, ModelListParams,
-};
+use agent_protocol::{AgentDefinitionCreateParams, EnvironmentContext, ModelListParams};
 #[cfg(any(
     feature = "acp-codex",
     feature = "acp-claude",
@@ -8,14 +6,13 @@ use agent_protocol::{
     feature = "acp-pi"
 ))]
 use agent_protocol::{AgentRunParams, AgentSessionContext};
-use talos_config::AgentProviderConfig;
 #[cfg(any(
     feature = "acp-codex",
     feature = "acp-antigravity",
     feature = "acp-claude",
     feature = "acp-pi"
 ))]
-use talos_config::{AgentDefinitionConfig, AgentWorkspaceScope};
+use talos_config::AgentProviderConfig;
 use talos_error::ErrorCode;
 #[cfg(feature = "acp-codex")]
 use talos_service::agents::RuntimeAgentFactory;
@@ -175,27 +172,19 @@ async fn kernel_catalog_uses_published_defaults_before_and_after_agent_creation(
             .is_code(ErrorCode::InvalidRequest)
     );
 
-    let created = definitions.create(context(), create()).await.unwrap();
+    let created = definitions.create_test_agent(create()).await.unwrap();
     assert_eq!(
         list(Some(created.agent_id.clone()), None).await.unwrap(),
         preview
     );
     let mut candidate = execution.config().read().unwrap().clone();
-    let mut kernel = candidate.agent.kernel.clone();
-    kernel.tools.sandbox_policy.user_permission_mode = ToolUserPermissionModeConfig::ApproveForMe;
-    candidate.agent.agents[0].provider = Some(AgentProviderConfig::Kernel {
-        kernel: Box::new(kernel),
-    });
-    definitions
-        .prepare_config(candidate.clone())
-        .unwrap()
-        .publish();
-    let bound = definitions.read_definition(&created.agent_id).unwrap();
-    assert_eq!(
-        list(Some(bound.agent_id.clone()), None).await.unwrap(),
-        preview
-    );
-
+    candidate
+        .agent
+        .kernel
+        .tools
+        .sandbox_policy
+        .user_permission_mode = ToolUserPermissionModeConfig::ApproveForMe;
+    let bound = created;
     candidate.agent.providers.clear();
     let original = talos_types::resolve_default_model_selection(&candidate.llm).unwrap();
     definitions.prepare_config(candidate).unwrap().publish();
@@ -245,13 +234,7 @@ async fn default_launch_definitions_follow_provider_availability_without_rewriti
         .unwrap()
         .is_code(ErrorCode::ResourceNotFound));
     let environment = execution.environment();
-    let inventory = environment.list_agent_definitions(context()).await.unwrap();
-    let observed = inventory
-        .data
-        .iter()
-        .find(|observed| observed.agent_id == "external")
-        .unwrap();
-    assert!(observed.enabled);
+    assert!(definition.enabled);
     let providers = environment.list_agent_providers(context()).await.unwrap();
     let available = providers
         .data
@@ -269,12 +252,11 @@ async fn default_launch_definitions_follow_provider_availability_without_rewriti
             .is_none()
     );
     assert_eq!(definition.provider_available, available);
-    assert_eq!(observed.provider_available, available);
     let mut create = create();
     create.provider_kind = AgentProviderKind::Codex;
     let result = execution
         .agent_definitions()
-        .create(context(), create)
+        .create_test_agent(create)
         .await;
     if available {
         assert!(result.unwrap().provider_available);
@@ -299,17 +281,6 @@ async fn default_launch_definitions_follow_provider_availability_without_rewriti
             assert!(error.is_code(ErrorCode::ProviderUnavailable));
         }
     }
-    execution
-        .agent_definitions()
-        .delete(
-            context(),
-            AgentDefinitionDeleteParams {
-                agent_id: definition.agent_id,
-                expected_definition_revision: definition.definition_revision,
-            },
-        )
-        .await
-        .unwrap();
     execution.shutdown().await.unwrap();
 }
 
@@ -384,14 +355,10 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
         if default_provider_command(kind).is_none() {
             continue;
         }
-        let mut definition = AgentDefinitionConfig {
-            id: id.into(),
-            name: id.into(),
-            workspace_scope: AgentWorkspaceScope::Agent,
-            conversation_session_id: Some(uuid::Uuid::new_v4().to_string()),
-            provider: Some(provider_config(kind)),
-            ..Default::default()
-        };
+        let mut definition = talos_service::agents::AgentDefinitions::test_binding(id, None, true);
+        definition.workspace_scope = talos_config::AgentWorkspaceScope::Agent;
+        definition.conversation_session_id = Some(uuid::Uuid::new_v4().to_string());
+        definition.provider = provider_config(kind);
         let mut launch = talos_config::ExternalAgentLaunchConfig {
             command: Some("python3".into()),
             args: vec![
@@ -406,7 +373,7 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
         if kind == AgentProviderKind::Codex {
             launch.args.push("--codex-key".into());
         }
-        match definition.provider.as_mut().unwrap() {
+        match &mut definition.provider {
             AgentProviderConfig::Codex { launch: current }
             | AgentProviderConfig::Antigravity { launch: current }
             | AgentProviderConfig::Claude { launch: current }
@@ -807,20 +774,6 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
             .is_some());
     }
     assert!(!home.path().join("data/acp").exists());
-    let mut candidate = execution.config().read().unwrap().clone();
-    match candidate.agent.agents[0].provider.as_mut().unwrap() {
-        AgentProviderConfig::Codex { launch }
-        | AgentProviderConfig::Antigravity { launch }
-        | AgentProviderConfig::Claude { launch }
-        | AgentProviderConfig::Pi { launch } => launch.args.push("changed".into()),
-        AgentProviderConfig::Kernel { .. } => panic!("expected external Provider"),
-    }
-    assert!(execution
-        .agent_definitions()
-        .prepare_config(candidate)
-        .err()
-        .unwrap()
-        .is_code(ErrorCode::Conflict));
     execution.shutdown().await.unwrap();
 }
 
@@ -832,24 +785,21 @@ async fn agy_discovers_models_and_closes_the_probe_without_a_prompt() {
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../agent/provider-acp/tests/fixtures/agy.py");
     let log = home.path().join("agy.jsonl");
+    let mut definition = talos_service::agents::AgentDefinitions::test_binding("agy", None, true);
+    definition.provider = AgentProviderConfig::Antigravity {
+        launch: talos_config::ExternalAgentLaunchConfig {
+            command: Some("python3".into()),
+            args: vec![
+                script.display().to_string(),
+                log.display().to_string(),
+                "--close".into(),
+            ],
+            env: Default::default(),
+        },
+    };
     execution
         .agent_definitions()
-        .install_test_binding(AgentDefinitionConfig {
-            id: "agy".into(),
-            name: "Agy".into(),
-            provider: Some(AgentProviderConfig::Antigravity {
-                launch: talos_config::ExternalAgentLaunchConfig {
-                    command: Some("python3".into()),
-                    args: vec![
-                        script.display().to_string(),
-                        log.display().to_string(),
-                        "--close".into(),
-                    ],
-                    env: Default::default(),
-                },
-            }),
-            ..Default::default()
-        });
+        .install_test_binding(definition);
     let discover = async || {
         execution
             .environment()
@@ -886,14 +836,6 @@ async fn agy_discovers_models_and_closes_the_probe_without_a_prompt() {
         .collect();
     assert_eq!(methods, ["session/new", "session/close"]);
     execution.shutdown().await.unwrap();
-}
-
-#[cfg(feature = "acp-codex")]
-#[test]
-fn ordinary_session_provider_route_does_not_create_a_personal_conversation() {
-    let definitions =
-        talos_agent::AgentDefinitionLoader::load(&talos_config::Config::default().agent).unwrap();
-    assert!(definitions.is_empty());
 }
 
 #[cfg(all(unix, feature = "acp"))]
@@ -933,7 +875,7 @@ async fn tool_path_drives_provider_listing_creation_and_launch() {
     assert!(
         execution
             .agent_definitions()
-            .create(context(), params)
+            .create_test_agent(params)
             .await
             .unwrap()
             .provider_available
@@ -1151,24 +1093,22 @@ for line in sys.stdin:
     }
     let execution =
         build_execution_runtime_with_path(home.path(), vec![bin.path().to_owned()]).await;
+    let mut definition =
+        talos_service::agents::AgentDefinitions::test_binding("pi-test", None, true);
+    definition.provider = AgentProviderConfig::Pi {
+        launch: talos_config::ExternalAgentLaunchConfig {
+            command: Some(bin.path().join("pi-acp")),
+            env: [(
+                "PI_ACP_PI_COMMAND".into(),
+                bin.path().join("configured pi").display().to_string(),
+            )]
+            .into(),
+            ..Default::default()
+        },
+    };
     execution
         .agent_definitions()
-        .install_test_binding(AgentDefinitionConfig {
-            id: "pi-test".into(),
-            name: "Pi Test".into(),
-            provider: Some(AgentProviderConfig::Pi {
-                launch: talos_config::ExternalAgentLaunchConfig {
-                    command: Some(bin.path().join("pi-acp")),
-                    env: [(
-                        "PI_ACP_PI_COMMAND".into(),
-                        bin.path().join("configured pi").display().to_string(),
-                    )]
-                    .into(),
-                    ..Default::default()
-                },
-            }),
-            ..Default::default()
-        });
+        .install_test_binding(definition);
     for refresh in [true, false] {
         let catalog = execution
             .environment()

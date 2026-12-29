@@ -72,31 +72,27 @@ impl TalosService {
             None => None,
         };
         let definitions = self.definitions()?;
-        let (next, creation) = if let Some(spec) = &request.new_successor {
+        let (session, available) = if let Some(spec) = &request.new_successor {
             Self::validate_agent_avatar(environment.as_ref(), actor, &spec.avatar).await?;
-            let publication = definitions.begin_change().await;
-            let (info, create) = definitions.prepare_create(successor(spec))?;
-            (info, Some((publication, create)))
+            definitions.validate_new(&successor(spec))?;
+            (uuid::Uuid::new_v4().to_string(), spec.enabled)
         } else {
+            let next = super::facade::read_definition(environment.as_ref(), actor, target).await?;
+            let session = next.conversation_session_id.ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::Conflict,
+                    "The successor requires a fixed Primary.",
+                )
+            })?;
             (
-                super::facade::read_definition(environment.as_ref(), actor, target).await?,
-                None,
+                session,
+                !next.system && next.enabled && next.provider_available,
             )
         };
-        let session = next.conversation_session_id.as_deref().ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::Conflict,
-                "The successor requires a fixed Primary.",
-            )
-        })?;
         let mut plan = catalog
-            .plan_merge(&actor.user_id, &request, session)
+            .plan_merge(&actor.user_id, &request, &session)
             .await?;
-        if definition.conversation_session_id.as_ref() != Some(&plan.source_session)
-            || next.system
-            || !next.enabled
-            || !next.provider_available
-        {
+        if definition.conversation_session_id.as_ref() != Some(&plan.source_session) || !available {
             plan.preview
                 .conflicts
                 .push("Agent definitions are unavailable or changed.".into());
@@ -130,9 +126,12 @@ impl TalosService {
         }
         crate::turns::session_gate::with_maintenance_token(token, async {
             let _guards = reservations;
-            let (publication, create) = match creation {
-                Some((guard, plan)) => (guard, Some(plan)),
-                None => (definitions.begin_change().await, None),
+            let publication = definitions.begin_change().await;
+            let (next, create) = if let Some(spec) = &request.new_successor {
+                let (info, create) = definitions.prepare_new(successor(spec), session)?;
+                (info, Some(create))
+            } else {
+                (definitions.read_definition(target)?, None)
             };
             let removal = definitions
                 .prepare_delete(AgentDefinitionDeleteParams {

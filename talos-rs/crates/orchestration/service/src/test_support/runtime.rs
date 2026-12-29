@@ -102,7 +102,7 @@ pub(crate) async fn execution_capabilities_with_provider<P: talos_agent::AgentPr
         talos_types::AgentProviderKind::Pi,
         talos_types::AgentProviderKind::Antigravity,
     ];
-    let mut harnesses = kinds
+    let harnesses = kinds
         .into_iter()
         .map(|kind| {
             let key = ProviderInstanceKey::Shared(kind);
@@ -111,21 +111,6 @@ pub(crate) async fn execution_capabilities_with_provider<P: talos_agent::AgentPr
             (key, harness)
         })
         .collect::<Vec<_>>();
-    if let Ok(definitions) = talos_agent::AgentDefinitionLoader::load(&config.agent) {
-        for definition in definitions {
-            if definition.enabled {
-                let key = ProviderInstanceKey::Agent(definition.id.clone());
-                let harness = make_test_harness(
-                    definition.provider_kind(),
-                    Some(definition.id.as_str()),
-                    provider.clone(),
-                    store.clone(),
-                    faults.clone(),
-                );
-                harnesses.push((key, harness));
-            }
-        }
-    }
     let environment = environment.unwrap_or_else(|| {
         Arc::new(
             crate::computer::Manager::new(config_lock.clone(), Some(std::env::temp_dir()))

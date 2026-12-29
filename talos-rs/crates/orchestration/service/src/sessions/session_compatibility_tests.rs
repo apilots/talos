@@ -134,14 +134,9 @@ async fn dedicated_agent_creation_and_retire_enforce_one_to_one_and_fail_closed(
 
     let actor = Actor::regular("member-user");
     let home = tempfile::tempdir().unwrap();
-    let agent_session = "dedicated-agent-conv";
-    let (runtime, service, _store, storage) =
-        crate::test_support::turn::application_with_personal_conversation(
-            home.path(),
-            agent_session,
-        )
-        .await;
-
+    let (runtime, service, _, storage, conversation) =
+        crate::test_support::turn::application_with_personal_conversation(home.path()).await;
+    let agent_session = conversation.as_str();
     // Passing Some(providerKind) on a reserved conversation_session_id is rejected.
     let mut reserved_attempt = start_turn_request(agent_session, "reject provider");
     reserved_attempt.node_id = Some(talos_types::LOCAL_COMPUTER_ID.into());

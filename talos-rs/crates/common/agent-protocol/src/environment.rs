@@ -45,7 +45,6 @@ macro_rules! for_each_environment_method {
             (write_workspace_doc, (talos_types::WorkspaceDocWriteRequest), talos_types::WorkspaceDocWriteResponse, (|_: &talos_types::WorkspaceDocWriteRequest| false))
             (preview_resource, (talos_types::PreviewResourceRequest), talos_types::PreviewResourceResponse, (|_: &talos_types::PreviewResourceRequest| false))
             (git_checkout, (std::path::PathBuf), talos_types::GitCheckoutResponse, (|_: &std::path::PathBuf| false))
-            (list_agent_definitions, (), $crate::AgentDefinitionListResult, (|_: &()| false))
             (read_agent_definition, ($crate::AgentDefinitionReadParams), talos_types::AgentDefinitionInfo, (|_: &$crate::AgentDefinitionReadParams| false))
             (list_agent_providers, (), talos_types::AgentProviderListResponse, (|_: &()| false))
             (session_activity, (talos_types::SessionActivityRequest), talos_types::SessionActivityResponse, (|_: &talos_types::SessionActivityRequest| false))
