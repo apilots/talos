@@ -17,7 +17,7 @@ for pending features and live acceptance requirements.
 | Product behavior and review scenarios | [Mobile standard](STANDARD.md) and [interactive prototype](../docs/prototypes/talos-mobile/index.html) |
 | Routing, authorization, commands, streaming and recovery | [Client contract](contracts/README.md) |
 | Shared examples for SDK tests | [Wire cases](../sdk/contracts/cases.json) |
-| First delivery and architecture decisions | [feat-072](../spec/feat-072-talos-mobile/design.md) |
+| First delivery and architecture decisions | [feat-073](../spec/feat-073-talos-mobile/design.md) |
 | iOS architecture and dependencies | [Module guide](ios/ARCHITECTURE.md) |
 | Platform conventions | [iOS](ios/README.md) · [Android](android/README.md) · [HarmonyOS](harmony/README.md) |
 

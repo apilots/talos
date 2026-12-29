@@ -23,6 +23,11 @@ afterEach(async () => {
 });
 
 it.each([
+  ["0.1.22-nightly.20261229", "0.1.21-10", true],
+  ["0.1.22-nightly.20261230", "0.1.22-nightly.20261229", true],
+  ["0.1.22", "0.1.22-nightly.20261230", true],
+  ["0.1.22-nightly.20261230", "0.1.22", false],
+  ["0.1.22-nightly.123", "0.1.21", false],
   ["0.1.21-1", "0.1.21", true], ["0.1.21-10", "0.1.21-9", true], ["0.1.22", "0.1.21-10", true],
   ["0.1.21", "0.1.21-1", false], ["0.1.21", "0.1.21", false], ["0.1.22-SNAPSHOT", "0.1.21", false],
   ["0.1.21-0", "0.1.21", false], ["0.1.22", "0.1.21-SNAPSHOT", false],
@@ -121,4 +126,37 @@ it.each([300, 302])("limits redirects and rejects non-redirect HTTP responses (%
   vi.stubGlobal("fetch", request);
   await expect(downloadRelease(selectRelease(manifest, "0.1.21", suffix)!, file, vi.fn())).rejects.toThrow();
   expect(request).toHaveBeenCalledTimes(status === 302 ? 5 : 1);
+});
+
+it("isolates Stable, discovers published Nightlies and prefers a newer stable build", async () => {
+  vi.stubGlobal("process", Object.create(process, {
+    platform: { value: "darwin" }, arch: { value: "arm64" },
+  }));
+  const preview = "0.1.22-nightly.20261229";
+  const build = (value: string, tag: string) => ({
+    version: value, tag, assets: [{ ...asset, name: "Talos-Desktop-" + value + suffix }],
+  });
+  const nightly = build(preview, preview);
+  expect(selectRelease(nightly, version, suffix)).toBeNull();
+  let stable = manifest;
+  const request = vi.fn((url: string) => {
+    if (url.includes("/latest/")) return Response.json(stable);
+    if (url.startsWith("https://api.github.com/")) return Response.json([
+      { draft: true, prerelease: true, tag_name: "0.1.23-nightly.20261230" },
+      { draft: false, prerelease: true, tag_name: preview },
+      { draft: false, prerelease: true, tag_name: "0.1.22-nightly.20261228" },
+    ]);
+    if (url.endsWith("/download/" + preview + "/manifest.json")) return Response.json(nightly);
+    return new Response("abc");
+  });
+  vi.stubGlobal("fetch", request);
+  expect(await checkRelease(preview)).toBeNull();
+  expect(request).toHaveBeenCalledOnce();
+  const update = await checkRelease("0.1.21", "nightly");
+  expect(update?.version).toBe(preview);
+  await downloadRelease(update!, file, vi.fn());
+  expect(request.mock.lastCall?.[0]).toContain("/download/" + preview + "/" + nightly.assets[0].name);
+  stable = build("0.1.22", "v0.1.22");
+  expect((await checkRelease(version, "nightly"))?.version).toBe("0.1.22");
+  expect((await checkRelease(preview))?.version).toBe("0.1.22");
 });

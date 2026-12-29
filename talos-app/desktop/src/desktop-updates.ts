@@ -1,12 +1,13 @@
 import { updateDialog } from "./update-dialog";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import { chmod, mkdtemp, rename, rm, rmdir } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { app, shell } from "electron";
-import type { DesktopUpdate } from "../../shared/desktop-updates";
+import type { DesktopUpdate, UpdateChannel, UpdateSettings } from "../../shared/desktop-updates";
 import { checkRelease, downloadRelease, isDebianInstall, type DesktopRelease } from "./desktop-release";
 import { imageTarget, replaceImage } from "./app-image-update";
 import { resolveRendererEntryPath } from "./renderer-entry";
@@ -53,7 +54,30 @@ async function installLinux(file: string, sha256: string, zh: boolean) {
 
 export class DesktopUpdates {
   private release: DesktopRelease | null = null;
-  private checking?: Promise<void>;
+  private checking?: Promise<string | null>;
+  private channel?: UpdateChannel;
+
+  settings(channel?: UpdateChannel): UpdateSettings {
+    const file = path.join(app.getPath("userData"), "update-channel");
+    if (!this.channel) {
+      try {
+        this.channel = readFileSync(file, "utf8") === "nightly" ? "nightly" : "stable";
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        this.channel = "stable";
+      }
+    }
+    if (channel && channel !== this.channel) {
+      if (this.installing) throw new Error("Installation in progress");
+      writeFileSync(file, channel, { mode: 0o600 });
+      this.channel = channel;
+      this.checking = undefined;
+      this.release = null;
+      this.publish(null);
+    }
+    return { channel: this.channel, current: app.getVersion() };
+  }
+
   private installing = false;
   private readonly shutdown = new AbortController();
   private download?: Promise<string>;
@@ -70,20 +94,29 @@ export class DesktopUpdates {
     return this.release && { version: this.release.version, progress: this.progress };
   }
 
-  async check(): Promise<void> {
+  async check(): Promise<string | null> {
     if (this.installing) {
       this.publish(this.state());
-      return;
+      return this.release?.version ?? null;
     }
-    this.checking ??= checkRelease(app.getVersion()).then(release => {
+    if (this.checking) return this.checking;
+    const { current, channel } = this.settings();
+    const pending = checkRelease(current, channel).then(release => {
+      if (this.checking !== pending) return null;
       this.release = release;
       this.publish(this.state());
+      return release?.version ?? null;
     }).catch(error => {
-      this.release = null;
-      this.publish(null);
+      if (this.checking === pending) {
+        this.release = null;
+        this.publish(null);
+      }
       throw error;
-    }).finally(() => { this.checking = undefined; });
-    return this.checking;
+    }).finally(() => {
+      if (this.checking === pending) this.checking = undefined;
+    });
+    this.checking = pending;
+    return pending;
   }
 
   async install(zh: boolean) {

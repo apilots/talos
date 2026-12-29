@@ -1,16 +1,24 @@
 import type {
   AgentProviderDefaults,
   AgentProviderKind,
+  BrowserPreferencesConfig,
   ConfigResponse,
+  GitConfig,
   LlmConfig,
   ProfileReadResponse,
   WebSearchToolConfig,
+  WorktreeConfig,
+  WorktreeInventoryListResponse,
+  WorktreeInventoryRemoveResponse,
 } from "@talos/sdk-browser";
 import { getTalosClient } from "@/shared/api/client";
 
 export type AgentProvidersConfigResponse = Extract<ConfigResponse, { type: "agentProviders" }>;
 export type LlmConfigResponse = Extract<ConfigResponse, { type: "llm" }>;
 export type WebSearchConfigResponse = Extract<ConfigResponse, { type: "webSearch" }>;
+export type BrowserConfigResponse = Extract<ConfigResponse, { type: "browser" }>;
+export type GitConfigResponse = Extract<ConfigResponse, { type: "git" }>;
+export type WorktreeConfigResponse = Extract<ConfigResponse, { type: "worktree" }>;
 
 function resolveClient(nodeId?: string) {
   return nodeId ? getTalosClient({ nodeId }) : getTalosClient();
@@ -63,6 +71,71 @@ export async function updateWebSearchConfig(
     "webSearch",
     "web search",
   );
+}
+
+export async function getBrowserConfig(nodeId?: string): Promise<BrowserConfigResponse> {
+  const client = await resolveClient(nodeId);
+  return expectConfigResponse(await client.config.get("browser"), "browser", "browser");
+}
+
+export async function updateBrowserConfig(
+  config: BrowserPreferencesConfig,
+  nodeId?: string,
+): Promise<BrowserConfigResponse> {
+  const client = await resolveClient(nodeId);
+  return expectConfigResponse(
+    await client.config.update({ type: "browser", value: config }),
+    "browser",
+    "browser",
+  );
+}
+
+export async function getGitConfig(nodeId?: string): Promise<GitConfigResponse> {
+  const client = await resolveClient(nodeId);
+  return expectConfigResponse(await client.config.get("git"), "git", "git");
+}
+
+export async function updateGitConfig(
+  config: GitConfig,
+  nodeId?: string,
+): Promise<GitConfigResponse> {
+  const client = await resolveClient(nodeId);
+  return expectConfigResponse(
+    await client.config.update({ type: "git", value: config }),
+    "git",
+    "git",
+  );
+}
+
+export async function getWorktreeConfig(nodeId?: string): Promise<WorktreeConfigResponse> {
+  const client = await resolveClient(nodeId);
+  return expectConfigResponse(await client.config.get("worktree"), "worktree", "worktree");
+}
+
+export async function updateWorktreeConfig(
+  config: WorktreeConfig,
+  nodeId?: string,
+): Promise<WorktreeConfigResponse> {
+  const client = await resolveClient(nodeId);
+  return expectConfigResponse(
+    await client.config.update({ type: "worktree", value: config }),
+    "worktree",
+    "worktree",
+  );
+}
+
+export async function listWorktreeInventory(nodeId?: string): Promise<WorktreeInventoryListResponse> {
+  const client = await resolveClient(nodeId);
+  return client.fs.gitWorktreeInventoryList({});
+}
+
+export async function removeWorktreeInventory(
+  checkout: string,
+  nodeId?: string,
+  mergedInto?: string,
+): Promise<WorktreeInventoryRemoveResponse> {
+  const client = await resolveClient(nodeId);
+  return client.fs.gitWorktreeInventoryRemove({ checkout, mergedInto });
 }
 
 export async function getProfile(nodeId?: string): Promise<ProfileReadResponse> {

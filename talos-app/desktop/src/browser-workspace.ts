@@ -56,7 +56,7 @@ export class BrowserWorkspace {
     this.account(user)?.attach(this.window);
     this.product!.send(TALOS_IPC.browserState, { ...this.state(revealTabId), agentStart });
   }
-  async request(request: Exclude<DesktopBrowserRequest, { kind: "bind" }>): Promise<DesktopBrowserState | null> {
+  async request(request: Exclude<DesktopBrowserRequest, { kind: "bind" | "clearBrowsingData" }>): Promise<DesktopBrowserState | null> {
     const binding = this.binding;
     if (!binding || request.sessionId !== binding.sessionId) throw new Error("Browser workspace changed.");
     if (request.kind === "unbind") { this.unbind(); return null; }

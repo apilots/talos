@@ -368,14 +368,10 @@ describe("timeline stream events", () => {
       stoppingResponseTitle: "stopping title",
     });
 
-    expect(blocks.map((block) => block.kind)).toEqual([
-      "user",
-      "timeline",
-      "user",
-      "timeline",
-    ]);
+    expect(blocks.map((block) => block.kind)).toEqual(["user", "timeline", "user", "timeline"]);
     expect(blocks[1]).toMatchObject({
       kind: "timeline",
+      completedTurnId: "turn-1",
       live: false,
       items: [expect.objectContaining({ itemId: "final-history", text: "previous answer" }) as unknown],
     });

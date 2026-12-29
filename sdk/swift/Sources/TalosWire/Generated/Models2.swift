@@ -486,7 +486,7 @@ extension GatewaySchema {
         }
     }
     public enum ConfigPath: String, Codable, Sendable {
-        case llm, webSearch, sessionMessageSendPolicy, agentProviders
+        case llm, webSearch, sessionMessageSendPolicy, agentProviders, browser, git, worktree
     }
     public struct ContextCompactionMetrics: Codable, Sendable {
         public var compaction_input_tokens: UInt32
@@ -759,6 +759,9 @@ extension GatewaySchema {
             self.operationId = operationId
             self.status = status
         }
+    }
+    public enum GitPrMergeMethod: String, Codable, Sendable {
+        case merge, squash, rebase
     }
     public struct InitializeResponse: Codable, Sendable {
         public var protocol_version: ProtocolVersion
@@ -1642,6 +1645,16 @@ extension GatewaySchema {
         public var doc: WorkspaceDocInfo
         public init(doc: WorkspaceDocInfo) {
             self.doc = doc
+        }
+    }
+    public struct WorktreeInventoryRemoveResponse: Codable, Sendable {
+        public var branch: GatewayField<String>
+        public var checkout: String
+        public var removed: Bool
+        public init(branch: GatewayField<String> = .absent, checkout: String, removed: Bool) {
+            self.branch = branch
+            self.checkout = checkout
+            self.removed = removed
         }
     }
 }

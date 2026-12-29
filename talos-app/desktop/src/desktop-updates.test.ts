@@ -137,3 +137,22 @@ it("aborts a download on quit and waits for cleanup", async () => {
   expect(await readdir(downloads)).toEqual([]);
   await result;
 });
+
+it("persists channel changes and discards checks from a previous channel", async () => {
+  const publish = vi.fn();
+  const updates = new DesktopUpdates(publish);
+  expect(updates.settings().channel).toBe("stable");
+  updates.settings("nightly");
+  expect(new DesktopUpdates(publish).settings().channel).toBe("nightly");
+  let complete!: (value: typeof release) => void;
+  vi.mocked(checkRelease).mockReturnValueOnce(new Promise(resolve => { complete = resolve; }))
+    .mockResolvedValueOnce(null);
+  const pending = updates.check();
+  expect(checkRelease).toHaveBeenCalledWith("0.1.21", "nightly");
+  updates.settings("stable");
+  await updates.check();
+  complete({ ...release, version: "0.1.22-nightly.20261229" });
+  await pending;
+  expect(publish).toHaveBeenLastCalledWith(null);
+  expect(new DesktopUpdates(publish).settings().channel).toBe("stable");
+});

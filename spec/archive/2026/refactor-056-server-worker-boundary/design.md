@@ -1,6 +1,6 @@
 # Single-node Talos Server and Talos Connections
 
-Status: draft
+Status: implemented
 
 [Issue #335](https://github.com/apilots/talos/issues/335) · [Registry](../REGISTRY.md) · [Working base 0f4f56e34](https://github.com/apilots/talos/commit/0f4f56e34)
 

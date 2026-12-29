@@ -87,6 +87,10 @@ export function bindComputerTarget(
     fs: {
       gitCheckout: async request => (await owner()).fs.gitCheckout(request),
       gitWorktree: async request => (await owner()).fs.gitWorktree(request),
+      gitWorktreeInventoryList: async (request = {}) =>
+        (await owner(request)).fs.gitWorktreeInventoryList({ ...target, ...request }),
+      gitWorktreeInventoryRemove: async request =>
+        (await owner(request)).fs.gitWorktreeInventoryRemove({ ...target, ...request }),
       directory: {
         read: async request => (await owner(request)).fs.directory.read({ path: null, ...target, ...request }),
         create: async request => (await owner(request)).fs.directory.create({ ...target, ...request }),

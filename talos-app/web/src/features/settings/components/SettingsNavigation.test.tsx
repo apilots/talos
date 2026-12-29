@@ -104,5 +104,20 @@ describe("SettingsNavigation", () => {
     expect(screen.queryByRole("link", { name: "Model Provider" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Agent Provider" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Web Search" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Git" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Worktrees" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Browser" })).toBeTruthy();
+  });
+
+  it("shows Browser under Extensions and Git/Worktrees under Coding for managers", () => {
+    render(
+      <MemoryRouter>
+        <SettingsNavigation activeSection="browser" canManageConfig canOpenAccount />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole("link", { name: "Browser" }).getAttribute("href")).toBe("/settings/browser");
+    expect(screen.getByRole("link", { name: "Git" }).getAttribute("href")).toBe("/settings/git");
+    expect(screen.getByRole("link", { name: "Worktrees" }).getAttribute("href")).toBe("/settings/worktrees");
   });
 });

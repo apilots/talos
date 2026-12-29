@@ -116,7 +116,6 @@ pub(crate) async fn build_application_runtime_with_policy(
             node_store.clone(),
             Arc::new(agent_protocol::KeyedLocks::default()),
         )
-        .with_agent_catalog_store(agent_catalog.clone())
     } else {
         talos_service::NodeAccess::computer(
             embedded.into_info(),
@@ -144,23 +143,9 @@ pub(crate) async fn build_application_runtime_with_policy(
             capabilities,
         )?
         .with_runtime_policy(runtime_policy)
+        .with_agent_runtime(execution.agent_definitions())
         .with_agent_management(agent_catalog),
     );
-    // Only definition-management hosts (Desktop / Server) reconcile SQLite `agents`
-    // and clear pending name reservations; TUI/CLI read authoritative definitions directly
-    // and never mutate Desktop ownership or pending claims.
-    let manages_agent_definitions = product != crate::LocalProduct::Tui
-        && !matches!(
-            session_ownership.kind,
-            talos_error::SessionOwnerKind::Tui
-                | talos_error::SessionOwnerKind::Exec
-                | talos_error::SessionOwnerKind::Cli
-        );
-    let embedded_inventory_updates =
-        manages_agent_definitions.then(|| execution.agent_inventory_updates());
-    if embedded_inventory_updates.is_some() {
-        service.refresh_local_agent_inventory().await?;
-    }
     service.account.set_cloud_session_cache(session_cache)?;
     service.install_session_automation(session_store_impl.automation_store())?;
     let stores = Arc::new(super::application_host::ApplicationStores {
@@ -247,7 +232,6 @@ pub(crate) async fn build_application_runtime_with_policy(
         tokens: Default::default(),
         lifecycle: Default::default(),
         background: Default::default(),
-        agent_inventory: Default::default(),
         drain_started: Default::default(),
         local_gateway: Default::default(),
         reconciliation_task: Default::default(),
@@ -316,22 +300,6 @@ pub(crate) async fn build_application_runtime_with_policy(
                     registration_failures.send_replace(Some(error.to_api_error()));
                 }
             }
-        }
-        if let Some(mut updates) = embedded_inventory_updates {
-            let stop = resource_stop.clone();
-            let service = service.clone();
-            *host.agent_inventory.lock().await = Some(tokio::spawn(async move {
-                loop {
-                    tokio::select! {
-                        _ = stop.cancelled() => break,
-                        changed = updates.changed() => if changed.is_err() { break; },
-                    }
-                    let result = service.refresh_local_agent_inventory().await;
-                    if let Err(error) = result {
-                        talos_logging::report_error(&error);
-                    }
-                }
-            }));
         }
         if registration_policy == crate::ComputerRegistration::Enabled {
             host.install_remote_management();

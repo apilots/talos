@@ -4081,23 +4081,6 @@
         }
       }
     },
-    "常用项目": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Frequent projects"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "常用项目"
-          }
-        }
-      }
-    },
     "开": {
       "extractionState": "manual",
       "localizations": {

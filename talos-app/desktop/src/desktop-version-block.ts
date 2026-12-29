@@ -1,6 +1,6 @@
 import { updateDialog } from "./update-dialog";
 import { app, shell } from "electron";
-import { releases } from "./desktop-release";
+import { releases, releaseTag } from "./desktop-release";
 
 import type { VersionBlock } from "./version-block-reader";
 
@@ -33,5 +33,6 @@ export async function showVersionBlock(block: VersionBlock) {
     buttons: [zh ? "查看下载" : "View downloads", zh ? "取消" : "Cancel"],
     cancelId: 1,
   });
-  if (response === 0) await shell.openExternal(releases + (/^\d+\.\d+\.\d+(?:-[1-9]\d*)?$/.test(version) ? "/tag/v" + version : ""));
+  const tag = releaseTag(version);
+  if (response === 0) await shell.openExternal(releases + (tag ? "/tag/" + tag : ""));
 }

@@ -14,19 +14,6 @@ package struct ProjectShortcuts<Destination: View>: View {
     }
 
     package var body: some View {
-        NavigationLink {
-            ProjectDirectory(store: store, destination: destination)
-        } label: {
-            HStack {
-                Text("常用项目").fontWeight(.medium)
-                Spacer()
-                Text("全部")
-            }
-            .font(.subheadline)
-            .foregroundStyle(TalosPalette.muted)
-            .frame(minHeight: 44)
-        }
-        .accessibilityLabel("全部项目")
         ProjectStatus(store: store)
         ForEach(store.shortcuts) { project in
             NavigationLink { destination(project) } label: {

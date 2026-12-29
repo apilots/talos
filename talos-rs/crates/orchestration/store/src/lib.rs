@@ -19,7 +19,8 @@ pub use execution::{
     PendingWorktreeSwitch, PreparedSessionFork, PrimarySessionEntry, PrimarySessionPage,
     PrimarySessionState, PublicationStart, RecordRange, SessionFork, SessionHistoryState,
     SessionListQuery, SessionPageCursor, SessionScope, SqliteExecutionStore, TurnLog,
-    WorktreeOperationRecord, WorktreeRemoval, EXECUTION_ACTIVATION, EXECUTION_SCHEMA,
+    WorktreeBindingRow, WorktreeOperationRecord, WorktreeRemoval, EXECUTION_ACTIVATION,
+    EXECUTION_SCHEMA,
 };
 pub use sqlite_helpers::{in_memory_storage, in_memory_storage_with_max_connections};
 

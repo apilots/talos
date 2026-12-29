@@ -384,6 +384,9 @@ extension GatewaySchema {
             self.requestId = requestId
         }
     }
+    public enum BrowserLinkOpenDestination: String, Codable, Sendable {
+        case in_app, system_browser
+    }
     public struct CloudLoginCancelRequest: Codable, Sendable {
         public var login_id: String
         public init(login_id: String) {
@@ -409,6 +412,9 @@ extension GatewaySchema {
         case webSearch(config: WebSearchToolConfig)
         case agentProviders(config: [String: AgentProviderDefaults])
         case sessionMessageSendPolicy(policy: SessionMessageSendPolicy)
+        case browser(config: BrowserPreferencesConfig)
+        case git(config: GitConfig)
+        case worktree(config: WorktreeConfig)
         public init(from decoder: Decoder) throws {
             let box = try decoder.container(keyedBy: WireKey.self)
             switch try box.decode(String.self, forKey: "type") {
@@ -416,6 +422,9 @@ extension GatewaySchema {
             case "webSearch": self = .webSearch(config: try box.decode(WebSearchToolConfig.self, forKey: "config"))
             case "agentProviders": self = .agentProviders(config: try box.decode([String: AgentProviderDefaults].self, forKey: "config"))
             case "sessionMessageSendPolicy": self = .sessionMessageSendPolicy(policy: try box.decode(SessionMessageSendPolicy.self, forKey: "policy"))
+            case "browser": self = .browser(config: try box.decode(BrowserPreferencesConfig.self, forKey: "config"))
+            case "git": self = .git(config: try box.decode(GitConfig.self, forKey: "config"))
+            case "worktree": self = .worktree(config: try box.decode(WorktreeConfig.self, forKey: "config"))
             default: throw DecodingError.dataCorruptedError(forKey: "type", in: box, debugDescription: "Unknown ConfigResponse variant")
             }
         }
@@ -437,6 +446,15 @@ extension GatewaySchema {
             case .sessionMessageSendPolicy(let v0):
                 try box.encode("sessionMessageSendPolicy", forKey: "type")
                 try box.encode(v0, forKey: "policy")
+            case .browser(let v0):
+                try box.encode("browser", forKey: "type")
+                try box.encode(v0, forKey: "config")
+            case .git(let v0):
+                try box.encode("git", forKey: "type")
+                try box.encode(v0, forKey: "config")
+            case .worktree(let v0):
+                try box.encode("worktree", forKey: "type")
+                try box.encode(v0, forKey: "config")
             }
         }
     }
@@ -445,6 +463,9 @@ extension GatewaySchema {
         case webSearch(value: WebSearchToolConfig)
         case sessionMessageSendPolicy(value: SessionMessageSendPolicy)
         case agentProviders(value: GatewayValue)
+        case browser(value: BrowserPreferencesConfig)
+        case git(value: GitConfig)
+        case worktree(value: WorktreeConfig)
         public init(from decoder: Decoder) throws {
             let box = try decoder.container(keyedBy: WireKey.self)
             switch try box.decode(String.self, forKey: "type") {
@@ -452,6 +473,9 @@ extension GatewaySchema {
             case "webSearch": self = .webSearch(value: try box.decode(WebSearchToolConfig.self, forKey: "value"))
             case "sessionMessageSendPolicy": self = .sessionMessageSendPolicy(value: try box.decode(SessionMessageSendPolicy.self, forKey: "value"))
             case "agentProviders": self = .agentProviders(value: try box.decode(GatewayValue.self, forKey: "value"))
+            case "browser": self = .browser(value: try box.decode(BrowserPreferencesConfig.self, forKey: "value"))
+            case "git": self = .git(value: try box.decode(GitConfig.self, forKey: "value"))
+            case "worktree": self = .worktree(value: try box.decode(WorktreeConfig.self, forKey: "value"))
             default: throw DecodingError.dataCorruptedError(forKey: "type", in: box, debugDescription: "Unknown ConfigValue variant")
             }
         }
@@ -469,6 +493,15 @@ extension GatewaySchema {
                 try box.encode(v0, forKey: "value")
             case .agentProviders(let v0):
                 try box.encode("agentProviders", forKey: "type")
+                try box.encode(v0, forKey: "value")
+            case .browser(let v0):
+                try box.encode("browser", forKey: "type")
+                try box.encode(v0, forKey: "value")
+            case .git(let v0):
+                try box.encode("git", forKey: "type")
+                try box.encode(v0, forKey: "value")
+            case .worktree(let v0):
+                try box.encode("worktree", forKey: "type")
                 try box.encode(v0, forKey: "value")
             }
         }
@@ -1310,6 +1343,20 @@ extension GatewaySchema {
         public var doc: WorkspaceDocInfo
         public init(doc: WorkspaceDocInfo) {
             self.doc = doc
+        }
+    }
+    public struct WorktreeInventoryItem: Codable, Sendable {
+        public var branch: GatewayField<String>
+        public var checkout: String
+        public var dirty: Bool
+        public var sessions: [WorktreeInventorySession]
+        public var state: WorktreeInventoryState
+        public init(branch: GatewayField<String> = .absent, checkout: String, dirty: Bool, sessions: [WorktreeInventorySession], state: WorktreeInventoryState) {
+            self.branch = branch
+            self.checkout = checkout
+            self.dirty = dirty
+            self.sessions = sessions
+            self.state = state
         }
     }
     public struct WorktreeSwitchStatus: Codable, Sendable {

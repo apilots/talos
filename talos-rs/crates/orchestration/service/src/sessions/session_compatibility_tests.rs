@@ -130,67 +130,13 @@ async fn ordinary_creation_model_list_and_idempotency_enforce_a12_rules() {
 #[tokio::test]
 async fn dedicated_agent_creation_and_retire_enforce_one_to_one_and_fail_closed() {
     use talos_storage::Storage;
-    use talos_store::agent::AgentStore;
     use talos_types::AgentProviderKind;
 
     let actor = Actor::regular("member-user");
     let home = tempfile::tempdir().unwrap();
-    let agent_session = "dedicated-agent-conv";
-    let mut config = configured_test_config()
-        .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().into()));
-    config.apply_derived_paths();
-    config
-        .agent
-        .agents
-        .push(talos_config::AgentDefinitionConfig {
-            id: "agent-a".into(),
-            name: "Agent A".into(),
-            enabled: true,
-            conversation_session_id: Some(agent_session.into()),
-            workspace_scope: talos_config::AgentWorkspaceScope::Agent,
-            ..Default::default()
-        });
-    std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
-    let mut raw = serde_json::to_value(&config).unwrap();
-    raw["logging"].as_object_mut().unwrap().remove("file");
-    raw["storage"]
-        .as_object_mut()
-        .unwrap()
-        .remove("connection_string");
-    std::fs::write(config.source_path(), serde_json::to_vec(&raw).unwrap()).unwrap();
-    let runtime =
-        crate::test_support::turn::TestDefinitionsRuntime::open(home.path(), config.clone()).await;
-    let storage = Arc::new(SqliteStorage::from_pool(
-        talos_store::test_fixtures::pool(runtime.execution_store().as_ref()).clone(),
-    ));
-    let (service, _store) = test_application_with_storage(
-        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        config,
-        Some(runtime.environment()),
-        storage.clone(),
-    )
-    .await;
-    storage
-        .execute(
-            "INSERT OR IGNORE INTO agent_nodes(node_id,display_name,created_at,updated_at) VALUES('local','Local',0,0)",
-            &[],
-        )
-        .await
-        .unwrap();
-    talos_store::agent::SqliteAgentStore::new(storage.clone())
-        .observe(&[agent_protocol::AgentDefinitionObservation {
-            agent_id: "agent-a".into(),
-            conversation_session_id: Some(agent_session.into()),
-            name: "Agent A".into(),
-            enabled: true,
-            provider_kind: AgentProviderKind::Kernel,
-            provider_available: true,
-            definition_revision: 1,
-            system: false,
-        }])
-        .await
-        .unwrap();
-
+    let (runtime, service, _, storage, conversation) =
+        crate::test_support::turn::application_with_personal_conversation(home.path()).await;
+    let agent_session = conversation.as_str();
     // Passing Some(providerKind) on a reserved conversation_session_id is rejected.
     let mut reserved_attempt = start_turn_request(agent_session, "reject provider");
     reserved_attempt.node_id = Some(talos_types::LOCAL_COMPUTER_ID.into());
@@ -248,7 +194,6 @@ async fn dedicated_agent_creation_and_retire_enforce_one_to_one_and_fail_closed(
 #[tokio::test]
 async fn fork_enforces_ordinary_primary_only_and_idempotent_replay_after_parent_deletion() {
     use talos_storage::Storage;
-    use talos_store::agent::AgentStore;
     use talos_types::{AgentProviderKind, SessionForkRequest};
 
     let storage = Arc::new(
@@ -368,7 +313,8 @@ async fn fork_enforces_ordinary_primary_only_and_idempotent_replay_after_parent_
         .await
         .unwrap();
     talos_store::agent::SqliteAgentStore::new(storage.clone())
-        .observe(&[agent_protocol::AgentDefinitionObservation {
+        .seed_definitions(&[talos_types::AgentDefinitionInfo {
+            description: String::new(),
             agent_id: "agent-fork".into(),
             conversation_session_id: Some(agent_id.into()),
             name: "Fork Agent".into(),

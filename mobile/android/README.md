@@ -52,6 +52,9 @@ Keep screenshots and local test scripts under the repository's `output/`.
 
 ## Session controls
 
+- On one Computer, collapse Pinned, Projects and Recent chats independently.
+  Pending input takes priority over the running indicator. A folder marks an
+  idle project chat. Search retains detailed rows.
 - Open a recent or pinned chat to manage it from More. The session owner
   authorizes pinning, renaming, deletion and forking an eligible answer.
   Older pages can be loaded above the current history and live turn.
@@ -90,4 +93,4 @@ checks protocol behavior, not the performance or quality of a live model.
 Remove the temporary registration and containers after validation.
 
 See the [Android acceptance matrix](ACCEPTANCE.md), [mobile standard](../STANDARD.md), [client contract](../contracts/README.md)
-and [delivery gates](../../spec/feat-072-talos-mobile/design.md).
+and [delivery gates](../../spec/feat-073-talos-mobile/design.md).

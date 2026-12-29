@@ -44,19 +44,24 @@ pub mod workspace;
 pub type TalosTimezone = chrono_tz::Tz;
 
 pub use domains::agent::{
-    validate_agent_id, AcpConfig, AgentConfig, AgentDefinitionConfig, AgentProviderConfig,
-    AgentProviderDefaults, AgentProviderKind, AgentWorkspaceScope, ExternalAgentLaunchConfig,
-    MessageQueueConfig, PlannerMode, SessionMessageSendPolicy,
+    validate_agent_id, AcpConfig, AgentConfig, AgentProviderConfig, AgentProviderDefaults,
+    AgentProviderKind, ExternalAgentLaunchConfig, MessageQueueConfig, PlannerMode,
+    SessionMessageSendPolicy,
 };
 pub use domains::automation::{
     AutomationConfig, DreamMemoryMaintenanceConfig, ProfileUsageRetentionConfig,
 };
+pub use domains::browser::{BrowserLinkOpenDestination, BrowserPreferencesConfig};
 pub use domains::cloud::{CloudAuthConfig, CloudConfig};
 pub use domains::connections::{ConnectionsConfig, ConnectionsRegistration};
 pub use domains::custom_provider::{
     custom_provider_key_env, is_managed_request_parameter, CustomProviderConfig,
 };
 pub use domains::fs::{DirectoryPickerConfig, DirectoryPickerRoot, FsConfig};
+pub use domains::git::{
+    validate_git_branch_prefix, GitConfig, GitPrMergeMethod, DEFAULT_GIT_BRANCH_PREFIX,
+    MAX_GIT_INSTRUCTIONS_CHARS,
+};
 pub use domains::kernel::{
     AgentKernelCompactionConfig, AgentKernelConfig, AgentKernelOutputConfig,
 };
@@ -89,6 +94,7 @@ pub use domains::tools::{
     ToolUserPermissionModeConfig, ToolsRuntimeConfig, WebSearchProviderConfig,
     WebSearchProviderRuntimeConfig, WebSearchToolConfig,
 };
+pub use domains::worktree::WorktreeConfig;
 pub use env::{EnvSecretStore, RuntimeEnv};
 pub use loader::{install_database_migrations, DatabaseMigrationsInstallReport};
 pub use paths::{
@@ -153,6 +159,18 @@ pub struct Config {
     #[serde(default)]
     pub fs: FsConfig,
 
+    /// Persistent Desktop browser preferences (enabled state lives on official Browser plugin).
+    #[serde(default)]
+    pub browser: BrowserPreferencesConfig,
+
+    /// Git collaboration defaults and commit/PR instructions.
+    #[serde(default)]
+    pub git: GitConfig,
+
+    /// Worktree placement and cleanup preferences.
+    #[serde(default)]
+    pub worktree: WorktreeConfig,
+
     /// 日志配置
     #[serde(default)]
     pub logging: LoggingConfig,
@@ -200,6 +218,9 @@ impl Default for Config {
             gateway: GatewayConfig::default(),
             cloud: CloudConfig::default(),
             fs: FsConfig::default(),
+            browser: BrowserPreferencesConfig::default(),
+            git: GitConfig::default(),
+            worktree: WorktreeConfig::default(),
             logging: LoggingConfig::default(),
             storage: StorageBackendConfig::default(),
             llm: LlmConfig::default(),
@@ -325,14 +346,6 @@ impl Config {
     /// Reload this instance's source and environment without switching runtime home.
     pub fn reload(&self) -> TalosResult<Self> {
         loader::load_config_at(self.source_path(), self.talos_paths())
-    }
-
-    /// Resolve a candidate definition snapshot using this configuration's runtime environment.
-    pub fn resolve_agent_definitions(
-        &self,
-        definitions: &[AgentDefinitionConfig],
-    ) -> TalosResult<Vec<AgentDefinitionConfig>> {
-        loader::resolve_agent_definitions(definitions, &self.agent.kernel.runtime_env)
     }
 
     /// Return the file that produced this configuration instance.

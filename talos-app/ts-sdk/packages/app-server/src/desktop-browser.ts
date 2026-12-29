@@ -13,6 +13,7 @@ export type DesktopBrowserState = {
 export type DesktopBrowserBounds = { x: number; y: number; width: number; height: number };
 export type DesktopBrowserRequest =
   | { kind: "bind"; actorCredentials: AppProtocol.ActorCredentials | null }
+  | { kind: "clearBrowsingData"; actorCredentials: AppProtocol.ActorCredentials | null }
   | { kind: "unbind"; sessionId: string }
   | { kind: "new"; sessionId: string }
   | { kind: "present"; sessionId: string; tabId: string | null; bounds: DesktopBrowserBounds | null }

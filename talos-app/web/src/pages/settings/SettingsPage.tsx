@@ -6,7 +6,9 @@ import { ContributorsEmbedView } from "@/features/contributors";
 import {
   SettingsPersonalizationSection,
   SettingsAppearanceSection,
+  SettingsBrowserSection,
   SettingsGeneralSection,
+  SettingsGitSection,
   SettingsMcpServersSection,
   SettingsModelsSection,
   SettingsAgentProvidersSection,
@@ -14,6 +16,7 @@ import {
   SettingsProfileSection,
   SettingsServerSection,
   SettingsWebSearchSection,
+  SettingsWorktreesSection,
   isSettingsSection,
   type SettingsSection,
   useSettingsPage,
@@ -43,7 +46,12 @@ export function SettingsPage() {
   if (requestedSection && !isSettingsSection(requestedSection)) {
     return <Navigate replace to="/settings" />;
   }
-  const requiresManagement = activeSection === "models" || activeSection === "agent-providers" || activeSection === "web-search";
+  const requiresManagement =
+    activeSection === "models"
+    || activeSection === "agent-providers"
+    || activeSection === "web-search"
+    || activeSection === "git"
+    || activeSection === "worktrees";
   if (requiresManagement && managementPermission === false) return <Navigate replace to="/settings" />;
 
   return (
@@ -88,7 +96,15 @@ export function SettingsPage() {
 
             {activeSection === "mcp-servers" ? <SettingsMcpServersSection /> : null}
 
+            {activeSection === "browser" ? (
+              <SettingsBrowserSection canManageConfig={canManageConfig} />
+            ) : null}
+
             {canManageConfig && activeSection === "web-search" ? <SettingsWebSearchSection /> : null}
+
+            {canManageConfig && activeSection === "git" ? <SettingsGitSection /> : null}
+
+            {canManageConfig && activeSection === "worktrees" ? <SettingsWorktreesSection /> : null}
 
             {activeSection === "server" ? (
               <SettingsServerSection

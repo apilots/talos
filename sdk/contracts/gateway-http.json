@@ -364,6 +364,20 @@
     "scope": "none"
   },
   {
+    "wire": "git/worktree/inventory/list",
+    "verb": "POST",
+    "path": "/v1/git/worktree/inventory/list",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
+    "wire": "git/worktree/inventory/remove",
+    "verb": "POST",
+    "path": "/v1/git/worktree/inventory/remove",
+    "mode": "json",
+    "scope": "computer"
+  },
+  {
     "wire": "git/checkout/read",
     "verb": "POST",
     "path": "/v1/git/checkout/read",

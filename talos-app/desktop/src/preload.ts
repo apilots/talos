@@ -6,13 +6,13 @@ import type { TalosDesktopBridge, TalosRuntimeState } from "./ipc";
 import { TALOS_IPC } from "./ipc";
 import type { AppProtocol } from "@talos/sdk-core";
 
-import type { DesktopUpdate } from "../../shared/desktop-updates";
+import type { DesktopUpdate, UpdateSettings } from "../../shared/desktop-updates";
 
 const bridge: TalosDesktopBridge = {
   updates: {
-    check: async () => {
-      unwrapTalosApiResponse<null>(await ipcRenderer.invoke(TALOS_IPC.updateCheck));
-    },
+    settings: async channel => unwrapTalosApiResponse<UpdateSettings | null>(
+      await ipcRenderer.invoke(TALOS_IPC.updateSettings, channel)),
+    check: async () => unwrapTalosApiResponse<string | null>(await ipcRenderer.invoke(TALOS_IPC.updateCheck)),
     install: async locale => {
       unwrapTalosApiResponse<null>(await ipcRenderer.invoke(TALOS_IPC.updateInstall, locale));
     },
@@ -39,6 +39,13 @@ const bridge: TalosDesktopBridge = {
       const listener = (_event:IpcRendererEvent, state:import("@talos/sdk-app-server/desktop").DesktopBrowserState) => handler(state);
       ipcRenderer.on(TALOS_IPC.browserState, listener);return () => ipcRenderer.off(TALOS_IPC.browserState, listener);
     },
+  },
+  browserImport: {
+    listBrowserImportSources: request => ipcRenderer.invoke(TALOS_IPC.browserImportListSources, request),
+    importBrowserData: request => ipcRenderer.invoke(TALOS_IPC.browserImportRun, request),
+    queryImportedBrowserHistory: request => ipcRenderer.invoke(TALOS_IPC.browserImportQueryHistory, request),
+    lookupImportedBrowserPasswords: request => ipcRenderer.invoke(TALOS_IPC.browserImportLookupPasswords, request),
+    fillImportedBrowserPassword: request => ipcRenderer.invoke(TALOS_IPC.browserImportFillPassword, request),
   },
   onDesktopFrame:(handler)=>{
     const listener=(_event:IpcRendererEvent,frame:AppProtocol.DesktopMediaFrame & {requestId:string})=>{

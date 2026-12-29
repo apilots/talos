@@ -63,7 +63,6 @@ async fn test_host(
         local_owner: std::sync::RwLock::new(local_owner.map(str::to_owned)),
         tokens: Default::default(),
         lifecycle: Default::default(),
-        agent_inventory: Default::default(),
         drain_started: Default::default(),
         local_gateway: Default::default(),
         reconciliation_task: Default::default(),

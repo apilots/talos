@@ -8,7 +8,7 @@ are included. Both app configurations target device families 1 and 2.
 Select the destination in Xcode. No device-family override is required.
 
 Read the [shared standard](../STANDARD.md), [SDK contract](../contracts/README.md)
-and [delivery gates](../../spec/feat-072-talos-mobile/design.md) first.
+and [delivery gates](../../spec/feat-073-talos-mobile/design.md) first.
 
 See the [V8 feature checklist](V8_COVERAGE.md) for per-flow gaps and acceptance targets.
 
@@ -41,7 +41,10 @@ Installation requires a new signed build for the selected device.
    Choose an online Computer. With no Computer, sign in to Talos Desktop on
    the intended host using the same account and refresh. Tap an offline
    machine for recovery instructions. Switching machines leaves remote work running.
-3. Home groups ordinary and Project Sessions by Computer. All Computers keeps independent cursors and requires an explicit target before starting work. Open one
+3. Home groups ordinary and Project Sessions by Computer. On a single
+   Computer, collapse Pinned, Projects and Recent chats independently.
+   Session rows prioritize pending input, then running activity, then a
+   folder for a Project Session. Search preserves the detailed rows. All Computers keeps independent cursors and requires an explicit target before starting work. Open one
    of the three Projects with the most Sessions or search all Projects by
    name or directory. An unavailable Project is read-only. Active rows are checked for pending input before grouping. Search matches titles, projects and Computers immediately. Submit the query to scan message history.
    Tap a row to open the conversation. Only the More menu in the conversation

@@ -363,6 +363,7 @@ pub struct GeneralTurnSkillOptions {
     pub publication_available: bool,
     pub selected: Vec<SkillSelector>,
     pub roots: Option<SkillRoots>,
+    pub git_preferences: Option<talos_types::GitConfig>,
 }
 
 impl GeneralTurnStepRequest {

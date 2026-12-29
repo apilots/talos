@@ -238,16 +238,13 @@ public struct SessionHomeView: View {
 
     @State private var homeReset = 0
 
+    private var homeSections: Bool { store.filter == .recent && !searching && !combined }
+
     private var sessionList: some View {
         ScrollViewReader { proxy in
             SessionList {
                 Color.clear.frame(height: 1).id("sessions.top")
-                if store.filter == .recent && !searching && !combined {
-                    ProjectShortcuts(store: store.projectStore) { project in
-                        ProjectSessions(scope: store.scope, project: project)
-                    }
-                }
-                if combined || store.filter != .recent || store.pinnedIDs.isEmpty {
+                if !homeSections && (combined || store.filter != .recent || store.pinnedIDs.isEmpty) {
                     HStack {
                         Text(LocalizedStringKey(store.filter.rawValue))
                             .font(.subheadline.weight(.medium))
@@ -270,7 +267,8 @@ public struct SessionHomeView: View {
                         Label(displayName(for: source), systemImage: "laptopcomputer")
                             .font(.subheadline.weight(.semibold)).padding(.vertical, 12)
                     }
-                    SessionRows(selection: $selectedSession, store: source, showComputer: combined)
+                    SessionRows(selection: $selectedSession, store: source, showComputer: combined,
+                                openProjects: homeSections ? { open(.projects) } : nil)
                 }
                 if combined, let computers, !computers.failed {
                     ForEach(computers.entries.filter { !$0.available }) { computer in
@@ -681,6 +679,10 @@ private struct SessionRows: View {
     let store: SessionListStore
 
     var showComputer = false
+    var openProjects: (() -> Void)?
+    @State private var pinnedOpen = true
+    @State private var projectsOpen = true
+    @State private var recentOpen = true
 
     var body: some View {
         let pinned = store.results.filter { store.pinnedIDs.contains($0.id) }
@@ -696,14 +698,60 @@ private struct SessionRows: View {
                 .disabled(store.loading || store.searchingMessages)
             }
         }
+        if let openProjects {
+            if !pinned.isEmpty {
+                disclosure("置顶会话", expanded: $pinnedOpen)
+                if pinnedOpen { rows(pinned) }
+            }
+            HStack {
+                disclosure("项目", expanded: $projectsOpen)
+                if projectsOpen {
+                    Button(action: openProjects) {
+                        Text("全部").font(.subheadline).foregroundStyle(TalosPalette.muted)
+                            .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("全部项目")
+                }
+            }
+            if projectsOpen {
+                ProjectShortcuts(store: store.projectStore) { project in
+                    ProjectSessions(scope: store.scope, project: project)
+                }
+            }
+            disclosure("最近会话", expanded: $recentOpen)
+            if recentOpen { rows(results) }
+            if recentOpen || store.failure != nil { listFooter }
+        } else {
+            detailedRows(pinned, results)
+            listFooter
+        }
+    }
+
+    private func disclosure(_ title: LocalizedStringKey, expanded: Binding<Bool>) -> some View {
+        Button {
+            expanded.wrappedValue.toggle()
+        } label: {
+            HStack(spacing: 8) {
+                Text(title).font(.headline)
+                Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.forward")
+                    .font(.caption2.weight(.medium)).foregroundStyle(TalosPalette.muted)
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityValue(expanded.wrappedValue ? Text("已展开") : Text("已折叠"))
+    }
+
+    @ViewBuilder private func detailedRows(_ pinned: [SessionSummary], _ results: [SessionSummary]) -> some View {
         if !pinned.isEmpty {
-            Label("置顶会话", systemImage: "pin.fill")
-                .font(.subheadline.weight(.medium)).foregroundStyle(TalosPalette.muted)
-                .padding(.vertical, 8).accessibilityAddTraits(.isHeader)
+            heading("置顶会话")
             rows(pinned)
             if !results.isEmpty && store.project == nil && !showComputer && store.filter == .recent {
-                Text(LocalizedStringKey(store.filter.rawValue)).font(.subheadline.weight(.medium)).foregroundStyle(TalosPalette.muted)
-                    .padding(.vertical, 8).accessibilityAddTraits(.isHeader)
+                heading(LocalizedStringKey(store.filter.rawValue))
             }
         }
         if store.project != nil {
@@ -718,33 +766,27 @@ private struct SessionRows: View {
         } else {
             rows(results)
         }
-        listFooter
+    }
+
+    private func heading(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(TalosPalette.muted)
+            .padding(.top, 18).padding(.bottom, 10)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func rows(_ results: [SessionSummary]) -> some View {
         ForEach(results, id: \.id) { (session: SessionSummary) in
             let project = store.owner(of: session)
             let open: () -> Void = { selection = SessionRoute(source: store, session: session, project: project) }
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: session.title.isEmpty ? project?.name ?? talosLocalized("普通会话", locale: locale) : session.title)
-                        .font(.body.weight(.medium)).tracking(-0.2)
-                        .foregroundStyle(TalosPalette.ink)
-                        .lineLimit(1)
-                    if store.project == nil || session.hasActiveTurn || store.waitingIDs.contains(session.id) {
-                        metadata(session, project: project)
-                    }
+            Group {
+                if openProjects != nil {
+                    compactRow(session, project: project)
+                } else {
+                    detailedRow(session, project: project)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Text(verbatim: activityTime(session.lastActivity))
-                    .font(.footnote.monospacedDigit()).foregroundStyle(TalosPalette.muted)
-                    .lineLimit(1).layoutPriority(1)
-                    .accessibilityLabel(Text(session.lastActivity.formatted(date: .long, time: .shortened)))
-                Image(systemName: "chevron.forward")
-                    .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
             }
-            .frame(minHeight: store.project == nil ? 74 : 70)
             .contentShape(Rectangle())
             // Native list links also activate on a horizontal drag released inside the cell.
             .onTapGesture(perform: open)
@@ -753,6 +795,48 @@ private struct SessionRows: View {
             .accessibilityAction { open() }
             .accessibilityIdentifier("sessions.row")
         }
+    }
+
+    private func compactRow(_ session: SessionSummary, project: SessionProject?) -> some View {
+        HStack(spacing: 10) {
+            Text(verbatim: session.title.isEmpty ? project?.name ?? talosLocalized("普通会话", locale: locale) : session.title)
+                .font(.body).lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if store.waitingIDs.contains(session.id) {
+                Text("待确认").font(.caption).foregroundStyle(TalosPalette.gold)
+            } else if session.hasActiveTurn {
+                SessionActivityRing().frame(width: 15, height: 15)
+                    .foregroundStyle(TalosPalette.muted).accessibilityLabel("运行中")
+            } else if session.projectID != nil {
+                Image(systemName: "folder").font(.footnote).foregroundStyle(TalosPalette.muted)
+                    .accessibilityLabel(Text(verbatim: project?.name ?? talosLocalized("项目会话", locale: locale)))
+            }
+        }
+        .frame(minHeight: 48)
+        .accessibilityHint(Text(session.lastActivity.formatted(date: .long, time: .shortened)))
+    }
+
+    private func detailedRow(_ session: SessionSummary, project: SessionProject?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: session.title.isEmpty ? project?.name ?? talosLocalized("普通会话", locale: locale) : session.title)
+                    .font(.body.weight(.medium)).tracking(-0.2)
+                    .foregroundStyle(TalosPalette.ink)
+                    .lineLimit(1)
+                if store.project == nil || session.hasActiveTurn || store.waitingIDs.contains(session.id) {
+                    metadata(session, project: project)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(verbatim: activityTime(session.lastActivity))
+                .font(.footnote.monospacedDigit()).foregroundStyle(TalosPalette.muted)
+                .lineLimit(1).layoutPriority(1)
+                .accessibilityLabel(Text(session.lastActivity.formatted(date: .long, time: .shortened)))
+            Image(systemName: "chevron.forward")
+                .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+        }
+        .frame(minHeight: store.project == nil ? 74 : 70)
     }
 
     private func activityTime(_ date: Date) -> String {
@@ -777,8 +861,8 @@ private struct SessionRows: View {
                 Text("待确认").foregroundStyle(TalosPalette.gold)
                 if store.project == nil { Text("·") }
             } else if session.hasActiveTurn {
-                Circle().trim(from: 0.125, to: 0.875)
-                    .stroke(TalosPalette.blue, lineWidth: 1.75).frame(width: 10, height: 10)
+                SessionActivityRing().frame(width: 11, height: 11)
+                    .foregroundStyle(TalosPalette.blue).accessibilityHidden(true)
                 Text("运行中").foregroundStyle(TalosPalette.blue)
                 if store.project == nil { Text("·") }
             } else if store.project == nil {
@@ -828,6 +912,20 @@ private struct SessionRows: View {
                     .frame(maxWidth: .infinity, minHeight: 48)
             }
         }
+    }
+}
+
+private struct SessionActivityRing: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var spinning = false
+
+    var body: some View {
+        Circle().trim(from: 0, to: 0.75)
+            .stroke(style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            .rotationEffect(.degrees(spinning ? 405 : 45))
+            .animation(reduceMotion ? nil : .linear(duration: 1.6).repeatForever(autoreverses: false), value: spinning)
+            .onAppear { spinning = !reduceMotion }
+            .onChange(of: reduceMotion) { _, reduced in spinning = !reduced }
     }
 }
 #endif

@@ -20,7 +20,7 @@ pub use agent_protocol::{
     AgentRunSettlementReceiver, AgentSessionContext, AgentUserActionKind, AgentUserContentKind,
     MemoryUsageObserver,
 };
-pub use definition::{AgentDefinition, AgentDefinitionLoader};
+pub use definition::AgentDefinition;
 pub use event_handle::{AgentMessageBlockHandle, AgentMessageHandle};
 pub use event_sink::{
     AgentEventPipeline, AgentEventReservation, AgentEventSink, ExecutionEventJournal,

@@ -23,7 +23,7 @@ interface MessageTimelineBlockProps {
   copiedLabel: string;
   copyLabel: string;
   helpfulLabel: string;
-  renderResponseActions?: (standalone: boolean) => ReactNode;
+  renderTurnActions?: (turnId: string) => ReactNode;
   notHelpfulLabel: string;
   showWaitingIndicator?: boolean;
   liveUpdatesPaused?: boolean;
@@ -38,7 +38,7 @@ export function MessageTimelineBlock({
   copiedLabel,
   copyLabel,
   helpfulLabel,
-  renderResponseActions,
+  renderTurnActions,
   notHelpfulLabel,
   showWaitingIndicator = true,
   liveUpdatesPaused = false,
@@ -48,8 +48,6 @@ export function MessageTimelineBlock({
   const items = block.items.filter(
     (item) => item.kind !== "context_compaction" || item.trigger !== "user_requested",
   );
-  const answers = items.filter(isFinalAnswer);
-  const responseActions = renderResponseActions?.(answers.length === 0);
   const processItems = items.filter((item) => !isFinalAnswer(item));
   const [inspectedTools, setInspectedTools] = useState<ReadonlySet<string>>(() => new Set());
   const rows = groupTimelineItems(processItems, inspectedTools);
@@ -61,6 +59,9 @@ export function MessageTimelineBlock({
   const timing = timelineProcessTiming(processItems, block);
   const active = block.live ?? (activeItems.length > 0);
   const live = active && !liveUpdatesPaused;
+  const finalAnswers = items.filter(isFinalAnswer);
+  const lastAnswer = finalAnswers.at(-1);
+  const answers = active ? finalAnswers : finalAnswers.filter((item) => item.text.trim());
   const expanded = processExpanded ?? (active || inspectedTools.size > 0);
   const inputRows = rows.filter((row) => row.kind === "tool_call" && row.status === "waitingForInput");
   const firstRecentRow = Math.max(0, rows.length - rowLimit);
@@ -81,10 +82,10 @@ export function MessageTimelineBlock({
   const waitingForUpdate = activeItems.every((item) => item.kind === "reasoning");
 
   if (presentation === "agent") {
-    if (!block.error && answers.length === 0 && !responseActions && !showAgentThinking) {
+    if (!block.error && answers.length === 0 && !showAgentThinking) {
       return null;
     }
-  } else if (!block.error && items.length === 0 && !responseActions) {
+  } else if (!block.error && processItems.length === 0 && answers.length === 0) {
     return null;
   }
 
@@ -160,6 +161,8 @@ export function MessageTimelineBlock({
         </div>
       ) : null}
       {answers.map((item, index) => {
+        const footerTurnId = !active && !block.error && item === lastAnswer && item.status === "completed"
+          ? block.completedTurnId : undefined;
         const itemKey = `${block.id}:${item.itemId}`;
         return (
           <CopyableBlock
@@ -170,8 +173,8 @@ export function MessageTimelineBlock({
             key={itemKey}
             notHelpfulLabel={notHelpfulLabel}
             responseCompletedAtMs={item.completedAtMs}
-            responseActions={index === answers.length - 1 ? responseActions : undefined}
-            variant="response"
+            responseActions={footerTurnId ? renderTurnActions?.(footerTurnId) : undefined}
+            variant={footerTurnId ? "response" : "none"}
           >
             <section
               className="min-w-0 px-1 py-2 text-ink"
@@ -191,7 +194,6 @@ export function MessageTimelineBlock({
           </CopyableBlock>
         );
       })}
-      {answers.length === 0 && responseActions ? <div className="px-1">{responseActions}</div> : null}
       {block.error ? (
         <div role="alert" className="flex items-start gap-2 px-1 py-2 text-sm leading-6 text-danger">
           <TriangleAlert aria-hidden="true" className="mt-1 shrink-0" size={14} />

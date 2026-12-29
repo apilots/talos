@@ -31,7 +31,7 @@ impl SqliteAgentStore {
             .query(
                 "SELECT agent_id, conversation_session_id, created_at*1000 AS created_ms
                  FROM agents
-                 WHERE pending=0 AND retired=0 AND system=0
+                 WHERE retired=0 AND system=0
                    AND (?='' OR agent_id=?)
                  ORDER BY agent_id",
                 &[agent, agent],
@@ -104,7 +104,7 @@ impl SqliteAgentStore {
                       FROM agents a
                       LEFT JOIN sessions s ON a.conversation_session_id IS NOT NULL
                           AND s.session_key = a.conversation_session_id
-                      WHERE a.pending = 0 AND a.retired = 0 AND a.system = 0
+                      WHERE a.retired = 0 AND a.system = 0
                         AND (? = '' OR a.agent_id = ?)
                         AND (? = '' OR (a.user_id = ? AND a.team_id = ?))
                  )

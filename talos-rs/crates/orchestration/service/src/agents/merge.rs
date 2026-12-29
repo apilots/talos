@@ -1,6 +1,6 @@
-//! Guard both execution trees until the merge receipt and definition cleanup are durable.
+//! Guard both execution trees through the merge transaction and route publication.
 use crate::{Actor, TalosService};
-use agent_protocol::{AgentDefinitionCreateParams, AgentDefinitionDeleteParams, NodeEnvironment};
+use agent_protocol::{AgentDefinitionCreateParams, AgentDefinitionDeleteParams};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::agent::{MergeCommit, MergePlan};
 use talos_types::*;
@@ -16,40 +16,21 @@ pub(super) fn successor(spec: &AgentNewSuccessorSpec) -> AgentDefinitionCreatePa
 }
 
 impl TalosService {
-    pub(super) async fn recover_agent_merges(
+    pub async fn merge_agent(
         &self,
-        environment: &dyn NodeEnvironment,
-    ) -> TalosResult<()> {
-        let catalog = self.agent_metadata_store()?;
-        for pending in catalog.merge_cleanup().await? {
-            let context = crate::access::environment_context(&Actor::auth_disabled());
-            if let Some(spec) = pending.new_successor {
-                environment
-                    .prepare_successor(
-                        context.clone(),
-                        successor(&spec),
-                        pending.target_session,
-                        true,
-                    )
-                    .await?;
-            }
-            if let Some(source_revision) = pending.source_revision {
-                environment
-                    .delete_agent_definition(
-                        context,
-                        AgentDefinitionDeleteParams {
-                            agent_id: pending.source.clone(),
-                            expected_definition_revision: source_revision,
-                        },
-                    )
-                    .await?;
-            }
-            catalog.finish_merge_cleanup(&pending.source).await?;
-        }
-        Ok(())
+        actor: &Actor,
+        request: AgentMergeRequest,
+    ) -> TalosResult<AgentMergeResponse> {
+        let service = self.clone();
+        let actor = actor.clone();
+        self.turns
+            .run_foreground_admission(
+                async move { service.merge_agent_inner(&actor, request).await },
+            )
+            .await
     }
 
-    pub async fn merge_agent(
+    async fn merge_agent_inner(
         &self,
         actor: &Actor,
         request: AgentMergeRequest,
@@ -61,7 +42,6 @@ impl TalosService {
         let (_inventory, environment) = self
             .active_agent_environment(actor, &source.node_id)
             .await?;
-        self.recover_agent_merges(environment.as_ref()).await?;
         let target = match (&request.successor_agent_id, &request.new_successor) {
             (Some(id), None) => id,
             (None, Some(spec)) => &spec.agent_id,
@@ -87,37 +67,32 @@ impl TalosService {
         }
         let definition =
             super::facade::read_definition(environment.as_ref(), actor, &source.agent_id).await?;
-        let next = if let Some(spec) = &request.new_successor {
-            Self::validate_agent_avatar(environment.as_ref(), actor, &spec.avatar).await?;
-            environment
-                .prepare_successor(
-                    crate::access::environment_context(actor),
-                    successor(spec),
-                    uuid::Uuid::new_v4().to_string(),
-                    false,
-                )
-                .await?
-        } else {
-            super::facade::read_definition(environment.as_ref(), actor, target).await?
-        };
-        let session = next.conversation_session_id.as_deref().ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::Conflict,
-                "The successor requires a fixed Primary.",
-            )
-        })?;
         let _mutation = match &self.session_automation {
             Some(automation) => Some(automation.write_lock().await),
             None => None,
         };
+        let definitions = self.definitions()?;
+        let (session, available) = if let Some(spec) = &request.new_successor {
+            Self::validate_agent_avatar(environment.as_ref(), actor, &spec.avatar).await?;
+            definitions.validate_new(&successor(spec))?;
+            (uuid::Uuid::new_v4().to_string(), spec.enabled)
+        } else {
+            let next = super::facade::read_definition(environment.as_ref(), actor, target).await?;
+            let session = next.conversation_session_id.ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::Conflict,
+                    "The successor requires a fixed Primary.",
+                )
+            })?;
+            (
+                session,
+                !next.system && next.enabled && next.provider_available,
+            )
+        };
         let mut plan = catalog
-            .plan_merge(&actor.user_id, &request, session)
+            .plan_merge(&actor.user_id, &request, &session)
             .await?;
-        if definition.conversation_session_id.as_ref() != Some(&plan.source_session)
-            || next.system
-            || !next.enabled
-            || !next.provider_available
-        {
+        if definition.conversation_session_id.as_ref() != Some(&plan.source_session) || !available {
             plan.preview
                 .conflicts
                 .push("Agent definitions are unavailable or changed.".into());
@@ -151,9 +126,26 @@ impl TalosService {
         }
         crate::turns::session_gate::with_maintenance_token(token, async {
             let _guards = reservations;
-            self.commit_agent_merge(actor, &request, plan, definition.definition_revision, next)
+            let publication = definitions.begin_change().await;
+            let (next, create) = if let Some(spec) = &request.new_successor {
+                let (info, create) = definitions.prepare_new(successor(spec), session)?;
+                (info, Some(create))
+            } else {
+                (definitions.read_definition(target)?, None)
+            };
+            let removal = definitions
+                .prepare_delete(AgentDefinitionDeleteParams {
+                    agent_id: source.agent_id.clone(),
+                    expected_definition_revision: definition.definition_revision,
+                })
                 .await?;
-            self.recover_agent_merges(environment.as_ref()).await?;
+            self.commit_agent_merge(actor, &request, plan, next).await?;
+            removal.publish();
+            if let Some(create) = create {
+                create.publish();
+            }
+            drop(publication);
+            definitions.await_removal(&source.agent_id).await?;
             catalog
                 .merge_receipt(&actor.user_id, &source.agent_id)
                 .await?
@@ -167,25 +159,15 @@ impl TalosService {
         actor: &Actor,
         request: &AgentMergeRequest,
         plan: MergePlan,
-        source_revision: u64,
         next: AgentDefinitionInfo,
     ) -> TalosResult<()> {
         let catalog = self.agent_metadata_store()?;
-        let target = AgentRef {
-            node_id: LOCAL_COMPUTER_ID.into(),
-            agent_id: next.agent_id.clone(),
-        };
         let new_agent = request
             .new_successor
             .as_ref()
             .map(|spec| {
                 super::facade::presentation(spec.avatar.clone(), spec.model_selection.clone(), 0)
-                    .map(|presentation| {
-                        (
-                            agent_protocol::AgentDefinitionObservation::from(&next),
-                            presentation,
-                        )
-                    })
+                    .map(|presentation| (next.clone(), presentation))
             })
             .transpose()?;
         let primary = match self.sessions.load_record(&plan.target_session).await? {
@@ -258,30 +240,18 @@ impl TalosService {
         };
         let source_id = plan.source_session.clone();
         let target_id = plan.target_session.clone();
-        let claim = if new_agent.is_some() {
-            Some(catalog.reserve_name(&target, &next.name).await?)
-        } else {
-            None
-        };
-        if let Err(error) = catalog
+        catalog
             .commit_merge(
                 &actor.user_id,
                 request,
                 MergeCommit {
                     plan,
-                    source_revision,
                     new_agent,
                     primary,
                     automation,
                 },
             )
-            .await
-        {
-            if claim == Some(talos_store::agent::AgentNameClaim::New) {
-                catalog.release_name(&target, &next.name).await?;
-            }
-            return Err(error);
-        }
+            .await?;
         if let Some(automation) = &self.session_automation {
             for session in [&source_id, &target_id] {
                 automation.forget_session_dispatch(session);
