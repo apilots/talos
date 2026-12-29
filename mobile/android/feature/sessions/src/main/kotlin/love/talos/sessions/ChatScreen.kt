@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,28 +58,71 @@ fun ChatScreen(
     onUploadBusy: (Boolean) -> Unit = {},
     submitting: Boolean = false,
     unconfirmedAction: PendingAction? = null,
+    gateway: Gateway? = null,
+    sessionId: String? = null,
+    revision: Int = 0,
+    projectId: String? = null,
+    options: ProviderOptions? = null,
+    gitPlacement: GitPlacement? = null,
+    onOptions: (ProviderOptions) -> Unit = {},
+    onPlacement: (GitPlacement?) -> Unit = {},
+    mode: Mode? = null,
+    onOpen: (SessionSummary?) -> Unit = {},
+    onDeleted: () -> Unit = onBack,
+    onOlder: (() -> Unit)? = null,
+    loadingOlder: Boolean = false,
+    olderFailed: Boolean = false,
+    onMode: (Mode?) -> Unit = {},
+    onFollowUp: (FollowUpRoute) -> Unit = {},
     onAnswer: (PendingAction, Answer) -> Unit = { _, _ -> },
 ) {
-    var filesOpen by remember { mutableStateOf(false) }
+    var filesOpen by remember(gateway, sessionId, offline) { mutableStateOf(false) }
     if (filesOpen && !isNew && sessionFiles != null) {
         SessionFilesSheet(sessionFiles, loadAttachment, resolveAttachment) { filesOpen = false }
     }
     val active = snapshot?.activeTurnId != null
     val cancelling = stopping || snapshot?.cancelling == true
     val ready = !loading && !offline && !sending && !cancelling
+    val activity = remember(sessionId, gateway) {
+        if (sessionId != null && gateway != null) SessionActivity(gateway, sessionId) else null
+    }
+    activity?.Observe(provider, revision, active, !loading && !offline)
+    val route = activity?.policy?.route?.takeIf { active }?.let {
+        if (mode != null || snapshot?.waitingForInput == true) FollowUpRoute.QUEUE else it
+    }
     val problem = error ?: if (offline) stringResource(R.string.chat_offline, computer) else null
+    val kind = if (isNew) options?.provider ?: provider else provider
+    val writable = ready && problem == null && !active && pendingText == null
+    var models by remember(gateway, sessionId) { mutableStateOf(false) }
+    var git by remember(gateway, sessionId) { mutableStateOf(false) }
+    if (gateway != null && models) {
+        ProviderSheet(gateway, computer, sessionId, kind, options, !writable, onOptions, { models = false })
+    }
+    if (gateway != null && sessionId != null && git) {
+        GitPanel(gateway, sessionId, writable) { git = false }
+    }
+    val commands = gateway?.let {
+        CommandsContext(it, sessionId, kind, snapshot, writable && !isNew && snapshot != null, onRetry,
+            if (ready && !offline) ({ models = true }) else null, projectId)
+    }
+    val actions = if (gateway != null && sessionId != null && !offline) {
+        rememberSessionActions(gateway, sessionId, projectId, computer, writable && !submitting, revision, onOpen, onDeleted)
+    } else null
     val displayTitle = title.takeUnless { isNew || it.isBlank() || it == "Untitled Session" }
         ?: snapshot?.messages?.firstOrNull { it.isUser }?.text?.trim()?.takeIf { it.isNotEmpty() }
         ?: stringResource(R.string.chat_new)
 
     Column(modifier.fillMaxSize().background(TalosColors.base).safeDrawingPadding()) {
-        ChatHeader(displayTitle, computer, !offline && !loading && error == null, onBack,
-            if (isNew || sessionFiles == null) null else ({ filesOpen = true }))
+        ChatHeader(actions?.title?.takeIf { it.isNotBlank() } ?: displayTitle, computer, !offline && !loading && error == null, onBack, activity, actions,
+            if (isNew || offline || sessionFiles == null) null else ({ filesOpen = true }),
+            if (projectId != null && sessionId != null && gateway != null) ({ git = true }) else null)
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
             when {
-                !snapshot?.messages.isNullOrEmpty() || pendingText != null ->
-                    Transcript(snapshot?.messages.orEmpty(), provider, pendingText, sending, loadAttachment, resolveAttachment)
-                isNew -> Welcome(provider)
+                !snapshot?.messages.isNullOrEmpty() || pendingText != null || snapshot?.olderCursor != null ->
+                    Transcript(snapshot?.messages.orEmpty(), provider, pendingText, sending, loadAttachment, resolveAttachment,
+                        actions = actions, onOlder = onOlder.takeIf { snapshot?.olderCursor != null && !offline },
+                        loadingOlder = loadingOlder, olderFailed = olderFailed)
+                isNew -> Welcome(kind)
                 snapshot != null && !active && !loading ->
                     Text(stringResource(R.string.chat_empty), color = TalosColors.muted)
             }
@@ -88,6 +132,24 @@ fun ChatScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (projectId != null && sessionId != null && gateway != null) {
+                GitNotice(gateway, sessionId, ready && problem == null)
+            }
+            if (!loading && problem == null && (cancelling || (active && snapshot?.waitingForInput != true))) {
+                FilledTonalButton(
+                    onClick = onStop,
+                    enabled = ready,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = TalosColors.light,
+                        contentColor = TalosColors.dim,
+                    ),
+                ) {
+                    Icon(Icons.Filled.Stop, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(if (cancelling) R.string.chat_stopping else R.string.chat_stop))
+                }
+            }
+            activity?.ActivityBar(computer, provider, snapshot, ready && problem == null && !submitting && pendingText == null, onRetry, loadAttachment, resolveAttachment)
             when {
                 loading -> ProgressLabel(stringResource(R.string.chat_loading))
                 problem != null -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -102,28 +164,21 @@ fun ChatScreen(
                     ApprovalCard(checkNotNull(snapshot.pendingAction), submitting, unconfirmedAction != null, onAnswer)
                 snapshot?.waitingForInput == true && !cancelling ->
                     Text(stringResource(R.string.chat_waiting), Modifier.status(), color = TalosColors.gold)
-                active || cancelling -> FilledTonalButton(
-                    onClick = onStop,
-                    enabled = ready,
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = TalosColors.light,
-                        contentColor = TalosColors.dim,
-                    ),
-                ) {
-                    Icon(Icons.Filled.Stop, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(if (cancelling) R.string.chat_stopping else R.string.chat_stop))
-                }
             }
             ChatComposer(
                 draft = draft,
-                provider = provider,
+                provider = kind,
+                commands = commands,
+                options = options, modelId = actions?.modelId, permission = actions?.permission,
+                gitPlacement = gitPlacement,
+                onPlacement = onPlacement,
                 sending = sending,
                 hasPendingMessage = pendingText != null,
                 running = active && !cancelling && !offline && snapshot?.waitingForInput != true,
-                canSend = ready && problem == null && !active && (isNew || snapshot != null) && pendingText == null,
+                canSend = ready && problem == null && (!active || route != null) && (isNew || snapshot != null) && pendingText == null,
                 onDraft = onDraft,
-                onSend = onSend,
+                onSend = if (route == null) onSend else ({ onFollowUp(route) }),
+                mode = mode, onMode = onMode, route = route, modes = activity?.modes,
                 attachments = attachments,
                 uploadAttachment = uploadAttachment,
                 loadAttachment = loadAttachment,
@@ -140,7 +195,8 @@ fun ChatScreen(
 internal fun Modifier.status() = semantics { liveRegion = LiveRegionMode.Polite }
 
 @Composable
-private fun ChatHeader(title: String, computer: String, online: Boolean, onBack: () -> Unit, onFiles: (() -> Unit)?) {
+private fun ChatHeader(title: String, computer: String, online: Boolean, onBack: () -> Unit, activity: SessionActivity?, actions: SessionActions?,
+                       onFiles: (() -> Unit)?, onGit: (() -> Unit)?) {
     Box(
         Modifier.fillMaxWidth().padding(horizontal = 15.dp).heightIn(min = 65.dp).padding(bottom = 5.dp),
         contentAlignment = Alignment.Center,
@@ -151,7 +207,7 @@ private fun ChatHeader(title: String, computer: String, online: Boolean, onBack:
                     Modifier.size(28.dp), tint = TalosColors.ink)
             }
         }
-        if (onFiles != null) {
+        if (actions != null || onFiles != null || onGit != null || activity != null) {
             var menu by remember { mutableStateOf(false) }
             Box(Modifier.align(Alignment.CenterEnd)) {
                 IconButton(onClick = { menu = true }) {
@@ -160,7 +216,22 @@ private fun ChatHeader(title: String, computer: String, online: Boolean, onBack:
                     }
                 }
                 DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(
+                    actions?.Menu { menu = false }
+                    if (activity != null) {
+                        for (panel in listOf(Panel.CHILDREN, Panel.SWARM)) {
+                            DropdownMenuItem(
+                                text = { Text(if (panel == Panel.CHILDREN) stringResource(R.string.chat_children) else "Swarm") },
+                                leadingIcon = { ActivityIcon(panel, Modifier.size(22.dp)) },
+                                onClick = { menu = false; activity.select(panel) },
+                            )
+                        }
+                    }
+                    if (onGit != null) DropdownMenuItem(
+                        text = { Text(stringResource(R.string.git_worktree)) },
+                        leadingIcon = { Icon(Icons.Default.AccountTree, null) },
+                        onClick = { menu = false; onGit() },
+                    )
+                    if (onFiles != null) DropdownMenuItem(
                         text = { Text(stringResource(R.string.session_files_title)) },
                         leadingIcon = { Icon(Icons.Default.Folder, null) },
                         onClick = { menu = false; onFiles() },

@@ -13,11 +13,24 @@ import kotlin.random.Random
 private class Replay(val events: List<Record>, val nextCursor: String? = null)
 
 internal class Timeline(private val http: Transport, private val sessionId: String, private val path: String) {
+    private suspend fun history(cursor: String? = null): History {
+        val query = mapOf("sort" to "desc", "limit" to "20", "cursor" to cursor)
+        return http.get("$path/history", query).read<History>()
+    }
+
+    suspend fun older(cursor: String): Snapshot {
+        if (cursor.isBlank()) fail(TalosException.Reason.INVALID_REQUEST)
+        val page = history(cursor)
+        if (page.nextCursor == cursor) fail()
+        // An older page cannot replace the active turn or advance the event cursor.
+        val inactive = Current(page.historyGeneration, lastCompletedEventSeq = 0)
+        return Projection.combine(sessionId, page, inactive)?.snapshot() ?: fail()
+    }
+
     suspend fun load(): Projection {
         // A completion or reset can race these reads. Never pair a live cursor with stale history.
         repeat(2) {
-            val query = mapOf("sort" to "desc", "limit" to "20")
-            val history = http.get("$path/history", query).read<History>()
+            val history = history()
             val active = http.get("$path/active-turn").read<Current>()
             Projection.combine(sessionId, history, active)?.let { return it }
         }

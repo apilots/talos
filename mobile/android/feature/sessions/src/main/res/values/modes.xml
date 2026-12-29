@@ -1,0 +1,24 @@
+<resources>
+    <string name="goal_label">Goal</string>
+    <string name="loop_label">Loop</string>
+    <string name="goal_hint">Describe the goal to achieve…</string>
+    <string name="loop_hint">For example, check CI every 30 minutes…</string>
+    <string name="goal_active">Goal · In progress</string>
+    <string name="goal_paused">Goal · Paused</string>
+    <string name="loop_scheduled">Loop · Scheduled</string>
+    <string name="loop_count">%1$d Loops</string>
+    <string name="loop_tasks">Loop tasks</string>
+    <string name="loop_interval">Every %1$d minutes</string>
+    <string name="loop_minute">Every minute</string>
+    <string name="loop_model">Scheduled by the model</string>
+    <string name="loop_next">Next run %1$s</string>
+    <string name="goal_pause">Pause</string>
+    <string name="goal_resume">Resume</string>
+    <string name="goal_clear">Cancel goal</string>
+    <string name="loop_stop">Stop loop</string>
+    <string name="goal_confirm">Cancel goal?</string>
+    <string name="loop_confirm">Stop loop?</string>
+    <string name="goal_warning">You won’t be able to resume this goal. The current turn will continue and your conversation will be kept.</string>
+    <string name="loop_warning">No further runs will be scheduled. The current run will continue.</string>
+    <string name="modes_wait">Submitted. The status will update after this turn.</string>
+</resources>

@@ -6,7 +6,7 @@
     <string name="home_switch">切换电脑，当前为%1$s</string>
     <string name="home_refresh">刷新会话</string>
     <string name="home_search">搜索会话</string>
-    <string name="home_hint">搜索已加载的会话标题</string>
+    <string name="home_hint">搜索会话、项目或电脑</string>
     <string name="home_close">结束搜索</string>
     <string name="home_new">新建普通会话</string>
     <string name="home_recent">最近会话</string>
@@ -19,4 +19,13 @@
     <string name="home_empty">暂无会话</string>
     <string name="home_no_matches">没有匹配的会话</string>
     <string name="home_more">加载更多</string>
+    <string name="home_ordinary">普通会话</string>
+    <string name="home_projects">项目会话</string>
+    <string name="home_waiting">待确认</string>
+    <string name="home_filter">筛选，当前为%1$s</string>
+    <string name="home_choose">选择电脑</string>
+    <string name="home_all">全部设备</string>
+    <string name="home_offline">%1$s 已离线</string>
+    <string name="home_directory">管理电脑</string>
+    <string name="home_find_device">搜索电脑名称或 ID</string>
 </resources>

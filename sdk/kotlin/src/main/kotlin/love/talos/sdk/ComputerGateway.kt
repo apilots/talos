@@ -5,10 +5,10 @@ import kotlinx.serialization.json.*
 import love.talos.sdk.TalosException.Reason.*
 
 @Serializable
-private class Rows(val sessions: List<Row>, val nextCursor: String? = null)
+internal class Rows(val sessions: List<Row>, val nextCursor: String? = null)
 
 @Serializable
-private class Row(
+internal class Row(
     val id: String,
     val userId: String,
     val nodeId: String,
@@ -19,13 +19,18 @@ private class Row(
     val lastActivity: Long,
     val hasActiveTurn: Boolean,
     val providerKind: String,
+    val pinned: Boolean? = null,
 )
 
 internal class ComputerGateway(
     private val http: Transport,
     private val userId: String,
     private val nodeId: String,
-) : Gateway, AttachmentGateway by ComputerAttachments(http, userId) {
+) : Gateway, AttachmentGateway by ComputerAttachments(http, userId),
+    ModeGateway by ComputerModes(http), WorkerGateway by ComputerWorkers(http), QueueGateway by ComputerQueue(http),
+    PreferencesGateway by ComputerPreferences(http), WorkspaceGateway by ComputerWorkspace(http),
+    TeamGateway by ComputerTeams(http), ProviderGateway by ComputerProviders(http), GitGateway by ComputerGit(http),
+    CommandsGateway by ComputerCommands(http), SessionManagement by ComputerSessions(http) {
     override suspend fun resolve(action: PendingAction, answer: Answer) = http.respond(action, answer)
 
     private val projects = Projects(http, nodeId)
@@ -52,13 +57,24 @@ internal class ComputerGateway(
             if (it.boundAgentId != null || it.sessionKind != "standard") return@mapNotNull null
             validateSession(it.id)
             SessionSummary(it.id, it.title, it.lastActivity, it.hasActiveTurn, it.providerKind,
-                projectId = if (ordinaryOnly) null else it.projectId)
+                projectId = if (ordinaryOnly) null else it.projectId, pinned = it.pinned)
         }
         if (page.nextCursor != null && (page.nextCursor.isBlank() || page.nextCursor == cursor)) fail()
         return SessionPage(rows, page.nextCursor)
     }
 
+    override suspend fun waitingForInput(sessionId: String): Boolean {
+        validateSession(sessionId)
+        val response = http.get("v1/sessions/${http.segment(sessionId)}/active-turn")
+        if (response["activeTurn"] == JsonNull) return false
+        val active = response.obj("activeTurn")
+        active.obj("identity").read<Identity>().checked(sessionId)
+        return active.required("state") == "waitingForInput" && active["cancellationRequested"] != JsonPrimitive(true)
+    }
+
     override suspend fun snapshot(sessionId: String) = timeline(sessionId).load().snapshot()
+
+    override suspend fun olderHistory(sessionId: String, cursor: String) = timeline(sessionId).older(cursor)
 
     override fun observe(sessionId: String) = timeline(sessionId).observe()
 
@@ -72,7 +88,8 @@ internal class ComputerGateway(
     }
 
     override suspend fun send(sessionId: String, requestId: String, text: String, newSession: Boolean,
-                              projectId: String?, attachments: List<Attachment>): Admission {
+                              projectId: String?, attachments: List<Attachment>,
+                              activation: ModeActivation?, options: ProviderOptions?, gitPlacement: GitPlacement?): Admission {
         validateSession(sessionId)
         if (text.isBlank() && attachments.isEmpty()) fail(INVALID_REQUEST)
         if (projectId?.isBlank() == true || attachments.distinctBy { it.id }.size != attachments.size) fail(INVALID_REQUEST)
@@ -87,13 +104,15 @@ internal class ComputerGateway(
             put("nodeId", nodeId)
             put("sessionId", sessionId)
             put("clientRequestId", requestId)
-            if (newSession) put("providerKind", "kernel")
-            if (newSession && projectId != null) put("projectId", projectId)
-            put("modelSelection", JsonNull)
-            put("userPermissionMode", JsonNull)
+            putProviderOptions(newSession, options, attachments)
+            if (newSession && projectId != null) {
+                put("projectId", projectId)
+                put("currentDirectory", JsonNull)
+            }
+            if (gitPlacement != null) addGitPlacement(gitPlacement, newSession, projectId)
             putJsonObject("input") {
                 putJsonArray("content") {
-                    if (text.isNotBlank()) addJsonObject {
+                    if (activation != null) addMode(activation, nodeId) else if (text.isNotBlank()) addJsonObject {
                         put("type", "text")
                         put("text", text)
                     }

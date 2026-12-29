@@ -46,6 +46,7 @@ internal class AccountModel(private val api: Talos, private val vault: Vault) : 
                     state.update { it.copy(computers = computers.map { c ->
                         AccountComputer(c.nodeId, c.displayName, c.available)
                     }) }
+                    owner.retainPeers(computers.filter { it.available }.mapTo(mutableSetOf()) { it.nodeId })
                     if (computers.any { it.nodeId == owner.computer.id && it.available }) owner.visible(true)
                     else this@AccountModel.computers()
                 } catch (e: TalosException) {

@@ -16,10 +16,12 @@ internal class History(
     val historyGeneration: Long? = null,
     val data: List<Completed>,
     val lastStableEventId: String? = null,
+    val nextCursor: String? = null,
 )
 
 @Serializable
-internal class Completed(val identity: Identity, val completedEventSeq: Long, val result: Result) {
+internal class Completed(val identity: Identity, val completedEventSeq: Long, val result: Result,
+                         val notices: List<JsonObject>? = null) {
     @Serializable
     class Result(val status: String, val result: Output)
 
@@ -51,6 +53,7 @@ internal class Active(
     val pendingInput: JsonObject? = null,
     var metrics: JsonObject? = null,
     val lastSequence: Long? = null,
+    val notices: List<JsonObject>? = null,
 )
 
 @Serializable
@@ -90,6 +93,9 @@ internal class Record(val eventId: String, val eventSeq: Long, val event: JsonOb
 internal class Projection private constructor(
     private val sessionId: String,
     private val history: List<Message>,
+    private val receipts: List<TeamReceipt>,
+    private val generation: Long?,
+    private val olderCursor: String?,
     private val completedTurnIds: Set<String>,
     private val active: Active?,
     private val failed: Boolean,
@@ -107,6 +113,7 @@ internal class Projection private constructor(
             val stable = ordered.lastOrNull()?.completedEventSeq ?: 0L
             if (stable < current.lastCompletedEventSeq) return null
             val completedTurnIds = ordered.mapTo(linkedSetOf()) { it.identity.checked(id) }
+            if (completedTurnIds.size != ordered.size || page.nextCursor?.isBlank() == true) fail()
             val history = ordered.flatMap { turn ->
                 val output = turn.result.result
                 val outcome = when {
@@ -123,8 +130,10 @@ internal class Projection private constructor(
             ) return null
             val last = ordered.lastOrNull()?.result
             val interrupted = last?.result?.failure?.error?.code == "cancelled"
+            val receipts = ordered.flatMap { it.identity.receipts(it.notices) } +
+                active?.identity?.receipts(active.notices).orEmpty()
             return Projection(
-                id, history, completedTurnIds, active, last?.status == "failed" && !interrupted, interrupted,
+                id, history, receipts, page.historyGeneration, page.nextCursor, completedTurnIds, active, last?.status == "failed" && !interrupted, interrupted,
                 active?.lastEventSeq ?: stable,
                 if (active?.lastEventSeq == 0L) null else active?.lastEventId ?: page.lastStableEventId,
             )
@@ -141,6 +150,9 @@ internal class Projection private constructor(
         return Snapshot(
             messages, turnId, waiting,
             cancelling, failed && !running, completedTurnIds, interrupted && !running,
+            historyGeneration = generation,
+            olderCursor = olderCursor,
+            teamReceipts = receipts,
             pendingAction = if (waiting) active?.pendingInput?.let {
                 pendingAction(sessionId, active.identity.turnId, it)
             } else null,
@@ -158,7 +170,7 @@ internal class Projection private constructor(
             val turn = agent.obj("identity").read<Identity>().checked(sessionId)
             if (turn != active?.identity?.turnId) return Change.RELOAD
             update(agent.obj("payload"), turn)
-        } else Change.IGNORE
+        } else if (record.event.primaryNotice() != null) Change.RELOAD else Change.IGNORE
         if (change != Change.RELOAD) {
             sequence = record.eventSeq
             cursor = record.eventId

@@ -28,6 +28,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import love.talos.sdk.Attachment
+import love.talos.sdk.Mode
+import love.talos.sdk.ModeSnapshot
 import love.talos.sdk.AttachmentPage
 import love.talos.ui.TalosColors
 import java.io.ByteArrayOutputStream
@@ -89,6 +91,10 @@ internal fun AttachmentPicker(
     onAttach: (Attachment) -> Unit,
     computerFiles: (suspend (String?) -> AttachmentPage)?,
     onUploadBusy: (Boolean) -> Unit,
+    modes: ModeSnapshot?,
+    onMode: (Mode?) -> Unit,
+    onPlugins: (() -> Unit)? = null,
+    allowModes: Boolean = true,
 ) {
     val context = LocalContext.current
     var browse by remember { mutableStateOf(false) }
@@ -182,6 +188,9 @@ internal fun AttachmentPicker(
             }
             Choice(R.string.attach_files, Icons.Default.Folder) { files.launch(arrayOf("*/*")) }
             if (computerFiles != null) Choice(R.string.attach_computer, Icons.Default.Computer) { browse = true }
+            if (onPlugins != null) Choice(R.string.commands_plugins, Icons.Default.Extension, onPlugins)
+            if (allowModes && modes?.canStart(Mode.GOAL) != false) Choice(R.string.goal_label, Icons.Default.TrackChanges) { onMode(Mode.GOAL) }
+            if (allowModes && modes?.canStart(Mode.LOOP) != false) Choice(R.string.loop_label, Icons.Default.Repeat) { onMode(Mode.LOOP) }
         }
     }
     if (unavailable) {

@@ -34,6 +34,8 @@ Keep screenshots and local test scripts under the repository's `output/`.
   guidance. `:feature:home` lists recent chats and projects. It uses the
   selected Computer's directory browser for project creation and supports
   project renaming, scoped chat lists and continuation from recent chats.
+  Type to filter by context. Submit the search to scan user and assistant
+  text across paginated history without retaining transcript bodies.
 - `:feature:sessions` renders CommonMark and tables, grouped tool activity,
   reasoning, server-issued approval and question cards, and file previews.
   Add images via the photo picker or camera, select documents via the
@@ -48,11 +50,44 @@ Keep screenshots and local test scripts under the repository's `output/`.
   Gateway, SSE and wire projections. The app persists a request identity
   before sending and never automatically resubmits an uncertain admission.
 
-New chats inherit the server's model and permissions. The transcript
-loads the latest 20 completed turns and the active turn. Attachment upload
-and model input support are independent. The server can keep an upload
-even when the selected model rejects the input. Camera capture needs a
-camera app. Team sessions and automation are outside this scope.
+## Session controls
+
+- Open a recent or pinned chat to manage it from More. The session owner
+  authorizes pinning, renaming, deletion and forking an eligible answer.
+  Older pages can be loaded above the current history and live turn.
+- Choose a Provider when creating a chat. Existing chats keep their Provider.
+  Model, effort and permission choices are scoped to the selected computer.
+  An unsent draft does not restore an elevated permission override.
+  Git projects offer worktree placement before the first send.
+- Use the plus menu for media, files, plugins, Goal or Loop. A draft holds
+  one mode at most. Use a dollar sign for a skill and a slash for commands.
+  Upload and model input support are independent. Camera capture needs a camera app.
+- The activity row opens Goal and Loop controls, the independent read-only
+  child transcript, Swarm plans and boards, or the server queue. Pending
+  approvals block steering. A queue write with an uncertain receipt needs
+  review and is never replayed automatically. Queue order changes preserve
+  scheduled entries. Clearing a goal or stopping a schedule does not stop
+  the current turn.
+
+## Other destinations
+
+- Teams lists the selected computer's teams, members and primary conversations.
+  Open a member to view work, files, routines and exchanges.
+- Workspace lists projects, automation, plugins, skills, memory and files.
+  Plugin controls and previews require authorization from the computer.
+- The account menu provides devices, connection details, per-computer
+  usage, workspace instructions and the running-turn follow-up policy.
+  Language and theme are local preferences.
+
+## Live validation
+
+Build the Server image from the intended main revision in a separate
+checkout. Register an isolated Computer, use a temporary data directory,
+and point both chat and inner model settings at the repository MockLLM.
+Use Connections for authentication, session traffic and event streams.
+Exercise the UI and check server state again after each change. MockLLM
+checks protocol behavior, not the performance or quality of a live model.
+Remove the temporary registration and containers after validation.
 
 See the [mobile standard](../STANDARD.md), [client contract](../contracts/README.md)
 and [delivery gates](../../spec/feat-072-talos-mobile/design.md).

@@ -40,46 +40,62 @@ internal fun RecentChats(
     onOpen: (SessionSummary) -> Unit,
     projects: ProjectState,
     shortcuts: ProjectActions? = null,
+    sources: List<HomeSource>? = null,
+    query: String = "",
+    filter: HomeFilter = HomeFilter.RECENT,
 ) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 84.dp)) {
         if (shortcuts != null) {
             item { ProjectShortcuts(projects, shortcuts, onRefresh) }
         }
-        item {
-            Box(Modifier.heightIn(min = 44.dp).padding(horizontal = 22.dp), contentAlignment = Alignment.CenterStart) {
-                Text(stringResource(R.string.home_recent), Modifier.semantics { heading() }, fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium, color = TalosColors.muted)
+        val local = HomeSource("", "", sessions, projects, loading, failed, hasMore, onRefresh, onMore, onOpen)
+        for (source in sources ?: listOf(local)) {
+            if (sources != null) item {
+                Text(if (source.online) source.name else stringResource(R.string.home_offline, source.name),
+                    Modifier.padding(horizontal = 22.dp, vertical = 12.dp), fontWeight = FontWeight.SemiBold)
             }
-        }
-        items(sessions, key = { it.id }) { session ->
-            val project = session.projectId?.let { id ->
-                projects.rows.find { it.id == id }?.name ?: stringResource(R.string.project_chat)
+            if (!source.online) continue
+            val visible = source.matches(query, filter)
+            val (pinned, recent) = visible.partition { it.pinned == true }
+            for ((heading, rows) in listOf(R.string.nav_pinned to pinned, filter.label to recent)) {
+                if (rows.isEmpty() && (pinned.isNotEmpty() || heading == R.string.nav_pinned)) continue
+                item {
+                    Box(Modifier.heightIn(min = 44.dp).padding(horizontal = 22.dp), contentAlignment = Alignment.CenterStart) {
+                        Text(stringResource(heading), Modifier.semantics { heading() }, fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium, color = TalosColors.muted)
+                    }
+                }
+                items(rows, key = { "${source.id.length}:${source.id}:${it.id}" }) { session ->
+                    val project = session.projectId?.let { id ->
+                        source.projects.rows.find { it.id == id }?.name ?: stringResource(R.string.project_chat)
+                    }
+                    ChatRow(session, project) { source.open(session) }
+                }
             }
-            ChatRow(session, project) { onOpen(session) }
-        }
-        item {
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                when {
-                    loading -> {
-                        CircularProgressIndicator(Modifier.size(20.dp), color = TalosColors.dim, strokeWidth = 2.dp)
-                        Text(stringResource(R.string.home_loading), color = TalosColors.muted)
-                    }
-                    failed -> {
-                        Text(stringResource(R.string.home_failed), color = TalosColors.muted)
-                        TextButton(onClick = onRefresh) { Text(stringResource(R.string.home_retry)) }
-                    }
-                    else -> {
-                        if (sessions.isEmpty()) {
-                            val resource = if (filtered) R.string.home_no_matches else R.string.home_empty
-                            Text(stringResource(resource), color = TalosColors.muted, fontSize = 15.sp)
+            item {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    when {
+                        source.loading -> {
+                            CircularProgressIndicator(Modifier.size(20.dp), color = TalosColors.dim, strokeWidth = 2.dp)
+                            Text(stringResource(R.string.home_loading), color = TalosColors.muted)
                         }
-                        if (hasMore) {
-                            TextButton(onClick = onMore) { Text(stringResource(R.string.home_more)) }
+                        source.failed -> {
+                            Text(stringResource(R.string.home_failed), color = TalosColors.muted)
+                            TextButton(onClick = source.refresh) { Text(stringResource(R.string.home_retry)) }
+                        }
+                        else -> {
+                            if (visible.isEmpty()) {
+                                val resource = if (filtered) R.string.home_no_matches else R.string.home_empty
+                                Text(stringResource(resource), color = TalosColors.muted, fontSize = 15.sp)
+                            }
+                            if (source.more) {
+                                TextButton(onClick = source.next) { Text(stringResource(R.string.home_more)) }
+                            }
                         }
                     }
                 }
@@ -101,7 +117,9 @@ private fun ChatRow(session: SessionSummary, project: String?, onOpen: () -> Uni
                 fontWeight = FontWeight.Medium, letterSpacing = (-0.2).sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (session.hasActiveTurn) {
+                if (session.waitingForInput) {
+                    Text(stringResource(R.string.home_waiting), color = TalosColors.gold, fontSize = 13.sp)
+                } else if (session.hasActiveTurn) {
                     CircularProgressIndicator(Modifier.size(11.dp).clearAndSetSemantics {},
                         color = TalosColors.blue, strokeWidth = 1.75.dp)
                     Text(stringResource(R.string.home_active), color = TalosColors.blue, fontSize = 13.sp, lineHeight = 20.sp)

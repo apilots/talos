@@ -1,0 +1,13 @@
+<resources>
+    <string name="session_rename">Rename</string>
+    <string name="session_title">Chat title</string>
+    <string name="session_pin">Pin</string>
+    <string name="session_unpin">Unpin</string>
+    <string name="session_copy_id">Copy chat ID</string>
+    <string name="session_delete">Delete</string>
+    <string name="session_confirm_delete">Delete this chat?</string>
+    <string name="session_warning">This permanently deletes the chat and its history. You can’t undo this action.</string>
+    <string name="session_fork">Branch from this reply</string>
+    <string name="session_fork_error">Couldn’t open the new branch. Retry to reopen the same request.</string>
+    <string name="session_change_error">Couldn’t confirm the change. Refresh and check the current chat.</string>
+</resources>

@@ -2,12 +2,16 @@ package love.talos.sessions
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.outlined.GppMaybe
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,6 +28,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import love.talos.sdk.Attachment
+import love.talos.sdk.Mode
+import love.talos.sdk.ProviderOptions
+import love.talos.sdk.GitPlacement
+import love.talos.sdk.ModeSnapshot
+import love.talos.sdk.FollowUpRoute
 import love.talos.sdk.AttachmentPage
 import love.talos.ui.ProviderIcon
 import love.talos.ui.TalosColors
@@ -55,15 +64,37 @@ internal fun ChatComposer(
     onRemoveAttachment: (Attachment) -> Unit,
     computerFiles: (suspend (String?) -> AttachmentPage)?,
     onUploadBusy: (Boolean) -> Unit,
+    mode: Mode? = null,
+    allowModes: Boolean = true,
+    modelId: String? = null,
+    permission: String? = null,
+    onMode: (Mode?) -> Unit = {},
+    route: FollowUpRoute? = null,
+    modes: ModeSnapshot? = null,
+    commands: CommandsContext? = null,
+    options: ProviderOptions? = null,
+    gitPlacement: GitPlacement? = null,
+    onPlacement: (GitPlacement?) -> Unit = {},
 ) {
     // Keep selection and IME composition local. Only the owner restores the scoped draft.
     var input by remember { mutableStateOf(TextFieldValue()) }
     val value = if (draft == input.text) input else TextFieldValue(draft, TextRange(draft.length))
-    val editable = !sending && !hasPendingMessage
+    val command = rememberCommands(commands, value, !sending && !hasPendingMessage, modes, onMode) {
+        input = it
+        onDraft(it.text)
+    }
+    val editable = !sending && !hasPendingMessage && !command.busy
     val uploads = remember { UploadQueue() }
-    val enabled = canSend && !uploads.busy && (draft.isNotBlank() || attachments.isNotEmpty()) && value.composition == null
+    val enabled = editable && canSend && !uploads.busy && (draft.isNotBlank() || attachments.isNotEmpty()) && value.composition == null
     val shape = RoundedCornerShape(26.dp)
-    val hint = stringResource(R.string.chat_message)
+    val hint = stringResource(when {
+        mode == Mode.GOAL -> R.string.goal_hint
+        mode == Mode.LOOP -> R.string.loop_hint
+        route == FollowUpRoute.QUEUE -> R.string.chat_queue_hint
+        route == FollowUpRoute.STEER -> R.string.chat_steer_hint
+        else -> R.string.chat_message
+    })
+    Column(Modifier.fillMaxWidth()) { CommandsPanel(command) }
     Column(
         Modifier.fillMaxWidth().background(TalosColors.panel, shape).border(1.dp, TalosColors.line, shape)
             .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 6.dp),
@@ -88,17 +119,51 @@ internal fun ChatComposer(
             },
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            AttachmentPicker(uploads, editable, uploadAttachment, onAttach, computerFiles, onUploadBusy)
-            val label = providerName(provider)
+            AttachmentPicker(uploads, editable, uploadAttachment, onAttach, computerFiles, onUploadBusy, modes, onMode,
+                if (commands != null && value.composition == null) ({ command.feedback.plugins = true }) else null, allowModes)
+            val label = options?.modelName ?: modelId?.takeIf(String::isNotEmpty) ?: providerName(provider)
             val description = stringResource(R.string.chat_provider, label)
-            ProviderIcon(provider, 17.dp)
-            Text(label, Modifier.weight(1f).semantics { contentDescription = description },
-                fontSize = 15.sp, color = TalosColors.dim, fontWeight = FontWeight.Medium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (running) ProgressLabel(stringResource(R.string.chat_running))
+            val open = commands?.onModel
+            Row(Modifier.weight(1f).heightIn(min = 44.dp)
+                .clickable(enabled = editable && open != null) { open?.invoke() }
+                .semantics { contentDescription = description },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                ProviderIcon(provider, 17.dp)
+                Text(label, Modifier.weight(1f, fill = false),
+                    fontSize = 15.sp, color = TalosColors.dim, fontWeight = FontWeight.Medium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (open != null) Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp))
+            }
+            if (commands != null && commands.sessionId == null && commands.projectId != null) {
+                GitComposer(commands.gateway, commands.projectId, gitPlacement, editable, onPlacement)
+            }
+            if (mode != null) {
+                IconButton(enabled = editable, onClick = { onMode(null) },
+                    modifier = Modifier.semantics { contentDescription = "× " + mode.name }) {
+                    ActivityIcon(if (mode == Mode.GOAL) Panel.GOAL else Panel.LOOP, Modifier.size(22.dp))
+                }
+            }
+            if (open != null) {
+                val access = options?.permission ?: permission
+                val full = access == "fullAccess"
+                val description = stringResource(access?.let(::permissionLabel) ?: R.string.provider_access)
+                val tint = if (full) TalosColors.gold else TalosColors.dim
+                Row(Modifier.heightIn(min = 48.dp).widthIn(min = 44.dp)
+                    .clickable(enabled = editable, onClick = open),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                    Icon(if (full) Icons.Outlined.GppMaybe else Icons.Outlined.VerifiedUser, description,
+                        Modifier.size(19.dp), tint = tint)
+                    if (full && mode == null && commands.projectId == null &&
+                        androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 380 &&
+                        androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.1f) {
+                        Text(description, Modifier.padding(start = 4.dp), color = tint, fontSize = 13.sp)
+                    }
+                }
+            }
+            if (running && route == null) ProgressLabel(stringResource(R.string.chat_running))
             val action = stringResource(if (sending) R.string.chat_sending else R.string.chat_send)
             IconButton(
-                onClick = onSend,
+                onClick = { if (!command.submit()) onSend() },
                 enabled = enabled,
                 modifier = Modifier.semantics { contentDescription = action },
             ) {

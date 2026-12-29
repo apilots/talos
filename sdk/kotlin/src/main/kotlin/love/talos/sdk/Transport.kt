@@ -4,7 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
-import kotlinx.coroutines.flow.retry
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.launch
 import kotlinx.serialization.SerializationException
@@ -59,6 +59,16 @@ internal class Transport(
     private val credential: Credential? = null,
     val nodeId: String? = null,
 ) {
+    val userId get() = credential?.userId ?: fail(INVALID_REQUEST)
+    fun account() = scoped(credential ?: fail(INVALID_REQUEST))
+    val host get() = origin.host
+    suspend fun availableComputers() = Connections(origin).computers(credential ?: fail(INVALID_REQUEST))
+    suspend fun checkConnections() = Connections(origin).checkService()
+    fun forComputer(id: String) = scoped(credential ?: fail(INVALID_REQUEST), id)
+
+    suspend fun put(path: String, query: Map<String, String?>, body: JsonObject): JsonObject =
+        unwrap(request(path, query, method = "PUT", body = body).single().data)
+
     fun scoped(account: Credential, computer: String? = null): Transport {
         if (account.userId.isBlank() || !account.token.headerSafe()) fail(INVALID_REQUEST)
         if (computer != null && (!computer.headerSafe() || computer.length > 128)) fail(INVALID_REQUEST)
@@ -73,6 +83,9 @@ internal class Transport(
 
     suspend fun post(path: String, body: JsonObject? = null, key: String? = null): JsonObject =
         unwrap(request(path, method = "POST", body = body, key = key).single().data)
+
+    suspend fun delete(path: String, body: JsonObject? = null): JsonObject =
+        unwrap(request(path, method = "DELETE", body = body).single().data)
 
     suspend fun patch(path: String, body: JsonObject): JsonObject =
         unwrap(request(path, method = "PATCH", body = body).single().data)
@@ -117,11 +130,19 @@ internal class Transport(
                 ?: ByteArray(0).toRequestBody()
             request.method(method, Mutation(payload))
         }
-        return exchange(request.build(), stream).retry(1) { error ->
+        return exchange(request.build(), stream).retryWhen { error, attempt ->
             // Connections may have lost its actor cache. Reverify before retrying a read only.
             if (credential == null || method != "GET" || path == "v1/user" ||
                 (error as? TalosException)?.reason != UNAUTHORIZED
-            ) return@retry false
+            ) return@retryWhen false
+            if (attempt > 0) {
+                // Only a verified Talos account can distinguish an external provider login failure.
+                if (path == "v1/models" && (query["agentId"] != null ||
+                    query["providerKind"]?.let { it != "kernel" } == true)) {
+                    throw TalosException(UNAVAILABLE, "providerAuthenticationRequired")
+                }
+                return@retryWhen false
+            }
             scoped(credential).verifyAccount(credential)
             true
         }

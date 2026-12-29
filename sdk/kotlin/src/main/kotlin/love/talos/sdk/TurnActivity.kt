@@ -53,6 +53,7 @@ internal fun projectTurn(
     var started: Long? = null
     var finished: Long? = null
     var finalIndex = -1
+    var hasPrompt = false
     var completedAt: Long? = null
 
     fun takeActivity(): TurnActivity? {
@@ -78,7 +79,8 @@ internal fun projectTurn(
             val attachments = message.blocks.attachments()
             if (text.isNotEmpty() || attachments.isNotEmpty()) {
                 flush()
-                rows += Message(id, turn, true, text, attachments)
+                rows += Message(id, turn, true, text, attachments, isSteer = hasPrompt)
+                hasPrompt = true
             }
             continue
         }

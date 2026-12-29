@@ -152,6 +152,18 @@ class ContractTest {
     }
 
     @Test
+    fun waitingStatusChecksSessionIdentityAndIgnoresCancellingTurns() = runBlocking {
+        val turn = """{"identity":$identity,"state":"waitingForInput","cancellationRequested":false}"""
+        success("""{"activeTurn":$turn}""")
+        assertTrue(gateway.waitingForInput("demo-session"))
+        assertEquals("/v1/sessions/demo-session/active-turn", request().path)
+        success("""{"activeTurn":$turn}""".replace("false", "true"))
+        assertFalse(gateway.waitingForInput("demo-session"))
+        success("""{"activeTurn":$turn}""")
+        assertEquals(INVALID_RESPONSE, assertFailsWith<TalosException> { gateway.waitingForInput("another") }.reason)
+    }
+
+    @Test
     fun recentAndProjectSessionsPreserveAndCheckTheirScope() = runBlocking {
         val row = """{"id":"s","userId":"actor","nodeId":"demo-mac","projectId":"p+","title":"plan",
             "lastActivity":1,"hasActiveTurn":false,"providerKind":"kernel"}"""

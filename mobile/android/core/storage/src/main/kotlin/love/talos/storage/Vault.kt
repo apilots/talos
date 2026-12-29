@@ -15,8 +15,11 @@ import love.talos.sdk.*
 import org.json.JSONArray
 import org.json.JSONObject
 
-class Draft(val text: String = "", val requestId: String? = null, val sessionId: String? = null,
-            val acceptedTurn: String? = null, val files: List<Attachment> = emptyList())
+data class Draft(val text: String = "", val requestId: String? = null, val sessionId: String? = null,
+            val acceptedTurn: String? = null, val files: List<Attachment> = emptyList(),
+            val mode: Mode? = null, val activation: ModeActivation? = null,
+            val route: FollowUpRoute? = null, val activeTurn: String? = null,
+            val options: ProviderOptions? = null, val gitPlacement: GitPlacement? = null)
 
 interface Vault {
     suspend fun credential(): Credential?
@@ -78,15 +81,25 @@ class DeviceVault(context: Context) : Vault {
         get(route(user, computer, session))?.let {
             Draft(it.getString("text"), it.optString("request").ifEmpty { null },
                 it.optString("session").ifEmpty { null }, it.optString("turn").ifEmpty { null },
-                decodeAttachments(it.optString("files").ifEmpty { null }))
+                decodeAttachments(it.optString("files").ifEmpty { null }),
+                it.optString("mode").takeIf(String::isNotEmpty)?.let(Mode::valueOf),
+                it.optString("activation").takeIf(String::isNotEmpty)?.let(::decodeMode),
+                it.optString("route").takeIf(String::isNotEmpty)?.let(FollowUpRoute::valueOf),
+                it.optString("activeTurn").ifEmpty { null },
+                decodeProviderOptions(it.optString("options")),
+                it.optString("git").takeIf(String::isNotBlank)?.let(::decodeGit))
         } ?: Draft()
     }
 
     override suspend fun write(user: String, computer: String, session: String?, draft: Draft) = withContext(io) {
-        val data = if (draft.text.isEmpty() && draft.requestId == null && draft.files.isEmpty()) null
+        val data = if (draft.text.isEmpty() && draft.requestId == null && draft.files.isEmpty() && draft.mode == null &&
+            draft.options == null && draft.gitPlacement == null) null
             else JSONObject().put("text", draft.text).put("request", draft.requestId)
                 .put("session", draft.sessionId).put("turn", draft.acceptedTurn)
-                .put("files", encodeAttachments(draft.files))
+                .put("files", encodeAttachments(draft.files)).put("mode", draft.mode?.name)
+                .put("activation", draft.activation?.let(::encodeMode))
+                .put("route", draft.route?.name).put("activeTurn", draft.activeTurn)
+                .put("options", encodeProviderOptions(draft.options)).put("git", draft.gitPlacement?.let(::encodeGit))
         put(route(user, computer, session), data)
     }
 

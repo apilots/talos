@@ -190,6 +190,10 @@ internal fun AttachmentDialog(
     }
 }
 
+internal val Attachment.isMarkdown get() =
+    mimeType.substringBefore(';').lowercase() in setOf("text/markdown", "text/x-markdown") ||
+        filename.substringAfterLast('.', "").lowercase() in setOf("md", "markdown")
+
 @Composable
 private fun Preview(file: Attachment, load: suspend (Attachment) -> ByteArray, thumbnail: Boolean) {
     var bitmap by remember(file) { mutableStateOf<ImageBitmap?>(null) }
@@ -204,7 +208,7 @@ private fun Preview(file: Attachment, load: suspend (Attachment) -> ByteArray, t
                 file.isImage -> bitmap = withContext(Dispatchers.Default) {
                     decodePhoto(data, if (thumbnail) 640 else 2048).asImageBitmap()
                 }
-                mime.startsWith("text/") || mime in listOf("application/json", "application/xml") ->
+                file.isMarkdown || mime.startsWith("text/") || mime in listOf("application/json", "application/xml") ->
                     text = data.decodeToString(throwOnInvalidSequence = true)
                 else -> document = data
             }
@@ -220,7 +224,7 @@ private fun Preview(file: Attachment, load: suspend (Attachment) -> ByteArray, t
             contentScale = if (thumbnail) ContentScale.Crop else ContentScale.Fit)
         text != null -> SelectionContainer {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-                if (file.mimeType == "text/markdown" || file.filename.substringAfterLast('.').lowercase() in setOf("md", "markdown")) {
+                if (file.isMarkdown) {
                     AssistantMarkdown(text.orEmpty())
                 } else {
                     Text(text.orEmpty())

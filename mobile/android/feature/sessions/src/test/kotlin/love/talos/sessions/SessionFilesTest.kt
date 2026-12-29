@@ -6,10 +6,18 @@ import love.talos.sdk.SessionFileCategory.UPLOADS
 import love.talos.sdk.SessionFileItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.ZoneOffset
 
 class SessionFilesTest {
+    @Test
+    fun markdownMatchesFileExtensionsAndParameterizedMediaTypes() {
+        assertTrue(Attachment("one", "report", "Text/X-Markdown; charset=UTF-8").isMarkdown)
+        assertTrue(Attachment("two", "report.MD", "application/octet-stream").isMarkdown)
+        assertFalse(Attachment("three", "report.md.txt", "text/plain").isMarkdown)
+    }
+
     @Test
     fun adjacentPhotosRespectSourceDayDocumentAndFiveMinuteBoundaries() {
         fun photo(id: String, time: Long) = SessionFileItem(UPLOADS, Attachment(id, id, "image/png"), time)

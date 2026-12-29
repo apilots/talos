@@ -25,13 +25,26 @@ Cancel its consumers on account or Computer changes.
   against its original session, turn, input and request contents.
   On interruption, start a new collection to rebuild from server state.
 - Generate and persist the session ID, request ID and text and files before
-  `send`. New sessions bind the optional project and use the kernel provider with inherited model and
+  `send`. New sessions bind the optional project and choose a supported Provider or inherit the kernel model and
   permission defaults. Continuations omit the provider. A transport error
   leaves admission uncertain. Reconcile against history before attempting
   an explicit retry with identical arguments. Never treat admission as
   completion.
 - `stop` targets the exact active turn. A cancelled observation only closes
   the subscription. Check the returned outcome before reporting cleanup.
+
+## Session and computer capabilities
+
+Use the same authenticated Gateway for session management, providers,
+worktrees, skills, team members, usage, preferences and workspace data.
+Use `olderHistory` with the cursor from the current snapshot. Merge only
+contiguous pages in the same generation. A child session uses its own
+observer. Never send or approve on behalf of a read-only child.
+
+Read automation, queue and Swarm snapshots before changing them. Decisions
+must match the displayed task identity and revision. Acknowledged input
+does not imply a completed turn. The queue add endpoint has no client
+idempotency key. Reconcile an ambiguous response before resubmitting.
 
 ## Files
 

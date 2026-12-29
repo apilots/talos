@@ -3,7 +3,6 @@ package love.talos.sessions
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,6 +12,7 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,7 +36,26 @@ internal fun Transcript(
     sending: Boolean,
     loadAttachment: suspend (Attachment) -> ByteArray,
     resolveAttachment: suspend (String) -> Attachment,
+    actions: SessionActions? = null,
+    onOlder: (() -> Unit)? = null,
+    loadingOlder: Boolean = false,
+    olderFailed: Boolean = false,
+    team: TeamTranscript? = null,
 ) {
+    // Negative indices address team links, including turns with no visible messages.
+    val order: List<Int>? = remember(messages, team?.turns, team?.links) {
+        if (team == null || team.links.isEmpty()) null else {
+            val groups = messages.indices.groupBy { messages[it].turnId }
+            val links = team.links.indices.associateBy { team.links[it].turn }
+            buildList<Int> {
+                for (turn in team.turns + groups.keys + links.keys) {
+                    addAll(groups[turn].orEmpty())
+                    links[turn]?.let { add(it.inv()) }
+                }
+            }
+        }
+    }
+    fun position(index: Int) = if (order == null) messages.lastIndex - index else order[order.lastIndex - index]
     val state = rememberLazyListState()
     val scope = rememberCoroutineScope()
     Box(Modifier.fillMaxSize()) {
@@ -59,31 +78,60 @@ internal fun Transcript(
                     }
                 }
             }
-            itemsIndexed(messages.asReversed(), key = { _, message -> message.activity?.anchor ?: "message:${message.id}" }) { index, message ->
+            items(order?.size ?: messages.size, key = { index ->
+                val row = position(index)
+                if (row < 0) "team:${checkNotNull(team).links[row.inv()].turn}"
+                else messages[row].let { it.activity?.anchor ?: "message:${it.id}" }
+            }) { index ->
+                val row = position(index)
+                if (row < 0) {
+                    val chat = checkNotNull(team)
+                    val links = chat.links[row.inv()]
+                    Column {
+                        links.contacts.forEach { TeamContactLink(it, chat.members, chat.open) }
+                        MessageAttachments(links.files, loadAttachment, resolveAttachment)
+                    }
+                    return@items
+                }
+                val message = messages[row]
                 if (message.isUser) {
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End,
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (message.isSteer) SteeringIndicator()
                         MessageAttachments(message.attachments, loadAttachment, resolveAttachment)
                         if (message.text.isNotEmpty()) UserBubble(message.text)
                     }
                 } else if (message.isNotice) {
                     Text(message.text, color = TalosColors.muted, fontSize = 13.sp)
                 } else {
-                    val previous = messages.subList(0, messages.lastIndex - index).lastOrNull { !it.isNotice }
+                    val previous = messages.subList(0, row).lastOrNull { !it.isNotice }
                     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         if (previous == null || previous.isUser || previous.turnId != message.turnId) {
                             Row(verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                ProviderIcon(provider, 24.dp)
-                                Text(providerName(provider), color = TalosColors.ink,
-                                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                if (team != null) team.Author() else {
+                                    ProviderIcon(provider, 24.dp)
+                                    Text(providerName(provider), color = TalosColors.ink,
+                                        fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                         message.activity?.let { activity ->
                             ExecutionView(activity) { files -> MessageAttachments(files, loadAttachment, resolveAttachment) }
                         }
                         if (message.text.isNotEmpty()) AssistantMarkdown(message.text)
-                        message.reply?.let { ReplyFooter(message.text, it) }
+                        message.reply?.let {
+                            ReplyFooter(message.text, it, actions?.forkAction(message.turnId))
+                        }
+                    }
+                }
+            }
+            if (onOlder != null) item(key = "older") {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    if (loadingOlder) ProgressLabel(stringResource(R.string.chat_loading))
+                    else TextButton(onClick = onOlder) {
+                        Text(stringResource(if (olderFailed) R.string.worker_retry else R.string.worker_earlier),
+                            color = TalosColors.blue)
                     }
                 }
             }

@@ -17,19 +17,43 @@ internal data class Recent(
 /** One verified actor and one immutable Gateway. Changing computer discards this scope. */
 internal class Workspace(
     parent: CoroutineScope,
-    private val gateway: Gateway,
+    val gateway: Gateway,
     private val vault: Vault,
     private val user: String,
     val computer: AccountComputer,
     private val expired: () -> Unit,
 ) : ProjectActions {
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
+    val teamDrafts = love.talos.sessions.TeamDrafts(vault, user, computer.id, scope)
     private val recent = MutableStateFlow(Recent())
     val list = recent.asStateFlow()
     private val selected = MutableStateFlow<Conversation?>(null)
     val chat = selected.asStateFlow()
     private var active = true
     private var page: Job? = null
+    private val cursors = mutableSetOf<String>()
+    private val peers = mutableMapOf<String, Workspace>()
+
+    suspend fun peer(entry: AccountComputer): Workspace {
+        if (!active || !entry.available) throw TalosException(TalosException.Reason.UNAVAILABLE)
+        if (entry.id == computer.id) return this
+        val target = try {
+            gateway.preferencesFor(Computer(entry.id, entry.name, true))
+        } catch (error: TalosException) {
+            currentCoroutineContext().ensureActive()
+            if (active && error.reason == TalosException.Reason.UNAUTHORIZED) expired()
+            throw error
+        }
+        currentCoroutineContext().ensureActive()
+        scope.ensureActive()
+        if (!active || target.preferencesNodeId != entry.id) throw TalosException(TalosException.Reason.FORBIDDEN)
+        return peers.getOrPut(entry.id) { Workspace(scope, target, vault, user, entry, expired) }
+    }
+
+    fun retainPeers(online: Set<String>) {
+        for (id in peers.keys - online) peers.remove(id)?.close()
+    }
+
 
     private val projectState = MutableStateFlow(ProjectState())
     val projects = projectState.asStateFlow()
@@ -159,6 +183,26 @@ internal class Workspace(
         }
     }
 
+    suspend fun containsMessage(id: String, term: String): Boolean {
+        try {
+            var page = gateway.snapshot(id)
+            val generation = page.historyGeneration
+            val seen = mutableSetOf<String>()
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                if (page.messages.any { !it.isNotice && it.text.contains(term, ignoreCase = true) }) return true
+                val cursor = page.olderCursor ?: return false
+                if (cursor.isBlank() || !seen.add(cursor)) throw TalosException(TalosException.Reason.INVALID_RESPONSE)
+                page = gateway.olderHistory(id, cursor)
+                if (page.historyGeneration != generation) throw TalosException(TalosException.Reason.INVALID_RESPONSE)
+            }
+        } catch (error: TalosException) {
+            currentCoroutineContext().ensureActive()
+            if (error.reason == TalosException.Reason.UNAUTHORIZED) expired()
+            throw error
+        }
+    }
+
     fun more() {
         if (!recent.value.loading) recent.value.cursor?.let(::fetch)
     }
@@ -170,13 +214,42 @@ internal class Workspace(
         page = scope.launch {
             try {
                 val project = projects.value.opened
+                val pinned = if (cursor == null) {
+                    try { gateway.pinnedSessions(project?.id) }
+                    catch (error: TalosException) {
+                        if (error.reason == TalosException.Reason.UNAUTHORIZED) throw error
+                        emptyList()
+                    }
+                } else null
                 val result = if (project == null) gateway.allRecent(cursor) else gateway.projectSessions(project.id, cursor)
                 ensureActive()
                 val prior = if (cursor == null) emptyList() else recent.value.rows
-                recent.value = Recent((prior + result.sessions).distinctBy { it.id }, cursor = result.nextCursor)
+                val existing = prior.mapTo(mutableSetOf()) { it.id }
+                val incoming = (pinned.orEmpty() + result.sessions).filter { existing.add(it.id) }
+                val checked = incoming.chunked(4).flatMap { group ->
+                    coroutineScope {
+                        group.map { row ->
+                            async {
+                                if (!row.hasActiveTurn) row else try {
+                                    row.copy(waitingForInput = gateway.waitingForInput(row.id))
+                                } catch (error: TalosException) {
+                                    if (error.reason == TalosException.Reason.UNAUTHORIZED) throw error
+                                    row
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                }
+                ensureActive()
+                if (cursor == null) cursors.clear()
+                if (result.nextCursor?.let { it.isBlank() || !cursors.add(it) } == true) {
+                    throw TalosException(TalosException.Reason.INVALID_RESPONSE)
+                }
+                recent.value = Recent(prior + checked, cursor = result.nextCursor)
             } catch (e: TalosException) {
                 ensureActive()
                 if (e.reason == TalosException.Reason.UNAUTHORIZED) expired()
+                else if (e.reason == TalosException.Reason.FORBIDDEN) recent.value = Recent(failed = true)
                 else recent.update { it.copy(loading = false, failed = true) }
             }
         }
@@ -184,6 +257,11 @@ internal class Workspace(
 
     fun open(row: SessionSummary? = null) {
         if (!active || selected.value != null || row != null && row !in recent.value.rows) return
+        enter(row)
+    }
+
+    fun enter(row: SessionSummary?) {
+        if (!active) return
         val state = projects.value
         val opened = state.opened
         if (state.catalog && opened == null) return
@@ -194,6 +272,7 @@ internal class Workspace(
         }
         page?.cancel()
         projectJob?.cancel()
+        selected.value?.close()
         selected.value = Conversation(scope, gateway, vault, user, computer.id, row, project = project, expired = expired)
     }
 
@@ -205,6 +284,7 @@ internal class Workspace(
 
     fun visible(active: Boolean) {
         this.active = active
+        peers.values.forEach { it.visible(active) }
         val detail = selected.value
         if (detail != null) detail.visible(active)
         else if (active) refresh() else {

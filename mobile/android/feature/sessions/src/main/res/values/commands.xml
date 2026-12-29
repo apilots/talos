@@ -1,0 +1,27 @@
+<resources>
+    <string name="commands_compact">Compact context</string>
+    <string name="commands_clear">Clear context</string>
+    <string name="commands_status">Session status</string>
+    <string name="commands_goal">Pursue a goal</string>
+    <string name="commands_loop">Run repeatedly</string>
+    <string name="commands_model">Switch model</string>
+    <string name="commands_confirm">Clear this session?</string>
+    <string name="commands_warning">This permanently clears the current context and resets token counts. Unsent drafts and attachments are kept.</string>
+    <string name="commands_cancel">Cancel</string>
+    <string name="commands_empty">No matching suggestions</string>
+    <string name="commands_close">Dismiss suggestions</string>
+    <string name="commands_compact_done">Context compaction finished</string>
+    <string name="commands_clear_done">Session context cleared</string>
+    <string name="commands_compacting">Compacting context…</string>
+    <string name="commands_clearing">Clearing context…</string>
+    <string name="commands_failed">Session command failed. Check the session before retrying.</string>
+    <string name="commands_error">Could not load skills</string>
+    <string name="commands_project">Project</string>
+    <string name="commands_personal">No project</string>
+    <string name="commands_session">Session</string>
+    <string name="commands_context">Context</string>
+    <string name="commands_total">Session total</string>
+    <string name="commands_ready">Ready</string>
+    <string name="commands_plugins">Plugin skills</string>
+    <string name="commands_search">Search plugin skills</string>
+</resources>

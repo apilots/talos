@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.sp
 import android.icu.text.BreakIterator
 
 @Composable
-fun AccountAvatar(name: String) {
+fun AccountAvatar(name: String, large: Boolean = false) {
     val initials = remember(name) {
         val words = name.trim().split(Regex("\\s+"), limit = 3)
         val characters = BreakIterator.getCharacterInstance()
@@ -30,9 +30,9 @@ fun AccountAvatar(name: String) {
     }
     val gradient = Brush.linearGradient(listOf(Color(0xFFCBF7E6), Color(0xFF79C1C3)))
     Box(
-        Modifier.size(34.dp).background(gradient, CircleShape).clearAndSetSemantics {},
+        Modifier.size(if (large) 78.dp else 34.dp).background(gradient, CircleShape).clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
     ) {
-        Text(initials, fontSize = 13.6.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF163C39), maxLines = 1)
+        Text(initials, fontSize = if (large) 31.sp else 13.6.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF163C39), maxLines = 1)
     }
 }

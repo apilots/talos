@@ -37,15 +37,21 @@ sealed interface LoginResult {
 
 data class Computer(val nodeId: String, val displayName: String, val available: Boolean)
 
-interface Gateway : ProjectGateway, AttachmentGateway {
+interface Gateway : ProjectGateway, AttachmentGateway, ModeGateway, WorkerGateway, QueueGateway,
+    WorkspaceGateway, PreferencesGateway, TeamGateway, ProviderGateway, GitGateway, CommandsGateway, SessionManagement {
     suspend fun resolve(action: PendingAction, answer: Answer)
     suspend fun recent(cursor: String? = null): SessionPage
     suspend fun snapshot(sessionId: String): Snapshot
+    suspend fun waitingForInput(sessionId: String): Boolean = snapshot(sessionId).waitingForInput
+    suspend fun olderHistory(sessionId: String, cursor: String): Snapshot =
+        fail(TalosException.Reason.UNAVAILABLE)
 
     /** Starts with history and active state. Subsequent emissions replace the full snapshot. */
     fun observe(sessionId: String): Flow<Snapshot>
     suspend fun send(sessionId: String, requestId: String, text: String, newSession: Boolean,
-                     projectId: String? = null, attachments: List<Attachment> = emptyList()): Admission
+                     projectId: String? = null, attachments: List<Attachment> = emptyList(),
+                     activation: ModeActivation? = null, options: ProviderOptions? = null,
+                     gitPlacement: GitPlacement? = null): Admission
     suspend fun stop(sessionId: String, turnId: String): StopOutcome
 }
 
@@ -57,6 +63,8 @@ data class SessionSummary(
     val hasActiveTurn: Boolean,
     val providerKind: String,
     val projectId: String? = null,
+    val pinned: Boolean? = null,
+    val waitingForInput: Boolean = false,
 )
 
 data class Snapshot(
@@ -69,6 +77,9 @@ data class Snapshot(
     val completedTurnIds: Set<String> = emptySet(),
     val interrupted: Boolean = false,
     val pendingAction: PendingAction? = null,
+    val historyGeneration: Long? = null,
+    val olderCursor: String? = null,
+    val teamReceipts: List<TeamReceipt> = emptyList(),
 )
 
 data class Message(
@@ -79,6 +90,7 @@ data class Message(
     val attachments: List<Attachment> = emptyList(),
     val activity: TurnActivity? = null,
     val isNotice: Boolean = false,
+    val isSteer: Boolean = false,
     val reply: ReplyInfo? = null,
 )
 data class Admission(val turnId: String, val status: AdmissionStatus)

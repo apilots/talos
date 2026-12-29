@@ -42,16 +42,28 @@ internal class TestGateway : Gateway {
     var action: PendingAction? = null
     var sentFiles = emptyList<Attachment>()
     var sentProject: String? = null
+    var sentOptions: ProviderOptions? = null
+    var followUps = 0
+
+    override suspend fun followUp(sessionId: String, turnId: String, requestId: String, text: String,
+                                  route: FollowUpRoute, projectId: String?, attachments: List<Attachment>,
+                                  activation: ModeActivation?) {
+        followUps++
+        if (loseResponse) throw TalosException(TalosException.Reason.NETWORK)
+    }
+
     override suspend fun resolve(action: PendingAction, answer: Answer) {
         decisions += action to answer
         this.action = null
         running = false
     }
     override suspend fun send(sessionId: String, requestId: String, text: String, newSession: Boolean,
-                              projectId: String?, attachments: List<Attachment>): Admission {
+                              projectId: String?, attachments: List<Attachment>,
+                              activation: ModeActivation?, options: ProviderOptions?, gitPlacement: GitPlacement?): Admission {
         if (staleFile) throw TalosException(TalosException.Reason.INVALID_RESPONSE, attachmentCheckFailed = true)
         sentFiles = attachments
         sentProject = projectId
+        sentOptions = options
         requests.add(sessionId to requestId)
         if (loseResponse) throw TalosException(TalosException.Reason.NETWORK)
         messages = messages + Message(requestId, requestId, true, text)
@@ -124,6 +136,46 @@ class ConversationTest {
         assertTrue(vault.read("user", "mac", session).text.isEmpty())
         assertTrue(vault.read("user", "mac", null).text.isEmpty())
         assertEquals(listOf("first", "follow up"), chat.chat.value.snapshot?.messages?.map { it.text })
+    }
+
+    @Test fun draftDoesNotRestoreElevatedAccessAndContinuationDoesNotOverrideSettings() = runTest {
+        val draft = open()
+        draft.edit("check")
+        draft.changeOptions(ProviderOptions(provider = "codex", permission = "fullAccess"))
+        draft.changeMode(Mode.LOOP)
+        draft.changeMode(Mode.GOAL)
+        draft.close()
+        runCurrent()
+        val restored = open()
+        assertEquals(Mode.GOAL, restored.chat.value.mode)
+        assertEquals(ProviderOptions("codex"), restored.chat.value.options)
+        restored.changeMode(null)
+        restored.send()
+        runCurrent()
+        assertEquals("codex", gateway.sentOptions?.provider)
+        restored.edit("continue")
+        restored.send()
+        runCurrent()
+        assertNull(gateway.sentOptions)
+    }
+
+    @Test fun uncertainQueueWriteRefreshesWithoutPostingADuplicate() = runTest {
+        val chat = open()
+        gateway.running = true
+        chat.edit("first")
+        chat.send()
+        runCurrent()
+        gateway.loseResponse = true
+        chat.edit("check")
+        chat.send(FollowUpRoute.QUEUE)
+        runCurrent()
+        assertEquals(Problem.UNCONFIRMED, chat.chat.value.problem)
+        chat.retry()
+        runCurrent()
+        assertEquals(1, gateway.followUps)
+        assertEquals("check", chat.chat.value.draft)
+        assertNull(chat.chat.value.problem)
+        chat.close()
     }
 
     @Test fun uncertainWriteRestoresItsIdentityWithoutAutomaticReplay() = runTest {

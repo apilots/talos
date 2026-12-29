@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.automirrored.outlined.ManageSearch
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -233,7 +234,7 @@ private fun ToolRow(step: ToolStep, expanded: Boolean, files: @Composable (List<
 }
 
 @Composable
-internal fun ReplyFooter(text: String, info: ReplyInfo) {
+internal fun ReplyFooter(text: String, info: ReplyInfo, onFork: (() -> Unit)? = null) {
     val metrics = listOfNotNull(
         info.tokensPerSecond?.let { "${DecimalFormat("0.##").format(it)} tokens/s" },
         info.totalTokens?.takeIf { it > 0 }?.let { "${compactTokens(it)} tokens" },
@@ -266,6 +267,9 @@ internal fun ReplyFooter(text: String, info: ReplyInfo) {
             IconButton(enabled = false, onClick = {}) {
                 Icon(icon, stringResource(label), Modifier.size(17.dp), tint = TalosColors.muted)
             }
+        }
+        if (onFork != null) IconButton(onClick = onFork) {
+            Icon(Icons.AutoMirrored.Outlined.CallSplit, stringResource(R.string.session_fork), Modifier.size(17.dp), tint = TalosColors.muted)
         }
         info.completedAtMs?.let {
             Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it)), color = TalosColors.muted, fontSize = 12.sp)

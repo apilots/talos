@@ -1,0 +1,25 @@
+<resources>
+    <string name="git_worktree">Git 工作树</string>
+    <string name="git_settings">Git 设置</string>
+    <string name="git_create">新建工作树</string>
+    <string name="git_new">新建分支</string>
+    <string name="git_name">分支名称</string>
+    <string name="git_choose">选择分支</string>
+    <string name="git_search">搜索分支</string>
+    <string name="git_directory">使用当前工作目录</string>
+    <string name="git_unavailable">工作树不可用</string>
+    <string name="git_unbind">解除绑定</string>
+    <string name="git_rebind">重新绑定</string>
+    <string name="git_none">没有可绑定的工作树</string>
+    <string name="git_remove">删除此工作树并保留分支？</string>
+    <string name="git_remove_once">仅本次删除</string>
+    <string name="git_reject">拒绝</string>
+    <string name="git_approved">已批准移除工作树</string>
+    <string name="git_failure">未能移除工作树。</string>
+    <string name="git_merged">已合入 %1$s (%2$s)</string>
+    <string name="git_fresh">启用新的 Agent 上下文？</string>
+    <string name="git_reset">继续将重置 Agent 上下文。聊天记录会保留。</string>
+    <string name="git_unknown">无法读取 Git 分支。</string>
+    <string name="git_no_repo">当前目录不是 Git 仓库</string>
+    <string name="git_review">审核工作树删除请求</string>
+</resources>

@@ -14,11 +14,17 @@ internal data class Chat(
     val snapshot: Snapshot? = null,
     val draft: String = "",
     val loading: Boolean = true,
+    val loadingOlder: Boolean = false,
+    val olderFailed: Boolean = false,
     val sending: Boolean = false,
     val stopping: Boolean = false,
     val pending: String? = null,
     val problem: Problem? = null,
     val files: List<Attachment> = emptyList(),
+    val mode: Mode? = null,
+    val options: ProviderOptions? = null,
+    val gitPlacement: GitPlacement? = null,
+    val revision: Int = 0,
     val submitting: Boolean = false,
     val unconfirmedAction: PendingAction? = null,
 )
@@ -26,7 +32,7 @@ internal data class Chat(
 /** Never infer acceptance from matching text or start another Turn after an ambiguous write. */
 internal class Conversation(
     private val parent: CoroutineScope,
-    private val gateway: Gateway,
+    val gateway: Gateway,
     private val vault: Vault,
     private val user: String,
     private val computer: String,
@@ -75,7 +81,7 @@ internal class Conversation(
         if (!scope.isActive || !restored || pending != null || state.value.sending) return
         draftJob?.cancel()
         state.update { it.copy(files = files, problem = it.problem.takeUnless { p -> p == Problem.SEND }) }
-        write(state.value.sessionId, Draft(state.value.draft, files = files))
+        write(state.value.sessionId, state.value.unsent())
     }
 
     init { restore() }
@@ -86,12 +92,13 @@ internal class Conversation(
             restored = true
             if (draft.requestId != null && draft.sessionId != null) {
                 pending = draft
-                state.update { it.copy(pending = draft.text, loading = false,
+                state.update { it.copy(pending = draft.text, options = draft.options, gitPlacement = draft.gitPlacement, loading = false,
                     problem = if (draft.acceptedTurn == null) Problem.UNCONFIRMED else null,
                     sessionId = if (draft.acceptedTurn != null) draft.sessionId else row?.id) }
                 if (draft.acceptedTurn != null) observe()
             } else {
-                state.update { it.copy(draft = draft.text, files = draft.files, loading = row != null, problem = null) }
+                state.update { it.copy(draft = draft.text, files = draft.files, mode = draft.mode, options = draft.options,
+                    gitPlacement = draft.gitPlacement, loading = row != null, problem = null) }
                 observe()
             }
         } catch (e: Exception) {
@@ -116,14 +123,14 @@ internal class Conversation(
         draftJob?.cancel()
         draftJob = scope.launch {
             delay(220)
-            write(now.sessionId, Draft(value, files = now.files))
+            write(now.sessionId, now.copy(draft = value).unsent())
         }
     }
 
     private fun flush() {
         if (draftJob?.isActive == true && pending == null) {
             draftJob?.cancel()
-            write(state.value.sessionId, Draft(state.value.draft, files = state.value.files))
+            write(state.value.sessionId, state.value.unsent())
         }
     }
 
@@ -140,18 +147,76 @@ internal class Conversation(
         }
     }
 
+    fun deleted() {
+        draftJob?.cancel()
+        write(state.value.sessionId, Draft())
+    }
+
     fun close() {
         flush()
         scope.cancel()
     }
 
-    fun send() {
+    private fun Chat.unsent() = Draft(draft, files = files, mode = mode,
+        options = if (sessionId == null) options?.copy(permission = null) else null, gitPlacement = gitPlacement)
+
+    fun changeOptions(value: ProviderOptions) {
+        if (!restored || pending != null || state.value.sending) return
+        state.update { it.copy(options = value) }
+        updateFiles(state.value.files)
+    }
+
+    fun changePlacement(value: GitPlacement?) {
+        if (!restored || pending != null || state.value.sending || state.value.sessionId != null) return
+        state.update { it.copy(gitPlacement = value) }
+        updateFiles(state.value.files)
+    }
+
+    fun changeMode(mode: Mode?) {
+        if (!restored || pending != null || state.value.sending) return
+        state.update { it.copy(mode = mode) }
+        updateFiles(state.value.files)
+    }
+
+    fun send() = send(null)
+
+    fun send(route: FollowUpRoute?) {
         val now = state.value
         if (!visible || !restored || uploading || pending != null || now.sending || now.stopping || now.loading ||
-            now.snapshot?.activeTurnId != null || (now.draft.isBlank() && now.files.isEmpty()) || now.problem != null) return
-        draftJob?.cancel()
-        val request = Draft(now.draft, UUID.randomUUID().toString(), now.sessionId ?: UUID.randomUUID().toString(), files = now.files)
-        submit(request)
+            (now.snapshot?.activeTurnId != null) != (route != null) || now.snapshot?.cancelling == true ||
+            (route == FollowUpRoute.STEER && now.snapshot?.waitingForInput == true) || (now.draft.isBlank() && now.files.isEmpty()) || now.problem != null) return
+        flush()
+        val draft = Draft(now.draft, UUID.randomUUID().toString(), now.sessionId ?: UUID.randomUUID().toString(),
+            files = now.files, mode = now.mode, activeTurn = now.snapshot?.activeTurnId, route = route,
+            options = now.options.takeIf { now.sessionId == null }, gitPlacement = now.gitPlacement)
+        if (now.mode == null && !now.draft.trimStart().startsWith("/")) return submit(draft)
+        state.update { it.copy(sending = true) }
+        scope.launch {
+            try {
+                val command = gateway.resolveMode(now.draft, now.mode)
+                ensureActive()
+                if (command is ModeSubmission.Message) {
+                    val mode = command.activation?.mode
+                    if (mode != null && now.sessionId != null && !gateway.modes(now.sessionId).canStart(mode)) {
+                        state.update { it.copy(sending = false, problem = Problem.SEND) }
+                        return@launch
+                    }
+                    submit(draft.copy(activation = command.activation))
+                } else {
+                    if (now.sessionId == null || now.files.isNotEmpty()) {
+                        state.update { it.copy(sending = false, problem = Problem.SEND) }
+                        return@launch
+                    }
+                    gateway.cancelMode(now.sessionId, command)
+                    state.update { it.copy(sending = false, draft = "", mode = null, revision = it.revision + 1) }
+                    write(now.sessionId, Draft())
+                }
+            } catch (error: Exception) {
+                ensureActive()
+                state.update { it.copy(sending = false, problem = Problem.SEND) }
+                if ((error as? TalosException)?.reason == TalosException.Reason.UNAUTHORIZED) expired()
+            }
+        }
     }
 
     private fun submit(request: Draft) {
@@ -162,22 +227,33 @@ internal class Conversation(
         pendingSource = source
         stream?.cancel()
         pending = request
-        state.update { it.copy(sending = true, pending = request.text, draft = "", files = emptyList(), problem = null) }
+        state.update { it.copy(sending = true, pending = request.text, draft = "", mode = null, files = emptyList(), problem = null) }
         scope.launch {
             try {
                 vault.write(user, computer, draftKey(source), request)
                 ensureActive()
-                val admission = gateway.send(id, requestId, request.text, source == null, projectId, request.files)
+                if (request.route != null) {
+                    gateway.followUp(id, requireNotNull(request.activeTurn), requestId, request.text,
+                        requireNotNull(request.route), projectId, request.files, request.activation)
+                    ensureActive()
+                    vault.write(user, computer, draftKey(source), Draft())
+                    pending = null
+                    state.update { it.copy(sending = false, pending = null, revision = it.revision + 1) }
+                    observe()
+                    return@launch
+                }
+                val admission = gateway.send(id, requestId, request.text, source == null,
+                    projectId, request.files, request.activation, request.options, request.gitPlacement)
                 ensureActive()
                 if (admission.status in setOf(AdmissionStatus.FAILED, AdmissionStatus.FAILED_NO_FIRST_EVENT)) {
                     rejected(source, request, Problem.SEND)
                     return@launch
                 }
-                val confirmed = Draft(request.text, requestId, id, admission.turnId, request.files)
+                val confirmed = request.copy(acceptedTurn = admission.turnId)
                 // An accepted receipt binds the destination even before the history catches up.
                 vault.write(user, computer, draftKey(source), if (admission.status == AdmissionStatus.ACCEPTED) Draft() else confirmed)
                 pending = confirmed
-                state.update { it.copy(sessionId = id, sending = false) }
+                state.update { it.copy(sessionId = id, sending = false, gitPlacement = null, revision = it.revision + 1) }
                 observe()
             } catch (e: TalosException) {
                 ensureActive()
@@ -206,21 +282,51 @@ internal class Conversation(
 
     private fun rejected(source: String?, request: Draft, problem: Problem) {
         pending = null
-        state.update { it.copy(sending = false, draft = request.text, files = request.files, pending = null, problem = problem) }
-        write(source, Draft(request.text, files = request.files))
+        state.update { it.copy(sending = false, draft = request.text, files = request.files, mode = request.mode, pending = null, problem = problem) }
+        write(source, state.value.unsent())
+    }
+
+    // Queue/add has no idempotency key. On an ambiguous receipt expose the draft
+    // for review alongside the refreshed queue, never repeat the write on retry.
+    private fun recoverUnconfirmed(request: Draft) {
+        if (request.route == FollowUpRoute.QUEUE) {
+            rejected(pendingSource, request, Problem.READ)
+            observe()
+        } else if (request.acceptedTurn == null) submit(request) else observe()
     }
 
     fun retry() {
         if (state.value.sending || state.value.stopping || state.value.loading) return
         when (state.value.problem) {
-            Problem.UNCONFIRMED -> pending?.let(::submit)
+            Problem.UNCONFIRMED -> pending?.let(::recoverUnconfirmed)
             Problem.STORAGE -> when {
                 !restored -> restore()
-                pending != null -> pending?.let { if (it.acceptedTurn == null) submit(it) else observe() }
-                else -> { state.update { it.copy(problem = null) }; write(state.value.sessionId, Draft(state.value.draft, files = state.value.files)) }
+                pending != null -> pending?.let(::recoverUnconfirmed)
+                else -> { state.update { it.copy(problem = null) }; write(state.value.sessionId, state.value.unsent()) }
             }
             Problem.SEND -> state.update { it.copy(problem = null) }
             else -> observe()
+        }
+    }
+
+    fun older() {
+        val chat = state.value
+        val id = chat.sessionId ?: return
+        val cursor = chat.snapshot?.olderCursor ?: return
+        if (chat.loadingOlder || chat.loading || !visible) return
+        state.update { it.copy(loadingOlder = true, olderFailed = false) }
+        scope.launch {
+            try {
+                val page = gateway.olderHistory(id, cursor)
+                ensureActive()
+                val current = state.value.snapshot?.prependingHistory(page, cursor)
+                state.update { it.copy(snapshot = current ?: it.snapshot, loadingOlder = false) }
+                if (current == null && !state.value.sending) observe()
+            } catch (e: TalosException) {
+                ensureActive()
+                state.update { it.copy(loadingOlder = false, olderFailed = true) }
+                if (e.reason == TalosException.Reason.UNAUTHORIZED) expired()
+            }
         }
     }
 
@@ -242,7 +348,7 @@ internal class Conversation(
                             pending = null
                         }
                         if (snapshot.pendingAction != acknowledged) acknowledged = null
-                        state.update { it.copy(snapshot = snapshot, loading = false, pending = pending?.text,
+                        state.update { it.copy(snapshot = snapshot.preservingHistory(it.snapshot), loading = false, pending = pending?.text,
                             submitting = acknowledged != null,
                             unconfirmedAction = it.unconfirmedAction?.takeIf { action -> action == snapshot.pendingAction }) }
                     }
