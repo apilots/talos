@@ -5,7 +5,8 @@ import {fileURLToPath,pathToFileURL} from "node:url";
 import {app,WebContentsView,session,type BaseWindow,type DownloadItem,type Session} from "electron";
 import {trackInputs,release,type Send} from "./browser-input";
 import { BrowserFeedback, type InputFeedback } from "./browser-feedback";
-import type { AppProtocol } from "@talos/sdk-core";
+import { loadPersistedBrowserExtensions } from "./browser-import";
+import { AppProtocol, TalosApiError } from "@talos/sdk-core";
 import type {DesktopBrowserBounds,DesktopBrowserTab,DesktopBrowserState} from "@talos/sdk-app-server/desktop";
 export type WebsiteTab = {
   id: string;
@@ -23,16 +24,23 @@ export function checkedUrl(url:string):string {
   if(url!=="about:blank" && (!["http:","https:"].includes(parsed.protocol)||parsed.username||parsed.password))throw new Error("Unsupported browser URL.");
   return parsed.href;
 }
-function accountBrowserPartition(user: string): string {
-  return `persist:talos-browser-${createHash("sha256").update(user).digest("hex").slice(0, 32)}`;
+function browserAccountHash(user:string):string {
+  return createHash("sha256").update(user).digest("hex").slice(0,32);
+}
+export function browserAccountPartition(user:string):string {
+  return `persist:talos-browser-${browserAccountHash(user)}`;
 }
 export async function clearAccountBrowsingData(user: string): Promise<void> {
-  const browserSession = session.fromPartition(accountBrowserPartition(user));
+  const browserSession = session.fromPartition(browserAccountPartition(user));
   await browserSession.clearStorageData();
   await browserSession.clearCache();
 }
+export function browserAccountRoot(user:string):string {
+  const directory=path.join(app.getPath("userData"),"browser",browserAccountHash(user));
+  mkdirSync(directory,{recursive:true,mode:0o700});return directory;
+}
 export function downloadRoot(user:string):string {
-  const directory=path.join(app.getPath("userData"),"browser",createHash("sha256").update(user).digest("hex").slice(0,32),"downloads");
+  const directory=path.join(browserAccountRoot(user),"downloads");
   mkdirSync(directory,{recursive:true,mode:0o700});return directory;
 }
 export interface WebsitePreviewOptions {
@@ -65,10 +73,11 @@ export class WebsiteAccount {
   private readonly partition:string;
   error:string|null=null;
   private downloadSession:Session|undefined;
+  private extensionsReady:Promise<void>|undefined;
   private readonly downloads=new Map<DownloadItem,string>();
   private downloadPath:string|undefined;
   get downloadDirectory():string {return this.downloadPath??=downloadRoot(this.user);}
-  constructor(private readonly user:string,private readonly changed:(agentStart?: DesktopBrowserState["agentStart"])=>void=()=>{},private readonly platform:NodeJS.Platform=process.platform,private readonly preview?:WebsitePreviewOptions) {this.partition=preview?.partition??accountBrowserPartition(user);}
+  constructor(private readonly user:string,private readonly changed:(agentStart?: DesktopBrowserState["agentStart"])=>void=()=>{},private readonly platform:NodeJS.Platform=process.platform,private readonly preview?:WebsitePreviewOptions) {this.partition=preview?.partition??browserAccountPartition(user);}
   /** Record a turn only when a target exists. Renderer rebinds must respect manual collapse. */
   firstTarget({sessionId, turnId}: AppProtocol.AgentTurnRef) {
     if (this.lastPresentedTurn.get(sessionId) === turnId) return;
@@ -142,6 +151,12 @@ export class WebsiteAccount {
     if(!this.preview && this.downloadSession!==browserSession) {
       this.downloadSession?.removeListener("will-download",this.onDownload);
       browserSession.on("will-download",this.onDownload);this.downloadSession=browserSession;
+      if(typeof browserSession.extensions?.loadExtension==="function") {
+        const accountDir=path.join(app.getPath("userData"),"browser",browserAccountHash(this.user));
+        this.extensionsReady=loadPersistedBrowserExtensions(accountDir,browserSession).catch(error=>console.error("Browser extension reload failed",error));
+      } else {
+        this.extensionsReady=undefined;
+      }
     }
     browserSession.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
     const view=new WebContentsView({webPreferences:{partition:this.partition,sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false,focusOnNavigation:false,disableDialogs:true}});
@@ -181,6 +196,7 @@ export class WebsiteAccount {
     }catch{event.preventDefault();}};
     wc.on("will-navigate",navigation);wc.on("will-redirect",navigation);
     if (onCreated) onCreated(tab); else this.changed();
+    if (this.extensionsReady) await this.extensionsReady;
     check();await wc.loadURL(url==="about:blank"?homeUrl:this.checkedUrl(url));check();this.changed();return tab;
   }
   attach(window:BaseWindow|undefined):void {
@@ -225,9 +241,50 @@ export class WebsiteAccount {
     const tab=this.views.get(id);if(tab?.view){if(this.window && !this.window.isDestroyed())this.window.contentView.removeChildView(tab.view);tab.view.webContents.close({waitForBeforeUnload:false});this.views.delete(id);}
     this.changed();
   }
+  async fillCredential(tabId:string,credential:{originUrl:string;username:string;password:string}):Promise<boolean> {
+    const wc=this.views.get(tabId)?.view?.webContents;
+    if(!wc||wc.isDestroyed())throw new TalosApiError({code:AppProtocol.ErrorCode.InvalidRequest,message:"Unknown browser tab.",localization:null});
+    let currentOrigin:string,expectedOrigin:string;
+    try {
+      const current=new URL(wc.getURL()),expected=new URL(credential.originUrl);
+      if(!["http:","https:"].includes(current.protocol)||!["http:","https:"].includes(expected.protocol))throw new Error("Unsupported origin");
+      currentOrigin=current.origin;expectedOrigin=expected.origin;
+    } catch {
+      throw new TalosApiError({code:AppProtocol.ErrorCode.Conflict,message:"Current page does not match the saved credential origin.",localization:null});
+    }
+    if(currentOrigin!==expectedOrigin) {
+      throw new TalosApiError({code:AppProtocol.ErrorCode.Conflict,message:"Page origin changed before filling credentials.",localization:null});
+    }
+    const script=`((username, password) => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+      const setVal = (el, val) => {
+        if (!el) return;
+        if (setter) setter.call(el, val); else el.value = val;
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+      const isVisible = (el) => {
+        if (!el || el.disabled || el.readOnly) return false;
+        const style = window.getComputedStyle(el);
+        return style.display !== "none" && style.visibility !== "hidden";
+      };
+      const activeForm = document.activeElement instanceof HTMLElement ? document.activeElement.closest("form") : null;
+      const scope = activeForm || document;
+      const pwInputs = [...scope.querySelectorAll('input[type="password"]')].filter(isVisible);
+      const pwInput = pwInputs[0] || [...document.querySelectorAll('input[type="password"]')].filter(isVisible)[0];
+      if (!pwInput) return false;
+      const form = pwInput.closest("form") || document;
+      const candidates = [...form.querySelectorAll('input[type="email"], input[type="text"], input:not([type])')].filter(isVisible);
+      const userInput = candidates.find((el) => el !== pwInput && Boolean(el.compareDocumentPosition(pwInput) & Node.DOCUMENT_POSITION_FOLLOWING)) || candidates[0];
+      if (userInput && username) setVal(userInput, username);
+      setVal(pwInput, password);
+      return true;
+    })(${JSON.stringify(credential.username)}, ${JSON.stringify(credential.password)})`;
+    return Boolean(await wc.executeJavaScript(script, true));
+  }
   async releaseInputs():Promise<void> {for(const tab of this.views.values())await release(tab.send);}
   close():void {
-    this.attach(undefined);this.presentation=undefined;
+    this.attach(undefined);this.presentation=undefined;this.extensionsReady=undefined;
     this.downloadSession?.removeListener("will-download",this.onDownload);this.downloadSession=undefined;
     for(const [item,directory] of this.downloads) {
       this.downloads.delete(item);item.cancel();

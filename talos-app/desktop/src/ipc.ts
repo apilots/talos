@@ -10,6 +10,11 @@ export const TALOS_IPC = {
   updateChanged: "talos:update-changed",
   browserRequest: "talos:browser-workspace-request",
   browserState: "talos:browser-workspace-state",
+  browserImportListSources: "talos:browser-import-list-sources",
+  browserImportRun: "talos:browser-import-run",
+  browserImportQueryHistory: "talos:browser-import-query-history",
+  browserImportLookupPasswords: "talos:browser-import-lookup-passwords",
+  browserImportFillPassword: "talos:browser-import-fill-password",
   desktopFrame:"talos:desktop-frame",
   desktopFrameAck:"talos:desktop-frame-ack",
   connect: "talos:connect",
@@ -35,6 +40,7 @@ import type { TalosRuntimeState } from "@talos/sdk-app-server/desktop";
 export interface TalosDesktopBridge extends AppIconDesktopBridge, DesktopUpdateBridge {
   preview: import("@talos/sdk-app-server/desktop").DesktopPreviewBridge;
   browserWorkspace: import("@talos/sdk-app-server/desktop").DesktopBrowserBridge;
+  browserImport: import("@talos/sdk-app-server/desktop").DesktopBrowserImportBridge;
   onDesktopFrame(handler:(frame:AppProtocol.DesktopMediaFrame)=>void):()=>void;
   connect(): Promise<AppProtocol.ApiResponse<AppProtocol.InitializeResponse>>;
   invoke<T>(

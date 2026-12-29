@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "@/shared/i18n/setup";
-import { singleTimelineView } from "./fixtures/timeline";
+import { singleTimelineView, timelineView } from "./fixtures/timeline";
 
 describe("MessageTimelineBlock replay", () => {
   afterEach(() => {
@@ -58,12 +58,14 @@ describe("MessageTimelineBlock replay", () => {
       expect(container.querySelector(".markdown-body strong")?.textContent).toBe("answer");
     });
 
-    rerender(
-      singleTimelineView("timeline-session-1-message-1", false, [
-        processItem,
-        { ...responseItem, phase: "final_answer", status: "completed" },
-      ]),
-    );
+    expect(screen.queryByRole("button", { name: "Copy block" })).toBeNull();
+    const settledItem = { ...responseItem, phase: "final_answer", status: "completed" } as const;
+    rerender(singleTimelineView("timeline-session-1-message-1", true, [processItem, settledItem]));
+    expect(container.querySelector("[data-response-actions]")).toBeNull();
+    rerender(timelineView([{
+      kind: "timeline", id: "timeline-session-1-message-1", completedTurnId: "turn-1", live: false,
+      items: [processItem, settledItem],
+    }]));
 
     expect(container.querySelector('[data-timeline-item-key="timeline-session-1-message-1:answer-1"]')).toBe(committedResponse);
     expect(screen.queryByText("Final answer")).toBeNull();

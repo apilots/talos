@@ -16,7 +16,7 @@ interface MessageListProps {
   emptyTitle: string;
   emptyDetail: string;
   actions?: ReactNode;
-  renderTurnActions?: (turnId: string, standalone: boolean) => ReactNode;
+  renderTurnActions?: (turnId: string) => ReactNode;
   liveUpdatesPaused?: boolean;
   presentation?: "standard" | "agent";
 }
@@ -61,7 +61,6 @@ export function MessageList({
       {blocks.map((block, index) => {
         if (block.kind === "notice") return <SystemNotice key={block.id} notice={block.notice} occurredAt={block.occurredAt} />;
         if (block.kind === "timeline") {
-          const turnId = block.completedTurnId;
           return (
             <MessageTimelineBlock
               block={block}
@@ -72,7 +71,7 @@ export function MessageList({
               liveUpdatesPaused={liveUpdatesPaused}
               notHelpfulLabel={notHelpfulLabel}
               presentation={presentation}
-              renderResponseActions={turnId && renderTurnActions ? (standalone) => renderTurnActions(turnId, standalone) : undefined}
+              renderTurnActions={renderTurnActions}
               showWaitingIndicator={index >= lastUserIndex && !showingWaitStatus}
             />
           );
@@ -150,11 +149,8 @@ export function MessageList({
             copiedLabel={copiedBlockLabel}
             copyLabel={copyBlockLabel}
             copyText={copyText}
-            helpfulLabel={helpfulLabel}
             key={block.id}
-            notHelpfulLabel={notHelpfulLabel}
-            responseActionInset={block.kind === "assistant"}
-            variant={block.kind === "assistant" ? "response" : "hover"}
+            variant={block.kind === "assistant" ? "none" : "hover"}
           >
             <TextMessageBlock
               kind={block.kind}

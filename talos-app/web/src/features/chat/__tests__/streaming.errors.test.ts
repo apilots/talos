@@ -2,26 +2,33 @@ import { beforeEach, expect, it } from "vitest";
 import { AppProtocol } from "@talos/sdk-core";
 import { applyStreamEvent, buildBlocksFromHistorySnapshot } from "../stream-events";
 import { useAppStore } from "@/shared/store/app-store";
-import { executionMetrics, turnCompleted } from "./streaming-fixtures";
+import { baseEvent, historyTextItem, sessionHistory, turnCompleted } from "./streaming-fixtures";
 
 beforeEach(() => useAppStore.setState({ streams: {} }));
 
-it("retains the same public error in live state and historical timeline", () => {
+it.each([
+  [AppProtocol.ErrorCode.InternalError, false],
+  [AppProtocol.ErrorCode.Cancelled, false],
+  [AppProtocol.ErrorCode.Cancelled, true],
+] as const)("preserves errors without confirming an answer for %s (partial text %s)", (code, partial) => {
   const error: AppProtocol.ApiError = {
-    code: AppProtocol.ErrorCode.InternalError,
-    message: "The response stream ended before a terminal frame arrived.", localization: null,
+    code, message: "The response stream ended before a terminal frame arrived.", localization: null,
   };
-  const record = turnCompleted(1);
+  const history = sessionHistory(partial ? [historyTextItem("partial", "assistant_text", "final_answer", "Stopped here")] : []);
+  for (const data of history.data[0].result.result.messages) {
+    applyStreamEvent("sess-1", baseEvent({ type: "messageCompleted", data }, 1));
+  }
+  const record = turnCompleted(2);
   record.event.data.payload = { type: "turnFailed", data: { error, retryable: false } };
-  applyStreamEvent("sess-1", record);
-  const history = buildBlocksFromHistorySnapshot({ data: [{
-    automationInput: null,
-    precedingNotices: [], notices: [], identity: record.event.data.identity, completedEventSeq: 1, completedAt: 1,
-    result: { status: "failed", result: {
-      messages: [], metrics: executionMetrics(), failure: { error, retryable: false },
-    } },
-  }], nextCursor: null, lastStableEventId: record.eventId });
-  expect({ live: useAppStore.getState().streams["sess-1"].error,
-    history: history.blocks.filter((block) => block.kind === "timeline").map((block) => block.error),
-  }).toEqual({ live: error, history: [error] });
+  const failed = applyStreamEvent("sess-1", record);
+  if (!failed) throw new Error("Missing terminal Turn");
+  const live = useAppStore.getState().streams["sess-1"];
+  const restored = buildBlocksFromHistorySnapshot({ ...history, data: [failed] }).blocks;
+  expect(live.error).toEqual(error);
+  expect(restored.filter((block) => block.kind === "timeline").map((block) => block.error)).toEqual([error]);
+  for (const blocks of [live.blocks, restored]) {
+    const timeline = blocks.find((block) => block.kind === "timeline");
+    expect(timeline?.completedTurnId).toBeUndefined();
+    if (partial) expect(timeline?.items[0]).toMatchObject({ text: "Stopped here" });
+  }
 });

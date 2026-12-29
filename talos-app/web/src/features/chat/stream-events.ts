@@ -230,7 +230,7 @@ function buildTurnBlocks({ identity, messages, metrics, notices, precedingNotice
   }
   if (timeline) {
     timeline.metrics = metrics;
-    if (!live) timeline.completedTurnId = identity.turnId;
+    if (metrics.state === "completed") timeline.completedTurnId = identity.turnId;
     if (timeline.error || timeline.items.length > 0 || hasMetrics(metrics)) {
       blocks.push(timeline);
     }
@@ -240,7 +240,6 @@ function buildTurnBlocks({ identity, messages, metrics, notices, precedingNotice
         ? `timeline-${identity.sessionId}-${identity.turnId}-${segmentMessageId}`
         : `timeline-${identity.sessionId}-${identity.turnId}`,
       kind: "timeline",
-      ...(!live ? { completedTurnId: identity.turnId } : {}),
       items: [],
       metrics,
       live,
@@ -472,7 +471,7 @@ export function applyStreamEvent(
       markPendingInputCompleted(sessionId);
       completeTurnMetrics(sessionId, event.identity.turnId, "completed");
       state.setPendingUserAction(sessionId, undefined);
-      state.setTimelineLive(sessionId, false);
+      state.setTimelineLive(sessionId, false, event.identity.turnId);
       state.setSessionStatus(sessionId, undefined);
       state.setStreamMeta(sessionId, { isStreaming: false, connectionState: "idle" });
       clearEventAccumulator(sessionId);

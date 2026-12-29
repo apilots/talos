@@ -10,11 +10,10 @@ import { sessionPath } from "@/shared/api/session-route";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/shared/ui/DropdownMenu";
 
-export function ForkTurnAction({ sessionId, turnId, computerId, standalone = false }: {
+export function ForkTurnAction({ sessionId, turnId, computerId }: {
   sessionId: string;
   turnId: string;
   computerId?: string;
-  standalone?: boolean;
 }) {
   const { t } = useTranslation("chat");
   const navigate = useNavigate();
@@ -40,13 +39,7 @@ export function ForkTurnAction({ sessionId, turnId, computerId, standalone = fal
   });
 
   return <>
-    {standalone ? (
-      <button type="button" disabled={fork.isPending} onClick={branch}
-        className="inline-flex h-7 items-center gap-1.5 rounded-md px-1.5 text-xs text-muted/75 hover:bg-hover hover:text-ink">
-        {fork.isPending ? <LoaderCircle className="motion-safe:animate-spin" size={14} /> : <GitBranch size={14} />}
-        {t("forkTurn")}
-      </button>
-    ) : <DropdownMenu>
+    <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
           aria-label={t("turnMoreActions")}
@@ -62,7 +55,7 @@ export function ForkTurnAction({ sessionId, turnId, computerId, standalone = fal
           <GitBranch size={14} />{t("forkTurn")}
         </DropdownMenuItem>
       </DropdownMenuContent>
-    </DropdownMenu>}
+    </DropdownMenu>
     {fork.error ? <span className="text-xs text-muted" role="alert">{userVisibleErrorMessage(fork.error, t("forkTurnFailed"))}</span> : null}
   </>;
 }

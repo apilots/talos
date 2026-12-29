@@ -17,6 +17,7 @@ import {
   useServerConfigEditor,
 } from "../provider-config/SettingsProviderConfigPrimitives";
 import { SettingsConfirmDialog, SettingsSwitch } from "../SettingsRowControls";
+import { BrowserImportButton } from "./BrowserImportButton";
 
 export function BrowserPreferencesCard({
   canManageConfig,
@@ -80,6 +81,7 @@ export function BrowserPreferencesCard({
     <section className="space-y-3">
       <div className="flex items-center justify-between gap-3">
         <h3 className="text-sm font-semibold text-ink">{t("settings:browserPanel.preferencesHeading")}</h3>
+        {isLocalDesktop && canManageConfig ? <BrowserImportButton /> : null}
       </div>
 
       {query.isLoading ? (
