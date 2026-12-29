@@ -1,7 +1,8 @@
 import { useEffect, useMemo } from "react";
+import { createClientRequestId } from "@/shared/api/request-id";
 import { sessionReadErrorMessage } from "../session-read";
 import { useTranslation } from "react-i18next";
-import { apiErrorMessage } from "@/shared/i18n/apiErrorMessage";
+import { apiErrorMessage, userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
 
 import { useSessionBlocks } from "./useSessionBlocks";
@@ -12,7 +13,6 @@ import {
   useSessionHistoryQuery,
 } from "./useChatQueries";
 import {
-  isLiveRecoverableActiveTurn,
   useChatSessionTimelineLifecycle,
 } from "./useChatSessionTimelineLifecycle";
 import { createInitialTurnRequest, submitTurnInput } from "../api";
@@ -37,6 +37,7 @@ export function useChatSession(
   serverMessageCount?: number,
   sendPolicy: AppProtocol.SessionMessageSendPolicy = "queue",
   dynamicInput = true,
+  delegatedRequestId?: string,
 ) {
   const { t } = useTranslation("errors");
   const scope = useProductScope();
@@ -59,6 +60,7 @@ export function useChatSession(
     contextCompaction,
     retryTimeline,
     restartTimeline,
+    remoteActiveTurnId,
     setCompactionObservationActive,
   } = useChatSessionTimelineLifecycle({
     activeTurnQuery,
@@ -68,6 +70,7 @@ export function useChatSession(
     sessionAvailable,
     streamState,
   });
+  const compacting = Boolean(activeContextCompaction(streamState));
   const pendingInput = streamState?.pendingInput;
   const pendingInputServerMessageId = streamState?.pendingInput?.serverMessageId;
   const {
@@ -77,23 +80,25 @@ export function useChatSession(
     sendMutation,
     sendText: streamText,
     stopResponse,
+    requestStopError,
     canRetryResponse,
   } =
     useSessionStreaming(sessionId);
-  const blocks = useSessionBlocks({
+  const { blocks, pendingRequestId } = useSessionBlocks({
+    delegatedRequestId,
+    isCancelling,
     sessionId,
     streamState,
     sessionHistory: sessionHistoryQuery.data,
   });
+  const isResponding = isStreaming || Boolean(pendingRequestId);
   const inputHistory = useMemo(
     () => buildSessionInputHistory(sessionHistoryQuery.data, pendingInput),
     [pendingInput, sessionHistoryQuery.data],
   );
   const activeTurnId = streamState?.isStreaming
     ? streamState.activeTurnId
-    : isLiveRecoverableActiveTurn(activeTurn?.state)
-      ? activeTurn?.identity.turnId
-      : undefined;
+    : remoteActiveTurnId;
 
   useEffect(() => {
     const error = activeTurnQuery.error;
@@ -166,20 +171,7 @@ export function useChatSession(
     if (!retryAdmission && (activeTurnId || isStreaming)) {
       return messageQueue.add(buildQueuedInput(content, options)).then(() => undefined);
     }
-    const request = options
-      ? createInitialTurnRequest(
-          sessionId,
-          content,
-          {
-            ...(options.nodeId ? { nodeId: options.nodeId } : {}),
-            fileIds,
-            skillSelection: options.skillSelection,
-            modelSelection: options.modelSelection,
-            project: options.project,
-            userPermissionMode: options.userPermissionMode,
-          },
-        )
-      : undefined;
+    const request = options ? createInitialTurnRequest(sessionId, content, { ...options, gitPlacement: undefined }) : undefined;
     return streamText(content, request);
   };
 
@@ -200,42 +192,57 @@ export function useChatSession(
       if (!retryAdmission && activeContextCompaction(stream)) {
         throw new TalosApiError({ code: AppProtocol.ErrorCode.Conflict, message: "Context is compacting. Wait for it to finish before sending.", localization: null });
       }
-      if (!retryAdmission && (activeTurnId || isStreaming)) {
-        if (options?.gitPlacement) {
-          throw new TalosApiError({ code: AppProtocol.ErrorCode.ActiveTurnRunning, message: "Wait for the current Turn before changing the Git checkout.", localization: null });
-        }
-        const input = buildQueuedInput(text, options);
-        if (
-          activeTurnId && !isCancelling && !streamState?.pendingUserAction &&
-          (streamState?.isStreaming || activeTurn?.state === "running") &&
-          dynamicInput && !options?.skillSelection && sendPolicy === "steer"
-        ) {
+      const running = !retryAdmission && Boolean(activeTurnId || isStreaming);
+      if (running && options?.gitPlacement) {
+        throw new TalosApiError({ code: AppProtocol.ErrorCode.ActiveTurnRunning, message: "Wait for the current Turn before changing the Git checkout.", localization: null });
+      }
+      const input = buildQueuedInput(text, options);
+      const body = JSON.stringify(input);
+      const saved = useAppStore.getState().composerRequests[draftKey];
+      // A lost receipt can outlive the original Turn. Reconcile it before routing a fresh send.
+      const retry = saved?.sessionId === sessionId && saved.turnId && saved.body === body && !options?.gitPlacement
+        ? saved : undefined;
+      const canSteer = running && !isCancelling && !streamState?.pendingUserAction &&
+        (streamState?.isStreaming || activeTurn?.state === "running") &&
+        dynamicInput && !options?.skillSelection && sendPolicy === "steer";
+      const turnId = retry?.turnId ?? (canSteer ? activeTurnId : undefined);
+      if (turnId) {
+        const requestId = retry?.requestId ?? createClientRequestId();
+        const release = () => {
+          const state = useAppStore.getState();
+          if (state.composerRequests[draftKey]?.requestId === requestId) state.saveComposerRequest(draftKey);
+        };
+        useAppStore.getState().saveComposerRequest(draftKey, { sessionId, turnId, body, requestId });
+        try {
           await submitTurnInput({
-            identity: { sessionId, turnId: activeTurnId },
+            identity: { sessionId, turnId },
             input: { type: "message", input },
-            clientRequestId: null,
+            clientRequestId: requestId,
           });
-        } else {
-          await messageQueue.add(input);
+          release();
+          if (useAppStore.getState().composerDrafts[draftKey] === draft) setDraft("");
+          return;
+        } catch (error) {
+          // Keep the original identity for ambiguous failures. A retry never targets a different Turn.
+          if (!(error instanceof TalosApiError)) throw error;
+          const code = AppProtocol.ErrorCode;
+          if (error.code === code.Timeout || error.code === code.ServiceUnavailable || error.code === code.InternalError) throw error;
+          release();
+          if (error.code !== code.ResourceNotFound) throw error;
+          const active = await activeTurnQuery.refetch();
+          if (!active.isSuccess || active.data.activeTurn !== null) throw error;
+          const history = await sessionHistoryQuery.refetch();
+          const last = history.data?.data.at(-1);
+          if (!history.isSuccess || last?.identity.turnId !== turnId ||
+              last.identity.sessionId !== sessionId || last.result.status !== "completed" ||
+              last.completedEventSeq !== active.data.lastCompletedEventSeq) throw error;
         }
+      } else if (running) {
+        await messageQueue.add(input);
         if (useAppStore.getState().composerDrafts[draftKey] === draft) setDraft("");
         return;
       }
-      const request = options
-        ? createInitialTurnRequest(
-            sessionId,
-            text,
-            {
-              ...(options.nodeId ? { nodeId: options.nodeId } : {}),
-              fileIds,
-              skillSelection: options.skillSelection,
-              modelSelection: options.modelSelection,
-              project: options.project,
-              gitPlacement: options.gitPlacement,
-              userPermissionMode: options.userPermissionMode,
-            },
-          )
-        : undefined;
+      const request = options ? createInitialTurnRequest(sessionId, text, options) : undefined;
       return sendMutation.mutateAsync({ text, request }).then(() => {
         // A rejected admission keeps the original draft and one-shot Skill mode.
         if (useAppStore.getState().composerDrafts[draftKey] === draft) setDraft("");
@@ -245,8 +252,14 @@ export function useChatSession(
     restartTimeline,
     retryResponse,
     canRetryResponse,
-    stopResponse: () => activeTurnId ? stopResponse(activeTurnId) : Promise.resolve(),
-    isStreaming,
+    stopResponse: () => {
+      // During admission the new turn has no ID yet. Never stop an older request in its place.
+      const stopping = activeTurnId ? stopResponse(activeTurnId)
+        : !isStreaming && pendingRequestId ? stopResponse(pendingRequestId, "request") : undefined;
+      // The timeline displays both stream errors and request-specific stop errors.
+      return stopping?.catch(() => undefined) ?? Promise.resolve();
+    },
+    isStreaming: isResponding,
     isCancelling,
     contextCompaction,
     setCompactionObservationActive,
@@ -255,8 +268,8 @@ export function useChatSession(
     messageQueue: {
       ...messageQueue,
       activeTurnId,
-      canStart: !isStreaming && !activeTurnId && !streamState?.pendingUserAction,
-      canSteer: dynamicInput && !streamState?.pendingUserAction && activeTurn?.state !== "waitingForInput",
+      canStart: !compacting && !isResponding && !activeTurnId && !streamState?.pendingUserAction,
+      canSteer: dynamicInput && !compacting && !streamState?.pendingUserAction && activeTurn?.state !== "waitingForInput",
       start: async (messageId?: string) => {
         const response = await messageQueue.start(messageId);
         await activeTurnQuery.refetch();
@@ -268,7 +281,10 @@ export function useChatSession(
     showReconnectControls: Boolean(activeTurnReadError) || (streamState?.showReconnectControls ?? false),
     streamError: activeTurnReadError
       ? sessionReadErrorMessage(activeTurnReadError, t("activeTurnFailed"))
-      : streamState?.error ? apiErrorMessage(streamState.error) : undefined,
+      : streamState?.error ? apiErrorMessage(streamState.error)
+      : requestStopError && (requestStopError.requestId === pendingRequestId ||
+        (requestStopError.error instanceof TalosApiError && requestStopError.error.code === AppProtocol.ErrorCode.RunCleanupUnconfirmed))
+        ? userVisibleErrorMessage(requestStopError.error, t("agents:stopFailed")) : undefined,
     sessionHistoryQuery,
   };
 }

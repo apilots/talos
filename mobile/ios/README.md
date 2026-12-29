@@ -8,7 +8,7 @@ are included. Both app configurations target device families 1 and 2.
 Select the destination in Xcode. No device-family override is required.
 
 Read the [shared standard](../STANDARD.md), [SDK contract](../contracts/README.md)
-and [delivery gates](../../spec/feat-073-talos-mobile/design.md) first.
+and [delivery gates](../../spec/feat-074-talos-mobile/design.md) first.
 
 See the [V8 feature checklist](V8_COVERAGE.md) for per-flow gaps and acceptance targets.
 

@@ -2,7 +2,7 @@
 
 Applies to iOS, Android and HarmonyOS. This is the shared review checklist.
 A row defines the behavior to verify when that feature ships. Delivery order
-and unresolved dependencies are in [feat-073](../spec/feat-073-talos-mobile/design.md).
+and unresolved dependencies are in [feat-074](../spec/feat-074-talos-mobile/design.md).
 
 ## Interaction and ownership
 

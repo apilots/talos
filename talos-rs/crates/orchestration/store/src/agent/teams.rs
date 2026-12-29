@@ -136,7 +136,7 @@ async fn read_saved_state_in(
 ) -> TalosResult<Option<SavedAgentState>> {
     let rows = transaction
         .query(
-            "SELECT shape, color, file_id, model_selection, revision, created_at, updated_at, team_id, role
+            "SELECT shape, color, material, file_id, model_selection, revision, created_at, updated_at, team_id, role
              FROM agents
              WHERE agent_id = ? AND retired = 0 AND system = 0
                AND user_id = ? AND revision > 0",
@@ -413,7 +413,7 @@ pub(super) async fn retire_in(
         }
     }
     transaction.execute("UPDATE agents SET retired=1,name='',description='',user_id='',team_id=NULL,
-            role=NULL,shape=NULL,color=NULL,file_id=NULL,model_selection=NULL,revision=0,updated_at=0
+            role=NULL,shape=NULL,color=NULL,material=NULL,file_id=NULL,model_selection=NULL,revision=0,updated_at=0
             WHERE agent_id=? AND retired=0", &[agent_id]).await?;
     Ok(())
 }

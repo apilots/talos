@@ -15,7 +15,8 @@ use talos_agent::{
 use talos_agent_api::{
     AgentAssistantText, AgentAssistantTextPhase, AgentEventPayload, AgentMessageBlockContent,
     AgentPendingInput, AgentTurnRef, AgentUserContent, AgentUserInput, SubmitTurnInput,
-    SubmitTurnInputRequest, TimelineEventPayload,
+    SubmitTurnInputRequest, TimelineEventPayload, WithdrawTurnInputOutcome,
+    WithdrawTurnInputRequest,
 };
 use talos_agent_kernel::{
     EventAuthor, ExecutionBranch, KernelMemoryProgressStore, KernelSessionArtifactStore,
@@ -745,17 +746,24 @@ async fn wait_for_action(
 
 #[tokio::test]
 async fn kernel_provider_keeps_streaming_while_live_input_waits_for_a_safe_boundary() {
+    for keyed in [false, true] {
+        check_streaming_input(keyed).await;
+    }
+}
+
+async fn check_streaming_input(keyed: bool) {
     let temp_dir = tempfile::tempdir().unwrap();
     let stream_started = Arc::new(Notify::new());
     let stream_release = Arc::new(Notify::new());
     let llm = Arc::new(TextProvider {
         first_stream_started: Some(stream_started.clone()),
+        requests: Some(Mutex::default()),
         first_stream_release: Some(stream_release.clone()),
         ..Default::default()
     });
     let provider = provider_with_llm(
         temp_dir.path(),
-        llm,
+        llm.clone(),
         Arc::new(FileKernelSessionArtifactStore),
     );
     let service = test_service(temp_dir.path(), provider).await;
@@ -766,20 +774,8 @@ async fn kernel_provider_keeps_streaming_while_live_input_waits_for_a_safe_bound
             &actor,
             SessionSource::http(),
             StartTurnRequest {
-                provider_kind: Some(AgentProviderKind::Kernel),
-                git_placement: None,
-                node_id: None,
-                session_id: "session-1".to_string(),
-                input: AgentUserInput {
-                    content: vec![AgentUserContent::Text {
-                        text: "hello".to_string(),
-                    }],
-                },
-                model_selection: None,
                 user_permission_mode: Some(UserPermissionMode::FullAccess),
-                project_id: None,
-                current_directory: None,
-                client_request_id: None,
+                ..crate::assembly::runtime_tests::start_turn_request("session-1", "hello")
             },
             None,
         )
@@ -808,23 +804,37 @@ async fn kernel_provider_keeps_streaming_while_live_input_waits_for_a_safe_bound
     .await
     .expect("stream delta should be visible in timeline");
 
-    let steer = service
-        .submit_turn_input(
+    let identity = AgentTurnRef::new("session-1", &started.turn_id);
+    let submit = |text: &str| {
+        service.submit_turn_input(
             &actor,
             SubmitTurnInputRequest {
-                identity: AgentTurnRef::new("session-1", &started.turn_id),
+                identity: identity.clone(),
                 input: SubmitTurnInput::Message {
                     input: AgentUserInput {
-                        content: vec![AgentUserContent::Text {
-                            text: "steer".to_string(),
-                        }],
+                        content: vec![AgentUserContent::Text { text: text.into() }],
                     },
                 },
-                client_request_id: None,
+                client_request_id: keyed.then(|| text.to_owned()),
             },
         )
-        .await
-        .unwrap();
+    };
+    let steer = submit("steer").await.unwrap();
+    if keyed {
+        let discard = submit("discard").await.unwrap();
+        let receipt = service
+            .withdraw_turn_input(
+                &actor,
+                WithdrawTurnInputRequest {
+                    identity: identity.clone(),
+                    message_id: discard.message_id,
+                    client_request_id: "withdraw".into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(receipt.outcome, WithdrawTurnInputOutcome::Withdrawn);
+    }
     stream_release.notify_one();
 
     wait_for_handoff(&service, &actor, "session-1", &started.turn_id).await;
@@ -836,38 +846,43 @@ async fn kernel_provider_keeps_streaming_while_live_input_waits_for_a_safe_bound
             _ => None,
         })
         .collect();
-    let final_text = messages
-        .iter()
-        .flat_map(|message| &message.blocks)
-        .filter_map(|block| match &block.content {
-            AgentMessageBlockContent::AssistantText(AgentAssistantText {
-                phase: AgentAssistantTextPhase::FinalAnswer,
-                text,
-            }) => Some(text.as_str()),
-            _ => None,
-        })
-        .next_back();
-    assert_eq!(final_text, Some("provider answer"));
     let steer_position = messages
         .iter()
-        .position(|message| message.message_id == steer.message_id)
+        .position(|m| m.message_id == steer.message_id)
         .unwrap();
-    let answer_position = messages
+    let (answer_position, answer) = messages
         .iter()
-        .rposition(|message| {
-            message.blocks.iter().any(|block| {
-                matches!(
-                    &block.content,
-                    AgentMessageBlockContent::AssistantText(text)
-                        if text.phase == AgentAssistantTextPhase::FinalAnswer
-                )
-            })
+        .enumerate()
+        .rev()
+        .find_map(|(pos, message)| {
+            message
+                .blocks
+                .iter()
+                .rev()
+                .find_map(|block| match &block.content {
+                    AgentMessageBlockContent::AssistantText(AgentAssistantText {
+                        phase: AgentAssistantTextPhase::FinalAnswer,
+                        text,
+                    }) => Some((pos, text.as_str())),
+                    _ => None,
+                })
         })
         .unwrap();
-    assert!(
-        answer_position > steer_position,
-        "the response to live input must follow it in canonical history"
-    );
+    assert_eq!(answer, "provider answer");
+    assert!(answer_position > steer_position);
+    if keyed {
+        let requests = llm.requests.as_ref().unwrap().lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        let prompt: Vec<_> = requests[1]
+            .messages
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect();
+        assert!(prompt.ends_with(&[&"x".repeat(300), "steer"]));
+        assert!(!prompt.contains(&"discard"));
+        assert!(messages[..steer_position].iter().any(|m| m.blocks.iter().any(|b|
+            matches!(&b.content, AgentMessageBlockContent::AssistantText(t) if t.text == "x".repeat(300)))));
+    }
 }
 
 #[tokio::test]

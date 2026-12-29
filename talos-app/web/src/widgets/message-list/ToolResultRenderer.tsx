@@ -126,15 +126,18 @@ function buildSubagentModel(
         `turn: ${result.result.turn.turnId}`,
       );
       break;
-    case "sendMessage":
-      summary = `Message accepted by ${result.result.subagent.path}`;
+    case "sendMessage": {
+      const { subagent, turn, providerKind, boundAgentId } = result.result;
+      const toParent = turn.sessionId === subagent.parent.sessionId;
+      summary = toParent ? "Sent message to parent" : `Message accepted by ${subagent.path}`;
       lines.push(
-        `agent: ${result.result.subagent.path}`,
-        ...subagentIdentityLines(result.result.providerKind, result.result.boundAgentId),
-        `session: ${result.result.subagent.sessionId}`,
-        `turn: ${result.result.turn.turnId}`,
+        toParent ? `from: ${subagent.path}` : `agent: ${subagent.path}`,
+        ...subagentIdentityLines(providerKind, boundAgentId),
+        `session: ${turn.sessionId}`,
+        `turn: ${turn.turnId}`,
       );
       break;
+    }
     case "waitAgent":
     case "interruptAgent":
     case "followupTask":

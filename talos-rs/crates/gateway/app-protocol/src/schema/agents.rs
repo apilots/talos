@@ -16,6 +16,7 @@ fn declarations() -> Vec<(String, String)> {
         talos_types::AgentProviderListResponse,
         talos_types::AgentAvatarShape,
         talos_types::AgentAvatarColor,
+        talos_types::AgentAvatarMaterial,
         talos_types::AgentAvatar,
         talos_types::AgentDefinitionInfo,
         talos_types::AgentMetadata,

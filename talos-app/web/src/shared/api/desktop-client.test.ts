@@ -48,7 +48,9 @@ describe("createDesktopTalosClient", () => {
 
     await client.turns.input(request);
 
-    expect(calls).toEqual([{ method: "turn/input", params: request }]);
+    const withdrawal = { identity: request.identity, messageId: "message-1", clientRequestId: "withdraw-1" };
+    await client.turns.withdrawInput(withdrawal);
+    expect(calls).toEqual([{ method: "turn/input", params: request }, { method: "turn/withdrawInput", params: withdrawal }]);
   });
 
   it("forwards request-object params without nesting session and project ids", async () => {

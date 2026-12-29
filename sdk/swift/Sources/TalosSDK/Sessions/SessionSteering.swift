@@ -38,8 +38,7 @@ extension GatewayClient: SteeringServing {
               !WireMessage.isSubagentReport(messageID) else { throw ServiceError.invalidRequest }
         let identity = TurnIdentity(sessionId: sessionID, turnId: turnID)
         let request = Request(identity: identity, messageId: messageID, clientRequestId: requestID)
-        let route = GatewayRoute("POST", "/v1/turns/input/withdraw", .json, .computer)
-        let receipt: Receipt = try Self.decode(try await http.request(route, body: JSONEncoder().encode(request)))
+        let receipt: Receipt = try Self.decode(try await http.request(.turnWithdrawInput, body: JSONEncoder().encode(request)))
         guard receipt.identity == identity, receipt.messageId == messageID else { throw ServiceError.invalidResponse }
         return receipt.outcome
     }

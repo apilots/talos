@@ -5,6 +5,33 @@ use ts_rs::TS;
 
 use crate::AgentUserInput;
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WithdrawTurnInputRequest {
+    pub identity: AgentTurnRef,
+    pub message_id: String,
+    pub client_request_id: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum WithdrawTurnInputOutcome {
+    Withdrawn,
+    AlreadyWithdrawn,
+    AlreadyDelivered,
+    TurnEnded,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WithdrawTurnInputResponse {
+    pub identity: AgentTurnRef,
+    pub message_id: String,
+    #[ts(type = "number")]
+    pub revision: i64,
+    pub outcome: WithdrawTurnInputOutcome,
+}
+
 /// Typed input accepted by one exact nonterminal Turn.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema, TS)]
 #[serde(

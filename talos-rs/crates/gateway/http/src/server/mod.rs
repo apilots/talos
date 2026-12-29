@@ -73,6 +73,7 @@ use self::message_queue::{
 };
 use self::messages::{
     interrupt_turn_handler, retry_turn_handler, start_turn_handler, submit_turn_input_handler,
+    withdraw_turn_input_handler,
 };
 use self::misc::{
     get_config_handler, get_llm_handler, health_handler, list_models_handler, put_config_handler,
@@ -399,6 +400,10 @@ impl HttpServer {
             .route("/v1/turns/retry", post(retry_turn_handler))
             .route("/v1/turns/interrupt", post(interrupt_turn_handler))
             .route("/v1/turns/input", post(submit_turn_input_handler))
+            .route(
+                "/v1/turns/input/withdraw",
+                post(withdraw_turn_input_handler),
+            )
             .route("/v1/message-queue/add", post(add_queued_message_handler))
             .route(
                 "/v1/automation/read",

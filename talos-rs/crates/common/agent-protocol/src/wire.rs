@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 pub struct AgentPresentation {
     pub shape: String,
     pub color: String,
+    #[serde(default)]
+    pub material: Option<String>,
     pub file_id: String,
     pub model_selection: Option<talos_types::ModelSelection>,
     pub revision: u64,

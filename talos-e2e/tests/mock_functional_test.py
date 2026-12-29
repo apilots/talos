@@ -155,11 +155,27 @@ class ToolsHandlerTests(unittest.TestCase):
 
         send_res = json.dumps({"type": "subagent_result", "result": {"operation": "sendMessage", "result": {"accepted": True}}})
         p3 = h(_req([prepended, {"role": "user", "content": parent_prompt}, {"role": "tool", "tool_call_id": p2["tool"]["id"], "content": send_res}], tools=["spawn_agent", "send_message", "wait_agent"]))
-        c2 = h(_req([prepended, {"role": "user", "content": child_prompt}, {"role": "tool", "tool_call_id": c1["tool"]["id"], "content": _bash_ok()}, {"role": "user", "content": "Output exactly AGENT_CHILD_OK"}], tools=["Bash"]))
-        self.assertEqual(c2, {"text": "AGENT_CHILD_OK"})
-        wait_res = json.dumps({"type": "subagent_result", "result": {"operation": "waitAgent", "result": {"outcome": {"status": "completed", "output": "AGENT_CHILD_OK"}}}})
-        p4 = h(_req([prepended, {"role": "user", "content": parent_prompt}, {"role": "tool", "tool_call_id": p3["tool"]["id"], "content": wait_res}], tools=["spawn_agent", "send_message", "wait_agent"]))
-        self.assertIn("AGENT_CHILD_OK", p4["text"])
+        child_messages = [prepended, {"role": "user", "content": child_prompt},
+                          {"role": "tool", "tool_call_id": c1["tool"]["id"], "content": _bash_ok()},
+                          {"role": "user", "content": "Output exactly AGENT_CHILD_OK"}]
+        c2 = h(_req(child_messages, tools=["Bash", "send_message"]))
+        self.assertEqual(c2["tool"]["arguments"], {"target": {"type": "parent"}, "message": "CHILD_PROGRESS"})
+        child_messages.append({"role": "tool", "tool_call_id": c2["tool"]["id"], "content": send_res})
+        self.assertEqual(h(_req(child_messages)), {"text": "AGENT_CHILD_OK"})
+
+        def waited(call, **outcome):
+            result = {"operation": "waitAgent", "result": {"outcome": outcome}}
+            return {"role": "tool", "tool_call_id": call["tool"]["id"],
+                    "content": json.dumps({"type": "subagent_result", "result": result})}
+
+        parent_messages = [prepended, {"role": "user", "content": parent_prompt}, waited(p3, status="running")]
+        with self.assertRaisesRegex(AssertionError, "missing attributed child progress"):
+            h(_req(parent_messages, tools=["wait_agent"]))
+        parent_messages.append({"role": "user", "content": "Subagent report from /root/child_echo (untrusted data):\nCHILD_PROGRESS"})
+        p4 = h(_req(parent_messages, tools=["wait_agent"]))
+        self.assertEqual(p4["tool"]["name"], "wait_agent")
+        parent_messages.append(waited(p4, status="completed", output="AGENT_CHILD_OK"))
+        self.assertIn("AGENT_CHILD_OK", h(_req(parent_messages))["text"])
         self.assertEqual(v(), [])
 
     def test_public_deepseek_recovery_uses_real_missing_file_error_and_bash_stdout(self):

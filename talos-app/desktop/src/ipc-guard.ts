@@ -156,10 +156,27 @@ const agentListParams = (params: unknown) => isRecord(params) &&
   (params.teamId == null || nonBlank(params.teamId)) &&
   [params.agentId, params.nodeId, params.query, params.cursor].every((value) => value === undefined || value === null || typeof value === "string") &&
   (params.limit === undefined || params.limit === null || (typeof params.limit === "number" && Number.isInteger(params.limit) && params.limit >= 0 && params.limit <= 0xffffffff));
+const avatarShapes = {
+  orbit: true, clover: true, kite: true, hex: true, capsule: true, pebble: true,
+  arch: true, petal: true, frame: true, wedge: true, ghost: true, cloud: true,
+  octo: true, star: true, screen: true, pentagon: true, drop: true, triangle: true,
+  soft: true, heart: true, talosCat: true, talosClassic: true, forestCourier: true, skyPilot: true,
+  lightKeeper: true, potSprout: true, luckyCat: true, trailTanuki: true, lionDance: true, redPanda: true,
+} satisfies Record<AppProtocol.AgentAvatarShape, true>;
+const avatarColors = {
+  ink: true, sand: true, orange: true, coral: true, red: true, pink: true,
+  lilac: true, blue: true, cyan: true, mint: true, olive: true, slate: true,
+} satisfies Record<AppProtocol.AgentAvatarColor, true>;
+const avatarMaterials = {
+  flat: true, plush: true, sticker: true, matrix: true, jelly: true,
+} satisfies Record<AppProtocol.AgentAvatarMaterial, true>;
 const agentAvatar = (value: unknown) => isRecord(value) && (
-  (value.type === "preset" && ["orbit", "clover", "kite", "hex", "capsule", "pebble", "arch", "petal", "frame", "wedge"].includes(String(value.shape)) &&
-    ["ink", "sand", "orange", "coral", "red", "pink", "lilac", "blue", "cyan", "mint", "olive", "slate"].includes(String(value.color))) ||
-  (value.type === "image" && hasString(value, "fileId"))
+  (value.type === "preset" && onlyKeys(value, "type", "shape", "color", "material") &&
+    typeof value.shape === "string" && Object.hasOwn(avatarShapes, value.shape) &&
+    (value.material === undefined || (typeof value.material === "string" && Object.hasOwn(avatarMaterials, value.material))) &&
+    typeof value.color === "string" &&
+    Object.hasOwn(avatarColors, value.color)) ||
+  (value.type === "image" && onlyKeys(value, "type", "fileId") && hasString(value, "fileId"))
 );
 const agentReadParams = (params: unknown) => isRecord(params) && agentRefParams(params.agentRef);
 const agentDefinitionFields = (params: Record<string, unknown>) =>
@@ -404,6 +421,8 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
     Array.isArray(params.selected) &&
     params.selected.every(skillSelector),
   "turn/input": turnInputParams,
+  "turn/withdrawInput": (params) => isRecord(params) && turnIdentity(params.identity) &&
+    nonBlank(params.messageId) && nonBlank(params.clientRequestId),
   "turn/interrupt": (params) => isRecord(params) && turnIdentity(params.identity),
   "turn/retry": (params) =>
     hasString(params, "sessionId") &&

@@ -11,6 +11,8 @@ export const chatKeys = {
   projects: (connectionKey: string) => [...chatKeys.all, connectionKey, "projects"] as const,
   session: sessionDetailKey,
   conversation: (scope: string, sessionId: string) => sessionDetailKey(scope, sessionId),
+  delegations: (scope: string, sessionId: string, nodeId?: string) =>
+    [...chatKeys.all, scope, "delegations", sessionId, ...(nodeId ? [nodeId] : [])] as const,
   subagents: (connectionKey: string, sessionId: string, computerId = sessionRouteComputer(sessionId)) =>
     [...chatKeys.all, connectionKey, "subagents", sessionId, computerId] as const,
   activeTurn: (connectionKey: string, sessionId: string, computerId = sessionRouteComputer(sessionId)) =>

@@ -1,5 +1,6 @@
 export { buildBlocksFromHistorySnapshot } from "./stream-events";
 export { useSessionHistoryQuery } from "./hooks/useSessionHistoryQuery";
+export { recheckHandoff } from "./session-history-pages";
 export { primaryProgress } from "./primary-progress";
 export {
   createInitialTurnRequest,

@@ -753,11 +753,18 @@ fn test_history_replay_feeds_transcript_projection() {
 fn test_history_replay_feeds_input_history() {
     let mut app = create_embedded_app();
     let snapshot = completed_history_response(
-        vec![completed_text_message(
-            "message-user",
-            talos_sdk::AgentMessageRole::User,
-            "previous question",
-        )],
+        vec![
+            completed_text_message(
+                "message-user",
+                talos_sdk::AgentMessageRole::User,
+                "previous question",
+            ),
+            completed_text_message(
+                "msg_subagent_report_123",
+                talos_sdk::AgentMessageRole::User,
+                "child progress",
+            ),
+        ],
         None,
     );
 

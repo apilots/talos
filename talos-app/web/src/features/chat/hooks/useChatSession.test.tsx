@@ -2,7 +2,7 @@
 
 import { getChatSessionMocks, resetChatSessionMocks } from "./useChatSession.test-support";
 import { applyStreamEvent } from "../stream-events";
-import { contextCompactionStarted } from "../__tests__/streaming-fixtures";
+import { contextCompactionCompleted, contextCompactionStarted, primaryOutcome } from "../__tests__/streaming-fixtures";
 
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -15,6 +15,43 @@ const mocks = getChatSessionMocks();
 
 describe("useChatSession", () => {
   beforeEach(resetChatSessionMocks);
+
+  it("keeps the composer running between a handoff and a final reply without inventing an active turn", async () => {
+    const outcome = (seq: number, data: AppProtocol.PrimaryTurnOutcomeNotice) =>
+      applyStreamEvent("session-1", primaryOutcome(seq, data, "session-1"))!;
+    const { result, rerender } = renderHook((id?: string) => useChatSession("session-1", 1, "queue", true, id),
+      { initialProps: "request-1" as string | undefined });
+    expect(result.current.blocks.at(-1)).toMatchObject({ variant: "thinking" });
+    act(() => { mocks.turns = [outcome(1, { kind: "handoff", requestId: "request-1", agentIds: ["peer"] })]; });
+    rerender(undefined);
+    expect(result.current.isStreaming).toBe(true);
+    expect(result.current.activeTurnId).toBeUndefined();
+    expect(result.current.messageQueue.canStart).toBe(false);
+    mocks.isStreaming = true;
+    rerender();
+    await act(() => result.current.stopResponse());
+    expect(mocks.stopResponse).not.toHaveBeenCalled();
+
+    mocks.isStreaming = false;
+    mocks.activeTurn = { state: "running", identity: { sessionId: "session-1", turnId: "recovered" } };
+    rerender();
+    await act(() => result.current.stopResponse());
+    expect(mocks.stopResponse).toHaveBeenLastCalledWith("recovered");
+
+    // A recovered snapshot may still point to the completed handoff turn.
+    mocks.activeTurn = { state: "running", identity: { sessionId: "session-1", turnId: "turn-1" } };
+    rerender();
+    expect(result.current.activeTurnId).toBeUndefined();
+    await act(() => result.current.stopResponse());
+    expect(mocks.stopResponse).toHaveBeenLastCalledWith("request-1", "request");
+    expect(result.current.blocks.at(-1)).toMatchObject({ kind: "status", variant: "thinking" });
+    act(() => {
+      mocks.turns = [...mocks.turns, outcome(2, { kind: "reply", requestId: "request-1", agentIds: [], text: "Done" })];
+    });
+    rerender();
+    expect(result.current.isStreaming).toBe(false);
+    expect(result.current.blocks.at(-1)).toMatchObject({ kind: "timeline", items: [{ text: "Done" }] });
+  });
 
   it("starts the running Turn query while History is still loading and waits to subscribe", () => {
     mocks.historyLoaded = false;
@@ -210,20 +247,57 @@ describe("useChatSession", () => {
     expect(mocks.submitTurnInput).toHaveBeenCalledWith({
       identity: { sessionId: "session-1", turnId: "turn-1" },
       input: { type: "message", input: { content: [{ type: "text", text: "Use this now" }, { type: "file", fileId: "file-1" }] } },
-      clientRequestId: null,
+      clientRequestId: expect.stringMatching(/^req_/) as string,
     });
     expect(mocks.messageQueueAdd).toHaveBeenCalledTimes(1);
     expect(result.current.draft).toBe("");
   });
 
-  it("keeps the draft when the targeted Turn finishes before Steer is accepted", async () => {
+  it("replays a lost steering receipt after the target ends without opening another Turn", async () => {
     mocks.activeTurn = { state: "running", identity: { sessionId: "session-1", turnId: "turn-1" } };
-    const failure = { code: AppProtocol.ErrorCode.ResourceNotFound };
-    mocks.submitTurnInput.mockRejectedValue(failure);
+    mocks.submitTurnInput.mockRejectedValueOnce(new Error("Lost receipt"));
+    const first = renderHook(() => useChatSession("session-1", 1, "steer"));
+    act(() => first.result.current.setDraft("Sent once"));
+    await expect(first.result.current.sendTurn()).rejects.toThrow("Lost receipt");
+    first.unmount();
+    mocks.activeTurn = null;
     const { result } = renderHook(() => useChatSession("session-1", 1, "steer"));
-    act(() => result.current.setDraft("Keep this follow-up"));
-    await expect(result.current.sendTurn()).rejects.toBe(failure);
-    expect(result.current.draft).toBe("Keep this follow-up");
+    await act(() => result.current.sendTurn());
+    expect(mocks.submitTurnInput).toHaveBeenCalledTimes(2);
+    expect(mocks.submitTurnInput.mock.calls[1]).toEqual(mocks.submitTurnInput.mock.calls[0]);
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(result.current.draft).toBe("");
+  });
+
+  it.each([
+    { active: null, turnId: "turn-1", seq: 9, status: "completed", resend: true },
+    { active: "turn-2", turnId: "turn-1", seq: 9, status: "completed", resend: false },
+    { active: null, turnId: "turn-1", seq: 9, status: "failed", resend: false },
+    { active: null, turnId: "turn-2", seq: 9, status: "completed", resend: false },
+    { active: null, turnId: "turn-1", seq: 8, status: "completed", resend: false },
+  ])("routes a rejected Steer with active=$active and history=$turnId/$seq/$status", async ({ active, turnId, seq, status, resend }) => {
+    const sessionId = "session-1";
+    mocks.activeTurn = { state: "running", identity: { sessionId, turnId: "turn-1" } };
+    const failure = new TalosApiError({ code: AppProtocol.ErrorCode.ResourceNotFound, message: "Closed", localization: null });
+    mocks.submitTurnInput.mockRejectedValue(failure);
+    const activeTurn = active && { state: "running", identity: { sessionId, turnId: active } };
+    mocks.activeTurnRefetch.mockResolvedValueOnce({ isSuccess: true, data: { activeTurn, lastCompletedEventSeq: 9 } });
+    mocks.sessionHistoryRefetch.mockResolvedValueOnce({ isSuccess: true, data: { data: [
+      { identity: { sessionId, turnId }, completedEventSeq: seq, result: { status } },
+    ] } });
+    const { result } = renderHook(() => useChatSession(sessionId, 1, "steer"));
+    act(() => result.current.setDraft("Follow up"));
+    if (resend) {
+      mocks.send.mockResolvedValueOnce(undefined);
+      await act(() => result.current.sendTurn());
+      expect(mocks.send).toHaveBeenCalledExactlyOnceWith({ text: "Follow up", request: undefined });
+    } else {
+      await expect(result.current.sendTurn()).rejects.toBe(failure);
+      expect(result.current.draft).toBe("Follow up");
+      expect(mocks.send).not.toHaveBeenCalled();
+    }
+    expect(mocks.activeTurnRefetch).toHaveBeenCalledOnce();
+    expect(mocks.sessionHistoryRefetch).toHaveBeenCalledTimes(active ? 0 : 1);
     expect(mocks.messageQueueAdd).not.toHaveBeenCalled();
   });
 
@@ -251,6 +325,12 @@ describe("useChatSession", () => {
     mocks.messageQueueAdd.mockClear();
     const { result } = renderHook(() => useChatSession("session-1", 1));
     await expect(result.current.sendText("Keep this input")).rejects.toMatchObject({ code: AppProtocol.ErrorCode.Conflict });
+    expect(result.current.messageQueue.canSteer).toBe(false);
+    expect(result.current.messageQueue.canStart).toBe(false);
+    const done = contextCompactionCompleted("compact-1", 2, "applied", "Compaction complete");
+    done.event.data.identity.sessionId = "session-1";
+    act(() => { applyStreamEvent("session-1", done); });
+    expect(result.current.messageQueue.canSteer).toBe(true);
     expect(mocks.messageQueueAdd).not.toHaveBeenCalled();
     expect(mocks.send).not.toHaveBeenCalled();
   });

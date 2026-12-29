@@ -363,6 +363,7 @@ async fn tool_search_keeps_the_same_base_prompt_across_live_hot_and_cold_paths()
             Some(skill_options_from_config(&workspace, &config)),
             None,
             crate::test_run_tasks(),
+            None,
         )
         .await
         .unwrap()
@@ -714,6 +715,7 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
     let steer = crate::UserInput {
         text: "Keep this instruction after the answers.".to_string(),
         file_ids: vec!["report-image".into()],
+        ..Default::default()
     };
     let first = steer.clone();
     let initial = super::super::run_general_turn_with_resume(
@@ -783,6 +785,7 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
     let replay_steer = crate::UserInput {
         text: REPLAY_STEER.to_string(),
         file_ids: Vec::new(),
+        subagent_report: true,
     };
     let prepared = PreparedGeneralTurn {
         inputs: Some(inputs.clone()),
@@ -1055,8 +1058,8 @@ struct TestInputs {
 
 #[async_trait]
 impl crate::TurnInputs for TestInputs {
-    async fn take(&self, _: crate::InputBoundary) -> TalosResult<Vec<crate::UserInput>> {
-        Ok(std::mem::take(&mut *self.pending.lock().unwrap()))
+    async fn take(&self, _: crate::InputBoundary) -> TalosResult<(Vec<crate::UserInput>, bool)> {
+        Ok((std::mem::take(&mut *self.pending.lock().unwrap()), false))
     }
     async fn prepare(&self, input: crate::UserInput) -> TalosResult<crate::ActiveTurnInput> {
         self.prepared.lock().unwrap().push(input.clone());

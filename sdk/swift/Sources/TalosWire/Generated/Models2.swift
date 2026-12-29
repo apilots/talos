@@ -21,12 +21,12 @@ extension GatewaySchema {
         }
     }
     public indirect enum AgentAvatar: Codable, Sendable {
-        case preset(color: AgentAvatarColor, shape: AgentAvatarShape)
+        case preset(color: AgentAvatarColor, material: GatewayField<AgentAvatarMaterial> = .absent, shape: AgentAvatarShape)
         case image(fileId: String)
         public init(from decoder: Decoder) throws {
             let box = try decoder.container(keyedBy: WireKey.self)
             switch try box.decode(String.self, forKey: "type") {
-            case "preset": self = .preset(color: try box.decode(AgentAvatarColor.self, forKey: "color"), shape: try box.decode(AgentAvatarShape.self, forKey: "shape"))
+            case "preset": self = .preset(color: try box.decode(AgentAvatarColor.self, forKey: "color"), material: try box.decode(GatewayField<AgentAvatarMaterial>.self, forKey: "material"), shape: try box.decode(AgentAvatarShape.self, forKey: "shape"))
             case "image": self = .image(fileId: try box.decode(String.self, forKey: "fileId"))
             default: throw DecodingError.dataCorruptedError(forKey: "type", in: box, debugDescription: "Unknown AgentAvatar variant")
             }
@@ -34,10 +34,11 @@ extension GatewaySchema {
         public func encode(to encoder: Encoder) throws {
             var box = encoder.container(keyedBy: WireKey.self)
             switch self {
-            case .preset(let v0, let v1):
+            case .preset(let v0, let v1, let v2):
                 try box.encode("preset", forKey: "type")
                 try box.encode(v0, forKey: "color")
-                try box.encode(v1, forKey: "shape")
+                try box.encode(v1, forKey: "material")
+                try box.encode(v2, forKey: "shape")
             case .image(let v0):
                 try box.encode("image", forKey: "type")
                 try box.encode(v0, forKey: "fileId")
@@ -1216,15 +1217,17 @@ extension GatewaySchema {
         public var completedEventSeq: Int64
         public var identity: AgentTurnRef
         public var notices: [TimelineEvent]
+        public var pendingSteering: GatewayField<[AgentMessage]>
         public var precedingNotices: [TimelineEvent]
         public var result: AgentRunResult
         public var sessionInputs: GatewayField<[SessionHistoryInput]>
-        public init(automationInput: GatewayField<AutomationInputOrigin> = .absent, completedAt: Int64, completedEventSeq: Int64, identity: AgentTurnRef, notices: [TimelineEvent], precedingNotices: [TimelineEvent], result: AgentRunResult, sessionInputs: GatewayField<[SessionHistoryInput]> = .absent) {
+        public init(automationInput: GatewayField<AutomationInputOrigin> = .absent, completedAt: Int64, completedEventSeq: Int64, identity: AgentTurnRef, notices: [TimelineEvent], pendingSteering: GatewayField<[AgentMessage]> = .absent, precedingNotices: [TimelineEvent], result: AgentRunResult, sessionInputs: GatewayField<[SessionHistoryInput]> = .absent) {
             self.automationInput = automationInput
             self.completedAt = completedAt
             self.completedEventSeq = completedEventSeq
             self.identity = identity
             self.notices = notices
+            self.pendingSteering = pendingSteering
             self.precedingNotices = precedingNotices
             self.result = result
             self.sessionInputs = sessionInputs
@@ -1412,6 +1415,7 @@ extension GatewaySchema {
         case pendingConfirmation, active, cancelling, cancelled, completed, failed
     }
     public indirect enum SystemNoticeContent: Codable, Sendable {
+        case steeringWithdrawn(data: String)
         case text(data: String)
         case error(data: ApiError)
         case promptWarning(data: PromptWarningNotice)
@@ -1420,6 +1424,7 @@ extension GatewaySchema {
         public init(from decoder: Decoder) throws {
             let box = try decoder.container(keyedBy: WireKey.self)
             switch try box.decode(String.self, forKey: "type") {
+            case "steeringWithdrawn": self = .steeringWithdrawn(data: try box.decode(String.self, forKey: "data"))
             case "text": self = .text(data: try box.decode(String.self, forKey: "data"))
             case "error": self = .error(data: try box.decode(ApiError.self, forKey: "data"))
             case "promptWarning": self = .promptWarning(data: try box.decode(PromptWarningNotice.self, forKey: "data"))
@@ -1431,6 +1436,9 @@ extension GatewaySchema {
         public func encode(to encoder: Encoder) throws {
             var box = encoder.container(keyedBy: WireKey.self)
             switch self {
+            case .steeringWithdrawn(let v0):
+                try box.encode("steeringWithdrawn", forKey: "type")
+                try box.encode(v0, forKey: "data")
             case .text(let v0):
                 try box.encode("text", forKey: "type")
                 try box.encode(v0, forKey: "data")
@@ -1640,6 +1648,9 @@ extension GatewaySchema {
     }
     public enum UserType: String, Codable, Sendable {
         case free, plus, pro, max
+    }
+    public enum WithdrawTurnInputOutcome: String, Codable, Sendable {
+        case withdrawn, alreadyWithdrawn, alreadyDelivered, turnEnded
     }
     public struct WorkspaceDocReadResponse: Codable, Sendable {
         public var doc: WorkspaceDocInfo

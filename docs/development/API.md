@@ -49,6 +49,22 @@ effort uses that model's default. Invalid selections fail before child creation.
 The runtime advertises configured model identities and supported efforts in
 the tool description.
 
+Use `{"type":"directChild","name":"review"}` for a direct child or
+`{"type":"descendant","path":"/root/review/api"}` for a descendant by path.
+These targets work with `send_message`, `wait_agent`, `interrupt_agent` and
+`followup_task`.
+
+Subagents can also use `send_message` with `{"type":"parent"}`.
+The runtime resolves the immediate parent from the stored
+tree and delivers the report to its current running Turn. It never starts an
+idle parent. The report includes the sender's canonical path and is untrusted
+data. The Kernel treats the report as runtime context and does not expand
+skill mentions in it. Runtime-assigned message IDs beginning with
+`msg_subagent_report_` keep these entries visible in the transcript and out
+of the user's composer history. The acknowledgement's `turn` identifies the recipient, while `subagent`
+identifies the child. A report can wake `wait_agent` before the selected child
+finishes. Check the snapshot's outcome and wait again if needed.
+
 `session/subagents` and `GET /v1/sessions/{sessionId}/subagents` page through
 a primary session's descendants, active first. Each entry includes the child
 reference, effective model selection, status and status timestamp. The same

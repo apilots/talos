@@ -81,6 +81,7 @@ interface GatewayRpcResults {
   "turn/start": AppProtocol.StartTurnResponse;
   "turn/interrupt": AppProtocol.InterruptTurnResponse;
   "turn/input": AppProtocol.SubmitTurnInputResponse;
+  "turn/withdrawInput": AppProtocol.WithdrawTurnInputResponse;
   "turn/retry": AppProtocol.StartTurnResponse;
   "messageQueue/add": AppProtocol.MessageQueue;
   "messageQueue/list": AppProtocol.MessageQueue;
@@ -259,6 +260,7 @@ export const GATEWAY_HTTP_ROUTES = {
   "fs/directory/create": ["POST", "/v1/fs/directory", "json", "computer"],
   "turn/interrupt": ["POST", "/v1/turns/interrupt", "json"],
   "turn/input": ["POST", "/v1/turns/input", "json"],
+  "turn/withdrawInput": ["POST", "/v1/turns/input/withdraw", "json"],
   "messageQueue/add": ["POST", "/v1/message-queue/add", "json"],
   "messageQueue/list": ["POST", "/v1/message-queue/list", "json"],
   "messageQueue/update": ["POST", "/v1/message-queue/update", "json"],
@@ -605,6 +607,10 @@ export abstract class GeneratedGatewayClient {
 
   submitTurnInput(request: GatewayRpcMethodMap["turn/input"]["params"]) {
     return this.call("turn/input", request);
+  }
+
+  withdrawTurnInput(request: GatewayRpcMethodMap["turn/withdrawInput"]["params"]) {
+    return this.call("turn/withdrawInput", request);
   }
 
   retryTurn(request: GatewayRpcMethodMap["turn/retry"]["params"]) {

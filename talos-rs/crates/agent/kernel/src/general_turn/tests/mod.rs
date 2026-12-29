@@ -529,6 +529,7 @@ async fn prepare_general_turn(
         skill_options,
         None,
         crate::test_run_tasks(),
+        None,
     )
     .await
 }
@@ -961,6 +962,7 @@ fn build_ctx_with_stream_for_session(
         input: UserInput {
             text: "hello".to_string(),
             file_ids: Vec::new(),
+            ..Default::default()
         },
         resolved_attachments: Vec::new(),
         model_selection: talos_types::ModelSelection::without_reasoning(talos_types::ModelRef {

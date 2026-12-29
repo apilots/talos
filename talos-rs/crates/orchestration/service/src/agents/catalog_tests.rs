@@ -337,8 +337,9 @@ async fn regular_user_can_manage_agents_on_managed_local_server() {
         agent_id: "helper".into(),
     };
     let avatar = AgentAvatar::Preset {
-        shape: AgentAvatarShape::Orbit,
+        shape: AgentAvatarShape::Octo,
         color: AgentAvatarColor::Blue,
+        material: Some(talos_types::AgentAvatarMaterial::Plush),
     };
     let created = service
         .create_agent(
@@ -382,6 +383,7 @@ async fn regular_user_can_manage_agents_on_managed_local_server() {
         )
         .await
         .unwrap();
+    assert_eq!(read.summary.metadata.as_ref().unwrap().avatar, avatar);
     assert_eq!(read, created);
 
     let updated = service

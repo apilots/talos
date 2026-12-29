@@ -21,7 +21,6 @@ vi.mock("../hooks/useChatQueries", async (original) => ({
   useSessionHistoryQuery: () => ({ data: { data: [], nextCursor: null, lastStableEventId: null }, isSuccess: true, isFetchedAfterMount: true, refetch: vi.fn() }),
 }));
 vi.mock("../hooks/useChatSessionTimelineLifecycle", () => ({
-  isLiveRecoverableActiveTurn: (state: string) => state === "running",
   useChatSessionTimelineLifecycle: () => ({ retryTimeline: vi.fn(), setCompactionObservationActive: vi.fn() }),
 }));
 vi.mock("../hooks/useSessionMessageQueue", () => ({

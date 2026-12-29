@@ -49,9 +49,15 @@ fn canonical_user_content_projects_once_into_kernel_input() {
         UserInput {
             text: "first\n\nsecond".to_string(),
             file_ids: vec!["file-1".to_string()],
+            ..Default::default()
         }
     );
     assert_eq!(projected.skills.len(), 1);
+
+    let mut report = message;
+    report.message_id = "msg_subagent_report_123".into();
+    report.blocks.truncate(1);
+    assert!(project_input(&report).unwrap().input.subagent_report);
 }
 
 fn block(block_id: &str, content: AgentUserContent) -> AgentMessageBlock {

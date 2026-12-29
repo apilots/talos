@@ -91,9 +91,17 @@ where
         let agent_protocol::AgentExecutionCommand::Input { params } = &command else {
             return Err(TalosError::internal("Expected an input command"));
         };
+        let steering = self.inner.provider.supports_pending_steering()
+            && params.agent_origin.is_none()
+            && params.session_input.is_none()
+            && params.input.user_action_response().is_none()
+            && params
+                .command
+                .as_ref()
+                .is_some_and(|c| c.command == talos_types::IdempotentCommand::TurnInput);
         let (events, reservation) = invocation
             .pipeline
-            .reserve_user_message(params.input.clone())
+            .reserve_input(params.input.clone(), steering)
             .await?;
         if invocation.control.cancellation().is_requested()
             || invocation.input_failure.borrow().is_some()
@@ -127,6 +135,21 @@ where
                             )
                         })
                     })
+                    .await
+            });
+            return Ok(AgentAdmission { events, permit });
+        }
+        if steering {
+            if invocation.input.is_closed() {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::ResourceNotFound,
+                    "Turn input is closed",
+                ));
+            }
+            let persisted = events.clone();
+            let permit = AgentAdmissionPermit::new(async move {
+                reservation
+                    .commit_admitted(&command, persisted, |_| Ok(()))
                     .await
             });
             return Ok(AgentAdmission { events, permit });

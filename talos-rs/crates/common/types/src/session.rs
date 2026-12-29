@@ -45,27 +45,7 @@ pub struct NativeHistoryMessage {
     pub text: String,
 }
 
-/// A public handoff contains no execution text or peer history.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentDelegation {
-    pub id: String,
-    pub request_id: String,
-    pub agent_id: String,
-    pub queued: bool,
-    /// Original responders only while a delegated Work is waiting for user input.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub waiting_session_ids: Option<Vec<String>>,
-}
-
-/// A message intentionally shared between peers. Internal decisions stay private.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
-pub struct AgentExchangeMessage {
-    pub sender: String,
-    pub recipient: String,
-    pub text: String,
-}
+pub use crate::agent::{AgentDelegation, AgentExchangeMessage};
 
 /// Public Session operations never accept a Computer, owner or Agent selector.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
@@ -120,6 +100,14 @@ pub enum SessionActivityResponse {
     },
     Delegations {
         items: Vec<AgentDelegation>,
+        /// Successful public branches for reconciling a previously observed live list.
+        #[serde(
+            default,
+            rename = "completedIds",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[ts(optional, rename = "completedIds")]
+        completed_ids: Option<Vec<String>>,
     },
     BackgroundWork {
         items: Vec<crate::AgentWorkItem>,

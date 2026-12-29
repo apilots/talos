@@ -43,7 +43,7 @@ async def client(binary, env, name):
 
     try:
         await rpc('initialize', {'client_info': {'name': name, 'version': '1', 'kind': 'sdk'},
-            'capabilities': {'protocol_version': {'major': 0, 'minor': 5},
+            'capabilities': {'protocol_version': {'major': 0, 'minor': 6},
                              'supports_server_requests': False, 'supports_event_replay': True}})
         proc.stdin.write(b'{"jsonrpc":"2.0","method":"initialized"}\n')
         await proc.stdin.drain()

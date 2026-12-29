@@ -6,6 +6,11 @@ export function isWorktreeContinuation(message: { turnId: string; messageId: str
   return message.turnId.startsWith("turn_switch_") && message.messageId === `msg_${message.turnId.slice(5)}`;
 }
 
+// Only the runtime can assign this message ID. Keep reports in the transcript.
+export function isSubagentReport(message: { messageId: string }) {
+  return message.messageId.startsWith("msg_subagent_report_");
+}
+
 export function buildSessionInputHistory(
   history: AppProtocol.SessionHistoryResponse | undefined,
   pendingInput: PendingInput | undefined,
@@ -15,7 +20,7 @@ export function buildSessionInputHistory(
   let itemIndex = 0;
   (history?.data ?? []).forEach((turn) => {
     turn.result.result.messages.forEach((message) => {
-      if (message.role !== "user" || isWorktreeContinuation(message)) {
+      if (message.role !== "user" || isWorktreeContinuation(message) || isSubagentReport(message)) {
         return;
       }
       const text: string[] = [];

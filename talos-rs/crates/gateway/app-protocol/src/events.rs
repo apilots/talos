@@ -20,6 +20,7 @@ pub fn timeline_event_method(payload: &TimelineEventPayload) -> &'static str {
         TimelineEventPayload::SystemNotice(_) => return "timeline/systemNotice",
     };
     match &event.payload {
+        AgentEventPayload::SteeringSubmitted(_) => "timeline/steering/submitted",
         AgentEventPayload::TurnStarted(_) => "timeline/turn/started",
         AgentEventPayload::MessageStarted(_) => "timeline/message/started",
         AgentEventPayload::MessageBlockStarted(_) => "timeline/message/block/started",

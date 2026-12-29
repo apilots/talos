@@ -150,6 +150,7 @@ export function createDesktopTalosClient(
       }),
       retry: (request) => client.retryTurn(request),
       input: (request) => client.submitTurnInput(request),
+      withdrawInput: (request) => client.withdrawTurnInput(request),
       events: (sessionId, afterEventId, onEvent, signal, options) =>
         streamTimelineEvents(client, sessionId, afterEventId ?? null, onEvent, signal, options),
     },

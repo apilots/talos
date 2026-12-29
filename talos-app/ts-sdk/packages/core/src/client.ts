@@ -578,6 +578,8 @@ export class TalosClient {
   messageQueue = createMessageQueueRpc(this.httpCall);
 
   turns = {
+    withdrawInput: (request: AppProtocol.WithdrawTurnInputRequest) =>
+      this.httpCall("turn/withdrawInput", request),
     input: (request: AppProtocol.SubmitTurnInputRequest): Promise<AppProtocol.SubmitTurnInputResponse> =>
       this.httpCall("turn/input", request),
     start: (request: AppProtocol.StartTurnRequest) =>

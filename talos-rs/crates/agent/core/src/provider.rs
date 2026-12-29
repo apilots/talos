@@ -1,8 +1,8 @@
 use std::future::Future;
 
-use talos_run_control::{ActiveRunControl, Cancellation, RunTaskGroup};
+use talos_run_control::{ActiveRunControl, Cancellation, InputBoundary, RunTaskGroup};
 use talos_types::TokenUsage;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use talos_agent_api::{AgentContinuationRef, AgentMessage, AgentPendingInput, AgentStopReason};
 
@@ -107,9 +107,18 @@ impl std::fmt::Debug for AgentOperationControl {
 #[derive(Clone)]
 pub struct SessionTurnInputSender {
     sender: mpsc::Sender<SessionTurnInputDelivery>,
+    pending_reports: watch::Sender<usize>,
 }
 
 impl SessionTurnInputSender {
+    pub fn pending_reports(&self) -> watch::Receiver<usize> {
+        self.pending_reports.subscribe()
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.sender.is_closed()
+    }
+
     /// Reserve capacity before committing, then publish synchronously under
     /// the same reservation. Aborted admissions never create a delivery.
     pub fn reserve(
@@ -131,10 +140,23 @@ impl SessionTurnInputSender {
                     "Turn input capacity reached",
                 ),
             })?;
+        let pending_reports = input
+            .is_subagent_report()
+            .then(|| self.pending_reports.clone());
         Ok(move || {
+            // Count only committed reports. All waits in the same tool batch must
+            // yield until the Provider drains them at the next input boundary.
+            if let Some(pending) = &pending_reports {
+                pending.send_modify(|count| *count += 1);
+            }
             slot.send(SessionTurnInputDelivery {
                 input,
-                receipt: Some(Box::new(receipt)),
+                receipt: Some(Box::new(move |result| {
+                    if let Some(pending) = pending_reports {
+                        pending.send_modify(|count| *count -= 1);
+                    }
+                    receipt(result);
+                })),
             });
         })
     }
@@ -184,32 +206,61 @@ impl Drop for SessionTurnInputDelivery {
 /// Session-owned receiver for typed input sent during one live Turn.
 pub struct SessionTurnInputReceiver {
     receiver: mpsc::Receiver<SessionTurnInputDelivery>,
+    pending_reports: watch::Sender<usize>,
+    deferred_reports: usize,
 }
 
 impl SessionTurnInputReceiver {
     /// Create the bounded input channel shared by Harness and Provider.
     pub fn channel() -> (SessionTurnInputSender, Self) {
         let (sender, receiver) = mpsc::channel(SESSION_TURN_INPUT_CAPACITY);
-        (SessionTurnInputSender { sender }, Self { receiver })
+        let pending_reports = watch::Sender::new(0);
+        (
+            SessionTurnInputSender {
+                sender,
+                pending_reports: pending_reports.clone(),
+            },
+            Self {
+                receiver,
+                pending_reports,
+                deferred_reports: 0,
+            },
+        )
     }
 
-    /// Take a consistent prefix and optionally seal this invocation against
-    /// subsequent input. No attachment or model work runs under the lock.
+    /// Replayed tools run before the first model boundary. Keep waits ready
+    /// for reports saved with a pending user action until that first drain.
+    pub fn restore_deferred_reports(&mut self, count: usize) {
+        if count != 0 {
+            self.pending_reports
+                .send_modify(|pending| *pending += count);
+            self.deferred_reports += count;
+        }
+    }
+
+    /// At a final answer, seal only if both inboxes are empty under the admission lock.
     pub async fn drain_admitted(
         &mut self,
         events: &AgentEventSink,
-        close: impl FnOnce(bool) -> bool,
-    ) -> Vec<SessionTurnInputDelivery> {
+        boundary: InputBoundary,
+    ) -> AgentResult<(Vec<SessionTurnInputDelivery>, bool)> {
         events
-            .with_admission_barrier(|| {
+            .with_admission_barrier(boundary, |pending| {
+                if self.deferred_reports != 0 {
+                    let count = std::mem::take(&mut self.deferred_reports);
+                    self.pending_reports
+                        .send_modify(|pending| *pending -= count);
+                }
                 let mut deliveries = Vec::new();
                 while let Ok(delivery) = self.receiver.try_recv() {
                     deliveries.push(delivery);
                 }
-                if close(deliveries.is_empty()) {
+                if boundary == InputBoundary::Waiting
+                    || (boundary == InputBoundary::FinalAnswer && !pending && deliveries.is_empty())
+                {
                     self.receiver.close();
                 }
-                deliveries
+                (deliveries, pending)
             })
             .await
     }
@@ -251,6 +302,10 @@ pub enum SessionTurnResult {
 /// associated `AgentSession`; product admission, history, persistence, routing,
 /// and terminal settlement remain in Talos.
 pub trait AgentProvider: Clone + Send + Sync + 'static {
+    fn supports_pending_steering(&self) -> bool {
+        false
+    }
+
     /// In-process Session handle created by this Provider.
     type Session: AgentSession;
 

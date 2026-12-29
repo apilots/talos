@@ -1207,6 +1207,18 @@ extension GatewaySchema {
             self.tavily = tavily
         }
     }
+    public struct WithdrawTurnInputResponse: Codable, Sendable {
+        public var identity: AgentTurnRef
+        public var messageId: String
+        public var outcome: WithdrawTurnInputOutcome
+        public var revision: Int64
+        public init(identity: AgentTurnRef, messageId: String, outcome: WithdrawTurnInputOutcome, revision: Int64) {
+            self.identity = identity
+            self.messageId = messageId
+            self.outcome = outcome
+            self.revision = revision
+        }
+    }
     public enum WorkspaceDocKind: String, Codable, Sendable {
         case identity, memory
     }

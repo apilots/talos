@@ -5,26 +5,37 @@ import type { AppProtocol } from "@talos/sdk-browser";
 import type { ChatRenderBlock, StreamSessionState } from "@/shared/types/ui";
 import { buildBlocksFromHistorySnapshot } from "../stream-events";
 import { resolveRowKey } from "./rowIdentityLedger";
+import { steeringBlocks } from "../steering";
 
 export function useSessionBlocks({
   sessionId,
   streamState,
   sessionHistory,
+  delegatedRequestId,
+  isCancelling,
 }: {
   sessionId: string;
   streamState?: StreamSessionState;
+  isCancelling?: boolean;
+  delegatedRequestId?: string;
   sessionHistory?: AppProtocol.SessionHistoryResponse;
 }) {
   const { t } = useTranslation("chat");
   const waitingResponseTitle = t("waitingResponseTitle");
   const waitingResponseDetail = t("waitingResponseDetail");
 
-  const history = useMemo(() => buildBlocksFromHistorySnapshot(sessionHistory), [sessionHistory]);
-  return useMemo(() => {
+  const history = useMemo(() => {
+    const result = buildBlocksFromHistorySnapshot(sessionHistory);
+    // A live delegation can predate the oldest loaded history page.
+    result.pendingRequestId ??= delegatedRequestId;
+    return result;
+  }, [sessionHistory, delegatedRequestId]);
+  const blocks = useMemo(() => {
     return buildSessionBlocks({
       sessionId,
       streamState,
       history,
+      isCancelling,
       waitingResponseDetail,
       waitingResponseTitle,
       stoppingResponseDetail: t("stoppingResponseDetail"),
@@ -34,16 +45,19 @@ export function useSessionBlocks({
     sessionId,
     streamState,
     history,
+    isCancelling,
     waitingResponseDetail,
     waitingResponseTitle,
     t,
   ]);
+  return { blocks, pendingRequestId: history.pendingRequestId };
 }
 
 export function buildSessionBlocks({
   sessionId,
   streamState,
   history,
+  isCancelling = streamState?.connectionState === "cancelling",
   waitingResponseDetail,
   waitingResponseTitle,
   stoppingResponseDetail,
@@ -51,6 +65,7 @@ export function buildSessionBlocks({
 }: {
   sessionId: string;
   streamState?: StreamSessionState;
+  isCancelling?: boolean;
   history: ReturnType<typeof buildBlocksFromHistorySnapshot>;
   waitingResponseDetail: string;
   waitingResponseTitle: string;
@@ -122,6 +137,9 @@ export function buildSessionBlocks({
     ...resolvedHistoryBlocks,
     ...(pendingInputBlock ? [pendingInputBlock] : []),
     ...liveBlocks,
+    ...steeringBlocks(sessionId, streamState?.pendingSteering, streamState?.steeringEnded === true)
+      .filter(block => !liveBlockIds.has(block.id) && !historyById.has(block.id))
+      .map(resolveUserBlockIdentity),
   ];
   const hasLiveResponse = liveBlocks.some(
     (block) =>
@@ -132,11 +150,10 @@ export function buildSessionBlocks({
       block.kind === "timeline",
   );
   const shouldShowWaitingPlaceholder =
-    Boolean(streamState?.isStreaming) &&
+    Boolean(history.pendingRequestId || (streamState?.isStreaming && !streamState.error)) &&
     !streamState?.pendingUserAction &&
-    !streamState?.error &&
     !hasLiveResponse &&
-    streamState?.connectionState !== "cancelling";
+    !isCancelling;
 
   if (shouldShowWaitingPlaceholder) {
     nextBlocks.push({
@@ -149,7 +166,7 @@ export function buildSessionBlocks({
     });
   }
 
-  if (streamState?.connectionState === "cancelling") {
+  if (isCancelling) {
     nextBlocks.push({
       id: `status-cancelling-${sessionId}`,
       kind: "status",

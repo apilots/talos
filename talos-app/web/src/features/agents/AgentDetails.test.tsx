@@ -17,7 +17,7 @@ const api = vi.hoisted(() => ({
     activity: vi.fn(),
     history: vi.fn(),
     activeTurn: vi.fn(),
-    cancel: vi.fn(),
+    cancel: vi.fn().mockResolvedValue({ outcome: { type: "cancelled" } }),
   },
   workspaceDocs: { get: vi.fn((kind: string) => Promise.resolve({ doc: { kind, content: kind === "memory" ? "---\ntype: UserWorkspaceMemory\n---\n# Memory\n<!-- talos:managed -->\nRemembered preference" : "# Identity", exists: true } })), put: vi.fn() },
 }));

@@ -59,12 +59,13 @@ export interface ChatSlice {
     meta: Partial<
       Pick<
         StreamSessionState,
+        | "lastOutcome"
         | "isStreaming"
         | "error"
         | "historyGeneration"
         | "serverHistoryGeneration"
         | "automationInput"
-        | "pendingAutomationInputs" | "pendingPlacementNotices"
+        | "pendingAutomationInputs" | "pendingSteering" | "steeringEnded" | "pendingPlacementNotices"
         | "activeTurnId"
         | "activeMessageId"
         | "lastEventId"

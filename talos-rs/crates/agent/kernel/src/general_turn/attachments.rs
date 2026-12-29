@@ -93,9 +93,13 @@ pub fn build_active_turn_input(
     } else {
         ChatMessage::user_with_attachments(input.text.clone(), attachments)?
     }
-    .with_input_origin(MessageInputOrigin {
-        kind: MessageInputKind::User,
-        source: MessageInputSource::User,
+    .with_input_origin(if input.subagent_report {
+        super::RUNTIME_ORIGIN
+    } else {
+        MessageInputOrigin {
+            kind: MessageInputKind::User,
+            source: MessageInputSource::User,
+        }
     });
     Ok(ActiveTurnInput {
         browser_uploads: browser_uploads(&resolved_attachments),

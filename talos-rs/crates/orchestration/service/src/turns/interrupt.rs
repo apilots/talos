@@ -141,8 +141,10 @@ impl crate::TalosService {
             }
             self.turns.dispatch_agent_operations().await;
         }
+        let snapshot = store.agent_delegations(session_id).await?;
         Ok(talos_types::SessionActivityResponse::Delegations {
-            items: store.agent_delegations(session_id).await?,
+            items: snapshot.items,
+            completed_ids: (!snapshot.completed_ids.is_empty()).then_some(snapshot.completed_ids),
         })
     }
 

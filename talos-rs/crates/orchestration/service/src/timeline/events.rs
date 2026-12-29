@@ -300,9 +300,18 @@ impl TimelineEventService {
         };
         let scope = self.history_source(&identity.session_id).await?;
         let sequence = self
-            .get_event(&identity.session_id, through_event_seq)
+            .positions(
+                &identity.session_id,
+                Query {
+                    through: Some(through_event_seq),
+                    descending: true,
+                    limit: Some(1),
+                    filter: PositionFilter::TurnVisibleEvents(vec![identity.turn_id.clone()]),
+                    ..Default::default()
+                },
+            )
             .await?
-            .filter(|row| &row.identity == identity)
+            .pop()
             .and_then(|row| row.sequence)
             .ok_or_else(|| TalosError::internal("Active Turn position is missing."))?;
         let complete = self

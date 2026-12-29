@@ -141,6 +141,7 @@ The final column describes Swift transport support in addition to JSON-RPC.
 | turn/interrupt | turnInterrupt | InterruptTurnRequest | InterruptTurnResponse | POST /v1/turns/interrupt |
 | turn/retry | turnRetry | RetryTurnRequest | StartTurnResponse | Dedicated HTTP |
 | turn/start | turnStart | StartTurnRequest | StartTurnResponse | Dedicated HTTP |
+| turn/withdrawInput | turnWithdrawInput | WithdrawTurnInputRequest | WithdrawTurnInputResponse | POST /v1/turns/input/withdraw |
 | user/current | userCurrent | UserCurrentRequest | UserCurrentResponse | GET /v1/user |
 | workspace/doc/list | workspaceDocList | WorkspaceDocListRequest | WorkspaceDocListResponse | GET /v1/workspace/docs |
 | workspace/doc/read | workspaceDocRead | WorkspaceDocReadRequest | WorkspaceDocReadResponse | Dedicated HTTP |

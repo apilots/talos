@@ -14,9 +14,10 @@ extension GatewaySchema {
         public var metrics: AgentRunMetrics
         public var notices: [TimelineEvent]
         public var pendingInput: GatewayField<AgentPendingInput>
+        public var pendingSteering: GatewayField<[AgentMessage]>
         public var state: ActiveTurnState
         public var updatedAt: Int64
-        public init(automationInput: GatewayField<AutomationInputOrigin> = .absent, cancellationRequested: Bool, identity: AgentTurnRef, initialMessageId: GatewayField<String> = .absent, lastEventId: String, lastEventSeq: Int64, lastSequence: UInt64, messages: [AgentMessage], metrics: AgentRunMetrics, notices: [TimelineEvent], pendingInput: GatewayField<AgentPendingInput> = .absent, state: ActiveTurnState, updatedAt: Int64) {
+        public init(automationInput: GatewayField<AutomationInputOrigin> = .absent, cancellationRequested: Bool, identity: AgentTurnRef, initialMessageId: GatewayField<String> = .absent, lastEventId: String, lastEventSeq: Int64, lastSequence: UInt64, messages: [AgentMessage], metrics: AgentRunMetrics, notices: [TimelineEvent], pendingInput: GatewayField<AgentPendingInput> = .absent, pendingSteering: GatewayField<[AgentMessage]> = .absent, state: ActiveTurnState, updatedAt: Int64) {
             self.automationInput = automationInput
             self.cancellationRequested = cancellationRequested
             self.identity = identity
@@ -28,6 +29,7 @@ extension GatewaySchema {
             self.metrics = metrics
             self.notices = notices
             self.pendingInput = pendingInput
+            self.pendingSteering = pendingSteering
             self.state = state
             self.updatedAt = updatedAt
         }
@@ -843,6 +845,7 @@ extension GatewaySchema {
         case timelineUserActionRequested(params: TimelineEventNotification)
         case timelineWaitingForInput(params: TimelineEventNotification)
         case timelineMetricsUpdated(params: TimelineEventNotification)
+        case timelineSteeringSubmitted(params: TimelineEventNotification)
         case timelineTurnCompleted(params: TimelineEventNotification)
         case timelineTurnFailed(params: TimelineEventNotification)
         case timelineSystemNotice(params: TimelineEventNotification)
@@ -866,6 +869,7 @@ extension GatewaySchema {
             case "timeline/userActionRequested": self = .timelineUserActionRequested(params: try box.decode(TimelineEventNotification.self, forKey: "params"))
             case "timeline/waiting_for_input": self = .timelineWaitingForInput(params: try box.decode(TimelineEventNotification.self, forKey: "params"))
             case "timeline/metrics/updated": self = .timelineMetricsUpdated(params: try box.decode(TimelineEventNotification.self, forKey: "params"))
+            case "timeline/steering/submitted": self = .timelineSteeringSubmitted(params: try box.decode(TimelineEventNotification.self, forKey: "params"))
             case "timeline/turn/completed": self = .timelineTurnCompleted(params: try box.decode(TimelineEventNotification.self, forKey: "params"))
             case "timeline/turn/failed": self = .timelineTurnFailed(params: try box.decode(TimelineEventNotification.self, forKey: "params"))
             case "timeline/systemNotice": self = .timelineSystemNotice(params: try box.decode(TimelineEventNotification.self, forKey: "params"))
@@ -915,6 +919,9 @@ extension GatewaySchema {
                 try box.encode(v0, forKey: "params")
             case .timelineMetricsUpdated(let v0):
                 try box.encode("timeline/metrics/updated", forKey: "method")
+                try box.encode(v0, forKey: "params")
+            case .timelineSteeringSubmitted(let v0):
+                try box.encode("timeline/steering/submitted", forKey: "method")
                 try box.encode(v0, forKey: "params")
             case .timelineTurnCompleted(let v0):
                 try box.encode("timeline/turn/completed", forKey: "method")
@@ -1257,6 +1264,16 @@ extension GatewaySchema {
             self.description = description
             self.fields = fields
             self.title = title
+        }
+    }
+    public struct WithdrawTurnInputRequest: Codable, Sendable {
+        public var clientRequestId: String
+        public var identity: AgentTurnRef
+        public var messageId: String
+        public init(clientRequestId: String, identity: AgentTurnRef, messageId: String) {
+            self.clientRequestId = clientRequestId
+            self.identity = identity
+            self.messageId = messageId
         }
     }
     public struct WorkspaceDocReadRequest: Codable, Sendable {
