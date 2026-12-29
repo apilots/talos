@@ -48,7 +48,7 @@ pub use history::ExecutionHistoryMessages;
 pub use read::CancelledDispatchBoundary;
 pub use session_title::ExecutionTitleText;
 pub use turn::{PreparedSessionFork, RecordRange, SessionFork, TurnLog};
-pub use worktree::{WorktreeOperationRecord, WorktreeRemoval};
+pub use worktree::{WorktreeBindingRow, WorktreeOperationRecord, WorktreeRemoval};
 
 fn complete_identity(scope: &AgentSessionContext) -> bool {
     !scope.session_id.trim().is_empty()

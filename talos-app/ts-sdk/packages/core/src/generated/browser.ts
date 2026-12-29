@@ -25,3 +25,7 @@ export type BrowserHostUpload = { filename: string, dataBase64: string, };
 export type BrowserHostFile = { filename: string, dataBase64: string, };
 
 export type BrowserDownloadReceipt = { filename: string, sha256: string, };
+
+export type BrowserLinkOpenDestination = "in_app" | "system_browser";
+
+export type BrowserPreferencesConfig = { link_open_destination: BrowserLinkOpenDestination, local_url_open_destination: BrowserLinkOpenDestination, show_full_url: boolean, };

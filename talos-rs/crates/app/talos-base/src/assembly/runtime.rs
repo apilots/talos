@@ -90,6 +90,9 @@ pub(crate) fn build_worktree_service(
         .talos_home
         .clone();
     let worktrees = WorktreeService::new(store.clone(), talos_home)
+        .with_config_store(Arc::new(super::live_config::LiveSectionConfigStore(
+            config.clone(),
+        )))
         .with_branch_name_generator(builtin_model::worktree_name_generator(config, router));
     #[cfg(any(feature = "acp-provisioning", feature = "acp-antigravity"))]
     let worktrees = worktrees.with_directory_change_check({
@@ -693,6 +696,7 @@ pub(crate) fn combine_shutdown_error(
 pub(crate) struct PluginSkillRootsResolver {
     pub(crate) gateway: talos_types::harness_gateway::HarnessGateway,
     pub(crate) plugins: PluginManagerService,
+    pub(crate) config: Arc<RwLock<Config>>,
 }
 
 impl SkillRootsResolver for PluginSkillRootsResolver {
@@ -702,6 +706,10 @@ impl SkillRootsResolver for PluginSkillRootsResolver {
 
     fn skill_roots(&self, config: &AgentKernelConfig) -> TalosResult<talos_skills::SkillRoots> {
         self.plugins.skill_roots(&config.skills)
+    }
+
+    fn git_config(&self) -> Option<talos_config::GitConfig> {
+        super::live_config::load_live_git_config(&self.config).ok()
     }
 }
 

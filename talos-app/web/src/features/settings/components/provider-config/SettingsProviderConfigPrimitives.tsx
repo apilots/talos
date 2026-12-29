@@ -75,11 +75,13 @@ export function SettingsProviderFieldRow({
 
 export function SettingsNativeSelect<TValue extends string>({
   ariaLabel,
+  disabled,
   value,
   onChange,
   options,
 }: {
   ariaLabel?: string;
+  disabled?: boolean;
   value: TValue;
   onChange: (value: TValue) => void;
   options: Array<{ value: TValue; label: string }>;
@@ -87,7 +89,8 @@ export function SettingsNativeSelect<TValue extends string>({
   return (
     <select
       aria-label={ariaLabel}
-      className="rounded-lg border border-border/70 bg-card px-3 py-1.5 text-sm text-ink focus:outline-none"
+      className="rounded-lg border border-border/70 bg-card px-3 py-1.5 text-sm text-ink focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+      disabled={disabled}
       onChange={(event) => onChange(event.target.value as TValue)}
       value={value}
     >
@@ -172,20 +175,26 @@ export function useServerConfigEditor<TConfig, TResponse extends { config: TConf
   onAfterSave?: (updated: TResponse) => void;
 }) {
   const queryClient = useQueryClient();
-  const [draft, setDraft] = useState<TConfig | null>(null);
-
-  useEffect(() => {
-    if (serverConfig && !draft) setDraft(serverConfig);
-  }, [serverConfig, draft]);
+  const queryKeyId = JSON.stringify(queryKey);
+  const [draftState, setDraftState] = useState<{ key: string; value: TConfig } | null>(null);
+  const draft = draftState && draftState.key === queryKeyId ? draftState.value : (serverConfig ?? null);
+  const setDraft = (next: TConfig | null) =>
+    setDraftState(next === null ? null : { key: queryKeyId, value: next });
 
   const mutation = useMutation({
     mutationFn,
     onSuccess: (updated: TResponse) => {
       queryClient.setQueryData(queryKey, updated);
-      setDraft(updated.config);
+      setDraftState({ key: queryKeyId, value: updated.config });
       onAfterSave?.(updated);
     },
   });
+  const resetMutation = mutation.reset;
+
+  useEffect(() => {
+    setDraftState(null);
+    resetMutation();
+  }, [queryKeyId, resetMutation]);
 
   const isDirty = draft && serverConfig ? JSON.stringify(draft) !== JSON.stringify(serverConfig) : false;
 

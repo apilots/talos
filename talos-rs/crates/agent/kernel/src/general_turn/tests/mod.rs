@@ -732,6 +732,7 @@ fn skill_options_from_config_with_selected(
             max_skill_md_bytes: config.skills.max_skill_md_bytes,
             max_available_summary_bytes: config.skills.max_available_summary_bytes,
         }),
+        git_preferences: None,
     }
 }
 

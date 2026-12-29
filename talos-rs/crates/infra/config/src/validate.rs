@@ -359,6 +359,8 @@ pub(crate) fn validate_runtime_config(config: &Config) -> TalosResult<()> {
     }
 
     config.connections.validate()?;
+    config.git.validate()?;
+    config.worktree.validate()?;
 
     require_resolved(&config.logging.level, "logging.level")?;
     require_resolved(&config.logging.format, "logging.format")?;

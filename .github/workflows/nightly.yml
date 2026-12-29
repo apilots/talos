@@ -1,0 +1,126 @@
+name: Desktop Nightly
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 18 * * *" # 02:17 Asia/Shanghai
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-nightly
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main' && github.repository == 'apilots/talos'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Skip published main commits and planned stable releases
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          bash scripts/check-release-version.sh --metadata
+          python3 .github/scripts/nightly.py plan >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.version != ''
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        include:
+          - runner: macos-26
+            target: desktop-mac
+          - runner: ubuntu-24.04
+            target: desktop-linux
+          - runner: ubuntu-24.04-arm
+            target: desktop-linux
+    env:
+      PROFILE: release
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: cat .github/release-toolchain.env >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RELEASE_RUST_VERSION }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: talos-rs
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.RELEASE_PNPM_VERSION }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.RELEASE_NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: talos-app/pnpm-lock.yaml
+      - run: pnpm --dir talos-app install --frozen-lockfile
+      - name: Test Desktop updates
+        if: matrix.runner == 'ubuntu-24.04'
+        run: |
+          pnpm --dir talos-app --filter talos-desktop test
+          pnpm --dir talos-app --filter talos-web exec vitest run SettingsUpdatesSection ComputerRail
+      - name: Build and verify preview
+        run: |
+          python3 .github/scripts/nightly.py stamp "$VERSION"
+          cargo fetch --locked --manifest-path talos-rs/Cargo.toml
+          cp talos-rs/Cargo.lock "$RUNNER_TEMP/nightly.lock"
+          CARGO_NET_OFFLINE=true ./build.sh "${{ matrix.target }}"
+          cmp "$RUNNER_TEMP/nightly.lock" talos-rs/Cargo.lock
+          bash build/scripts/verify-release-artifacts.sh "${{ matrix.target }}"
+      - name: Verify Debian upgrade ordering
+        if: matrix.target == 'desktop-linux'
+        run: |
+          packaged="$(dpkg-deb -f dist/products/release/desktop-linux/*.deb Version)"
+          test "$packaged" = "${VERSION/-nightly./~nightly.}"
+          dpkg --compare-versions "$packaged" lt "${VERSION%-nightly.*}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nightly-${{ matrix.runner }}
+          path: |
+            dist/products/release/${{ matrix.target }}/*.dmg
+            dist/products/release/${{ matrix.target }}/*.AppImage
+            dist/products/release/${{ matrix.target }}/*.deb
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: nightly-*
+          merge-multiple: true
+          path: assets
+      - run: |
+          python3 .github/scripts/nightly.py manifest "$VERSION"
+          cp LICENSE NOTICE THIRD_PARTY_NOTICES assets/
+      - name: Publish Desktop pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/scripts/nightly.py verify-publish "$VERSION"
+          gh release create "$VERSION" assets/* --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Talos Desktop $VERSION" --notes "Experimental Desktop build from main at $GITHUB_SHA."

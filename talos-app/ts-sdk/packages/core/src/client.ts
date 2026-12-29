@@ -538,6 +538,10 @@ export class TalosClient {
       this.httpCall("git/checkout/read", request),
     gitWorktree: (request: AppProtocol.GitWorktreeRequest) =>
       this.httpCall("git/worktree/manage", request),
+    gitWorktreeInventoryList: (request: AppProtocol.WorktreeInventoryListRequest = {}) =>
+      this.httpCall("git/worktree/inventory/list", request),
+    gitWorktreeInventoryRemove: (request: AppProtocol.WorktreeInventoryRemoveRequest) =>
+      this.httpCall("git/worktree/inventory/remove", request),
     directory: {
       read: (query: AppProtocol.FsDirectoryReadRequest = { path: null }) =>
         this.httpCall("fs/directory/read", query),

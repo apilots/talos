@@ -7,6 +7,8 @@ mod approval;
 mod context;
 mod deferred;
 mod git_checkout;
+mod inventory;
+mod inventory_cleanup;
 mod naming;
 mod placement;
 mod policy;
@@ -35,5 +37,9 @@ impl WorktreeControl for WorktreeService {
     }
 }
 
+#[cfg(test)]
+mod inventory_edge_tests;
+#[cfg(test)]
+mod inventory_tests;
 #[cfg(test)]
 mod worktree_tests;

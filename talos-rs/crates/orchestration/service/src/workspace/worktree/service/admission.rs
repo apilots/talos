@@ -211,8 +211,11 @@ impl WorktreeService {
                     }
                 }
                 let repo = Self::creation_source(request, binding).await?;
+                let worktree_root = self.effective_worktree_root()?;
+                let git_config = self.git_config()?;
                 let candidate = crate::workspace::worktree::target::preview_checkout(
-                    &self.home,
+                    &worktree_root,
+                    &git_config.branch_prefix,
                     repo,
                     branch_name.as_deref(),
                     &self.store,

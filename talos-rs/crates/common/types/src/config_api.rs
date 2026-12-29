@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub use talos_config::{
-    LlmConfig, ModelReadiness, ProviderKeyStatus, ProviderProtocolCapabilities,
-    SessionMessageSendPolicy, WebSearchProviderConfig, WebSearchProviderRuntimeConfig,
-    WebSearchToolConfig,
+    BrowserLinkOpenDestination, BrowserPreferencesConfig, GitConfig, GitPrMergeMethod, LlmConfig,
+    ModelReadiness, ProviderKeyStatus, ProviderProtocolCapabilities, SessionMessageSendPolicy,
+    WebSearchProviderConfig, WebSearchProviderRuntimeConfig, WebSearchToolConfig, WorktreeConfig,
 };
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
@@ -20,6 +20,9 @@ pub enum ConfigPath {
     WebSearch,
     SessionMessageSendPolicy,
     AgentProviders,
+    Browser,
+    Git,
+    Worktree,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
@@ -149,6 +152,9 @@ pub enum ConfigValue {
         provider_kind: AgentProviderKind,
         defaults: Option<AgentProviderDefaults>,
     },
+    Browser(BrowserPreferencesConfig),
+    Git(GitConfig),
+    Worktree(WorktreeConfig),
 }
 
 impl ConfigValue {
@@ -156,7 +162,10 @@ impl ConfigValue {
     pub fn requires_runtime_reload(&self) -> bool {
         match self {
             Self::Llm(_) | Self::WebSearch(_) | Self::AgentProviders { .. } => true,
-            Self::SessionMessageSendPolicy(_) => false,
+            Self::SessionMessageSendPolicy(_)
+            | Self::Browser(_)
+            | Self::Git(_)
+            | Self::Worktree(_) => false,
         }
     }
 }
@@ -179,6 +188,15 @@ pub enum ConfigResponse {
     },
     SessionMessageSendPolicy {
         policy: SessionMessageSendPolicy,
+    },
+    Browser {
+        config: BrowserPreferencesConfig,
+    },
+    Git {
+        config: GitConfig,
+    },
+    Worktree {
+        config: WorktreeConfig,
     },
 }
 

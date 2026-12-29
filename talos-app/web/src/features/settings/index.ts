@@ -11,12 +11,15 @@ export { profileKey } from "./hooks/useProfileQuery";
 export {
   SettingsPersonalizationSection,
   SettingsAppearanceSection,
+  SettingsBrowserSection,
   SettingsGeneralSection,
+  SettingsGitSection,
   SettingsMcpServersSection,
   SettingsModelsSection,
   SettingsNavigation,
   SettingsProfileSection,
   SettingsServerSection,
   SettingsWebSearchSection,
+  SettingsWorktreesSection,
 } from "./components";
 export { SettingsAgentProvidersSection } from "./components/SettingsAgentProvidersSection";

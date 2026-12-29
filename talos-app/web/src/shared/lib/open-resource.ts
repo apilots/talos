@@ -3,6 +3,8 @@ import { normalizeWorkspaceWebpageUrl, type WorkspaceWindow } from "@/shared/sto
 import { useAppStore } from "@/shared/store/app-store";
 import { productQueries, sessionComputer } from "@/shared/api/computer-queries";
 import { connectionScope } from "@/shared/store/connection-scope";
+import { getDesktopBridge } from "@/shared/api/desktop-client";
+import { getDesktopBrowserPreferences, shouldOpenInSystemBrowser } from "./browser-preferences";
 import { openExternalUrl } from "./open-external";
 
 type RegisteredFileResource = Pick<Extract<WorkspaceWindow, { kind: "file" }>, "kind" | "fileId" | "nodeId">;
@@ -66,7 +68,9 @@ export async function openResource(request: OpenResourceRequest): Promise<void> 
     return;
   }
   if (request.intent === "external") await openExternalUrl(request.url);
-  else store.openWorkspaceWebpage(request.url);
+  else if (getDesktopBridge() && shouldOpenInSystemBrowser(request.url, getDesktopBrowserPreferences())) {
+    await openExternalUrl(request.url);
+  } else store.openWorkspaceWebpage(request.url);
 }
 
 export async function openResourceLink(value: string, nodeId?: string, sourceSessionId?: string): Promise<void> {

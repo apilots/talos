@@ -448,3 +448,81 @@ async fn primary_disabled_tools_rejects_definitions_and_execution() {
         .unwrap_err();
     assert!(exec_err.error().is_code(ErrorCode::PermissionDenied));
 }
+
+struct GitSkillRootsResolver(talos_config::GitConfig);
+
+impl SkillRootsResolver for GitSkillRootsResolver {
+    fn publication_available(&self) -> bool {
+        true
+    }
+
+    fn skill_roots(&self, kernel_config: &AgentKernelConfig) -> TalosResult<SkillRoots> {
+        TestSkillRootsResolver.skill_roots(kernel_config)
+    }
+
+    fn git_config(&self) -> Option<talos_config::GitConfig> {
+        Some(self.0.clone())
+    }
+}
+
+#[tokio::test]
+async fn git_preferences_are_gated_to_standard_sessions_only() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join(".git")).unwrap();
+    let skill_dir = home.path().join(".system/git");
+    std::fs::create_dir_all(&skill_dir).unwrap();
+    let resource = talos_skills::builtin_skills()
+        .find(|s| s.name == "git")
+        .unwrap();
+    std::fs::write(skill_dir.join("SKILL.md"), resource.contents).unwrap();
+
+    let mut params = provider_params(home.path(), Arc::new(FileKernelSessionArtifactStore));
+    params.skill_roots_resolver = Arc::new(GitSkillRootsResolver(talos_config::GitConfig {
+        branch_prefix: "feat/".into(),
+        commit_instructions: "Sign commits with DCO.".into(),
+        ..Default::default()
+    }));
+    let provider = KernelAgentProvider::new(params).unwrap();
+
+    for (kind, expected) in [
+        (talos_types::SessionKind::Standard, true),
+        (talos_types::SessionKind::Work, false),
+        (talos_types::SessionKind::Primary, false),
+    ] {
+        let mut ctx = context(AgentTurnRef::new("session-git", "turn-1"), home.path());
+        ctx.session.session_kind = kind;
+        let projection = crate::input::KernelInputProjection {
+            input: talos_agent_kernel::UserInput {
+                text: "Commit changes".into(),
+                file_ids: Vec::new(),
+            },
+            skills: Vec::new(),
+            user_action: None,
+        };
+        let req = crate::execution::build_request(
+            &provider,
+            &ctx,
+            projection,
+            None,
+            provider.effective_kernel_config(&ctx),
+        )
+        .await
+        .unwrap();
+        assert_eq!(req.skill_options.git_preferences.is_some(), expected);
+
+        let live = crate::execution::prepare_live_input(
+            &provider,
+            &ctx,
+            talos_agent_kernel::UserInput {
+                text: "Use $git to commit".into(),
+                file_ids: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            live.message.content.contains("Sign commits with DCO."),
+            expected
+        );
+    }
+}

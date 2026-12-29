@@ -32,6 +32,7 @@ fn is_read_only(command: &WorktreeCommand) -> bool {
 pub struct WorktreeService {
     pub(super) store: Arc<SqliteExecutionStore>,
     home: PathBuf,
+    config_store: Option<Arc<dyn talos_config::ConfigStore>>,
     mutation: Arc<Mutex<()>>,
     pub(super) naming: Option<Arc<naming::Generator>>,
     pub(super) relocation: Option<super::relocation::Relocation>,
@@ -43,11 +44,42 @@ impl WorktreeService {
         Self {
             store,
             home,
+            config_store: None,
             mutation: Arc::new(Mutex::new(())),
             naming: None,
             relocation: None,
             directory_change_check: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_config_store(mut self, config_store: Arc<dyn talos_config::ConfigStore>) -> Self {
+        self.config_store = Some(config_store);
+        self
+    }
+
+    pub(super) fn git_config(&self) -> TalosResult<talos_config::GitConfig> {
+        match &self.config_store {
+            Some(store) => store.load_git_config(),
+            None => Ok(talos_config::GitConfig::default()),
+        }
+    }
+
+    pub(super) fn worktree_config(&self) -> TalosResult<talos_config::WorktreeConfig> {
+        match &self.config_store {
+            Some(store) => store.load_worktree_config(),
+            None => Ok(talos_config::WorktreeConfig::default()),
+        }
+    }
+
+    pub(super) fn default_worktree_root(&self) -> PathBuf {
+        self.home.join("worktrees")
+    }
+
+    pub(super) fn effective_worktree_root(&self) -> TalosResult<PathBuf> {
+        let config = self.worktree_config()?;
+        config.validate()?;
+        Ok(config.effective_root(&self.home))
     }
 
     /// Inject a Session directory-change permission check at application assembly time.
@@ -427,8 +459,11 @@ impl WorktreeService {
             WorktreeCommand::Place {
                 placement: GitPlacement::CreateWorktree { branch_name, .. },
             } => {
+                let worktree_root = self.effective_worktree_root()?;
+                let git_config = self.git_config()?;
                 super::target::allocate(
-                    &self.home,
+                    &worktree_root,
+                    &git_config.branch_prefix,
                     &source.checkout_root,
                     branch_name.as_deref().or(suggested),
                     &self.store,
@@ -468,7 +503,8 @@ impl WorktreeService {
                         linked_checkout(checkout).await?.checkout_root
                     }
                     GitPlacement::CreateWorktree { .. } => {
-                        super::target::checkout(&self.home, directory, &record.git_operation_id)
+                        let worktree_root = self.effective_worktree_root()?;
+                        super::target::checkout(&worktree_root, directory, &record.git_operation_id)
                             .await?
                     }
                     GitPlacement::CheckoutBranch { .. } | GitPlacement::CreateBranch { .. } => {
@@ -476,12 +512,19 @@ impl WorktreeService {
                     }
                 };
                 self.ensure_available(&target, Some(session_id)).await?;
-                let result = placement::place(
+                let git_config = self.git_config()?;
+                let worktree_config = self.worktree_config()?;
+                let options = placement::PlacementOptions {
+                    branch_prefix: git_config.branch_prefix,
+                    fetch_before_create: worktree_config.fetch_before_create,
+                };
+                let result = placement::place_with_options(
                     &target,
                     directory,
                     Some(&source.git_common_directory),
                     &record.git_operation_id,
                     operation.clone(),
+                    &options,
                 )
                 .await?;
                 if matches!(

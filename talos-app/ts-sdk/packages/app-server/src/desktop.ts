@@ -2,7 +2,30 @@ import {createNativeDesktopStream} from "./desktop-stream";
 export {createNativeDesktopStream} from "./desktop-stream";
 import type { AppProtocol } from "@talos/sdk-core";
 import type { DesktopBrowserBridge } from "./desktop-browser";
+import type { DesktopBrowserImportBridge } from "./desktop-browser-import";
 export type { DesktopBrowserBridge, DesktopBrowserState, DesktopBrowserTab, DesktopBrowserRequest, DesktopBrowserBounds } from "./desktop-browser";
+export type {
+  BrowserImportCategory,
+  BrowserImportFamily,
+  BrowserImportIssueCode,
+  BrowserImportItemResult,
+  BrowserImportItemStatus,
+  BrowserImportListRequest,
+  BrowserImportRequest,
+  BrowserImportResult,
+  BrowserImportSelection,
+  BrowserImportSource,
+  BrowserImportSourcesResult,
+  DesktopBrowserImportBridge,
+  ImportedBrowserHistoryEntry,
+  ImportedBrowserHistoryQueryRequest,
+  ImportedBrowserHistoryResult,
+  ImportedBrowserPasswordFillRequest,
+  ImportedBrowserPasswordFillResult,
+  ImportedBrowserPasswordLookupRequest,
+  ImportedBrowserPasswordLookupResult,
+  ImportedBrowserPasswordSummary,
+} from "./desktop-browser-import";
 
 import {
   AppServerClient,
@@ -44,6 +67,7 @@ export interface TalosRuntimeState {
 export interface DesktopRendererBridge extends DesktopTimelineEventSource {
   preview?: import("./preview-shell").DesktopPreviewBridge;
   browserWorkspace?: DesktopBrowserBridge;
+  browserImport?: DesktopBrowserImportBridge;
   onDesktopFrame?(handler:(frame:AppProtocol.DesktopMediaFrame)=>void):()=>void;
   onRuntimeState?(handler: (state: TalosRuntimeState) => void): () => void;
   connect?(): Promise<AppProtocol.ApiResponse<AppProtocol.InitializeResponse>>;

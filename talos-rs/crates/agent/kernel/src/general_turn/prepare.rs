@@ -71,11 +71,15 @@ fn build_prompt_builder<'a>(
     let roots = skill_options.roots.ok_or_else(|| {
         TalosError::internal("skill roots must be provided by the orchestration layer")
     })?;
+    let is_git_dir = LocalSkillProvider::git_directory(project_root.as_deref());
     let mut provider = LocalSkillProvider::new(roots);
     if skill_options.publication_available {
         provider = provider
             .with_publication_target(session_id)
-            .with_worktree(LocalSkillProvider::git_directory(project_root.as_deref()));
+            .with_worktree(is_git_dir);
+    }
+    if is_git_dir {
+        provider = provider.with_git_preferences(skill_options.git_preferences);
     }
     let provider = std::sync::Arc::new(provider);
     builder = builder.project_root(project_root).skills(

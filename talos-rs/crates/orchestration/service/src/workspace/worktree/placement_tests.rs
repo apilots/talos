@@ -39,7 +39,9 @@ async fn new_worktree_has_a_named_branch_under_home_and_reuses_operation() {
         .await
         .unwrap();
     let operation_id = format!("{}:fix-login", uuid::Uuid::new_v4());
-    let checkout = target::checkout(&home, &repo, &operation_id).await.unwrap();
+    let checkout = target::checkout(&home.join("worktrees"), &repo, &operation_id)
+        .await
+        .unwrap();
     let placement = GitPlacement::CreateWorktree {
         branch_name: Some("fix-login".into()),
         base_ref: Some("refs/heads/feature/base".into()),
@@ -95,20 +97,25 @@ async fn explicit_slug_limit_excludes_allocator_suffix_on_replay() {
         .await
         .unwrap();
     let slug = "a".repeat(48);
+    let worktree_root = home.join("worktrees");
     for invalid in ["123", "bad--name", &format!("{slug}-2")] {
-        assert!(target::allocate(&home, &repo, Some(invalid), &store)
-            .await
-            .unwrap_err()
-            .is_code(ErrorCode::InvalidRequest));
+        assert!(
+            target::allocate(&worktree_root, "talos/", &repo, Some(invalid), &store)
+                .await
+                .unwrap_err()
+                .is_code(ErrorCode::InvalidRequest)
+        );
     }
     git(&repo, &["branch", &format!("talos/{slug}")])
         .await
         .unwrap();
-    let operation = target::allocate(&home, &repo, Some(&slug), &store)
+    let operation = target::allocate(&worktree_root, "talos/", &repo, Some(&slug), &store)
         .await
         .unwrap();
     assert_eq!(
-        target::checkout(&home, &repo, &operation).await.unwrap(),
+        target::checkout(&worktree_root, &repo, &operation)
+            .await
+            .unwrap(),
         home.join("worktrees/repo").join(format!("{slug}-2"))
     );
 }
@@ -125,10 +132,12 @@ async fn worktree_without_an_allocated_name_is_rejected_before_mutation() {
     let refs = ["show-ref", "--heads"];
     let before = git(&repo, &trees).await.unwrap();
     let branches = git(&repo, &refs).await.unwrap();
-    assert!(target::checkout(&home, &repo, &id.to_string())
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::InvalidRequest));
+    assert!(
+        target::checkout(&home.join("worktrees"), &repo, &id.to_string())
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::InvalidRequest)
+    );
     assert!(!home.exists());
     let checkout = root.join(id.simple().to_string());
     let error = place(

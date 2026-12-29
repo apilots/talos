@@ -45,6 +45,7 @@ pub use talos_types::UserPermissionMode;
 pub struct AcpHost {
     pub gateway: talos_types::harness_gateway::HarnessGateway,
     pub skill_roots: Arc<dyn Fn() -> AgentResult<talos_skills::SkillRoots> + Send + Sync>,
+    pub git_config: Option<Arc<dyn Fn() -> AgentResult<talos_config::GitConfig> + Send + Sync>>,
 }
 
 /// Ordinary launch configuration and authorized runtime collaborators.
