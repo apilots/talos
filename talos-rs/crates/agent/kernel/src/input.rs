@@ -1,6 +1,7 @@
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use talos_llm_provider::ChatMessage;
+use talos_run_control::InputBoundary;
 
 /// Normalized input for one Agent turn.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -38,24 +39,22 @@ pub struct ActiveTurnInput {
 /// references. Model preparation resolves them only after the batch closes.
 #[async_trait::async_trait]
 pub trait TurnInputs: Send + Sync + std::fmt::Debug {
-    async fn take(&self, boundary: InputBoundary) -> talos_error::TalosResult<Vec<UserInput>>;
-    async fn prepare(&self, input: UserInput) -> talos_error::TalosResult<ActiveTurnInput>;
-}
-
-/// Where the loop is consuming admitted messages, not a persisted Turn state.
-#[derive(Debug, Clone, Copy)]
-pub enum InputBoundary {
-    BeforeModel,
-    Waiting,
-    FinalAnswer,
-}
-
-impl InputBoundary {
-    pub fn closes_inbox(self, empty: bool) -> bool {
-        match self {
-            Self::BeforeModel => false,
-            Self::Waiting => true,
-            Self::FinalAnswer => empty,
-        }
+    async fn set_compacting(&self, _active: bool) {}
+    async fn pending(&self) -> talos_error::TalosResult<Vec<(String, UserInput)>> {
+        Ok(Vec::new())
     }
+    async fn dispatch(
+        &self,
+        _ids: &[String],
+        _events: Option<&tokio::sync::mpsc::Sender<crate::AgentKernelEvent>>,
+    ) -> talos_error::TalosResult<bool> {
+        Ok(true)
+    }
+
+    /// At a final answer, return durable pending status under the same lock that seals the inbox.
+    async fn take(
+        &self,
+        boundary: InputBoundary,
+    ) -> talos_error::TalosResult<(Vec<UserInput>, bool)>;
+    async fn prepare(&self, input: UserInput) -> talos_error::TalosResult<ActiveTurnInput>;
 }

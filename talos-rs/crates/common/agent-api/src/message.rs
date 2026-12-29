@@ -201,6 +201,7 @@ pub struct AgentSystemNotice {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(tag = "type", content = "data", rename_all = "camelCase")]
 pub enum SystemNoticeContent {
+    SteeringWithdrawn(String),
     Text(String),
     Error(talos_error::ApiError),
     PromptWarning(PromptWarningNotice),
@@ -347,6 +348,7 @@ impl AgentSystemNotice {
     /// Safe English presentation for clients without localization support.
     pub fn message(&self) -> &str {
         match &self.content {
+            SystemNoticeContent::SteeringWithdrawn(_) => "Message withdrawn.",
             SystemNoticeContent::Text(message) => message,
             SystemNoticeContent::Error(error) => &error.message,
             SystemNoticeContent::PromptWarning(notice) => &notice.message,

@@ -1,5 +1,13 @@
 export const timelineResources = {
   en: {
+    steeringPending: "Steering conversation",
+    steeringActions: "Actions for {{message}}",
+    steeringWithdraw: "Withdraw message",
+    steeringWithdrawing: "Withdrawing…",
+    steeringWithdrawn: "Message withdrawn.",
+    steeringDelivered: "Already delivered. This message can no longer be withdrawn.",
+    steeringEnded: "Not delivered. Turn ended.",
+    steeringFailed: "Could not withdraw this message. Try again.",
     subagents: {
       project: "Current project",
       detachedHead: "Detached HEAD",
@@ -111,6 +119,14 @@ export const timelineResources = {
     turnNoFinalAnswer: "No final answer yet",
   },
   zh: {
+    steeringPending: "等待下一轮模型调用",
+    steeringActions: "消息操作「{{message}}」",
+    steeringWithdraw: "撤回此消息",
+    steeringWithdrawing: "正在撤回…",
+    steeringWithdrawn: "消息已撤回",
+    steeringDelivered: "消息已送达，无法撤回",
+    steeringEnded: "未送达，本轮已结束",
+    steeringFailed: "撤回失败，请重试",
     subagents: {
       project: "当前项目",
       detachedHead: "HEAD 已分离",

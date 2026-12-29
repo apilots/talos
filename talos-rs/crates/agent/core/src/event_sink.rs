@@ -23,6 +23,18 @@ pub const AGENT_PROGRESS_EVENT_CAPACITY: usize = 256;
 /// exact persist-before-publish critical sections.
 #[async_trait::async_trait]
 pub trait ExecutionEventJournal: Send + Sync {
+    async fn pending_steering(
+        &self,
+        session: &crate::AgentSessionContext,
+        turn_id: &str,
+    ) -> AgentResult<Vec<AgentMessage>>;
+    async fn dispatch_steering(
+        &self,
+        session: &crate::AgentSessionContext,
+        events: Vec<AgentEvent>,
+        checkpoint: &AgentRunCheckpoint,
+    ) -> AgentResult<bool>;
+
     async fn admit(
         &self,
         session: &crate::AgentSessionContext,
@@ -41,9 +53,12 @@ pub trait ExecutionEventJournal: Send + Sync {
 }
 
 mod live_action;
+mod steering;
 use live_action::{ActionReply, LiveAction};
 
 struct AgentEventPipelineState {
+    compacting: bool,
+    may_have_steering: bool,
     live_action: Option<LiveAction>,
     reducer: AgentEventReducer,
     event_tx: mpsc::Sender<AgentEvent>,
@@ -233,18 +248,38 @@ impl AgentEventPipeline {
         crate::event_admission::apply_user_message(&mut state.reducer, message)
     }
 
-    /// Reserve one User message while the runtime persists its admission facts.
+    /// Reserve a user message for immediate delivery or durable steering.
     ///
     /// Provider progress waits behind this reservation. Committing preserves
     /// the staged reducer state; dropping or aborting restores it.
-    pub async fn reserve_user_message(
+    pub async fn reserve_input(
         &self,
         message: AgentMessage,
+        steering: bool,
     ) -> AgentResult<(Vec<AgentEvent>, AgentEventReservation)> {
         let mut state = self.inner.unreserved().await;
+        if state.compacting {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Wait for context compaction to finish.",
+            ));
+        }
         state.validate_live_response(&message)?;
         let previous_reducer = state.reducer.clone();
-        let events = crate::event_admission::apply_user_message(&mut state.reducer, message)?;
+        let events = if steering {
+            crate::event_admission::validate_completed_user_message(&message)?;
+            let event = AgentEvent {
+                identity: state.reducer.identity().clone(),
+                sequence: state.reducer.next_sequence(),
+                occurred_at: message.created_at,
+                payload: AgentEventPayload::SteeringSubmitted(message),
+            };
+            state.reducer.apply(event.clone())?;
+            state.may_have_steering = true;
+            vec![event]
+        } else {
+            crate::event_admission::apply_user_message(&mut state.reducer, message)?
+        };
         let reservation_id = format!("reservation_{}", Uuid::new_v4().simple());
         state.reservation = Some(AgentEventReservationState {
             reservation_id: reservation_id.clone(),
@@ -273,10 +308,12 @@ impl AgentEventPipeline {
             sink_id: format!("sink_{}", Uuid::new_v4().simple()),
             resume_checkpoint,
             state: Mutex::new(AgentEventPipelineState {
+                may_have_steering: reducer.next_sequence() > 1,
                 reducer,
                 event_tx,
                 reservation: None,
                 live_action: None,
+                compacting: false,
                 journal: None,
             }),
             reservation_changed: Notify::new(),
@@ -388,11 +425,6 @@ pub struct AgentEventSink {
 }
 
 impl AgentEventSink {
-    pub(crate) async fn with_admission_barrier<T>(&self, take: impl FnOnce() -> T) -> T {
-        let _guard = self.inner.unreserved().await;
-        take()
-    }
-
     /// Start an Agent, Tool, or System message and return its scoped handle.
     pub async fn start_message(&self, role: AgentMessageRole) -> AgentResult<AgentMessageHandle> {
         if role == AgentMessageRole::User {

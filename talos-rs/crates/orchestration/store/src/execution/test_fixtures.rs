@@ -3,7 +3,7 @@ use agent_protocol::{
 };
 use talos_agent_api::{
     AgentEvent, AgentEventPayload, AgentMessage, AgentMessageRole, AgentMessageStatus,
-    AgentRunMetrics, AgentTurnRef,
+    AgentRunMetrics, AgentTurnRef, AgentUserContent, AgentUserInput,
 };
 
 pub fn session() -> AgentSessionContext {
@@ -50,6 +50,47 @@ pub fn command() -> AgentExecutionCommand {
             },
         }),
     }
+}
+
+pub async fn admit_steer(
+    store: &SqliteExecutionStore,
+    scope: &AgentSessionContext,
+    identity: &AgentTurnRef,
+    mut checkpoint: AgentRunCheckpoint,
+    id: &str,
+) -> AgentMessage {
+    let input = agent_protocol::completed_agent_user_input(
+        &identity.turn_id,
+        id,
+        AgentUserInput {
+            content: vec![AgentUserContent::Text { text: id.into() }],
+        },
+        11,
+    )
+    .unwrap();
+    let command = AgentExecutionCommand::Input {
+        params: Box::new(AgentInputParams {
+            identity: identity.clone(),
+            provider_kind: scope.provider_kind,
+            bound_agent_id: scope.bound_agent_id.clone(),
+            command: None,
+            agent_origin: None,
+            session_input: None,
+            input: input.clone(),
+        }),
+    };
+    checkpoint.last_sequence += 1;
+    let event = AgentEvent {
+        identity: identity.clone(),
+        sequence: checkpoint.last_sequence,
+        occurred_at: input.created_at,
+        payload: AgentEventPayload::SteeringSubmitted(input.clone()),
+    };
+    store
+        .admit(scope, &command, vec![event], &checkpoint)
+        .await
+        .unwrap();
+    input
 }
 
 pub fn checkpoint(sequence: u64) -> AgentRunCheckpoint {

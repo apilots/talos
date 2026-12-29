@@ -376,6 +376,7 @@ pub async fn prepare_general_turn(
     skill_options: Option<GeneralTurnSkillOptions>,
     registration: Option<Arc<crate::tool_execution::registration::RegistrationGuard>>,
     run_tasks: talos_run_control::RunTaskGroup,
+    inputs: Option<Arc<dyn crate::TurnInputs>>,
 ) -> TalosResult<PreparedGeneralTurn> {
     let automation_context = registration
         .as_ref()
@@ -437,6 +438,9 @@ pub async fn prepare_general_turn(
         .clone()
         .map(map_context_compaction_trigger);
     if let Some(trigger) = context_compaction_trigger {
+        if let Some(source) = &inputs {
+            source.set_compacting(true).await;
+        }
         emit_context_compaction_stream_event(
             stream_tx.as_ref(),
             trigger,
@@ -665,6 +669,11 @@ pub async fn prepare_general_turn(
             .await;
         }
     }
+    if context_compaction_trigger.is_some() {
+        if let Some(source) = &inputs {
+            source.set_compacting(false).await;
+        }
+    }
     if final_prompt_budget_exhausted && turn.load_policy.is_some() {
         return Err(TalosError::new(
             talos_error::ErrorCode::ContextWindowExceeded,
@@ -750,7 +759,7 @@ pub async fn prepare_general_turn(
         prompt_diagnostics,
         prompt_warning_state,
         stream_tx,
-        inputs: None,
+        inputs,
         run_tasks,
     })
 }

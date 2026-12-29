@@ -144,6 +144,10 @@ pub struct TimelineActiveTurn {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ActiveTurnSnapshot {
+    /// Admitted inputs outside model-visible history, ordered by admission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pending_steering: Option<Vec<crate::AgentMessage>>,
     #[serde(flatten)]
     pub active_turn: TimelineActiveTurn,
     #[ts(type = "number")]
@@ -224,6 +228,8 @@ pub struct SessionActiveTurnChangedNotification {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema, TS)]
 #[serde(tag = "type", content = "data", rename_all = "camelCase")]
 pub enum AgentEventPayload {
+    /// Admission only. The user message enters the checkpoint at dispatch.
+    SteeringSubmitted(AgentMessage),
     TurnStarted(AgentTurnStarted),
     MessageStarted(AgentMessageStarted),
     MessageBlockStarted(AgentMessageBlockStarted),

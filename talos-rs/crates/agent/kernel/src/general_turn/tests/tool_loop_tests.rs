@@ -363,6 +363,7 @@ async fn tool_search_keeps_the_same_base_prompt_across_live_hot_and_cold_paths()
             Some(skill_options_from_config(&workspace, &config)),
             None,
             crate::test_run_tasks(),
+            None,
         )
         .await
         .unwrap()
@@ -1055,8 +1056,8 @@ struct TestInputs {
 
 #[async_trait]
 impl crate::TurnInputs for TestInputs {
-    async fn take(&self, _: crate::InputBoundary) -> TalosResult<Vec<crate::UserInput>> {
-        Ok(std::mem::take(&mut *self.pending.lock().unwrap()))
+    async fn take(&self, _: crate::InputBoundary) -> TalosResult<(Vec<crate::UserInput>, bool)> {
+        Ok((std::mem::take(&mut *self.pending.lock().unwrap()), false))
     }
     async fn prepare(&self, input: crate::UserInput) -> TalosResult<crate::ActiveTurnInput> {
         self.prepared.lock().unwrap().push(input.clone());

@@ -10,7 +10,7 @@ use talos_store::{
 };
 
 impl TimelineEventService {
-    pub(super) async fn journal(&self) -> TalosResult<Arc<SqliteExecutionStore>> {
+    pub(crate) async fn journal(&self) -> TalosResult<Arc<SqliteExecutionStore>> {
         if let Some(store) = &self.execution_store {
             return Ok(store.clone());
         }

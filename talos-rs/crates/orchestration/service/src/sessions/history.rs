@@ -326,7 +326,33 @@ impl SessionHistoryService {
                 .or_default()
                 .push(event);
         }
+        let scope = self
+            .event_service
+            .history_source(&identities[0].session_id)
+            .await?;
+        let mut undelivered = HashMap::<_, Vec<_>>::new();
+        if scope.session_kind == talos_types::SessionKind::Standard
+            && scope.provider_kind == talos_types::AgentProviderKind::Kernel
+        {
+            let ids = identities
+                .iter()
+                .map(|id| id.turn_id.clone())
+                .collect::<Vec<_>>();
+            for message in self
+                .event_service
+                .journal()
+                .await?
+                .pending_steering(&scope, &ids, high_water)
+                .await?
+            {
+                undelivered
+                    .entry(message.turn_id.clone())
+                    .or_default()
+                    .push(message);
+            }
+        }
         for turn in turns {
+            turn.pending_steering = undelivered.remove(&turn.identity.turn_id);
             let turn_notices = notices
                 .remove(&(
                     turn.identity.session_id.clone(),

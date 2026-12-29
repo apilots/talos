@@ -13,6 +13,14 @@ pub use task_group::{
     CleanupFailure, CleanupReport, RunTask, RunTaskCompletion, RunTaskGroup, SpawnError,
 };
 
+/// Point at which a running Turn consumes admitted input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputBoundary {
+    BeforeModel,
+    Waiting,
+    FinalAnswer,
+}
+
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

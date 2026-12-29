@@ -143,6 +143,7 @@ impl TuiApp {
                     self.in_flight = true;
                 }
             }
+            AgentEventPayload::SteeringSubmitted(_) => {}
             AgentEventPayload::MetricsUpdated(metrics) => {
                 self.turn_metrics = Some(metrics);
                 self.turn_metrics_live = true;

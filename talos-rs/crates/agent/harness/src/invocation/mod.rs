@@ -24,40 +24,11 @@ use settlement::cleanup_task_count;
 
 use talos_agent::{
     AgentCapabilities, AgentEventPipeline, AgentHarness, AgentHarnessServices, AgentProvider,
-    AgentResult, AgentRunCheckpoint, AgentSessionContext, ExecutionEventJournal,
-    SessionTurnInputSender,
+    AgentResult, AgentSessionContext, SessionTurnInputSender,
 };
 
-pub(super) struct StoreEventJournal(pub(super) Arc<talos_store::SqliteExecutionStore>);
-
-#[async_trait::async_trait]
-impl ExecutionEventJournal for StoreEventJournal {
-    async fn admit(
-        &self,
-        session: &AgentSessionContext,
-        command: &agent_protocol::AgentExecutionCommand,
-        events: Vec<talos_agent_api::AgentEvent>,
-        checkpoint: &AgentRunCheckpoint,
-    ) -> AgentResult<()> {
-        self.0.admit(session, command, events, checkpoint).await
-    }
-
-    async fn append(
-        &self,
-        session: &AgentSessionContext,
-        events: Vec<talos_agent_api::AgentEvent>,
-        checkpoint: &AgentRunCheckpoint,
-        settlement: Option<agent_protocol::AgentExecutionSettlement>,
-    ) -> AgentResult<()> {
-        self.0.append(session, events, checkpoint, settlement).await
-    }
-}
-
-pub(super) fn event_journal(
-    store: Arc<talos_store::SqliteExecutionStore>,
-) -> Arc<dyn ExecutionEventJournal> {
-    Arc::new(StoreEventJournal(store))
-}
+mod journal;
+use journal::event_journal;
 
 /// Compose one execution instance with its Provider, journal and host collaborators.
 pub fn create_agent_harness<P: AgentProvider>(
