@@ -25,18 +25,23 @@ Release。`apilots/talos-releases` 中已经发布的版本和下载制品继续
 chore(release): prepare v<version>
 ```
 
-## 已发布版本的小版本修复
+## 桌面端更新渠道
 
-常规版本继续使用 `X.Y.Z`，按原流程发布。已发布版本发现 bug 时，从对应 release 分支
-发布小版本 `X.Y.Z-N`。编号从 `1` 开始，在同一版本内每发一次加一。修复提交同步到 `main`。
+设置 → 通用默认选择 Stable。发布修复时递增补丁版本号，历史版本如 `0.1.17-1`
+仍可识别。选择 Nightly 后会从两个渠道中选取高于当前版本的最新版。切回 Stable
+后等待更新的正式版，不降级。两个渠道共用数据目录，共用该目录的 TUI 需要与桌面端版本一致。
 
-例如，`0.1.17` 发布后发现 Desktop 升级失败，修复版用 `0.1.17-1`，下一次修复用
-`0.1.17-2`。
+[Desktop Nightly](../../.github/workflows/nightly.yml) 每天北京时间 02:17 检查
+`main`。同一提交或当天已有 Nightly 发布时跳过构建，草稿和失败记录不计入。
+正式版准备期也跳过。仅在构建目录中将 `0.1.25-SNAPSHOT` 替换为
+`0.1.25-nightly.20261229` 这样的日期版本。GitHub 预发布标签直接使用完整版本号，
+不带 v 前缀。预发布包含 macOS ARM64、Linux amd64/arm64 桌面安装包和校验清单，
+不更新 GitHub Latest、Docker 和 R2。
 
 ## 在 main 上准备正式版本
 
 常规发版先在 `main` 上提交正式版本号，从该提交切出发布分支。发布成功并完成公开验证后，
-`main` 再进入下一轮开发。已发布版本的小修继续使用原发布分支。
+`main` 再进入下一轮开发。
 
 1. 运行 `git fetch origin main --tags`。将 `previous_tag` 设为候选流程选取的上一个已发布标签，
    将 `version` 设为去掉 `v` 前缀的本次版本号。用 `git merge-base --is-ancestor "$previous_tag" origin/main`
@@ -63,7 +68,7 @@ chore(release): prepare v<version>
 稳定和发布期间，`main` 保持正式版本号。源码门禁通过或推送标签后仍需等待发布结果。
 如果发布失败，按原候选的恢复流程处理，暂不切换开发版本。
 
-通用发布规范与自动化调整提交到 main。仅在修复版发版必需时回补发布工具。
+通用发布规范与自动化调整提交到 main。
 
 ## 稳定阶段只修 bug
 
@@ -143,7 +148,7 @@ macOS Intel 构建与原生安装 CI 已停用。
 1. 将标签中的 Release Notes 原样归档到 `docs/releases/<tag>.md`。
 2. 确保已发布标签在 `main` 的历史中。若稳定阶段有新增修复，合回标签对应的提交历史，
    保留原始提交，避免压缩合并。将 `tag` 设为已发布标签，拉取远端更新后用
-   `git merge-base --is-ancestor "$tag" origin/main` 验证。小修版合回时保留主线当前的开发版本号。
+   `git merge-base --is-ancestor "$tag" origin/main` 验证。
 3. 常规版本发布后，在 `main` 上用独立提交 `chore(release): start v<next-version> development`
    更新开发版本号和锁文件中的本地包版本。Docker 默认值继续指向已发布的最新正式镜像。
    在新开发版本上运行 `bash scripts/check-release-version.sh --metadata`。
