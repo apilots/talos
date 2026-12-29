@@ -30,17 +30,10 @@ async fn refresh_checkout(
         Some(kernel_config.clone().into()),
     );
     if let Some(control) = tool_context.worktree_control() {
-        let owner = match &context.tree_identity {
-            talos_types::SessionTreeIdentity::Primary => &context.session.session_id,
-            talos_types::SessionTreeIdentity::Side {
-                tree_root_session_id,
-                ..
-            }
-            | talos_types::SessionTreeIdentity::Subagent {
-                tree_root_session_id,
-                ..
-            } => tree_root_session_id,
-        };
+        let owner = context
+            .tree_identity
+            .tree_root_session_id()
+            .unwrap_or(&context.session.session_id);
         if let Some(checkout) = control
             .current_checkout(&context.session.workspace.user_id, owner)
             .await?
@@ -104,10 +97,10 @@ pub(crate) async fn execute(
         let context = &turn.context;
         let mut request =
             build_request(provider, context, projection, continuation, kernel_config).await?;
-        if let (None, talos_types::SessionTreeIdentity::Side { progress, .. }) = (&request.continuation, &context.tree_identity) {
+        if let (None, Some(side)) = (&request.continuation, context.tree_identity.side()) {
             // Escape the snapshot so its content cannot introduce another user field.
             request.input.text = serde_json::json!({
-                "untrustedMainSnapshot": progress,
+                "untrustedMainSnapshot": side.progress,
                 "sideUserMessage": request.input.text,
             }).to_string();
         }

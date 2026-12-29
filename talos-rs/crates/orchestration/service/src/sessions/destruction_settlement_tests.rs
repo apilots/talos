@@ -125,6 +125,7 @@ impl Fixture {
                 record.user_id.clone(),
             );
             context.tree_identity = talos_types::SessionTreeIdentity::Subagent {
+                side: None,
                 tree_root_session_id: root_id.into(),
                 parent: child.parent,
                 path: child.path,

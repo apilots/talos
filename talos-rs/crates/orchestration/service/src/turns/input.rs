@@ -189,16 +189,12 @@ impl crate::TalosService {
         let binding = self.access.load_observation_binding(actor, id).await?;
         let mut record = self.sessions.resolve_settings(binding).await?;
         if let Some(root) = &record.tree_root_session_id {
-            let store = self.turns.core.execution_store()?;
-            let scope = store
-                .session_scope(root)
-                .await?
-                .ok_or_else(TalosError::authorization_denied)?;
-            let generation = store
-                .history_generation(&scope)
-                .await?
-                .ok_or_else(TalosError::authorization_denied)?;
-            let saved = self.side_context(&scope, id, generation).await?;
+            let saved = self
+                .turns
+                .core
+                .execution_store()?
+                .side_context(id, root)
+                .await?;
             record.conf.model_selection = Some(saved.model_selection);
             record.conf.user_permission_mode = saved.permission_mode;
         } else if !self.sessions.supports_execution(id).await? {

@@ -56,7 +56,7 @@ Side. This preserves the existing parent reference without a synthetic Turn.
 | --- | --- |
 | [Session composer](../../talos-app/web/src/pages/chat/useChatSessionComposer.ts) | Supply a local Side action from the detail page. Handle suggestion selection and typed submission before normal send, queue and native slash handling. The [busy command filter](../../talos-app/web/src/features/chat/components/ChatComposer.tsx) must still guard other commands. |
 | [Right workspace](../../talos-app/web/src/app/layouts/RightWorkspace.tsx) | Extend the [window key](../../talos-app/web/src/shared/store/workspace-window.ts) with root and Side IDs under the existing connection and Computer scope. Keep empty drafts distinct. Reuse the transcript, composer, reconnect and timeline rendering with child-scoped state. |
-| [Execution tree](../../talos-rs/crates/orchestration/store/src/execution/tree.rs) | Persist child purpose alongside the existing identity. Existing children default to delegated. Only authenticated Side creation can set the Side purpose. A task name, path prefix or client flag grants no authority. |
+| [Execution tree](../../talos-rs/crates/orchestration/store/src/execution/tree.rs) | Use `SessionTreeIdentity::Subagent` for both. Migration 0010 adds nullable history generation and title to the child directory. Existing children remain delegated. Only authenticated Side creation can set the Side purpose. A task name, path prefix or client flag grants no authority. |
 | [Session access](../../talos-rs/crates/orchestration/service/src/access/service.rs) | Resolve the authenticated owner, selected Computer, Standard root, workspace, project and exact child membership on every operation. Keep ordinary child submission blocked. |
 | [Child projection](../../talos-rs/crates/orchestration/service/src/sessions/children.rs) | Reuse the directory, active status and pagination. Filter by purpose before paging. Keep existing public Subagent queries delegated by default. Internal identity lookup, retirement and [tree deletion](../../talos-rs/crates/orchestration/service/src/sessions/delete.rs) must still cover both purposes. |
 
@@ -68,7 +68,7 @@ parent Turn on the server as the creation reference. Derive the child ID and
 path server-side. Retrying the same request must recover the same Side and
 first Turn. Reject conflicting reuse and clean up failed admission.
 
-For follow-ups and stop, verify the Side against the supplied root. Target
+For follow-ups and stop, verify the Side against its stored root. Target
 the exact child Turn for cancellation. Reuse existing Turn gates, replay,
 child admission limits, history and event subscriptions. Separate user
 authorization from the running-Agent check in the delegation path. Never
@@ -98,10 +98,10 @@ messaging, including direct path lookups.
 
 ### Client contract
 
-Use the [Side chat API](../../docs/development/API.md#side-chats) for listing a root's Side chats, submitting
-the first or next question, stopping a specific Side Turn and starting an idle parent. Return existing
-Session and Turn references on admission. List saved children by ID with
-a display title, activity and status. Use the existing child history,
+Use `session/subagents` with `sides: true` for the filtered child list.
+Use `turn/interrupt` to stop a specific child Turn. The [Side chat API](../../docs/development/API.md#side-chats)
+only admits questions and owner-confirmed messages to an idle parent.
+Both return the existing Turn reference. Use the existing child history,
 active Turn and timeline APIs for the transcript. Extend the [protocol manifest](../../talos-rs/crates/gateway/app-protocol/src/manifest.rs)
 and generated clients for Web and Desktop together. Older clients continue
 to see only delegated children. Hide the entry on unsupported connections.

@@ -11146,7 +11146,7 @@
           "$ref": "#/definitions/SessionSendResponse"
         },
         "session/sideChat": {
-          "$ref": "#/definitions/SessionSideChatResponse"
+          "$ref": "#/definitions/AgentTurnRef"
         },
         "session/subagents": {
           "$ref": "#/definitions/SessionSubagentsResponse"
@@ -20142,87 +20142,6 @@
       ],
       "type": "object"
     },
-    "SessionSideChatResponse": {
-      "oneOf": [
-        {
-          "properties": {
-            "data": {
-              "items": {
-                "$ref": "#/definitions/SideChatInfo"
-              },
-              "type": "array"
-            },
-            "nextCursor": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "type": {
-              "enum": [
-                "list"
-              ],
-              "type": "string"
-            }
-          },
-          "required": [
-            "data",
-            "type"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "turn": {
-              "$ref": "#/definitions/AgentTurnRef"
-            },
-            "type": {
-              "enum": [
-                "accepted"
-              ],
-              "type": "string"
-            }
-          },
-          "required": [
-            "turn",
-            "type"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "turn": {
-              "$ref": "#/definitions/AgentTurnRef"
-            },
-            "type": {
-              "enum": [
-                "shared"
-              ],
-              "type": "string"
-            }
-          },
-          "required": [
-            "turn",
-            "type"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "type": {
-              "enum": [
-                "stopped"
-              ],
-              "type": "string"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "type": "object"
-        }
-      ]
-    },
     "SessionSourceProvider": {
       "description": "Concrete source provider.",
       "enum": [
@@ -20249,6 +20168,16 @@
       "properties": {
         "modelSelection": {
           "$ref": "#/definitions/ModelSelection"
+        },
+        "side": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SideChatInfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "status": {
           "$ref": "#/definitions/SessionSubagentStatus"
@@ -20301,6 +20230,13 @@
         },
         "sessionId": {
           "type": "string"
+        },
+        "sides": {
+          "description": "Only owner-created direct children. The default lists delegated agents.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "required": [
@@ -20384,27 +20320,6 @@
         {
           "additionalProperties": false,
           "properties": {
-            "cursor": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "type": {
-              "enum": [
-                "list"
-              ],
-              "type": "string"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
             "clientRequestId": {
               "type": "string"
             },
@@ -20478,25 +20393,6 @@
             "type"
           ],
           "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "turn": {
-              "$ref": "#/definitions/AgentTurnRef"
-            },
-            "type": {
-              "enum": [
-                "stop"
-              ],
-              "type": "string"
-            }
-          },
-          "required": [
-            "turn",
-            "type"
-          ],
-          "type": "object"
         }
       ]
     },
@@ -20505,30 +20401,12 @@
         "effectiveMode": {
           "$ref": "#/definitions/UserPermissionMode"
         },
-        "lastActivity": {
-          "format": "uint64",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "modelSelection": {
-          "$ref": "#/definitions/ModelSelection"
-        },
-        "sessionId": {
-          "type": "string"
-        },
-        "status": {
-          "$ref": "#/definitions/SessionSubagentStatus"
-        },
         "title": {
           "type": "string"
         }
       },
       "required": [
         "effectiveMode",
-        "lastActivity",
-        "modelSelection",
-        "sessionId",
-        "status",
         "title"
       ],
       "type": "object"
@@ -25778,7 +25656,7 @@
       "$ref": "#/definitions/SessionSendResponse"
     },
     "session_side_chat_response": {
-      "$ref": "#/definitions/SessionSideChatResponse"
+      "$ref": "#/definitions/AgentTurnRef"
     },
     "session_subagents_response": {
       "$ref": "#/definitions/SessionSubagentsResponse"

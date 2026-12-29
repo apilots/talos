@@ -3,12 +3,10 @@ use crate::{Actor, TalosService};
 use agent_protocol::{AgentCommandIdentity, AgentSessionContext};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
-use talos_agent_api::AgentInterruptOutcome;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{
     AgentPath, AgentProviderKind, AgentTurnRef, AgentUserContent, IdempotentCommand, SessionKind,
-    SessionSideChatRequest, SessionSideChatResponse as Reply, SessionSubagentsRequest,
-    SessionTreeIdentity, SideChatAction, SideChatInfo,
+    SessionSideChatRequest, SessionTreeIdentity, SideChatAction, SideContext,
 };
 
 use super::queue::LocalInputSource;
@@ -20,7 +18,7 @@ impl TalosService {
         &self,
         actor: &Actor,
         request: SessionSideChatRequest,
-    ) -> TalosResult<Reply> {
+    ) -> TalosResult<AgentTurnRef> {
         if actor.user_id.trim().is_empty() {
             return Err(TalosError::authorization_denied());
         }
@@ -56,45 +54,6 @@ impl TalosService {
             .await?
             .ok_or_else(no_parent)?;
         match request.action {
-            SideChatAction::List { cursor } => {
-                let page = self
-                    .sessions
-                    .subagent_page(
-                        &scope,
-                        SessionSubagentsRequest {
-                            session_id: id.clone(),
-                            cursor,
-                            limit: Some(32),
-                        },
-                        talos_store::ChildFilter::CurrentSideChats,
-                    )
-                    .await?;
-                let (page, records) = self
-                    .sessions
-                    .project_child_page(&root, &scope, page)
-                    .await?;
-                let mut data = Vec::with_capacity(page.data.len());
-                for (item, (record, _)) in page.data.into_iter().zip(records) {
-                    let context = self.side_context(&scope, &record.id, generation).await?;
-                    let SessionTreeIdentity::Side { title, .. } = context.tree_identity else {
-                        return Err(TalosError::authorization_denied());
-                    };
-                    data.push(SideChatInfo {
-                        effective_mode: context
-                            .permission_mode
-                            .ok_or_else(TalosError::authorization_denied)?,
-                        model_selection: context.model_selection,
-                        session_id: record.id,
-                        title,
-                        status: item.status,
-                        last_activity: record.last_activity,
-                    });
-                }
-                Ok(Reply::List {
-                    data,
-                    next_cursor: page.next_cursor,
-                })
-            }
             SideChatAction::StartMain {
                 side_id,
                 client_request_id,
@@ -125,26 +84,7 @@ impl TalosService {
                     )
                     .await?;
                 self.turns.observe_execution(&root, u64::MAX);
-                Ok(Reply::Shared { turn: reply.turn })
-            }
-            SideChatAction::Stop { turn } => {
-                let identity = store.tree_identity(&turn.session_id).await?;
-                check_side(&scope, &identity, generation)?;
-                let child = self
-                    .access
-                    .load_observation_binding(actor, &turn.session_id)
-                    .await?;
-                let outcome = self
-                    .turns
-                    .interrupt_canonical_turn(&child, &turn.turn_id)
-                    .await?;
-                if matches!(outcome, AgentInterruptOutcome::CleanupUnconfirmed { .. }) {
-                    return Err(TalosError::new(
-                        ErrorCode::RunCleanupUnconfirmed,
-                        "Side chat cancellation is unconfirmed.",
-                    ));
-                }
-                Ok(Reply::Stopped)
+                Ok(reply.turn)
             }
             SideChatAction::Ask {
                 side_id,
@@ -230,24 +170,26 @@ impl TalosService {
                     self.access
                         .load_observation_binding(actor, &child_id)
                         .await?;
-                    let saved = self.side_context(&scope, &child_id, generation).await?;
+                    let saved = store.side_context(&child_id, id).await?;
                     context.model_selection = saved.model_selection;
                     context.permission_mode = saved.permission_mode;
                     context.tree_identity = existing;
-                    if let SessionTreeIdentity::Side {
-                        progress: snapshot, ..
+                    if let SessionTreeIdentity::Subagent {
+                        side: Some(side), ..
                     } = &mut context.tree_identity
                     {
-                        *snapshot = progress;
+                        side.progress = progress;
                     }
                 } else {
-                    context.tree_identity = SessionTreeIdentity::Side {
+                    context.tree_identity = SessionTreeIdentity::Subagent {
                         parent,
                         tree_root_session_id: id.clone(),
                         path: AgentPath::root().join(&format!("side_{}", created_id.simple()))?,
-                        generation,
-                        title: text.chars().take(64).collect(),
-                        progress,
+                        side: Some(SideContext {
+                            generation,
+                            title: text.chars().take(64).collect(),
+                            progress,
+                        }),
                     };
                 }
                 let catalog = self.sessions.session_model_catalog(&root).await?;
@@ -301,30 +243,9 @@ impl TalosService {
         }
     }
 
-    // Turn admission persists model and permission together, including on resume.
-    pub(super) async fn side_context(
-        &self,
-        scope: &AgentSessionContext,
-        id: &str,
-        current: u64,
-    ) -> TalosResult<agent_protocol::AgentContext> {
-        let store = self.turns.core.execution_store()?;
-        let child = AgentSessionContext {
-            session_id: id.to_owned(),
-            ..scope.clone()
-        };
-        let generation = store
-            .history_generation(&child)
-            .await?
-            .ok_or_else(no_parent)?;
-        let saved = store.session_send_context(id, generation).await?;
-        check_side(scope, &saved.tree_identity, current)?;
-        Ok(saved)
-    }
-
-    async fn side_accepted(&self, turn: AgentTurnRef) -> TalosResult<Reply> {
+    async fn side_accepted(&self, turn: AgentTurnRef) -> TalosResult<AgentTurnRef> {
         self.turns.delivery_binding(&turn.session_id).await?;
-        Ok(Reply::Accepted { turn })
+        Ok(turn)
     }
 }
 
@@ -368,21 +289,14 @@ fn check_side(
     identity: &SessionTreeIdentity,
     current: u64,
 ) -> TalosResult<()> {
-    match identity {
-        SessionTreeIdentity::Side {
-            tree_root_session_id,
-            generation,
-            parent,
-            path,
-            ..
-        } if tree_root_session_id == &scope.session_id
-            && parent.session_id == scope.session_id
-            && *generation == current
-            && path.depth() == 1 =>
-        {
-            Ok(())
-        }
-        _ => Err(TalosError::authorization_denied()),
+    if identity.tree_root_session_id() == Some(&scope.session_id)
+        && identity
+            .side()
+            .is_some_and(|side| side.generation == current)
+    {
+        Ok(())
+    } else {
+        Err(TalosError::authorization_denied())
     }
 }
 

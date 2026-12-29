@@ -231,7 +231,8 @@ impl TurnService {
         // A Side has no spawn event. Its first committed input can reach the
         // timeline before the submitter receives the admission receipt.
         let unavailable = || TalosError::new(ErrorCode::SessionNotFound, "Session is unavailable.");
-        let talos_types::SessionTreeIdentity::Side {
+        let talos_types::SessionTreeIdentity::Subagent {
+            side: Some(_),
             tree_root_session_id,
             ..
         } = self.core.execution_store()?.tree_identity(id).await?

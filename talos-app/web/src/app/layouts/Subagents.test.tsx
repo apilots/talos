@@ -29,8 +29,7 @@ it("collapses Sides by default and opens a saved discussion without a creation a
   api.subagents.mockResolvedValue({ data: [], nextCursor: null });
   api.artifacts.mockResolvedValue({ data: [], nextCursor: null });
   api.gitCheckout.mockResolvedValue({ checkout: null });
-  const page = { type: "list", data: ["Release", "Build", "Design", "Testing"].map(title => ({ title, sessionId: title })), nextCursor: null };
-  api.sideChat.mockReset().mockResolvedValueOnce({ ...page, data: [] }).mockResolvedValue(page);
+  const page = { data: ["Release", "Build", "Design", "Testing"].map(title => ({ side: { title }, subagent: { sessionId: title } })), nextCursor: null };
   render(<QueryClientProvider client={client}><SubagentsMenu sessionId="project" nodeId="local" /></QueryClientProvider>);
   const toggle = () => screen.findByRole("button", { name: "Sides", expanded: false });
   const overview = screen.getByRole("button", { name: "Session overview" });
@@ -38,6 +37,7 @@ it("collapses Sides by default and opens a saved discussion without a creation a
   fireEvent.click(await toggle());
   expect(await screen.findByText("No side chats yet")).toBeVisible();
   expect(screen.queryByRole("button", { name: "New side chat" })).toBeNull();
+  api.subagents.mockImplementation(({ sides }) => Promise.resolve(sides ? page : { data: [], nextCursor: null }));
   await act(async () => { await client.invalidateQueries({ queryKey: chatKeys.sideChats(connectionScope(store.connection), "project") }); });
   expect(await screen.findByText("Release")).toBeVisible();
   expect(screen.queryByText("Testing")).toBeNull();

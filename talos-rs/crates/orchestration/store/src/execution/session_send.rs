@@ -41,6 +41,19 @@ pub(super) async fn latest_context<'e>(
 }
 
 impl SqliteExecutionStore {
+    /// Recover the settings committed with the child's last admitted Turn.
+    pub async fn side_context(&self, id: &str, root: &str) -> TalosResult<AgentContext> {
+        let context = self
+            .session_send_context(id, self.current_generation(id).await?)
+            .await?;
+        if context.tree_identity.tree_root_session_id() != Some(root)
+            || context.tree_identity.side().is_none()
+        {
+            return Err(TalosError::authorization_denied());
+        }
+        Ok(context)
+    }
+
     pub async fn session_send_context(
         &self,
         id: &str,

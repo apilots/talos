@@ -112,7 +112,24 @@ pub async fn filtered_page(
             // A new session may exist briefly before initial turn admission.
             continue;
         };
+        let side = if matches!(filter, ChildFilter::CurrentSideChats) {
+            let context = store.side_context(id, &root.session_id).await?;
+            Some(talos_types::SideChatInfo {
+                title: context
+                    .tree_identity
+                    .side()
+                    .ok_or_else(TalosError::authorization_denied)?
+                    .title
+                    .clone(),
+                effective_mode: context
+                    .permission_mode
+                    .ok_or_else(TalosError::authorization_denied)?,
+            })
+        } else {
+            None
+        };
         data.push(SessionSubagent {
+            side,
             subagent: record.subagent.clone(),
             model_selection: record
                 .model_selection

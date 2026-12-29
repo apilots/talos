@@ -98,7 +98,6 @@ export type {
   SessionActiveTurnResponse,
   SessionActiveTurnChangedNotification,
   SessionSideChatRequest,
-  SessionSideChatResponse,
   SideChatInfo,
   SideChatAction,
   SessionSubagentsRequest,

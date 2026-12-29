@@ -55,6 +55,7 @@ async fn admit(
 }
 fn child(parent: &str, path: &str) -> SessionTreeIdentity {
     SessionTreeIdentity::Subagent {
+        side: None,
         tree_root_session_id: "root".into(),
         parent: talos_types::AgentTurnRef::new(parent, "turn-1"),
         path: path.parse().unwrap(),
@@ -272,6 +273,7 @@ async fn migration_is_atomic_and_preserves_children_without_turns() {
         &store,
         &root,
         talos_types::SessionSubagentsRequest {
+            sides: None,
             session_id: "root".into(),
             cursor: None,
             limit: Some(1),

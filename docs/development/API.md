@@ -69,8 +69,9 @@ finishes. Check the snapshot's outcome and wait again if needed.
 a primary session's descendants, active first. Each entry includes the child
 reference, effective model selection, status and status timestamp. The same
 actor can read child history, active turn and timeline under the parent's
-access checks. Child sessions remain outside ordinary session management
-and direct turn submission.
+access checks. Delegated children remain outside ordinary session management and direct
+turn submission. Set `sides=true` to list only the owner's current Side
+children. Omit it to keep the delegated view. Filtering precedes pagination.
 
 ## Swarm owner controls
 
@@ -109,12 +110,14 @@ and a tagged `action`. Only the root owner can manage these discussions.
 
 | Action type | Fields | Result |
 | --- | --- | --- |
-| `list` | `cursor` (initially null) | `list` with `data` and `nextCursor` for the current root history |
-| `ask` | `sideId` (null to create), `clientRequestId`, `input` (AgentUserInput), optional `modelSelection` and `userPermissionMode` | `accepted` with the child `turn` |
-| `stop` | `turn` with the exact child `sessionId` and `turnId` | `stopped` |
-| `startMain` | `sideId`, `clientRequestId`, `text` | `shared` with the accepting parent `turn` |
+| `ask` | `sideId` (null to create), `clientRequestId`, `input` (AgentUserInput), optional `modelSelection` and `userPermissionMode` | Child Turn reference |
+| `startMain` | `sideId`, `clientRequestId`, `text` | Parent Turn reference |
 
-Each list entry returns the last admitted `modelSelection` and `effectiveMode`.
+Both actions return an `AgentTurnRef` with `sessionId` and `turnId`.
+List Sides with `session/subagents` and `sides: true`. Each entry includes
+`modelSelection` and a `side` object with `title` and `effectiveMode`.
+Stop the exact child Turn through `turn/interrupt`.
+
 On creation, omitted settings inherit the root's model, reasoning effort and
 effective permission mode. Later messages keep the Side's own settings.
 Explicit model selections must match the Computer's Kernel catalog.

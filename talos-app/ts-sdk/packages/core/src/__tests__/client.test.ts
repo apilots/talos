@@ -15,7 +15,7 @@ describe("TalosClient", () => {
   });
 
   it("routes a Side question to its root on the selected Computer", async () => {
-    const request = vi.fn().mockResolvedValue({ type: "accepted", turn: { sessionId: "child", turnId: "turn" } });
+    const request = vi.fn().mockResolvedValue({ sessionId: "child", turnId: "turn" });
     const client = createHttpClient(request).forComputer("computer-1");
     const question = {
       sessionId: "root/a",

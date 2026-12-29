@@ -78,7 +78,7 @@ async fn live_approval_service(
 
 #[tokio::test]
 async fn side_chat_observes_a_live_tool_without_answering_its_approval() {
-    use talos_types::{SessionSideChatRequest, SessionSideChatResponse, SideChatAction};
+    use talos_types::{SessionSideChatRequest, SideChatAction};
 
     let workspace = tempfile::tempdir().unwrap();
     let marker = test_config(workspace.path())
@@ -111,11 +111,7 @@ async fn side_chat_observes_a_live_tool_without_answering_its_approval() {
             },
         },
     };
-    let SessionSideChatResponse::Accepted { turn } =
-        service.session_side_chat(&actor, request).await.unwrap()
-    else {
-        panic!("Side question was not accepted");
-    };
+    let turn = service.session_side_chat(&actor, request).await.unwrap();
     wait_for_action(&service, &actor, &turn, "call-1", true).await;
     assert_eq!(
         wait_for_action(&service, &actor, &parent, "call-1", true).await,

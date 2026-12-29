@@ -16,7 +16,6 @@ fn declarations() -> Vec<(String, String)> {
         talos_types::SideChatAction,
         talos_types::SessionSideChatRequest,
         talos_types::SideChatInfo,
-        talos_types::SessionSideChatResponse,
         talos_types::SessionSubagentsRequest,
         talos_types::SessionSubagentsResponse,
         talos_types::SessionSubagent,

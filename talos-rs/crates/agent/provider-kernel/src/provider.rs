@@ -303,10 +303,7 @@ impl KernelAgentProvider {
                 name = current_name.clone();
             }
         }
-        if matches!(
-            turn.tree_identity,
-            talos_types::SessionTreeIdentity::Side { .. }
-        ) {
+        if turn.tree_identity.side().is_some() {
             description = SIDE_ROLE.into();
         }
         let (tool_definition_provider, tool_executor): (

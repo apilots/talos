@@ -164,6 +164,7 @@ async fn child_controls_steer_once_and_interrupt_only_the_selected_turn() {
     let params = |id: &str| {
         let mut params = run_params(AgentTurnRef::new("child", id), id);
         params.context.tree_identity = SessionTreeIdentity::Subagent {
+            side: None,
             tree_root_session_id: "root".into(),
             path: "/root/child".parse().unwrap(),
             parent: caller.turn_ref(),
@@ -335,6 +336,7 @@ async fn child_spawn_reuses_the_bound_session_and_follow_up_excludes_competitors
         .session_subagents(
             service.session.clone(),
             SessionSubagentsRequest {
+                sides: None,
                 session_id: caller.session_id.clone(),
                 cursor: None,
                 limit: Some(1),
@@ -499,18 +501,20 @@ async fn side_chat_reports_to_its_running_parent_and_owns_its_delegated_work() {
     };
     let mut params = run_params(caller.turn_ref(), "ask");
     params.context.session.bound_agent_id = None;
-    params.context.tree_identity = SessionTreeIdentity::Side {
-        tree_root_session_id: parent.session_id.clone(),
+    params.context.tree_identity = SessionTreeIdentity::Subagent {
         path: "/root/side".parse().unwrap(),
+        tree_root_session_id: parent.session_id.clone(),
         parent: parent.turn_ref(),
-        generation: service
-            .store
-            .history_generation(&service.session)
-            .await
-            .unwrap()
-            .unwrap(),
-        title: "Decision".into(),
-        progress: String::new(),
+        side: Some(talos_types::SideContext {
+            generation: service
+                .store
+                .history_generation(&service.session)
+                .await
+                .unwrap()
+                .unwrap(),
+            title: "Decision".into(),
+            progress: String::new(),
+        }),
     };
     let side = Arc::new(SubagentService {
         session: params.context.session.clone(),
@@ -752,6 +756,7 @@ async fn child_waiting_interrupt_clears_its_durable_continuation() {
         parent: caller.turn_ref(),
     };
     params.context.tree_identity = SessionTreeIdentity::Subagent {
+        side: None,
         tree_root_session_id: caller.session_id.clone(),
         parent: caller.turn_ref(),
         path: child.path.clone(),

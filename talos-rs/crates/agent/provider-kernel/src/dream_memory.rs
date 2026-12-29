@@ -51,10 +51,7 @@ impl KernelAgentProvider {
         &self,
         turn: &talos_agent::AgentContext,
     ) -> Arc<dyn DreamMemoryFormationStore> {
-        if matches!(
-            &turn.tree_identity,
-            talos_types::SessionTreeIdentity::Side { .. }
-        ) {
+        if turn.tree_identity.side().is_some() {
             Arc::new(PrivateDreamMemory)
         } else {
             self.dream_memory_store.clone()

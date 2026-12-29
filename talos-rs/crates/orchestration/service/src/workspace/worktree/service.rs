@@ -694,7 +694,13 @@ impl WorktreeService {
 }
 
 fn checkout_owner<'a>(identity: &'a SessionTreeIdentity, session_id: &'a str) -> &'a str {
-    identity.tree_root_session_id().unwrap_or(session_id)
+    match identity {
+        SessionTreeIdentity::Primary => session_id,
+        SessionTreeIdentity::Subagent {
+            tree_root_session_id,
+            ..
+        } => tree_root_session_id,
+    }
 }
 
 fn required_directory(request: &WorktreeRequest) -> TalosResult<&Path> {

@@ -16,43 +16,46 @@ const MAX_AGENT_PATH_BYTES: usize = 512;
 const MAX_AGENT_PATH_DEPTH: usize = 8;
 const MAX_AGENT_PATH_SEGMENT_BYTES: usize = 64;
 
-/// Execution identity of a root, delegated child or owner-controlled Side chat.
+/// User-controlled child metadata. A delegated child has no Side metadata.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+pub struct SideContext {
+    pub generation: u64,
+    pub title: String,
+    /// Invocation only. Never copy the parent snapshot into the child journal.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub progress: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SessionTreeIdentity {
     #[default]
     Primary,
-    Side {
-        parent: crate::AgentTurnRef,
-        tree_root_session_id: String,
-        path: crate::AgentPath,
-        generation: u64,
-        title: String,
-        /// Bound to this invocation only. Never persist parent content in the child journal.
-        #[serde(skip)]
-        #[ts(skip)]
-        progress: String,
-    },
     Subagent {
-        parent: crate::AgentTurnRef,
+        parent: AgentTurnRef,
         tree_root_session_id: String,
-        path: crate::AgentPath,
+        path: AgentPath,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        side: Option<SideContext>,
     },
 }
 
 impl SessionTreeIdentity {
-    /// Child Sessions share the root's workspace and execution budget.
     pub fn tree_root_session_id(&self) -> Option<&str> {
         match self {
             Self::Primary => None,
-            Self::Side {
-                tree_root_session_id,
-                ..
-            }
-            | Self::Subagent {
+            Self::Subagent {
                 tree_root_session_id,
                 ..
             } => Some(tree_root_session_id),
+        }
+    }
+
+    pub fn side(&self) -> Option<&SideContext> {
+        match self {
+            Self::Subagent { side, .. } => side.as_ref(),
+            Self::Primary => None,
         }
     }
 }
@@ -571,6 +574,10 @@ pub enum CollaborationToolResult {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SessionSubagentsRequest {
+    /// Only owner-created direct children. The default lists delegated agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sides: Option<bool>,
     pub session_id: String,
     pub cursor: Option<String>,
     pub limit: Option<usize>,
@@ -586,6 +593,9 @@ pub struct SessionSubagentsResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSubagent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub side: Option<SideChatInfo>,
     pub subagent: SubagentRef,
     pub model_selection: crate::ModelSelection,
     pub status: SessionSubagentStatus,
@@ -627,9 +637,6 @@ pub struct SessionSideChatRequest {
     rename_all_fields = "camelCase"
 )]
 pub enum SideChatAction {
-    List {
-        cursor: Option<String>,
-    },
     Ask {
         #[schemars(rename = "sideId")]
         side_id: Option<String>,
@@ -653,9 +660,6 @@ pub enum SideChatAction {
         client_request_id: String,
         text: String,
     },
-    Stop {
-        turn: AgentTurnRef,
-    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
@@ -663,36 +667,5 @@ pub enum SideChatAction {
 #[ts(rename_all = "camelCase")]
 pub struct SideChatInfo {
     pub effective_mode: crate::UserPermissionMode,
-    pub model_selection: crate::ModelSelection,
-    pub session_id: String,
     pub title: String,
-    pub status: SessionSubagentStatus,
-    #[ts(type = "number")]
-    pub last_activity: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-#[ts(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum SessionSideChatResponse {
-    List {
-        data: Vec<SideChatInfo>,
-        #[schemars(rename = "nextCursor")]
-        next_cursor: Option<String>,
-    },
-    Accepted {
-        turn: AgentTurnRef,
-    },
-    Shared {
-        turn: AgentTurnRef,
-    },
-    Stopped,
 }

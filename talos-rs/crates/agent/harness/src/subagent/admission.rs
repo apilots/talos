@@ -180,6 +180,7 @@ impl SubagentService {
             .clone()
             .ok_or_else(|| TalosError::internal("Missing child model selection."))?;
         context.tree_identity = SessionTreeIdentity::Subagent {
+            side: None,
             parent: child.subagent.parent.clone(),
             path: child.subagent.path.clone(),
             tree_root_session_id: authorized.tree_root_session_id,

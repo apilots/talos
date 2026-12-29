@@ -44,6 +44,7 @@ impl SessionService {
                 .subagent_page(
                     &scope,
                     talos_types::SessionSubagentsRequest {
+                        sides: None,
                         session_id: root.id.clone(),
                         cursor,
                         limit: Some(100),
@@ -81,9 +82,12 @@ impl SessionService {
         request: talos_types::SessionSubagentsRequest,
     ) -> TalosResult<talos_types::SessionSubagentsResponse> {
         let scope = self.build_agent_session_context(&root.binding()).await?;
-        let page = self
-            .subagent_page(&scope, request, ChildFilter::Delegated)
-            .await?;
+        let filter = if request.sides == Some(true) {
+            ChildFilter::CurrentSideChats
+        } else {
+            ChildFilter::Delegated
+        };
+        let page = self.subagent_page(&scope, request, filter).await?;
         self.project_child_page(root, &scope, page)
             .await
             .map(|(page, _)| page)
@@ -175,6 +179,7 @@ impl SessionService {
         let root = self.tree_root(row).await?;
         let scope = self.build_agent_session_context(&root).await?;
         let request = |cursor| talos_types::SessionSubagentsRequest {
+            sides: None,
             session_id: scope.session_id.clone(),
             cursor,
             limit: Some(100),

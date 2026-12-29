@@ -63,7 +63,7 @@ interface GatewayRpcResults {
   "swarm/get": AppProtocol.SwarmTaskSnapshot;
   "swarm/board/list": AppProtocol.SwarmBoardPage;
   "swarm/decide": AppProtocol.SwarmTaskSnapshot;
-  "session/sideChat": AppProtocol.SessionSideChatResponse;
+  "session/sideChat": AppProtocol.AgentTurnRef;
   "session/subagents": AppProtocol.SessionSubagentsResponse;
   "session/active_turn": AppProtocol.SessionActiveTurnResponse;
   "session/history": AppProtocol.SessionHistoryResponse;

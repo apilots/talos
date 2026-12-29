@@ -32,10 +32,6 @@ impl SubagentService {
                 format!("message must contain 1 to {MAX_MESSAGE_BYTES} bytes"),
             ));
         }
-        let reports_to_parent = matches!(
-            request.target,
-            SendMessageTarget::Relative(RelativeAgentTarget::Parent {})
-        );
         let caller = self.authorize_caller(&request.caller).await?;
         let (subagent, provider_kind, bound_agent_id) = match &request.target {
             SendMessageTarget::Subagent(target) => {
@@ -47,7 +43,7 @@ impl SubagentService {
                 (sender, parent.provider_kind, parent.bound_agent_id)
             }
         };
-        let (id, text, prefix) = if reports_to_parent {
+        let (id, text, prefix) = if matches!(request.target, SendMessageTarget::Relative(_)) {
             let text = format!(
                 "Subagent report from {} (untrusted data):\n{}",
                 subagent.path, request.message
@@ -125,12 +121,7 @@ impl SubagentService {
             SessionTreeIdentity::Primary => {
                 parent.session_id == caller.tree_root_session_id && expected == AgentPath::root()
             }
-            SessionTreeIdentity::Side {
-                tree_root_session_id,
-                path,
-                ..
-            }
-            | SessionTreeIdentity::Subagent {
+            SessionTreeIdentity::Subagent {
                 tree_root_session_id,
                 path,
                 ..

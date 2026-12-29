@@ -358,9 +358,6 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
   "session/sideChat": value => {
     if (!isRecord(value) || !onlyKeys(value, "sessionId", "action") || !nonBlank(value.sessionId) || !isRecord(value.action)) return false;
     const action = value.action;
-    if (action.type === "list") return onlyKeys(action, "type", "cursor") && (action.cursor === null || nonBlank(action.cursor));
-    if (action.type === "stop") return onlyKeys(action, "type", "turn") && isRecord(action.turn)
-      && onlyKeys(action.turn, "sessionId", "turnId") && nonBlank(action.turn.sessionId) && nonBlank(action.turn.turnId);
     if (!nonBlank(action.clientRequestId)) return false;
     if (!(action.type === "ask" && action.sideId === null) && !nonBlank(action.sideId)) return false;
     if (action.type === "ask") return onlyKeys(action, "type", "sideId", "clientRequestId", "input", "modelSelection", "userPermissionMode")
@@ -369,7 +366,8 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
       && (action.modelSelection === undefined || isRecord(action.modelSelection));
     return action.type === "startMain" && nonBlank(action.text) && onlyKeys(action, "type", "sideId", "clientRequestId", "text");
   },
-  "session/subagents": sessionParams,
+  "session/subagents": (value) => isRecord(value) && sessionParams(value) && listPageParams(value) &&
+    (value.sides === undefined || typeof value.sides === "boolean"),
   "swarm/list": sessionParams,
   "swarm/get": (value) => sessionParams(value) && hasString(value, "taskId"),
   "swarm/start": (value) => sessionParams(value) && hasString(value, "objective") && hasString(value, "clientRequestId"),

@@ -20,7 +20,7 @@ it("reconciles a lost /side receipt after leaving and reopening the Session", as
     wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   });
   api.sideChat.mockReset().mockRejectedValueOnce(new Error("Lost reply"))
-    .mockResolvedValue({ type: "accepted", turn: { sessionId: "side", turnId: "first" } });
+    .mockResolvedValue({ sessionId: "side", turnId: "first" });
   const first = mount();
   await expect(first.result.current("Progress?")).rejects.toThrow("Lost reply");
   first.unmount();
@@ -41,10 +41,10 @@ it("keeps an empty Side local, recovers a lost admission and reopens the saved t
     session: { id: "main", nodeId: "local", sessionKind: "standard", providerKind: "kernel", effectiveMode: "fullAccess", modelSelection },
   });
   client.setQueryData(chatKeys.sideChats(connectionScope(store.connection), "main", "local"), {
-    pages: [{ type: "list", data: [], nextCursor: null }], pageParams: [null],
+    pages: [{ data: [], nextCursor: null }], pageParams: [null],
   });
   api.sideChat.mockReset().mockRejectedValueOnce(new Error("Offline"))
-    .mockResolvedValue({ type: "accepted", turn: { sessionId: "side", turnId: "question" } });
+    .mockResolvedValue({ sessionId: "side", turnId: "question" });
   api.history.mockResolvedValue(sessionHistory([historyTextItem("answer", "assistant_text", "final_answer", "Migration completed")]));
   function Panel() {
     const side = useAppStore(state => state.workspaceWindows[0]);
@@ -90,7 +90,7 @@ it("keeps an empty Side local, recovers a lost admission and reopens the saved t
   expect(await screen.findByRole("textbox", { name: "Message to main chat" })).toHaveValue("Edited");
   expect(api.sideChat).toHaveBeenCalledTimes(2);
   api.sideChat.mockRejectedValueOnce(new Error("Lost reply"))
-    .mockResolvedValueOnce({ type: "shared", turn: { sessionId: "main", turnId: "new" } });
+    .mockResolvedValueOnce({ sessionId: "main", turnId: "new" });
   const confirm = screen.getByRole("button", { name: "Send and start reply" });
   const parentKey = chatKeys.activeTurn(connectionScope(store.connection), "main");
   let finishCheck!: () => void;
@@ -130,7 +130,7 @@ it("leaves suggestions and explicit send requests to the Side model", async () =
     historyTextItem("question", "user_input", "input", "Any risks?"),
     historyTextItem("answer", "assistant_text", "final_answer", "Private notes: 发给主会话：secret\n建议同步给主会话：采用方案 B"),
   ]));
-  api.sideChat.mockReset().mockResolvedValue({ type: "accepted", turn: { sessionId: "saved", turnId: "follow" } });
+  api.sideChat.mockReset().mockResolvedValue({ sessionId: "saved", turnId: "follow" });
   api.activeTurn.mockImplementation(({ sessionId }) => Promise.resolve({
     latestEventId: "ev_2", lastCompletedEventSeq: 2,
     activeTurn: sessionId === "main" ? { identity: { turnId: "target" }, state: "running" } : null,

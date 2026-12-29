@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   buildQueuedInput, buildSessionInputHistory, ChatComposer, type ChatComposerProps, modelInfoForRef, modelPickerOptions, modelRefForKey, modelRefKey, modelSelectionForRef, reasoningLevelForEffort,
-  sideChatWindow, stopSideChat, supportedAttachmentKinds, useChildTranscript, useModelsQuery, useSessionMessageQueue, useSessionQuery, useSideChats, useSideQuestion, useStartMain,
+  cancelActiveTurn, sideChatWindow, supportedAttachmentKinds, useChildTranscript, useModelsQuery, useSessionMessageQueue, useSessionQuery, useSideChats, useSideQuestion, useStartMain,
 } from "@/features/chat";
 import { AttachmentSessionContext } from "@/shared/api/attachment-session";
 import { SessionUserActionDock } from "@/pages/chat/SessionUserActionDock";
@@ -152,7 +152,8 @@ function Discussion({ window: tab, visible, children, turnId, loading, initialMo
     setStopping(true);
     setError(false);
     try {
-      await stopSideChat(sessionId, nodeId, { sessionId: id, turnId });
+      const outcome = await cancelActiveTurn(id, turnId, nodeId);
+      setError(outcome.type === "cleanupUnconfirmed");
     } catch {
       setError(true);
     } finally {

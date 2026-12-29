@@ -144,6 +144,7 @@ async fn admit_child(
         .await
         .unwrap();
     context.tree_identity = SessionTreeIdentity::Subagent {
+        side: None,
         parent: parent.clone(),
         path: child.path.clone(),
         tree_root_session_id: root.id,
@@ -200,6 +201,7 @@ async fn session_page_lists_only_admitted_children_active_first_with_independent
         services.sessions.session_subagents(
             &root,
             SessionSubagentsRequest {
+                sides: None,
                 session_id: parent.session_id.clone(),
                 cursor,
                 limit: Some(1),
@@ -238,6 +240,7 @@ async fn session_page_lists_only_admitted_children_active_first_with_independent
             .await
             .unwrap(),
         SessionTreeIdentity::Subagent {
+            side: None,
             tree_root_session_id: root.id.clone(),
             parent: running.parent.clone(),
             path: running.path
@@ -289,6 +292,7 @@ async fn execution_directory_preserves_children_without_a_turn() {
         .session_subagents(
             &root,
             talos_types::SessionSubagentsRequest {
+                sides: None,
                 session_id: root.id.clone(),
                 cursor: None,
                 limit: None,

@@ -170,7 +170,6 @@ impl ExecutionCore {
         matches!(
             context.tree_identity,
             talos_types::SessionTreeIdentity::Subagent { .. }
-                | talos_types::SessionTreeIdentity::Side { .. }
         )
         .then(|| {
             self.config()

@@ -274,6 +274,7 @@ impl SessionService {
                 parent,
                 tree_root_session_id,
                 path: agent_path,
+                side: None,
             },
             talos_types::SessionKind::Standard,
         )

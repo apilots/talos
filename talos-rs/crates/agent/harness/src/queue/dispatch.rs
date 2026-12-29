@@ -162,10 +162,7 @@ impl Execution {
         let mut agent_origin = None;
         let (message_id, command) = match source {
             LocalInputSource::Side(command) => {
-                if !matches!(
-                    binding.context().tree_identity,
-                    talos_types::SessionTreeIdentity::Side { .. }
-                ) {
+                if binding.context().tree_identity.side().is_none() {
                     return Err(TalosError::authorization_denied());
                 }
                 request_id = command.request_id.clone();

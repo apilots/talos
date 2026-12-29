@@ -17,15 +17,23 @@ export function sideChatWindow(sessionId: string, nodeId: string, saved?: { sess
   };
 }
 
+type SideEntry = AppProtocol.SideChatInfo & Pick<AppProtocol.SessionSubagent, "modelSelection" | "status"> & { sessionId: string };
+type SidePage = { data: SideEntry[]; nextCursor: string | null };
+
 export function useSideChats(sessionId: string, nodeId: string, enabled: boolean) {
   const scope = useConnectionKey();
   return useInfiniteQuery({
     queryKey: chatKeys.sideChats(scope, sessionId, nodeId),
     queryFn: async ({ pageParam }) => {
       const client = await getTalosClient({ sessionId, nodeId, readOnly: true });
-      const page = await client.sessions.sideChat({ sessionId, action: { type: "list", cursor: pageParam } });
-      if (page.type !== "list") throw new Error("Expected a Side chat list.");
-      return page;
+      const page = await client.sessions.subagents({ sessionId, cursor: pageParam, limit: 32, sides: true });
+      return {
+        nextCursor: page.nextCursor,
+        data: page.data.map(({ subagent, side, status, modelSelection }) => {
+          if (!side) throw new Error("Expected an owner-created child.");
+          return { ...side, sessionId: subagent.sessionId, status, modelSelection };
+        }),
+      };
     },
     enabled: enabled && Boolean(nodeId),
     initialPageParam: null as string | null,
@@ -55,28 +63,24 @@ function useSideRequest(sessionId: string, nodeId: string, draftKey?: string) {
     if (draftKey) useAppStore.getState().saveComposerRequest(draftKey, pending);
     else previous.current = pending;
     const client = await getTalosClient({ sessionId, nodeId });
-    const response = await client.sessions.sideChat({
-      sessionId, action: { ...action, clientRequestId },
-    });
-    if (response.type !== "accepted" && response.type !== "shared") throw new Error("Expected an accepted Turn.");
-    if ((action.type === "ask") !== (response.type === "accepted") ||
-      (response.type === "shared" && response.turn.sessionId !== sessionId)) throw new Error("Unexpected Side chat target.");
+    const turn = await client.sessions.sideChat({ sessionId, action: { ...action, clientRequestId } });
+    const target = turn.sessionId;
+    const expected = action.type === "startMain" ? sessionId : action.sideId;
+    if (!target || !turn.turnId || (expected ? target !== expected : target === sessionId)) throw new Error("Unexpected Side chat target.");
     if (previous.current?.requestId === clientRequestId) previous.current = undefined;
-    const target = response.turn.sessionId;
     const listKey = chatKeys.sideChats(scope, sessionId, nodeId);
     if (action.type === "ask") {
       const modelSelection = action.modelSelection ?? inherited?.modelSelection;
       const effectiveMode = action.userPermissionMode ?? inherited?.effectiveMode ?? inherited?.configuredDefaultMode;
       // A draft remounts under its saved ID before the list refresh completes.
-      type Page = Extract<AppProtocol.SessionSideChatResponse, { type: "list" }>;
-      queryClient.setQueryData<InfiniteData<Page>>(listKey, current => {
+      queryClient.setQueryData<InfiniteData<SidePage>>(listKey, current => {
         if (!current) return current;
         const known = current.pages.some(page => page.data.some(side => side.sessionId === target));
         return { ...current, pages: current.pages.map((page, index) => {
           if (!known && !index && !action.sideId && modelSelection && effectiveMode) {
-            const side: AppProtocol.SideChatInfo = { sessionId: target,
+            const side: SideEntry = { sessionId: target,
               title: action.input.content.find(part => part.type === "text")?.text.trim().slice(0, 64) || t("sideChat.title"), effectiveMode,
-              modelSelection, status: "running", lastActivity: Date.now() };
+              modelSelection, status: "running" };
             return { ...page, data: [side, ...page.data] };
           }
           return { ...page, data: page.data.map(side => side.sessionId === target ? { ...side, modelSelection: modelSelection ?? side.modelSelection, effectiveMode: effectiveMode ?? side.effectiveMode } : side) };
@@ -87,7 +91,7 @@ function useSideRequest(sessionId: string, nodeId: string, draftKey?: string) {
     for (const queryKey of [listKey, ...queries]) {
       void queryClient.invalidateQueries({ queryKey });
     }
-    return response.turn;
+    return turn;
   };
 }
 
@@ -110,9 +114,4 @@ export function useStartMain(sessionId: string, nodeId: string, sideId: string) 
       throw error;
     }),
   };
-}
-
-export async function stopSideChat(sessionId: string, nodeId: string, turn: AppProtocol.AgentTurnRef) {
-  const client = await getTalosClient({ sessionId, nodeId });
-  await client.sessions.sideChat({ sessionId, action: { type: "stop", turn } });
 }

@@ -145,7 +145,7 @@ pub struct AppProtocolSchemaRoot {
     pub swarm_list_response: talos_types::swarm::SwarmListResponse,
     pub swarm_task_snapshot: talos_types::swarm::TaskSnapshot,
     pub swarm_board_page: talos_types::swarm::BoardPage,
-    pub session_side_chat_response: talos_types::SessionSideChatResponse,
+    pub session_side_chat_response: talos_types::AgentTurnRef,
     pub session_subagents_response: talos_types::SessionSubagentsResponse,
     pub session_history_response: talos_agent_api::SessionHistoryResponse,
     pub session_active_turn_response: talos_agent_api::SessionActiveTurnResponse,

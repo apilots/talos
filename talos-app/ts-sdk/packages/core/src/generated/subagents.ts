@@ -24,19 +24,21 @@ export type AgentTreeNode = { snapshot: SubagentSnapshot, children: Array<AgentT
 
 export type AgentTreeSnapshot = { children: Array<AgentTreeNode>, };
 
-export type SideChatAction = { "type": "list", cursor: string | null, } | { "type": "ask", sideId: string | null, clientRequestId: string, input: AgentUserInput, userPermissionMode?: UserPermissionMode, modelSelection?: ModelSelection, } | { "type": "startMain", sideId: string, clientRequestId: string, text: string, } | { "type": "stop", turn: AgentTurnRef, };
+export type SideChatAction = { "type": "ask", sideId: string | null, clientRequestId: string, input: AgentUserInput, userPermissionMode?: UserPermissionMode, modelSelection?: ModelSelection, } | { "type": "startMain", sideId: string, clientRequestId: string, text: string, };
 
 export type SessionSideChatRequest = { sessionId: string, action: SideChatAction, };
 
-export type SideChatInfo = { effectiveMode: UserPermissionMode, modelSelection: ModelSelection, sessionId: string, title: string, status: SessionSubagentStatus, lastActivity: number, };
+export type SideChatInfo = { effectiveMode: UserPermissionMode, title: string, };
 
-export type SessionSideChatResponse = { "type": "list", data: Array<SideChatInfo>, nextCursor: string | null, } | { "type": "accepted", turn: AgentTurnRef, } | { "type": "shared", turn: AgentTurnRef, } | { "type": "stopped" };
-
-export type SessionSubagentsRequest = { sessionId: string, cursor: string | null, limit: number | null, };
+export type SessionSubagentsRequest = {
+/**
+ * Only owner-created direct children. The default lists delegated agents.
+ */
+sides?: boolean, sessionId: string, cursor: string | null, limit: number | null, };
 
 export type SessionSubagentsResponse = { data: Array<SessionSubagent>, nextCursor: string | null, };
 
-export type SessionSubagent = { subagent: SubagentRef, modelSelection: ModelSelection, status: SessionSubagentStatus,
+export type SessionSubagent = { side?: SideChatInfo, subagent: SubagentRef, modelSelection: ModelSelection, status: SessionSubagentStatus,
 /**
  * Start of the current turn or settlement of the last turn, in Unix seconds.
  */

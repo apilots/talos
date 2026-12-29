@@ -32,7 +32,7 @@ const apiMocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/shared/api/client", () => ({ getTalosClient: () => ({
-  sessions: { sideChat: apiMocks.sideChat },
+  sessions: { sideChat: apiMocks.sideChat, subagents: vi.fn().mockResolvedValue({ data: [], nextCursor: null }) },
   automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [] }) },
   skills: { list: apiMocks.list },
   files: { upload: apiMocks.upload },
@@ -141,14 +141,13 @@ describe("ChatSessionPage composer", () => {
     mocks.draft = "/side Progress?";
     mocks.activeTurnId = "main-turn";
     mocks.isStreaming = true;
-    apiMocks.sideChat.mockReset().mockResolvedValue({ type: "list", data: [], nextCursor: null })
-      .mockResolvedValueOnce({ type: "list", data: [], nextCursor: null })
-      .mockResolvedValueOnce({ type: "accepted", turn: { sessionId: "discussion", turnId: "first" } });
+    apiMocks.sideChat.mockReset()
+      .mockResolvedValueOnce({ sessionId: "discussion", turnId: "first" });
     renderSessionPage();
     const command = () => (mocks.composerProps as { onSide?: (text: string) => Promise<void> }).onSide;
     await waitFor(() => expect(command()).toBeDefined());
     await act(async () => { await command()?.("Progress?"); });
-    expect(apiMocks.sideChat.mock.calls[1]?.[0]).toMatchObject({ sessionId: "sess-1", action: { type: "ask", input: { content: [{ type: "text", text: "Progress?" }] }, sideId: null } });
+    expect(apiMocks.sideChat.mock.calls[0]?.[0]).toMatchObject({ sessionId: "sess-1", action: { type: "ask", input: { content: [{ type: "text", text: "Progress?" }] }, sideId: null } });
     expect(mocks.openWindow).toHaveBeenCalledWith(expect.objectContaining({ kind: "sideChat", sessionId: "sess-1", id: "discussion" }));
     expect(mocks.sendTurn).not.toHaveBeenCalled();
     expect(mocks.sendText).not.toHaveBeenCalled();

@@ -2,6 +2,7 @@ export { buildBlocksFromHistorySnapshot } from "./stream-events";
 export { useSessionHistoryQuery } from "./hooks/useSessionHistoryQuery";
 export { primaryProgress } from "./primary-progress";
 export {
+  cancelActiveTurn,
   createInitialTurnRequest,
   generateSessionId,
   isSessionNotFound,
@@ -52,5 +53,5 @@ export { useComposerGitPlacement, type ComposerGitDraft } from "./hooks/useCompo
 
 export { useSessionMessageQueue } from "./hooks/useSessionMessageQueue";
 export { buildQueuedInput } from "./session-input";
-export { useSideChats, useStartMain, useSideQuestion, sideChatWindow, stopSideChat } from "./hooks/useSideChats";
+export { useSideChats, useStartMain, useSideQuestion, sideChatWindow } from "./hooks/useSideChats";
 export { isActiveSubagent, useSubagents, useChildTranscript, useConversationBlocks } from "./hooks/useSubagents";

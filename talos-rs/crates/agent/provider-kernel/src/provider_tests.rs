@@ -421,13 +421,15 @@ async fn primary_disabled_tools_rejects_definitions_and_execution() {
         &provider.compaction_memory(&ctx),
         &provider.dream_memory_store
     ));
-    ctx.tree_identity = talos_types::SessionTreeIdentity::Side {
+    ctx.tree_identity = talos_types::SessionTreeIdentity::Subagent {
+        path: "/root/side".parse().unwrap(),
         tree_root_session_id: "main".into(),
         parent: AgentTurnRef::new("main", "parent"),
-        generation: 0,
-        title: "Question".into(),
-        path: "/root/side".parse().unwrap(),
-        progress: "private observation".into(),
+        side: Some(talos_types::SideContext {
+            generation: 0,
+            title: "Question".into(),
+            progress: "private observation".into(),
+        }),
     };
     assert!(!Arc::ptr_eq(
         &provider.compaction_memory(&ctx),

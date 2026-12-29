@@ -36,10 +36,9 @@ impl TurnService {
             .await?;
         // Queue edits and manual starts bind a fresh snapshot for subsequent dispatch.
         if !matches!(command, QueueCommand::List | QueueCommand::Watch(_)) {
-            if let talos_types::SessionTreeIdentity::Side {
+            if let talos_types::SessionTreeIdentity::Subagent {
                 tree_root_session_id,
-                generation,
-                progress,
+                side: Some(side),
                 ..
             } = &mut context.tree_identity
             {
@@ -47,7 +46,7 @@ impl TurnService {
                     session_id: tree_root_session_id.clone(),
                     ..context.session.clone()
                 };
-                *progress = self.side_progress(&root, *generation).await?.1;
+                side.progress = self.side_progress(&root, side.generation).await?.1;
             }
         }
         let scope = context.session.clone();

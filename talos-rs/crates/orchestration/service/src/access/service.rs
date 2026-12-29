@@ -245,16 +245,13 @@ impl ResourceAccessService {
                 return Err(TalosError::authorization_denied());
             }
             if let Some(store) = &self.sessions.execution_store {
-                if let talos_types::SessionTreeIdentity::Side {
-                    generation,
-                    tree_root_session_id,
-                    ..
-                } = store.tree_identity(session_id).await?
+                // The execution directory rejects Side children from a cleared history.
+                if let Some(id) = store
+                    .tree_identity(session_id)
+                    .await?
+                    .tree_root_session_id()
                 {
-                    let scope = self.sessions.build_agent_session_context(&root).await?;
-                    if tree_root_session_id != root.id
-                        || store.history_generation(&scope).await? != Some(generation)
-                    {
+                    if id != root.id {
                         return Err(TalosError::authorization_denied());
                     }
                 }
