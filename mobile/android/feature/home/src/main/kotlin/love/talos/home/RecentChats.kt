@@ -1,17 +1,24 @@
 package love.talos.home
 
 import android.text.format.DateFormat
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import love.talos.ui.stringResource
 import androidx.compose.ui.semantics.*
@@ -28,6 +35,8 @@ import java.time.temporal.ChronoUnit
 import love.talos.sdk.SessionSummary
 import love.talos.ui.TalosColors
 
+internal class HomeSections(val state: HomeBrowseState, val projects: ProjectActions)
+
 @Composable
 internal fun RecentChats(
     sessions: List<SessionSummary>,
@@ -39,15 +48,12 @@ internal fun RecentChats(
     onMore: () -> Unit,
     onOpen: (SessionSummary) -> Unit,
     projects: ProjectState,
-    shortcuts: ProjectActions? = null,
+    home: HomeSections? = null,
     sources: List<HomeSource>? = null,
     query: String = "",
     filter: HomeFilter = HomeFilter.RECENT,
 ) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 84.dp)) {
-        if (shortcuts != null) {
-            item { ProjectShortcuts(projects, shortcuts, onRefresh) }
-        }
         val local = HomeSource("", "", sessions, projects, loading, failed, hasMore, onRefresh, onMore, onOpen)
         for (source in sources ?: listOf(local)) {
             if (sources != null) item {
@@ -58,20 +64,42 @@ internal fun RecentChats(
             val visible = source.matches(query, filter)
             val (pinned, recent) = visible.partition { it.pinned == true }
             for ((heading, rows) in listOf(R.string.nav_pinned to pinned, filter.label to recent)) {
-                if (rows.isEmpty() && (pinned.isNotEmpty() || heading == R.string.nav_pinned)) continue
-                item {
-                    Box(Modifier.heightIn(min = 44.dp).padding(horizontal = 22.dp), contentAlignment = Alignment.CenterStart) {
-                        Text(stringResource(heading), Modifier.semantics { heading() }, fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium, color = TalosColors.muted)
+                val isPinned = heading == R.string.nav_pinned
+                if (isPinned && rows.isEmpty()) continue
+                if (home != null) {
+                    val state = home.state
+                    if (!isPinned) {
+                        item("projects") {
+                            SectionHeading(R.string.project_list, state.projectsOpen, { state.projectsOpen = it },
+                                home.projects::showProjects)
+                            if (state.projectsOpen) ProjectShortcuts(projects, home.projects, onRefresh)
+                        }
+                    }
+                    val expanded = if (isPinned) state.pinnedOpen else state.recentOpen
+                    item(heading) {
+                        SectionHeading(heading, expanded, {
+                            if (isPinned) state.pinnedOpen = it else state.recentOpen = it
+                        })
+                    }
+                    if (!expanded) continue
+                } else {
+                    if (rows.isEmpty() && pinned.isNotEmpty()) continue
+                    item {
+                        Box(Modifier.heightIn(min = 44.dp).padding(horizontal = 22.dp), contentAlignment = Alignment.CenterStart) {
+                            Text(stringResource(heading), Modifier.semantics { heading() }, fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium, color = TalosColors.muted)
+                        }
                     }
                 }
                 items(rows, key = { "${source.id.length}:${source.id}:${it.id}" }) { session ->
                     val project = session.projectId?.let { id ->
                         source.projects.rows.find { it.id == id }?.name ?: stringResource(R.string.project_chat)
                     }
-                    ChatRow(session, project) { source.open(session) }
+                    if (home != null) CompactChatRow(session, project) { source.open(session) }
+                    else ChatRow(session, project) { source.open(session) }
                 }
             }
+            if (home?.state?.recentOpen == false && !source.failed) continue
             item {
                 Column(
                     Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp)
@@ -100,6 +128,57 @@ internal fun RecentChats(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeading(title: Int, expanded: Boolean, toggle: (Boolean) -> Unit, showAll: (() -> Unit)? = null) {
+    val state = stringResource(if (expanded) R.string.home_expanded else R.string.home_collapsed)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).heightIn(min = 48.dp).clickable(role = Role.Button) { toggle(!expanded) }
+                .semantics { heading(); stateDescription = state },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Text(stringResource(title), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+            Icon(if (expanded) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                null, Modifier.size(16.dp), tint = TalosColors.muted)
+        }
+        if (expanded && showAll != null) {
+            Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = showAll),
+                contentAlignment = Alignment.CenterEnd) {
+                Text(stringResource(R.string.project_all), color = TalosColors.muted, fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactChatRow(session: SessionSummary, project: String?, onOpen: () -> Unit) {
+    val fallback = project ?: stringResource(R.string.home_chat)
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen)
+            .heightIn(min = 48.dp).padding(horizontal = 22.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(session.title.ifBlank { fallback }, Modifier.weight(1f), color = TalosColors.ink,
+            fontSize = 17.sp, lineHeight = 24.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        when {
+            session.waitingForInput -> Text(stringResource(R.string.home_waiting), color = TalosColors.gold, fontSize = 13.sp)
+            session.hasActiveTurn -> {
+                val running = stringResource(R.string.home_active)
+                val rotation = rememberInfiniteTransition(label = "session").animateFloat(
+                    initialValue = 45f, targetValue = 405f, label = "rotation",
+                    animationSpec = infiniteRepeatable(tween(1600, easing = LinearEasing)),
+                )
+                val color = TalosColors.muted
+                Canvas(Modifier.size(15.dp).graphicsLayer { rotationZ = rotation.value }
+                    .semantics { contentDescription = running }) {
+                    drawArc(color, 0f, 270f, useCenter = false, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+                }
+            }
+            project != null -> Icon(Icons.Outlined.Folder, project, Modifier.size(17.dp), tint = TalosColors.muted)
         }
     }
 }

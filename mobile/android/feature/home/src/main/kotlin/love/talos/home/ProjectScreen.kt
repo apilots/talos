@@ -27,15 +27,6 @@ import love.talos.ui.TalosColors
 @Composable
 internal fun ProjectShortcuts(state: ProjectState, actions: ProjectActions, refresh: () -> Unit) {
     Column {
-        Row(
-            Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = actions::showProjects)
-                .heightIn(min = 48.dp).padding(horizontal = 22.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(stringResource(R.string.project_frequent), Modifier.weight(1f),
-                color = TalosColors.muted, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Text(stringResource(R.string.project_all), color = TalosColors.muted, fontSize = 15.sp)
-        }
         ProjectStatus(state, refresh)
         state.rows.take(3).forEach { ProjectRow(it, state, actions, compact = true) }
     }

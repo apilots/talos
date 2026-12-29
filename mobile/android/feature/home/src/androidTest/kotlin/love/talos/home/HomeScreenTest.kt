@@ -61,6 +61,34 @@ class HomeScreenTest {
     }
 
     @Test
+    fun homeSectionsAreOrderedAndCollapseIndependently() {
+        projects = ProjectState(rows = listOf(SessionProject("p", "Notes", "/notes", 1, available = true)))
+        sessions = listOf(running, next.copy(pinned = true, projectId = "p"))
+        showHome()
+        val pin = compose.onNodeWithText(label(R.string.nav_pinned))
+        val project = compose.onNodeWithText(label(R.string.project_list))
+        val recent = compose.onNodeWithText(label(R.string.home_recent))
+        val tops = listOf(pin, project, recent).map { it.fetchSemanticsNode().boundsInRoot.top }
+        assertEquals(tops.sorted(), tops)
+        pin.performClick()
+        compose.onNodeWithText(next.title).assertDoesNotExist()
+        compose.onNodeWithText("Notes").assertIsDisplayed()
+        compose.onNodeWithText(running.title).assertIsDisplayed()
+        project.performClick()
+        recent.performClick()
+        compose.onNodeWithText("Notes").assertDoesNotExist()
+        compose.onNodeWithText(running.title).assertDoesNotExist()
+        pin.performClick()
+        compose.onNodeWithText(next.title).performClick()
+        compose.runOnIdle { assertEquals(next.id, opened?.id) }
+        recent.performClick()
+        compose.onNodeWithContentDescription(label(R.string.home_active)).assertIsDisplayed()
+        compose.runOnIdle { sessions = listOf(running.copy(waitingForInput = true)) }
+        compose.onNodeWithContentDescription(label(R.string.home_active)).assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.home_waiting)).assertIsDisplayed()
+    }
+
+    @Test
     fun returningFromDetailRestoresSearchAndFilter() {
         sessions = listOf(running, next)
         showHome()
@@ -96,7 +124,7 @@ class HomeScreenTest {
     @Test
     fun searchIncludesNewPagesAndOpensTheMatchingSession() {
         showHome()
-        compose.onNodeWithText(label(R.string.home_active)).assertIsDisplayed()
+        compose.onNodeWithContentDescription(label(R.string.home_active)).assertIsDisplayed()
         compose.onNodeWithContentDescription(label(R.string.home_search)).performClick()
         compose.onNode(hasSetTextAction()).performTextInput("SECOND")
         compose.onNodeWithText(label(R.string.home_no_matches)).assertIsDisplayed()

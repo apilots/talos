@@ -28,4 +28,6 @@
     <string name="home_offline">%1$s is offline</string>
     <string name="home_directory">Manage computers</string>
     <string name="home_find_device">Search computer names or IDs</string>
+    <string name="home_expanded">Expanded</string>
+    <string name="home_collapsed">Collapsed</string>
 </resources>

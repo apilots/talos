@@ -36,6 +36,9 @@ import love.talos.ui.TalosColors
 class HomeBrowseState {
     internal var filter by mutableStateOf(HomeFilter.RECENT)
     internal var search by mutableStateOf<String?>(null)
+    internal var pinnedOpen by mutableStateOf(true)
+    internal var projectsOpen by mutableStateOf(true)
+    internal var recentOpen by mutableStateOf(true)
     internal var submission by mutableIntStateOf(0)
 }
 
@@ -105,7 +108,7 @@ fun HomeScreen(
             key(username, computer, query, filter) {
                 RecentChats(matches, result.loading, result.failed, hasMore, query.isNotEmpty() || filter != HomeFilter.RECENT,
                     onRefresh, onMore, onOpen, projects,
-                    actions.takeIf { search == null && filter == HomeFilter.RECENT && sources == null },
+                    if (search == null && filter == HomeFilter.RECENT && sources == null) HomeSections(browse, actions) else null,
                     combined, if (sources == null) "" else query, filter)
             }
         }

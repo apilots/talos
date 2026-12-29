@@ -1,5 +1,6 @@
 package love.talos.sessions
 
+import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,19 +15,25 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import love.talos.ui.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
 import love.talos.sdk.*
 import love.talos.ui.TalosColors
-import java.text.DateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 @Composable
 internal fun TeamHeader(title: String, subtitle: String, back: () -> Unit, actions: @Composable RowScope.() -> Unit) {
@@ -176,6 +183,20 @@ private fun EmptyTeams(query: String, empty: Int) {
 }
 
 @Composable
+private fun MemberActivityTime(epochSeconds: Long, modifier: Modifier) {
+    val locale = LocalConfiguration.current.locales[0]
+    val date = Instant.ofEpochSecond(epochSeconds).atZone(ZoneId.systemDefault())
+    val formatter = if (date.toLocalDate() == LocalDate.now()) {
+        DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)
+    } else {
+        DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "Md"), locale)
+    }
+    val full = date.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.LONG, FormatStyle.SHORT).withLocale(locale))
+    Text(date.format(formatter), modifier.semantics { contentDescription = full },
+        fontSize = 12.sp, color = TalosColors.muted, maxLines = 1)
+}
+
+@Composable
 private fun TeamMemberRow(
     gateway: Gateway, member: TeamMember, count: Int, teamCount: Int, enabled: Boolean, revision: Int,
     open: () -> Unit, edit: (TeamAction) -> Unit,
@@ -204,21 +225,26 @@ private fun TeamMemberRow(
             // A private or unavailable conversation must not hide its roster entry.
         }
     }
+    val status = when {
+        waiting -> stringResource(R.string.team_waiting)
+        !member.enabled -> stringResource(R.string.team_disabled)
+        !member.available -> stringResource(R.string.team_unavailable)
+        else -> null
+    }
     ListItem(
-        headlineContent = { Text(member.name, fontWeight = FontWeight.SemiBold) },
+        headlineContent = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(member.name, Modifier.weight(1f, fill = false).alignByBaseline(),
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (status == null) member.activity?.let {
+                    MemberActivityTime(it.lastActivityAt, Modifier.alignByBaseline())
+                }
+            }
+        },
         leadingContent = {
             TeamAvatar(gateway, member.metadata)
         },
         supportingContent = {
-            val status = when {
-                waiting -> stringResource(R.string.team_waiting)
-                !member.enabled -> stringResource(R.string.team_disabled)
-                !member.available -> stringResource(R.string.team_unavailable)
-                else -> member.activity?.let {
-                    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
-                        .format(Date(it.lastActivityAt * 1000))
-                }
-            }
             Column {
                 Text(listOfNotNull(providerName(member.providerKind), status).joinToString(" · "),
                     color = if (waiting) TalosColors.gold else TalosColors.muted)

@@ -1,6 +1,5 @@
 <resources>
     <string name="project_chat">Project chat</string>
-    <string name="project_frequent">Frequent projects</string>
     <string name="project_all">All projects</string>
     <string name="project_loading">Loading projects…</string>
     <string name="project_failed">Couldn’t verify projects.</string>
