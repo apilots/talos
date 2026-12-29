@@ -106,7 +106,7 @@ impl SqliteExecutionStore {
                  WHERE i.session_id=s.session_key AND i.user_id=s.user_id)))
              LEFT JOIN agents ag ON ag.agent_id=a.agent_id AND ag.user_id IN ('',a.owner_user_id)
              AND ag.conversation_session_id=COALESCE(s.tree_root_session_id,s.session_key)
-             AND ag.pending=0 AND (ag.retired=0 OR (s.read_only=1 AND ag.merged_into_agent_id IS NOT NULL)) ",
+             AND (ag.retired=0 OR (s.read_only=1 AND ag.merged_into_agent_id IS NOT NULL)) ",
         );
         if let Some(id) = &q.session_id {
             sql.push(

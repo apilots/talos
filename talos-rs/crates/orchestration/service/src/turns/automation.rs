@@ -13,10 +13,10 @@ use talos_types::{
 };
 
 impl TurnService {
-    pub(crate) async fn run_foreground_admission(
+    pub(crate) async fn run_foreground_admission<T: Send + 'static>(
         &self,
-        admission: impl std::future::Future<Output = TalosResult<()>> + Send + 'static,
-    ) -> TalosResult<()> {
+        admission: impl std::future::Future<Output = TalosResult<T>> + Send + 'static,
+    ) -> TalosResult<T> {
         super::await_admission(self.delivery.track_admission()?, admission).await
     }
 

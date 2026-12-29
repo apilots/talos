@@ -20,7 +20,6 @@ use talos_tools_policy::ToolPolicy;
 use talos_types::{ModelRef, RecoverTimelineRequest, SessionActiveTurnRequest, SessionGetRequest};
 use tokio::sync::mpsc;
 
-const AGENT_ID: &str = "context-usage-agent";
 const SESSION_ID: &str = "context-usage-session";
 
 struct EmptyAttachmentReader;
@@ -257,14 +256,10 @@ fn build_provider(
     let user_workspace_memory =
         Arc::new(talos_service::workspace::UserWorkspaceMemoryService::new());
     let history = Arc::new(FreshExecutionHistory(journal.clone()));
-    let definition = talos_agent::AgentDefinitionLoader::load(&config.agent)
-        .unwrap()
-        .pop()
-        .unwrap();
     let provider = KernelAgentProvider::new(KernelAgentProviderParams {
         bound_agent_id: None,
-        name: definition.name.clone(),
-        description: definition.description.clone(),
+        name: "Context Usage Agent".into(),
+        description: "Context usage integration test agent".into(),
         llm_provider_router: provider_router,
         tool_registry: registry,
         kernel_config: config.agent.kernel.clone(),
@@ -294,12 +289,6 @@ fn build_provider(
 async fn multi_round_usage_persists_the_last_request_context_through_session_get() {
     let workspace_root = tempfile::tempdir().expect("test Workspace should be created");
     let mut config = test_config();
-    config.agent.agents = vec![talos_config::AgentDefinitionConfig {
-        id: AGENT_ID.into(),
-        name: "Context Usage Agent".into(),
-        description: Some("Context usage integration test agent".into()),
-        ..Default::default()
-    }];
     config.workspaces.definitions = vec![talos_config::WorkspaceDefinition::new(
         "default",
         workspace_root.path(),

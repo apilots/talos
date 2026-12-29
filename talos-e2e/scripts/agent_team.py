@@ -224,6 +224,14 @@ async def run(case, binary, env, steps):
         if scenario is None:
             scenario = getattr(importlib.import_module(f"agent_team_{case}"), case)
         replay = await scenario(rpc, steps)
+    if case == "lifecycle":
+        async with client(binary, env, "reopen") as (rpc, _):
+            await refused(rpc, "agent/read", {"agentRef": agent_ref("lead")}, {"resourceNotFound"})
+            heir = await rpc("agent/read", {"agentRef": agent_ref("heir")})
+            steps.append(("after-restart", {"action": "reply", "text": "back-online"}))
+            await rpc("agent/send", {"agentRef": agent_ref("heir"), "text": "after-restart",
+                                     "clientRequestId": "reopened"})
+            await finished(rpc, heir["summary"]["conversationSessionId"], "back-online")
     if replay:
         session, action, exchange = replay
         async with client(binary, env, "reopen") as (rpc, _):
@@ -289,6 +297,7 @@ def main(case):
         config.write_text(yaml.safe_dump(doc))
         env = dict(HOME=home, TALOS_HOME=home, TALOS_CONFIG=str(config), PATH=os.defpath, TALOS_RESOURCE_DIR=str(ROOT))
         asyncio.run(run(case, os.environ["TALOS_E2E_APP_SERVER_BIN"], env, steps))
+        require("agents" not in yaml.safe_load(config.read_text())["agent"], "Agent definitions leaked into YAML")
         require(not steps, f"Missing decisions: {len(steps)}")
         require(not pending_tools, "Tool calls did not settle")
     print(f"PASS Agent Team {case}")

@@ -1,6 +1,5 @@
 use super::*;
 use crate::agent::{AgentStore, SqliteAgentStore};
-use agent_protocol::AgentDefinitionObservation;
 use talos_types::{AgentProviderKind, AgentRef, LOCAL_COMPUTER_ID};
 
 #[tokio::test]
@@ -14,17 +13,19 @@ async fn agent_conversation_identity_uses_exact_durable_binding_after_retirement
     let mut session = record("personal-session", "user-1", None, None);
     assert!(!sessions.is_agent_conversation(&session).await.unwrap());
 
+    let definition = talos_types::AgentDefinitionInfo {
+        description: String::new(),
+        agent_id: target.agent_id.clone(),
+        conversation_session_id: Some(session.id.clone()),
+        name: "Agent".into(),
+        enabled: true,
+        provider_kind: AgentProviderKind::Kernel,
+        provider_available: true,
+        definition_revision: 1,
+        system: false,
+    };
     catalog
-        .observe(&[AgentDefinitionObservation {
-            agent_id: target.agent_id.clone(),
-            conversation_session_id: Some(session.id.clone()),
-            name: "Agent".into(),
-            enabled: true,
-            provider_kind: AgentProviderKind::Kernel,
-            provider_available: true,
-            definition_revision: 1,
-            system: false,
-        }])
+        .seed_definitions(std::slice::from_ref(&definition))
         .await
         .unwrap();
     assert!(sessions.is_agent_conversation(&session).await.unwrap());
@@ -44,7 +45,10 @@ async fn agent_conversation_identity_uses_exact_durable_binding_after_retirement
     }
 
     session = record("personal-session", "user-1", None, None);
-    catalog.retire_definition(&target).await.unwrap();
+    catalog
+        .retire_definition(&definition, "user-1")
+        .await
+        .unwrap();
     let reloaded = SqliteSessionStore::new(sessions.storage.clone())
         .await
         .unwrap();
@@ -57,7 +61,8 @@ async fn custom_static_route_keeps_ordinary_session_identity() {
     let catalog = SqliteAgentStore::new(sessions.storage.clone());
     let session = record("ordinary-session", "user-1", None, None);
     catalog
-        .observe(&[AgentDefinitionObservation {
+        .seed_definitions(&[talos_types::AgentDefinitionInfo {
+            description: String::new(),
             agent_id: "agent-a".into(),
             conversation_session_id: None,
             name: "Custom static route".into(),

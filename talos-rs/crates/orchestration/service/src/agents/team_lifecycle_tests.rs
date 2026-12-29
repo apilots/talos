@@ -17,17 +17,6 @@ fn successor(description: String) -> talos_types::AgentNewSuccessorSpec {
     }
 }
 
-async fn interrupt_publication(storage: &SqliteStorage) {
-    sqlx::query(
-        "CREATE TRIGGER interrupt_cleanup BEFORE UPDATE OF merge_cleanup ON agents
-         WHEN OLD.merge_cleanup IS NOT NULL AND NEW.merge_cleanup IS NULL
-         BEGIN SELECT RAISE(ABORT, 'interrupted publication'); END",
-    )
-    .execute(storage.pool())
-    .await
-    .unwrap();
-}
-
 #[tokio::test]
 async fn team_lifecycle_handoff_move_and_leader_delete_guard_work_end_to_end() {
     use talos_types::{
@@ -35,7 +24,7 @@ async fn team_lifecycle_handoff_move_and_leader_delete_guard_work_end_to_end() {
         AgentTeamCreateRequest, AgentTeamListRequest,
     };
 
-    let (_temp, runtime, _, service, storage) = catalog_runtime().await;
+    let (_temp, runtime, service, storage) = catalog_runtime().await;
     let alice = Actor::regular("alice").with_access_token("alice");
     // Default Talos team is created lazily for owner.
     let initial_teams = service
@@ -133,8 +122,8 @@ async fn team_lifecycle_handoff_move_and_leader_delete_guard_work_end_to_end() {
         expected_successor_revision: None,
         new_successor: Some(successor("New lead".into())),
     };
-    // Inventory may already own the ID even when no definition is visible on disk.
-    sqlx::query("INSERT INTO agents(agent_id,name_key) VALUES('gamma','reserved')")
+    // A competing writer may have claimed the successor ID.
+    sqlx::query("INSERT INTO agents(agent_id,name) VALUES('gamma','reserved')")
         .execute(storage.pool())
         .await
         .unwrap();
@@ -143,24 +132,7 @@ async fn team_lifecycle_handoff_move_and_leader_delete_guard_work_end_to_end() {
         .await
         .unwrap_err()
         .is_code(talos_error::ErrorCode::Conflict));
-    sqlx::query("DELETE FROM agents WHERE agent_id='gamma' AND name_key='reserved'")
-        .execute(storage.pool())
-        .await
-        .unwrap();
-    // Lose the publication acknowledgement and recover the same Primary on replay.
-    interrupt_publication(&storage).await;
-    assert!(service
-        .handoff_agent_leader(&alice, succession.clone())
-        .await
-        .is_err());
-    assert!(service
-        .agent_metadata_store()
-        .unwrap()
-        .reserve_name(&create("other").agent_ref, "Gamma")
-        .await
-        .unwrap_err()
-        .is_code(talos_error::ErrorCode::Conflict));
-    sqlx::query("DROP TRIGGER interrupt_cleanup")
+    sqlx::query("DELETE FROM agents WHERE agent_id='gamma' AND name='reserved'")
         .execute(storage.pool())
         .await
         .unwrap();
@@ -173,13 +145,6 @@ async fn team_lifecycle_handoff_move_and_leader_delete_guard_work_end_to_end() {
         .await
         .unwrap();
     assert_eq!(new_handoff, replay);
-    let pending: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM agents WHERE pending=1 OR merge_cleanup IS NOT NULL",
-    )
-    .fetch_one(storage.pool())
-    .await
-    .unwrap();
-    assert_eq!(pending, 0);
     assert_eq!(new_handoff.new_leader.agent_ref.agent_id, "gamma");
     assert_eq!(new_handoff.new_leader.role, Some(AgentRole::Leader));
     assert_eq!(new_handoff.previous_leader.role, Some(AgentRole::Member));
@@ -241,12 +206,11 @@ async fn team_lifecycle_handoff_move_and_leader_delete_guard_work_end_to_end() {
 }
 
 #[tokio::test]
-async fn agent_merge_reserves_both_primaries_and_replays_after_cleanup() {
+async fn agent_merge_reserves_both_primaries_and_replays_after_commit() {
     // Exercise recovery and provider preservation in the same cross-provider merge.
     let provider = AgentProviderKind::Codex;
     use talos_types::{AgentMergeRequest, AgentReadRequest, AgentRole};
-    let (_home, runtime, _, service, storage) = catalog_runtime().await;
-    let catalog = service.agent_metadata_store().unwrap();
+    let (_home, runtime, service, storage) = catalog_runtime().await;
     let actor = Actor::regular("alice").with_access_token("alice");
     let source = service.create_agent(&actor, create("alpha")).await.unwrap();
     let mut existing = create("beta");
@@ -318,7 +282,11 @@ async fn agent_merge_reserves_both_primaries_and_replays_after_cleanup() {
         .await
         .unwrap_err()
         .is_code(talos_error::ErrorCode::Conflict));
-    assert!(service.create_agent(&actor, create("alpha")).await.is_err());
+    assert!(service
+        .create_agent(&actor, create("alpha"))
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::Conflict));
     let beta = service
         .read_agent(
             &actor,
@@ -337,16 +305,6 @@ async fn agent_merge_reserves_both_primaries_and_replays_after_cleanup() {
         new_successor: Some(successor(String::new())),
         confirm: true,
     };
-    // Lose cleanup acknowledgement after publication, then retry through startup recovery.
-    interrupt_publication(&storage).await;
-    assert!(service.merge_agent(&actor, next.clone()).await.is_err());
-    assert_eq!(catalog.merge_cleanup().await.unwrap().len(), 1);
-    sqlx::query("DROP TRIGGER interrupt_cleanup")
-        .execute(storage.pool())
-        .await
-        .unwrap();
-    service.refresh_local_agent_inventory().await.unwrap();
-    assert!(catalog.merge_cleanup().await.unwrap().is_empty());
     let last = service.merge_agent(&actor, next.clone()).await.unwrap();
     assert!(last.committed);
     assert_eq!(last.history_session_ids, vec![target_session.clone()]);
@@ -392,40 +350,15 @@ async fn agent_merge_reserves_both_primaries_and_replays_after_cleanup() {
         .history_reader(&Actor::regular("bob"), &target_session)
         .await
         .is_err());
-    service.refresh_local_agent_inventory().await.unwrap();
     assert_eq!(service.merge_agent(&actor, next).await.unwrap(), last);
     runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]
 async fn routine_creation_initializes_only_the_owners_reserved_primary() {
-    use talos_store::node::NodeStore;
     use talos_types::{AutomationAction, AutomationRequest, GoalAction, SessionKind};
-    let (_home, runtime, _, _, _) = catalog_runtime().await;
-    let storage = Arc::new(SqliteStorage::from_pool(
-        talos_store::test_fixtures::pool(&runtime.store).clone(),
-    ));
-    let sessions = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
-    let nodes = Arc::new(talos_store::node::SqliteNodeStore::new(&storage));
-    nodes
-        .upsert_local(talos_types::NodeStatus::Enabled, 1)
-        .await
-        .unwrap();
-    let auth = Arc::new(TestAuthService);
-    let projects = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
-    let config = runtime.config.read().unwrap().clone();
-    let service = TalosService::with_execution_capabilities(
-        crate::NodeAccess::local(nodes, Default::default()),
-        sessions.clone(),
-        projects,
-        Arc::new(TimelineEventService::new(sessions.clone())),
-        config,
-        auth.clone(),
-        auth,
-        runtime.capabilities(&uuid::Uuid::new_v4().to_string()),
-    )
-    .unwrap()
-    .with_agent_management(Arc::new(SqliteAgentStore::new(storage)));
+    let (_home, runtime, service, storage) = catalog_runtime().await;
+    let sessions = SqliteSessionStore::new(storage).await.unwrap();
     service
         .install_session_automation(sessions.automation_store())
         .unwrap();

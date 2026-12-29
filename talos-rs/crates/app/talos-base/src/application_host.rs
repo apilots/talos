@@ -42,7 +42,6 @@ pub(crate) struct ApplicationHost {
         HashMap<String, Arc<std::sync::RwLock<super::management_host::AccountCredential>>>,
     >,
     pub lifecycle: tokio::sync::Mutex<()>,
-    pub agent_inventory: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     pub local_gateway: crate::local_gateway::LocalGatewaySlot,
     pub drain_started: tokio_util::sync::CancellationToken,
     pub reconciliation_task: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -51,9 +50,6 @@ pub(crate) struct ApplicationHost {
 
 impl Drop for ApplicationHost {
     fn drop(&mut self) {
-        if let Some(task) = self.agent_inventory.get_mut().take() {
-            task.abort();
-        }
         self.drain_started.cancel();
         if let Some(task) = self.reconciliation_task.get_mut().take() {
             task.abort();
@@ -190,17 +186,6 @@ impl ApplicationHost {
 
     pub(crate) async fn shutdown(&self) -> TalosResult<()> {
         let reconciliation_result = self.stop_background_reconciliation().await;
-        if let Some(task) = self.agent_inventory.lock().await.take() {
-            task.abort();
-            if let Err(error) = task.await {
-                if !error.is_cancelled() {
-                    talos_logging::report_error(&TalosError::internal_with_source(
-                        "Agent inventory task failed.",
-                        error,
-                    ));
-                }
-            }
-        }
         self.shutdown_refreshes().await;
         #[cfg(feature = "relay-client")]
         self.stop_product_relay().await;

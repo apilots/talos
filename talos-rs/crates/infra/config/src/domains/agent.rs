@@ -3,14 +3,9 @@ use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use talos_error::{TalosError, TalosResult};
 
 use crate::{AgentKernelConfig, ModelRef, ReasoningEffort, ToolUserPermissionModeConfig};
-
-fn is_empty_description(description: &Option<String>) -> bool {
-    description.as_deref().is_none_or(str::is_empty)
-}
 
 /// Admission limits shared by all descendants of a primary Session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -241,17 +236,6 @@ impl Default for AgentProviderConfig {
     }
 }
 
-/// Durable root layout for an Agent's complete workspace.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentWorkspaceScope {
-    /// Existing Agents use the complete user workspace root.
-    #[default]
-    User,
-    /// Scoped Agents use a dedicated immutable Agent-id child root.
-    Agent,
-}
-
 /// Validate an immutable Agent id used as one collision-free path segment.
 pub fn validate_agent_id(id: &str) -> TalosResult<()> {
     if id.is_empty()
@@ -266,65 +250,6 @@ pub fn validate_agent_id(id: &str) -> TalosResult<()> {
         ));
     }
     Ok(())
-}
-
-/// Config-file representation of an Agent definition.
-///
-/// The config layer owns parsing and schema shape. The Harness layer converts
-/// this into an AgentDefinition domain object before building a Provider.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct AgentDefinitionConfig {
-    /// Stable Agent id for dedicated Agent binding and Harness lookup.
-    pub id: String,
-
-    /// Human-readable Agent name.
-    pub name: String,
-
-    /// Whether new Sessions may select this definition.
-    pub enabled: bool,
-
-    /// Optional human-readable description.
-    #[serde(skip_serializing_if = "is_empty_description")]
-    pub description: Option<String>,
-
-    /// Fixed personal conversation; absent for the ordinary system route.
-    pub conversation_session_id: Option<String>,
-
-    /// Durable workspace layout; independent of display name and Provider kind.
-    pub workspace_scope: AgentWorkspaceScope,
-
-    /// Optional typed Provider configuration; omitted uses the default Kernel Provider.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub provider: Option<AgentProviderConfig>,
-}
-
-impl AgentDefinitionConfig {
-    /// Stable optimistic concurrency token for this definition's content.
-    /// The nonzero 53-bit range permits lossless transport to JavaScript clients.
-    pub fn content_revision(&self) -> TalosResult<u64> {
-        let mut content = serde_json::to_value(self).map_err(|error| {
-            TalosError::internal_with_source("Encode Agent definition revision.", error)
-        })?;
-        content.sort_all_objects();
-        let hash = Sha256::digest(content.to_string());
-        let bytes = std::array::from_fn(|index| hash[index]);
-        Ok(u64::from_be_bytes(bytes) % ((1 << 53) - 1) + 1)
-    }
-}
-
-impl Default for AgentDefinitionConfig {
-    fn default() -> Self {
-        Self {
-            id: "default".to_string(),
-            name: default_agent_name(),
-            enabled: true,
-            description: None,
-            conversation_session_id: None,
-            workspace_scope: AgentWorkspaceScope::User,
-            provider: None,
-        }
-    }
 }
 
 /// Agent configuration
@@ -356,9 +281,6 @@ pub struct AgentConfig {
 
     /// Default Kernel Provider settings.
     pub kernel: AgentKernelConfig,
-
-    /// Optional multi-agent definitions. Empty means the default agent is synthesized.
-    pub agents: Vec<AgentDefinitionConfig>,
 }
 
 fn default_agent_name() -> String {
@@ -390,7 +312,6 @@ impl Default for AgentConfig {
             subagent_admission: SubagentAdmissionConfig::default(),
             timeline_replay_batch_size: 1_024,
             kernel: AgentKernelConfig::default(),
-            agents: Vec::new(),
         }
     }
 }

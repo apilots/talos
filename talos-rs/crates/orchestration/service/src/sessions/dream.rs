@@ -96,7 +96,10 @@ impl DreamMemoryMaintenance {
         if let Some(memory) = &self.memory {
             let mut visited = std::collections::HashSet::new();
             for session in sessions {
-                if let Err(error) = memory.consolidate(&session, &mut visited).await {
+                if let Err(error) = memory
+                    .consolidate(&session, self.service.agent_runtime.as_ref(), &mut visited)
+                    .await
+                {
                     report.failed_sessions += 1;
                     tracing::warn!(session_id = session.session_id, error = %error, "Dream Memory consolidation failed");
                 }

@@ -7,7 +7,7 @@ pub(super) fn agent_join(query: &SessionQuery) -> &'static str {
         "JOIN agent_work_roots r ON r.session_id=sessions.session_key
          JOIN agent_work w ON w.work_id=r.work_id
          JOIN agents ON agents.agent_id=w.owner_id AND agents.user_id=sessions.user_id
-           AND NOT agents.pending AND NOT agents.retired AND NOT agents.system"
+           AND NOT agents.retired AND NOT agents.system"
     } else {
         record::SESSION_AGENT_JOIN
     }

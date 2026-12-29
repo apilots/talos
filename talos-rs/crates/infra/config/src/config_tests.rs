@@ -11,7 +11,6 @@ fn reasoning_effort_uses_light_product_value() {
 fn test_default_config() {
     let config = Config::default();
     assert_eq!(config.agent.name, "talos");
-    assert!(config.agent.agents.is_empty());
     assert_eq!(config.agent.message_queue.max_messages_per_session, 10);
     assert_eq!(config.gateway.port, 18789);
     assert!(!config.gateway.auth);
@@ -168,95 +167,8 @@ fn memory_directory_must_not_escape_the_workspace() {
 }
 
 #[test]
-fn test_agent_definition_config_parses_kernel_provider() {
-    let yaml = r#"
-agent:
-  agents:
-    - id: reviewer
-      name: Reviewer
-      enabled: true
-      description: Review-focused agent
-      provider:
-        type: kernel
-        kernel:
-          tool_result_max_bytes: 4096
-gateway:
-  host: 127.0.0.1
-  port: 18789
-  auth: false
-llm:
-  provider: ollama
-  model: qwen-plus
-  ollama:
-    base_url: http://localhost:11434
-"#;
-
-    let config = serde_yaml::from_str::<Config>(yaml).expect("agent definition should parse");
-    let definition = config
-        .agent
-        .agents
-        .first()
-        .expect("agent definition should exist");
-    assert_eq!(definition.id, "reviewer");
-    assert_eq!(definition.name, "Reviewer");
-    let AgentProviderConfig::Kernel { kernel } = definition
-        .provider
-        .as_ref()
-        .expect("Provider config should exist")
-    else {
-        panic!("expected Kernel Provider");
-    };
-    assert_eq!(kernel.tool_result_max_bytes, 4096);
-}
-
-#[test]
-fn test_external_agent_definitions_preserve_launch_configuration() {
-    let yaml = r#"
-agent:
-  agents:
-    - id: codex
-      name: Codex
-      provider:
-        type: codex
-        launch:
-          command: /usr/local/bin/isolated-codex
-          args: [--profile, personal]
-          env:
-            EXTERNAL_AGENT_PROFILE: personal
-    - id: antigravity
-      provider:
-        type: antigravity
-    - id: pi
-      provider:
-        type: pi
-"#;
-
-    let config: Config = serde_yaml::from_str(yaml).unwrap();
-    let providers = config
-        .agent
-        .agents
-        .iter()
-        .map(|definition| definition.provider.as_ref().unwrap())
-        .collect::<Vec<_>>();
-    let AgentProviderConfig::Codex { launch } = providers[0] else {
-        panic!("expected Codex Provider");
-    };
-    assert_eq!(
-        launch,
-        &ExternalAgentLaunchConfig {
-            command: Some("/usr/local/bin/isolated-codex".into()),
-            args: vec!["--profile".into(), "personal".into()],
-            env: [("EXTERNAL_AGENT_PROFILE".into(), "personal".into())]
-                .into_iter()
-                .collect(),
-        }
-    );
-    assert!(
-        matches!(providers[1], AgentProviderConfig::Antigravity { launch } if launch == &ExternalAgentLaunchConfig::default())
-    );
-    assert!(
-        matches!(providers[2], AgentProviderConfig::Pi { launch } if launch == &ExternalAgentLaunchConfig::default())
-    );
+fn rejects_removed_agent_definitions_key() {
+    assert!(serde_yaml::from_str::<Config>("agent:\n  agents: []").is_err());
 }
 
 fn assert_compaction_defaults(compaction: &AgentKernelCompactionConfig) {

@@ -16,16 +16,13 @@ use agent_protocol::{
 use std::sync::RwLock;
 use std::time::Duration;
 use talos_agent::{AgentDefinition, AgentProvider};
-use talos_config::{
-    AgentDefinitionConfig, AgentWorkspaceScope, Config, ExternalAgentLaunchConfig, TalosPaths,
-    WorkspaceDefinition,
-};
+use talos_config::{Config, ExternalAgentLaunchConfig, TalosPaths, WorkspaceDefinition};
 use talos_storage::{SqliteStorage, Storage};
 use talos_store::agent::{AgentStore, SqliteAgentStore};
 use talos_store::session::{SessionStore, SqliteSessionStore};
 use talos_types::{
-    AgentProviderKind, AgentProviderUnavailableReason, AgentRef, AutomationAction, GoalStatus,
-    LoopAction, LoopSchedule, SessionGoal, LOCAL_COMPUTER_ID,
+    AgentProviderKind, AgentProviderUnavailableReason, AutomationAction, GoalStatus, LoopAction,
+    LoopSchedule, SessionGoal,
 };
 use tokio::sync::Notify;
 
@@ -134,28 +131,7 @@ impl HostFixture {
             .with_workspace_definition(WorkspaceDefinition::new("workspace-1", "/tmp"));
         crate::test_support::config::configure_model(&mut cfg);
         cfg.apply_derived_paths();
-        cfg.agent.agents = agents_cfg
-            .iter()
-            .map(|(id, sid, en)| AgentDefinitionConfig {
-                id: (*id).into(),
-                name: format!("Agent {id}"),
-                enabled: *en,
-                description: None,
-                conversation_session_id: Some((*sid).into()),
-                workspace_scope: AgentWorkspaceScope::User,
-                provider: None,
-            })
-            .collect();
-        std::fs::create_dir_all(cfg.source_path().parent().unwrap()).unwrap();
-        let mut v = serde_json::to_value(&cfg).unwrap();
-        v["logging"].as_object_mut().unwrap().remove("file");
-        v["storage"]
-            .as_object_mut()
-            .unwrap()
-            .remove("connection_string");
-        std::fs::write(cfg.source_path(), serde_json::to_vec(&v).unwrap()).unwrap();
-
-        let settings = Arc::new(RwLock::new(cfg.reload().unwrap()));
+        let settings = Arc::new(RwLock::new(cfg));
         let storage = Arc::new(
             SqliteStorage::new_with_max_connections(&home.join(database).to_string_lossy(), 1)
                 .await
@@ -174,7 +150,7 @@ impl HostFixture {
             ..AgentProvider::capabilities(&base_p).clone()
         });
         let harnesses = crate::agents::InstanceHarnesses::default();
-        let defs = AgentDefinitions::new(
+        let defs = AgentDefinitions::with_bindings(
             Arc::new(TestFactory(
                 settings.clone(),
                 store.clone(),
@@ -182,6 +158,12 @@ impl HostFixture {
                 provider.clone(),
             )),
             harnesses.clone(),
+            agents_cfg
+                .iter()
+                .map(|(id, session, enabled)| {
+                    AgentDefinitions::test_binding(id, Some(session), *enabled)
+                })
+                .collect(),
         )
         .unwrap();
         let manager = Arc::new(
@@ -279,22 +261,17 @@ impl HostFixture {
             rec.session_kind = SessionKind::Primary;
             ctx.session.session_kind = SessionKind::Primary;
             self.agents
-                .save_binding(
-                    &AgentRef {
-                        node_id: LOCAL_COMPUTER_ID.into(),
-                        agent_id: aid.into(),
-                    },
-                    &agent_protocol::AgentDefinitionObservation {
-                        agent_id: aid.into(),
-                        name: format!("Agent {aid}"),
-                        enabled: true,
-                        provider_kind: AgentProviderKind::Kernel,
-                        provider_available: true,
-                        definition_revision: 1,
-                        system: false,
-                        conversation_session_id: Some(sid.into()),
-                    },
-                )
+                .seed_definitions(&[talos_types::AgentDefinitionInfo {
+                    description: String::new(),
+                    agent_id: aid.into(),
+                    name: format!("Agent {aid}"),
+                    enabled: true,
+                    provider_kind: AgentProviderKind::Kernel,
+                    provider_available: true,
+                    definition_revision: 1,
+                    system: false,
+                    conversation_session_id: Some(sid.into()),
+                }])
                 .await
                 .unwrap();
         }
@@ -661,7 +638,7 @@ async fn reauthorization_rejects_revoked_access_and_missing_bindings_explicitly(
     let cur = f
         .manager
         .read_agent_definition(
-            env_ctx.clone(),
+            env_ctx,
             agent_protocol::AgentDefinitionReadParams {
                 agent_id: TEST_AGENT_ID.into(),
             },
@@ -669,26 +646,30 @@ async fn reauthorization_rejects_revoked_access_and_missing_bindings_explicitly(
         .await
         .unwrap();
     f.manager
-        .update_agent_definition(
-            env_ctx,
-            AgentDefinitionUpdateParams {
-                agent_id: TEST_AGENT_ID.into(),
-                expected_definition_revision: cur.definition_revision,
-                name: cur.name,
-                enabled: false,
-                description: String::new(),
-            },
-        )
-        .await
-        .unwrap();
+        .agents()
+        .unwrap()
+        .prepare_update(AgentDefinitionUpdateParams {
+            agent_id: TEST_AGENT_ID.into(),
+            expected_definition_revision: cur.definition_revision,
+            name: cur.name,
+            enabled: false,
+            description: String::new(),
+        })
+        .unwrap()
+        .1
+        .publish();
     f.assert_rejected("dedicated", now, ErrorCode::Conflict)
         .await;
 
     f.agents
-        .retire_definition(&AgentRef {
-            node_id: LOCAL_COMPUTER_ID.into(),
-            agent_id: "retired-agent".into(),
-        })
+        .retire_definition(
+            &f.manager
+                .agents()
+                .unwrap()
+                .read_definition("retired-agent")
+                .unwrap(),
+            "user-1",
+        )
         .await
         .unwrap();
     f.assert_rejected("dedicated-retired", now, ErrorCode::Conflict)

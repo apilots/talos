@@ -340,11 +340,10 @@ fn bind_agent_session(
     if session.bound_agent_id.as_deref() != Some(definition.id.as_str()) {
         return Err(talos_error::TalosError::authorization_denied());
     }
-    session.workspace = config.resolve_scoped_agent_workspace(
+    session.workspace = config.resolve_agent_workspace(
         &session.workspace.workspace_id,
         &session.workspace.user_id,
         &definition.id,
-        definition.workspace_scope,
     )?;
     session.definition = Some(definition.info(/* provider_available */ true));
     Ok(session)

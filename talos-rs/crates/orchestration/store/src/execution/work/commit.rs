@@ -352,7 +352,7 @@ async fn enqueue(
          FROM agents a JOIN agents b ON a.user_id=b.user_id
          LEFT JOIN agent_work w ON w.work_id=? AND w.owner_id=b.agent_id
          LEFT JOIN sessions t ON t.session_key=COALESCE(w.current_root,b.conversation_session_id)
-         WHERE a.agent_id=? AND b.agent_id=? AND NOT a.pending AND NOT b.pending AND NOT a.retired AND NOT b.retired
+         WHERE a.agent_id=? AND b.agent_id=? AND NOT a.retired AND NOT b.retired
            AND (a.agent_id=b.agent_id OR (a.team_id=b.team_id AND a.user_id<>'')) AND b.conversation_session_id IS NOT NULL",
     ).bind(id).bind(fact.offset).bind(purpose).bind(request).bind(work.map_or(0,|(_,v)|v))
         .bind(text).bind(encode_files(file_ids)?).bind(fact.at).bind(work.map(|(id,_)|id)).bind(fact.agent).bind(recipient)
