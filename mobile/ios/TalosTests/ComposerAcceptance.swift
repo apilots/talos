@@ -70,14 +70,11 @@ extension LiveConnectionsTests {
             draftStore.selectMode(mode)
             XCTAssertEqual(draftStore.draft.mode, mode)
         }
-        draftStore.selectMode(nil)
-        try await render("composer-c07-options", run: run) {
+        // The native menu is exercised by NavigationTests.testDraftMode.
+        try await render("composer-c07-loop", run: run) {
             NavigationStack { SessionConversationView(store: draftStore, lastActivity: .now) }
-                .sheet(isPresented: .constant(true)) {
-                    SessionAttachmentChoices(kinds: draftStore.attachmentKinds, goal: draftStore.canStart(.goal),
-                                             loop: draftStore.canStart(.loop)) { _ in }
-                }
         }
+        draftStore.selectMode(nil)
         draftStore.removeAttachment(note)
         // A departing conversation cancels its uploads. Do not reuse the view's store for
         // a second presentation until SwiftUI has delivered the old onDisappear.

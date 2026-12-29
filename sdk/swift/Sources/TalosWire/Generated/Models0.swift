@@ -1634,4 +1634,7 @@ extension GatewaySchema {
             self.workspaceId = workspaceId
         }
     }
+    public enum WorktreeSwitchState: String, Codable, Sendable {
+        case pending, applied, failed, cancelled
+    }
 }

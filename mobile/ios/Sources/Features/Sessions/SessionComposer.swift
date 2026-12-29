@@ -13,6 +13,11 @@ struct SessionComposer: View {
     var memberName: String?
     var contactPeers: (() -> Void)?
     var established = true
+    @State private var showingCamera = false
+    @State private var showingPlugins = false
+    @State private var isComposing = false
+    @State private var confirmingClear = false
+    @State private var changingContext = false
     @State private var submission: Task<Void, Never>?
     @Environment(\.sessionReady) private var ready
     @Environment(\.scenePhase) private var phase
@@ -38,10 +43,30 @@ struct SessionComposer: View {
                     .font(.footnote.weight(.medium)).foregroundStyle(TalosPalette.gold)
                     .frame(minHeight: 44)
             }
-            input
+            if let response = store.snapshot?.runningCompaction ?? store.composerResponse {
+                ComposerResponseView(response: response, model: modelLabel, store: store)
+                    .task(id: choosingModel ? nil : response) {
+                        guard !choosingModel, let delay = response.dismissalDelay else { return }
+                        do {
+                            try await Task.sleep(for: delay)
+                            if store.composerResponse == response { store.composerResponse = nil }
+                        } catch {}
+                    }
+            }
+            input.disabled(changingContext)
         }
         .disabled(!ready || phase == .background)
-        .onDisappear { submission?.cancel(); store.uploads.cancelAll() }
+        .alert("清除当前会话？", isPresented: $confirmingClear) {
+            Button("取消", role: .cancel) {}
+            Button("清除会话", role: .destructive) { changeContext(.clear) }
+        } message: {
+            Text("此操作会清除当前上下文并重置 Token 计数，且无法撤销。未发送的草稿和附件会保留。")
+        }
+        .onDisappear {
+            guard !showingCamera else { return }
+            submission?.cancel()
+            store.uploads.cancelAll()
+        }
         .onChange(of: ready && phase != .background) { _, active in if !active { submission?.cancel() } }
     }
 
@@ -56,17 +81,19 @@ struct SessionComposer: View {
                 }
             }
             AttachmentProgressRows(store: store)
-            TextField(placeholder, text: Binding(get: { store.draft.text }, set: { store.setText($0) }),
-                      prompt: Text(placeholder).foregroundColor(TalosPalette.muted), axis: .vertical)
-                .lineLimit(1...5)
-                .font(.callout)
-                .frame(minHeight: 24)
-                .padding(.horizontal, 9)
+            ComposerInput(store: store, placeholder: placeholder, member: memberName != nil,
+                          established: established,
+                          hasModels: idle && established && !(preferences?.models.isEmpty ?? store.models.isEmpty),
+                          hasSessionCommands: canManageContext, choosingModel: $choosingModel,
+                          showingPlugins: $showingPlugins, isComposing: $isComposing,
+                          onSubmit: submit, onCommand: handle)
                 .disabled(store.sending)
-                .accessibilityIdentifier(memberName == nil ? "session.message" : "team.chat.input")
             HStack(spacing: 4) {
-                if memberName == nil || !store.attachmentKinds.isEmpty {
-                    SessionAttachmentButton(store: store)
+                if memberName == nil || !store.attachmentKinds.isEmpty || store.scope.service is any ComposerSkillServing {
+                    SessionAttachmentButton(store: store, showingCamera: $showingCamera,
+                                            showPlugins: store.scope.service is any ComposerSkillServing
+                                                ? { showingPlugins = true } : nil)
+                        .disabled(isComposing)
                         .disabled(memberName != nil && store.snapshot?.activeTurnID != nil)
                 }
                 Button { choosingModel = true } label: {
@@ -81,6 +108,9 @@ struct SessionComposer: View {
                 .disabled(store.sending || !established)
                 .accessibilityLabel("Agent Provider 和模型，\(store.providerName)，\(modelLabel)")
                 .accessibilityIdentifier("session.model")
+                if store.creating, store.projectID != nil, memberName == nil {
+                    SessionGitSettings(store: store)
+                }
                 if let mode = store.draft.mode {
                     draftModeButton(mode)
                 }
@@ -94,7 +124,7 @@ struct SessionComposer: View {
                     Button { choosingModel = true } label: {
                         HStack(spacing: 4) {
                             Image(systemName: mode.symbol).font(.body)
-                            if mode == .fullAccess { Text(mode.title).font(.caption) }
+                            if mode == .fullAccess && store.draft.mode == nil && !(store.creating && store.projectID != nil) { Text(mode.title).font(.caption) }
                         }
                         .foregroundStyle(mode == .fullAccess ? TalosPalette.gold : TalosPalette.dim)
                         .frame(minWidth: 44, minHeight: 44)
@@ -134,6 +164,42 @@ struct SessionComposer: View {
         .accessibilityIdentifier("session.draftMode")
     }
 
+    private var idle: Bool { !store.sending && store.snapshot?.activeTurnID == nil && !changingContext }
+
+    private var canManageContext: Bool {
+        idle && memberName == nil && store.sessionID != nil && store.snapshot != nil &&
+            store.scope.management is any SessionContextManaging
+    }
+
+    private func submit() {
+        guard !isComposing, store.canSend, !changingContext else { return }
+        store.composerResponse = nil
+        submission = Task { await store.send() }
+    }
+
+    private func handle(_ command: ComposerCommand) {
+        guard canManageContext else { return }
+        switch command {
+        case .status: store.composerResponse = .status
+        case .clear:
+            store.composerResponse = nil
+            confirmingClear = true
+        case .compact: changeContext(.compact)
+        case .model, .goal, .loop: break // Handled by ComposerInput.
+        }
+    }
+
+    private func changeContext(_ action: SessionContextAction) {
+        guard canManageContext, let id = store.sessionID,
+              let manager = store.scope.management as? any SessionContextManaging else { return }
+        changingContext = true
+        store.composerResponse = action == .compact ? .compacting("preparing") : .clearing
+        submission = Task {
+            defer { changingContext = false }
+            await store.changeContext(action, sessionID: id, manager: manager)
+        }
+    }
+
     private var sendLabel: LocalizedStringKey {
         if store.draft.pending != nil { return "重试发送" }
         switch store.followUpRoute {
@@ -144,9 +210,7 @@ struct SessionComposer: View {
     }
 
     private var sendButton: some View {
-        Button {
-            submission = Task { await store.send() }
-        } label: {
+        Button(action: submit) {
             Group {
                 if store.sending {
                     ProgressView().tint(Color.primary)
@@ -161,7 +225,7 @@ struct SessionComposer: View {
             }.frame(width: 44, height: 44)
         }
         .buttonStyle(.plain)
-        .disabled(!store.canSend)
+        .disabled(!store.canSend || isComposing)
         .accessibilityLabel(sendLabel)
         .accessibilityIdentifier(memberName == nil ? "session.send" : "team.chat.send")
     }

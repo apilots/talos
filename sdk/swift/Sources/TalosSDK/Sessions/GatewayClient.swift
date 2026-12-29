@@ -207,6 +207,10 @@ public struct GatewayClient: SessionServing {
             body["projectId"] = projectID
             body["currentDirectory"] = NSNull()
         }
+        if let placement = submission.gitPlacement {
+            guard submission.providerKind != nil, submission.projectID != nil else { throw ServiceError.invalidRequest }
+            body["gitPlacement"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(placement.wire))
+        }
         if let provider = submission.providerKind {
             guard providerNames[provider] != nil else { throw ServiceError.invalidRequest }
             body["providerKind"] = provider

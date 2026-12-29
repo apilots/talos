@@ -4,7 +4,7 @@ import SessionStorage
 import Foundation
 import Testing
 
-private actor ProjectFixture: SessionServing, SessionHistoryServing, SessionManaging {
+private actor ProjectFixture: SessionServing, SessionHistoryServing, SessionManaging, SessionGitServing {
     private var isPinned = false
     private var deleted = false
 
@@ -60,6 +60,30 @@ private actor ProjectFixture: SessionServing, SessionHistoryServing, SessionMana
     func configureSearch(denied: Bool = false) {
         queryHistory = true
         self.denied = denied
+    }
+
+    var worktreeStatus = SessionWorktree()
+    private var repairError = ServiceError.server(code: "conflict")
+    func setRepairError(_ error: ServiceError) { repairError = error }
+    var actions: [SessionWorktreeAction] = []
+    func setWorktree(_ status: SessionWorktree) { worktreeStatus = status }
+    func sessionCheckout(sessionID: String) async throws -> SessionCheckout? { nil }
+    func projectCheckout(projectID: String) async throws -> SessionCheckout? {
+        guard projectID == project.id else { throw ServiceError.forbidden }
+        return .init(root: "/repo", currentBranch: "refs/heads/main", branches: [
+            .init(name: "main", fullRef: "refs/heads/main", local: true),
+            .init(name: "topic", fullRef: "refs/heads/topic", local: true),
+            .init(name: "origin/main", fullRef: "refs/remotes/origin/main", local: false)
+        ])
+    }
+    func worktree(sessionID: String, action: SessionWorktreeAction) async throws -> SessionWorktree {
+        guard sessionID == row.id else { throw ServiceError.forbidden }
+        actions.append(action)
+        switch action {
+        case .status, .list: return worktreeStatus
+        case .repair(_, nil): throw repairError
+        default: return SessionWorktree()
+        }
     }
 
     func projects() async throws -> [SessionProject] { [project] }
@@ -325,26 +349,72 @@ struct ProjectSessionTests {
         #expect(try drafts.load(service.row.id).text.isEmpty)
     }
 
+    @Test func recoveryAndRemovalStayBoundToCurrentRevisionAndOperation() async throws {
+        let chat = ConversationStore(scope: scope, session: service.row, project: service.project)
+        let model = chat.worktree
+        let expected = SessionWorktree.Recovery(path: "/old", revision: 4)
+        await service.setWorktree(.init(checkout: "/old", unavailable: true, recovery: expected,
+            entries: [("/old", "s"), ("/other", "other"), ("/free", nil)]))
+        await model.refresh(scope: chat.scope, sessionID: "s")
+        #expect(model.unavailablePath == "/old")
+        #expect(try await model.candidates(scope: chat.scope, sessionID: "s") == ["/old", "/free"])
+        let fresh = SessionWorktreeAction.repair(checkout: "/free", freshContext: expected)
+        await model.change(fresh, store: chat)
+        #expect(await service.actions == [.status, .list])
+        await service.setRepairError(.network)
+        await model.change(.repair(checkout: "/free", freshContext: nil), store: chat)
+        #expect(model.freshRequest == nil && model.failure != nil)
+        await service.setRepairError(.server(code: "conflict"))
+        await model.change(.repair(checkout: "/free", freshContext: nil), store: chat)
+        #expect(model.freshRequest?.expected == expected)
+        await model.change(fresh, store: chat)
+        #expect(await service.actions.last == fresh)
+        #expect(model.unavailablePath == nil && model.freshRequest == nil)
+
+        await service.setWorktree(.init(removal: .init(id: "op", state: .pending, checkout: "/old", branch: "feature",
+                                                        head: "head", mergedInto: "main", mergeCommit: "merged")))
+        await model.refresh(scope: chat.scope, sessionID: "s")
+        await model.change(.respond(operationID: "stale", remove: true), store: chat)
+        #expect(await service.actions.last == .status)
+        await model.change(.respond(operationID: "op", remove: false), store: chat)
+        #expect(await service.actions.last == .respond(operationID: "op", remove: false))
+        #expect(model.status.removal == nil)
+    }
+
     @Test func rejectedProjectDraftCannotCrossDestinationsOrLogout() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let source = scope
         let project = service.project
         let chat = ConversationStore(scope: source, session: nil, project: project)
         await chat.loadCatalog()
+        await chat.loadProjectCheckout()
+        let checkout = try #require(chat.checkout)
+        let selection = GitSelection(context: checkout, placement: nil)
+        #expect(selection.choose(checkout.branches[0]) == nil)
+        #expect(selection.choose(checkout.branches[1]) == .checkoutBranch(name: "topic"))
+        #expect(selection.choose(checkout.branches[2]) == nil)
+        let worktree = GitSelection(context: checkout, placement: selection.toggle())
+        let remote = worktree.choose(checkout.branches[2])
+        #expect(remote == .createWorktree(baseRef: "refs/remotes/origin/main"))
+        #expect(GitSelection(context: checkout, placement: remote).toggle() == nil)
+        chat.selectPlacement(remote)
         chat.setText("Plan")
         await chat.send()
         let request = try #require(await service.submissions.first)
         #expect(request.projectID == project.id)
+        #expect(request.gitPlacement == remote)
         #expect(try source.drafts.load(nil).text.isEmpty)
         #expect(try source.drafts.scoped(projectID: "other").load(nil).text.isEmpty)
         let restored = ConversationStore(scope: source, session: nil, project: project)
         #expect(restored.draft.pending == request)
+        #expect(restored.draft.gitPlacement == remote)
         let existing = ConversationStore(scope: source, session: service.row)
         #expect(existing.draft.text.isEmpty)
         await existing.observe()
         existing.setText("Resume")
         await existing.send()
         let next = try #require(await service.submissions.last)
+        #expect(next.gitPlacement == nil)
         #expect(next.providerKind == nil && next.sessionID == "s" && next.projectID == project.id)
         try SessionDraftStore.removeAll(userID: "u", root: root)
         #expect(!source.drafts.scoped(projectID: "another").isCurrent)

@@ -96,6 +96,7 @@ struct TimelineRecord: Decodable {
         case block(String, WireMessage.Block)
         case text(String, String, String)
         case progress(String, String, WireToolProgress)
+        case compaction(String, String, GatewaySchema.AgentContextCompactionDelta)
         case waiting, refresh, hidden
 
         init(from decoder: Decoder) throws {
@@ -119,6 +120,10 @@ struct TimelineRecord: Decodable {
                     self = .text(try data.decode(String.self, forKey: .messageId),
                                  try data.decode(String.self, forKey: .blockId),
                                  try delta.decode(String.self, forKey: .data))
+                case "contextCompaction":
+                    self = .compaction(try data.decode(String.self, forKey: .messageId),
+                                       try data.decode(String.self, forKey: .blockId),
+                                       try delta.decode(GatewaySchema.AgentContextCompactionDelta.self, forKey: .data))
                 case "toolProgress":
                     self = .progress(try data.decode(String.self, forKey: .messageId),
                                      try data.decode(String.self, forKey: .blockId),
@@ -170,6 +175,17 @@ extension SessionProjection {
                 } else if live[i].role == "agent", live[i].blocks[j].content.type == "reasoning" {
                     live[i].blocks[j].content.publicReasoning?.append(text)
                 }
+            case .compaction(let id, let blockID, let delta):
+                guard let i = live.firstIndex(where: { $0.messageId == id }),
+                      let j = live[i].blocks.firstIndex(where: { $0.blockId == blockID }),
+                      var data = live[i].blocks[j].content.compaction else { return .refresh }
+                if let stage = delta.stage.value { data.stage = stage }
+                if let outcome = delta.outcome.value { data.outcome = .value(outcome) }
+                if let message = delta.message.value {
+                    data.message = .value(message)
+                    live[i].blocks[j].content.notice = message
+                }
+                live[i].blocks[j].content.compaction = data
             case .progress(let id, let blockID, let progress):
                 guard let i = live.firstIndex(where: { $0.messageId == id }),
                       let j = live[i].blocks.firstIndex(where: { $0.blockId == blockID }),

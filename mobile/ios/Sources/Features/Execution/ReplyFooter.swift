@@ -1,35 +1,12 @@
 import Foundation
 import TalosModels
 
-/// A completed turn may have no visible items, including when all tools are child orchestration.
-package enum TranscriptRow: Identifiable, Equatable {
-    case item(TurnActivityRow)
-    case standalone(String)
-
-    package var id: String {
-        switch self {
-        case .item(let item): item.id
-        case .standalone(let turn): "fork:" + turn
-        }
-    }
-
-    package static func rows(_ items: [TurnActivityRow], snapshot: SessionSnapshot, canFork: Bool) -> [Self] {
-        guard canFork else { return items.map(Self.item) }
-        let groups = Dictionary(grouping: items, by: \.turnID)
-        var emitted = Set<String>()
-        var rows = [Self]()
-        for turn in snapshot.completedTurnIDs where turn != snapshot.activeTurnID && emitted.insert(turn).inserted {
-            let group = groups[turn] ?? []
-            rows += group.map(Self.item)
-            if !group.contains(where: {
-                if case .item(.message(let message)) = $0 { return message.role == .assistant && message.isFinalAnswer }
-                return false
-            }) {
-                rows.append(.standalone(turn))
-            }
-        }
-        for item in items where !emitted.contains(item.turnID ?? "") { rows.append(.item(item)) }
-        return rows
+extension SessionMessage {
+    package func showsAnswerActions(in snapshot: SessionSnapshot) -> Bool {
+        guard role == .assistant, isLastFinalAnswer, let turnID,
+              turnID != snapshot.activeTurnID, snapshot.processTimings[turnID]?.outcome == .worked,
+              snapshot.completedTurnIDs.contains(turnID) else { return false }
+        return text.contains { !$0.isWhitespace }
     }
 }
 
@@ -81,7 +58,7 @@ package struct ReplyFooter: View {
                 placeholder("hand.thumbsup", label: "赞，暂不可用", id: "reply.helpful")
                 placeholder("hand.thumbsdown", label: "踩，暂不可用", id: "reply.unhelpful")
                 if !team, message.isLastFinalAnswer, let turnID = message.turnID, let fork {
-                    ForkAction(turnID: turnID, standalone: false, fork: fork)
+                    ForkAction(turnID: turnID, fork: fork)
                 }
                 if let date = message.completedAt {
                     Spacer(minLength: 8)
@@ -121,29 +98,22 @@ private struct FeedbackPlaceholderStyle: ButtonStyle {
 
 struct ForkAction: View {
     let turnID: String
-    let standalone: Bool
     let fork: (String) async throws -> Void
     @State private var pending = false
     @State private var failed = false
 
     var body: some View {
-        Group {
-            if standalone {
-                branch
-            } else {
-                Menu {
-                    branch
-                } label: {
-                    Group {
-                        if pending { ProgressView().controlSize(.small) }
-                        else { Image(systemName: "ellipsis") }
-                    }
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .accessibilityLabel(Text("更多回答操作"))
-                .accessibilityIdentifier("reply.more")
+        Menu {
+            branch
+        } label: {
+            Group {
+                if pending { ProgressView().controlSize(.small) }
+                else { Image(systemName: "ellipsis") }
             }
+            .frame(width: 44, height: 44).contentShape(Rectangle())
         }
+        .accessibilityLabel(Text("更多回答操作"))
+        .accessibilityIdentifier("reply.more")
         .disabled(pending)
         .alert("无法创建新会话。", isPresented: $failed) {
             Button("重试", action: start)

@@ -51,8 +51,14 @@ struct GatewaySessionManager: SessionManaging {
             guard row.userId == userID, row.nodeId == nodeID, row.boundAgentId.value == nil,
                   row.projectId.value == projectID else { throw ServiceError.forbidden }
             guard row.id == sessionID, let pinned = row.pinned else { throw ServiceError.invalidResponse }
-            return SessionActionState(pinned: pinned, canFork: row.sessionKind == .standard &&
-                                      row.modelSelection.agentOptions.value == nil)
+            let context = row.usage?.context.value
+            return SessionActionState(
+                pinned: pinned,
+                canFork: row.sessionKind == .standard && row.modelSelection.agentOptions.value == nil,
+                contextWindowTokens: context.map { Int($0.contextWindowTokens) },
+                contextUsedTokens: context.map { Int($0.usedTokens) },
+                sessionTotalTokens: row.usage.map { Int($0.tokens.total_tokens) }
+            )
         } catch let error as GatewayAPIError {
             throw error.serviceError
         }
@@ -144,5 +150,25 @@ extension GatewaySessionManager: SessionArtifactsServing {
                                      filename: row.originalFilename, mimeType: row.mimeType, sizeBytes: row.sizeBytes)
         guard item.matches(projectID: projectID) else { throw ServiceError.forbidden }
         return item
+    }
+}
+
+extension GatewaySessionManager: SessionContextManaging {
+    func changeContext(_ action: SessionContextAction, sessionID: String, projectID: String?) async throws {
+        // Verify ownership before mutating a session, including when the active computer changed.
+        _ = try await actions(sessionID: sessionID, projectID: projectID)
+        do {
+            let row: Wire.SessionInfo
+            switch action {
+            case .clear: row = try await api.sessionClear(.init(sessionId: sessionID)).session
+            case .compact: row = try await api.sessionCompact(.init(sessionId: sessionID)).session
+            }
+            guard row.id == sessionID, row.userId == userID, row.nodeId == nodeID,
+                  row.projectId.value == projectID, row.boundAgentId.value == nil else {
+                throw ServiceError.invalidResponse
+            }
+        } catch let error as GatewayAPIError {
+            throw error.serviceError
+        }
     }
 }

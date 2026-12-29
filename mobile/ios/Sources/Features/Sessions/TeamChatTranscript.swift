@@ -135,7 +135,7 @@ struct TeamChatTranscript: View {
                 VStack(alignment: .leading, spacing: 5) {
                     if startsReply { authorLabel }
                     AssistantMarkdown(message.displayText(locale: locale)).equatable()
-                    if message.isFinalAnswer { ReplyFooter(message: message, team: true) }
+                    if message.showsAnswerActions(in: snapshot) { ReplyFooter(message: message, team: true) }
                 }
             } else {
                 Text(verbatim: message.displayText(locale: locale)).font(.footnote).foregroundStyle(.secondary)

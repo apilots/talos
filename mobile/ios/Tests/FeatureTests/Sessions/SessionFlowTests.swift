@@ -66,13 +66,16 @@ private actor SessionFixture: SessionServing, SessionCatalogServing, AttachmentS
         [.init(id: "kernel", name: "Talos"), .init(id: "codex", name: "Codex")]
     }
 
+    private var modes: [SessionPermissionMode] = [.askForApproval, .fullAccess]
+    func clearModes() { modes = [] }
+
     func setDefaultMode(_ mode: SessionPermissionMode) { defaultMode = mode }
 
     func sessionCatalog(provider: String) async throws -> SessionCatalog {
         let choices = try await models(provider: provider).map {
             SessionModelChoice(model: $0, toggle: false, reset: .off)
         }
-        return SessionCatalog(choices: choices, permissionModes: provider == "kernel" ? [.askForApproval, .fullAccess] : [],
+        return SessionCatalog(choices: choices, permissionModes: provider == "kernel" ? modes : [],
                               defaultMode: provider == "kernel" ? defaultMode : nil,
                               defaultAttachmentKinds: provider == "kernel" ? ["image", "file"] : ["image"])
     }
@@ -126,6 +129,63 @@ struct SessionFlowTests {
         SessionScope(service: service,
                      drafts: SessionDraftStore(userID: user, computerID: computer, root: root),
                      computerName: computer, onUnauthorized: {}, onUnavailable: unavailable)
+    }
+
+    @Test func commandResponseFollowsOnlyTheCurrentManualCompaction() {
+        func item(_ id: String, trigger: String = "user_requested", status: String = "running",
+                  outcome: String? = nil) -> SessionCompaction {
+            .init(turnID: id, messageID: "m", blockID: "b", stage: status == "running" ? "summarizing" : "completed",
+                  trigger: trigger, status: status, outcome: outcome)
+        }
+        let active = SessionSnapshot(messages: [], activeTurnID: "current", compaction: item("current", trigger: "automatic"))
+        #expect(active.runningCompaction == .compacting("summarizing"))
+        #expect(SessionSnapshot(messages: [], activeTurnID: "next", compaction: item("old")).runningCompaction == nil)
+        var tracker = ManualCompaction(previousTurnID: "old")
+        #expect(tracker.observe(item("old", status: "completed", outcome: "applied")) == nil)
+        #expect(tracker.observe(item("auto", trigger: "automatic")) == nil)
+        #expect(tracker.observe(item("current")) == .compacting("summarizing"))
+        #expect(tracker.observe(item("other", status: "completed")) == nil)
+        #expect(tracker.observe(item("current", status: "cancelled")) == .compacted("cancelled"))
+        #expect(tracker.observe(item("current", status: "failed")) == .compacted("failed"))
+        #expect(tracker.observe(item("current", status: "completed", outcome: "no_changes")) == .compacted("no_changes"))
+        for outcome in ["applied", "no_changes", "trimmed_fallback_applied"] {
+            #expect(ComposerResponse.compacted(outcome).dismissalDelay == .seconds(4))
+        }
+        for outcome in ["cancelled", "rejected_missing_summary", "failed_provider_error"] {
+            #expect(ComposerResponse.compacted(outcome).dismissalDelay == nil)
+        }
+        #expect(ComposerResponse.cleared.dismissalDelay == .milliseconds(3500))
+        #expect(ComposerResponse.modelChanged.dismissalDelay == .milliseconds(3500))
+        #expect(ComposerResponse.failure(.model, "error").dismissalDelay == nil)
+        #expect(ComposerResponse.status.dismissalDelay == nil)
+    }
+
+    @Test func contextCommandsPreserveDraftAndRecoverOutcomeWhenStreamIsUnavailable() async {
+        struct Manager: SessionContextManaging {
+            var fail = false
+            func changeContext(_ action: SessionContextAction, sessionID: String, projectID: String?) async throws {
+                if fail { throw ServiceError.network }
+            }
+        }
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outcome = SessionCompaction(turnID: "turn", messageID: "m", blockID: "b", stage: "completed",
+                                        trigger: "user_requested", status: "completed", outcome: "no_changes")
+        let latest = SessionSnapshot(messages: [], compaction: outcome)
+        let service = SessionFixture(initial: latest)
+        await service.delayFirstSnapshot()
+        let chat = ConversationStore(scope: scope(service), session: row)
+        chat.setText("unfinished")
+        await chat.changeContext(.compact, sessionID: row.id, manager: Manager())
+        #expect(chat.composerResponse == .compacted("no_changes"))
+        let stale = ConversationStore(scope: scope(SessionFixture(initial: latest, updates: [latest])), session: row)
+        await stale.changeContext(.compact, sessionID: row.id, manager: Manager())
+        #expect(stale.composerResponse == .compactionFinished)
+        await service.delayFirstSnapshot()
+        await chat.changeContext(.compact, sessionID: row.id, manager: Manager(fail: true))
+        #expect(chat.composerResponse == .failure(.compact, "网络连接中断，请稍后重试。"))
+        await chat.changeContext(.clear, sessionID: row.id, manager: Manager())
+        #expect(chat.composerResponse == .cleared)
+        #expect(chat.draft.text == "unfinished")
     }
 
     @Test func providerLoginAndAccountExpiryHaveSeparateRecovery() {
@@ -432,6 +492,21 @@ struct SessionFlowTests {
         #expect(file.id == "uploaded")
         chat.removeAttachment(file)
         #expect(try chat.scope.drafts.load(nil).attachments.isEmpty)
+    }
+
+    @Test func removedPermissionCanBeClearedWithoutDiscardingDraft() async {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = SessionFixture()
+        let chat = ConversationStore(scope: scope(service), session: nil)
+        await chat.loadCatalog()
+        chat.setText("Run tests")
+        chat.selectPermission(.fullAccess, confirmed: true)
+        await service.clearModes()
+        await chat.loadCatalog()
+        #expect(chat.hasUnavailablePermission && !chat.canSend)
+        chat.selectPermission(nil)
+        #expect(!chat.hasUnavailablePermission && chat.canSend)
+        #expect(chat.draft.text == "Run tests" && chat.draft.permissionMode == nil)
     }
 
     @Test func providerChangeClearsAccessAndRestoringDraftRequiresFreshConfirmation() async throws {

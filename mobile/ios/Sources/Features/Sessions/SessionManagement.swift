@@ -6,7 +6,15 @@ public struct SessionActionState: Equatable, Sendable {
     public let pinned: Bool
     public let canFork: Bool
 
-    public init(pinned: Bool, canFork: Bool) {
+    public let contextWindowTokens: Int?
+    public let contextUsedTokens: Int?
+    public let sessionTotalTokens: Int?
+
+    public init(pinned: Bool, canFork: Bool, contextWindowTokens: Int? = nil,
+                contextUsedTokens: Int? = nil, sessionTotalTokens: Int? = nil) {
+        self.contextWindowTokens = contextWindowTokens
+        self.contextUsedTokens = contextUsedTokens
+        self.sessionTotalTokens = sessionTotalTokens
         self.pinned = pinned
         self.canFork = canFork
     }
@@ -19,4 +27,12 @@ public protocol SessionManaging: Sendable {
     func fork(sessionID: String, projectID: String?, turnID: String, requestID: String) async throws -> String
     func setPinned(_ pinned: Bool, sessionID: String) async throws
     func deleteSession(sessionID: String) async throws
+}
+
+public enum SessionContextAction: Hashable, Sendable {
+    case clear, compact
+}
+
+public protocol SessionContextManaging: Sendable {
+    func changeContext(_ action: SessionContextAction, sessionID: String, projectID: String?) async throws
 }

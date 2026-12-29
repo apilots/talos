@@ -101,6 +101,7 @@ struct SessionProjection {
     let completed: [String]
     let agentReceipts: [AgentReceipt]
     let history: [SessionMessage]
+    let completedCompaction: SessionCompaction?
     let processTimings: [String: TurnProcessTiming]
     let executions: [TurnExecution]
     let pendingAction: PendingAction?
@@ -142,6 +143,9 @@ struct SessionProjection {
             TurnExecution.project(turnID: turn.identity.turnId, messages: turn.result.result.messages,
                                   state: turn.result.status == "failed" ? .failed : .completed)
         }
+        completedCompaction = ordered.reversed().lazy.compactMap {
+            WireMessage.latestCompaction(in: $0.result.result.messages, live: false)
+        }.first
         self.history = try ordered.flatMap { turn -> [SessionMessage] in
             let id = turn.identity.turnId
             let output = turn.result.result
@@ -202,7 +206,8 @@ struct SessionProjection {
                                    executions: activity, pendingAction: pendingAction,
                                    historyGeneration: historyGeneration, olderCursor: olderCursor,
                                    acceptsSteering: acceptsSteering, queueRevision: queueRevision,
-                                   agentReceipts: agentReceipts, processTimings: timings)
+                                   agentReceipts: agentReceipts, processTimings: timings,
+                                   compaction: WireMessage.latestCompaction(in: live, live: true) ?? completedCompaction)
         }
     }
 }
@@ -212,6 +217,19 @@ struct WireMessage: Decodable {
     let turnId: String
     let role: String
     var blocks: [Block]
+
+    static func latestCompaction(in messages: [WireMessage], live: Bool) -> SessionCompaction? {
+        for message in messages.reversed() {
+            for block in message.blocks.reversed() {
+                guard let data = block.content.compaction, let status = block.status,
+                      live || status != "running" else { continue }
+                return SessionCompaction(turnID: message.turnId, messageID: message.messageId, blockID: block.blockId,
+                                         stage: data.stage.rawValue, trigger: data.trigger.rawValue,
+                                         status: status, outcome: data.outcome.value?.rawValue)
+            }
+        }
+        return nil
+    }
 
     struct Block: Decodable {
         let blockId: String
@@ -226,10 +244,12 @@ struct WireMessage: Decodable {
         private enum Keys: CodingKey { case type, data }
         let type: String
         var text: String?
+        var isPendingText = false
         var isFinalAnswer = false
         var isCommentary = false
         var publicReasoning: String?
         var notice: String?
+        var compaction: GatewaySchema.AgentContextCompaction?
         var mode: AutomationMode?
         var media: SessionMessage.Part?
         var call: WireToolCall?
@@ -258,6 +278,7 @@ struct WireMessage: Decodable {
                 struct Reasoning: Decodable { let text: String }
                 publicReasoning = try? fields.decode(Reasoning.self, forKey: .data).text
             case "contextCompaction":
+                compaction = try? fields.decode(GatewaySchema.AgentContextCompaction.self, forKey: .data)
                 struct Compaction: Decodable { let message: String? }
                 notice = try? fields.decode(Compaction.self, forKey: .data).message
             case "systemNotice":
@@ -273,7 +294,8 @@ struct WireMessage: Decodable {
                 let answer = try fields.decode(Answer.self, forKey: .data)
                 text = answer.text
                 isFinalAnswer = type == "assistantText" && answer.phase == "finalAnswer"
-                isCommentary = type == "assistantText" && (answer.phase == "pending" || answer.phase == "commentary")
+                isPendingText = type == "assistantText" && answer.phase == "pending"
+                isCommentary = isPendingText || (type == "assistantText" && answer.phase == "commentary")
             default:
                 text = nil
             }
@@ -314,9 +336,13 @@ struct WireMessage: Decodable {
                 start = end
             }
             for block in message.blocks where message.visiblePart(block) != nil {
-                if commentary != block.content.isCommentary {
+                // The server keeps interrupted answer fragments as cancelled pending text.
+                // Preserve their position outside the collapsed reasoning group.
+                let fragment = block.content.isPendingText && block.status == "cancelled"
+                let grouped = block.content.isCommentary && !fragment
+                if commentary != grouped {
                     append(until: index)
-                    commentary = block.content.isCommentary
+                    commentary = grouped
                 }
                 if block.content.isFinalAnswer {
                     append(until: index)
@@ -350,7 +376,7 @@ struct WireMessage: Decodable {
         }
         let parts = blocks.compactMap(visiblePart)
         guard !parts.isEmpty else { return nil }
-        return SessionMessage(id: "\(turnId.utf8.count):\(turnId):\(messageId)", role: displayRole,
+        return SessionMessage(id: SessionMessage.projectedID(turnID: turnId, messageID: messageId), role: displayRole,
                               parts: parts, turnID: turnId, mode: role == "user" ? blocks.compactMap(\.content.mode).first : nil)
     }
 }
@@ -381,7 +407,7 @@ extension TurnProcessTiming {
         let outcome: Outcome
         if interrupted { outcome = .interrupted }
         else if status == "failed" { outcome = .failed }
-        else if status != "completed" && cancelled { outcome = .stopped }
+        else if status != "completed" && (status != "running" || cancelled) { outcome = .stopped }
         else { outcome = .worked }
 
         var duration = metrics?.durationMs.value

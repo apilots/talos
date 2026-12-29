@@ -623,8 +623,15 @@ final class NavigationTests: XCTestCase {
         let mode = button("session.draftMode")
         XCTAssertFalse(mode.exists)
         try tap("session.mode")
-        let goal = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Goal")).firstMatch
+        let goal = button("Goal")
         XCTAssertTrue(goal.waitForExistence(timeout: 6))
+        if button("照片").exists {
+            XCTAssertTrue(button("相机").exists)
+            #if targetEnvironment(simulator)
+            XCTAssertFalse(button("相机").isEnabled)
+            #endif
+            XCTAssertTrue(button("已有文件").exists)
+        }
         goal.tap()
         XCTAssertTrue(mode.waitForExistence(timeout: 8))
         let model = button("session.model")
@@ -633,7 +640,7 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(mode.label.contains("Goal"))
         capture("touch-goal-inline")
         try tap("session.mode")
-        let loop = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Loop")).firstMatch
+        let loop = button("Loop")
         XCTAssertTrue(loop.waitForExistence(timeout: 6))
         XCTAssertTrue(goal.isSelected)
         XCTAssertFalse(loop.isSelected)
@@ -660,6 +667,26 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(mode.waitForNonExistence(timeout: 6))
         XCTAssertEqual(input.value as? String, "Mobile QA")
         capture("touch-mode-off")
+        try tap("session.mode")
+        try tap("Goal")
+        XCTAssertTrue(mode.waitForExistence(timeout: 6))
+        try tap("session.mode")
+        try tap("Goal")
+        XCTAssertTrue(mode.waitForNonExistence(timeout: 6))
+        XCTAssertEqual(input.value as? String, "Mobile QA")
+        input.tap()
+        input.typeText("/goal")
+        XCTAssertFalse(button("session.command.goal").exists)
+        input.typeText(" /go")
+        try tap("session.command.goal")
+        XCTAssertTrue(mode.waitForExistence(timeout: 6))
+        XCTAssertEqual(input.value as? String, "Mobile QA/goal ")
+        mode.tap()
+        try tap("session.mode")
+        try tap("插件")
+        XCTAssertTrue(app.navigationBars["插件技能"].waitForExistence(timeout: 6))
+        try tap("取消")
+        XCTAssertEqual(input.value as? String, "Mobile QA/goal ")
     }
 
     func testPreferences() throws {
@@ -779,9 +806,16 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["session.message"].firstMatch.waitForExistence(timeout: 8))
         capture("touch-same-scope")
         print("PASS R10 compose from existing Session")
-        try tap("添加")
+        try tap("session.mode")
         capture("touch-choices")
-        if button("照片").exists {
+        if button("已有文件").exists {
+            try tap("已有文件")
+            XCTAssertTrue(app.navigationBars["已有文件"].waitForExistence(timeout: 6))
+            try tap("关闭")
+            XCTAssertTrue(app.navigationBars["已有文件"].waitForNonExistence(timeout: 6))
+            try tap("session.mode")
+        }
+        if button("照片").waitForExistence(timeout: 2) {
             try tap("照片")
             let loading = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "正在载入")).firstMatch
             Thread.sleep(forTimeInterval: 2)

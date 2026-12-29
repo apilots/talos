@@ -484,6 +484,12 @@ extension GatewaySchema {
         }
     }
     public indirect enum GitWorktreeRequest: Codable, Sendable {
+        case `defer`(change: WorktreeSwitch, clientRequestId: String, continueTask: Bool, sessionId: String)
+        case create(baseRef: GatewayField<String> = .absent, branchName: GatewayField<String> = .absent, sessionId: String)
+        case remove(checkout: String, mergedInto: String, sessionId: String)
+        case recoverWithFreshContext(checkout: GatewayField<String> = .absent, expected: NativeWorktreeRecovery, sessionId: String)
+        case respondRemoval(operationId: String, response: UserActionResponse, sessionId: String)
+        case switchStatus(operationId: String, sessionId: String)
         case status(sessionId: String)
         case list(sessionId: String)
         case rebind(checkout: String, sessionId: String)
@@ -491,6 +497,12 @@ extension GatewaySchema {
         public init(from decoder: Decoder) throws {
             let box = try decoder.container(keyedBy: WireKey.self)
             switch try box.decode(String.self, forKey: "action") {
+            case "defer": self = .`defer`(change: try box.decode(WorktreeSwitch.self, forKey: "change"), clientRequestId: try box.decode(String.self, forKey: "clientRequestId"), continueTask: try box.decode(Bool.self, forKey: "continueTask"), sessionId: try box.decode(String.self, forKey: "sessionId"))
+            case "create": self = .create(baseRef: try box.decode(GatewayField<String>.self, forKey: "baseRef"), branchName: try box.decode(GatewayField<String>.self, forKey: "branchName"), sessionId: try box.decode(String.self, forKey: "sessionId"))
+            case "remove": self = .remove(checkout: try box.decode(String.self, forKey: "checkout"), mergedInto: try box.decode(String.self, forKey: "mergedInto"), sessionId: try box.decode(String.self, forKey: "sessionId"))
+            case "recoverWithFreshContext": self = .recoverWithFreshContext(checkout: try box.decode(GatewayField<String>.self, forKey: "checkout"), expected: try box.decode(NativeWorktreeRecovery.self, forKey: "expected"), sessionId: try box.decode(String.self, forKey: "sessionId"))
+            case "respondRemoval": self = .respondRemoval(operationId: try box.decode(String.self, forKey: "operationId"), response: try box.decode(UserActionResponse.self, forKey: "response"), sessionId: try box.decode(String.self, forKey: "sessionId"))
+            case "switchStatus": self = .switchStatus(operationId: try box.decode(String.self, forKey: "operationId"), sessionId: try box.decode(String.self, forKey: "sessionId"))
             case "status": self = .status(sessionId: try box.decode(String.self, forKey: "sessionId"))
             case "list": self = .list(sessionId: try box.decode(String.self, forKey: "sessionId"))
             case "rebind": self = .rebind(checkout: try box.decode(String.self, forKey: "checkout"), sessionId: try box.decode(String.self, forKey: "sessionId"))
@@ -501,6 +513,36 @@ extension GatewaySchema {
         public func encode(to encoder: Encoder) throws {
             var box = encoder.container(keyedBy: WireKey.self)
             switch self {
+            case .`defer`(let v0, let v1, let v2, let v3):
+                try box.encode("defer", forKey: "action")
+                try box.encode(v0, forKey: "change")
+                try box.encode(v1, forKey: "clientRequestId")
+                try box.encode(v2, forKey: "continueTask")
+                try box.encode(v3, forKey: "sessionId")
+            case .create(let v0, let v1, let v2):
+                try box.encode("create", forKey: "action")
+                try box.encode(v0, forKey: "baseRef")
+                try box.encode(v1, forKey: "branchName")
+                try box.encode(v2, forKey: "sessionId")
+            case .remove(let v0, let v1, let v2):
+                try box.encode("remove", forKey: "action")
+                try box.encode(v0, forKey: "checkout")
+                try box.encode(v1, forKey: "mergedInto")
+                try box.encode(v2, forKey: "sessionId")
+            case .recoverWithFreshContext(let v0, let v1, let v2):
+                try box.encode("recoverWithFreshContext", forKey: "action")
+                try box.encode(v0, forKey: "checkout")
+                try box.encode(v1, forKey: "expected")
+                try box.encode(v2, forKey: "sessionId")
+            case .respondRemoval(let v0, let v1, let v2):
+                try box.encode("respondRemoval", forKey: "action")
+                try box.encode(v0, forKey: "operationId")
+                try box.encode(v1, forKey: "response")
+                try box.encode(v2, forKey: "sessionId")
+            case .switchStatus(let v0, let v1):
+                try box.encode("switchStatus", forKey: "action")
+                try box.encode(v0, forKey: "operationId")
+                try box.encode(v1, forKey: "sessionId")
             case .status(let v0):
                 try box.encode("status", forKey: "action")
                 try box.encode(v0, forKey: "sessionId")
@@ -519,10 +561,16 @@ extension GatewaySchema {
     }
     public struct GitWorktreeResponse: Codable, Sendable {
         public var checkout: GatewayField<String>
+        public var deferred: GatewayField<WorktreeSwitchStatus>
+        public var nativeRecovery: GatewayField<NativeWorktreeRecovery>
+        public var removal: GatewayField<GitWorktreeRemoval>
         public var unavailable: Bool
         public var worktrees: [WorktreeEntry]
-        public init(checkout: GatewayField<String> = .absent, unavailable: Bool, worktrees: [WorktreeEntry]) {
+        public init(checkout: GatewayField<String> = .absent, deferred: GatewayField<WorktreeSwitchStatus> = .absent, nativeRecovery: GatewayField<NativeWorktreeRecovery> = .absent, removal: GatewayField<GitWorktreeRemoval> = .absent, unavailable: Bool, worktrees: [WorktreeEntry]) {
             self.checkout = checkout
+            self.deferred = deferred
+            self.nativeRecovery = nativeRecovery
+            self.removal = removal
             self.unavailable = unavailable
             self.worktrees = worktrees
         }

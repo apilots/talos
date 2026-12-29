@@ -1,3 +1,4 @@
+import SessionsFeature
 import TalosModels
 import TalosSDK
 import XCTest
@@ -62,6 +63,24 @@ final class GatewaySessionManagerTests: XCTestCase {
         } catch ServiceError.forbidden {}
     }
 
+    func testActionsReadMeasuredUsageFromPassiveSession() async throws {
+        let service = manager { method, params in
+            XCTAssertEqual(method, "session/get")
+            XCTAssertEqual(params["passive"], .bool(true))
+            var session = Self.info("one")
+            session.usage = .init(
+                context: .value(.init(contextWindowTokens: 128000, effectivePromptBudgetTokens: 120000,
+                                      measuredAt: 1000, usedTokens: 4200)),
+                tokens: .init(input_tokens: 10000, output_tokens: 2000, total_tokens: 12000)
+            )
+            return try .encode(Wire.SessionGetResponse(session: session))
+        }
+        let result = try await service.actions(sessionID: "one", projectID: "project")
+        XCTAssertEqual(result.contextWindowTokens, 128000)
+        XCTAssertEqual(result.contextUsedTokens, 4200)
+        XCTAssertEqual(result.sessionTotalTokens, 12000)
+    }
+
     func testIsPinnedReadsPassiveSessionAndValidatesIdentity() async throws {
         for projectID in ["project", nil] as [String?] {
             for pinned in [true, false] {
@@ -75,6 +94,9 @@ final class GatewaySessionManagerTests: XCTestCase {
                     return try .encode(Wire.SessionGetResponse(session: session))
                 }
                 let result = try await service.actions(sessionID: "one", projectID: projectID)
+                XCTAssertNil(result.sessionTotalTokens)
+                XCTAssertNil(result.contextUsedTokens)
+                XCTAssertNil(result.contextWindowTokens)
                 XCTAssertEqual(result.pinned, pinned)
                 XCTAssertTrue(result.canFork)
             }
@@ -216,5 +238,56 @@ final class GatewaySessionManagerTests: XCTestCase {
                 XCTAssertEqual(error, .invalidResponse)
             }
         }
+    }
+}
+
+extension GatewaySessionManagerTests {
+    func testContextCommandsStayOnVerifiedSession() async throws {
+        for action in [SessionsFeature.SessionContextAction.clear, .compact] {
+            let service = manager { method, params in
+                XCTAssertEqual(params["sessionId"], .string("chat"))
+                if method == "session/get" {
+                    XCTAssertEqual(params["passive"], .bool(true))
+                    return try .encode(Wire.SessionGetResponse(session: Self.info("chat")))
+                }
+                XCTAssertEqual(method, action == .clear ? "session/clear" : "session/compact")
+                return try .encode(Wire.SessionGetResponse(session: Self.info("chat")))
+            }
+            try await service.changeContext(action, sessionID: "chat", projectID: "project")
+            do {
+                try await service.changeContext(action, sessionID: "chat", projectID: "other")
+                XCTFail("Unexpected context mutation outside project")
+            } catch ServiceError.forbidden {}
+        }
+    }
+}
+
+extension GatewaySessionManagerTests {
+    func testComposerSuggestionsAndEnabledPluginList() async throws {
+        let api = GatewayAPI(transport: ManagementTransport { method, params in
+            switch method {
+            case "skills/suggest":
+                XCTAssertEqual(params["query"], .string("bro"))
+                XCTAssertEqual(params["limit"], .integer(8))
+                let skill = Wire.SkillSuggestion(description: "Long", metadata: .value(.init(display_name: .value("Browser"))),
+                                                 name: "browser", path: "a", root: "r", scope: .plugin,
+                                                 short_description: .value("Short"))
+                return try .encode(Wire.SkillsSuggestResponse(data: [skill]))
+            case "skills/list":
+                XCTAssertEqual(params["include_disabled"], .bool(false))
+                func row(_ name: String, _ scope: Wire.SkillScope, enabled: Bool = true) -> Wire.SkillSummary {
+                    .init(description: name, enabled: enabled, name: name, path: name, read_only: false,
+                          root: "r", scope: scope)
+                }
+                return try .encode(Wire.SkillsListResponse(data: [
+                    row("hidden", .plugin, enabled: false), row("goal", .system), row("browser", .plugin)
+                ]))
+            default: throw ServiceError.invalidRequest
+            }
+        })
+        let matches = try await api.composerSkills(query: "bro")
+        XCTAssertEqual(matches, [ComposerSkill(name: "browser", displayName: "Browser", summary: "Short", scope: "plugin")])
+        let plugins = try await api.composerPluginSkills()
+        XCTAssertEqual(plugins.map(\.name), ["browser"])
     }
 }

@@ -116,7 +116,8 @@ struct SessionConversationView: View {
         .sheet(isPresented: $choosingModel) {
             if let id = store.sessionID {
                 SessionPreferencesView(scope: store.scope, sessionID: id, provider: store.provider,
-                                       locked: store.snapshot == nil || store.snapshot?.activeTurnID != nil) {
+                                       locked: store.snapshot == nil || store.snapshot?.activeTurnID != nil,
+                                       onModelResult: { store.composerResponse = $0 }) {
                     preferences = $0
                     store.updateAttachmentKinds($0.selected.attachmentKinds)
                 }
@@ -178,6 +179,9 @@ struct SessionConversationView: View {
                 .id(id)
             }
             if store.child == nil {
+                if store.sessionID != nil {
+                    SessionWorktreePanel(store: store, ready: visible)
+                }
                 if store.project?.available == false {
                     Text("项目暂不可用，仅可查看会话。").font(.footnote).foregroundStyle(.secondary)
                 } else {
@@ -414,9 +418,6 @@ struct SessionConversationView: View {
         }
         if let message = store.commandReceipt {
             Label(LocalizedStringKey(message), systemImage: "checkmark.circle").font(.footnote)
-        }
-        if case .steered = store.followUpReceipt {
-            Label("已将补充消息发送给当前任务", systemImage: "checkmark.circle").font(.footnote)
         }
         if store.child == nil, store.project?.available != false, let snapshot = store.snapshot, snapshot.activeTurnID != nil {
             if snapshot.waitingForInput {

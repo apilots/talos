@@ -81,6 +81,27 @@ struct SessionExecutionTests {
         return try GatewayClient.decode(Data(json.utf8))
     }
 
+    @Test func compactionDeltaPreservesIdentityAndReportsStage() throws {
+        var state = try projection()
+        let start = #"""
+        {"type":"messageBlockStarted","data":{"messageId":"m","block":{"blockId":"2","status":"running",
+         "content":{"type":"contextCompaction","data":{"trigger":"user_requested","stage":"preparing"}}}}}
+        """#
+        let delta = #"""
+        {"type":"messageBlockDelta","data":{"messageId":"m","blockId":"2","delta":{"type":"contextCompaction",
+         "data":{"stage":"summarizing","message":"Summarizing"}}}}
+        """#
+        #expect(try state.apply(event(6, start)) == .publish)
+        #expect(try state.snapshot.compaction?.stage == "preparing")
+        #expect(try state.apply(event(7, delta)) == .publish)
+        #expect(try state.snapshot.compaction == SessionCompaction(
+            turnID: "b", messageID: "m", blockID: "2", stage: "summarizing", trigger: "user_requested", status: "running"
+        ))
+        #expect(try state.snapshot.executions.last?.segments.last?.notice == "Summarizing")
+        let missing = delta.replacingOccurrences(of: #""blockId":"2""#, with: #""blockId":"3""#)
+        #expect(try state.apply(event(8, missing)) == .refresh)
+    }
+
     @Test func progressAndResultReplaceTheSameStep() throws {
         var state = try projection()
         let progress = #"""
@@ -230,7 +251,8 @@ extension SessionExecutionTests {
           {"blockId":"3","content":{"type":"assistantText","data":{"text":"Update"}}},
           {"blockId":"4","content":{"type":"executionSummary","data":{"text":"Run tests"}}},
           {"blockId":"5","content":{"type":"toolCall","data":{"callId":"d","name":"Bash"}}},
-          {"blockId":"6","content":{"type":"contextCompaction","data":{"message":"Compacted"}}},
+          {"blockId":"6","status":"completed","content":{"type":"contextCompaction",
+           "data":{"message":"Compacted","trigger":"user_requested","stage":"completed","outcome":"applied"}}},
           {"blockId":"7","content":{"type":"systemNotice","data":{"content":{"type":"text","data":"Ready"}}}},
           {"blockId":"8","content":{"type":"assistantText","data":{"text":"Done"}}}
         ]}
@@ -269,6 +291,8 @@ extension SessionExecutionTests {
         let inactive = ActiveResponse(historyGeneration: nil, activeTurn: nil, lastCompletedEventSeq: 9)
         let completed = try #require(try SessionProjection(sessionID: "s", history: GatewayClient.decode(Data(history.utf8)),
                                                          current: inactive))
+        #expect(try completed.snapshot.compaction?.outcome == "applied")
+        #expect(try completed.snapshot.compaction == state.snapshot.compaction)
         let recorded = try #require(try completed.snapshot.executions.first)
         #expect(recorded.segments.map(\.afterPartCount) == live.segments.map(\.afterPartCount))
         #expect(recorded.publicReasoning == "Look" && !recorded.isThinking)
@@ -308,6 +332,7 @@ extension SessionExecutionTests {
         let wire: WireMessage = try GatewayClient.decode(Data(message.utf8))
         let fallback = TurnProcessTiming.project([wire], metrics: nil, status: "failed")
         #expect(fallback.durationMS == 5000 && fallback.outcome == .failed)
+        #expect(TurnProcessTiming.project([wire], metrics: nil, status: "cancelled").outcome == .stopped)
         #expect(snapshot.executions.first?.segments.first?.afterPartCount == 2)
         let messages = snapshot.messages
         #expect(Set(messages.map(\.id)).count == 5)
@@ -337,6 +362,13 @@ extension SessionExecutionTests {
         #expect(refreshed.metrics?.tokensPerSecond == nil)
         #expect(try live.snapshot.processTimings["b"]?.durationMS == nil)
 
+        let stopped = #"""
+        [{"messageId":"partial","turnId":"b","role":"agent","blocks":[
+          {"blockId":"p","status":"cancelled","content":{"type":"assistantText","data":{"phase":"pending","text":"Partial"}}}
+        ]}]
+        """#
+        let fragment = try #require(try WireMessage.project(GatewayClient.decode(Data(stopped.utf8)), turn: "b", metrics: nil).first)
+        #expect(fragment.text == "Partial" && !fragment.isCommentary && !fragment.isFinalAnswer)
         let pending = #"""
         {"type":"messageBlockStarted","data":{"messageId":"m","block":{"blockId":"5","status":"running",
          "content":{"type":"assistantText","data":{"phase":"pending","text":"New"}}}}}

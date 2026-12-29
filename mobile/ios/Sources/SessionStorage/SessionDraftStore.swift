@@ -16,6 +16,7 @@ package struct SessionDraft: Equatable, Codable {
         set { files = newValue.isEmpty ? nil : newValue }
     }
     package var mode: AutomationMode?
+    package var gitPlacement: SessionGitPlacement?
     package var pending: TurnSubmission?
     package var pendingTurnID: String?
     package var failed: Bool?
@@ -100,6 +101,7 @@ public final class SessionDraftStore {
         do {
             let draft = try JSONDecoder().decode(SessionDraft.self, from: Data(contentsOf: file(sessionID)))
             guard draft.version == 1, sessionID == nil || draft.permissionMode == nil,
+                  draft.gitPlacement == nil || (projectID != nil && sessionID == nil),
                   draft.attachments.allSatisfy(owns) else {
                 throw CocoaError(.fileReadCorruptFile)
             }
@@ -110,6 +112,7 @@ public final class SessionDraftStore {
                       draft.mode == nil || request.activation?.mode == draft.mode,
                       request.model == draft.model, request.effort == draft.effort,
                       request.permissionMode == draft.permissionMode,
+                      request.gitPlacement == draft.gitPlacement,
                       request.attachments == draft.attachments,
                       request.text == draft.text.trimmingCharacters(in: .whitespacesAndNewlines) else {
                     throw CocoaError(.fileReadCorruptFile)

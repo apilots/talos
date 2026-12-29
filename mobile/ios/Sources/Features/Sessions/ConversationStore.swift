@@ -42,7 +42,11 @@ final class ConversationStore {
     let scope: SessionScope
     let project: SessionProject?
     let projectID: String?
+    var composerResponse: ComposerResponse?
     let approval = ApprovalStore()
+    let worktree = SessionWorktreeStore()
+    private(set) var checkout: SessionCheckout?
+    private(set) var checkoutFailure: String?
     private(set) var automation: AutomationStore?
     private(set) var submittedMode: AutomationMode?
     private(set) var sessionID: String?
@@ -52,6 +56,7 @@ final class ConversationStore {
     private(set) var historyFailure: String?
     private(set) var followUpPolicy: FollowUpRoute?
     private(set) var followUpReceipt: FollowUpReceipt?
+    private(set) var steeredMessageIDs = Set<String>()
     private(set) var followUpFailure: String?
     private(set) var queue: [QueuedInput] = []
     private var steerableIDs = Set<String>()
@@ -357,10 +362,14 @@ final class ConversationStore {
         confirmedMode = mode
     }
 
+    var hasUnavailablePermission: Bool {
+        draft.permissionMode.map { !permissionModes.contains($0) } ?? false
+    }
+
     private var draftChoicesValid: Bool {
         catalogReady && !catalogLoading && catalogFailure == nil && !needsAccessConfirmation &&
             providers.contains(where: { $0.id == provider }) &&
-            (draft.permissionMode.map(permissionModes.contains) ?? true)
+            !hasUnavailablePermission
     }
 
     var attachmentKinds: [String] {
@@ -394,7 +403,7 @@ final class ConversationStore {
     }
 
     var canSend: Bool {
-        guard child == nil else { return false }
+        guard child == nil, snapshot?.runningCompaction == nil else { return false }
         let hasText = !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         guard project?.available != false, loadedDraft, draft.failed != true,
               hasText || (!draft.attachments.isEmpty && draft.mode == nil),
@@ -407,6 +416,7 @@ final class ConversationStore {
             return followUpRoute != nil && draft.pending == nil && timelineFailure == nil
         }
         if creating && !draftChoicesValid { return false }
+        if draft.pending == nil, draft.gitPlacement != nil, checkout == nil { return false }
         if draft.pending != nil {
             return draft.pendingTurnID == nil || timelineFailure != nil
         }
@@ -437,6 +447,28 @@ final class ConversationStore {
         guard primaryAgentID == nil, project?.available != false else { return false }
         guard !creating else { return true }
         return (mode == .goal ? automation?.canStartGoal : automation?.canStartLoop) == true
+    }
+
+    func loadProjectCheckout() async {
+        guard creating, let project, project.available, scope.drafts.isCurrent,
+              let service = scope.service as? any SessionGitServing else { return }
+        do {
+            let result = try await service.projectCheckout(projectID: project.id)
+            guard !Task.isCancelled, creating, scope.drafts.isCurrent else { return }
+            checkout = result
+            checkoutFailure = nil
+        } catch {
+            guard !Task.isCancelled, creating, scope.drafts.isCurrent else { return }
+            checkout = nil
+            checkoutFailure = scope.explain(error, fallback: "无法读取 Git 分支。")
+        }
+    }
+
+    func selectPlacement(_ placement: SessionGitPlacement?) {
+        guard creating, loadedDraft, project?.available == true, !sending, scope.drafts.isCurrent,
+              placement != draft.gitPlacement, placement == nil || checkout != nil else { return }
+        draft.gitPlacement = placement
+        edit()
     }
 
     func selectMode(_ mode: AutomationMode?) {
@@ -681,7 +713,8 @@ final class ConversationStore {
                 requestID: UUID().uuidString.lowercased(), text: text,
                 providerKind: creating ? provider : nil,
                 model: creating ? draft.model : nil, effort: creating ? draft.effort : nil,
-                projectID: projectID, activation: activation, permissionMode: creating ? draft.permissionMode : nil,
+                projectID: projectID, gitPlacement: creating ? draft.gitPlacement : nil,
+                activation: activation, permissionMode: creating ? draft.permissionMode : nil,
                 attachments: draft.attachments, followUpTurnID: activeTurn
             )
             draft.pending = request
@@ -704,6 +737,10 @@ final class ConversationStore {
                     followUpReceipt = .queued(queue)
                 } else {
                     followUpReceipt = receipt
+                    if case .steered(let id) = receipt, let turn = request.followUpTurnID,
+                       snapshot?.activeTurnID == turn {
+                        steeredMessageIDs.insert(SessionMessage.projectedID(turnID: turn, messageID: id))
+                    }
                     refresh()
                 }
                 return
@@ -877,7 +914,11 @@ final class ConversationStore {
             admit(pending, turnID: id)
         }
         if !creating {
-            if snapshot?.activeTurnID != state.activeTurnID { followUpPolicy = nil }
+            if snapshot?.activeTurnID != state.activeTurnID {
+                followUpPolicy = nil
+                steeredMessageIDs.removeAll()
+            }
+            steeredMessageIDs.formUnion(state.activeSteerIDs)
             snapshot = snapshot.map { state.preservingHistory(from: $0) } ?? state
             approval.reconcile(state, sessionID: sessionID)
         }

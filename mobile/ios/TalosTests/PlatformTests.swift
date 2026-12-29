@@ -49,8 +49,53 @@ final class PlatformTests: XCTestCase {
         }
     }
 
+    func testCameraPermissionDescription() throws {
+        let purpose = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") as? String)
+        XCTAssertFalse(purpose.isEmpty)
+    }
+
     @MainActor
     func testAppPortrait() async {
         XCTAssertNotNil(UIImage(named: "TalosPortrait"))
     }
 }
+
+#if targetEnvironment(simulator)
+import SwiftUI
+@testable import SessionsFeature
+
+extension PlatformTests {
+    @MainActor
+    func testCommandReplacementSurvivesEditorDisable() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKey() }
+        var committed = "Check /compact"
+        func input(_ draft: String, disabled: Bool) -> some View {
+            ComposerTextView(text: draft, identifier: "command-test", selection: .init(),
+                             change: { value, _, _ in committed = value }, handleKey: { _ in false })
+                .disabled(disabled)
+        }
+        let host = UIHostingController(rootView: input(committed, disabled: false))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        func findEditor(_ view: UIView) -> UITextView? {
+            if let editor = view as? UITextView { return editor }
+            for child in view.subviews {
+                if let editor = findEditor(child) { return editor }
+            }
+            return nil
+        }
+        let editor = try XCTUnwrap(findEditor(host.view))
+        XCTAssertTrue(editor.becomeFirstResponder())
+        committed = "Check "
+        host.rootView = input(committed, disabled: true)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(editor.isEditable)
+        XCTAssertEqual(editor.text, "Check ")
+        XCTAssertEqual(committed, "Check ")
+    }
+}
+#endif

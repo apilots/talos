@@ -66,6 +66,14 @@ struct ComputerSettingsTests {
         return GatewayClient(http: http, token: "fixture", userID: user, nodeID: "mac")
     }
 
+    @Test func followUpUsesTheGatewayPolicyWithoutGrantingSettingsAccess() async throws {
+        let client = gateway("other")
+        #expect(try await client.followUpRoute(provider: "kernel") == .queue)
+        await #expect(throws: ServiceError.forbidden) {
+            try await client.updateMessagePolicy(.steer, replacing: .queue)
+        }
+    }
+
     @Test func configurationRequiresOwnershipAndReadback() async throws {
         let owner = gateway("owner")
         #expect(try await owner.sessionMessageSendPolicy() == .queue)

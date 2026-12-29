@@ -4,7 +4,7 @@ import TalosWire
 
 extension GatewayClient: FollowUpServing {
     public func followUpRoute(provider: String) async throws -> FollowUpRoute {
-        guard try await sessionMessageSendPolicy() == .steer else { return .queue }
+        guard try await readFollowUpPolicy() == .steer else { return .queue }
         struct Catalog: Decodable {
             struct Capabilities: Decodable { let dynamicInput: Bool }
             let agentCapabilities: Capabilities?

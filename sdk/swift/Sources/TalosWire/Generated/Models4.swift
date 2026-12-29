@@ -579,6 +579,9 @@ extension GatewaySchema {
             }
         }
     }
+    public enum GitWorktreeRemovalState: String, Codable, Sendable {
+        case pendingApproval, approved, cancelled, expired, removed, failed
+    }
     public struct InterruptTurnResponse: Codable, Sendable {
         public var identity: AgentTurnRef
         public var outcome: AgentInterruptOutcome
@@ -1307,6 +1310,16 @@ extension GatewaySchema {
         public var doc: WorkspaceDocInfo
         public init(doc: WorkspaceDocInfo) {
             self.doc = doc
+        }
+    }
+    public struct WorktreeSwitchStatus: Codable, Sendable {
+        public var detail: GatewayField<String>
+        public var operationId: String
+        public var state: WorktreeSwitchState
+        public init(detail: GatewayField<String> = .absent, operationId: String, state: WorktreeSwitchState) {
+            self.detail = detail
+            self.operationId = operationId
+            self.state = state
         }
     }
 }

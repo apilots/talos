@@ -31,11 +31,46 @@ private final class SessionProtocol: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
 
+    private func jsonBody() -> [String: Any]? {
+        guard let body = request.httpBody.map(InputStream.init(data:)) ?? request.httpBodyStream else { return nil }
+        body.open()
+        defer { body.close() }
+        return try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+    }
+
     override func startLoading() {
         guard let url = request.url, request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture",
               request.value(forHTTPHeaderField: "x-talos-computer") == "mac" else { return reject() }
         let payload: String
         switch (request.httpMethod, url.path) {
+        case ("POST", "/v1/git/checkout/read"):
+            guard let source = jsonBody()?["source"] as? [String: String],
+                  source == ["kind": "project", "projectId": "p"] else { return reject() }
+            payload = #"""
+            {"checkout":{"checkoutRoot":"/repo","currentBranch":"refs/heads/main","branches":[
+              {"name":"main","kind":"local","fullRef":"refs/heads/main"},
+              {"name":"origin/dev","kind":"remoteTracking","fullRef":"refs/remotes/origin/dev"}]}}
+            """#
+        case ("POST", "/v1/git/worktree/manage"):
+            guard let fields = jsonBody(), fields["sessionId"] as? String == "s" else { return reject() }
+            switch fields["action"] as? String {
+            case "status":
+                payload = #"""
+                {"unavailable":true,"worktrees":[],"nativeRecovery":{"revision":7,"path":"/old"},
+                 "removal":{"branch":"topic","checkout":"/old","state":"pendingApproval","operationId":"op",
+                            "head":"abc","expiresAt":42,"mergedInto":"main","mergeCommit":"def"}}
+                """#
+            case "unbind":
+                send(#"{"status":"error","error":{"code":"conflict","message":"Conflict","localization":null}}"#,
+                     type: "application/json", status: 409)
+                client?.urlProtocolDidFinishLoading(self)
+                return
+            case "recoverWithFreshContext":
+                guard fields["checkout"] is NSNull, let expected = fields["expected"] as? [String: Any],
+                      expected["revision"] as? Int == 7, expected["path"] as? String == "/old" else { return reject() }
+                payload = #"{"unavailable":false,"worktrees":[]}"#
+            default: return reject()
+            }
         case ("GET", "/v1/sessions"):
             guard url.query == "nodeId=mac&withoutProject=true&limit=20&after=page%2B" else { return reject() }
             payload = #"""
@@ -55,10 +90,7 @@ private final class SessionProtocol: URLProtocol, @unchecked Sendable {
         case ("POST", "/v1/message-queue/list"), ("POST", "/v1/message-queue/add"):
             payload = #"{"revision":1,"maxMessages":10,"messages":[{"id":"q","input":{"content":[{"type":"text","text":"Hi"}]}}]}"#
         case ("POST", "/v1/message-queue/delete"):
-            guard let body = request.httpBody.map(InputStream.init(data:)) ?? request.httpBodyStream else { return reject() }
-            body.open()
-            defer { body.close() }
-            guard let fields = try? JSONSerialization.jsonObject(with: body) as? [String: String],
+            guard let fields = jsonBody() as? [String: String],
                   fields == ["sessionId": "s", "messageId": "q"] else { return reject() }
             payload = #"{"revision":2,"maxMessages":10,"messages":[]}"#
         case ("POST", "/v1/turns/input"):
@@ -150,7 +182,22 @@ struct GatewayClientTests {
         await #expect(throws: ServiceError.invalidRequest) {
             try await client.deleteQueuedInput(sessionID: "s", messageID: "")
         }
-        #expect(try await client.followUp(input, route: .steer) == .steered(messageID: "sent"))
+        let receipt = try await client.followUp(input, route: .steer)
+        guard case .steered(let messageID) = receipt else {
+            Issue.record("Expected a steering receipt")
+            return
+        }
+        #expect(messageID == "sent")
+        let delivered = #"""
+        {"messageId":"sent","turnId":"t","role":"user","blocks":[
+          {"blockId":"b","content":{"type":"userContent","data":{"type":"text","text":"Hi"}}}]}
+        """#
+        let message: WireMessage = try GatewayClient.decode(Data(delivered.utf8))
+        let projected = try #require(try message.visible(turn: "t"))
+        #expect(projected.id == SessionMessage.projectedID(turnID: "t", messageID: messageID))
+        #expect(projected.id != SessionMessage.projectedID(turnID: "prior", messageID: messageID))
+        #expect(SessionMessage.projectedID(turnID: "a:b", messageID: "c") !=
+                SessionMessage.projectedID(turnID: "a", messageID: "b:c"))
         await #expect(throws: ServiceError.invalidRequest) { try await client.start(input) }
         await #expect(throws: ServiceError.invalidResponse) {
             try await service(host: "mismatch.test").followUp(input, route: .steer)
@@ -201,6 +248,39 @@ struct GatewayClientTests {
         let ack = try await client.start(submission)
         #expect(ack == TurnAdmission(turnID: "t", status: .accepted))
         try await client.interrupt(sessionID: "s", turnID: ack.turnID)
+    }
+
+    @Test func checkoutAndFreshContextUseComputerScopedWireFields() async throws {
+        let client = service()
+        let value = try await client.projectCheckout(projectID: "p")
+        let checkout = try #require(value)
+        #expect(checkout.currentBranch == "refs/heads/main")
+        #expect(checkout.branches.map(\.local) == [true, false])
+        let state = try await client.worktree(sessionID: "s", action: .status)
+        #expect(state.unavailable && state.removal?.state == .pending)
+        await #expect(throws: ServiceError.server(code: "conflict")) {
+            try await client.worktree(sessionID: "s", action: .repair(checkout: nil, freshContext: nil))
+        }
+        let expected = try #require(state.recovery)
+        let result = try await client.worktree(sessionID: "s", action: .repair(checkout: nil, freshContext: expected))
+        #expect(!result.unavailable && result.recovery == nil)
+    }
+
+    @Test func gitPlacementIsStableAndLimitedToNewProjectSessions() throws {
+        let base = "refs/remotes/origin/main"
+        let send = TurnSubmission(sessionID: "s", requestID: "req", text: "Hi", providerKind: "codex",
+                                  projectID: "p", gitPlacement: .createWorktree(baseRef: base))
+        let body = try GatewayClient.startBody(send, nodeID: "mac")
+        let retry = try JSONDecoder().decode(TurnSubmission.self, from: JSONEncoder().encode(send))
+        #expect(try GatewayClient.startBody(retry, nodeID: "mac") == body)
+        let object = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(object["gitPlacement"] as? [String: String] == ["kind": "createWorktree", "baseRef": base])
+        let existing = TurnSubmission(sessionID: "s", requestID: "req", text: "Hi", projectID: "p",
+                                      gitPlacement: .checkoutBranch(name: "main"))
+        let ordinary = TurnSubmission(sessionID: "s", requestID: "req", text: "Hi", providerKind: "codex",
+                                      gitPlacement: .createBranch(name: "feature", baseRef: nil))
+        #expect(throws: ServiceError.invalidRequest) { try GatewayClient.startBody(existing, nodeID: "mac") }
+        #expect(throws: ServiceError.invalidRequest) { try GatewayClient.startBody(ordinary, nodeID: "mac") }
     }
 
     @Test func continuationInheritsSessionSettings() throws {

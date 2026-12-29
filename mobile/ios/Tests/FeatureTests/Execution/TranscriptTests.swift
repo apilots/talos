@@ -91,17 +91,21 @@ extension TranscriptTests {
 }
 
 extension TranscriptTests {
-    @Test func standaloneBranchOnlyFollowsFinishedTurnsWithoutAnAnswer() {
-        let question = SessionMessage(id: "q", role: .user, text: "Ask", turnID: "unanswered")
-        let answer = SessionMessage(id: "a", role: .assistant, text: "Done", turnID: "answered",
-                                    isFinalAnswer: true, isLastFinalAnswer: true)
-        let streaming = SessionMessage(id: "b", role: .user, text: "New", turnID: "active")
-        let snapshot = SessionSnapshot(messages: [question, answer, streaming], activeTurnID: "active",
-                                       completedTurnIDs: ["unanswered", "empty", "answered"])
-        let items = TurnActivityRow.rows(TranscriptItem.ordered(snapshot), snapshot: snapshot)
-        let rows = TranscriptRow.rows(items, snapshot: snapshot, canFork: true)
-        #expect(rows.map(\.id) == ["message:q", "fork:unanswered", "fork:empty", "message:a", "message:b"])
-        #expect(TranscriptRow.rows(items, snapshot: snapshot, canFork: false).map(\.id) == items.map(\.id))
+    @Test func actionsRequireLastAnswerAndSuccessfulTurn() {
+        func answer(_ text: String, last: Bool = true) -> SessionMessage {
+            SessionMessage(id: "a", role: .assistant, text: text, turnID: "t",
+                           isFinalAnswer: true, isLastFinalAnswer: last)
+        }
+        let partial = answer("Text streamed before interruption")
+        for outcome in [TurnProcessTiming.Outcome.failed, .stopped, .interrupted, .worked] {
+            let snapshot = SessionSnapshot(messages: [partial], completedTurnIDs: ["t"],
+                                           processTimings: ["t": .init(outcome: outcome)])
+            #expect(partial.showsAnswerActions(in: snapshot) == (outcome == .worked))
+            #expect(!answer("  \n").showsAnswerActions(in: snapshot))
+            #expect(!answer("Earlier", last: false).showsAnswerActions(in: snapshot))
+        }
+        let streaming = SessionSnapshot(messages: [partial], activeTurnID: "t", processTimings: ["t": .init()])
+        #expect(!partial.showsAnswerActions(in: streaming))
     }
 
     @Test func metricsHideMissingDataAndUseWebPrecision() {

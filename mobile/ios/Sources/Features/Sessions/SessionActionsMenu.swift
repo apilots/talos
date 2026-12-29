@@ -1,6 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import UIKit
+import TalosModels
 import TalosUI
 
 /// Keep actions in the conversation. The list only opens a session.
@@ -15,6 +16,7 @@ struct SessionActionsMenu<Commands: View, Icon: View>: View {
 
     @Environment(\.sessionReady) private var ready
     @Environment(\.scenePhase) private var phase
+    @State private var overview = false
     @State private var pinned: Bool?
     @State private var working = false
     @State private var confirming = false
@@ -57,6 +59,10 @@ struct SessionActionsMenu<Commands: View, Icon: View>: View {
             } header: {
                 Text(verbatim: title)
             }
+            if available, store.child == nil, store.scope.service is any SessionGitServing {
+                Button("工作目录", systemImage: "arrow.triangle.branch") { overview = true }
+                    .disabled(!ready)
+            }
             Section { commands() }
         } label: {
             label()
@@ -65,6 +71,9 @@ struct SessionActionsMenu<Commands: View, Icon: View>: View {
         .disabled(working)
         .task(id: editable && phase == .active ? store.refreshID : nil) {
             if editable && phase == .active { await loadActions() }
+        }
+        .sheet(isPresented: $overview) {
+            SessionCheckoutOverview(store: store, id: id).presentationDetents([.medium, .large])
         }
         .alert("删除会话？", isPresented: $confirming) {
             Button("删除", role: .destructive) { change(.delete) }
@@ -125,6 +134,56 @@ struct SessionActionsMenu<Commands: View, Icon: View>: View {
                 guard editable else { return }
                 failure = store.scope.explain(error, fallback: "未能确认会话变更，请刷新后核对。")
             }
+        }
+    }
+}
+
+private struct SessionCheckoutOverview: View {
+    let store: ConversationStore
+    let id: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var checkout: SessionCheckout?
+    @State private var loading = true
+    @State private var readError: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let project = store.project { Text(verbatim: project.name) }
+                if loading {
+                    ProgressView()
+                } else if let readError {
+                    Text(LocalizedStringKey(readError))
+                    Button("重试") { Task { await loadCheckout() } }
+                } else if let checkout {
+                    if let ref = checkout.currentBranch {
+                        Text(verbatim: ref.hasPrefix("refs/heads/") ? String(ref.dropFirst(11)) : ref)
+                    } else { Text("分离的 HEAD") }
+                    Text(verbatim: checkout.root).font(.callout.monospaced())
+                } else if let project = store.project {
+                    Text(verbatim: project.directory).font(.callout.monospaced())
+                } else {
+                    Text("没有可用的 Git 信息。")
+                }
+            }
+            .textSelection(.enabled)
+            .navigationTitle("工作目录").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("完成") { dismiss() } }
+            .task { await loadCheckout() }
+        }
+    }
+
+    private func loadCheckout() async {
+        guard let service = store.scope.service as? any SessionGitServing else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            let value = try await service.sessionCheckout(sessionID: id)
+            guard !Task.isCancelled, store.scope.drafts.isCurrent, store.sessionID == id else { return }
+            checkout = value
+            readError = nil
+        } catch {
+            readError = store.scope.explain(error, fallback: "无法读取 Git 分支。")
         }
     }
 }

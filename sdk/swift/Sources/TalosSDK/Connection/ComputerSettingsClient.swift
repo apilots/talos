@@ -30,6 +30,12 @@ extension GatewayClient: ComputerSettingsServing {
         let computer = try await workspaceCall { try await directory.computerRead(.init(nodeId: nodeID)) }
         guard computer.nodeId == nodeID, computer.ownerUserId.value == userID else { throw ServiceError.forbidden }
         guard computer.available, computer.status == .enabled else { throw ServiceError.unavailable }
+        return try await readFollowUpPolicy()
+    }
+
+    // Routing a message only reads the selected Gateway's policy. Settings access
+    // and writes still require an owner verified by the account directory.
+    func readFollowUpPolicy() async throws -> SessionMessageSendPolicy {
         let response = try await workspaceCall {
             try await api.configGet(.init(nodeId: .value(nodeID), path: .sessionMessageSendPolicy))
         }

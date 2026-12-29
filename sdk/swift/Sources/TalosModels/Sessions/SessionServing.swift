@@ -62,7 +62,25 @@ public struct TurnProcessTiming: Equatable, Sendable {
     }
 }
 
+public struct SessionCompaction: Equatable, Sendable {
+    public let turnID, messageID, blockID: String
+    public let stage, trigger, status: String
+    public let outcome: String?
+
+    public init(turnID: String, messageID: String, blockID: String, stage: String, trigger: String,
+                status: String, outcome: String? = nil) {
+        self.turnID = turnID
+        self.messageID = messageID
+        self.blockID = blockID
+        self.stage = stage
+        self.trigger = trigger
+        self.status = status
+        self.outcome = outcome
+    }
+}
+
 public struct SessionSnapshot: Equatable, Sendable {
+    public let compaction: SessionCompaction?
     public let processTimings: [String: TurnProcessTiming]
     public let agentReceipts: [AgentReceipt]
     public let messages: [SessionMessage]
@@ -82,7 +100,9 @@ public struct SessionSnapshot: Equatable, Sendable {
                 executions: [TurnExecution] = [], pendingAction: PendingAction? = nil,
                 historyGeneration: UInt64? = nil, olderCursor: String? = nil,
                 acceptsSteering: Bool = false, queueRevision: UInt64? = nil,
-                agentReceipts: [AgentReceipt] = [], processTimings: [String: TurnProcessTiming] = [:]) {
+                agentReceipts: [AgentReceipt] = [], processTimings: [String: TurnProcessTiming] = [:],
+                compaction: SessionCompaction? = nil) {
+        self.compaction = compaction
         self.processTimings = processTimings
         self.agentReceipts = agentReceipts
         self.historyGeneration = historyGeneration
@@ -123,6 +143,11 @@ public struct TurnMetrics: Equatable, Codable, Sendable {
 }
 
 public struct SessionMessage: Identifiable, Equatable, Codable, Sendable {
+    /// Match a turn input receipt to its projected transcript message.
+    public static func projectedID(turnID: String, messageID: String) -> String {
+        "\(turnID.utf8.count):\(turnID):\(messageID)"
+    }
+
     public enum Role: String, Codable, Sendable { case user, assistant, system }
 
     public enum Part: Equatable, Codable, Sendable {
@@ -196,6 +221,7 @@ public struct TurnSubmission: Equatable, Codable, Sendable {
     public let model: SessionModel?
     public let effort: String?
     public let projectID: String?
+    public let gitPlacement: SessionGitPlacement?
     public let activation: AutomationActivation?
     public let permissionMode: SessionPermissionMode?
     // Missing from drafts persisted before attachment support.
@@ -204,7 +230,7 @@ public struct TurnSubmission: Equatable, Codable, Sendable {
 
     public init(sessionID: String, requestID: String, text: String, providerKind: String? = nil,
                 model: SessionModel? = nil, effort: String? = nil, projectID: String? = nil,
-                activation: AutomationActivation? = nil, permissionMode: SessionPermissionMode? = nil,
+                gitPlacement: SessionGitPlacement? = nil, activation: AutomationActivation? = nil, permissionMode: SessionPermissionMode? = nil,
                 attachments: [SessionAttachment] = [], followUpTurnID: String? = nil) {
         self.followUpTurnID = followUpTurnID
         self.sessionID = sessionID
@@ -214,6 +240,7 @@ public struct TurnSubmission: Equatable, Codable, Sendable {
         self.projectID = projectID
         self.model = model
         self.effort = effort
+        self.gitPlacement = gitPlacement
         self.activation = activation
         self.permissionMode = permissionMode
         files = attachments.isEmpty ? nil : attachments

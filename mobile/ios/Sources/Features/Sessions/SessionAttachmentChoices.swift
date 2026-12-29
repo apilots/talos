@@ -4,71 +4,48 @@ import TalosModels
 import TalosUI
 
 enum SessionAttachmentChoice {
-    case photo, document, existing, goal, loop
+    case camera, photo, document, existing, mode(AutomationMode?)
 }
 
 struct SessionAttachmentChoices: View {
     let kinds: [String]
     let goal: Bool
     let loop: Bool
-    var selectedMode: AutomationMode? = nil
+    var selectedMode: AutomationMode?
+    var showPlugins: (() -> Void)?
     let select: (SessionAttachmentChoice) -> Void
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text("添加").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark").frame(width: 44, height: 44)
-                            .background(TalosPalette.light, in: Circle())
-                    }
-                    .accessibilityLabel("关闭")
+        if !kinds.isEmpty {
+            Section {
+                if kinds.contains("image") {
+                    Button("相机", systemImage: "camera") { select(.camera) }
+                        .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
+                    Button("照片", systemImage: "photo.on.rectangle") { select(.photo) }
                 }
-                .padding(.bottom, 10)
-                if kinds.contains("image") { choice(.photo, "照片", "photo") }
-                if kinds.contains("file") { choice(.document, "选择文件", "paperclip") }
-                if !kinds.isEmpty { choice(.existing, "已有文件", "folder") }
-                if kinds == ["image"] {
-                    Text("当前模型仅支持图片。").font(.subheadline).foregroundStyle(TalosPalette.muted)
-                        .padding(.vertical, 12)
+                if kinds.contains("file") || kinds.contains("image") {
+                    Button("文件", systemImage: "folder") { select(.document) }
                 }
-                if goal || loop {
-                    Text("自动化").font(.subheadline.weight(.medium)).foregroundStyle(TalosPalette.muted)
-                        .padding(.top, 22).padding(.bottom, 9)
-                    if goal { choice(.goal, "Goal", SessionIcons.goal, detail: "持续推进一个目标", selected: selectedMode == .goal) }
-                    if loop { choice(.loop, "Loop", SessionIcons.loop, detail: "循环执行", selected: selectedMode == .loop) }
-                }
+                Button("已有文件", systemImage: "doc.on.doc") { select(.existing) }
             }
-            .padding(.horizontal, 23).padding(.vertical, 14)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .buttonStyle(.plain).foregroundStyle(TalosPalette.ink)
-        .background(TalosPalette.panel.ignoresSafeArea())
-        .presentationBackground(TalosPalette.panel).presentationCornerRadius(30)
-        .presentationDetents([.height(440), .large]).presentationDragIndicator(.hidden)
+        if let showPlugins {
+            Section {
+                Button("插件", systemImage: "puzzlepiece.extension", action: showPlugins)
+            }
+        }
+        if goal || loop {
+            Section {
+                if goal { mode(.goal, "Goal", SessionIcons.goal) }
+                if loop { mode(.loop, "Loop", SessionIcons.loop) }
+            }
+        }
     }
 
-    private func choice(_ action: SessionAttachmentChoice, _ title: LocalizedStringKey,
-                        _ symbol: String, detail: LocalizedStringKey? = nil, selected: Bool = false) -> some View {
-        Button { select(action) } label: {
-            HStack(spacing: 13) {
-                Image(systemName: symbol).font(.title3).frame(width: 23).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.callout.weight(.medium))
-                    if let detail { Text(detail).font(.footnote).foregroundStyle(TalosPalette.muted) }
-                }
-                Spacer()
-                if selected {
-                    Image(systemName: "checkmark").foregroundStyle(TalosPalette.blue).accessibilityHidden(true)
-                }
-            }
-            .frame(minHeight: 57).contentShape(Rectangle())
-            .overlay(alignment: .bottom) { TalosPalette.line.frame(height: 1) }
+    private func mode(_ mode: AutomationMode, _ title: LocalizedStringKey, _ symbol: String) -> some View {
+        Toggle(isOn: Binding(get: { selectedMode == mode }, set: { select(.mode($0 ? mode : nil)) })) {
+            Label(title, systemImage: symbol)
         }
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

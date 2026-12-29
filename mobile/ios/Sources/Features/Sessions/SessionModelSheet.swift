@@ -42,11 +42,12 @@ struct EffortOption: View {
 struct ModelDisclosure<Content: View>: View {
     let selected: String?
     @Binding var expanded: Bool
+    var readOnly = false
     @ViewBuilder let content: (String) -> Content
     @State private var query = ""
 
     var body: some View {
-        Button { expanded.toggle() } label: {
+        let label =
             HStack(spacing: 10) {
                 Text("模型").foregroundStyle(TalosPalette.muted)
                 Spacer()
@@ -55,15 +56,21 @@ struct ModelDisclosure<Content: View>: View {
                 } else {
                     Text("默认")
                 }
-                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                Image(systemName: readOnly ? "lock" : (expanded ? "chevron.up" : "chevron.down"))
                     .font(.caption).foregroundStyle(TalosPalette.muted)
             }
             .font(.subheadline).padding(.horizontal, 14)
             .frame(minHeight: 52)
             .background(TalosPalette.light, in: RoundedRectangle(cornerRadius: 17))
+        Group {
+            if readOnly {
+                label.accessibilityElement(children: .combine)
+            } else {
+                Button { expanded.toggle() } label: { label }
+            }
         }
         .accessibilityIdentifier("session.models")
-        if expanded {
+        if expanded && !readOnly {
             TextField("搜索模型", text: $query)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .padding(.horizontal, 14).frame(minHeight: 44)
@@ -171,18 +178,11 @@ struct SessionModelSheet: View {
 
     @ViewBuilder private var permissions: some View {
         if !store.permissionModes.isEmpty || store.defaultPermissionMode != nil || store.draft.permissionMode != nil {
-            HStack {
-                Text("权限模式").font(.subheadline.weight(.medium)).foregroundStyle(TalosPalette.muted)
-                Spacer()
-                if store.draft.permissionMode != nil {
-                    Button("跟随电脑") { chooseAccess(nil) }
-                        .font(.subheadline).foregroundStyle(TalosPalette.blue)
-                        .frame(minHeight: 44)
-                }
-            }
-            .padding(.top, 22).padding(.bottom, 9)
-            if let mode = store.draft.permissionMode, !store.permissionModes.contains(mode) {
-                note("权限配置已变化，请重新选择。")
+            PermissionSectionTitle()
+            if store.hasUnavailablePermission {
+                Button("清除失效的权限设置") { chooseAccess(nil) }
+                    .font(.callout)
+                    .disabled(store.catalogLoading || store.catalogFailure != nil)
             }
             if let mode = store.defaultPermissionMode, !store.permissionModes.contains(mode) {
                 note(mode.title)
@@ -202,24 +202,8 @@ struct SessionModelSheet: View {
     private func accessRow(_ mode: SessionPermissionMode) -> some View {
         let selected = store.draftPermissionMode == mode
         return Button { chooseAccess(mode) } label: {
-            HStack(spacing: 12) {
-                Image(systemName: mode.symbol).frame(width: 23)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(mode.title).font(.callout.weight(selected ? .semibold : .regular))
-                    Text(mode.detail).font(.footnote).foregroundStyle(TalosPalette.muted)
-                }
-                Spacer()
-                if selected && store.needsAccessConfirmation {
-                    Text("待确认").font(.footnote).foregroundStyle(TalosPalette.gold)
-                } else if selected {
-                    Image(systemName: "checkmark").foregroundStyle(TalosPalette.blue)
-                }
-            }
-            .multilineTextAlignment(.leading)
-            .padding(.vertical, 8).frame(minHeight: 53).contentShape(Rectangle())
-            .overlay(alignment: .bottom) { TalosPalette.line.frame(height: 1) }
+            PermissionOption(mode: mode, selected: selected, needsConfirmation: store.needsAccessConfirmation)
         }
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var providerRow: some View {

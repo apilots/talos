@@ -113,7 +113,22 @@ struct ChatFollowUpTests {
         #expect(await service.attempts == [waiting ? .queue : .steer])
         #expect(chat.draft.text.isEmpty)
         #expect(chat.queue.map(\.text) == (waiting ? ["next"] : []))
-        #expect(chat.followUpReceipt != nil)
+        let id = SessionMessage.projectedID(turnID: "active", messageID: "sent")
+        #expect(chat.steeredMessageIDs == (waiting ? [] : Set([id])))
+    }
+
+    @Test func multipleSteersSurviveReopeningOnlyWhileTheirTurnIsActive() {
+        let messages: [SessionMessage] = [
+            .init(id: "old", role: .user, text: "Earlier", turnID: "previous"),
+            .init(id: "prompt", role: .user, text: "Start", turnID: "active"),
+            .init(id: "first", role: .user, text: "Next", turnID: "active"),
+            .init(id: "reply", role: .assistant, text: "Working", turnID: "active"),
+            .init(id: "second", role: .user, text: "Next", turnID: "active")
+        ]
+        let live = SessionSnapshot(messages: messages, activeTurnID: "active")
+        #expect(live.activeSteerIDs == ["first", "second"])
+        #expect(SessionSnapshot(messages: messages).activeSteerIDs.isEmpty)
+        #expect(SessionSnapshot(messages: messages, activeTurnID: "another").activeSteerIDs.isEmpty)
     }
 
     @Test(arguments: ["ordinary", "project", "primary"])

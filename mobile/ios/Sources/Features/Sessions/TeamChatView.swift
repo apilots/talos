@@ -188,7 +188,8 @@ private struct TeamThread: View {
             if let id = store.sessionID {
                 SessionPreferencesView(scope: store.scope, sessionID: id, provider: store.provider,
                                        agentID: context.member.id, locked: !writable || running || store.syncing ||
-                                        store.snapshot == nil || store.draft.pending != nil, onUpdate: updatePreferences)
+                                        store.snapshot == nil || store.draft.pending != nil,
+                                       onModelResult: { store.composerResponse = $0 }, onUpdate: updatePreferences)
             }
         }
         .task(id: active && !choosingModel ? [store.refreshID, preferenceRetry] : nil) {

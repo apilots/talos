@@ -487,6 +487,26 @@ extension GatewaySchema {
             self.currentBranch = currentBranch
         }
     }
+    public struct GitWorktreeRemoval: Codable, Sendable {
+        public var branch: String
+        public var checkout: String
+        public var expiresAt: Int64
+        public var head: String
+        public var mergeCommit: String
+        public var mergedInto: String
+        public var operationId: String
+        public var state: GitWorktreeRemovalState
+        public init(branch: String, checkout: String, expiresAt: Int64, head: String, mergeCommit: String, mergedInto: String, operationId: String, state: GitWorktreeRemovalState) {
+            self.branch = branch
+            self.checkout = checkout
+            self.expiresAt = expiresAt
+            self.head = head
+            self.mergeCommit = mergeCommit
+            self.mergedInto = mergedInto
+            self.operationId = operationId
+            self.state = state
+        }
+    }
     public indirect enum GoalAction: Codable, Sendable {
         case create(objective: String, tokenBudget: GatewayField<UInt64> = .absent)
         case read
@@ -698,6 +718,14 @@ extension GatewaySchema {
             self.agentOptions = agentOptions
             self.modelRef = modelRef
             self.reasoningEffort = reasoningEffort
+        }
+    }
+    public struct NativeWorktreeRecovery: Codable, Sendable {
+        public var path: String
+        public var revision: UInt64
+        public init(path: String, revision: UInt64) {
+            self.path = path
+            self.revision = revision
         }
     }
     public enum NodeHealth: String, Codable, Sendable {
@@ -1174,6 +1202,34 @@ extension GatewaySchema {
         public var nodeId: GatewayField<String>
         public init(nodeId: GatewayField<String> = .absent) {
             self.nodeId = nodeId
+        }
+    }
+    public indirect enum WorktreeSwitch: Codable, Sendable {
+        case create(baseRef: GatewayField<String> = .absent, branchName: GatewayField<String> = .absent)
+        case bind(checkout: String)
+        case unbind
+        public init(from decoder: Decoder) throws {
+            let box = try decoder.container(keyedBy: WireKey.self)
+            switch try box.decode(String.self, forKey: "action") {
+            case "create": self = .create(baseRef: try box.decode(GatewayField<String>.self, forKey: "baseRef"), branchName: try box.decode(GatewayField<String>.self, forKey: "branchName"))
+            case "bind": self = .bind(checkout: try box.decode(String.self, forKey: "checkout"))
+            case "unbind": self = .unbind
+            default: throw DecodingError.dataCorruptedError(forKey: "action", in: box, debugDescription: "Unknown WorktreeSwitch variant")
+            }
+        }
+        public func encode(to encoder: Encoder) throws {
+            var box = encoder.container(keyedBy: WireKey.self)
+            switch self {
+            case .create(let v0, let v1):
+                try box.encode("create", forKey: "action")
+                try box.encode(v0, forKey: "baseRef")
+                try box.encode(v1, forKey: "branchName")
+            case .bind(let v0):
+                try box.encode("bind", forKey: "action")
+                try box.encode(v0, forKey: "checkout")
+            case .unbind:
+                try box.encode("unbind", forKey: "action")
+            }
         }
     }
 }

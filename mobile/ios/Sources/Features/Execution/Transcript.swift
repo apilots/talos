@@ -162,27 +162,24 @@ package struct Transcript<UserContent: View>: View {
     package var body: some View {
         let items = TranscriptItem.ordered(snapshot)
         let starts = TranscriptItem.replyStarts(items)
-        let completed = Set(snapshot.completedTurnIDs).subtracting([snapshot.activeTurnID].compactMap { $0 })
         let activityRows = TurnActivityRow.rows(items, snapshot: snapshot)
-        ForEach(TranscriptRow.rows(activityRows, snapshot: snapshot, canFork: fork != nil)) { row in
+        ForEach(activityRows) { row in
             switch row {
-            case .standalone(let turnID):
-                if let fork { ForkAction(turnID: turnID, standalone: true, fork: fork) }
-            case .item(.activity(let activity)):
+            case .activity(let activity):
                 VStack(alignment: .leading, spacing: 2) {
                     if starts.contains(activity.id) { authorLabel }
                     TurnActivityView(activity: activity, paused: paused) { item in
-                        transcriptItem(item, startsReply: false, completed: completed, grouped: true)
+                        transcriptItem(item, startsReply: false, grouped: true)
                     }
                 }
-            case .item(.item(let item)):
-                transcriptItem(item, startsReply: starts.contains(item.id), completed: completed)
+            case .item(let item):
+                transcriptItem(item, startsReply: starts.contains(item.id))
             }
         }
     }
 
     @ViewBuilder private func transcriptItem(_ item: TranscriptItem, startsReply: Bool,
-                                             completed: Set<String>, grouped: Bool = false) -> some View {
+                                             grouped: Bool = false) -> some View {
         switch item {
         case .message(let message) where message.role == .user:
             userContent(message)
@@ -190,8 +187,8 @@ package struct Transcript<UserContent: View>: View {
             VStack(alignment: .leading, spacing: 6) {
                 messageBody(message, startsReply: startsReply)
                 fileButtons(FilePreviewTarget.references(in: message))
-                if message.role == .assistant && message.isFinalAnswer {
-                    ReplyFooter(message: message, fork: message.turnID.map(completed.contains) == true ? fork : nil)
+                if message.showsAnswerActions(in: snapshot) {
+                    ReplyFooter(message: message, fork: fork)
                 }
             }
         case .execution(let execution):

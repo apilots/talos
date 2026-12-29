@@ -1,4 +1,5 @@
 #if os(iOS)
+import AVFoundation
 import PhotosUI
 import SwiftUI
 import TalosModels
@@ -7,8 +8,10 @@ import UniformTypeIdentifiers
 
 struct SessionAttachmentButton: View {
     let store: ConversationStore
-    @State private var showChoices = false
-    @State private var choice: SessionAttachmentChoice?
+    @Binding var showingCamera: Bool
+    var showPlugins: (() -> Void)?
+    @State private var cameraDenied = false
+    @Environment(\.openURL) private var openURL
     @State private var showPhotos = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var showDocuments = false
@@ -20,18 +23,34 @@ struct SessionAttachmentButton: View {
     private var idle: Bool { store.snapshot?.activeTurnID == nil }
 
     var body: some View {
-        Button { showChoices = true } label: {
+        Menu {
+            SessionAttachmentChoices(
+                kinds: kinds, goal: idle && store.canStart(.goal), loop: idle && store.canStart(.loop),
+                selectedMode: store.draft.mode, showPlugins: showPlugins, select: openChoice
+            )
+        } label: {
             Image(systemName: "plus").foregroundStyle(TalosPalette.ink).font(.title3).frame(width: 44, height: 44)
         }
-        .disabled(store.sending || (kinds.isEmpty && !(idle && (store.canStart(.goal) || store.canStart(.loop)))))
+        .menuOrder(.fixed)
+        .disabled(store.sending || (kinds.isEmpty && showPlugins == nil &&
+                                   !(idle && (store.canStart(.goal) || store.canStart(.loop)))))
         .accessibilityLabel("添加")
         .accessibilityIdentifier("session.mode")
-        .sheet(isPresented: $showChoices, onDismiss: openChoice) {
-            SessionAttachmentChoices(kinds: kinds, goal: idle && store.canStart(.goal),
-                                     loop: idle && store.canStart(.loop), selectedMode: store.draft.mode) { selected in
-                choice = selected
-                showChoices = false
+        .fullScreenCover(isPresented: $showingCamera) {
+            SessionCamera { image in
+                showingCamera = false
+                guard let image else { return }
+                addPhoto { image.jpegData(compressionQuality: 0.9) }
             }
+            .ignoresSafeArea()
+        }
+        .alert("无法使用相机", isPresented: $cameraDenied) {
+            Button("设置") {
+                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+            }
+            Button("关闭", role: .cancel) {}
+        } message: {
+            Text("请在系统设置中允许 Talos 使用相机。")
         }
         .sheet(isPresented: $showExisting) { SessionFilePicker(store: store) }
         .photosPicker(isPresented: $showPhotos, selection: $photos, selectionBehavior: .ordered,
@@ -39,9 +58,11 @@ struct SessionAttachmentButton: View {
         .onChange(of: photos) { _, selected in
             guard !selected.isEmpty else { return }
             photos = []
-            for photo in selected { addPhoto(photo) }
+            for photo in selected {
+                addPhoto { try await photo.loadTransferable(type: Data.self) }
+            }
         }
-        .fileImporter(isPresented: $showDocuments, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: $showDocuments, allowedContentTypes: kinds.contains("file") ? [.data] : [.image], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls):
                 for url in urls {
@@ -67,25 +88,59 @@ struct SessionAttachmentButton: View {
         }
     }
 
-    private func addPhoto(_ photo: PhotosPickerItem) {
+    private func openChoice(_ choice: SessionAttachmentChoice) {
+        guard store.scope.drafts.isCurrent, !store.sending else { return }
+        switch choice {
+        case .camera: Task { await openCamera() }
+        case .photo: showPhotos = true
+        case .document: showDocuments = true
+        case .existing: showExisting = true
+        case .mode(let mode): if idle { store.selectMode(mode) }
+        }
+    }
+
+    private func openCamera() async {
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else { return }
+        let granted = await AVCaptureDevice.requestAccess(for: .video)
+        guard store.scope.drafts.isCurrent, !store.sending, kinds.contains("image") else { return }
+        if granted { showingCamera = true }
+        else { cameraDenied = true }
+    }
+
+    private func addPhoto(_ load: @escaping @Sendable () async throws -> Data?) {
         let label = talosLocalized("照片", locale: locale) + "-" + String(UUID().uuidString.prefix(8))
         store.uploads.add(name: label, to: store, requiredKind: "image") {
-            let data = try await photo.loadTransferable(type: Data.self)
+            let data = try await load()
             try Task.checkCancellation()
             return try PhotoAttachment.prepare(label: label, data: data)
         }
     }
+}
 
-    private func openChoice() {
-        defer { choice = nil }
-        guard store.scope.drafts.isCurrent, !store.sending else { return }
-        switch choice {
-        case .photo: showPhotos = true
-        case .document: showDocuments = true
-        case .existing: showExisting = true
-        case .goal: store.selectMode(.goal)
-        case .loop: store.selectMode(.loop)
-        case nil: break
+private struct SessionCamera: UIViewControllerRepresentable {
+    let finish: (UIImage?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(finish: finish) }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ picker: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let finish: (UIImage?) -> Void
+
+        init(finish: @escaping (UIImage?) -> Void) { self.finish = finish }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { finish(nil) }
+
+        func imagePickerController(_ picker: UIImagePickerController,
+                                   didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            finish(info[.originalImage] as? UIImage)
         }
     }
 }

@@ -434,10 +434,7 @@ final class LiveConnectionsTests: XCTestCase {
             if let compatible = model.supports(file) ? model : linked.models.first(where: { $0.supports(file) }) {
                 linked.selectModel(compatible)
                 try await render("files", run: run) {
-                    NavigationStack { SessionConversationView(scope: scope, session: nil, project: project) }
-                        .sheet(isPresented: .constant(true)) {
-                            SessionAttachmentChoices(kinds: linked.attachmentKinds, goal: true, loop: true) { _ in }
-                        }
+                    NavigationStack { SessionConversationView(store: linked, lastActivity: .now) }
                 }
                 try await render("picker", run: run) {
                     NavigationStack { SessionConversationView(scope: scope, session: nil, project: project) }

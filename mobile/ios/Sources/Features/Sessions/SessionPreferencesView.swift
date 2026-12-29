@@ -10,6 +10,7 @@ struct SessionPreferencesView: View {
     let provider: String
     let agentID: String?
     let locked: Bool
+    let onModelResult: (ComposerResponse) -> Void
     let onUpdate: (SessionPreferences) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -24,12 +25,14 @@ struct SessionPreferencesView: View {
     @State private var reload = 0
 
     init(scope: SessionScope, sessionID: String, provider: String, agentID: String? = nil, locked: Bool = false,
+         onModelResult: @escaping (ComposerResponse) -> Void = { _ in },
          onUpdate: @escaping (SessionPreferences) -> Void = { _ in }) {
         self.scope = scope
         self.sessionID = sessionID
         self.provider = provider
         self.agentID = agentID
         self.locked = locked
+        self.onModelResult = onModelResult
         self.onUpdate = onUpdate
     }
 
@@ -129,7 +132,7 @@ struct SessionPreferencesView: View {
 
     @ViewBuilder private func models(_ prefs: SessionPreferences) -> some View {
         let selected = prefs.models.first { $0.id == prefs.selected.id }
-        ModelDisclosure(selected: prefs.selected.name, expanded: $showingModels) { query in
+        ModelDisclosure(selected: prefs.selected.name, expanded: $showingModels, readOnly: locked) { query in
             let matches = prefs.models.filter { $0.model.matches(query) }
             ForEach(matches) { choice in
                 let model = choice.model
@@ -165,28 +168,18 @@ struct SessionPreferencesView: View {
 
     @ViewBuilder private func permissions(_ prefs: SessionPreferences) -> some View {
         if !prefs.permissionModes.isEmpty || prefs.effectiveMode != nil {
-            HStack {
-                section("权限模式")
-                Spacer()
-                if prefs.overrideMode != nil, prefs.defaultMode != nil, !prefs.permissionModes.isEmpty {
-                    Button("跟随电脑") { apply(.permission(nil)) }
-                        .font(.subheadline).foregroundStyle(TalosPalette.blue)
-                        .frame(minHeight: 44)
-                }
-            }
-            if let active = prefs.effectiveMode {
-                HStack {
-                    Text("当前权限").foregroundStyle(TalosPalette.muted)
-                    Spacer()
-                    Text(active.title)
-                }
-                .font(.subheadline).padding(.bottom, 10)
+            PermissionSectionTitle()
+            if let active = prefs.effectiveMode, !prefs.permissionModes.contains(active) {
+                PermissionOption(mode: active, selected: true)
             }
             ForEach(prefs.permissionModes, id: \.self) { mode in
-                row(Text(mode.title), detail: Text(mode.detail), symbol: mode.symbol, checked: mode == prefs.effectiveMode) {
-                    apply(.permission(mode))
+                if locked || mode == prefs.effectiveMode {
+                    PermissionOption(mode: mode, selected: mode == prefs.effectiveMode)
+                } else {
+                    Button { apply(.permission(mode)) } label: {
+                        PermissionOption(mode: mode, selected: false)
+                    }
                 }
-                .disabled(mode == prefs.effectiveMode)
             }
         }
     }
@@ -196,11 +189,10 @@ struct SessionPreferencesView: View {
             .padding(.top, 22).padding(.bottom, 9).accessibilityAddTraits(.isHeader)
     }
 
-    private func row(_ title: Text, detail: Text? = nil, symbol: String? = nil, checked: Bool = false,
+    private func row(_ title: Text, detail: Text? = nil, checked: Bool = false,
                      action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                if let symbol { Image(systemName: symbol).frame(width: 23).accessibilityHidden(true) }
                 VStack(alignment: .leading, spacing: 3) {
                     title.font(.callout.weight(checked ? .semibold : .regular))
                     if let detail { detail.font(.footnote).foregroundStyle(TalosPalette.muted) }
@@ -255,11 +247,55 @@ struct SessionPreferencesView: View {
                 guard !Task.isCancelled, scope.drafts.isCurrent else { return }
                 self.current = result
                 onUpdate(result)
+                if case .model = change { onModelResult(.modelChanged) }
             } catch {
                 guard !Task.isCancelled, scope.drafts.isCurrent else { return }
-                failure = scope.explain(error, fallback: "未确认设置变更，请重新加载后核对。")
+                let message = scope.explain(error, fallback: "未确认设置变更，请重新加载后核对。")
+                failure = message
+                if case .model = change { onModelResult(.failure(.model, message)) }
             }
         }
+    }
+}
+
+struct PermissionSectionTitle: View {
+    var body: some View {
+        Text("权限模式").font(.subheadline.weight(.semibold))
+            .foregroundStyle(TalosPalette.ink)
+            .padding(.top, 24).padding(.bottom, 8)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct PermissionOption: View {
+    let mode: SessionPermissionMode
+    let selected: Bool
+    var needsConfirmation = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: mode.symbol)
+                .foregroundStyle(selected ? TalosPalette.blue : TalosPalette.muted)
+                .frame(width: 22).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(mode.title).font(.callout.weight(selected ? .semibold : .regular))
+                Text(mode.detail).font(.footnote).foregroundStyle(TalosPalette.muted)
+            }
+            Spacer(minLength: 0)
+            if selected && needsConfirmation {
+                Text("待确认").font(.footnote).foregroundStyle(TalosPalette.gold)
+            } else if selected {
+                Image(systemName: "checkmark").font(.subheadline.bold())
+                    .foregroundStyle(TalosPalette.blue).accessibilityHidden(true)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .background(selected ? TalosPalette.blue.opacity(0.09) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 16))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

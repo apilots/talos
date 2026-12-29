@@ -80,7 +80,8 @@ private struct SessionQueuePanel: View {
         }
         .disabled(!writable || !store.canRecall)
         .buttonStyle(.plain)
-        .padding(.horizontal, 5)
+        .padding(.horizontal, 2)
+        .padding(.vertical, -5)
         .presentationCompactAdaptation(.popover)
     }
 
@@ -94,7 +95,7 @@ private struct SessionQueuePanel: View {
                 Text(title).font(.subheadline).fixedSize()
                 Image(systemName: symbol).font(.body)
             }
-            .frame(width: 52, height: 44)
+            .frame(width: 46, height: 44)
             .contentShape(Rectangle())
         }
         .accessibilityLabel(Text(name))
@@ -142,7 +143,15 @@ private struct SessionQueuePanel: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if writable {
                         Image(systemName: "ellipsis")
-                            .foregroundStyle(TalosPalette.dim).accessibilityHidden(true)
+                            .foregroundStyle(TalosPalette.dim)
+                            .frame(width: 32, height: 24)
+                            .popover(isPresented: Binding(
+                                get: { target == item },
+                                set: { if !$0 && target == item { target = nil } }
+                            ), attachmentAnchor: .point(.top), arrowEdge: .bottom) {
+                                actions(item)
+                            }
+                            .accessibilityHidden(true)
                     }
                 }
                 .font(.subheadline)
@@ -153,12 +162,6 @@ private struct SessionQueuePanel: View {
             .disabled(!writable || !store.canRecall)
             .accessibilityIdentifier("session.queue.item")
             .accessibilityHint("查看消息操作")
-            .popover(isPresented: Binding(
-                get: { target == item },
-                set: { if !$0 && target == item { target = nil } }
-            ), attachmentAnchor: .point(UnitPoint(x: 0.92, y: 0.7)), arrowEdge: .bottom) {
-                actions(item)
-            }
         }
     }
 

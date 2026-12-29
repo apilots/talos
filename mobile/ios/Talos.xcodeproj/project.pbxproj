@@ -12,9 +12,12 @@
 		636B17F6BBA6D7807D431F05 /* TalosModels in Frameworks */ = {isa = PBXBuildFile; productRef = F1333D0D0DD1F51651245FCB /* TalosModels */; };
 		6EB6264123E65B41DC66B1E0 /* TalosApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 190CE3CFCA2617FBB831F42D /* TalosApp.swift */; };
 		72591C61AD9861E9A66F4EB1 /* SessionQueueGateway.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72591C61AD9861E9A66F4EB2 /* SessionQueueGateway.swift */; };
+		DAF101A887C76D61B1D32CA1 /* ComposerSkillGateway.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAF101A887C76D61B1D32CA2 /* ComposerSkillGateway.swift */; };
 		72591C61AD9861E9A66F4EC1 /* GatewaySessionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72591C61AD9861E9A66F4EC2 /* GatewaySessionManager.swift */; };
 		7230B08695E310F450888157 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BA9EB1D4F866FDC5594D26C7 /* Assets.xcassets */; };
 		5F9B328D8178A3F5CE348447 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 5F9B328D8178A3F5CE348448 /* Localizable.xcstrings */; };
+		5F9B328D8178A3F5CE348449 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 5F9B328D8178A3F5CE34844A /* InfoPlist.xcstrings */; };
+		5F9B328D8178A3F5CE34844B /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 5F9B328D8178A3F5CE34844C /* PrivacyInfo.xcprivacy */; };
 		97BDD270F7CFE6682485FE6B /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AD6CAD5003749F855B551A3A /* Foundation.framework */; };
 		9D5B3BD73EE73227AEF1DDF1 /* KeychainVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B52804F7682989DCA99C88A /* KeychainVault.swift */; };
 		9E33F8FB31D34265BFF7E302 /* LiveConnectionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E33F8FB31D34265BFF7E301 /* LiveConnectionsTests.swift */; };
@@ -57,6 +60,7 @@
 		109C55C7DEDBD4FF9ADB2C07 /* TalosTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TalosTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		190CE3CFCA2617FBB831F42D /* TalosApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TalosApp.swift; sourceTree = "<group>"; };
 		72591C61AD9861E9A66F4EB2 /* SessionQueueGateway.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SessionQueueGateway.swift; sourceTree = "<group>"; };
+		DAF101A887C76D61B1D32CA2 /* ComposerSkillGateway.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ComposerSkillGateway.swift; sourceTree = "<group>"; };
 		72591C61AD9861E9A66F4EC2 /* GatewaySessionManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GatewaySessionManager.swift; sourceTree = "<group>"; };
 		9E33F8FB31D34265BFF7E301 /* LiveConnectionsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LiveConnectionsTests.swift; sourceTree = "<group>"; };
 		DB550B2F31D34265BFF7E301 /* PluginProbe.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PluginProbe.swift; sourceTree = "<group>"; };
@@ -84,6 +88,8 @@
 		AE2F7EAFD43D46248EB3C8FF /* Talos.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Talos.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BA9EB1D4F866FDC5594D26C7 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		5F9B328D8178A3F5CE348448 /* Localizable.xcstrings */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		5F9B328D8178A3F5CE34844A /* InfoPlist.xcstrings */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
+		5F9B328D8178A3F5CE34844C /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		554900000000000000000002 /* NavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TalosUITests/NavigationTests.swift; sourceTree = "<group>"; };
 		5549000F0000000000000002 /* MediaNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TalosUITests/MediaNavigation.swift; sourceTree = "<group>"; };
 		554900000000000000000003 /* TalosUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = TalosUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -184,10 +190,13 @@
 			children = (
 				190CE3CFCA2617FBB831F42D /* TalosApp.swift */,
 				72591C61AD9861E9A66F4EB2 /* SessionQueueGateway.swift */,
+				DAF101A887C76D61B1D32CA2 /* ComposerSkillGateway.swift */,
 				72591C61AD9861E9A66F4EC2 /* GatewaySessionManager.swift */,
 				7B52804F7682989DCA99C88A /* KeychainVault.swift */,
 				BA9EB1D4F866FDC5594D26C7 /* Assets.xcassets */,
 				5F9B328D8178A3F5CE348448 /* Localizable.xcstrings */,
+				5F9B328D8178A3F5CE34844A /* InfoPlist.xcstrings */,
+				5F9B328D8178A3F5CE34844C /* PrivacyInfo.xcprivacy */,
 			);
 			name = Talos;
 			path = Talos;
@@ -289,6 +298,8 @@
 			files = (
 				7230B08695E310F450888157 /* Assets.xcassets in Resources */,
 				5F9B328D8178A3F5CE348447 /* Localizable.xcstrings in Resources */,
+				5F9B328D8178A3F5CE348449 /* InfoPlist.xcstrings in Resources */,
+				5F9B328D8178A3F5CE34844B /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -308,6 +319,7 @@
 			files = (
 				6EB6264123E65B41DC66B1E0 /* TalosApp.swift in Sources */,
 				72591C61AD9861E9A66F4EB1 /* SessionQueueGateway.swift in Sources */,
+				DAF101A887C76D61B1D32CA1 /* ComposerSkillGateway.swift in Sources */,
 				72591C61AD9861E9A66F4EC1 /* GatewaySessionManager.swift in Sources */,
 				9D5B3BD73EE73227AEF1DDF1 /* KeychainVault.swift in Sources */,
 			);
@@ -424,6 +436,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSCameraUsageDescription = "拍摄照片并将其作为附件上传到当前电脑。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -552,6 +565,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSCameraUsageDescription = "拍摄照片并将其作为附件上传到当前电脑。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
