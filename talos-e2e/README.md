@@ -184,9 +184,10 @@ is documented in [Talos Agent benchmarks](../talos-bench/README.md).
 
 `05_cli/exec_image_evidence` drives the real CLI with a controlled Chat model.
 It reads a local PNG through the sandbox and File owner, verifies the image bytes
-in the next model request, checks text-only model rejection, archives an HTTP 502
-warning with its request ID, and kills an active CLI process after a completed
-tool call to verify flushed native event evidence. Run it with
+in the next model request, checks that text-only models receive the tool result
+without image bytes, and archives an HTTP 502 warning with its request ID. It
+also kills an active CLI process after a completed tool call to verify flushed
+native event evidence. Run it with
 `just e2e-case 05_cli/exec_image_evidence`.
 
 Plugin lifecycle has two secretless entry-point cases. Run

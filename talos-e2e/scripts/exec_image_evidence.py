@@ -23,7 +23,7 @@ class FixtureState:
         self.image = image
         self.png = png
         self.followups = []
-        self.image_seen = False
+        self.completed = set()
         self.waiting = threading.Event()
 
     def handle(self, req):
@@ -55,8 +55,12 @@ class FixtureState:
             images = [part['image_url']['url'] for message in body['messages']
                       if isinstance(message.get('content'), list) for part in message['content']
                       if part.get('type') == 'image_url']
-            assert images == ['data:image/png;base64,' + self.png], images
-            self.image_seen = True
+            if case == 'text-only':
+                assert not images
+                assert 'cannot view images' in results[-1]['content']
+            else:
+                assert images == ['data:image/png;base64,' + self.png], images
+            self.completed.add(case)
         chunks = chat_chunks('image-call', 'off', done)
         if not done:
             tool = chunks[0]['choices'][0]['delta']['tool_calls'][0]['function']
@@ -123,9 +127,9 @@ def exercise(root, work, report):
                     if process.poll() is None:
                         process.kill()
                         process.wait()
-            if case == 'image':
-                assert process.returncode == 0 and server.image_seen, paths['stderr'].read_text()
-            elif case in ('text-only', 'stream-idle'):
+            if case in ('image', 'text-only'):
+                assert process.returncode == 0 and case in server.completed, paths['stderr'].read_text()
+            elif case == 'stream-idle':
                 assert process.returncode == 1, process.returncode
             if case == 'http502':
                 assert process.returncode == 0, paths['stderr'].read_text()
