@@ -35,6 +35,9 @@ async fn test_prompt_builder_basic() {
         .iter()
         .find(|section| section.kind == PromptSectionKind::EvidenceToolingPolicy)
         .expect("evidence policy should exist");
+    assert!(evidence_policy.payload.lines().any(|line| {
+        line == "- verification_rule: stop exploring once enough evidence exists to answer"
+    }));
     assert!(evidence_policy.payload.contains("Do not read `.env`"));
     assert!(evidence_policy
         .payload
@@ -77,7 +80,8 @@ async fn communication_policy_reaches_the_prompt_with_the_original_user_message(
     for instruction in [
         "verified progress that affects the goal",
         "including repeated short lookups",
-        "before your next tool call",
+        "use the requested reply language",
+        "When announcing an immediate tool action, include the tool call in the same response",
         "Honor explicit requests for a reasoning language",
     ] {
         assert!(policy.content.contains(instruction), "{instruction}");
