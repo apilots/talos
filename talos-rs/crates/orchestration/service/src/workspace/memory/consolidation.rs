@@ -33,6 +33,7 @@ impl MemoryService {
     pub(crate) async fn consolidate(
         &self,
         context: &agent_protocol::AgentSessionContext,
+        agents: Option<&crate::agents::AgentDefinitions>,
         visited: &mut HashSet<PathBuf>,
     ) -> TalosResult<()> {
         let (Some(config), Some(runtime)) = (&self.live_config, &self.session_search) else {
@@ -42,8 +43,20 @@ impl MemoryService {
             return Ok(());
         };
         let snapshot = config.read().expect("Execution config lock").clone();
-        let effective = snapshot
-            .resolve_bound_workspace(&session.workspace, session.bound_agent_id.as_deref())?;
+        let workspace = &session.workspace;
+        let effective = match &session.bound_agent_id {
+            None => snapshot.resolve_workspace(&workspace.workspace_id, &workspace.user_id)?,
+            Some(id) => agents
+                .ok_or_else(talos_error::TalosError::authorization_denied)?
+                .workspace(
+                    &agent_protocol::EnvironmentContext {
+                        user_id: workspace.user_id.clone(),
+                        workspace_id: Some(workspace.workspace_id.clone()),
+                        username: None,
+                    },
+                    &talos_agent::ProviderInstanceKey::Agent(id.clone()),
+                )?,
+        };
         if !visited.insert(effective.root.clone()) {
             return Ok(());
         }

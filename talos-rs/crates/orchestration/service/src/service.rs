@@ -18,6 +18,7 @@ pub type ServiceResult<T> = talos_error::TalosResult<T>;
 
 #[derive(Clone)]
 pub struct TalosService {
+    pub(crate) agent_runtime: Option<crate::agents::AgentDefinitions>,
     pub(crate) agent_metadata: Option<Arc<dyn talos_store::agent::AgentStore>>,
     pub(crate) file_preview_base_url: Option<String>,
     pub(crate) file_previews: Arc<
@@ -218,6 +219,7 @@ impl TalosService {
         ));
         Self {
             agent_metadata: None,
+            agent_runtime: None,
             file_preview_base_url: base_config.storage.files.preview_base_url.clone(),
             file_previews: Default::default(),
             management_host: Default::default(),

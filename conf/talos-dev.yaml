@@ -155,7 +155,6 @@ agent:
       retrieved_memory_max_chars: 2000
       compacted_retrieved_memory_max_chars: 800
       model: null
-  agents: []
   identity: null
   acp:
     idle_timeout_secs: 1800

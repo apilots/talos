@@ -277,7 +277,6 @@ fn managed_profile_upgrade_preserves_saved_runtime_preferences() {
             (&["agent", "identity"][..], "PERSONA.md"),
             (&["agent", "message_queue", "max_messages_per_session"][..], "23"),
             (&["agent", "timeline_replay_batch_size"][..], "128"),
-            (&["agent", "agents"][..], "[{id: researcher, name: Researcher, enabled: true}]"),
             (&["agent", "kernel", "compaction", "model"][..], "deepseek-v4-flash"),
             (&["agent", "kernel", "tools", "bash", "default_timeout_ms"][..], "90000"),
             (&["agent", "kernel", "tools", "enable_dynamic_tools"][..], "true"),

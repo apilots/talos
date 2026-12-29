@@ -615,7 +615,6 @@ fn provider_defaults_preserve_handwritten_settings() {
       permission_mode: full_access # Keep mode
     claude:
       permission_mode: approve_for_me # Other Provider
-  agents: []
 ";
     let file = write_yaml(initial);
     let store = store_for(&file);

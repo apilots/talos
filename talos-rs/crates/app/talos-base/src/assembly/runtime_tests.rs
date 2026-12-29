@@ -471,17 +471,10 @@ pub(crate) fn bind_provider_harness<P: AgentProvider + Clone>(
             .definitions
             .push(talos_config::WorkspaceDefinition::new(ws, dir));
     }
-    if let Some(id) = bound_agent_id {
-        config
-            .agent
-            .agents
-            .push(talos_config::AgentDefinitionConfig {
-                id: id.into(),
-                name: id.into(),
-                enabled: true,
-                ..Default::default()
-            });
-    }
+    let bindings = bound_agent_id
+        .into_iter()
+        .map(|id| AgentDefinitions::test_binding(id, None, true))
+        .collect();
     let plugins =
         PluginManagerService::with_manager(talos_plugin::PluginManager::with_state_store(
             config.agent.kernel.plugins.clone(),
@@ -495,7 +488,7 @@ pub(crate) fn bind_provider_harness<P: AgentProvider + Clone>(
         provider,
         target_agent_id: bound_agent_id.map(str::to_owned),
     });
-    let _ = AgentDefinitions::new(factory, harnesses.clone()).unwrap();
+    let _ = AgentDefinitions::with_bindings(factory, harnesses.clone(), bindings).unwrap();
     let key = ProviderInstanceKey::for_session(provider_kind, bound_agent_id);
     harnesses.harness(&key).unwrap()
 }

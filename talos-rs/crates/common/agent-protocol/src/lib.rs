@@ -81,8 +81,6 @@ pub use environment::{placement_text_blocks, WorktreeUpdateStream};
 
 mod agent_definitions;
 pub use agent_definitions::*;
-mod agent_publication;
-pub use agent_publication::*;
 
 mod attachment;
 pub use attachment::{AttachmentReader, ResolvedAttachment, TurnFileScope};

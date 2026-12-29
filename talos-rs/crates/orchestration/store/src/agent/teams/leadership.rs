@@ -8,7 +8,7 @@ pub enum Successor<'a> {
     },
     New {
         spec: &'a talos_types::AgentNewSuccessorSpec,
-        definition: &'a AgentDefinitionObservation,
+        definition: &'a AgentDefinitionInfo,
         change: &'a AgentPresentation,
     },
 }
@@ -49,7 +49,7 @@ async fn change_role(
     let changed = tx
         .execute(
             "UPDATE agents SET role = ?, revision = revision + 1, updated_at = ?
-             WHERE agent_id = ? AND pending = 0 AND retired = 0 AND system = 0
+             WHERE agent_id = ? AND retired = 0 AND system = 0
                AND user_id = ? AND team_id = ? AND role = ? AND revision = ?",
             &[to, now, agent, user, team, from, &revision.to_string()],
         )
@@ -187,29 +187,17 @@ impl SqliteAgentStore {
                     }
                 }
                 Successor::New {
-                    spec,
-                    definition,
-                    change,
+                    definition, change, ..
                 } => {
                     merge::require_unused_successor(tx, successor_id).await?;
-                    upsert_observation(tx, definition, &now).await?;
-                    let publication = MergeCleanup {
-                        source: spec.agent_id.clone(),
-                        source_revision: None,
-                        new_successor: Some(spec.clone()),
-                        target_session: definition
-                            .conversation_session_id
-                            .clone()
-                            .ok_or_else(|| TalosError::internal("Missing successor Primary."))?,
-                    };
-                    let pending = crate::sqlite_helpers::encode_json(&publication, ERR_METADATA)?;
+                    save_definition(tx, definition, &now).await?;
                     save_presentation_in(tx, successor_id, user_id, change, &now).await?;
                     let promoted = tx
                         .execute(
-                            "UPDATE agents SET team_id = ?, role = 'leader', merge_cleanup = ?
-                             WHERE agent_id = ? AND pending = 0 AND retired = 0
+                            "UPDATE agents SET team_id = ?, role = 'leader'
+                             WHERE agent_id = ? AND retired = 0
                                AND system = 0 AND user_id = ?",
-                            &[&team_id, &pending, successor_id, user_id],
+                            &[&team_id, successor_id, user_id],
                         )
                         .await?;
                     if promoted != 1 {
@@ -316,7 +304,7 @@ impl SqliteAgentStore {
                 .execute(
                     "UPDATE agents
                      SET team_id = ?, role = ?, revision = revision + 1, updated_at = ?
-                     WHERE agent_id = ? AND pending = 0 AND retired = 0 AND system = 0
+                     WHERE agent_id = ? AND retired = 0 AND system = 0
                        AND user_id = ? AND team_id = ? AND revision = ?",
                     &[
                         target_team_id,

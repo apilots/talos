@@ -193,7 +193,7 @@ impl SessionStore for SqliteSessionStore {
         let root_id = record.tree_root_session_id.as_deref().unwrap_or(&record.id);
         self.storage
             .exists(
-                "SELECT 1 FROM agents WHERE pending=0 AND conversation_session_id=? LIMIT 1",
+                "SELECT 1 FROM agents WHERE conversation_session_id=? LIMIT 1",
                 &[root_id],
             )
             .await
@@ -206,7 +206,7 @@ impl SessionStore for SqliteSessionStore {
         let Some(row) = self
             .storage
             .query_opt(
-                "SELECT agent_id, retired FROM agents WHERE pending=0 AND conversation_session_id=? LIMIT 1",
+                "SELECT agent_id, retired FROM agents WHERE conversation_session_id=? LIMIT 1",
                 &[session_id],
             )
             .await?

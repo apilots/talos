@@ -44,9 +44,9 @@ pub mod workspace;
 pub type TalosTimezone = chrono_tz::Tz;
 
 pub use domains::agent::{
-    validate_agent_id, AcpConfig, AgentConfig, AgentDefinitionConfig, AgentProviderConfig,
-    AgentProviderDefaults, AgentProviderKind, AgentWorkspaceScope, ExternalAgentLaunchConfig,
-    MessageQueueConfig, PlannerMode, SessionMessageSendPolicy,
+    validate_agent_id, AcpConfig, AgentConfig, AgentProviderConfig, AgentProviderDefaults,
+    AgentProviderKind, ExternalAgentLaunchConfig, MessageQueueConfig, PlannerMode,
+    SessionMessageSendPolicy,
 };
 pub use domains::automation::{
     AutomationConfig, DreamMemoryMaintenanceConfig, ProfileUsageRetentionConfig,
@@ -325,14 +325,6 @@ impl Config {
     /// Reload this instance's source and environment without switching runtime home.
     pub fn reload(&self) -> TalosResult<Self> {
         loader::load_config_at(self.source_path(), self.talos_paths())
-    }
-
-    /// Resolve a candidate definition snapshot using this configuration's runtime environment.
-    pub fn resolve_agent_definitions(
-        &self,
-        definitions: &[AgentDefinitionConfig],
-    ) -> TalosResult<Vec<AgentDefinitionConfig>> {
-        loader::resolve_agent_definitions(definitions, &self.agent.kernel.runtime_env)
     }
 
     /// Return the file that produced this configuration instance.

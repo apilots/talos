@@ -79,45 +79,12 @@ impl TalosService {
                 )
                 .await;
         }
-        if let Ok(environment) = self
-            .access
-            .local_environment(actor, talos_types::LOCAL_COMPUTER_ID)
-            .await
-        {
-            match environment
-                .list_agent_definitions(crate::access::environment_context(actor))
-                .await
-            {
-                Ok(list) => {
-                    if let Some(definition) = list
-                        .data
-                        .into_iter()
-                        .find(|item| item.conversation_session_id.as_deref() == Some(session_id))
-                    {
-                        return self
-                            .validate_reserved_agent_creation(
-                                actor,
-                                &definition.agent_id,
-                                false,
-                                session_id,
-                                requested_provider_kind,
-                                node_id,
-                                project_id,
-                                current_directory,
-                            )
-                            .await;
-                    }
-                }
-                Err(error) if error.is_code(talos_error::ErrorCode::ServiceUnavailable) => {}
-                Err(error) => return Err(error),
-            }
-        }
-        let Some(provider_kind) = requested_provider_kind else {
-            return Err(TalosError::new(
+        let provider_kind = requested_provider_kind.ok_or_else(|| {
+            TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
                 "Selecting a providerKind is required to create a Session.",
-            ));
-        };
+            )
+        })?;
         Ok((provider_kind, None))
     }
 

@@ -41,14 +41,14 @@ impl SqliteExecutionStore {
         // A start may have passed product authorization before the merge committed.
         let unavailable: bool = sqlx::query_scalar(
             "SELECT retired OR read_only OR EXISTS (
-                SELECT 1 FROM agents WHERE pending=0 AND agent_id=? AND merged_into_agent_id IS NOT NULL
+                SELECT 1 FROM agents WHERE agent_id=? AND merged_into_agent_id IS NOT NULL
              ) FROM sessions WHERE session_key=?",
         )
-            .bind(session.bound_agent_id.as_deref())
-            .bind(&session.session_id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(database_error)?;
+        .bind(session.bound_agent_id.as_deref())
+        .bind(&session.session_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(database_error)?;
         if unavailable {
             // A cancelled Swarm reservation is still private after retirement.
             if Self::is_swarm_private_on(&mut *tx, &session.session_id).await? {
