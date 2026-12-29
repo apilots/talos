@@ -22,12 +22,12 @@ None of these signals can establish delivery.
 ~~~text
   Running Bash · pnpm --dir talos-app check:repo
 
-                              ↳ Waiting for next model call   ⋯
+                                    ↳ Steering conversation   ⋯
                              ╭────────────────────────────────╮
                              │ Check the mobile layout first. │
                              ╰────────────────────────────────╯
 
-                              ↳ Waiting for next model call   ⋯
+                                    ↳ Steering conversation   ⋯
                                      ╭────────────────────────╮
                                      │ Wait before committing.│
                                      ╰────────────────────────╯
@@ -43,7 +43,7 @@ or composer when a keyboard action removes its target.
 | State | Web presentation | Permitted action |
 | --- | --- | --- |
 | Submitting | Existing send feedback until the server accepts the input | Preserve the draft on rejection. Reconcile an unknown result with the same request ID. |
-| Pending | ↳ 等待下一轮模型调用 ··· / Waiting for next model call | 撤回此消息 / Withdraw message |
+| Pending | ↳ 等待下一轮模型调用 ⋯ / ↳ Steering conversation ⋯ | 撤回此消息 / Withdraw message |
 | Withdrawing | 正在撤回… / Withdrawing… on this row only | Disable repeat clicks on this ID. Keep the bubble until confirmation. |
 | Delivered | Keep the original bubble and remove the header in place | If a withdrawal lost the race, announce “消息已送达，无法撤回” / “Already delivered. This message can no longer be withdrawn.” |
 | Withdrawn | Remove this bubble on all clients | Confirm briefly on the initiating client. Preserve any newer draft. |
