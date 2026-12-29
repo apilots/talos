@@ -135,42 +135,12 @@ async fn dedicated_agent_creation_and_retire_enforce_one_to_one_and_fail_closed(
     let actor = Actor::regular("member-user");
     let home = tempfile::tempdir().unwrap();
     let agent_session = "dedicated-agent-conv";
-    let mut config = configured_test_config()
-        .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().into()));
-    config.apply_derived_paths();
-    let runtime =
-        crate::test_support::turn::TestDefinitionsRuntime::open(home.path(), config.clone()).await;
-    runtime
-        .definitions
-        .install_test_binding(talos_config::AgentDefinitionConfig {
-            id: "agent-a".into(),
-            name: "Agent A".into(),
-            enabled: true,
-            conversation_session_id: Some(agent_session.into()),
-            workspace_scope: talos_config::AgentWorkspaceScope::Agent,
-            ..Default::default()
-        });
-    let storage = Arc::new(SqliteStorage::from_pool(
-        talos_store::test_fixtures::pool(runtime.execution_store().as_ref()).clone(),
-    ));
-    let (service, _store) = test_application_with_storage(
-        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        config,
-        Some(runtime.environment()),
-        storage.clone(),
-    )
-    .await;
-    storage
-        .execute(
-            "INSERT OR IGNORE INTO agent_nodes(node_id,display_name,created_at,updated_at) VALUES('local','Local',0,0)",
-            &[],
+    let (runtime, service, _store, storage) =
+        crate::test_support::turn::application_with_personal_conversation(
+            home.path(),
+            agent_session,
         )
-        .await
-        .unwrap();
-    talos_store::agent::SqliteAgentStore::new(storage.clone())
-        .seed_definitions(&[runtime.definitions.read_definition("agent-a").unwrap()])
-        .await
-        .unwrap();
+        .await;
 
     // Passing Some(providerKind) on a reserved conversation_session_id is rejected.
     let mut reserved_attempt = start_turn_request(agent_session, "reject provider");

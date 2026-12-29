@@ -252,3 +252,54 @@ impl TestDefinitionsRuntime {
         Ok(())
     }
 }
+
+#[cfg(test)]
+pub(crate) async fn application_with_personal_conversation(
+    home: &std::path::Path,
+    agent_session: &str,
+) -> (
+    TestDefinitionsRuntime,
+    crate::TalosService,
+    std::sync::Arc<talos_store::session::SqliteSessionStore>,
+    std::sync::Arc<talos_storage::SqliteStorage>,
+) {
+    use crate::test_support::service_fixture::*;
+    use talos_storage::Storage;
+    let mut config = configured_test_config()
+        .with_runtime_paths(talos_config::TalosPaths::from_home(home.into()));
+    config.apply_derived_paths();
+    let runtime = TestDefinitionsRuntime::open(home, config).await;
+    runtime
+        .definitions
+        .install_test_binding(talos_config::AgentDefinitionConfig {
+            id: "agent-a".into(),
+            name: "Agent A".into(),
+            enabled: true,
+            conversation_session_id: Some(agent_session.into()),
+            workspace_scope: talos_config::AgentWorkspaceScope::Agent,
+            ..Default::default()
+        });
+    let config = runtime.config.read().unwrap().clone();
+    let storage = Arc::new(SqliteStorage::from_pool(
+        talos_store::test_fixtures::pool(runtime.execution_store().as_ref()).clone(),
+    ));
+    let (service, store) = test_application_with_storage(
+        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
+        config,
+        Some(runtime.environment()),
+        storage.clone(),
+    )
+    .await;
+    storage
+        .execute(
+            "INSERT OR IGNORE INTO agent_nodes(node_id,display_name,created_at,updated_at) VALUES('local','Local',0,0)",
+            &[],
+        )
+        .await
+        .unwrap();
+    talos_store::agent::SqliteAgentStore::new(storage.clone())
+        .seed_definitions(&[runtime.definitions.read_definition("agent-a").unwrap()])
+        .await
+        .unwrap();
+    (runtime, service, store, storage)
+}

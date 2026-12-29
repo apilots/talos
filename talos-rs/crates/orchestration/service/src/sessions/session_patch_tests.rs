@@ -1,61 +1,13 @@
 use crate::test_support::service_fixture::*;
-use talos_storage::Storage;
 
 #[tokio::test]
 async fn personal_conversation_rejects_directory_writes_before_persistence() {
     let home = tempfile::tempdir().unwrap();
     let session_id = "personal-conversation";
-    let mut config = configured_test_config()
-        .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().into()));
-    config.apply_derived_paths();
-    config
-        .agent
-        .agents
-        .push(talos_config::AgentDefinitionConfig {
-            id: "agent-a".into(),
-            name: "Agent".into(),
-            enabled: true,
-            conversation_session_id: Some(session_id.into()),
-            workspace_scope: talos_config::AgentWorkspaceScope::Agent,
-            ..Default::default()
-        });
-    std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
-    let mut value = serde_json::to_value(&config).unwrap();
-    value["logging"].as_object_mut().unwrap().remove("file");
-    value["storage"]
-        .as_object_mut()
-        .unwrap()
-        .remove("connection_string");
-    std::fs::write(config.source_path(), serde_json::to_vec(&value).unwrap()).unwrap();
-    let runtime =
-        crate::test_support::turn::TestDefinitionsRuntime::open(home.path(), config.clone()).await;
-
-    let storage = Arc::new(SqliteStorage::from_pool(
-        talos_store::test_fixtures::pool(runtime.execution_store().as_ref()).clone(),
-    ));
-    let (service, store) = test_application_with_storage(
-        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        config,
-        Some(runtime.environment()),
-        storage.clone(),
-    )
-    .await;
+    let (runtime, service, store, _) =
+        crate::test_support::turn::application_with_personal_conversation(home.path(), session_id)
+            .await;
     let actor = Actor::regular("member-user");
-    storage.execute("INSERT OR IGNORE INTO agent_nodes(node_id,display_name,created_at,updated_at) VALUES('local','Local',0,0)", &[]).await.unwrap();
-    talos_store::agent::SqliteAgentStore::new(storage)
-        .seed_definitions(&[talos_types::AgentDefinitionInfo {
-            description: String::new(),
-            agent_id: "agent-a".into(),
-            conversation_session_id: Some(session_id.into()),
-            name: "Agent".into(),
-            enabled: true,
-            provider_kind: talos_types::AgentProviderKind::Kernel,
-            provider_available: true,
-            definition_revision: 1,
-            system: false,
-        }])
-        .await
-        .unwrap();
     let mut init = create_session_params(session_id, request_source(), None);
     init.provider_kind = None;
     init.node_id = Some(talos_types::LOCAL_COMPUTER_ID.into());
