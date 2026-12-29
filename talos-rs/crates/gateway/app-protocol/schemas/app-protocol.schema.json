@@ -251,6 +251,16 @@
             "color": {
               "$ref": "#/definitions/AgentAvatarColor"
             },
+            "material": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/AgentAvatarMaterial"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "shape": {
               "$ref": "#/definitions/AgentAvatarShape"
             },
@@ -306,6 +316,16 @@
       ],
       "type": "string"
     },
+    "AgentAvatarMaterial": {
+      "enum": [
+        "flat",
+        "plush",
+        "sticker",
+        "matrix",
+        "jelly"
+      ],
+      "type": "string"
+    },
     "AgentAvatarShape": {
       "enum": [
         "orbit",
@@ -317,7 +337,27 @@
         "arch",
         "petal",
         "frame",
-        "wedge"
+        "wedge",
+        "ghost",
+        "cloud",
+        "octo",
+        "star",
+        "screen",
+        "pentagon",
+        "drop",
+        "triangle",
+        "soft",
+        "heart",
+        "talosCat",
+        "talosClassic",
+        "forestCourier",
+        "skyPilot",
+        "lightKeeper",
+        "potSprout",
+        "luckyCat",
+        "trailTanuki",
+        "lionDance",
+        "redPanda"
       ],
       "type": "string"
     },
@@ -18868,6 +18908,16 @@
         },
         {
           "properties": {
+            "completedIds": {
+              "description": "Successful public branches for reconciling a previously observed live list.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "items": {
               "items": {
                 "$ref": "#/definitions/AgentDelegation"

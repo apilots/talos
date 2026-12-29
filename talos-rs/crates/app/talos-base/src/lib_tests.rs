@@ -370,6 +370,7 @@ async fn server_without_connections_enforces_runtime_eligibility_and_history() {
     let avatar = AgentAvatar::Preset {
         shape: AgentAvatarShape::Orbit,
         color: AgentAvatarColor::Blue,
+        material: None,
     };
     let create = |id: &str, name: &str, description: &str| AgentCreateRequest {
         agent_ref: AgentRef {

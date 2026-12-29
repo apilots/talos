@@ -321,6 +321,8 @@ async fn failed_work_returns_a_blocker_without_a_reviewable_result_or_files() {
         .iter()
         .all(|r| r["status"] == "failed" && r["result"] == "No answer"));
     assert!(joined.file_ids.is_none());
+    let snapshot = store.agent_delegations("session").await.unwrap();
+    assert!(snapshot.completed_ids.is_empty());
     let scope = store.collaboration("g1", None).await.unwrap();
     assert!(scope.recent.iter().all(|work| !work.reviewable));
     assert!(scope.recent.iter().all(|work| work.title.is_none()));
@@ -518,7 +520,9 @@ async fn cancelling_one_branch_keeps_the_other_result_in_either_order() {
         let dir = tempfile::tempdir().unwrap();
         let store = open_store(&dir).await;
         let (scope, terminal, _) = parallel_handoff(&store).await;
-        let branches = store.agent_delegations("session").await.unwrap();
+        let snapshot = store.agent_delegations("session").await.unwrap();
+        assert!(snapshot.completed_ids.is_empty());
+        let branches = snapshot.items;
         assert_eq!(branches.len(), 2);
         assert!(branches.iter().all(|b| b.request_id == "turn" && b.queued));
         let id = &branches[0].id;
@@ -527,7 +531,7 @@ async fn cancelling_one_branch_keeps_the_other_result_in_either_order() {
         if cancel_first {
             cancel().await.unwrap();
             assert_eq!(
-                store.agent_delegations("session").await.unwrap(),
+                store.agent_delegations("session").await.unwrap().items,
                 branches[1..]
             );
         }
@@ -541,7 +545,15 @@ async fn cancelling_one_branch_keeps_the_other_result_in_either_order() {
         settle(&store, offset).await;
         cancel().await.unwrap();
         cancel().await.unwrap();
-        assert!(store.agent_delegations("session").await.unwrap().is_empty());
+        let snapshot = store.agent_delegations("session").await.unwrap();
+        assert!(snapshot.items.is_empty());
+        assert_eq!(snapshot.completed_ids, [branches[1].id.clone()]);
+        assert!(store
+            .agent_delegations("foreign")
+            .await
+            .unwrap()
+            .completed_ids
+            .is_empty());
         assert!(store.agent_delivery(id).await.unwrap().is_none());
         let pending = store.pending_agent_deliveries(None).await.unwrap();
         assert_eq!(pending.len(), 1);

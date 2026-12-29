@@ -86,6 +86,6 @@ export function useChildTranscript(sessionId: string, computerId: string) {
     sessionId, observerComputerId: computerId, sessionAvailable: true, streamState,
     sessionHistoryQuery: history, activeTurnQuery: active,
   });
-  const blocks = useSessionBlocks({ sessionId, streamState, sessionHistory: history.data });
+  const { blocks } = useSessionBlocks({ sessionId, streamState, sessionHistory: history.data });
   return { blocks, history, active, retryTimeline, disconnected: streamState?.showReconnectControls };
 }

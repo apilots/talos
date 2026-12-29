@@ -7,6 +7,7 @@ export function primaryProgress(history?: AppProtocol.SessionHistoryResponse) {
   const work = new Map<string, Entry>();
   const activity: Entry[] = [];
   const hidden = new Set<string>();
+  const settled = new Set<string>();
   for (const turn of history?.data ?? []) {
     for (const { event, eventId } of turn.notices) {
       if (event.type !== "systemNotice") continue;
@@ -21,10 +22,10 @@ export function primaryProgress(history?: AppProtocol.SessionHistoryResponse) {
         }
         if (kind === "handoff") work.set(requestId, { id: eventId, notice });
       } else {
-        if (requestId) work.delete(requestId);
+        if (requestId) { work.delete(requestId); settled.add(requestId); }
         if (kind === "failed" || (kind === "reply" && !fileIds?.length)) hidden.add(eventId);
       }
     }
   }
-  return { work, activity, hidden };
+  return { work, activity, hidden, settled };
 }

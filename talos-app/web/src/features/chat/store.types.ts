@@ -59,6 +59,7 @@ export interface ChatSlice {
     meta: Partial<
       Pick<
         StreamSessionState,
+        | "lastOutcome"
         | "isStreaming"
         | "error"
         | "historyGeneration"

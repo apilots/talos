@@ -1,7 +1,6 @@
 import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
 import type {
   ModelSelection,
-  AgentUserContent,
   ProjectInfo as ApiProjectInfo,
   RetryTurnRequest,
   StartTurnRequest,
@@ -15,6 +14,7 @@ import type {
 
 import { getTalosClient } from "@/shared/api/client";
 import { deriveProjectName, isUnboundProject } from "@/shared/types/domain";
+import { buildQueuedInput, type SendTextOptions } from "./session-input";
 import type { ProjectView } from "@/shared/types/ui";
 
 const ACTIVE_TURN_RUNNING_CODE = AppProtocol.ErrorCode.ActiveTurnRunning;
@@ -94,45 +94,17 @@ export function generateSessionId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-interface InitialTurnOptions {
-  skillSelection?: { name: string; path: string };
-  nodeId?: string;
-  gitPlacement?: StartTurnRequest["gitPlacement"];
-  fileIds?: string[];
-  modelSelection?: ModelSelection;
-  project?: ProjectView;
-  userPermissionMode?: UserPermissionMode;
-}
-
-type ComposerInputOptions = Omit<InitialTurnOptions, "project" | "gitPlacement">;
-
-function createConversationTurnRequest(
-  sessionId: string,
-  text: string,
-  options: ComposerInputOptions = {},
-): StartTurnRequest {
-  const content: AgentUserContent[] = [
-    ...(options.skillSelection ? [{ type: "skillSelection" as const, ...options.skillSelection }] : []),
-    ...(text ? [{ type: "text" as const, text }] : []),
-    ...(options.fileIds ?? []).map((fileId) => ({ type: "file" as const, fileId })),
-  ];
-  return {
-    sessionId,
-    nodeId: options.nodeId,
-    input: { content },
-    modelSelection: options.modelSelection ?? null,
-    userPermissionMode: options.userPermissionMode ?? null,
-    clientRequestId: null,
-  };
-}
-
 export function createInitialTurnRequest(
   sessionId: string,
   text: string,
-  options: InitialTurnOptions = {},
+  options: SendTextOptions = {},
 ): StartTurnRequest {
   return {
-    ...createConversationTurnRequest(sessionId, text, options),
+    sessionId,
+    input: buildQueuedInput(text, options),
+    modelSelection: options.modelSelection ?? null,
+    userPermissionMode: options.userPermissionMode ?? null,
+    clientRequestId: null,
     nodeId: options.nodeId ?? options.project?.nodeId,
     ...(options.gitPlacement ? { gitPlacement: options.gitPlacement } : {}),
     projectId: options.project && !isUnboundProject(options.project.id) ? options.project.id : null,
@@ -210,7 +182,7 @@ export async function submitTurnInput(request: SubmitTurnInputRequest, nodeId?: 
 }
 
 export async function cancelActiveTurn(sessionId: string, turnId: string) {
-  await (await getTalosClient({ sessionId })).sessions.cancel({ identity: { sessionId, turnId } });
+  return (await (await getTalosClient({ sessionId })).sessions.cancel({ identity: { sessionId, turnId } })).outcome;
 }
 
 export async function getActiveTurn(sessionId: string, computerId?: string) {

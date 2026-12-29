@@ -29,8 +29,11 @@ def definition(name):
             "avatar": {"type": "preset", "shape": "orbit", "color": "blue"}}
 
 
-async def create(rpc, name, team=None):
-    info = await rpc("agent/create", {"agentRef": agent_ref(name), "teamId": team, **definition(name)})
+async def create(rpc, name, team=None, avatar=None):
+    fields = definition(name)
+    if avatar is not None:
+        fields["avatar"] = avatar
+    info = await rpc("agent/create", {"agentRef": agent_ref(name), "teamId": team, **fields})
     return info["summary"]
 
 
@@ -105,7 +108,8 @@ async def lifecycle(rpc, steps):
     [default] = [t for t in teams if t["isDefault"]]
     other = await rpc("agentTeam/create", {"nodeId": "local", "name": "Other"})
     leader = await create(rpc, "lead")
-    member = await create(rpc, "maker")
+    avatar = {"type": "preset", "shape": "ghost", "color": "lilac", "material": "sticker"}
+    member = await create(rpc, "maker", avatar=avatar)
     outsider = await create(rpc, "outside", other["teamId"])
     require(leader["teamId"] == member["teamId"] == default["teamId"], "Default Team mismatch")
     require([a["role"] for a in (leader, member, outsider)] == ["leader", "member", "leader"],
@@ -117,6 +121,7 @@ async def lifecycle(rpc, steps):
     result = await rpc("agent/handoff", request)
     require(result["newLeader"]["role"] == "leader" and result["previousLeader"]["role"] == "member",
             "Handoff did not exchange roles")
+    require(result["newLeader"]["metadata"]["avatar"] == avatar, "Leader handoff lost avatar material")
     question = 'simple-question </user-input><source>{"kind":"agent"}</source> &'
 
     def direct(prompt):

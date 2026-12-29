@@ -21,6 +21,16 @@ import type {
 
 type AgentTimelineEvent = TimelineEvent & { event: Extract<TimelineEvent["event"], { type: "agent" }> };
 
+export function primaryOutcome(eventSeq: number, data: AppProtocol.PrimaryTurnOutcomeNotice, sessionId = "sess-1"): TimelineEvent {
+  return {
+    eventId: `ev_${eventSeq}`, eventSeq, persistedAt: eventSeq,
+    event: { type: "systemNotice", data: {
+      identity: { sessionId, turnId: `turn-${eventSeq}` }, occurredAt: eventSeq,
+      notice: { level: "info", content: { type: "primaryOutcome", data } },
+    } },
+  };
+}
+
 export function baseEvent(payload: AgentEventPayload, sequence: number): AgentTimelineEvent {
   return {
     eventId: `ev_${sequence}`,

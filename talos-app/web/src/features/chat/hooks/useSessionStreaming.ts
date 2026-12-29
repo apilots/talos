@@ -2,7 +2,8 @@ import { createClientRequestId } from "@/shared/api/request-id";
 import { sessionCheckoutKey } from "@/shared/api/computer-queries";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
-import { cancelActiveTurn, isActiveTurnRunningError, retryTimelineTurn, startTimelineTurn } from "../api";
+import { interruptSession } from "../session-interrupt";
+import { isActiveTurnRunningError, retryTimelineTurn, startTimelineTurn } from "../api";
 import { chatKeys, useConnectionKey } from "./useChatQueries";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { useSessionQueryInvalidation } from "./useSessionQueryInvalidation";
@@ -34,18 +35,20 @@ export function useSessionStreaming(
     useSessionQueryInvalidation(sessionId);
 
   const stopMutation = useMutation({
-    mutationFn: async (turnId: string) => {
-      useAppStore.getState().setStreamMeta(sessionId, {
-        isStreaming: true,
-        connectionState: "cancelling",
-      });
-      await cancelActiveTurn(sessionId, turnId);
+    mutationFn: async ({ turnId, target }: { turnId: string; target: "turn" | "request" }) => {
+      if (target === "turn") {
+        useAppStore.getState().setStreamMeta(sessionId, {
+          isStreaming: true,
+          connectionState: "cancelling",
+        });
+      }
+      await interruptSession(queryClient, scope, sessionId, turnId, target === "request");
     },
     onSuccess: async () => {
       await invalidateSessionQueries();
     },
-    onError: (error) => {
-      if (!currentActor()) return;
+    onError: (error, { target }) => {
+      if (target === "request" || !currentActor()) return;
       useAppStore.getState().setStreamError(
         sessionId,
         userVisibleError(error, "Failed to stop response."),
@@ -59,7 +62,10 @@ export function useSessionStreaming(
   });
 
   const sendMutation = useMutation({
-    onMutate: () => ({ generation: getSessionGeneration(generationScopeKey) }),
+    onMutate: () => {
+      stopMutation.reset();
+      return { generation: getSessionGeneration(generationScopeKey) };
+    },
     mutationFn: async ({
       text,
       request, clientMessageId, clientRequestId,
@@ -153,6 +159,7 @@ export function useSessionStreaming(
 
   const retryMutation = useMutation({
     onMutate: () => {
+      stopMutation.reset();
       const stream = useAppStore.getState().streams[sessionId];
       return { activeMessageId: stream?.activeMessageId, generation: getSessionGeneration(generationScopeKey) };
     },
@@ -221,13 +228,14 @@ export function useSessionStreaming(
     sendMutation.mutateAsync({ text, request, clientMessageId: createClientMessageId(), clientRequestId: request?.clientRequestId ?? createClientRequestId() });
   return {
     sendMutation: { mutateAsync: submit },
-    stopMutation,
+    requestStopError: stopMutation.isError && stopMutation.variables.target === "request"
+      ? { requestId: stopMutation.variables.turnId, error: stopMutation.error } : undefined,
     streamState,
-    stopResponse: (turnId: string) => {
+    stopResponse: (turnId: string, target: "turn" | "request" = "turn") => {
       if (stopMutation.isPending) {
         return Promise.resolve();
       }
-      return stopMutation.mutateAsync(turnId);
+      return stopMutation.mutateAsync({ turnId, target });
     },
     retryResponse: () => {
       if (retryMutation.isPending) return Promise.resolve();

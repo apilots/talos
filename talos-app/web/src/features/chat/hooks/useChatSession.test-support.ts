@@ -2,20 +2,11 @@ import { vi } from "vitest";
 import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
 import { useAppStore } from "@/shared/store/app-store";
 
-vi.hoisted(() => {
-  Object.defineProperty(globalThis, "localStorage", {
-    configurable: true,
-    value: {
-      getItem: () => null,
-      setItem: () => undefined,
-      removeItem: () => undefined,
-    },
-  });
-});
-
 const mocks = vi.hoisted(() => ({
   activeTurn: undefined as unknown,
   isStreaming: false,
+  turns: [] as AppProtocol.SessionHistoryResponse["data"],
+  stopResponse: vi.fn().mockResolvedValue(undefined),
   activeTurnError: null as Error | null,
   historyLoaded: true,
   activeTurnQuery: vi.fn(),
@@ -59,16 +50,12 @@ vi.mock("./useChatQueries", () => ({
     };
   },
   useSessionHistoryQuery: (_sessionId: string, enabled: boolean) => ({
-    data: { data: [], nextCursor: null, lastStableEventId: null },
+    data: { data: mocks.turns, nextCursor: null, lastStableEventId: null },
     error: undefined,
     isSuccess: enabled && mocks.historyLoaded,
     isFetchedAfterMount: enabled && mocks.historyLoaded,
     refetch: mocks.sessionHistoryRefetch,
   }),
-}));
-
-vi.mock("./useSessionBlocks", () => ({
-  useSessionBlocks: () => [],
 }));
 
 vi.mock("./useSessionQueryInvalidation", () => ({
@@ -111,7 +98,7 @@ vi.mock("./useSessionStreaming", () => ({
     retryResponse: vi.fn(),
     sendMutation: { mutateAsync: mocks.send },
     sendText: vi.fn(),
-    stopResponse: vi.fn(),
+    stopResponse: mocks.stopResponse,
   }),
 }));
 
@@ -131,6 +118,8 @@ export function resetChatSessionMocks() {
   mocks.messageQueueHook.mockClear();
   mocks.timeline.mockClear();
   mocks.isStreaming = false;
+  mocks.turns = [];
+  mocks.stopResponse.mockClear();
   mocks.activeTurn = undefined;
   mocks.activeTurnError = null;
   mocks.historyLoaded = true;

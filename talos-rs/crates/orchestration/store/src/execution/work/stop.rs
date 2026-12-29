@@ -78,16 +78,30 @@ impl SqliteExecutionStore {
         Ok(tx)
     }
 
-    pub async fn agent_delegations(&self, primary: &str) -> TalosResult<Vec<AgentDelegation>> {
+    pub async fn agent_delegations(&self, primary: &str) -> TalosResult<DelegationSnapshot> {
         // A peer may issue several decisions for the same incoming request. Follow
         // only live edges from its current Primary, never siblings of a local Work.
-        type BranchRow = (String, String, String, bool, Option<String>, Option<i64>);
+        // Keep the live list and recent successes in one SQLite snapshot. A missing
+        // branch alone could also mean cancellation, replacement or failure.
+        type BranchRow = (
+            String,
+            String,
+            String,
+            bool,
+            Option<String>,
+            Option<i64>,
+            bool,
+        );
         let rows: Vec<BranchRow> =
             sqlx::query_as(&format!(
                 "WITH RECURSIVE branches AS (
                     SELECT o.operation_id,d.request_id,o.recipient,o.state='pending' AS queued,
                            o.source_offset,s.user_id {PUBLIC_BRANCHES}
                      AND o.state IN ('pending','admitted')
+                 ), completed AS (
+                    SELECT o.operation_id,d.request_id,o.recipient,o.source_offset {PUBLIC_BRANCHES}
+                     AND o.state='completed'
+                    ORDER BY o.source_offset DESC,o.operation_id LIMIT 64
                  ), live AS NOT MATERIALIZED (
                     SELECT o.*,a.user_id,t.active_turn_id,t.kind FROM agent_operations o
                     JOIN agents a ON a.agent_id=o.sender AND NOT a.retired
@@ -121,16 +135,25 @@ impl SqliteExecutionStore {
                     JOIN branches b ON b.operation_id=q.branch AND b.user_id=o.user_id
                     WHERE o.kind='work' AND o.active_turn_id={OPERATION_TURN}
                  )
-                 SELECT b.operation_id,b.request_id,b.recipient,b.queued,w.target_session,w.event_offset
-                 FROM branches b LEFT JOIN waiting w ON w.branch=b.operation_id
-                 ORDER BY b.source_offset,b.operation_id,w.target_session"
+                 SELECT operation_id,request_id,recipient,queued,target_session,event_offset,done FROM (
+                    SELECT b.*,w.target_session,w.event_offset,0 AS done
+                    FROM branches b LEFT JOIN waiting w ON w.branch=b.operation_id
+                    UNION ALL
+                    SELECT operation_id,request_id,recipient,0,source_offset,NULL,NULL,NULL,1 FROM completed
+                 ) ORDER BY source_offset,operation_id,target_session"
             ))
+            .bind(primary)
             .bind(primary)
             .fetch_all(&self.pool)
             .await
             .map_err(database_error)?;
         let mut branches = Vec::<AgentDelegation>::new();
-        for (id, request_id, agent_id, queued, session, offset) in rows {
+        let mut completed_ids = Vec::new();
+        for (id, request_id, agent_id, queued, session, offset, done) in rows {
+            if done {
+                completed_ids.push(id);
+                continue;
+            }
             if branches.last().is_none_or(|b| b.id != id) {
                 branches.push(AgentDelegation {
                     id,
@@ -151,7 +174,10 @@ impl SqliteExecutionStore {
                 }
             }
         }
-        Ok(branches)
+        Ok(DelegationSnapshot {
+            items: branches,
+            completed_ids,
+        })
     }
 
     pub(super) async fn waiting_user_action(

@@ -3,7 +3,7 @@ export { DelegatedActions } from "./DelegatedActions";
 export { AgentDetails } from "./AgentDetails";
 export { AgentEditorDialog } from "./AgentEditorDialog";
 export { AgentSidebar } from "./AgentSidebar";
-export { useAgentProgress } from "./agent-status";
+export { avatarStatus, useAgentProgress } from "./agent-status";
 export { AgentTransferDialog, MoveTeamDialog, TeamCreateDialog } from "./AgentTeamDialogs";
 export { defaultAgentAvatar } from "./avatar-options";
 export { agentPath, teamMembers, useAgent, useAgents, useAgentSummary, useAgentTeams } from "./queries";

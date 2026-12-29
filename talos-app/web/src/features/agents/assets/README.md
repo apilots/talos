@@ -17,3 +17,10 @@ Unmodified source artwork used to identify Agent Providers in the product UI.
 
 Provider marks are separate from user-selected Agent avatars. Original artwork
 is retained; no letter substitutes, recoloring, or generated provider logos.
+
+## Character avatars
+
+`story-characters.webp` and `festival-characters.webp` are original illustrations
+generated for the Agent Team editor. Each is a 1254 × 1254 transparent sheet.
+The frame rectangles and facial anchors in `../avatar-story.ts` use source
+pixels. Keep them in sync when replacing the art.

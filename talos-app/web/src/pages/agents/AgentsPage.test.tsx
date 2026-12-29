@@ -19,7 +19,8 @@ const mocks = vi.hoisted(() => ({
   useAgents: vi.fn(),
 }));
 
-vi.mock("@/features/agents", () => ({
+vi.mock("@/features/agents", async () => ({
+  avatarStatus: (await import("@/features/agents/agent-status")).avatarStatus,
   AgentAvatar: () => null,
   teamMembers: (entries: AppProtocol.AgentSummary[]) => entries,
   AgentSidebar: ({ setQuery }: { setQuery: (query: string) => void }) =>

@@ -415,6 +415,7 @@ impl TalosService {
             AgentAvatar::Preset {
                 shape: enum_value(v.shape)?,
                 color: enum_value(v.color)?,
+                material: v.material.map(enum_value).transpose()?,
             }
         } else {
             AgentAvatar::Image { file_id: v.file_id }
@@ -588,7 +589,12 @@ pub(super) fn presentation(
         ..Default::default()
     };
     match avatar {
-        AgentAvatar::Preset { shape, color } => {
+        AgentAvatar::Preset {
+            shape,
+            color,
+            material,
+        } => {
+            p.material = material.as_ref().map(enum_name).transpose()?;
             p.shape = enum_name(&shape)?;
             p.color = enum_name(&color)?;
         }
