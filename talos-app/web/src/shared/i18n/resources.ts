@@ -701,7 +701,7 @@ export const resources = {
         personalization: "个性化",
         account: "账号",
         appearance: "外观",
-        "mcp-servers": "MCP servers",
+        "mcp-servers": "MCP 服务器",
         "agent-providers": "Agent Provider",
         "web-search": "Web Search",
         browser: "浏览器",

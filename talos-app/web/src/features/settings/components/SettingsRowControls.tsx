@@ -19,7 +19,7 @@ export function SettingsSwitch({
       aria-label={ariaLabel}
       className={cn(
         "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/35",
-        checked ? "border-brand bg-brand" : "border-border bg-secondary",
+        checked ? "border-accent bg-accent" : "border-border bg-surface",
         disabled ? "cursor-not-allowed opacity-45" : "cursor-pointer",
       )}
       disabled={disabled}
@@ -29,8 +29,8 @@ export function SettingsSwitch({
     >
       <span
         className={cn(
-          "pointer-events-none block size-3.5 rounded-full transition-transform",
-          checked ? "translate-x-[18px] bg-primary-foreground" : "translate-x-0.5 bg-muted",
+          "pointer-events-none block size-3.5 rounded-full shadow-sm transition-transform",
+          checked ? "translate-x-[18px] bg-white" : "translate-x-0.5 bg-muted",
         )}
       />
     </button>
