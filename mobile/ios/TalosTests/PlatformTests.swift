@@ -55,8 +55,18 @@ final class PlatformTests: XCTestCase {
     }
 
     @MainActor
-    func testAppPortrait() async {
+    func testProviderArtwork() throws {
         XCTAssertNotNil(UIImage(named: "TalosPortrait"))
+        for (id, name) in [("codex", "ProviderCodex"), ("claude", "ProviderClaude"),
+                           ("pi", "ProviderPi"), ("antigravity", "ProviderAntigravity")] {
+            XCTAssertEqual(ProviderIcon(id: id, size: 24).artwork, name)
+            let light = try XCTUnwrap(UIImage(named: name, in: .main, compatibleWith: .init(userInterfaceStyle: .light)))
+            let dark = try XCTUnwrap(UIImage(named: name, in: .main, compatibleWith: .init(userInterfaceStyle: .dark)))
+            if id == "pi" || id == "codex" {
+                XCTAssertNotEqual(light.pngData(), dark.pngData(), name)
+            }
+        }
+        XCTAssertNil(ProviderIcon(id: "unknown", size: 24).artwork)
     }
 }
 

@@ -199,7 +199,7 @@ struct SessionConversationView: View {
         GeometryReader { geometry in
             ScrollView {
                 VStack(spacing: 12) {
-                    TalosPortrait(size: 67)
+                    ProviderIcon(id: store.provider, size: 67)
                     Text(verbatim: store.project.map { talosLocalized("在 \($0.name) 中开始") } ?? talosLocalized("有什么可以帮你？"))
                         .font(.title3.weight(.semibold)).tracking(-0.45)
                         .multilineTextAlignment(.center)

@@ -160,6 +160,23 @@ final class ReviewTests: XCTestCase {
         }
     }
 
+    func testSessionProviderHeaders() async throws {
+        let names = ["kernel": "Talos", "codex": "Codex", "claude": "Claude Code",
+                     "antigravity": "Antigravity", "pi": "Pi"]
+        for english in [false, true] {
+            let reply = SessionMessage(id: "answer", role: .assistant,
+                                       text: english ? "No build errors found." : "构建日志中没有发现错误。")
+            try await render("providers", english: english) {
+                VStack(alignment: .leading, spacing: 24) {
+                    ForEach(["kernel", "codex", "claude", "antigravity", "pi"], id: \.self) { id in
+                        Transcript(snapshot: .init(messages: [reply]), author: names[id] ?? id,
+                                   providerID: id) { _ in EmptyView() }
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
     func testCompactReplyFooter() async throws {
         for english in [false, true] {
             let answer = SessionMessage(id: "answer", role: .assistant,

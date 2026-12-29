@@ -27,11 +27,22 @@ package struct ProviderIcon: View {
         self.size = size
     }
 
+    // Raster exports of the Web Agent Provider SVGs, including their dark variants.
+    var artwork: String? {
+        switch id {
+        case "codex": "ProviderCodex"
+        case "antigravity": "ProviderAntigravity"
+        case "claude": "ProviderClaude"
+        case "pi": "ProviderPi"
+        default: nil
+        }
+    }
+
     package var body: some View {
         if id == "kernel" {
             TalosPortrait(size: size)
         } else {
-            Image(systemName: "terminal")
+            (artwork.map { Image($0).renderingMode(.original) } ?? Image(systemName: "terminal"))
                 .resizable().scaledToFit().frame(width: size, height: size)
                 .accessibilityHidden(true)
         }
