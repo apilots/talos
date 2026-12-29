@@ -213,6 +213,10 @@ impl ProviderHttpClients {
         };
         ModelHttpRequest {
             request: client.post(url).headers(headers).json(body),
+            tool_definitions: body
+                .get("tools")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len),
             context,
             timeouts: &self.timeouts,
             log_upstream_request_id: self.log_upstream_request_id,
@@ -370,6 +374,7 @@ pub struct ModelHttpContext<'a> {
 /// A prepared model request whose send always records HTTP failure diagnostics.
 pub struct ModelHttpRequest<'a> {
     request: RequestBuilder,
+    tool_definitions: usize,
     context: ModelHttpContext<'a>,
     timeouts: &'a ProviderHttpTimeouts,
     log_upstream_request_id: bool,
@@ -448,6 +453,7 @@ impl ModelHttpRequest<'_> {
                     request_id,
                     diagnostics: Some(ResponseDiagnostics {
                         provider: provider.to_owned(),
+                        tool_definitions: self.tool_definitions,
                         model: model.to_owned(),
                         protocol,
                         stream,
@@ -539,6 +545,7 @@ mod retry_tests;
 
 struct ResponseDiagnostics {
     provider: String,
+    tool_definitions: usize,
     model: String,
     protocol: LlmProtocol,
     stream: bool,
@@ -564,6 +571,10 @@ pub struct ModelHttpResponse {
 }
 
 impl ModelHttpResponse {
+    pub(crate) fn tool_definition_count(&self) -> usize {
+        self.diagnostics.as_ref().map_or(0, |d| d.tool_definitions)
+    }
+
     /// Safe private diagnostic context for errors raised after decoding.
     pub fn request_context(&self) -> String {
         let mut context = self
