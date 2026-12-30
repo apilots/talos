@@ -35,15 +35,18 @@ impl AgentEventSink {
         action: talos_types::PendingUserAction,
         reply: ActionReply,
     ) -> AgentResult<()> {
-        record_event(
-            &self.inner,
-            AgentEventPayload::UserActionRequested(
-                talos_agent_api::AgentPendingInput::UserAction { action },
-            ),
-            EventDelivery::Action(reply),
+        self.record_progress(
+            [AgentEventPayload::UserActionRequested(
+                talos_agent_api::AgentPendingInput::UserAction {
+                    action: action.clone(),
+                },
+            )],
+            Some(LiveAction {
+                action,
+                reply: Some(reply),
+            }),
         )
-        .await?;
-        Ok(())
+        .await
     }
 
     /// Serialize the last in-flight completion with response admission.

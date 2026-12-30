@@ -66,6 +66,31 @@ struct AgentEventPipelineState {
     journal: Option<ExecutionJournal>,
 }
 
+impl AgentEventPipelineState {
+    async fn commit_progress(
+        &mut self,
+        events: &[AgentEvent],
+        reducer: AgentEventReducer,
+    ) -> AgentResult<()> {
+        if !events.is_empty() {
+            if let Some(journal) = &self.journal {
+                journal
+                    .store
+                    .append(
+                        &journal.session,
+                        events.to_vec(),
+                        &reducer.checkpoint(),
+                        None,
+                    )
+                    .await?;
+            }
+        }
+        // Once durable, the whole sequence remains authoritative even if delivery is cancelled.
+        self.reducer = reducer;
+        Ok(())
+    }
+}
+
 struct ExecutionJournal {
     store: Arc<dyn ExecutionEventJournal>,
     session: crate::AgentSessionContext,
@@ -80,6 +105,7 @@ struct AgentEventPipelineInner {
     sink_id: String,
     resume_checkpoint: AgentRunCheckpoint,
     state: Mutex<AgentEventPipelineState>,
+    progress_writer: Mutex<()>,
     reservation_changed: Notify,
 }
 
@@ -132,7 +158,11 @@ impl AgentEventPipeline {
     /// Record one Harness-owned admission or settlement event without placing
     /// it on the progress channel.
     pub async fn record(&self, payload: AgentEventPayload) -> AgentResult<AgentEvent> {
-        record_event(&self.inner, payload, EventDelivery::ReturnOnly).await
+        let mut state = self.inner.unreserved().await;
+        let mut reducer = state.reducer.clone();
+        let event = apply_event(&mut reducer, payload)?;
+        state.reducer = reducer;
+        Ok(event)
     }
 
     /// Commit admission before releasing the existing Provider start/input permit.
@@ -203,20 +233,7 @@ impl AgentEventPipeline {
         let mut state = self.inner.unreserved().await;
         let mut next_reducer = state.reducer.clone();
         let events = next_reducer.close_open_lifecycle(message_status, block_status, now())?;
-        if !events.is_empty() {
-            if let Some(journal) = &state.journal {
-                journal
-                    .store
-                    .append(
-                        &journal.session,
-                        events.clone(),
-                        &next_reducer.checkpoint(),
-                        None,
-                    )
-                    .await?;
-            }
-        }
-        state.reducer = next_reducer;
+        state.commit_progress(&events, next_reducer).await?;
         let sender = state.event_tx.clone();
         let durable = state.journal.is_some();
         drop(state);
@@ -316,6 +333,7 @@ impl AgentEventPipeline {
                 compacting: false,
                 journal: None,
             }),
+            progress_writer: Mutex::new(()),
             reservation_changed: Notify::new(),
         });
         (
@@ -591,16 +609,38 @@ impl AgentEventSink {
         block: &AgentMessageBlockHandle,
         delta: AgentMessageBlockDeltaContent,
     ) -> AgentResult<()> {
+        self.append_deltas(block, [delta]).await
+    }
+
+    /// Commit consecutive text fragments of one block together, retaining each event.
+    pub async fn append_text_deltas(
+        &self,
+        block: &AgentMessageBlockHandle,
+        fragments: Vec<String>,
+    ) -> AgentResult<()> {
+        self.append_deltas(
+            block,
+            fragments
+                .into_iter()
+                .map(AgentMessageBlockDeltaContent::Text),
+        )
+        .await
+    }
+
+    async fn append_deltas(
+        &self,
+        block: &AgentMessageBlockHandle,
+        deltas: impl IntoIterator<Item = AgentMessageBlockDeltaContent>,
+    ) -> AgentResult<()> {
         self.validate_block_handle(block)?;
-        self.emit(AgentEventPayload::MessageBlockDelta(
-            AgentMessageBlockDelta {
+        let payloads = deltas.into_iter().map(|delta| {
+            AgentEventPayload::MessageBlockDelta(AgentMessageBlockDelta {
                 message_id: block.message_id.clone(),
                 block_id: block.block_id.clone(),
                 delta,
-            },
-        ))
-        .await?;
-        Ok(())
+            })
+        });
+        self.record_progress(payloads, None).await
     }
 
     /// Replace the complete content of an open message, including clearing all blocks.
@@ -688,13 +728,48 @@ impl AgentEventSink {
 
     /// Publish a cumulative metrics snapshot.
     pub async fn update_metrics(&self, metrics: AgentRunMetrics) -> AgentResult<()> {
-        self.emit(AgentEventPayload::MetricsUpdated(metrics))
-            .await?;
-        Ok(())
+        self.emit(AgentEventPayload::MetricsUpdated(metrics)).await
     }
 
-    async fn emit(&self, payload: AgentEventPayload) -> AgentResult<AgentEvent> {
-        record_event(&self.inner, payload, EventDelivery::Progress).await
+    async fn emit(&self, payload: AgentEventPayload) -> AgentResult<()> {
+        self.record_progress([payload], None).await
+    }
+
+    async fn record_progress(
+        &self,
+        payloads: impl IntoIterator<Item = AgentEventPayload>,
+        action: Option<LiveAction>,
+    ) -> AgentResult<()> {
+        // Keep cloned publishers in commit order without holding the reducer while sending.
+        let _writer = self.inner.progress_writer.lock().await;
+        let mut state = self.inner.unreserved().await;
+        let mut reducer = state.reducer.clone();
+        let events = payloads
+            .into_iter()
+            .map(|payload| apply_event(&mut reducer, payload))
+            .collect::<AgentResult<Vec<_>>>()?;
+        if action.is_some() && state.live_action.is_some() {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "A live action is already pending",
+            ));
+        }
+        state.commit_progress(&events, reducer).await?;
+        if let Some(action) = action {
+            state.live_action = Some(action);
+        }
+        let sender = state.event_tx.clone();
+        let durable = state.journal.is_some();
+        drop(state);
+        for event in events {
+            if sender.send(event).await.is_err() && !durable {
+                return Err(TalosError::new(
+                    ErrorCode::InternalError,
+                    "Agent progress event receiver was closed",
+                ));
+            }
+        }
+        Ok(())
     }
 
     async fn identity(&self) -> AgentTurnRef {
@@ -722,12 +797,6 @@ impl AgentEventSink {
     }
 }
 
-enum EventDelivery {
-    Action(ActionReply),
-    Progress,
-    ReturnOnly,
-}
-
 #[derive(Clone, Copy)]
 enum ReservationDisposition {
     #[cfg(test)]
@@ -735,65 +804,17 @@ enum ReservationDisposition {
     Abort,
 }
 
-async fn record_event(
-    inner: &Arc<AgentEventPipelineInner>,
+fn apply_event(
+    reducer: &mut AgentEventReducer,
     payload: AgentEventPayload,
-    delivery: EventDelivery,
 ) -> AgentResult<AgentEvent> {
-    let mut state = inner.unreserved().await;
     let event = AgentEvent {
-        identity: state.reducer.identity().clone(),
-        sequence: state.reducer.next_sequence(),
+        identity: reducer.identity().clone(),
+        sequence: reducer.next_sequence(),
         occurred_at: now(),
         payload,
     };
-    let mut next_reducer = state.reducer.clone();
-    next_reducer.apply(event.clone())?;
-    if matches!(delivery, EventDelivery::Action(_)) && state.live_action.is_some() {
-        return Err(TalosError::new(
-            ErrorCode::Conflict,
-            "A live action is already pending",
-        ));
-    }
-    if !matches!(delivery, EventDelivery::ReturnOnly) {
-        if let Some(journal) = &state.journal {
-            journal
-                .store
-                .append(
-                    &journal.session,
-                    vec![event.clone()],
-                    &next_reducer.checkpoint(),
-                    None,
-                )
-                .await?;
-        }
-    }
-    if let (
-        EventDelivery::Action(reply),
-        AgentEventPayload::UserActionRequested(talos_agent_api::AgentPendingInput::UserAction {
-            action,
-        }),
-    ) = (&delivery, &event.payload)
-    {
-        state.live_action = Some(LiveAction {
-            action: action.clone(),
-            reply: Some(reply.clone()),
-        });
-    }
-    // Once durable, this sequence must remain authoritative even if delivery is cancelled.
-    state.reducer = next_reducer;
-    let sender = state.event_tx.clone();
-    let durable = state.journal.is_some();
-    drop(state);
-    if !matches!(delivery, EventDelivery::ReturnOnly)
-        && sender.send(event.clone()).await.is_err()
-        && !durable
-    {
-        return Err(TalosError::new(
-            ErrorCode::InternalError,
-            "Agent progress event receiver was closed",
-        ));
-    }
+    reducer.apply(event.clone())?;
     Ok(event)
 }
 

@@ -51,6 +51,60 @@ async fn bootstrap_warning_keeps_its_kind_without_exposing_server_paths() {
     );
 }
 
+#[test]
+fn ready_text_respects_byte_block_and_input_boundaries() {
+    let key = KernelStreamItemKey {
+        round: Some(1),
+        local_id: "answer".into(),
+    };
+    let other = KernelStreamItemKey {
+        round: Some(2),
+        ..key.clone()
+    };
+    let text = |key: &KernelStreamItemKey| {
+        AgentKernelEventPayload::AssistantTextDelta(AssistantTextDeltaStreamData {
+            item_key: key.clone(),
+            delta: "文".into(),
+        })
+    };
+    let (ack, _) = tokio::sync::mpsc::channel(1);
+    let mut ready = [
+        AgentKernelEventPayload::ThinkingDelta(
+            serde_json::from_value(serde_json::json!({
+                "delta": "ought", "source": "provider", "stage": "model_reasoning", "round": 1
+            }))
+            .unwrap(),
+        ),
+        text(&key),
+        text(&other),
+        AgentKernelEventPayload::SteeringBoundary(ack),
+        text(&other),
+    ]
+    .into_iter()
+    .map(AgentKernelEvent::new)
+    .peekable();
+    assert_eq!(
+        text_fragments("th".into(), None, &mut ready),
+        ["th", "ought"]
+    );
+    // The next three-byte fragment must stay available for the following batch.
+    let full = "x".repeat(MAX_BATCH_TEXT_BYTES - 2);
+    assert_eq!(text_fragments(full, Some(&key), &mut ready).len(), 1);
+    assert_eq!(
+        text_fragments("中".into(), Some(&key), &mut ready),
+        ["中", "文"]
+    );
+    assert_eq!(
+        text_fragments("另".into(), Some(&other), &mut ready),
+        ["另", "文"]
+    );
+    assert!(matches!(
+        ready.next().unwrap().payload,
+        AgentKernelEventPayload::SteeringBoundary(_)
+    ));
+    assert_eq!(ready.len(), 1);
+}
+
 #[tokio::test]
 async fn assistant_kernel_lifecycle_maps_to_one_canonical_agent_block() {
     let (pipeline, sink, _events) =
