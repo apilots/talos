@@ -16,7 +16,7 @@ export function AgentSidebarRow({ agent, active, selectedStatus, computerAvailab
   const status = useAgentActivityStatus(agent.conversationSessionId);
   const timestamp = agent.activity ? agent.activity.lastActivityAt * 1000 : undefined;
   return <button aria-current={active ? "page" : undefined} className={`agent-list-row ${active ? "is-active" : ""}`} onClick={() => onSelect(agent.agentRef)} ref={interaction} type="button">
-    <AgentAvatar interactionRef={interaction} avatar={agent.metadata?.avatar ?? defaultAgentAvatar} className="!size-9" nodeId={agent.agentRef.nodeId} status={avatarStatus(agent, status, computerAvailable, selectedStatus)} />
+    <AgentAvatar interactive="live" interactionRef={interaction} avatar={agent.metadata?.avatar ?? defaultAgentAvatar} className="!size-9" nodeId={agent.agentRef.nodeId} status={avatarStatus(agent, status, computerAvailable, selectedStatus)} />
     <span className="min-w-0 flex-1">
       <span className="flex items-baseline gap-1.5">
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{agent.name}</span>

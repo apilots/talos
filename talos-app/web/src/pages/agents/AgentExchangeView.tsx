@@ -100,7 +100,7 @@ function ExchangeMessages({ active, sessionId, contact, source, peer }: {
       return <li key={index} aria-label={name} className={cn("flex items-start gap-2.5",
         fromPeer ? "flex-row-reverse pl-5 sm:pl-10" : "pr-5 sm:pr-10", startsGroup ? "mt-5 first:mt-0" : "mt-1.5")}>
         <div className="size-10 shrink-0">
-          {startsGroup && <AgentAvatar avatar={member?.metadata?.avatar ?? defaultAgentAvatar} nodeId={nodeId} className="!size-full [&_.agent-avatar-object]:brightness-110 [&_.agent-avatar-object]:saturate-150" />}
+          {startsGroup && <AgentAvatar interactive="live" avatar={member?.metadata?.avatar ?? defaultAgentAvatar} nodeId={nodeId} className="!size-full [&_.agent-avatar-object]:brightness-110 [&_.agent-avatar-object]:saturate-150" />}
         </div>
         <div className={cn("flex min-w-0 flex-col gap-1.5", fromPeer ? "items-end" : "items-start")}>
           {startsGroup && <span className="max-w-full truncate px-1 text-sm font-semibold text-muted">{name}</span>}
