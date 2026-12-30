@@ -125,7 +125,7 @@ struct TeamMemberRow<Destination: View>: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            TeamAvatar(member: member, size: 50, interactive: true)
+            TeamAvatar(member: member, size: 48, interactive: true)
             NavigationLink(destination: destination) {
                 summary.padding(.leading, 12).padding(.vertical, 8)
                     .frame(minHeight: 74).contentShape(Rectangle())
