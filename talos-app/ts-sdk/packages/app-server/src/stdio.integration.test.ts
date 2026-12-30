@@ -3,10 +3,7 @@ import type { AppProtocol } from "@talos/sdk-core";
 
 import { StdioAppServerClient } from "./stdio";
 
-const runIntegration = process.env.TALOS_TS_APP_SERVER_INTEGRATION === "1";
-const describeIntegration = runIntegration ? describe : describe.skip;
-
-describeIntegration("StdioAppServerClient integration", () => {
+describe("StdioAppServerClient integration", () => {
   const clients: StdioAppServerClient[] = [];
 
   afterEach(async () => {
@@ -15,9 +12,12 @@ describeIntegration("StdioAppServerClient integration", () => {
   });
 
   it("creates a session, starts a turn, and receives app-server events", async () => {
+    const { TALOS_E2E_APP_SERVER_BIN: command, TALOS_HOME: cwd } = process.env;
+    if (!command || !cwd || process.env.TALOS_E2E_CASE_ID !== "09_app_server/sdk_stdio") {
+      throw new Error("Run pnpm test:integration to prepare the isolated app-server and model.");
+    }
     const client = new StdioAppServerClient({
-      command: process.env.TALOS_APP_SERVER_BIN ?? "app-server",
-      cwd: process.env.TALOS_APP_SERVER_CWD,
+      command, cwd,
       clientName: "talos-ts-sdk-integration",
       clientVersion: "0.1.5",
     });
@@ -67,7 +67,12 @@ describeIntegration("StdioAppServerClient integration", () => {
 
     await expect(client.closeSessionById(sessionId)).resolves.toEqual({ success: true });
     expect(events.some((event) => event.event.type === "agent" && event.event.data.payload.type === "turnStarted")).toBe(true);
-    expect(events.some((event) => event.event.type === "agent" && event.event.data.payload.type === "messageBlockDelta")).toBe(true);
+    const text = events.flatMap(({ event }) => {
+      if (event.type !== "agent" || event.data.payload.type !== "messageBlockDelta") return [];
+      const { delta } = event.data.payload.data;
+      return delta.type === "text" ? [delta.data] : [];
+    }).join("");
+    expect(text).toContain("ts-sdk-app-server-ok");
   }, 120_000);
 });
 
