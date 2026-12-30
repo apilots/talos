@@ -23,7 +23,7 @@ import type * as AppProtocol from "./generated/app-protocol";
 import { createTrajectoryClient } from "./trajectory";
 import { listAllComputersAgents, type ListAllComputersAgentsOptions } from "./all-computers-agents";
 import {
-  listAllComputersProjects,
+  readLocalComputer, listAllComputersProjects,
   listAllComputersSessions,
   type ListAllComputersProjectsOptions,
   type ListAllComputersSessionsOptions,
@@ -406,14 +406,12 @@ export class TalosClient {
       }),
   };
 
-  private readonly computerRpc = createComputerRpc(this.httpCall);
-
   computers = {
-    ...this.computerRpc,
+    ...createComputerRpc(this.httpCall),
     list: (request: AppProtocol.ComputerListRequest = {}, signal?: AbortSignal) =>
       this.httpCall("computer/list", request, signal),
-    read: (request: GatewayRpcMethodMap["computer/read"]["params"], signal?: AbortSignal) =>
-      this.httpCall("computer/read", request, signal),
+    read: (request: GatewayRpcMethodMap["computer/read"]["params"], signal?: AbortSignal): Promise<AppProtocol.NodeInfo> =>
+      request.nodeId === "local" ? readLocalComputer(this.computers.list, signal) : this.httpCall("computer/read", request, signal),
   };
 
   private readonly projectRpc = createProjectRpc(this.httpCall);

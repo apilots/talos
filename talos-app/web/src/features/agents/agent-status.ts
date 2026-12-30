@@ -1,5 +1,5 @@
 import { useDelegations } from "./useDelegations";
-import { primaryProgress } from "@/features/chat";
+import { usePendingInterrupts, currentSessionTurn, deriveSessionExecution, primaryProgress, useConnectionKey, type SessionExecutionState } from "@/features/chat";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useActiveTurnQuery, useSessionHistoryQuery, useSessionQuery } from "../chat/hooks/useChatQueries";
 import type { AppProtocol } from "@talos/sdk-core";
@@ -24,43 +24,10 @@ export function avatarStatus(
   return team ?? live;
 }
 
-function hasRunningTool(stream?: StreamSessionState): boolean {
-  if (!stream) return false;
-  return stream.blocks.some((block) => {
-    if (block.kind === "tool") return block.status === "running";
-    if (block.kind !== "timeline") return false;
-    return block.items.some(
-      (item) => item.kind === "tool_call" && (item.status === "running" || item.status === "queued"),
-    );
-  });
-}
-
-/** Derive accessible Agent activity from existing live stream and active turn state. */
-export function deriveAgentActivityStatus({
-  stream,
-  activeTurn: snapshot,
-  hasActiveWork = false,
-}: {
-  stream?: StreamSessionState;
-  activeTurn?: AppProtocol.ActiveTurnSnapshot | null;
-  hasActiveWork?: boolean;
-}): AgentActivityStatus {
-  // A delayed snapshot must not revive an already settled turn or mask newer stream events.
-  const activeTurn = snapshot && snapshot.lastEventSeq > (stream?.lastEventSeq ?? -1)
-    ? snapshot : undefined;
-  if (
-    stream?.pendingUserAction?.state === "pending" ||
-    activeTurn?.state === "waitingForInput" ||
-    activeTurn?.pendingInput?.type === "userAction"
-  ) {
-    return "waiting";
-  }
-
-  if (stream?.connectionState === "cancelling" || activeTurn?.state === "cancelling" || activeTurn?.cancellationRequested) return "paused";
-  if (stream?.connectionState === "reconnecting" || (stream?.connectionState === "awaiting" && stream.retryOfMessageId)) return "retrying";
-  const streaming = Boolean(stream?.isStreaming || stream?.connectionState === "awaiting");
-  if (streaming || activeTurn) return hasRunningTool(stream) ? "working" : "thinking";
-  return hasActiveWork ? "working" : "idle";
+// Terminal reactions are transient. Loading history must never replay them.
+function avatarActivity(phase: SessionExecutionState["phase"] | "collaborating", outcome?: StreamSessionState["lastOutcome"]): AgentActivityStatus {
+  if (phase === "cancelling") return "paused";
+  return phase === "idle" && outcome ? outcome.status : phase;
 }
 
 const celebrationMs = 2600;
@@ -82,24 +49,13 @@ function useLiveOutcome(sessionId: string | null | undefined, outcome: StreamSes
     const timer = window.setTimeout(() => setShown(undefined), outcome.status === "failed" ? 6000 : celebrationMs);
     return () => window.clearTimeout(timer);
   }, [sessionId, outcome]);
-  return shown === outcome ? shown?.status : undefined;
+  return shown === outcome ? shown : undefined;
 }
 
-export function useAgentActivityStatus(
-  sessionId?: string | null,
-  options?: {
-    activeTurn?: AppProtocol.ActiveTurnSnapshot | null;
-    hasActiveWork?: boolean;
-  },
-): AgentActivityStatus {
-  const stream = useAppStore((state) => (sessionId ? state.streams[sessionId] : undefined));
+export function useAgentActivityStatus(sessionId?: string | null): AgentActivityStatus {
+  const stream = useAppStore(state => sessionId ? state.streams[sessionId] : undefined);
   const outcome = useLiveOutcome(sessionId, stream?.lastOutcome);
-  const status = deriveAgentActivityStatus({
-    stream,
-    activeTurn: options?.activeTurn,
-    hasActiveWork: options?.hasActiveWork,
-  });
-  return status === "idle" && outcome ? outcome : status;
+  return avatarActivity(deriveSessionExecution({ stream }).phase, outcome);
 }
 
 type Delegations = Extract<AppProtocol.SessionActivityResponse, { type: "delegations" }>;
@@ -152,27 +108,39 @@ export function useAgentProgress(sessionId?: string, agent?: AppProtocol.AgentRe
   const delegations = useDelegations(primary?.nodeId ?? "", primary?.id ?? "",
     [...progress.work.values()].map(entry => entry.id));
   const branches = delegations.branches;
-  const items = branches.isSuccess ? branches.data.items : [];
+  const snapshot = branches.isSuccess && branches.isFetchedAfterMount ? branches.data : undefined;
+  const items = snapshot?.items.filter(item => !progress.settled.has(item.requestId)) ?? [];
   const waiting = items.filter(item => item.waitingSessionIds?.length);
-  const completed = useMemberCompletions(primary?.id,
-    branches.isSuccess && branches.isFetchedAfterMount ? branches.data : undefined);
+  const completed = useMemberCompletions(primary?.id, snapshot);
   // Chat owns the request. Observe only fresh results while its timeline reconnects.
   const turn = useActiveTurnQuery(sessionId ?? "", false);
-  const snapshot = turn.isSuccess && turn.isFetchedAfterMount ? turn.data.activeTurn : null;
-  const activity = useAgentActivityStatus(sessionId, {
-    activeTurn: snapshot && snapshot.identity.sessionId === sessionId &&
-      !data?.data.some(item => item.identity.turnId === snapshot.identity.turnId) ? snapshot : null,
+  const stream = useAppStore(state => sessionId ? state.streams[sessionId] : undefined);
+  const outcome = useLiveOutcome(sessionId, stream?.lastOutcome);
+  const interrupts = usePendingInterrupts(useConnectionKey(), sessionId ?? "");
+  const activeTurn = sessionId && turn.isSuccess && turn.isFetchedAfterMount
+    ? currentSessionTurn(sessionId, stream, data, turn.data.activeTurn) : undefined;
+  // Live branches can outlast the history page containing their handoff.
+  const requests = new Map<string, AppProtocol.AgentDelegation[]>();
+  for (const id of progress.work.keys()) requests.set(id, []);
+  for (const item of items) {
+    const branches = requests.get(item.requestId);
+    if (branches) branches.push(item);
+    else requests.set(item.requestId, [item]);
+  }
+  const execution = deriveSessionExecution({
+    stream, activeTurn, interrupts,
+    background: { requests, waiting: waiting.length > 0 },
   });
-  const { status, members } = teamActivity(activity, progress.work.size > 0, items);
+  const phase = execution.phase === "idle" ? execution.background ?? "idle" : execution.phase;
+  const status = avatarActivity(phase, outcome);
+  const members = memberActivity(items);
   for (const id of completed) {
     if (!members.has(id) && id !== agent?.agentId) members.set(id, "completed");
   }
-  const delegatedRequestId = data?.nextCursor && branches.isFetchedAfterMount
-    ? items.filter(item => !progress.settled.has(item.requestId)).at(-1)?.requestId : undefined;
-  return { ...progress, delegations, delegatedRequestId, waiting, members, status };
+  return { ...progress, requests, delegations, waiting, members, status, execution };
 }
 
-export function teamActivity(activity: AgentActivityStatus, outstanding: boolean, branches: AppProtocol.AgentDelegation[]) {
+export function memberActivity(branches: AppProtocol.AgentDelegation[]) {
   const members = new Map<string, AgentActivityStatus>();
   for (const branch of branches) {
     const previous = members.get(branch.agentId);
@@ -180,8 +148,5 @@ export function teamActivity(activity: AgentActivityStatus, outstanding: boolean
     else if (previous !== "waiting" && !branch.queued) members.set(branch.agentId, "working");
     else if (!previous) members.set(branch.agentId, "queued");
   }
-  const busy = outstanding || members.size > 0;
-  const status: AgentActivityStatus = branches.some(branch => branch.waitingSessionIds?.length) ? "waiting"
-    : busy && (activity === "idle" || activity === "completed" || activity === "failed") ? "collaborating" : activity;
-  return { status, members };
+  return members;
 }

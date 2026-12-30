@@ -4,12 +4,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import "@/shared/i18n/setup";
 import { useAppStore } from "@/shared/store/app-store";
 import { applyStreamEvent } from "../chat/stream-events";
-import { activeTurn, turnCompleted } from "../chat/__tests__/streaming-fixtures";
+import { pendingUserAction, turnCompleted } from "../chat/__tests__/streaming-fixtures";
 import { AgentAvatarEditor } from "./AgentAvatarEditor";
 import { pose, transition } from "./avatar-motion";
 import { defaultAgentAvatar } from "./avatar-options";
 import { AgentSidebarRow } from "./AgentSidebarRow";
-import { avatarStatus, deriveAgentActivityStatus, teamActivity } from "./agent-status";
+import { avatarStatus, memberActivity } from "./agent-status";
 import type { AppProtocol } from "@talos/sdk-core";
 
 const agent: AppProtocol.AgentSummary = { activity: null, conversationSessionId: "session-1", agentRef: { nodeId: "computer-1", agentId: "agent-1" }, name: "Agent name", enabled: true, providerKind: "kernel", definitionRevision: 1, system: false, metadata: null, available: true };
@@ -49,6 +49,8 @@ it("renders accessible thinking, working, and waiting avatar status from live st
   function update(stream: ReturnType<typeof useAppStore.getState>["streams"][string]) {
     act(() => { useAppStore.setState({ streams: { "session-1": stream } }); });
   }
+  update({ isStreaming: true, connectionState: "reconnecting", blocks: [] });
+  expect(screen.getByRole("status", { name: "Retrying" })).toBeTruthy();
   update({ isStreaming: true, connectionState: "awaiting", blocks: [] });
   expect(screen.getByRole("status", { name: "Thinking" }).getAttribute("data-status")).toBe("thinking");
   update({
@@ -59,54 +61,19 @@ it("renders accessible thinking, working, and waiting avatar status from live st
     }],
   });
   expect(screen.getByRole("status", { name: "Working" }).getAttribute("data-status")).toBe("working");
-  update({
-    isStreaming: true, blocks: [],
-    pendingUserAction: {
-      actionId: "a1", turnId: "turn-1", state: "pending",
-      action: { type: "askUser", prompt: "Confirm?", options: [] },
-    } as never,
-  });
+  update({ isStreaming: true, blocks: [], pendingUserAction: pendingUserAction() });
   expect(screen.getByRole("status", { name: "Waiting for your reply" }).getAttribute("data-status")).toBe("waiting");
+  update({ isStreaming: true, blocks: [], pendingUserAction: pendingUserAction({ state: "resuming" }) });
+  expect(screen.getByRole("status", { name: "Thinking" })).toBeTruthy();
 });
 
-it("prioritizes waiting over thinking, working, and idle", () => {
-  expect(deriveAgentActivityStatus({
-    stream: { isStreaming: true, blocks: [], pendingUserAction: { actionId: "a1", turnId: "t1", state: "pending" } as never },
-    hasActiveWork: true,
-  })).toBe("waiting");
-  expect(deriveAgentActivityStatus({
-    stream: { isStreaming: true, blocks: [] },
-    hasActiveWork: true,
-  })).toBe("thinking");
-  expect(deriveAgentActivityStatus({ hasActiveWork: true })).toBe("working");
-  expect(deriveAgentActivityStatus({})).toBe("idle");
-  expect(deriveAgentActivityStatus({stream: { isStreaming: true, connectionState: "reconnecting", blocks: [] }})).toBe("retrying");
-  expect(deriveAgentActivityStatus({stream: { isStreaming: true, connectionState: "cancelling", blocks: [] }})).toBe("paused");
-});
-
-it("uses a fresh active turn until the live stream catches up", () => {
-  const snapshot = activeTurn({ state: "waitingForInput", lastEventSeq: 8 });
-  expect(deriveAgentActivityStatus({ activeTurn: snapshot })).toBe("waiting");
-  expect(deriveAgentActivityStatus({ activeTurn: activeTurn({ state: "cancelling" }) })).toBe("paused");
-  expect(deriveAgentActivityStatus({
-    activeTurn: snapshot, stream: { isStreaming: true, blocks: [], lastEventSeq: 9 },
-  })).toBe("thinking");
-  expect(deriveAgentActivityStatus({
-    activeTurn: snapshot, stream: { isStreaming: false, blocks: [], lastEventSeq: 10 },
-  })).toBe("idle");
-});
-
-it("keeps the leader busy until work settles and prioritizes delegated requests for input", () => {
+it("prioritizes delegated requests for input over running and queued siblings", () => {
   const queued = { id: "1", agentId: "maker", requestId: "a", queued: true };
   const running = { ...queued, id: "2", queued: false };
   const waiting = { ...running, id: "3", waitingSessionIds: ["work"] };
-  expect(teamActivity("completed", true, []).status).toBe("collaborating");
-  expect(teamActivity("completed", false, []).status).toBe("completed");
-  expect(teamActivity("idle", false, [queued]).members.get("maker")).toBe("queued");
-  expect(teamActivity("idle", false, [running, queued]).members.get("maker")).toBe("working");
-  const team = teamActivity("thinking", true, [waiting, running, queued]);
-  expect(team.status).toBe("waiting");
-  expect(team.members.get("maker")).toBe("waiting");
+  expect(memberActivity([queued]).get("maker")).toBe("queued");
+  expect(memberActivity([running, queued]).get("maker")).toBe("working");
+  expect(memberActivity([waiting, running, queued]).get("maker")).toBe("waiting");
   expect(avatarStatus(agent, "working", true, "queued")).toBe("working");
   expect(avatarStatus(agent, "thinking", true, "completed")).toBe("thinking");
   expect(avatarStatus(agent, "idle", true, "completed")).toBe("completed");

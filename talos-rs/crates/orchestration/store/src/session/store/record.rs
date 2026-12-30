@@ -77,7 +77,7 @@ pub(super) const HYDRATED_SESSION_SELECT: &str = "sessions.session_key, sessions
         SELECT COUNT(*) FROM timeline t
          WHERE t.session_id=sessions.session_key AND t.generation=sessions.generation
            AND json_extract(t.notice_json,'$.notice.content.type')='primaryOutcome'
-           AND json_extract(t.notice_json,'$.notice.content.data.kind')='reply'
+           AND json_extract(t.notice_json,'$.notice.content.data.kind') <> 'failed'
            AND COALESCE(json_extract(t.notice_json,'$.notice.content.data.text'),'')<>''
     ) ELSE 0 END AS live_message_count,
     (SELECT json_extract(e.settlement_json, '$.metrics.context')

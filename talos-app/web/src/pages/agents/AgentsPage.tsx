@@ -123,7 +123,7 @@ function AgentsWorkspace() {
           members={allListed} origin={[team?.name, computer?.displayName].filter(Boolean).join(" · ")} onSelect={select}>
           <header className="agent-conversation-header"><button aria-controls={wide ? "agent-details" : undefined} aria-expanded={detailsOpen} aria-haspopup={wide ? undefined : "dialog"} className="agent-name-pill" onClick={() => setDetailsOpen(open => !open)} ref={detailsTrigger} type="button"><AgentAvatar status={progress.status} avatar={agent.metadata?.avatar ?? defaultAgentAvatar} className="!size-6" nodeId={agent.agentRef.nodeId} interactionRef={detailsTrigger} /><span className="truncate font-medium">{agent.name}</span><ChevronRight aria-hidden className="agent-name-chevron" size={14} /></button><button className="agent-control absolute left-2 md:hidden" onClick={() => openTeam(team)} type="button" aria-label={t("back")}><ArrowLeft aria-hidden size={16} /></button></header>
           {detail.error ? <p role="alert" className="px-6 py-2 text-xs text-danger">{userVisibleErrorMessage(detail.error, t("loadFailed"))}</p> : null}
-          {sessionId ? <AgentConversation delegatedRequestId={progress.delegatedRequestId} waiting={progress.waiting} agent={agent} executionAvailable={available} sessionId={sessionId} />
+          {sessionId ? <AgentConversation waiting={progress.waiting} agent={agent} executionAvailable={available} sessionId={sessionId} />
             : <p className="flex flex-1 items-center justify-center p-8 text-center text-sm text-muted">{t("conversationNotCreated")}</p>}
         </AgentExchangeView></div>{wide ? <aside aria-hidden={!detailsOpen} inert={!detailsOpen} aria-label={t("details")} className="agents-details" id="agent-details" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); closeDetails(); } }} ref={detailsPanel}><div className="agents-details-inner">{panelActions}{detailContent}</div></aside> : null}
         {!wide && detailsOpen ? <DetailsDialog trigger={detailsTrigger} onClose={closeDetails} title={agent.name}>{panelActions}{detailContent}</DetailsDialog> : null}
@@ -141,7 +141,7 @@ function AgentsWorkspace() {
     {moveTeamOpen && agent ? <MoveTeamDialog agent={agent} onClose={() => setMoveTeamOpen(false)} onDone={() => setMoveTeamOpen(false)} teams={teams} /> : null}
   </div>;
 }
-function AgentConversation({ agent, sessionId, executionAvailable, waiting, delegatedRequestId }: { delegatedRequestId?: string; waiting: AppProtocol.AgentDelegation[]; agent: AppProtocol.AgentSummary; sessionId: string; executionAvailable: boolean }) {
+function AgentConversation({ agent, sessionId, executionAvailable, waiting }: { waiting: AppProtocol.AgentDelegation[]; agent: AppProtocol.AgentSummary; sessionId: string; executionAvailable: boolean }) {
   const { t } = useTranslation("agents");
   const scope = useProductScope();
   const cache = useQueryClient();
@@ -175,7 +175,7 @@ function AgentConversation({ agent, sessionId, executionAvailable, waiting, dele
   if (session.error) return <p role="alert" className="p-6 text-sm text-danger">{userVisibleErrorMessage(session.error, t("sessionsFailed"))}</p>;
   if (!session.data) return <p className="p-6 text-xs text-muted">{t("loading")}</p>;
   if (!matchesAgent) return <p role="alert" className="p-6 text-sm text-danger">{t("bindingMismatch")}</p>;
-  return <ChatSessionContent delegatedRequestId={delegatedRequestId} delegatedActions={session.data.sessionKind === "primary" && <DelegatedActions nodeId={nodeId} waiting={waiting} />} composerPlaceholder={t("messageAgent", { name: agent.name })} agentRef={agent.agentRef} executionAvailable={executionAvailable} sessionId={sessionId} />;
+  return <ChatSessionContent delegatedActions={session.data.sessionKind === "primary" && <DelegatedActions nodeId={nodeId} waiting={waiting} />} composerPlaceholder={t("messageAgent", { name: agent.name })} agentRef={agent.agentRef} executionAvailable={executionAvailable} sessionId={sessionId} />;
 }
 function DetailsDialog({ children, onClose, title, trigger }: { children: React.ReactNode; onClose: () => void; title: string; trigger: RefObject<HTMLButtonElement | null> }) {
   const restore = useDialogFocusReturn(trigger);

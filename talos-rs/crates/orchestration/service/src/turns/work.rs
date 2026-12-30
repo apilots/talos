@@ -56,8 +56,26 @@ fn outcome(kind: Kind, text: Option<String>) -> Notice {
     }
 }
 
-fn primary_effect(decision: Result<Decision, &'static str>, peer: bool) -> (Notice, Vec<Action>) {
-    let actions = match decision {
+fn failed_effect(reason: &'static str, peer: bool) -> (Notice, Vec<Action>) {
+    let mut failed = outcome(Kind::Failed, None);
+    failed.error =
+        Some(TalosError::new(talos_error::ErrorCode::InvalidRequest, reason).to_api_error());
+    (
+        failed,
+        if peer {
+            vec![Action::Fail(reason)]
+        } else {
+            vec![]
+        },
+    )
+}
+
+fn primary_effect(
+    decision: Result<Decision, &'static str>,
+    peer: bool,
+    direct: bool,
+) -> (Notice, Vec<Action>) {
+    let (text, actions) = match decision {
         Ok(Decision::Reply { text, file_ids, .. }) => {
             return if peer {
                 (
@@ -70,61 +88,67 @@ fn primary_effect(decision: Result<Decision, &'static str>, peer: bool) -> (Noti
                 (answer, vec![])
             }
         }
-        Ok(Decision::Assign { tasks }) => tasks
-            .into_iter()
-            .map(|t| Action::Assign {
-                title: t
-                    .title
-                    .as_deref()
-                    .and_then(talos_types::normalize_session_title),
-                objective: t.objective,
-                file_ids: t.file_ids,
-                project: t.project_id,
-            })
-            .collect(),
-        Ok(Decision::Continue { tasks }) => tasks
-            .into_iter()
-            .map(|t| Action::Continue {
-                work: t.work_id,
-                revision: t.revision,
-                objective: t.objective,
-                file_ids: t.file_ids,
-            })
-            .collect(),
-        Ok(Decision::Message { requests }) => requests
-            .into_iter()
-            .map(|m| Action::Send {
-                recipient: m.agent_id,
-                text: m.text,
-                file_ids: m.file_ids,
-                review: m.review.map(|r| (r.work_id, r.revision)),
-                purpose: match m.purpose {
-                    Purpose::Request => "request",
-                    Purpose::Clarification => "clarification",
-                    Purpose::Answer => "answer",
-                    Purpose::Update => "update",
-                },
-            })
-            .collect(),
-        Err(reason) => {
-            let mut failed = outcome(Kind::Failed, None);
-            failed.error = Some(
-                TalosError::new(talos_error::ErrorCode::InvalidRequest, reason).to_api_error(),
-            );
-            return (
-                failed,
-                if peer {
-                    vec![Action::Fail(reason)]
-                } else {
-                    vec![]
-                },
-            );
-        }
+        Ok(Decision::Assign { tasks, text }) => (
+            text,
+            tasks
+                .into_iter()
+                .map(|t| Action::Assign {
+                    title: t
+                        .title
+                        .as_deref()
+                        .and_then(talos_types::normalize_session_title),
+                    objective: t.objective,
+                    file_ids: t.file_ids,
+                    project: t.project_id,
+                })
+                .collect(),
+        ),
+        Ok(Decision::Continue { tasks, text }) => (
+            text,
+            tasks
+                .into_iter()
+                .map(|t| Action::Continue {
+                    work: t.work_id,
+                    revision: t.revision,
+                    objective: t.objective,
+                    file_ids: t.file_ids,
+                })
+                .collect(),
+        ),
+        Ok(Decision::Message { requests, text }) => (
+            text,
+            requests
+                .into_iter()
+                .map(|m| Action::Send {
+                    recipient: m.agent_id,
+                    text: m.text,
+                    file_ids: m.file_ids,
+                    review: m.review.map(|r| (r.work_id, r.revision)),
+                    purpose: match m.purpose {
+                        Purpose::Request => "request",
+                        Purpose::Clarification => "clarification",
+                        Purpose::Answer => "answer",
+                        Purpose::Update => "update",
+                    },
+                })
+                .collect(),
+        ),
+        Err(reason) => return failed_effect(reason, peer),
     };
-    (
-        outcome(if peer { Kind::Activity } else { Kind::Handoff }, None),
-        actions,
-    )
+    // Only a direct handoff publishes the top-level model text. Returns can
+    // start more Work without acknowledging the same user message again.
+    if peer {
+        return (outcome(Kind::Activity, None), actions);
+    }
+    let acknowledgement = if direct {
+        let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
+            return failed_effect("Missing public acknowledgement.", false);
+        };
+        Some(text)
+    } else {
+        None
+    };
+    (outcome(Kind::Handoff, acknowledgement), actions)
 }
 
 impl TurnService {
@@ -146,7 +170,9 @@ impl TurnService {
         {
             return self.complete_settlement(&fact.cursor).await;
         }
-        let request = store.agent_request(&session.id, generation, turn).await?;
+        let (request, user_input) = store
+            .agent_turn_origin(&session.id, generation, turn)
+            .await?;
         let terminal = Terminal {
             session: &session.id,
             generation,
@@ -196,6 +222,7 @@ impl TurnService {
             // An unanswered clarification would leave the requesting branch suspended.
             let decision = match (decision, context.question_from) {
                 (Err(_), Some(sender)) => Ok(Decision::Message {
+                    text: None,
                     requests: vec![talos_agents::Message {
                         agent_id: sender.into(),
                         file_ids: vec![],
@@ -235,7 +262,7 @@ impl TurnService {
             let (mut notice, actions) = if stopped {
                 (outcome(Kind::Stopped, None), vec![])
             } else {
-                primary_effect(decision, peer)
+                primary_effect(decision, peer, user_input && request.is_none())
             };
             notice.request_id = Some(terminal.request.into());
             for action in &actions {
@@ -279,7 +306,7 @@ impl TurnService {
                     ) =>
             {
                 let (mut failed, fallback) =
-                    primary_effect(Err("The Agent decision is no longer valid."), peer);
+                    failed_effect("The Agent decision is no longer valid.", peer);
                 failed.request_id = Some(terminal.request.into());
                 routine = (None, None);
                 store
