@@ -27,9 +27,12 @@ extension ConversationStore {
 
     var replyProgress: ReplyProgress? {
         guard child == nil, timelineFailure == nil, !interrupting,
-              snapshot?.waitingForInput != true, snapshot?.pendingAction == nil,
+              (primaryAgentID != nil && approval.acknowledged) ||
+              (snapshot?.waitingForInput != true && snapshot?.pendingAction == nil),
               snapshot?.runningCompaction == nil else { return nil }
         let pending: ReplyProgress = primaryAgentID == nil ? .waiting : .thinking
+        if primaryAgentID != nil && approval.acknowledged { return .thinking }
+        if let acceptedTurnID, acceptedTurnID != snapshot?.activeTurnID { return pending }
         if let snapshot, let turn = snapshot.activeTurnID {
             return snapshot.turnDisplayStarted(turn) ? nil : pending
         }
@@ -96,16 +99,16 @@ extension SessionSnapshot {
     }
 }
 
-enum TeamStopTarget: Equatable {
-    case turn(String)
-    case delegation(AgentDelegation)
-
-    static func resolve(snapshot: SessionSnapshot?, memberID: String, delegations: [AgentDelegation]) -> Self? {
-        guard let snapshot, !snapshot.waitingForInput, snapshot.pendingAction == nil else { return nil }
-        if let turn = snapshot.activeTurnID { return .turn(turn) }
-        guard delegations.count == 1, let item = delegations.first, item.agentID == memberID,
-              !item.queued, item.waitingSessionIDs.isEmpty else { return nil }
-        return .delegation(item)
+extension ConversationStore {
+    var teamStopTurnID: String? {
+        guard primaryAgentID != nil, let snapshot, let id = snapshot.activeTurnID,
+              !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !snapshot.completedTurnIDs.contains(id), !snapshot.cancellationRequested,
+              !snapshot.waitingForInput, snapshot.pendingAction == nil, !sending, !syncing,
+              !reconnecting, timelineFailure == nil, !approval.acknowledged,
+              acceptedTurnID == nil || acceptedTurnID == id,
+              draft.pendingTurnID == nil || draft.pendingTurnID == id else { return nil }
+        return id
     }
 }
 

@@ -11,7 +11,7 @@ ALLOWED = {
     "SessionStorage": {"TalosModels"},
     "TalosUI": set(),
     "WorkspaceFeature": {"TalosModels", "TalosUI"},
-    "AgentsFeature": {"TalosModels", "TalosUI"},
+    "AgentsFeature": {"TalosModels", "TalosUI", "AvatarAssets"},
     "AutomationFeature": {"TalosModels", "TalosUI"},
     "AccountFeature": {"TalosModels", "TalosUI"},
     "ProjectsFeature": {"TalosModels", "TalosUI"},

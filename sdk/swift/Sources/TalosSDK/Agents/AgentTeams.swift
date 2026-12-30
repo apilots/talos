@@ -102,7 +102,8 @@ extension GatewayClient: AgentTeamServing {
         }
         let avatar: AgentAvatar? = switch metadata?.avatar {
         case .image(let id): .image(fileID: id)
-        case .preset(let color, _, let shape): .preset(shape: shape.rawValue, color: color.rawValue)
+        case .preset(let color, let material, let shape):
+            .preset(shape: shape.rawValue, color: color.rawValue, material: material.value?.rawValue)
         case nil: nil
         }
         return AgentMember(id: ref.agentId, nodeID: nodeID, userID: userID, name: row.name,

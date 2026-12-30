@@ -12,12 +12,15 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../../sdk/swift"),
+        .package(path: "../shared/agent-avatar"),
         .package(url: "https://github.com/gonzalezreal/swift-markdown-ui.git", exact: "2.4.1")
     ],
     targets: [
         .target(name: "SessionStorage", dependencies: [models]),
         .target(name: "TalosUI"),
-        .target(name: "AgentsFeature", dependencies: [models, "TalosUI"], path: "Sources/Features/Agents"),
+        .target(name: "AgentsFeature", dependencies: [
+            models, "TalosUI", .product(name: "AvatarAssets", package: "agent-avatar")
+        ], path: "Sources/Features/Agents"),
         .target(name: "AccountFeature", dependencies: [models, "TalosUI"], path: "Sources/Features/Account"),
         .target(name: "WorkspaceFeature", dependencies: [models, "TalosUI"], path: "Sources/Features/Workspace"),
         .target(name: "ProjectsFeature", dependencies: [models, "TalosUI"], path: "Sources/Features/Projects"),

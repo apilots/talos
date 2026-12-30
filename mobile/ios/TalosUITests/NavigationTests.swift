@@ -982,3 +982,62 @@ final class NavigationTests: XCTestCase {
         print("PASS D02 real browser registration entry, reopen and cancellation")
     }
 }
+
+extension NavigationTests {
+    /// Opt-in only. The disposable directory contains a cloud and a red panda.
+    private func openAvatarTeam() throws {
+        guard ProcessInfo.processInfo.environment["TALOS_AVATAR_ACCEPTANCE"] == "1" else {
+            throw XCTSkip("Requires a seeded team on an isolated Computer")
+        }
+        try start()
+        try tap("sessions.agents")
+        let team = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "teams.team.")).firstMatch
+        XCTAssertTrue(team.waitForExistence(timeout: 20))
+        team.tap()
+        XCTAssertTrue(button("teams.member.cloud").waitForExistence(timeout: 15))
+    }
+
+    func testAgentAvatarEditor() throws {
+        try openAvatarTeam()
+        capture("avatar-roster")
+        try tap("teams.manage.cloud")
+        let edit = button("teams.edit.cloud")
+        if edit.waitForExistence(timeout: 2) { edit.tap() } else { try tap("编辑成员") }
+        let avatar = button("teams.avatar")
+        XCTAssertTrue(avatar.waitForExistence(timeout: 15))
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: avatar)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed)
+        avatar.tap()
+        capture("avatar-editor")
+        for state in ["thinking", "working", "waiting", "completed", "failed"] {
+            let choice = button("teams.avatar.state." + state)
+            if choice.exists && !choice.isHittable { app.swipeUp() }
+            try tap("teams.avatar.state." + state)
+            capture("avatar-" + state)
+        }
+        try tap("角色")
+        try tap("teams.avatar.character.talosCat")
+        capture("avatar-character")
+        try tap("teams.avatar.done")
+        try tap("teams.saveMember")
+        XCTAssertTrue(button("teams.member.cloud").waitForExistence(timeout: 20))
+        capture("avatar-saved")
+    }
+
+    func testAgentAvatarLiveTurn() throws {
+        try openAvatarTeam()
+        try tap("teams.member.panda")
+        let input = app.descendants(matching: .any)["team.chat.input"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 20))
+        input.tap()
+        input.typeText("Review the latest mobile build")
+        try tap("team.chat.send")
+        let stop = button("team.chat.stop")
+        XCTAssertTrue(stop.waitForExistence(timeout: 15))
+        capture("avatar-live")
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 45))
+        let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "请先检查登录")).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10))
+        capture("avatar-replied")
+    }
+}

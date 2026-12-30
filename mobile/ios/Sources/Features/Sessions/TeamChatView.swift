@@ -84,8 +84,7 @@ struct TeamThread: View {
     let active: Bool
     let established: Bool
     @State private var submission: Task<Void, Never>?
-    @State private var stopping: TeamStopTarget?
-    @State private var cancelling: AgentDelegation?
+    @State private var stopping: String?
     @State private var mounted = false
     @State private var peers = false
     @State private var activity = false
@@ -97,8 +96,8 @@ struct TeamThread: View {
     @State private var showWork = false
     @State private var showRoutines = false
     @State private var dock = ActivityDock()
-    @State private var delegations: [AgentDelegation] = []
-    @State private var delegationFailure: String?
+    @State private var delegations = TeamDelegations()
+    private var progress: TeamProgress { delegations.progress }
     @State private var preview: FilePreviewTarget?
 
     private var running: Bool { store.snapshot?.activeTurnID != nil }
@@ -117,11 +116,11 @@ struct TeamThread: View {
                 ProgressView()
             }
         }
-        .task(id: connected ? store.refreshID : nil) {
+        .task(id: connected && !activity ? store.refreshID : nil) {
             // Start the verified history read before laying out menus and the
             // composer. Refreshes keep the existing transcript and scroll state.
             mounted = true
-            if connected { await store.observe(keepListening: true) }
+            if connected && !activity { await store.observe(keepListening: true) }
         }
     }
 
@@ -138,8 +137,6 @@ struct TeamThread: View {
                     ReplyProgressIndicator(progress: progress)
                         .accessibilityIdentifier("team.chat.progress")
                 }
-                TeamChatDelegations(context: context, items: $delegations, failure: $delegationFailure,
-                                    active: connected, cancelling: $cancelling, compact: true)
                 decision
                 Color.clear.frame(height: 1).id(TranscriptViewport.end)
             }
@@ -148,14 +145,15 @@ struct TeamThread: View {
         }
         .modifier(TranscriptViewport(loaded: store.snapshot != nil || store.replyProgress != nil,
                                      outgoing: store.outgoingText,
-                                     failed: store.timelineFailure != nil, decision: store.approval.current))
+                                     failed: store.timelineFailure != nil, decision: store.approval.current,
+                                     latestTeamReceipt: store.snapshot?.agentReceipts.last))
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ConversationFooter { footer }
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Button { activity = true } label: {
-                    TeamMemberLabel(member: context.member)
+                    TeamMemberLabel(member: context.member, live: store.primaryActivity(progress))
                 }.accessibilityIdentifier("team.chat.activity")
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -184,12 +182,11 @@ struct TeamThread: View {
             TeamChatRoutines(context: context, established: hasSession)
         }
         .navigationDestination(isPresented: $activity) {
-            TeamChatActivity(context: context, store: store, delegations: $delegations,
-                             failure: $delegationFailure, established: hasSession)
+            TeamChatActivity(context: context, store: store, delegations: delegations, established: hasSession)
         }
         .sheet(isPresented: $peers) {
             NavigationStack {
-                TeamChatPeers(context: context, store: store, enabled: writable)
+                TeamChatPeers(context: context, store: store, enabled: writable, statuses: progress.members)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("关闭") { peers = false }.accessibilityIdentifier("team.chat.closePeers")
@@ -226,28 +223,37 @@ struct TeamThread: View {
         .confirmationDialog("停止这项任务？", isPresented: Binding(get: { stopping != nil },
                             set: { if !$0 { stopping = nil } }), titleVisibility: .visible, presenting: stopping) { target in
             Button("停止执行", role: .destructive) {
-                guard active, target == stopTarget else { return }
-                switch target {
-                case .turn(let id):
-                    submission = Task {
-                        guard !Task.isCancelled, store.snapshot?.activeTurnID == id else { return }
-                        await store.stop()
-                    }
-                case .delegation(let item): cancelling = item
+                submission = Task {
+                    guard active, !Task.isCancelled, store.teamStopTurnID == target else { return }
+                    await store.stop()
                 }
             }
         }
         .activitySurface()
+        .modifier(TeamDelegationObserver(context: context, delegations: delegations,
+                                         enabled: connected && !activity, keepPolling: store.outstanding))
         .task(id: connected ? [store.snapshot?.activeTurnID, String(store.refreshID)] : nil) {
             if connected { await store.checkQuietTeamTurn() }
         }
         .task(id: connected ? store.queueKey : nil) {
             if connected { await store.observeQueue() }
         }
-        .onChange(of: delegations) {
-            if connected && !running && !store.syncing { store.refresh() }
+        .onChange(of: store.snapshot.map(TeamProgress.Cursor.init)) { previous, _ in
+            if connected {
+                let live = !store.restoringTeamHistory && store.outgoingText == nil && !store.interrupting
+                delegations.progress.transition(from: live ? previous : nil, to: store.snapshot)
+            }
         }
-        .onChange(of: active) { if !active { submission?.cancel(); store.flush() } }
+        .onChange(of: progress.items) {
+            if connected && !activity && !running { store.refreshTeamHistory() }
+        }
+        .onChange(of: active) {
+            if !active {
+                submission?.cancel()
+                store.flush()
+                if !activity { delegations.reset() }
+            }
+        }
         .onDisappear { submission?.cancel(); store.flush() }
     }
 
@@ -283,12 +289,9 @@ struct TeamThread: View {
         if hasSession { store.refresh() } else { store.prepareFirstContact() }
     }
 
-    private var stopTarget: TeamStopTarget? {
-        TeamStopTarget.resolve(snapshot: store.snapshot, memberID: context.member.id, delegations: delegations)
-    }
-
     private var footer: some View {
         VStack(spacing: 6) {
+            TeamChatDelegations(context: context, delegations: delegations, active: connected, store: store, compact: true)
             SteeringFeedback(actions: store.steering)
             if let message = store.timelineFailure ?? store.draftFailure ?? store.actionFailure ?? store.followUpFailure {
                 Button { reload() } label: {
@@ -327,8 +330,7 @@ struct TeamThread: View {
                 }
                 SessionComposer(store: store, preferences: preferences, choosingModel: $choosingModel,
                                 memberName: context.member.name, contactPeers: { peers = true }, established: hasSession,
-                                stopAction: stopTarget.map { target in { stopping = target } },
-                                cancelling: cancelling != nil)
+                                stopAction: store.teamStopTurnID.map { target in { stopping = target } })
                     .disabled(!writable || store.draftFailure != nil || !store.scope.drafts.isCurrent)
             }
         }.padding(.horizontal, 15).padding(.bottom, 8).background(TalosPalette.base)
@@ -337,9 +339,13 @@ struct TeamThread: View {
 
 struct TeamMemberLabel: View {
     let member: AgentMember
+    var live: TeamActivity?
+    var team: TeamActivity?
+    var historical = false
+
     var body: some View {
         HStack(spacing: 7) {
-            TeamAvatar(member: member, size: 30)
+            TeamAvatar(member: member, size: 30, live: live, team: team, historical: historical)
             Text(verbatim: member.name).font(.headline).foregroundStyle(TalosPalette.ink).lineLimit(1)
         }
     }

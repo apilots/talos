@@ -32,7 +32,7 @@ or a store. They never read a token from Keychain or construct HTTP requests.
 | [SubagentsFeature](Sources/Features/Subagents) | TalosModels, TalosUI | Child activity grouping and selection |
 | [AutomationFeature](Sources/Features/Automation) | TalosModels, TalosUI | Session task tray, per-Computer lists, pause, resume and stop |
 | [WorkspaceFeature](Sources/Features/Workspace) | TalosModels, TalosUI | Installed plugins, skills, MCP and memory browser |
-| [AgentsFeature](Sources/Features/Agents) | TalosModels, TalosUI | Team directory, members, provider defaults and membership changes |
+| [AgentsFeature](Sources/Features/Agents) | TalosModels, TalosUI, [AvatarAssets](../shared/agent-avatar) for shared artwork and motion data | Team directory, members, provider defaults and membership changes |
 | [SessionsFeature](Sources/Features/Sessions) | TalosModels, SessionStorage, TalosUI, ProjectsFeature, ExecutionFeature, ApprovalsFeature, AutomationFeature, SubagentsFeature, WorkspaceFeature, AgentsFeature | Home, Project routing, list and conversation state, composer and feature composition |
 
 ## Components and state

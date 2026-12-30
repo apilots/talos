@@ -98,6 +98,7 @@ package struct TeamDetailView<Destination: View>: View {
             .accessibilityIdentifier("teams.member.\(member.id)")
             Menu {
                 Button("编辑成员", systemImage: "pencil") { present(.edit(member)) }
+                    .accessibilityIdentifier("teams.edit.\(member.id)")
                 if member.isLeader && roster.count > 1 {
                     Button("移交领队", systemImage: "person.2") { present(.handoff(member)) }
                 }
@@ -134,12 +135,14 @@ struct TeamMemberRow: View {
                     if !size.isAccessibilitySize && (preview?.pending == true || !member.enabled || !member.available) {
                         Spacer(minLength: 0)
                     }
-                    if preview?.pending == true {
+                    if member.enabled && member.available && preview?.pending == true {
                         Text("待确认").foregroundStyle(TalosPalette.gold)
                     } else if !member.enabled {
                         Text("已停用").foregroundStyle(TalosPalette.muted)
                     } else if !member.available {
                         Text("不可用").foregroundStyle(TalosPalette.muted)
+                    } else if let activity = preview?.activity, activity != .idle {
+                        Text(LocalizedStringKey(activity.label)).foregroundStyle(TalosPalette.muted)
                     } else if let date = member.lastActivity {
                         Group {
                             if Calendar.current.isDateInToday(date) { Text(date, style: .time) }

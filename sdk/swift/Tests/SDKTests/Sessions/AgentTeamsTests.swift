@@ -67,6 +67,7 @@ private final class TeamProtocol: URLProtocol, @unchecked Sendable {
             payload = info
         case ("PUT", "/v1/agents/a"):
             guard body["expectedDefinitionRevision"] as? Int == 8, body["expectedMetadataRevision"] as? Int == 4,
+                  (body["avatar"] as? [String: String])?["material"] == "jelly",
                   body["providerKind"] == nil else { return reject() }
             if url.host == "stale.invalid" { code = 409 }
             payload = info
@@ -134,7 +135,7 @@ private final class TeamProtocol: URLProtocol, @unchecked Sendable {
             case "delegations":
                 payload = #"{"type":"delegations","completedIds":["earlier"],"items":[{"agentId":"peer","id":"d","queued":false,"requestId":"r","waitingSessionIds":["w"]}]}"#
             case "cancelDelegation" where body["id"] as? String == "d":
-                payload = #"{"type":"delegations","items":[]}"#
+                payload = #"{"type":"delegations","completedIds":["sibling"],"items":[]}"#
             case "exchange" where body["requestId"] as? String == "r":
                 payload = #"{"type":"exchange","items":[{"sender":"a","recipient":"peer","text":"Review"}]}"#
             default: return reject()
@@ -190,10 +191,11 @@ struct AgentTeamsTests {
         let service = gateway()
         let team = try await service.createAgentTeam(name: " Research ", teamID: "research")
         #expect(try await service.agentTeams() == [team])
-        let draft = AgentDraft(agentID: "a", name: "Ada", description: "Review")
+        var draft = AgentDraft(agentID: "a", name: "Ada", description: "Review")
         let member = try await service.createAgent(teamID: team.id, draft: draft)
         #expect(member.isLeader && member.metadataRevision == 4)
-        #expect(member.avatar == .preset(shape: "orbit", color: "blue"))
+        #expect(member.avatar == .preset(shape: "orbit", color: "blue", material: "jelly"))
+        draft.avatar = try #require(member.avatar)
         #expect(try await service.agentMembers(teamID: team.id).first?.id == member.id)
         #expect(try await service.agentMember(agentID: "a") == member)
         #expect(try await service.updateAgent(member, draft: draft) == member)
@@ -235,9 +237,14 @@ struct AgentTeamsTests {
         await #expect(throws: ServiceError.forbidden) { try await service.verifyAgentSession(agentID: "a", sessionID: "s") }
         await #expect(throws: ServiceError.forbidden) { try await service.verifyAgentSession(agentID: "b", sessionID: "s") }
         await #expect(throws: ServiceError.forbidden) { try await gateway("foreign.invalid").agentWork(agentID: "a", cursor: nil) }
+        let snapshot = try await service.agentDelegationSnapshot(sessionID: "s")
+        #expect(snapshot.completedIDs == ["earlier"])
         let tasks = try await service.agentDelegations(sessionID: "s")
+        #expect(tasks == snapshot.items)
         #expect(tasks.first?.waitingSessionIDs == ["w"])
         #expect(try await service.agentExchange(sessionID: "s", requestID: "r").first?.recipient == "peer")
+        let cancelled = try await service.cancelDelegationSnapshot(sessionID: "s", id: "d")
+        #expect(cancelled == AgentDelegationSnapshot(items: [], completedIDs: ["sibling"]))
         #expect(try await service.cancelDelegation(sessionID: "s", id: "d").isEmpty)
         await #expect(throws: ServiceError.forbidden) { try await gateway("foreign.invalid").agentTeams() }
         await #expect(throws: ServiceError.forbidden) { try await gateway("foreign.invalid").agentMembers(teamID: "research") }
@@ -247,6 +254,33 @@ struct AgentTeamsTests {
     func invalidAgentIDsAreRejectedLocally(_ id: String) async {
         await #expect(throws: ServiceError.invalidRequest) {
             try await gateway().createAgent(teamID: "research", draft: .init(agentID: id, name: "Ada"))
+        }
+    }
+
+    @Test func primaryOutcomesMatchSharedCases() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../contracts/primary-outcomes.json").standardizedFileURL
+        let cases = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]])
+        let identity = ["sessionId": "s", "turnId": "t"]
+        for item in cases {
+            var notices: [[String: Any]] = []
+            if let data = item["notice"] as? [String: Any] {
+                let content: [String: Any] = ["type": "primaryOutcome", "data": data]
+                let event: [String: Any] = ["identity": identity, "notice": ["content": content]]
+                notices.append(["eventId": "e", "event": ["type": "systemNotice", "data": event]])
+            }
+            let status = try #require(item["status"] as? String)
+            let turn: [String: Any] = ["identity": identity, "completedEventSeq": 2, "completedAt": 123,
+                "result": ["status": status, "result": ["messages": []]], "notices": notices]
+            let page: HistoryPage = try GatewayClient.decode(JSONSerialization.data(withJSONObject: ["data": [turn]]))
+            let active = ActiveResponse(historyGeneration: nil, activeTurn: nil, lastCompletedEventSeq: 2)
+            let projection = try #require(try SessionProjection(sessionID: "s", history: page, current: active))
+            let expected = try #require(item["expected"] as? String)
+            let snapshot = try projection.snapshot
+            #expect(snapshot.agentReceipts.first?.text == (item["publicText"] as? String))
+            let result = snapshot.primaryCompletion
+            #expect(result == (expected == "quiet" ? nil : PrimaryCompletion(
+                turnID: "t", occurredAt: Date(timeIntervalSince1970: 123), failed: expected == "failed")))
         }
     }
 
@@ -326,6 +360,19 @@ struct AgentTeamsTests {
         let ordinary: ActiveResponse = try GatewayClient.decode(Data(tail.replacingOccurrences(
             of: #""lastSequence":0"#, with: #""lastSequence":3"#).utf8))
         #expect(try SessionProjection(sessionID: "s", history: page, current: ordinary) == nil)
+
+        let notice = #"""
+        {"eventId":"r","eventSeq":5,"event":{"type":"systemNotice","data":{"identity":{"sessionId":"s","turnId":"previous"},
+        "notice":{"content":{"type":"primaryOutcome","data":{"kind":"reply","requestId":"r","text":"Done"}}}}}}
+        """#
+        let returned: HistoryPage = try GatewayClient.decode(Data(history.replacingOccurrences(
+            of: #""completedEventSeq":5"#, with: #""completedEventSeq":5,"notices":[\#(notice)]"#).utf8))
+        let concurrent: ActiveResponse = try GatewayClient.decode(Data(raw.replacingOccurrences(
+            of: #""lastCompletedEventSeq":0"#, with: #""lastCompletedEventSeq":5"#).utf8))
+        let overlap = try #require(try SessionProjection(sessionID: "s", history: returned, current: concurrent))
+        #expect(overlap.cursor == "e5" && overlap.sequence == 5 && overlap.activeID == "t")
+        #expect(try overlap.snapshot.agentReceipts.first?.messageID == "primary-outcome:previous:5")
+        #expect(try SessionProjection(sessionID: "s", history: page, current: concurrent) == nil)
     }
 
     @Test func receiptsRequireAnExactTurnIdentity() throws {
@@ -337,6 +384,7 @@ struct AgentTeamsTests {
         let receipt = try notice.receipt(for: .init(sessionId: "s", turnId: "t"))
         #expect(receipt?.agentIDs == ["peer"])
         #expect(receipt?.requestID == "r")
+        #expect(receipt?.messageID == "primary-outcome:t:1")
         #expect(receipt?.occurredAt == Date(timeIntervalSince1970: 1_700_000_000))
         #expect(throws: ServiceError.invalidResponse) { try notice.receipt(for: .init(sessionId: "s", turnId: "other")) }
     }

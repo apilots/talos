@@ -7,7 +7,7 @@ package struct FilePreviewTarget: Identifiable, Equatable {
 
     package init(id: String) { self.id = id }
 
-    static func unique(_ ids: [String]) -> [Self] {
+    package static func unique(_ ids: [String]) -> [Self] {
         var seen = Set<String>()
         return ids.compactMap {
             guard $0.range(of: #"\A[A-Za-z0-9_-]+\z"#, options: .regularExpression) != nil,

@@ -1,3 +1,4 @@
+import AgentsFeature
 import ExecutionFeature
 import Foundation
 import TalosModels
@@ -59,7 +60,6 @@ enum TeamChatItem: Identifiable {
         var grouped = Dictionary(grouping: items, by: \.turnID)
         let contacts = TeamContact.contacts(snapshot.agentReceipts, member: member)
         var links = Dictionary(grouping: contacts, by: { $0.receipt.turnID })
-        var files = Dictionary(grouping: snapshot.agentReceipts.filter { !$0.fileIDs.isEmpty }, by: \.turnID)
         var seen = Set<String>()
         var result: [Self] = []
         let turns = snapshot.completedTurnIDs + [snapshot.activeTurnID].compactMap { $0 } + snapshot.agentReceipts.map(\.turnID)
@@ -69,25 +69,28 @@ enum TeamChatItem: Identifiable {
             let contacts = links.removeValue(forKey: turn) ?? []
             let outcomes = receipts[turn] ?? []
             var rows = messages[turn] ?? []
+            // Match within one turn. The later Work return may use the same request and text.
+            for receipt in outcomes {
+                guard let text = receipt.publicText else { continue }
+                let id = SessionMessage.projectedID(turnID: turn, messageID: receipt.messageID ?? "receipt:" + receipt.id)
+                guard !rows.contains(where: {
+                    $0.id == id || ($0.role == .assistant && !$0.isCommentary && $0.text == text)
+                }) else { continue }
+                let answer = SessionMessage(id: id, role: .assistant, text: text, turnID: turn,
+                                            isFinalAnswer: true, isLastFinalAnswer: true, completedAt: receipt.occurredAt)
+                rows.append(answer)
+                result.append(.item(.item(.message(answer))))
+            }
             if completed.contains(turn) {
-                // Main normally projects the public reply as a final assistant message.
-                // Recover a receipt-only reply once when the canonical text is absent.
-                if !rows.contains(where: { $0.role == .assistant && !$0.isCommentary && !$0.text.isEmpty }),
-                   let reply = outcomes.last(where: { $0.kind == "reply" }),
-                   let text = reply.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    let answer = SessionMessage(id: "reply:" + reply.id, role: .assistant, text: text, turnID: turn,
-                                                isFinalAnswer: true, isLastFinalAnswer: true, completedAt: reply.occurredAt)
-                    rows.append(answer)
-                    result.append(.item(.item(.message(answer))))
-                }
                 if let status = TeamTurnStatus.result(messages: rows, receipts: outcomes,
                                                       failure: snapshot.turnFailures[turn], hasContact: !contacts.isEmpty) {
                     result.append(.status(turn, status))
                 }
             }
             result += contacts.map(Self.contact)
-            for receipt in files.removeValue(forKey: turn) ?? [] {
-                for id in receipt.fileIDs where seen.insert(id).inserted { result.append(.file(id)) }
+            let files = outcomes.filter { $0.kind != "failed" }.flatMap(\.fileIDs)
+            for file in FilePreviewTarget.unique(files) where seen.insert(file.id).inserted {
+                result.append(.file(file.id))
             }
         }
         if !grouped.isEmpty {
@@ -100,7 +103,6 @@ enum TeamChatItem: Identifiable {
 }
 
 #if os(iOS)
-import AgentsFeature
 import SwiftUI
 import TalosUI
 
@@ -121,7 +123,7 @@ struct TeamChatTranscript: View {
         let items = TeamChatItem.ordered(snapshot, member: context.member.id)
         if items.isEmpty && snapshot.activeTurnID == nil && store.outgoingText == nil {
             VStack(spacing: 10) {
-                TeamMemberLabel(member: context.member)
+                TeamMemberLabel(member: context.member, historical: true)
                 Text(verbatim: context.member.description).foregroundStyle(TalosPalette.dim).font(.subheadline)
             }.frame(maxWidth: .infinity).padding(.top, 46)
         }
@@ -171,7 +173,7 @@ struct TeamChatTranscript: View {
 
     private var authorLabel: some View {
         HStack(spacing: 7) {
-            TeamAvatar(member: context.member, size: 24)
+            TeamAvatar(member: context.member, size: 24, historical: true)
             Text(verbatim: context.member.name).font(.subheadline.weight(.semibold))
                 .foregroundStyle(TalosPalette.ink).lineLimit(1)
         }

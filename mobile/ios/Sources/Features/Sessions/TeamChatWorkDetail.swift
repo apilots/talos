@@ -13,6 +13,11 @@ final class TeamWorkStore {
     private(set) var waiting = false
     private(set) var failure: String?
     private(set) var revision = 0
+    private(set) var reconnecting = false
+    var pollDelay: Duration? {
+        if reconnecting { return .seconds(5) }
+        return running.map { .seconds($0 ? 3 : 12) }
+    }
 
     init(context: TeamChatContext, sessionID: String, summary: SessionSummary? = nil) {
         self.context = context
@@ -49,12 +54,18 @@ final class TeamWorkStore {
             }
             approval.reconcile(snapshot, sessionID: sessionID)
             running = snapshot.activeTurnID != nil
-            waiting = snapshot.waitingForInput
+            waiting = snapshot.waitingForInput && !approval.acknowledged
+            reconnecting = false
             failure = nil
         } catch {
             guard current() else { return }
             running = nil
             waiting = false
+            reconnecting = SessionScope.interruptedConnection(error)
+            if reconnecting {
+                failure = "网络连接中断，请稍后重试。"
+                return
+            }
             if error as? ServiceError == .forbidden { summary = nil }
             failure = context.scope.explain(error, fallback: "状态刷新失败，请下拉重试。")
         }
@@ -90,7 +101,8 @@ struct TeamChatWorkDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
-                    TeamMemberLabel(member: context.member)
+                    TeamMemberLabel(member: context.member, live: store.reconnecting ? .retrying :
+                                    store.waiting ? .waiting : store.running == true ? .working : .idle)
                     Spacer()
                     if let running = store.running {
                         Text(store.waiting ? "待确认" : running ? "执行中" : "空闲")
@@ -147,8 +159,8 @@ struct TeamChatWorkDetail: View {
             guard active else { submission?.cancel(); store.refresh(); return }
             repeat {
                 await store.update()
-                guard let running = store.running else { return }
-                do { try await Task.sleep(for: .seconds(running ? 3 : 12)) } catch { return }
+                guard let delay = store.pollDelay else { return }
+                do { try await Task.sleep(for: delay) } catch { return }
             } while !Task.isCancelled
         }
         .onDisappear { submission?.cancel() }

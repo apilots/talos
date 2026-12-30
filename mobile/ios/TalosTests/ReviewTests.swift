@@ -5,6 +5,8 @@ import AutomationFeature
 import SubagentsFeature
 import SwiftUI
 import TalosModels
+@testable import SessionStorage
+import TalosSDK
 @testable import TalosUI
 import XCTest
 @testable import AccountFeature
@@ -52,7 +54,7 @@ private struct ReviewSettings: ComputerSettingsServing {
     func workspaceIdentity() async throws -> WorkspaceIdentity { .init(path: "AGENTS.md", content: nil) }
 }
 
-/// Component review with synthetic inputs only. No account, Computer or SDK client is used.
+/// Component review with synthetic inputs only. No network requests or real accounts.
 @MainActor
 final class ReviewTests: XCTestCase {
     private let computer = "MacBook Pro"
@@ -70,6 +72,36 @@ final class ReviewTests: XCTestCase {
                     SessionListRow(session: idle, project: nil, style: style, waiting: false)
                 }
                 SessionListRow(session: running, project: nil, style: .project, waiting: true)
+            }
+        }
+    }
+
+    func testPrimaryHandoffAndReturn() async throws {
+        let agent = AgentMember(id: "lead", nodeID: "mac", userID: "review", name: "小云", teamID: "studio",
+            isLeader: true, providerKind: "kernel", enabled: true, available: true, system: false,
+            avatar: .preset(shape: "orbit", color: "blue"))
+        let root = URL.cachesDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let gateway = GatewayClient(http: HTTPClient(origin: try XCTUnwrap(URL(string: "https://example.invalid"))),
+                                    token: "", userID: agent.userID, nodeID: agent.nodeID)
+        let drafts = SessionDraftStore(userID: agent.userID, computerID: agent.nodeID, root: root)
+        let scope = SessionScope(service: gateway, drafts: drafts, computerName: computer, onUnauthorized: {}, onUnavailable: {})
+        let context = TeamChatContext(scope: scope, team: .init(id: "studio", nodeID: "mac", name: "Studio", isDefault: false),
+                                      members: [agent], member: agent)
+        let store = ConversationStore(scope: scope, session: nil, primaryAgentID: agent.id)
+        let snapshot = SessionSnapshot(messages: [
+            .init(id: "first", role: .user, text: "核对今天的订单，上午 18 单，下午 24 单。", turnID: "order"),
+            .init(id: "second", role: .user, text: "怎么称呼你？", turnID: "chat")
+        ], completedTurnIDs: ["order", "chat", "return"], agentReceipts: [
+            .init(id: "ack", turnID: "order", requestID: "a", kind: "handoff", agentIDs: [],
+                  text: "我正在核对两批订单，稍后把合计发到这里。"),
+            .init(id: "direct", turnID: "chat", requestID: "b", kind: "reply", agentIDs: [], text: "叫我小云就好。"),
+            .init(id: "result", turnID: "return", requestID: "a", kind: "reply", agentIDs: [],
+                  text: "核对完成。上午 18 单，下午 24 单，今天共 **42 单**。")
+        ])
+        try await render("primary", english: false) {
+            VStack(alignment: .leading, spacing: 18) {
+                TeamChatTranscript(context: context, store: store, snapshot: snapshot, preview: .constant(nil))
             }
         }
     }

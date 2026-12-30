@@ -66,6 +66,7 @@ struct HistoryPage: Decodable {
         let identity: TurnIdentity
         var notices: [PrimaryNotice]? = nil
         var pendingSteering: [WireMessage]? = nil
+        var completedAt: Double? = nil
         let completedEventSeq: UInt64
         let result: Result
     }
@@ -97,6 +98,7 @@ struct ActiveResponse: Decodable {
 struct SessionProjection {
     let sessionID: String
     let completed: [String]
+    let primaryCompletion: PrimaryCompletion?
     let agentReceipts: [AgentReceipt]
     let history: [SessionMessage]
     let completedCompaction: SessionCompaction?
@@ -142,6 +144,7 @@ struct SessionProjection {
             failures[turn.identity.turnId] = specific ?? reasons.first(where: { $0 == .missingDecision })
                 ?? reasons.first(where: { $0 != .unknown }) ?? .unknown
         }
+        primaryCompletion = ordered.last?.primaryCompletion
         self.processTimings = ordered.reduce(into: [:]) { timings, turn in
             let output = turn.result.result
             timings[turn.identity.turnId] = TurnProcessTiming.project(
@@ -173,16 +176,18 @@ struct SessionProjection {
         if let running {
             // A Primary Turn can be running internally before it publishes a new visible event.
             // Its redacted snapshot then points at the last completed event, or zero on first use.
-            let atPublicBoundary = running.lastSequence == 0 && running.lastEventSeq == stable
-                && current.lastCompletedEventSeq == stable
+            // A background return can advance the public cursor past a new, still private turn.
+            let hasReturn = ordered.last?.notices?.contains { $0.event.data?.notice.content.outcome != nil } == true
+            let atPublicBoundary = running.lastSequence == 0 && current.lastCompletedEventSeq == stable
+                && (running.lastEventSeq == stable || hasReturn)
             guard running.messages.allSatisfy({ $0.turnId == running.identity.turnId }),
                   running.lastEventSeq > stable || atPublicBoundary else { return nil }
         }
         var receipts = try ordered.flatMap { turn in
-            try (turn.notices ?? []).compactMap { try $0.receipt(for: turn.identity) }
+            try (turn.notices ?? []).compactMap { try $0.receipt(for: turn.identity, messages: turn.result.result.messages) }
         }
         if let running {
-            receipts += try (running.notices ?? []).compactMap { try $0.receipt(for: running.identity) }
+            receipts += try (running.notices ?? []).compactMap { try $0.receipt(for: running.identity, messages: running.messages) }
         }
         agentReceipts = receipts
         activeID = running?.identity.turnId
@@ -197,8 +202,12 @@ struct SessionProjection {
         live = running?.messages ?? []
         pendingSteering = running?.pendingSteering ?? []
         liveMetrics = running?.metrics
-        sequence = running?.lastEventSeq ?? stable
-        cursor = sequence == 0 ? nil : running?.lastEventId ?? page.lastStableEventId
+        sequence = max(running?.lastEventSeq ?? 0, stable)
+        if let running, running.lastEventSeq < stable {
+            cursor = page.lastStableEventId
+        } else {
+            cursor = sequence == 0 ? nil : running?.lastEventId ?? page.lastStableEventId
+        }
     }
 
     var snapshot: SessionSnapshot {
@@ -222,7 +231,8 @@ struct SessionProjection {
                                    acceptsSteering: acceptsSteering, queueRevision: queueRevision,
                                    agentReceipts: agentReceipts, processTimings: timings,
                                    compaction: WireMessage.latestCompaction(in: live, live: true) ?? completedCompaction,
-                                   turnFailures: turnFailures)
+                                   turnFailures: turnFailures, primaryCompletion: primaryCompletion,
+                                   cancellationRequested: cancelling)
         }
     }
 }

@@ -152,9 +152,10 @@ extension SessionProjection {
         guard record.eventSeq > sequence else { return .ignore }
         guard record.eventSeq == sequence + 1 else { return .refresh }
         if let notice = record.event.notice {
+            guard notice.identity.sessionId == sessionID else { throw ServiceError.invalidResponse }
             if notice.notice.content.type == "primaryOutcome" { return .refresh }
             if let id = notice.notice.content.withdrawnID {
-                guard notice.identity.sessionId == sessionID, !id.isEmpty else { throw ServiceError.invalidResponse }
+                guard !id.isEmpty else { throw ServiceError.invalidResponse }
                 guard notice.identity.turnId == activeID else { return .refresh }
                 pendingSteering.removeAll { $0.messageId == id }
             }

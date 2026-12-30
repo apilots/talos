@@ -45,15 +45,38 @@ struct PrimaryNotice: Decodable {
     }
 
     let eventId: String
+    let eventSeq: UInt64?
     let event: Event
 
-    func receipt(for identity: TurnIdentity) throws -> AgentReceipt? {
+    func receipt(for identity: TurnIdentity, messages: [WireMessage] = []) throws -> AgentReceipt? {
         guard event.type == "systemNotice", let data = event.data,
               let outcome = data.notice.content.outcome else { return nil }
         guard data.identity == identity, !eventId.isEmpty else { throw ServiceError.invalidResponse }
+        // An in-place stop/activity update retains the public acknowledgement.
+        let text = outcome.kind == "failed" ? nil : outcome.text.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
+        let wireID = messages.first { $0.turnId == identity.turnId && $0.role == "agent" }?.messageId
+        let messageID = wireID ?? eventSeq.map { "primary-outcome:\(identity.turnId):\($0)" }
         return AgentReceipt(id: eventId, turnID: identity.turnId, requestID: outcome.requestId ?? "",
                             kind: outcome.kind, agentIDs: outcome.agentIds ?? [], fileIDs: outcome.fileIds ?? [],
-                            text: outcome.kind == "reply" ? outcome.text : nil,
-                            occurredAt: data.occurredAt.map { Date(timeIntervalSince1970: $0) })
+                            text: text,
+                            occurredAt: data.occurredAt.map { Date(timeIntervalSince1970: $0) },
+                            messageID: messageID)
+    }
+}
+
+extension HistoryPage.Turn {
+    // The wire result also says "completed" for handoff, activity and stopped.
+    var primaryCompletion: PrimaryCompletion? {
+        guard result.status == "completed" || result.status == "failed",
+              result.result.failure?.reason != .cancelled else { return nil }
+        let notice = notices?.last { $0.event.data?.notice.content.outcome != nil }?.event.data
+        let outcome = notice?.notice.content.outcome
+        guard outcome?.error?.reason != .cancelled,
+              let time = completedAt ?? notice?.occurredAt else { return nil }
+        let failed = result.status == "failed" || outcome?.kind == "failed"
+        let delivered = outcome?.kind == "reply" && (outcome?.fileIds?.isEmpty == false ||
+            outcome?.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+        guard failed || delivered else { return nil }
+        return PrimaryCompletion(turnID: identity.turnId, occurredAt: Date(timeIntervalSince1970: time), failed: failed)
     }
 }

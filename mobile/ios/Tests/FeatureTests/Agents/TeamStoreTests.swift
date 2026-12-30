@@ -41,6 +41,18 @@ struct TeamStoreTests {
         #expect(store.previews[leader.id]?.reply == "Latest reply")
         #expect(store.previews[leader.id]?.pending == true)
         #expect(await service.snapshots == ["primary"])
+        await service.setError(.network)
+        await store.refreshPreviews(detail: nil, includeIdle: false)
+        #expect(store.previews[leader.id]?.pending == true)
+        await service.setError(nil)
+        await service.setSnapshot(.init(messages: []))
+        await store.refreshPreviews(detail: nil, includeIdle: false)
+        #expect(store.previews[leader.id]?.activity == .idle)
+        await service.setSnapshot(.init(messages: [], waitingForInput: true))
+        await store.refreshPreviews(detail: nil, includeIdle: false)
+        #expect(await service.snapshots == ["primary", "primary"])
+        await store.refreshPreviews(detail: nil, includeIdle: true)
+        #expect(store.previews[leader.id]?.pending == true)
         await service.setError(.forbidden)
         await store.load()
         #expect(store.failure != nil && !store.canEdit)
@@ -48,6 +60,29 @@ struct TeamStoreTests {
         await service.setError(nil)
         await store.load(detail: team)
         #expect(store.canEdit && store.roster(team) == [leader])
+    }
+
+    @Test func detailOwnsRefreshAndSkipsDisabledAndUnchangedIdleHistory() async {
+        func inactive(_ id: String, enabled: Bool) -> AgentMember {
+            AgentMember(id: id, nodeID: "node", userID: "user", name: id, teamID: team.id,
+                        isLeader: false, providerKind: "kernel", enabled: enabled, available: !enabled,
+                        system: false, conversationSessionID: "primary")
+        }
+        let service = TeamListFixture(teams: [team], members: [
+            leader, inactive("disabled", enabled: false), inactive("offline", enabled: true)
+        ], verified: .init(id: "primary", title: "Main", lastActivity: Date(),
+                           hasActiveTurn: false, providerKind: "kernel"),
+           snapshot: .init(messages: [.init(id: "1", role: .assistant, text: "Done")]))
+        let store = store(service)
+        await store.load(detail: team)
+        #expect(!store.canPoll(detail: nil))
+        #expect(store.canPoll(detail: team))
+        await store.refreshPreviews(detail: nil, includeIdle: true)
+        await store.refreshPreviews(detail: team, includeIdle: true)
+        #expect(store.previews[leader.id]?.reply == "Done")
+        #expect(await service.snapshots == ["primary"])
+        store.setReady(false)
+        #expect(!store.canPoll(detail: team))
     }
 
     @Test func expiredLoginDuringPreviewClearsPreviouslyLoadedDirectory() async {
@@ -138,6 +173,47 @@ struct TeamStoreTests {
         #expect(draft.value.providerKind == "kernel")
         #expect(draft.value.agentID == leader.id)
         #expect(draft.original?.definitionRevision == 7 && draft.original?.metadataRevision == 4)
+    }
+
+    @Test func avatarPreservesMetadataAndPreviewIsIndependentOfSavedAppearance() {
+        var choice = AvatarSelection(.preset(shape: "cloud", color: "blue", material: "jelly"))
+        #expect(choice.featuredName == nil)
+        choice.applyFeatured("octo")
+        #expect(choice.value == .preset(shape: "octo", color: "orange", material: "plush"))
+        choice.tab = .character
+        choice.character = "redPanda"
+        #expect(choice.value == .preset(shape: "redPanda", color: "ink"))
+        choice.tab = .shape
+        #expect(choice.featuredName == "octo")
+        let original = AgentAvatar.preset(shape: "talosCat", color: "mint", material: "sticker")
+        #expect(AvatarSelection(original).value == original)
+        #expect(AvatarSelection(.image(fileID: "file")).value == .image(fileID: "file"))
+        #expect(AvatarSelection.filename(Data("not an image".utf8)) == nil)
+        #expect(AvatarSelection.filename(Data(count: 2 * 1024 * 1024 + 1)) == nil)
+    }
+
+    @Test func bundledArtworkCoversEveryChoiceAndLoopsOnlyTheSteadyPart() async throws {
+        let motion = AvatarMotion.shared
+        #expect(motion.states == TeamActivity.allCases.map(\.rawValue))
+        #expect(motion.characters.count == 10 && motion.shapes.count == 20)
+        #expect(motion.colors.count == 12 && motion.materials.count == 5)
+        #expect(motion.ink.count == motion.colors.count * motion.materials.count)
+        #expect(motion.palette.count == motion.colors.count && motion.featured.count == 5)
+        for name in motion.states + motion.gestures.map({ "gesture-" + $0 }) + motion.faces.map({ "face-" + $0 }) {
+            let frames = try #require(motion.tracks[name])
+            #expect(frames.allSatisfy { $0.count == 21 && (0..<12).contains(Int($0[5])) })
+            #expect(motion.frame(track: name, elapsed: 0) == frames.first)
+        }
+        let frames = try #require(motion.tracks["completed"])
+        #expect(motion.frame(track: "completed", elapsed: Double(frames.count) / 15) == frames[frames.count - 90])
+        let art = AvatarArtwork()
+        for name in motion.characters + motion.shapes {
+            let sprite = AvatarSprite(shape: name, color: "slate", material: "matrix", pixels: 54)
+            let tiles = try #require(await art.tiles(for: sprite))
+            #expect(tiles.images.count == (motion.characters.contains(name) ? 12 : 1))
+            #expect(tiles.images.first?.width == 54)
+            #expect(await art.tiles(for: sprite) === tiles)
+        }
     }
 }
 

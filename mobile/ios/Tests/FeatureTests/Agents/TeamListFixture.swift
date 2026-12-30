@@ -12,6 +12,8 @@ actor TeamListFixture: SessionServing, AgentTeamServing {
     var snapshots: [String] = []
     var workReads: [String] = []
     var resolutions: [PendingAction] = []
+    var interruptions: [(String, String)] = []
+    var cancelled: [String] = []
     var error: ServiceError?
 
     init(teams: [AgentTeam] = [], members: [AgentMember] = [], verified: SessionSummary? = nil,
@@ -84,7 +86,14 @@ actor TeamListFixture: SessionServing, AgentTeamServing {
     }
     func agentWork(agentID: String, cursor: String?) -> SessionPage { .init(sessions: []) }
     func agentDelegations(sessionID: String) -> [AgentDelegation] { [] }
-    func cancelDelegation(sessionID: String, id: String) -> [AgentDelegation] { [] }
+    func cancelDelegation(sessionID: String, id: String) -> [AgentDelegation] {
+        cancelled.append(id)
+        return []
+    }
+    func interruptRequest(sessionID: String, requestID: String) throws {
+        interruptions.append((sessionID, requestID))
+        if let error { throw error }
+    }
     func agentExchange(sessionID: String, requestID: String) -> [AgentExchangeMessage] { [] }
     func createAgentTeam(name: String, teamID: String) throws -> AgentTeam { throw ServiceError.invalidRequest }
     func createAgent(teamID: String, draft: AgentDraft) throws -> AgentMember { throw ServiceError.invalidRequest }

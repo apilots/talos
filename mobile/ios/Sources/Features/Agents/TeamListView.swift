@@ -75,7 +75,9 @@ package struct TeamListView<Destination: View>: View {
                     TeamDetailView(store: store, team: team, destination: destination)
                 } label: {
                     TeamSummary(team: team, members: members,
-                                pending: members.contains { store.previews[$0.id]?.pending == true })
+                                pending: members.contains {
+                                    $0.enabled && $0.available && store.previews[$0.id]?.pending == true
+                                })
                 }
                 .accessibilityIdentifier("teams.team.\(team.id)")
                 if !search.isEmpty {
@@ -142,6 +144,10 @@ struct TeamLoading: ViewModifier {
         content.environment(store).task(id: connected) {
             store.setReady(connected)
             if connected { await store.load(detail: team) }
+        }
+        .task(id: ready && phase == .active && store.canPoll(detail: team)) {
+            guard ready && phase == .active else { return }
+            await store.pollPreviews(detail: team)
         }
     }
 }

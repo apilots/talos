@@ -79,27 +79,42 @@ extension GatewayClient {
     }
 
     public func agentDelegations(sessionID: String) async throws -> [AgentDelegation] {
+        try await agentDelegationSnapshot(sessionID: sessionID).items
+    }
+
+    public func agentDelegationSnapshot(sessionID: String) async throws -> AgentDelegationSnapshot {
         try await delegations(sessionID: sessionID, action: .delegations)
     }
 
+    public func interruptRequest(sessionID: String, requestID: String) async throws {
+        guard !requestID.allSatisfy(\.isWhitespace) else { throw ServiceError.invalidRequest }
+        // The Primary accepts its request ID in the turn/interrupt identity.
+        try await interrupt(sessionID: sessionID, turnID: requestID)
+    }
+
     public func cancelDelegation(sessionID: String, id: String) async throws -> [AgentDelegation] {
+        try await cancelDelegationSnapshot(sessionID: sessionID, id: id).items
+    }
+
+    public func cancelDelegationSnapshot(sessionID: String, id: String) async throws -> AgentDelegationSnapshot {
         guard !id.isEmpty else { throw ServiceError.invalidRequest }
         return try await delegations(sessionID: sessionID, action: .cancelDelegation(id: id))
     }
 
-    private func delegations(sessionID: String, action: Wire.SessionActivityAction) async throws -> [AgentDelegation] {
+    private func delegations(sessionID: String, action: Wire.SessionActivityAction) async throws -> AgentDelegationSnapshot {
         guard !sessionID.isEmpty else { throw ServiceError.invalidRequest }
         let response = try await agentCall {
             try await api.sessionActivity(.init(action: action, sessionId: sessionID))
         }
-        guard case .delegations(_, let items) = response else { throw ServiceError.invalidResponse }
-        return try items.map { item in
+        guard case .delegations(let completed, let items) = response else { throw ServiceError.invalidResponse }
+        let branches = try items.map { item in
             guard !item.id.isEmpty, !item.requestId.isEmpty, !item.agentId.isEmpty else {
                 throw ServiceError.invalidResponse
             }
             return AgentDelegation(id: item.id, requestID: item.requestId, agentID: item.agentId,
                                    queued: item.queued, waitingSessionIDs: item.waitingSessionIds.value ?? [])
         }
+        return AgentDelegationSnapshot(items: branches, completedIDs: completed.value ?? [])
     }
 
     public func agentExchange(sessionID: String, requestID: String) async throws -> [AgentExchangeMessage] {

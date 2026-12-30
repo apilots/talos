@@ -35,7 +35,7 @@ struct SessionExecutionTests {
 
     private func projection() throws -> SessionProjection {
         let history = #"""
-        {"data":[{"identity":{"sessionId":"s","turnId":"a"},"completedEventSeq":2,
+        {"data":[{"identity":{"sessionId":"s","turnId":"a"},"completedAt":42,"completedEventSeq":2,
          "result":{"status":"completed","result":{"messages":[
            {"messageId":"q","turnId":"a","role":"user","blocks":[
              {"blockId":"0","content":{"type":"userContent","data":{"type":"text","text":"Check"}}}]},
@@ -63,6 +63,7 @@ struct SessionExecutionTests {
 
     @Test func executionIsScopedAndOrderedByInvocation() throws {
         let snapshot = try projection().snapshot
+        #expect(snapshot.primaryCompletion == nil)
         #expect(snapshot.messages.map(\.text) == ["Check"])
         #expect(snapshot.messages.first?.turnID == "a")
         #expect(snapshot.executions.map(\.turnID) == ["a", "b"])
@@ -142,7 +143,8 @@ extension SessionExecutionTests {
             return try state.snapshot
         }
         #expect(try snapshot("waitingForInput").pendingAction?.actionID == "ask")
-        #expect(try snapshot("waitingForInput", cancelling: true).pendingAction == nil)
+        let cancelled = try snapshot("waitingForInput", cancelling: true)
+        #expect(cancelled.pendingAction == nil && cancelled.cancellationRequested)
         #expect(try snapshot("running").pendingAction == nil)
     }
 
