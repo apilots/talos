@@ -1,5 +1,6 @@
 use super::*;
 use crate::test_support::service_fixture::*;
+use talos_store::ChildFilter::Delegated;
 use talos_types::{SessionSendInput, SessionSendRequest, SessionSubagentsRequest};
 
 #[tokio::test]
@@ -13,18 +14,13 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
     let id = "main";
     service.create_http_session(&actor, id).await.unwrap();
     let send = |request| service.session_side_chat(&actor, request);
-    let request = |action| SessionSideChatRequest {
+    let ask = |side_id, key: &str, text: &str| SessionSideChatRequest {
         session_id: id.into(),
-        action,
-    };
-    let ask = |side_id, key: &str, text: &str| {
-        request(SideChatAction::Ask {
-            side_id,
-            model_selection: None,
-            client_request_id: key.into(),
-            user_permission_mode: None,
-            input: crate::test_support::test_user_input(text),
-        })
+        side_id,
+        model_selection: None,
+        client_request_id: key.into(),
+        user_permission_mode: None,
+        input: crate::test_support::test_user_input(text),
     };
     let list = |sides| {
         service.get_session_subagents(
@@ -42,6 +38,7 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
     };
     let first = ask(None, "q1", "What is happening?");
     assert!(send(first.clone()).await.is_err());
+    let budget = talos_tools::tools::session::MAX_SESSION_RESULT_BYTES;
     let message = |target: &str| {
         service.send_session_message(
             &actor,
@@ -49,7 +46,7 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
                 session_id: target.into(),
                 client_request_id: "start".into(),
                 input: SessionSendInput::Text {
-                    text: "main task".into(),
+                    text: format!("main task {}", "进展".repeat(budget / 4)),
                 },
             },
         )
@@ -69,6 +66,7 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
         .unwrap();
     assert_eq!(source, parent);
     assert!(live.contains("main task") && live.contains("Running"));
+    assert!(live.len() <= budget && live.contains("Truncated: true"));
     let turn = send(first.clone()).await.unwrap();
     assert_eq!(send(first).await.unwrap(), turn);
     assert!(send(ask(None, "q1", "changed"))
@@ -96,15 +94,22 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
         .messages
         .iter()
         .any(|message| message.is_subagent_report()));
-    let child = service
-        .get_active_turn(&actor, &turn.session_id)
-        .await
-        .unwrap()
-        .active_turn
-        .unwrap();
-    assert!(!serde_json::to_string(&child.messages)
-        .unwrap()
-        .contains("main task"));
+    let steer = |input| {
+        service.submit_turn_input(
+            &actor,
+            talos_agent_api::SubmitTurnInputRequest {
+                identity: turn.clone(),
+                input,
+                client_request_id: None,
+            },
+        )
+    };
+    assert!(steer(talos_agent_api::SubmitTurnInput::Message {
+        input: crate::test_support::test_user_input("/goal repair tests"),
+    })
+    .await
+    .unwrap_err()
+    .is_code(ErrorCode::InvalidRequest));
     let queue_input = |text: &str| talos_types::MessageQueueAddRequest {
         session_id: turn.session_id.clone(),
         input: crate::test_support::test_user_input(text),
@@ -127,15 +132,7 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
         .add_queued_message_with_receipt(&actor, queued)
         .await
         .unwrap();
-    let steered = service
-        .submit_turn_input(
-            &actor,
-            talos_agent_api::SubmitTurnInputRequest {
-                identity: turn.clone(),
-                input: talos_agent_api::SubmitTurnInput::QueuedMessage { message_id },
-                client_request_id: None,
-            },
-        )
+    let steered = steer(talos_agent_api::SubmitTurnInput::QueuedMessage { message_id })
         .await
         .unwrap();
     assert_eq!(steered.identity, turn);
@@ -145,7 +142,7 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
     assert_eq!(data[0].side.as_ref().unwrap().title, "What is happening?");
     let path = &data[0].subagent.path;
     assert!(store
-        .child_sessions(&scope, id, Some(path), Some(1))
+        .child_sessions(&scope, id, Some(path), Some(1), Delegated)
         .await
         .unwrap()
         .is_empty());
@@ -161,19 +158,6 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
         .cancel_active_turn(&Actor::regular("bob"), &turn.session_id, &turn.turn_id)
         .await
         .is_err());
-    let start_main = |side: &str| {
-        request(SideChatAction::StartMain {
-            side_id: side.into(),
-            client_request_id: "start-main".into(),
-            text: "Start plan B".into(),
-        })
-    };
-    assert!(send(start_main(id)).await.is_err());
-    let idle = start_main(&turn.session_id);
-    assert!(send(idle.clone())
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::Conflict));
     stop(turn.clone()).await.unwrap();
     stop(parent.clone()).await.unwrap();
     let (source, progress) = service
@@ -190,18 +174,17 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
         },
         Some(talos_types::ReasoningEffort::Medium),
     );
-    let with_model = |model_selection| {
-        request(SideChatAction::Ask {
-            side_id: Some(turn.session_id.clone()),
-            client_request_id: "q2".into(),
-            user_permission_mode: Some(talos_types::UserPermissionMode::FullAccess),
-            input: talos_types::AgentUserInput {
-                content: vec![AgentUserContent::File {
-                    file_id: "attachment".into(),
-                }],
-            },
-            model_selection: Some(model_selection),
-        })
+    let with_model = |model_selection| SessionSideChatRequest {
+        session_id: id.into(),
+        side_id: Some(turn.session_id.clone()),
+        client_request_id: "q2".into(),
+        user_permission_mode: Some(talos_types::UserPermissionMode::FullAccess),
+        input: talos_types::AgentUserInput {
+            content: vec![AgentUserContent::File {
+                file_id: "attachment".into(),
+            }],
+        },
+        model_selection: Some(model_selection),
     };
     let mut invalid = selection.clone();
     invalid.model_ref.id = "unknown".into();
@@ -247,13 +230,7 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
     assert_eq!(unchanged.effective_mode, initial.effective_mode);
     assert_eq!(unchanged.model_selection, initial.model_selection);
     stop(resumed).await.unwrap();
-    let started = send(idle.clone()).await.unwrap();
-    assert_eq!(send(idle.clone()).await.unwrap(), started);
-    assert_eq!(started.session_id, id);
-    assert_ne!(started.turn_id, parent.turn_id);
-    stop(started).await.unwrap();
     service.clear_session(&actor, id).await.unwrap();
-    assert!(send(idle).await.is_err());
     assert!(service
         .get_active_turn(&actor, &turn.session_id)
         .await

@@ -105,15 +105,11 @@ roles of the author and sender. Source Session and account IDs stay private.
 ## Side chats
 
 Use `session/sideChat` or `POST /v1/sessions/{sessionId}/side-chat` on the
-selected Computer. The body carries the Standard Kernel root `sessionId`
-and a tagged `action`. Only the root owner can manage these discussions.
+selected Computer. Only the root owner can submit a question. Send the
+Standard Kernel root `sessionId`, `sideId` (null to create), `clientRequestId`,
+`input` (AgentUserInput) and optional `modelSelection` and `userPermissionMode`.
+The result is the child's `AgentTurnRef` with `sessionId` and `turnId`.
 
-| Action type | Fields | Result |
-| --- | --- | --- |
-| `ask` | `sideId` (null to create), `clientRequestId`, `input` (AgentUserInput), optional `modelSelection` and `userPermissionMode` | Child Turn reference |
-| `startMain` | `sideId`, `clientRequestId`, `text` | Parent Turn reference |
-
-Both actions return an `AgentTurnRef` with `sessionId` and `turnId`.
 List Sides with `session/subagents` and `sides: true`. Each entry includes
 `modelSelection` and a `side` object with `title` and `effectiveMode`.
 Stop the exact child Turn through `turn/interrupt`.
@@ -129,26 +125,22 @@ Address queue operations and Turn input, including approval responses, to
 the child ID. Delegated children remain under agent control.
 
 The first question requires a running or completed root Turn. Retry a lost
-response with the same request ID and unchanged action. Observe the returned
-child through the existing history, active Turn and timeline APIs. Each
+response with the same request ID and unchanged input and settings. Observe
+the returned child through the existing history, active Turn and timeline APIs. Each
 question reads bounded visible progress. Stop running Sides before clearing
 the root. A clear invalidates its old Side chats.
 
-Submit ordinary questions, requests to share and replies to proposals with
-`ask`. The model interprets the owner's intent. It can send a requested
+Submit questions, requests to share and replies to proposals as ordinary
+Side input. The model interprets the owner's intent. It can send a requested
 decision directly and must ask first for its own suggestions. Use
 `send_message` targeting `{"type":"parent"}` when the
 parent is running without pending input and collaboration is enabled.
-Reports retain their canonical path and untrusted-data treatment. An
-`accepted` response acknowledges the Side question. Check the tool result
-for delivery to the parent.
+Reports retain their canonical path and untrusted-data treatment. The Turn
+reference acknowledges the Side question. Check the tool result for delivery
+to the parent.
 
-Only `startMain` can start an idle parent. It requires the same history
-generation and an idle target
-at admission. Never append to a concurrent Turn or switch actions automatically.
-Keep the draft when the target changes, needs input or is stopping. Retry
-an uncertain submission with the same action, request ID and text. The
-`shared` response acknowledges admission. Observe completion on the parent.
+For an idle parent, the client can append a Side answer to the existing main
+draft. Only the main composer submits that draft through its usual flow.
 
 ## Compatibility review
 

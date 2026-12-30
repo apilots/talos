@@ -17,12 +17,6 @@ use talos_types::{
 const MAX_HOPS: u8 = 8;
 const MAX_TEXT_BYTES: usize = 32 * 1024;
 
-#[derive(Clone, Copy)]
-pub(crate) enum SendTarget {
-    Current,
-    Idle { generation: u64 },
-}
-
 struct PreparedSend {
     owner: String,
     input: AgentUserInput,
@@ -225,13 +219,7 @@ impl super::SessionToolControl {
             .active_caller_peer(&caller, &request.caller)?;
         let bind = execution.core.default_binder();
         execution
-            .send_direct(
-                None,
-                &peer,
-                send,
-                Arc::new(move |session, _| bind(session)),
-                SendTarget::Current,
-            )
+            .send_direct(None, &peer, send, Arc::new(move |session, _| bind(session)))
             .await
             .map(SessionToolSendResult::Sent)
     }
@@ -243,14 +231,13 @@ impl TurnService {
         mut context: AgentContext,
         owner: String,
         request: SessionSendRequest,
-        destination: SendTarget,
     ) -> TalosResult<SessionSendResponse> {
         let peer = self.core.require_peer_id()?;
         ExecutionCore::validate_coordinator_id(&peer)?;
         context.session = self.core.validate_local_session(context.session, true)?;
         let binder = self.core.default_binder();
         let bind: QueueResourceBinder = Arc::new(move |session, _| binder(session));
-        self.session_send_with_context(context, &peer, owner, request, bind, destination)
+        self.session_send_with_context(context, &peer, owner, request, bind)
             .await
     }
 
@@ -261,7 +248,6 @@ impl TurnService {
         owner: String,
         request: SessionSendRequest,
         bind: QueueResourceBinder,
-        destination: SendTarget,
     ) -> TalosResult<SessionSendResponse> {
         if !matches!(context.tree_identity, SessionTreeIdentity::Primary)
             || request.session_id != context.session.session_id
@@ -276,8 +262,7 @@ impl TurnService {
             .as_ref()
             .ok_or_else(TalosError::authorization_denied)?;
         let send = PreparedSend::prepare(store, owner, request, None).await?;
-        self.send_direct(Some(context), peer, send, bind, destination)
-            .await
+        self.send_direct(Some(context), peer, send, bind).await
     }
 
     // A claimed Session keeps its original workspace namespace. Sharing that
@@ -302,7 +287,6 @@ impl TurnService {
         peer: &str,
         send: PreparedSend,
         bind: QueueResourceBinder,
-        destination: SendTarget,
     ) -> TalosResult<SessionSendResponse> {
         let store = self
             .core
@@ -345,19 +329,6 @@ impl TurnService {
             };
             if let Some(turn) = store.accepted_session_input(&send.origin).await? {
                 return Ok(response(turn));
-            }
-            // An idle confirmation cannot authorize steering a newly running Turn.
-            if let SendTarget::Idle { generation } = destination {
-                if send.origin.target_generation != generation
-                    || target
-                        .as_ref()
-                        .is_none_or(|state| state.active_turn_id.is_some())
-                {
-                    return Err(TalosError::new(
-                        ErrorCode::Conflict,
-                        "Main Session changed. Review the decision again.",
-                    ));
-                }
             }
             let ownership = self.core.pin_session(id)?;
             let context = if let Some(client) = &context {
@@ -474,10 +445,7 @@ impl TurnService {
                 }
             }
         };
-        let mut remaining = match destination {
-            SendTarget::Current => 3,
-            SendTarget::Idle { .. } => 0,
-        };
+        let mut remaining = 3;
         loop {
             match attempt().await {
                 Err(error)

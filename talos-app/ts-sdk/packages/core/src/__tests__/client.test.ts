@@ -12,9 +12,8 @@ describe("TalosClient", () => {
       "http://localhost:8080/v1/sessions/root%2Fa/subagents?cursor=next%2Bpage&limit=32&sides=true",
       { headers: { "x-talos-computer": "computer-1" } },
     );
-    const question = { sessionId: "root/a", action: {
-      type: "ask" as const, sideId: null, clientRequestId: "first", input: { content: [{ type: "text" as const, text: "Progress?" }] },
-    } };
+    const question = { sessionId: "root/a", sideId: null, clientRequestId: "first", input: { content: [{ type: "text" as const, text: "Progress?" }] },
+    };
     request.mockResolvedValue({ sessionId: "child", turnId: "turn" });
     await client.sessions.sideChat(question);
     expect(request).toHaveBeenLastCalledWith("http://localhost:8080/v1/sessions/root%2Fa/side-chat", {

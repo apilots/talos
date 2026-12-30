@@ -173,10 +173,11 @@ impl SubagentService {
                 &tree_root_session_id,
                 None,
                 Some(MAX_AGENT_TREE_NODES + 1),
+                talos_store::ChildFilter::Delegated,
             )
             .await?;
         let mut data = Vec::with_capacity(records.len());
-        for (child, _) in records {
+        for (child, _, _) in records {
             if visible_root.is_ancestor_of(&child.subagent.path) {
                 data.push(self.snapshot(&child).await?);
             }
@@ -265,13 +266,14 @@ impl SubagentService {
                 format!("subagent {}", target.as_str()),
             )
         })?;
-        let (record, _) = self
+        let (record, _, _) = self
             .store
             .child_sessions(
                 &self.session,
                 &caller.tree_root_session_id,
                 Some(&path),
                 Some(1),
+                talos_store::ChildFilter::Delegated,
             )
             .await?
             .pop()

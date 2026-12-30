@@ -1,11 +1,11 @@
 //! Bounded main Session snapshots shared by direct and queued Side input.
 use super::{
-    super::{tools::visible_message, TurnService},
+    super::{tools::visible_text, TurnService},
     no_parent,
 };
 use agent_protocol::AgentSessionContext;
 use std::sync::Arc;
-use talos_agent_api::{AgentMessageBlockContent, AgentRunResult};
+use talos_agent_api::{AgentMessage, AgentMessageBlockContent, AgentRunResult};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{AgentTurnRef, SessionHistorySort};
 
@@ -51,56 +51,25 @@ impl TurnService {
             let mut lines = Vec::new();
             let mut remaining = talos_tools::tools::session::MAX_SESSION_RESULT_BYTES - 256;
             let mut truncated = history.next_cursor.is_some();
-            let recent = live
+            let active = live
                 .active_turn
                 .iter()
-                .map(|a| (&a.active_turn.identity, &a.messages))
-                .chain(history.data.iter().map(|t| {
-                    (
-                        &t.identity,
-                        match &t.result {
-                            AgentRunResult::Completed(r) => &r.messages,
-                            AgentRunResult::Failed(r) => &r.messages,
-                        },
-                    )
-                }));
-            'recent: for (turn, messages) in recent {
-                for message in messages.iter().rev() {
-                    for block in message.blocks.iter().rev() {
-                        let line = match &block.content {
-                            AgentMessageBlockContent::ToolCall(call) => {
-                                format!("Tool started: {}", call.name)
-                            }
-                            AgentMessageBlockContent::ToolResult(result) => format!(
-                                "Tool {}: {}",
-                                if result.is_error {
-                                    "failed"
-                                } else {
-                                    "completed"
-                                },
-                                result.tool_name
-                            ),
-                            _ => continue,
-                        };
-                        if line.len() + 1 > remaining {
-                            truncated = true;
-                            break 'recent;
-                        }
-                        remaining -= line.len() + 1;
+                .flat_map(|a| a.messages.iter().rev());
+            let completed = history.data.iter().flat_map(|turn| match &turn.result {
+                AgentRunResult::Completed(r) => r.messages.iter().rev(),
+                AgentRunResult::Failed(r) => r.messages.iter().rev(),
+            });
+            for mut line in active.chain(completed).flat_map(progress_lines) {
+                if line.len() + 1 > remaining {
+                    line.truncate(line.floor_char_boundary(remaining.saturating_sub(1)));
+                    if !line.is_empty() {
                         lines.push(line);
                     }
-                    if let Some(item) = visible_message(turn, message) {
-                        let mut line = format!("{:?}: {}", item.role, item.text);
-                        if line.len() + 1 > remaining {
-                            line.truncate(line.floor_char_boundary(remaining.saturating_sub(1)));
-                            lines.push(line);
-                            truncated = true;
-                            break 'recent;
-                        }
-                        remaining -= line.len() + 1;
-                        lines.push(line);
-                    }
+                    truncated = true;
+                    break;
                 }
+                remaining -= line.len() + 1;
+                lines.push(line);
             }
             lines.reverse();
             return Ok((
@@ -117,4 +86,26 @@ impl TurnService {
             "Main Session changed during progress read. Try again.",
         ))
     }
+}
+
+fn progress_lines(message: &AgentMessage) -> impl Iterator<Item = String> + '_ {
+    let tools = message
+        .blocks
+        .iter()
+        .rev()
+        .filter_map(|block| match &block.content {
+            AgentMessageBlockContent::ToolCall(call) => {
+                Some(format!("Tool started: {}", call.name))
+            }
+            AgentMessageBlockContent::ToolResult(result) => {
+                let status = if result.is_error {
+                    "failed"
+                } else {
+                    "completed"
+                };
+                Some(format!("Tool {status}: {}", result.tool_name))
+            }
+            _ => None,
+        });
+    tools.chain(visible_text(message).map(|(role, text)| format!("{role:?}: {text}")))
 }

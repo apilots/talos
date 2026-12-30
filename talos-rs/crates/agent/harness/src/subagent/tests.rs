@@ -4,6 +4,7 @@ use agent_protocol::{AgentExecutionCommand, AgentExecutionSettlement, AgentRunCh
 use talos_agent_api::{
     AgentEvent, AgentEventPayload, AgentTurnFailed, AgentTurnRef, AgentTurnStarted,
 };
+use talos_store::ChildFilter::Delegated;
 fn event(id: &str, sequence: u64, payload: AgentEventPayload) -> AgentEvent {
     AgentEvent {
         identity: AgentTurnRef::new(id, "turn-1"),
@@ -238,7 +239,7 @@ async fn migration_is_atomic_and_preserves_children_without_turns() {
         .await
         .is_err());
     assert!(store
-        .child_sessions(&root, "root", None, None)
+        .child_sessions(&root, "root", None, None, Delegated)
         .await
         .unwrap()
         .is_empty());
@@ -278,7 +279,7 @@ async fn migration_is_atomic_and_preserves_children_without_turns() {
             cursor: None,
             limit: Some(1),
         },
-        talos_store::ChildFilter::Delegated,
+        Delegated,
     )
     .await
     .unwrap();
@@ -287,7 +288,7 @@ async fn migration_is_atomic_and_preserves_children_without_turns() {
     let mut wrong = root.clone();
     wrong.workspace.user_id = "mallory".into();
     assert!(store
-        .child_sessions(&wrong, "root", None, None)
+        .child_sessions(&wrong, "root", None, None, Delegated)
         .await
         .is_err());
     assert!(store
@@ -327,7 +328,7 @@ async fn migration_is_atomic_and_preserves_children_without_turns() {
         .is_err());
     assert_eq!(
         store
-            .child_sessions(&root, "root", None, None)
+            .child_sessions(&root, "root", None, None, Delegated)
             .await
             .unwrap()
             .len(),

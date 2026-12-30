@@ -13,7 +13,6 @@ fn declarations() -> Vec<(String, String)> {
         talos_types::SubagentSnapshot,
         talos_types::AgentTreeNode,
         talos_types::AgentTreeSnapshot,
-        talos_types::SideChatAction,
         talos_types::SessionSideChatRequest,
         talos_types::SideChatInfo,
         talos_types::SessionSubagentsRequest,

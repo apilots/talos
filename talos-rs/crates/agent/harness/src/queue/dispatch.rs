@@ -5,7 +5,8 @@ use talos_types::{AgentTurnRef, QueuedMessageSource, TurnCommandStatus};
 use uuid::Uuid;
 
 pub enum LocalInputSource<'a> {
-    Side(agent_protocol::AgentCommandIdentity),
+    Delegated,
+    Side(AgentCommandIdentity, Option<String>),
     Queue(Option<&'a str>),
     Worktree(&'a str),
     Session(&'a agent_protocol::SessionInputOrigin),
@@ -160,8 +161,22 @@ impl Execution {
         let mut timestamp = chrono::Utc::now().timestamp();
         let mut session_input = None;
         let mut agent_origin = None;
+        let mut initial_progress = None;
         let (message_id, command) = match source {
-            LocalInputSource::Side(command) => {
+            LocalInputSource::Delegated => {
+                if before_commit.is_none()
+                    || !matches!(
+                        binding.context().tree_identity,
+                        talos_types::SessionTreeIdentity::Subagent { side: None, .. }
+                    )
+                {
+                    return Err(TalosError::authorization_denied());
+                }
+                (request_id, turn_id) = fresh_ids();
+                (format!("msg_{}", Uuid::new_v4().simple()), None)
+            }
+            LocalInputSource::Side(command, progress) => {
+                initial_progress = progress;
                 if binding.context().tree_identity.side().is_none() {
                     return Err(TalosError::authorization_denied());
                 }
@@ -244,6 +259,7 @@ impl Execution {
                 },
                 Arc::new(move |session| binder(session, &target)),
                 before_commit,
+                initial_progress,
             )
             .await?;
         drop(completion);

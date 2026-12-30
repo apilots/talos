@@ -20127,17 +20127,47 @@
     },
     "SessionSideChatRequest": {
       "additionalProperties": false,
-      "description": "Owner actions scoped to one Standard root on the selected Computer.",
+      "description": "Owner input scoped to one Standard root on the selected Computer.",
       "properties": {
-        "action": {
-          "$ref": "#/definitions/SideChatAction"
+        "clientRequestId": {
+          "type": "string"
+        },
+        "input": {
+          "$ref": "#/definitions/AgentUserInput"
+        },
+        "modelSelection": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ModelSelection"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "sessionId": {
           "type": "string"
+        },
+        "sideId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "userPermissionMode": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UserPermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
-        "action",
+        "clientRequestId",
+        "input",
         "sessionId"
       ],
       "type": "object"
@@ -20314,87 +20344,6 @@
         "status"
       ],
       "type": "object"
-    },
-    "SideChatAction": {
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "clientRequestId": {
-              "type": "string"
-            },
-            "input": {
-              "$ref": "#/definitions/AgentUserInput"
-            },
-            "modelSelection": {
-              "anyOf": [
-                {
-                  "$ref": "#/definitions/ModelSelection"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "sideId": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "type": {
-              "enum": [
-                "ask"
-              ],
-              "type": "string"
-            },
-            "userPermissionMode": {
-              "anyOf": [
-                {
-                  "$ref": "#/definitions/UserPermissionMode"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": [
-            "clientRequestId",
-            "input",
-            "type"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "description": "Explicitly send a user message to start an idle parent.",
-          "properties": {
-            "clientRequestId": {
-              "type": "string"
-            },
-            "sideId": {
-              "type": "string"
-            },
-            "text": {
-              "type": "string"
-            },
-            "type": {
-              "enum": [
-                "startMain"
-              ],
-              "type": "string"
-            }
-          },
-          "required": [
-            "clientRequestId",
-            "sideId",
-            "text",
-            "type"
-          ],
-          "type": "object"
-        }
-      ]
     },
     "SideChatInfo": {
       "properties": {

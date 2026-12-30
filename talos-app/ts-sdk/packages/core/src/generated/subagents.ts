@@ -24,9 +24,7 @@ export type AgentTreeNode = { snapshot: SubagentSnapshot, children: Array<AgentT
 
 export type AgentTreeSnapshot = { children: Array<AgentTreeNode>, };
 
-export type SideChatAction = { "type": "ask", sideId: string | null, clientRequestId: string, input: AgentUserInput, userPermissionMode?: UserPermissionMode, modelSelection?: ModelSelection, } | { "type": "startMain", sideId: string, clientRequestId: string, text: string, };
-
-export type SessionSideChatRequest = { sessionId: string, action: SideChatAction, };
+export type SessionSideChatRequest = { sessionId: string, sideId: string | null, clientRequestId: string, input: AgentUserInput, userPermissionMode?: UserPermissionMode, modelSelection?: ModelSelection, };
 
 export type SideChatInfo = { effectiveMode: UserPermissionMode, title: string, };
 

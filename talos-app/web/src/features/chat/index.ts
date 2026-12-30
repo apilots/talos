@@ -30,7 +30,7 @@ export {
 } from "./model-selection";
 export { SidebarContainer } from "./components/SidebarContainer";
 export { sessionReadErrorMessage } from "./session-read";
-export { useChatSession } from "./hooks/useChatSession";
+export { useChatSession, useSessionDraft } from "./hooks/useChatSession";
 export { useConfiguredSessionModelSelection } from "./hooks/useConfiguredSessionModelSelection";
 export {
   chatKeys,
@@ -40,6 +40,7 @@ export {
   useProjectsQuery,
   useProjectsView,
   useSessionActions,
+  useActiveTurnQuery,
   useSessionQuery,
   useUpdateSessionModelMutation,
   useUpdateSessionPermissionModeMutation,
@@ -53,5 +54,5 @@ export { useComposerGitPlacement, type ComposerGitDraft } from "./hooks/useCompo
 
 export { useSessionMessageQueue } from "./hooks/useSessionMessageQueue";
 export { buildQueuedInput } from "./session-input";
-export { useSideChats, useStartMain, useSideQuestion, sideChatWindow } from "./hooks/useSideChats";
+export { useSideChats, useSideQuestion, sideChatWindow } from "./hooks/useSideChats";
 export { isActiveSubagent, useSubagents, useChildTranscript, useConversationBlocks } from "./hooks/useSubagents";

@@ -78,7 +78,7 @@ async fn live_approval_service(
 
 #[tokio::test]
 async fn side_chat_observes_a_live_tool_without_answering_its_approval() {
-    use talos_types::{SessionSideChatRequest, SideChatAction};
+    use talos_types::SessionSideChatRequest;
 
     let workspace = tempfile::tempdir().unwrap();
     let marker = test_config(workspace.path())
@@ -94,21 +94,19 @@ async fn side_chat_observes_a_live_tool_without_answering_its_approval() {
     llm.calls.store(0, Ordering::SeqCst);
     let request = SessionSideChatRequest {
         session_id: parent.session_id.clone(),
-        action: SideChatAction::Ask {
-            side_id: None,
-            model_selection: None,
-            client_request_id: "observe".into(),
-            user_permission_mode: None,
-            input: talos_types::AgentUserInput {
-                content: vec![
-                    talos_types::AgentUserContent::Text {
-                        text: "What is the current step?".into(),
-                    },
-                    AgentUserContent::File {
-                        file_id: "side-file".into(),
-                    },
-                ],
-            },
+        side_id: None,
+        model_selection: None,
+        client_request_id: "observe".into(),
+        user_permission_mode: None,
+        input: talos_types::AgentUserInput {
+            content: vec![
+                talos_types::AgentUserContent::Text {
+                    text: "What is the current step?".into(),
+                },
+                AgentUserContent::File {
+                    file_id: "side-file".into(),
+                },
+            ],
         },
     };
     let turn = service.session_side_chat(&actor, request).await.unwrap();

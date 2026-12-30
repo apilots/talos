@@ -194,7 +194,20 @@ pub(super) async fn read_session(
     Ok(page)
 }
 
-pub(crate) fn project(turn: &AgentTurnRef, message: &AgentMessage) -> Option<SessionToolReadItem> {
+pub(super) fn project(turn: &AgentTurnRef, message: &AgentMessage) -> Option<SessionToolReadItem> {
+    let (role, text) = visible_text(message)?;
+    Some(SessionToolReadItem {
+        turn: turn.clone(),
+        message_id: message.message_id.clone(),
+        role,
+        text,
+        truncated: false,
+    })
+}
+
+pub(in crate::turns) fn visible_text(
+    message: &AgentMessage,
+) -> Option<(SessionToolReadRole, String)> {
     let role = match message.role {
         // Reports use the live User input channel but must retain agent lineage on forward.
         AgentMessageRole::User if message.is_subagent_report() => SessionToolReadRole::Agent,
@@ -218,16 +231,7 @@ pub(crate) fn project(turn: &AgentTurnRef, message: &AgentMessage) -> Option<Ses
         };
         text.push_str(part);
     }
-    if text.is_empty() {
-        return None;
-    }
-    Some(SessionToolReadItem {
-        turn: turn.clone(),
-        message_id: message.message_id.clone(),
-        role,
-        text,
-        truncated: false,
-    })
+    (!text.is_empty()).then_some((role, text))
 }
 
 // Search UTF-8 boundaries using the actual escaped JSON and model envelope.

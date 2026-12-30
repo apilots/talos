@@ -371,7 +371,7 @@ impl SessionService {
             .map(|state| state.history_cursor)
             .unwrap_or_default();
         let mut context = self
-            .agent_context(prepared, session, identity, verified_checkout)
+            .agent_context(prepared, session, identity.turn_id, verified_checkout)
             .await?;
         context.history_cursor = Some(cursor);
         Ok(context)
@@ -382,7 +382,7 @@ impl SessionService {
         &self,
         record: &SessionRecord,
         session: agent_protocol::AgentSessionContext,
-        identity: AgentTurnRef,
+        turn_id: String,
         verified_checkout: Option<PathBuf>,
     ) -> TalosResult<AgentContext> {
         let working_directory = match verified_checkout {
@@ -399,7 +399,7 @@ impl SessionService {
             tree_identity: self.execution_tree_identity(record).await?,
             history_cursor: None,
             session,
-            turn_id: identity.turn_id,
+            turn_id,
             project_id: record.project_id.clone(),
             working_directory,
             environment: record.environment.clone(),

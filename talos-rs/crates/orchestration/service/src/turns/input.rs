@@ -43,6 +43,9 @@ impl TurnService {
         let proposed = match &request.input {
             SubmitTurnInput::Message { input } => {
                 super::validate_active_turn_input(input)?;
+                if session.tree_root_session_id.is_some() {
+                    super::side_chat::reject_side_automation(input)?;
+                }
                 format!("msg_input_{}", uuid::Uuid::new_v4())
             }
             SubmitTurnInput::QueuedMessage { message_id } => message_id.clone(),
@@ -215,10 +218,8 @@ impl crate::TalosService {
                 self.sessions
                     .ensure_execution_supported(&identity.session_id)
                     .await?;
-            } else if session.session_kind != talos_types::SessionKind::Standard {
-                return Err(TalosError::authorization_denied());
             }
-            Ok(session)
+            TalosResult::Ok(session)
         };
         let mut session = load().await?;
         // Replay may expose the committed question before its local execution

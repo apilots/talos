@@ -147,7 +147,7 @@ describe("ChatSessionPage composer", () => {
     const command = () => (mocks.composerProps as { onSide?: (text: string) => Promise<void> }).onSide;
     await waitFor(() => expect(command()).toBeDefined());
     await act(async () => { await command()?.("Progress?"); });
-    expect(apiMocks.sideChat.mock.calls[0]?.[0]).toMatchObject({ sessionId: "sess-1", action: { type: "ask", input: { content: [{ type: "text", text: "Progress?" }] }, sideId: null } });
+    expect(apiMocks.sideChat.mock.calls[0]?.[0]).toMatchObject({ sessionId: "sess-1", input: { content: [{ type: "text", text: "Progress?" }] }, sideId: null });
     expect(mocks.openWindow).toHaveBeenCalledWith(expect.objectContaining({ kind: "sideChat", sessionId: "sess-1", id: "discussion" }));
     expect(mocks.sendTurn).not.toHaveBeenCalled();
     expect(mocks.sendText).not.toHaveBeenCalled();

@@ -8,7 +8,6 @@ import { useAppStore } from "@/shared/store/app-store";
 import { createUuid } from "@/shared/lib/uuid";
 import type { WorkspaceWindow } from "@/shared/store/workspace-window";
 import { buildQueuedInput, type SendTextOptions } from "../session-input";
-import { useActiveTurnQuery } from "./useChatQueries";
 import { chatKeys, useConnectionKey } from "./chat-query-keys";
 
 export function sideChatWindow(sessionId: string, nodeId: string, saved?: { sessionId: string; title: string }): Extract<WorkspaceWindow, { kind: "sideChat" }> {
@@ -43,19 +42,19 @@ export function useSideChats(sessionId: string, nodeId: string, enabled: boolean
 }
 
 /** A retry after a lost response must use the original admission key. */
-function useSideRequest(sessionId: string, nodeId: string, draftKey?: string) {
+export function useSideQuestion(sessionId: string, nodeId: string, sideId?: string, draftKey?: string) {
   const queryClient = useQueryClient();
   const { t } = useTranslation("chat");
   const scope = useConnectionKey();
   const previous = useRef<{ body: string; requestId: string } | undefined>(undefined);
-  return async (action: Omit<Extract<AppProtocol.SideChatAction, { type: "ask" }>, "clientRequestId"> |
-    { type: "startMain"; sideId: string; text: string }) => {
-    // Capture the main page's route-scoped keys before navigation can change them.
-    const mainQueries = action.type === "startMain"
-      ? [chatKeys.activeTurn(scope, sessionId), chatKeys.sessionHistory(scope, sessionId)] : undefined;
-    const inherited = action.type === "ask" && !action.sideId
+  return async (text: string, options?: SendTextOptions) => {
+    const question = {
+      sessionId, sideId: sideId ?? null, input: buildQueuedInput(text, options),
+      modelSelection: options?.modelSelection, userPermissionMode: options?.userPermissionMode,
+    };
+    const inherited = !sideId
       ? queryClient.getQueryData<SessionDetail>(chatKeys.session(scope, sessionId))?.session : undefined;
-    const key = JSON.stringify([scope, nodeId, sessionId, action]);
+    const key = JSON.stringify([scope, nodeId, question]);
     // Only a slash command has a persisted composer draft that can survive navigation.
     const saved = draftKey ? useAppStore.getState().composerRequests[draftKey] : previous.current;
     const clientRequestId = saved?.body === key ? saved.requestId : createUuid();
@@ -63,55 +62,31 @@ function useSideRequest(sessionId: string, nodeId: string, draftKey?: string) {
     if (draftKey) useAppStore.getState().saveComposerRequest(draftKey, pending);
     else previous.current = pending;
     const client = await getTalosClient({ sessionId, nodeId });
-    const turn = await client.sessions.sideChat({ sessionId, action: { ...action, clientRequestId } });
+    const turn = await client.sessions.sideChat({ ...question, clientRequestId });
     const target = turn.sessionId;
-    const expected = action.type === "startMain" ? sessionId : action.sideId;
-    if (!target || !turn.turnId || (expected ? target !== expected : target === sessionId)) throw new Error("Unexpected Side chat target.");
+    if (!target || !turn.turnId || (sideId ? target !== sideId : target === sessionId)) throw new Error("Unexpected Side chat target.");
     if (previous.current?.requestId === clientRequestId) previous.current = undefined;
     const listKey = chatKeys.sideChats(scope, sessionId, nodeId);
-    if (action.type === "ask") {
-      const modelSelection = action.modelSelection ?? inherited?.modelSelection;
-      const effectiveMode = action.userPermissionMode ?? inherited?.effectiveMode ?? inherited?.configuredDefaultMode;
-      // A draft remounts under its saved ID before the list refresh completes.
-      queryClient.setQueryData<InfiniteData<SidePage>>(listKey, current => {
-        if (!current) return current;
-        const known = current.pages.some(page => page.data.some(side => side.sessionId === target));
-        return { ...current, pages: current.pages.map((page, index) => {
-          if (!known && !index && !action.sideId && modelSelection && effectiveMode) {
-            const side: SideEntry = { sessionId: target,
-              title: action.input.content.find(part => part.type === "text")?.text.trim().slice(0, 64) || t("sideChat.title"), effectiveMode,
-              modelSelection, status: "running" };
-            return { ...page, data: [side, ...page.data] };
-          }
-          return { ...page, data: page.data.map(side => side.sessionId === target ? { ...side, modelSelection: modelSelection ?? side.modelSelection, effectiveMode: effectiveMode ?? side.effectiveMode } : side) };
-        }) };
-      });
-    }
-    const queries = mainQueries ?? [chatKeys.activeTurn(scope, target, nodeId), chatKeys.sessionHistory(scope, target, nodeId)];
+    const modelSelection = question.modelSelection ?? inherited?.modelSelection;
+    const effectiveMode = question.userPermissionMode ?? inherited?.effectiveMode ?? inherited?.configuredDefaultMode;
+    // A draft remounts under its saved ID before the list refresh completes.
+    queryClient.setQueryData<InfiniteData<SidePage>>(listKey, current => {
+      if (!current) return current;
+      const known = current.pages.some(page => page.data.some(side => side.sessionId === target));
+      return { ...current, pages: current.pages.map((page, index) => {
+        if (!known && !index && !sideId && modelSelection && effectiveMode) {
+          const side: SideEntry = { sessionId: target,
+            title: question.input.content.find(part => part.type === "text")?.text.trim().slice(0, 64) || t("sideChat.title"), effectiveMode,
+            modelSelection, status: "running" };
+          return { ...page, data: [side, ...page.data] };
+        }
+        return { ...page, data: page.data.map(side => side.sessionId === target ? { ...side, modelSelection: modelSelection ?? side.modelSelection, effectiveMode: effectiveMode ?? side.effectiveMode } : side) };
+      }) };
+    });
+    const queries = [chatKeys.activeTurn(scope, target, nodeId), chatKeys.sessionHistory(scope, target, nodeId)];
     for (const queryKey of [listKey, ...queries]) {
       void queryClient.invalidateQueries({ queryKey });
     }
     return turn;
-  };
-}
-
-export function useSideQuestion(sessionId: string, nodeId: string, sideId?: string, draftKey?: string) {
-  const request = useSideRequest(sessionId, nodeId, draftKey);
-  return (text: string, options?: SendTextOptions) => request({
-    type: "ask", sideId: sideId ?? null, input: buildQueuedInput(text, options),
-    modelSelection: options?.modelSelection, userPermissionMode: options?.userPermissionMode,
-  });
-}
-
-export function useStartMain(sessionId: string, nodeId: string, sideId: string) {
-  const request = useSideRequest(sessionId, nodeId);
-  const streaming = useAppStore(state => state.streams[sessionId]?.isStreaming);
-  const parent = useActiveTurnQuery(sessionId, !streaming);
-  return {
-    idle: !streaming && parent.isSuccess && !parent.data.activeTurn,
-    start: (text: string) => request({ type: "startMain", sideId, text }).catch(async error => {
-      await parent.refetch();
-      throw error;
-    }),
   };
 }

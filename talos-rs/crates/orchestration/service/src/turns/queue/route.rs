@@ -30,25 +30,10 @@ impl TurnService {
         let listing = matches!(command, QueueCommand::List);
         let steer = matches!(command, QueueCommand::Steer { .. });
         let id = &session.id;
-        let mut context = self
+        let context = self
             .sessions
             .build_prepared_agent_context(session, AgentTurnRef::new(id, ""), None)
             .await?;
-        // Queue edits and manual starts bind a fresh snapshot for subsequent dispatch.
-        if !matches!(command, QueueCommand::List | QueueCommand::Watch(_)) {
-            if let talos_types::SessionTreeIdentity::Subagent {
-                tree_root_session_id,
-                side: Some(side),
-                ..
-            } = &mut context.tree_identity
-            {
-                let root = agent_protocol::AgentSessionContext {
-                    session_id: tree_root_session_id.clone(),
-                    ..context.session.clone()
-                };
-                side.progress = self.side_progress(&root, side.generation).await?.1;
-            }
-        }
         let scope = context.session.clone();
         let reply = self
             .execution()

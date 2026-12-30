@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   buildQueuedInput, buildSessionInputHistory, ChatComposer, type ChatComposerProps, modelInfoForRef, modelPickerOptions, modelRefForKey, modelRefKey, modelSelectionForRef, reasoningLevelForEffort,
-  cancelActiveTurn, sideChatWindow, supportedAttachmentKinds, useChildTranscript, useModelsQuery, useSessionMessageQueue, useSessionQuery, useSideChats, useSideQuestion, useStartMain,
+  cancelActiveTurn, sideChatWindow, supportedAttachmentKinds, useChildTranscript, useModelsQuery, useSessionMessageQueue, useSessionQuery, useSideChats, useSideQuestion, useActiveTurnQuery, useSessionDraft,
 } from "@/features/chat";
 import { AttachmentSessionContext } from "@/shared/api/attachment-session";
 import { SessionUserActionDock } from "@/pages/chat/SessionUserActionDock";
@@ -63,47 +63,27 @@ function SavedDiscussion(props: Props) {
       <Discussion {...props} queue={queue} pending={Boolean(pending)} inputHistory={inputHistory} initialModel={saved?.modelSelection} initialMode={saved?.effectiveMode} onSubmit={() => followLatest.current?.()} visible={props.visible && !unavailable} turnId={turnId}
         loading={unavailable || transcript.history.isPending || transcript.active.isPending}>
         {!unavailable && <ChildTranscript followLatest={followLatest} sessionId={id} streaming={Boolean(turnId)} transcript={transcript} />}
-        <StartMain tab={props.window} answer={answer} />
+        {answer && <AddToMainDraft sessionId={sessionId} answer={answer} />}
         {pending && <div className="px-3"><SessionUserActionDock sessionId={id} nodeId={nodeId} action={pending} turnId={turnId} /></div>}
       </Discussion>
     </div>
   </>;
 }
 
-function StartMain({ tab, answer }: { tab: SideTab; answer: string }) {
+function AddToMainDraft({ sessionId, answer }: { sessionId: string; answer: string }) {
   const { t } = useTranslation("chat");
-  const { idle, start } = useStartMain(tab.sessionId, tab.nodeId, tab.id);
-  const [draft, setDraft] = useState<string>();
-  const [state, setState] = useState<"ready" | "sending" | "uncertain">("ready");
-  const busy = state === "sending";
-  if (draft === undefined) return idle && answer ? (
-    <Button variant="ghost" className="mx-3 shrink-0 self-end px-3 py-1.5 text-xs" onClick={() => setDraft(answer)}>
-      {t("sideDecision.review")}
-    </Button>
-  ) : null;
-  const send = async () => {
-    setState("sending");
-    try {
-      await start(draft.trim());
-      setDraft(undefined);
-      setState("ready");
-    } catch {
-      setState("uncertain");
-    }
-  };
-  return <section className="mx-3 shrink-0 rounded-xl border border-divider bg-card p-3">
-    <label className="block text-xs font-medium text-ink">{t("sideDecision.summary")}
-      <textarea value={draft} rows={3} disabled={busy} onChange={event => setDraft(event.target.value)}
-        className="mt-2 block max-h-40 w-full resize-y rounded-lg border border-border bg-surface p-2 text-sm font-normal outline-none focus:ring-2 focus:ring-brand" />
-    </label>
-    <p role="status" className="my-2 text-xs text-muted">
-      {state === "uncertain" ? t("sideDecision.uncertain") : idle ? t("sideDecision.idle") : t("sideDecision.blocked")}
-    </p>
-    <div className="flex justify-end gap-1">
-      <Button className="px-3 py-1.5 text-xs" variant="ghost" disabled={busy} onClick={() => { setDraft(undefined); setState("ready"); }}>{t("sideDecision.cancel")}</Button>
-      <Button className="px-3 py-1.5 text-xs" disabled={busy || !idle || !draft.trim()} onClick={() => void send()}>{t("sideDecision.send")}</Button>
-    </div>
-  </section>;
+  const { draftKey, draft, setDraft } = useSessionDraft(sessionId);
+  const streaming = useAppStore(state => state.streams[sessionId]?.isStreaming);
+  const pending = useAppStore(state => state.composerRequests[draftKey]);
+  const parent = useActiveTurnQuery(sessionId, !streaming);
+  if (streaming || pending || !parent.isSuccess || parent.data.activeTurn) return null;
+  // Keep a leading slash in model output from turning into a composer command.
+  const text = answer.trimStart().startsWith("/") ? `> ${answer}` : answer;
+  if (draft === text || draft.endsWith(`\n\n${text}`)) return null;
+  return <Button variant="ghost" className="mx-3 shrink-0 self-end px-3 py-1.5 text-xs" onClick={event => {
+    setDraft(draft ? `${draft}\n\n${text}` : text);
+    if (event.currentTarget.closest('dialog[data-presentation="modal"]')) useAppStore.getState().setWorkspaceOpen(false);
+  }}>{t("sideChat.addToDraft")}</Button>;
 }
 
 function Discussion({ window: tab, visible, children, turnId, loading, initialModel, initialMode, inputHistory, projectId, onSubmit, queue, pending }: Props & {

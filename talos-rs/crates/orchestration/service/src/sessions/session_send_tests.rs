@@ -455,7 +455,6 @@ async fn agent_send_replays_in_the_scoped_workspace_and_denies_session_send() {
                         text: "unauthorized".into(),
                     },
                 },
-                crate::turns::tools::send::SendTarget::Current,
             )
             .await
             .unwrap_err();

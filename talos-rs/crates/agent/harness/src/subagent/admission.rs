@@ -1,6 +1,6 @@
 //! Child creation and follow-up share the execution Session and Turn gates.
 use super::*;
-use agent_protocol::{AgentContext, AgentRunIntent, AgentRunParams};
+use agent_protocol::AgentContext;
 use talos_error::ErrorCode;
 use talos_types::{
     AgentUserContent, AgentUserInput, ModelListResponse, ModelSelection, SessionConf,
@@ -185,20 +185,11 @@ impl SubagentService {
             path: child.subagent.path.clone(),
             tree_root_session_id: authorized.tree_root_session_id,
         };
-        let binding = execution.core.bind_session(context.clone(), &peer)?;
-        context.turn_id = format!("turn_{}", Uuid::new_v4().simple());
-        let identity = context.identity();
+        let binding = execution.core.bind_session(context, &peer)?;
+        let bind: crate::QueueResourceBinder = Arc::new(move |session, _| binder(session));
         let input = AgentUserInput {
             content: vec![AgentUserContent::Text { text: prompt }],
         };
-        agent_protocol::validate_user_input(&input)?;
-        let input = agent_protocol::completed_agent_user_input(
-            &context.turn_id,
-            &format!("msg_{}", Uuid::new_v4().simple()),
-            input,
-            chrono::Utc::now().timestamp(),
-        )?;
-
         let service = self.clone();
         let caller_ref = caller.clone();
         let before_commit: crate::TurnBeforeCommit = Box::new(move |_, _| {
@@ -209,26 +200,20 @@ impl SubagentService {
                     .map(|_| Box::new(()) as Box<dyn Send>)
             })
         });
-        let completion = execution
-            .start_bound(
+        let turn = execution
+            .submit_local_input(
                 &binding,
-                AgentRunParams {
-                    agent_origin: None,
-                    session_input: None,
-                    subagent_limit: execution.core.subagent_limit(&context),
-                    context,
-                    input,
-                    intent: AgentRunIntent::Start,
-                    command: None,
-                    automation_origin: None,
-                },
-                binder.clone(),
+                &bind,
+                input,
+                None,
+                crate::queue::LocalInputSource::Delegated,
                 Some(before_commit),
             )
             .await?;
-        drop(completion);
-        // The journal remains authoritative after the Tool releases its receivers.
-        Ok(identity)
+        Ok(talos_types::AgentTurnRef::new(
+            turn.session_id,
+            turn.turn_id,
+        ))
     }
 
     fn validate_request(request: &SpawnSubagentRequest) -> TalosResult<()> {

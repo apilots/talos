@@ -54,7 +54,7 @@ pub async fn session_page(
     }
     let limit = request.limit.unwrap_or(32).clamp(1, 100);
     let mut records = store
-        .filtered_children(root, &root.session_id, None, None, filter)
+        .child_sessions(root, &root.session_id, None, None, filter)
         .await?;
     // Preserve the store's newest-first order within each section.
     records.sort_by_key(|(_, active, _)| !active);

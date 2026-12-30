@@ -148,23 +148,8 @@ impl SqliteExecutionStore {
         })
     }
 
+    /// Require each caller to choose the child population it may observe.
     pub async fn child_sessions(
-        &self,
-        scope: &AgentSessionContext,
-        root: &str,
-        path: Option<&AgentPath>,
-        limit: Option<usize>,
-    ) -> TalosResult<Vec<(ChildSession, bool)>> {
-        Ok(self
-            .filtered_children(scope, root, path, limit, ChildFilter::Delegated)
-            .await?
-            .into_iter()
-            .map(|(child, active, _)| (child, active))
-            .collect())
-    }
-
-    /// Delegated targets are the default. Maintenance must visit both purposes.
-    pub async fn filtered_children(
         &self,
         scope: &AgentSessionContext,
         root: &str,

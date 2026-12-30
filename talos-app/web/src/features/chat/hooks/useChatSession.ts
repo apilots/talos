@@ -29,6 +29,15 @@ const ACTIVE_TURN_NOT_FOUND_CODES = [
   AppProtocol.ErrorCode.SessionNotFound,
 ] as const satisfies readonly AppProtocol.ErrorCode[];
 
+export function useSessionDraft(sessionId: string) {
+  const scope = useProductScope();
+  const draftKey = JSON.stringify([scope, sessionId]);
+  const draft = useAppStore((state) => state.composerDrafts[draftKey] ?? "");
+  const saveDraft = useAppStore((state) => state.saveComposerDraft);
+  const setDraft = (text: string) => saveDraft(draftKey, text);
+  return { draftKey, draft, setDraft };
+}
+
 export function useChatSession(
   sessionId: string,
   serverMessageCount?: number,
@@ -37,11 +46,7 @@ export function useChatSession(
   delegatedRequestId?: string,
 ) {
   const { t } = useTranslation("errors");
-  const scope = useProductScope();
-  const draftKey = JSON.stringify([scope, sessionId]);
-  const draft = useAppStore((state) => state.composerDrafts[draftKey] ?? "");
-  const saveDraft = useAppStore((state) => state.saveComposerDraft);
-  const setDraft = (text: string) => saveDraft(draftKey, text);
+  const { draftKey, draft, setDraft } = useSessionDraft(sessionId);
   const clearSubmittedDraft = () => {
     if (useAppStore.getState().composerDrafts[draftKey] === draft) setDraft("");
   };

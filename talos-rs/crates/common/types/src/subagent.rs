@@ -615,51 +615,21 @@ pub enum SessionSubagentStatus {
     Interrupted,
 }
 
-/// Owner actions scoped to one Standard root on the selected Computer.
+/// Owner input scoped to one Standard root on the selected Computer.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct SessionSideChatRequest {
     pub session_id: String,
-    pub action: SideChatAction,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
-#[ts(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum SideChatAction {
-    Ask {
-        #[schemars(rename = "sideId")]
-        side_id: Option<String>,
-        #[schemars(rename = "clientRequestId")]
-        client_request_id: String,
-        input: crate::AgentUserInput,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(rename = "userPermissionMode")]
-        #[ts(optional)]
-        user_permission_mode: Option<crate::UserPermissionMode>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(rename = "modelSelection")]
-        #[ts(optional)]
-        model_selection: Option<crate::ModelSelection>,
-    },
-    /// Explicitly send a user message to start an idle parent.
-    StartMain {
-        #[schemars(rename = "sideId")]
-        side_id: String,
-        #[schemars(rename = "clientRequestId")]
-        client_request_id: String,
-        text: String,
-    },
+    pub side_id: Option<String>,
+    pub client_request_id: String,
+    pub input: crate::AgentUserInput,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub user_permission_mode: Option<crate::UserPermissionMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model_selection: Option<crate::ModelSelection>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]

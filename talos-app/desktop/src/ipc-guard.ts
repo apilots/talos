@@ -355,17 +355,12 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
         && typeof id === "string" && id.trim().length > 0);
   },
   "session/history": sessionParams,
-  "session/sideChat": value => {
-    if (!isRecord(value) || !onlyKeys(value, "sessionId", "action") || !nonBlank(value.sessionId) || !isRecord(value.action)) return false;
-    const action = value.action;
-    if (!nonBlank(action.clientRequestId)) return false;
-    if (!(action.type === "ask" && action.sideId === null) && !nonBlank(action.sideId)) return false;
-    if (action.type === "ask") return onlyKeys(action, "type", "sideId", "clientRequestId", "input", "modelSelection", "userPermissionMode")
-      && agentUserInput(action.input)
-      && (action.userPermissionMode === undefined || (typeof action.userPermissionMode === "string" && ["askForApproval", "approveForMe", "fullAccess"].includes(action.userPermissionMode)))
-      && (action.modelSelection === undefined || isRecord(action.modelSelection));
-    return action.type === "startMain" && nonBlank(action.text) && onlyKeys(action, "type", "sideId", "clientRequestId", "text");
-  },
+  "session/sideChat": value => isRecord(value)
+    && onlyKeys(value, "sessionId", "sideId", "clientRequestId", "input", "modelSelection", "userPermissionMode")
+    && nonBlank(value.sessionId) && nonBlank(value.clientRequestId)
+    && (value.sideId === null || nonBlank(value.sideId)) && agentUserInput(value.input)
+    && (value.userPermissionMode === undefined || (typeof value.userPermissionMode === "string" && ["askForApproval", "approveForMe", "fullAccess"].includes(value.userPermissionMode)))
+    && (value.modelSelection === undefined || isRecord(value.modelSelection)),
   "session/subagents": (value) => isRecord(value) && sessionParams(value) && listPageParams(value) &&
     (value.sides === undefined || typeof value.sides === "boolean"),
   "swarm/list": sessionParams,

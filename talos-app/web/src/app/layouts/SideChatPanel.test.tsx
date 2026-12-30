@@ -75,40 +75,16 @@ it("keeps an empty Side local, recovers a lost admission and reopens the saved t
   expect(await screen.findByText("Migration completed")).toBeVisible();
   expect(screen.getByRole("button", { name: "Alternate · Medium" })).toBeVisible();
   expect(api.sideChat.mock.calls[0]).toEqual(api.sideChat.mock.calls[1]);
-  expect(api.sideChat.mock.calls[0]?.[0]).toMatchObject({ sessionId: "main", action: {
-    type: "ask", sideId: null, userPermissionMode: "askForApproval",
+  expect(api.sideChat.mock.calls[0]?.[0]).toMatchObject({ sessionId: "main", sideId: null, userPermissionMode: "askForApproval",
     input: { content: [{ type: "text", text: "Progress?" }, { type: "file", fileId: "diagram" }] }, modelSelection: { modelRef: { provider: "test", id: "Alternate" }, reasoningEffort: "medium" },
-  } });
+  });
   expect(api.history).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "side" }));
-  fireEvent.click(screen.getByRole("button", { name: "Continue in main chat" }));
-  expect(await screen.findByRole("textbox", { name: "Message to main chat" })).toHaveValue("Migration completed");
-  expect(await screen.findByRole("button", { name: "Send and start reply" })).toBeEnabled();
-  fireEvent.change(screen.getByRole("textbox", { name: "Message to main chat" }), { target: { value: "Edited" } });
-  api.history.mockRejectedValueOnce(new Error("Offline"));
-  await act(async () => { await client.invalidateQueries({ queryKey: chatKeys.sessionHistory(connectionScope(store.connection), "side", "local") }); });
-  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
-  expect(await screen.findByRole("textbox", { name: "Message to main chat" })).toHaveValue("Edited");
+  const draftKey = JSON.stringify([connectionScope(store.connection), "main"]);
+  act(() => store.saveComposerDraft(draftKey, "Existing notes on Migration completed"));
+  fireEvent.click(await screen.findByRole("button", { name: "Add to main draft" }));
+  expect(useAppStore.getState().composerDrafts[draftKey]).toBe("Existing notes on Migration completed\n\nMigration completed");
+  expect(screen.queryByRole("button", { name: "Add to main draft" })).toBeNull();
   expect(api.sideChat).toHaveBeenCalledTimes(2);
-  api.sideChat.mockRejectedValueOnce(new Error("Lost reply"))
-    .mockResolvedValueOnce({ sessionId: "main", turnId: "new" });
-  const confirm = screen.getByRole("button", { name: "Send and start reply" });
-  const parentKey = chatKeys.activeTurn(connectionScope(store.connection), "main");
-  let finishCheck!: () => void;
-  api.activeTurn.mockImplementationOnce(() => new Promise(resolve => {
-    finishCheck = () => resolve({ activeTurn: { state: "waitingForInput" } });
-  }));
-  fireEvent.click(confirm);
-  await waitFor(() => expect(finishCheck).toBeDefined());
-  expect(confirm).toBeDisabled();
-  finishCheck();
-  await screen.findByText(/Delivery unconfirmed/);
-  expect(confirm).toBeDisabled();
-  await act(async () => { await client.invalidateQueries({ queryKey: parentKey }); });
-  await waitFor(() => expect(confirm).toBeEnabled());
-  fireEvent.click(confirm);
-  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Message to main chat" })).toBeNull());
-  expect(api.sideChat.mock.calls[2]).toEqual(api.sideChat.mock.calls[3]);
-  expect(api.sideChat.mock.calls[2][0]).toMatchObject({ action: { type: "startMain", sideId: "side", text: "Edited" } });
   fireEvent.click(screen.getByRole("button", { name: "New side chat" }));
   expect(useAppStore.getState().workspaceWindows).toHaveLength(2);
   act(() => store.setWorkspaceContext({ scope: "actor", context: { kind: "session", sessionId: "other" } }, true));
@@ -138,7 +114,7 @@ it("leaves suggestions and explicit send requests to the Side model", async () =
   const tab = { kind: "sideChat" as const, id: "saved", sessionId: "main", nodeId: "local", draft: false };
   render(<QueryClientProvider client={client}><SideChatPanel visible window={tab} /></QueryClientProvider>);
   expect(await screen.findByText(/采用方案 B/)).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Continue in main chat" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add to main draft" })).toBeNull();
   expect(api.sideChat).not.toHaveBeenCalled();
   const editor = screen.getByRole("textbox", { name: "Ask about the main session" });
   fireEvent.keyDown(editor, { key: "ArrowUp" });
@@ -161,6 +137,6 @@ it("leaves suggestions and explicit send requests to the Side model", async () =
   expect(screen.getByRole("button", { name: "Alternate · High" })).toBeVisible();
   expect(api.sideChat).toHaveBeenCalledTimes(1);
   expect(api.sideChat.mock.calls[0][0]).toMatchObject({ sessionId: "main",
-    action: { type: "ask", sideId: "saved", input: { content: [{ type: "text", text }] }, modelSelection: { modelRef: { provider: "test", id: "Alternate" }, reasoningEffort: "high" } },
+    sideId: "saved", input: { content: [{ type: "text", text }] }, modelSelection: { modelRef: { provider: "test", id: "Alternate" }, reasoningEffort: "high" },
   });
 });

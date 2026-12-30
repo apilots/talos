@@ -41,8 +41,8 @@ It interprets requests in context and asks first when it suggests sharing.
    Keep Sides out of the ordinary Session list and delegated Subagents panel.
 6. Ask the Side to relay a decision in ordinary language, including on the
    first question. A suggestion from the Side needs a reply from the user
-   before it can send. For an idle main chat, **Continue in main chat** opens
-   an editable draft. **Send and start reply** starts a new main Turn.
+   before it can send. For an idle main chat, **Add to main draft** appends
+   the answer to the main composer for manual editing and submission.
 
 Expose the command only from an eligible Session detail composer, including
 while the main Turn runs. Do not expose it on Home, in a draft Session, in
@@ -86,8 +86,8 @@ commands and edit files in the same checkout. File changes are shared.
 
 Reuse the composer, model catalog, attachment picker, paste handling and
 message queue. Accept file-only inputs and validate files in the same user
-and project scope. Bind a new progress snapshot when the user edits or starts
-a queue. Automatic dispatch uses the latest bound snapshot. Keep Goal and
+and project scope. Read progress at Turn admission, including automatic
+queue dispatch. Editing the queue does not read the parent. Keep Goal and
 Loop registration on root Sessions. Route questions and approvals through the existing action
 dock with the specific Side, Turn and action IDs. A parent approval remains
 pending while a Side answers its own. Keep compaction summaries local.
@@ -100,8 +100,7 @@ messaging, including direct path lookups.
 
 Use `session/subagents` with `sides: true` for the filtered child list.
 Use `turn/interrupt` to stop a specific child Turn. The [Side chat API](../../docs/development/API.md#side-chats)
-only admits questions and owner-confirmed messages to an idle parent.
-Both return the existing Turn reference. Use the existing child history,
+accepts child input and returns the child Turn reference. Use the existing child history,
 active Turn and timeline APIs for the transcript. Extend the [protocol manifest](../../talos-rs/crates/gateway/app-protocol/src/manifest.rs)
 and generated clients for Web and Desktop together. Older clients continue
 to see only delegated children. Hide the entry on unsupported connections.
@@ -145,13 +144,10 @@ state. Use `{"type":"parent"}` for the target. Preserve the canonical path,
 untrusted-data treatment and delivery to the running Turn. Never retry a
 report automatically or fall back to starting a Turn.
 
-Only the owner can start an idle parent with `startMain`. The owner reviews
-and edits the latest answer before sending it as their own message. Use
-[client text delivery](../../talos-rs/crates/orchestration/service/src/sessions/send.rs)
-with the current history generation and require an idle destination at
-admission. A concurrent Turn must never receive a message approved for a
-new Turn. Retain the draft on failure and reuse the request ID on retry.
-Acknowledge admission separately from completion.
+When the parent is idle, **Add to main draft** appends the latest final
+answer to the main composer. Preserve existing text and attachments. Do
+not edit a draft awaiting admission or send any request on click. The
+owner can edit and submit through the normal main composer.
 
 ## Verification
 
@@ -172,12 +168,11 @@ Extend existing fixtures for the composer, execution and collaboration paths.
   once, omit private fields and leave parent input and pending actions unchanged.
 - **Decision sharing.** Verify explicit reporting reaches the current
   running parent exactly once in the success case. Exercise denied and uncertain
-  sends, parent settlement, idle confirmation, duplicate client requests and
+  sends, parent settlement, idle draft preservation, duplicate client requests and
   waiting states. Verify that discussion alone never sends a message.
 
 ## Compatibility
 
 The progress snapshot and parent reports use Kernel. Keep the entry hidden
-on other providers and on connections without Side support. Recheck the
-parent before confirming a changed destination. An uncertain outcome never
-authorizes an automatic resend or a switch to the idle delivery path.
+on other providers and on connections without Side support. Never retry
+an uncertain report automatically or start a main Turn.

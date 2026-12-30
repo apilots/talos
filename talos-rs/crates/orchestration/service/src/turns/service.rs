@@ -219,15 +219,13 @@ impl TurnService {
         &self,
         session: &SessionRecord,
         request: talos_types::SessionSendRequest,
-        destination: super::tools::send::SendTarget,
     ) -> TalosResult<talos_types::SessionSendResponse> {
         let context = self
             .sessions
             .build_prepared_agent_context(session, AgentTurnRef::new(&session.id, ""), None)
             .await?;
         let owner = self.sessions.workspace_user_id(&session.binding()).await?;
-        self.session_send_command(context, owner, request, destination)
-            .await
+        self.session_send_command(context, owner, request).await
     }
 
     pub(crate) async fn admit_running_input(
