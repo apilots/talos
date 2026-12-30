@@ -92,7 +92,7 @@ extension GatewayClient {
         let response = try await agentCall {
             try await api.sessionActivity(.init(action: action, sessionId: sessionID))
         }
-        guard case .delegations(let items) = response else { throw ServiceError.invalidResponse }
+        guard case .delegations(_, let items) = response else { throw ServiceError.invalidResponse }
         return try items.map { item in
             guard !item.id.isEmpty, !item.requestId.isEmpty, !item.agentId.isEmpty else {
                 throw ServiceError.invalidResponse
