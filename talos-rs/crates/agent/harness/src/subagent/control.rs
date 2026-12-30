@@ -32,7 +32,11 @@ impl SubagentService {
                 format!("message must contain 1 to {MAX_MESSAGE_BYTES} bytes"),
             ));
         }
-        let caller = self.authorize_caller(&request.caller).await?;
+        let allow_side = matches!(
+            request.target,
+            SendMessageTarget::Relative(RelativeAgentTarget::Parent {})
+        );
+        let caller = self.authorize_action(&request.caller, allow_side).await?;
         let (subagent, provider_kind, bound_agent_id) = match &request.target {
             SendMessageTarget::Subagent(target) => {
                 let child = self.resolve_target(&caller, target).await?;

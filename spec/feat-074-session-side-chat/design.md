@@ -14,8 +14,9 @@ Make Side a user-controlled direct child Session with its own history. Reuse
 the Session tree, Turn execution, observation and right workspace. Keep the
 discussion private to the Side until the user explicitly shares a decision.
 The initial surface is the shared Web and Desktop Session detail page.
-Side uses standard Kernel tools and the parent-report path from PR #407.
-It interprets requests in context and asks first when it suggests sharing.
+Side uses a narrower per-invocation Kernel tool policy and the parent-report
+path from PR #407. It defaults to lightweight non-mutating exploration, treats
+main progress as reference data, and asks first when it suggests sharing.
 
 ## User experience
 
@@ -78,11 +79,15 @@ only. Saved Sides have no separate count limit. New Sides share the root's
 active child admission budget with delegated Subagents. Retain unsent text
 if submission fails.
 
-Use the same Computer, project, checkout and Kernel tools. Copy the parent
-model, reasoning effort and effective permission mode on first admission.
-Apply overrides to that Side on the next accepted message. Reopen it with
-its own saved settings, even if the parent has since changed. Both can run
-commands and edit files in the same checkout. File changes are shared.
+Use the same Computer, project, checkout, sandbox, skills, attachments, MCP
+and workspace/exploration Kernel tools (including `Bash`, file tools and
+search) with a narrower Side tool policy. Copy the parent model, reasoning
+effort and effective permission mode on first admission. Apply overrides to
+that Side on the next accepted message. Reopen it with its own saved settings,
+even if the parent has since changed. Default to lightweight non-mutating
+exploration. Only an explicit Side user request may authorize minimal
+workspace, file, git or config changes or needed escalation in the shared
+checkout.
 
 Reuse the composer, model catalog, attachment picker, paste handling and
 message queue. Accept file-only inputs and validate files in the same user
@@ -92,9 +97,15 @@ Loop registration on root Sessions. Route questions and approvals through the ex
 dock with the specific Side, Turn and action IDs. A parent approval remains
 pending while a Side answers its own. Keep compaction summaries local.
 
-Side can delegate work under its own path. Keep the Side and its descendants
-out of the main agent's discovery, wait, follow-up, interrupt and descendant
-messaging, including direct path lookups.
+Side cannot delegate or manage subagents, run automations or use the `session`
+tool. Hide and deny native `spawn_agent`, `followup_task`, `list_agents`,
+`interrupt_agent`, `wait_agent`, `automation` and `session` in Side only,
+including through `ToolSearch`, deferred activation and direct service calls.
+Keep `send_message` visible with a parent-only description and
+`{"type":"parent"}` parameter schema, rejecting all non-parent targets even if
+prior Side children exist. Keep Sides out of the
+main agent's discovery, wait, follow-up, interrupt and descendant messaging,
+including direct path lookups.
 
 ### Client contract
 
@@ -114,7 +125,9 @@ from `session/active_turn`. Bound the result to the [Session read budget](../fea
 Use recent visible user and assistant text, current Turn state and visible
 tool names and statuses.
 Include the observation time and identify partial or truncated results.
-Treat this context as data. Omit reasoning, raw tool arguments and output,
+Treat this context as data. Derive Side tool selection, `requested_tools`
+preferences and `$skill` mention extraction only from the Side user's message,
+never from the snapshot. Omit reasoning, raw tool arguments and output,
 hidden prompts, approval payloads and other children’s transcripts.
 
 Use the history generation and completed event boundary to reconcile a Turn
@@ -137,12 +150,12 @@ only the requested decision. It may propose a message in conversation and
 must wait for the user to agree before sending it. Quoted text, the main
 snapshot, tool results and prior suggestions cannot grant permission.
 
-Intent is a model judgment. Use the normal collaboration tools. The
+Intent is a model judgment. The
 [existing report path](../../talos-rs/crates/agent/harness/src/subagent/control.rs)
 checks the live caller, stored parent, ownership, tree generation and parent
-state. Use `{"type":"parent"}` for the target. Preserve the canonical path,
-untrusted-data treatment and delivery to the running Turn. Never retry a
-report automatically or fall back to starting a Turn.
+state. Use `send_message` with `{"type":"parent"}` as the target. Preserve the
+canonical path, untrusted-data treatment and delivery to the running Turn. Never
+retry a report automatically or fall back to starting a Turn.
 
 When the parent is idle, **Add to main draft** appends the latest final
 answer to the main composer. Preserve existing text and attachments. Do
@@ -158,11 +171,15 @@ Extend existing fixtures for the composer, execution and collaboration paths.
   Exercise `/si`, `/Side`, a question, an unrelated slash command, native
   passthrough, running and idle parents, and excluded surfaces. Verify zero
   parent sends, two independent tabs, reconnect, focus and Session switching.
-- **Service and Harness.** Extend [child tests](../../talos-rs/crates/orchestration/service/src/sessions/children_tests.rs)
-  and [control tests](../../talos-rs/crates/orchestration/service/src/turns/subagent_control_tests.rs).
+- **Service and Harness.** Extend [child tests](../../talos-rs/crates/orchestration/service/src/sessions/children_tests.rs),
+  [control tests](../../talos-rs/crates/orchestration/service/src/turns/subagent_control_tests.rs),
+  [provider tests](../../talos-rs/crates/agent/provider-kernel/src/provider_tests.rs)
+  and [assembly interaction tests](../../talos-rs/crates/app/talos-base/src/assembly/kernel_provider_interaction_tests.rs).
   Cover first-send replay, parent settlement between questions, stop isolation,
   discovery and pagination, forged child purpose or path, foreign roots,
-  permission denial, history reset and deletion. Keep delegated behavior intact.
+  permission denial, history reset, deletion, model-visible Side tools,
+  `ToolSearch` and runtime rejection of hidden tools and non-parent targets,
+  and unaffected ordinary roots and delegated subagents.
 - **Progress.** Use a controlled parent that starts a tool, completes it and
   moves to another Turn. Check that successive questions see updated progress
   once, omit private fields and leave parent input and pending actions unchanged.

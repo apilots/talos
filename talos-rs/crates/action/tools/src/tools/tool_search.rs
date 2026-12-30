@@ -72,11 +72,13 @@ impl Tool for ToolSearchTool {
             ));
         }
 
+        let filter = context.tool_search_filter();
         let matches = context
             .tool_catalog_state()
             .list()
             .into_iter()
             .filter(|entry| entry.public_name != "http_request")
+            .filter_map(|mut entry| filter.is_none_or(|f| f(&mut entry)).then_some(entry))
             .filter(|entry| matches_query(entry, &query))
             .take(request.limit)
             .collect::<Vec<_>>();

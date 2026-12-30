@@ -207,6 +207,14 @@ impl SubagentService {
         &self,
         caller: &AgentCaller,
     ) -> TalosResult<AuthorizedCaller> {
+        self.authorize_action(caller, false).await
+    }
+
+    pub(super) async fn authorize_action(
+        &self,
+        caller: &AgentCaller,
+        allow_side: bool,
+    ) -> TalosResult<AuthorizedCaller> {
         if caller.session_id.trim().is_empty()
             || caller.turn_id.trim().is_empty()
             || caller
@@ -246,12 +254,20 @@ impl SubagentService {
                 tree_root_session_id,
                 path,
                 parent,
-                ..
-            } => Ok(AuthorizedCaller {
-                tree_root_session_id,
-                path,
-                parent: Some(parent),
-            }),
+                side,
+            } => {
+                if side.is_some() && !allow_side {
+                    return Err(TalosError::new(
+                        talos_error::ErrorCode::PermissionDenied,
+                        "Side chats may only send messages to their direct parent.",
+                    ));
+                }
+                Ok(AuthorizedCaller {
+                    tree_root_session_id,
+                    path,
+                    parent: Some(parent),
+                })
+            }
         }
     }
 

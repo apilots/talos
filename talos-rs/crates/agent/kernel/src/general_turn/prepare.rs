@@ -12,14 +12,14 @@ use talos_types::talos::{ContextCompactionOutcome, ContextCompactionStage};
 
 fn build_tool_selection_request(
     session_id: &str,
-    input: &str,
+    user_input: String,
     phase: PromptPhase,
     kernel_config: &AgentKernelConfig,
 ) -> ToolSelectionRequest {
     ToolSelectionRequest {
         phase,
         planner_mode: Some(kernel_config.planner_mode.as_str().to_string()),
-        user_input: Some(input.to_string()),
+        user_input: Some(user_input),
         session_id: Some(session_id.to_string()),
     }
 }
@@ -85,7 +85,7 @@ fn build_prompt_builder<'a>(
     builder = builder.project_root(project_root).skills(
         provider,
         SkillPromptRequest {
-            text: input.to_string(),
+            text: tool_definition_provider.tool_selection_input(input),
             selected: skill_options.selected,
             budget: SkillPromptBudget {
                 max_available_summary_bytes: kernel_config.skills.max_available_summary_bytes,
@@ -729,8 +729,12 @@ pub async fn prepare_general_turn(
         .resolve_reasoning(&ctx.selected_model_info)?;
     let model = &ctx.selected_model_info.model;
 
-    let tool_selection_request =
-        build_tool_selection_request(&session_id, input, phase, kernel_config);
+    let tool_selection_request = build_tool_selection_request(
+        &session_id,
+        tool_definition_provider.tool_selection_input(input),
+        phase,
+        kernel_config,
+    );
     let messages =
         super::attachments::render_prompt_messages(&prompt_assembly, input, attachments)?;
 

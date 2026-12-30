@@ -89,6 +89,9 @@ enum ProjectRoot {
     UnavailableCheckout(PathBuf),
 }
 
+/// Per-invocation read-time filter and projection for `ToolSearch` catalog entries.
+pub type ToolSearchFilter = fn(&mut crate::CatalogToolEntry) -> bool;
+
 /// Execution context passed to tools.
 #[derive(Clone)]
 pub struct ToolContext {
@@ -113,6 +116,7 @@ pub struct ToolContext {
     user_workspace_memory_writer: Option<Arc<dyn UserWorkspaceMemoryWriter>>,
     memory_scope: Option<MemoryScope>,
     session_state: Arc<SessionToolState>,
+    tool_search_filter: Option<ToolSearchFilter>,
     progress_emitter: Option<ToolProgressEmitter>,
     sandbox_user_permission_mode: UserPermissionMode,
     sandbox_environment: Option<ToolSandboxEnvironment>,
@@ -219,6 +223,7 @@ impl ToolContext {
             user_workspace_memory_writer: None,
             memory_scope: None,
             session_state: get_session_tool_state(&session_id),
+            tool_search_filter: None,
             progress_emitter: None,
             sandbox_user_permission_mode,
             sandbox_environment: None,
@@ -306,6 +311,7 @@ impl ToolContext {
             /// Attaches the application-owned User Workspace Memory mutation capability.
             user_workspace_memory_writer => with_user_workspace_memory_writer : Arc<dyn UserWorkspaceMemoryWriter>;
             progress_emitter => with_progress_emitter : ToolProgressEmitter;
+            tool_search_filter => with_tool_search_filter : ToolSearchFilter;
             command_risk_assessor => with_command_risk_assessor : Arc<dyn CommandRiskAssessor>;
             /// Attach cancellation scoped to the owning Agent Run.
             cancellation => with_cancellation : InvocationCancellation;
