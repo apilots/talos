@@ -1,13 +1,18 @@
 #if os(iOS)
 import SwiftUI
 
+struct AvatarTap: Equatable {
+    let date = Date.now
+    let repeated: Bool
+}
+
 struct AvatarCanvas: View {
     let sprite: AvatarSprite
     let track: String
     let animate: Bool
     let idleLift: Double
     @State private var tiles: AvatarTiles?
-    let tapDate: Date?
+    let tap: AvatarTap?
     @State private var playback = AvatarPlayback(track: "idle", at: .now)
     @State private var visible = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -40,8 +45,8 @@ struct AvatarCanvas: View {
         .onAppear { visible = true; playback = initialPlayback }
         .onDisappear { visible = false }
         .onChange(of: track) { playback.change(to: track, at: .now) }
-        .onChange(of: tapDate) {
-            if let tapDate, !reduceMotion, phase == .active { playback.tap(at: tapDate) }
+        .onChange(of: tap) {
+            if let tap, !reduceMotion, phase == .active { playback.tap(at: tap.date, doubleTap: tap.repeated) }
         }
     }
 

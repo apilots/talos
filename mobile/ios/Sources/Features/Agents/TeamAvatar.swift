@@ -15,7 +15,7 @@ package struct TeamAvatar: View {
     private var live: TeamActivity?
     private var team: TeamActivity?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var tapDate: Date?
+    @State private var tap: AvatarTap?
     private var interactive = false
     private var historical = false
     private var track: String?
@@ -54,10 +54,12 @@ package struct TeamAvatar: View {
     package var body: some View {
         let status = activity
         if interactive, !historical, !reduceMotion, !isPhoto {
-            Button { tapDate = .now } label: {
+            Button { tap = AvatarTap(repeated: false) } label: {
                 portrait(status).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // UIKit can coalesce very fast taps into one button activation.
+            .simultaneousGesture(TapGesture(count: 2).onEnded { tap = AvatarTap(repeated: true) })
             .disabled(status == .completed || status == .offline || status == .paused)
             .accessibilityLabel(Text("\(Text(verbatim: owner?.name ?? "")) \(Text(LocalizedStringKey(status.label)))"))
             .accessibilityHint("预览动效")
@@ -97,7 +99,7 @@ package struct TeamAvatar: View {
         // The shared idle track uses a lift of 10. Match the Web's 15 for small characters and 8 for previews.
         let lift = size > 48 ? 0.8 : (sprite.cell == nil ? 1.5 : 1)
         return AvatarCanvas(sprite: sprite, track: track ?? status.rawValue, animate: !historical,
-                            idleLift: lift, tapDate: tapDate)
+                            idleLift: lift, tap: tap)
     }
 }
 

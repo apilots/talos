@@ -20,7 +20,7 @@ struct AvatarPlayback {
         if let previous { transition = (previous, now, 0.28) }
     }
 
-    mutating func tap(at now: Date) {
+    mutating func tap(at now: Date, doubleTap: Bool = false) {
         guard let status = TeamActivity(rawValue: track) else { return }
         let action: String
         switch status {
@@ -28,7 +28,7 @@ struct AvatarPlayback {
         case .thinking: action = "glance"
         case .failed: action = "shake"
         case .idle:
-            let quick = reaction.map { now.timeIntervalSince($0.start) < 0.65 } ?? false
+            let quick = doubleTap || (reaction.map { now.timeIntervalSince($0.start) < 0.65 } ?? false)
             let choices = quick ? ["startle", "shake", "hop"] : ["wink", "nod", "laugh"]
             action = choices.randomElement() ?? "nod"
         default: action = "nod"
