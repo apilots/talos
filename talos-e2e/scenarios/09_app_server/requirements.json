@@ -13,6 +13,12 @@
     ]
   },
   "cases": {
+    "sdk_stdio.sh": {
+      "commands": ["cargo", "node", "pnpm"],
+      "binaries": ["app_server"],
+      "checks": ["model"],
+      "model_mode": "mock"
+    },
     "session_ownership.sh": {
       "commands": ["cargo", "python3"],
       "binaries": ["app_server", "mockllm"]

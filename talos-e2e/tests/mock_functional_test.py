@@ -81,7 +81,8 @@ class RegistrationAndRequirementsTests(unittest.TestCase):
                     self.assertTrue(mock_handlers.has_handler(case), f"missing handler for {case}")
                     self.assertIn("mockllm", req.get("binaries", []), case)
         self.assertIn("06_tools/public_deepseek_recovery.sh", mock_cases)
-        self.assertEqual(len(mock_cases), 25)  # 2 existing bash + 23 migrated
+        self.assertIn("09_app_server/sdk_stdio.sh", mock_cases)
+        self.assertEqual(len(mock_cases), 26)  # 2 existing bash + 24 migrated
 
     def test_live_env_chrome_and_desktop_metadata(self):
         scenarios_root = E2E / "scenarios"
