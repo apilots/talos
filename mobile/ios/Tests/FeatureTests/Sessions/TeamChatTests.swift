@@ -1,3 +1,4 @@
+import AgentsFeature
 import Foundation
 import SessionStorage
 import TalosModels
@@ -6,7 +7,7 @@ import Testing
 
 @MainActor
 struct TeamChatTests {
-    private let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     private let team = AgentTeam(id: "engineering", nodeID: "mac", name: "Engineering", isDefault: true)
 
     @Test func internalDecisionFailuresUsePlainReplyFeedback() {
@@ -22,28 +23,162 @@ struct TeamChatTests {
                     conversationSessionID: "primary-\(id)")
     }
 
-    private func context(_ service: TeamListFixture, members: [AgentMember] = []) -> TeamChatContext {
+    func context(_ service: TeamListFixture, members: [AgentMember] = []) -> TeamChatContext {
         let drafts = SessionDraftStore(userID: "actor", computerID: "mac", root: root)
         let scope = SessionScope(service: service, drafts: drafts, computerName: "Mac", onUnauthorized: {}, onUnavailable: {})
         return TeamChatContext(scope: scope, team: team, members: members, member: member("lead"))
     }
 
-    @Test func composerStopOnlyTargetsUnambiguousActiveWork() {
-        let work = AgentDelegation(id: "a", requestID: "a", agentID: "lead", queued: false)
-        let other = AgentDelegation(id: "b", requestID: "b", agentID: "peer", queued: false)
-        let queued = AgentDelegation(id: "c", requestID: "c", agentID: "lead", queued: true)
-        let waiting = AgentDelegation(id: "d", requestID: "d", agentID: "lead", queued: false,
-                                      waitingSessionIDs: ["approval"])
-        func target(_ jobs: [AgentDelegation], turn: String? = nil, approving: Bool = false) -> TeamStopTarget? {
-            let snapshot = SessionSnapshot(messages: [], activeTurnID: turn, waitingForInput: approving)
-            return TeamStopTarget.resolve(snapshot: snapshot, memberID: "lead", delegations: jobs)
+    @Test func activityUsesOnlyLiveToolsAndCurrentPrimaryHandoffs() {
+        let tool = ExecutionStep(id: "tool", tool: "run", state: .queued)
+        let running = TurnExecution(turnID: "t", state: .running, steps: [tool])
+        let active = SessionSnapshot(messages: [], activeTurnID: "t", executions: [running])
+        #expect(TeamActivity.live(active) == .working)
+        let cancelled = SessionSnapshot(messages: [], activeTurnID: "a", cancellationRequested: true)
+        #expect(TeamActivity.live(cancelled) == .paused)
+        #expect(TeamActivity.live(active, reconnecting: true) == .retrying)
+        #expect(TeamActivity.live(active, stopping: true, reconnecting: true) == .paused)
+        #expect(TeamActivity.live(.init(messages: [], activeTurnID: "next", executions: [running])) == .thinking)
+        #expect(TeamActivity.live(.init(messages: [], waitingForInput: true), stopping: true) == .waiting)
+        #expect(TeamActivity.live(nil, sending: true) == .thinking)
+        #expect(TeamActivity.waiting.resolved(for: member("lead"), ready: true, team: .working) == .waiting)
+        #expect(TeamActivity.working.resolved(for: member("lead"), ready: true, team: .completed) == .working)
+        #expect(TeamActivity.working.resolved(for: member("lead"), ready: false, team: .waiting) == .offline)
+        func receipt(_ id: String, _ kind: String) -> AgentReceipt {
+            .init(id: id + kind, turnID: kind, requestID: id, kind: kind, agentIDs: [])
         }
-        #expect(target([work]) == .delegation(work))
-        #expect(target([work, other], turn: "current") == .turn("current"))
-        #expect(target([work], turn: "current", approving: true) == nil)
-        for jobs in [[work, other], [other], [queued], [waiting], []] {
-            #expect(target(jobs) == nil)
+        let work = [receipt("a", "handoff"), receipt("b", "reply"), receipt("a", "activity")]
+        #expect(TeamActivity.openRequests(work) == ["a"])
+        #expect(TeamActivity.openRequests(work + [receipt("a", "reply")]).isEmpty)
+        #expect(TeamActivity.openRequests([receipt("", "handoff")]).isEmpty)
+        #expect(TeamActivity.completed.primary(outstanding: true, branches: []) == .collaborating)
+    }
+
+    @Test func memberCelebrationRequiresAnObservedCompletedBranchAndNoRemainingWork() {
+        let now = Date()
+        let queued = AgentDelegation(id: "q", requestID: "a", agentID: "peer", queued: true)
+        let work = AgentDelegation(id: "w", requestID: "a", agentID: "peer", queued: false)
+        let waiting = AgentDelegation(id: "i", requestID: "a", agentID: "peer", queued: false, waitingSessionIDs: ["s"])
+        var progress = TeamProgress()
+        func receive(_ items: [AgentDelegation], _ completed: [String] = []) {
+            progress.apply(.init(items: items, completedIDs: completed), primary: "lead", now: now)
         }
+        receive([], ["w"])
+        #expect(progress.members.isEmpty)
+        receive([waiting, work, queued])
+        #expect(progress.members["peer"] == .waiting)
+        #expect(TeamActivity.thinking.primary(outstanding: false, branches: progress.items) == .thinking)
+        #expect(TeamActivity.idle.primary(outstanding: false, branches: progress.items) == .waiting)
+        receive([queued, work], ["i"])
+        #expect(progress.members["peer"] == .working)
+        receive([queued], ["w"])
+        #expect(progress.members["peer"] == .queued)
+        receive([])
+        #expect(progress.members.isEmpty)
+        receive([work])
+        receive([], ["w"])
+        #expect(progress.members["peer"] == .completed)
+        receive([queued])
+        #expect(progress.members["peer"] == .queued)
+        receive([], ["q"])
+        progress.expire(at: now.addingTimeInterval(3))
+        #expect(progress.members.isEmpty && progress.nextExpiration == nil)
+    }
+
+    @Test func freshOutcomesExpireWithoutReplayingLoadedOrStaleHistory() {
+        let now = Date()
+        let active = SessionSnapshot(messages: [], activeTurnID: "t")
+        let done = SessionSnapshot(messages: [], completedTurnIDs: ["t"],
+                                   primaryCompletion: .init(turnID: "t", occurredAt: now, failed: false))
+        let failed = SessionSnapshot(messages: [], completedTurnIDs: ["t"], turnFailures: ["t": .timeout],
+                                     primaryCompletion: .init(turnID: "t", occurredAt: now, failed: true))
+        var progress = TeamProgress()
+        progress.transition(from: .init(active), to: .init(messages: [], completedTurnIDs: ["t"]), now: now)
+        #expect(progress.result == .idle)
+        progress.transition(from: .init(active), to: done, now: now.addingTimeInterval(-3))
+        #expect(progress.result == .completed)
+        progress.transition(from: nil, to: done, now: now)
+        #expect(progress.result == .idle)
+        progress.transition(from: .init(active), to: done, now: now.addingTimeInterval(11))
+        #expect(progress.result == .idle)
+        progress.transition(from: .init(active), to: done, now: now)
+        #expect(progress.result == .completed)
+        progress.expire(at: now.addingTimeInterval(3))
+        progress.transition(from: .init(done), to: done, now: now)
+        #expect(progress.result == .idle)
+        progress.transition(from: .init(active), to: failed, now: now)
+        #expect(progress.result == .failed)
+        progress.expire(at: now.addingTimeInterval(6))
+        #expect(progress.result == .idle)
+    }
+
+    @Test func handoffUnlocksOnlyItsOwnForegroundAndPreservesThePublicTextOnStop() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ack = AgentReceipt(id: "e", turnID: "t", requestID: "r", kind: "handoff", agentIDs: [], text: "Checking")
+        let current = SessionSnapshot(messages: [], activeTurnID: "t", agentReceipts: [ack]).primaryUpdate(previous: nil)
+        #expect(current.activeTurnID == nil && current.completedTurnIDs == ["t"])
+        let stop = AgentReceipt(id: "e", turnID: "t", requestID: "r", kind: "stopped", agentIDs: [])
+        let closed = SessionSnapshot(messages: [], activeTurnID: "new", completedTurnIDs: ["t"], agentReceipts: [stop])
+            .primaryUpdate(previous: current)
+        #expect(closed.activeTurnID == "new")
+        #expect(closed.agentReceipts.first?.publicText == "Checking")
+        #expect(TeamActivity.openRequests(closed.agentReceipts).isEmpty)
+
+        // Activity replaces the suspended thread as observer. No new event
+        // is required when the Computer rewrites a receipt in place.
+        let service = TeamListFixture(snapshot: current)
+        let chat = newChat(service)
+        await chat.observe()
+        #expect(chat.openRequests == ["r"])
+        await service.setSnapshot(.init(messages: [], completedTurnIDs: ["t"], agentReceipts: [stop]))
+        chat.refreshTeamHistory(requestID: "r")
+        let activity = Task { await chat.observe(keepListening: true) }
+        defer { activity.cancel() }
+        try await waitForUpdate { chat.openRequests.isEmpty }
+        #expect(chat.snapshot?.agentReceipts.first?.publicText == "Checking")
+        #expect(TeamProgress().requests(including: chat.openRequests).isEmpty)
+    }
+
+    @Test func lateReturnPreservesAdmittedTurnDraftAndStopTarget() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let handoff = AgentReceipt(id: "h", turnID: "first", requestID: "r", kind: "handoff",
+                                   agentIDs: ["lead"], text: "Checking", messageID: "ack")
+        let events = AsyncThrowingStream<SessionSnapshot, Error>.makeStream()
+        let service = TeamListFixture(snapshot: .init(messages: [], completedTurnIDs: ["first"],
+                                                       agentReceipts: [handoff]), stream: events.stream)
+        let chat = newChat(service)
+        await chat.observe()
+        chat.setText("New question")
+        #expect(chat.outstanding && chat.canSend)
+        #expect(chat.teamStopTurnID == nil)
+        await chat.send()
+        chat.setText("Next draft")
+        await service.setSnapshot(.init(messages: [], activeTurnID: "old", completedTurnIDs: ["first"],
+                                        agentReceipts: [handoff]))
+        let task = Task { await chat.observe(keepListening: true) }
+        defer { task.cancel(); events.continuation.finish() }
+        try await waitForUpdate { !chat.syncing }
+        #expect(chat.outgoingText == "New question")
+        #expect(chat.teamStopTurnID == nil)
+        let reply = AgentReceipt(id: "a", turnID: "return", requestID: "r", kind: "reply", agentIDs: [],
+                                 fileIDs: ["doc", "doc"], text: "Result")
+        events.continuation.yield(.init(messages: [], activeTurnID: "turn", completedTurnIDs: ["first"],
+                                         agentReceipts: [handoff]))
+        try await waitForUpdate { chat.teamStopTurnID == "turn" }
+        // A background result might arrive before the active-turn read catches up.
+        events.continuation.yield(.init(messages: [], completedTurnIDs: ["first", "return"],
+                                         agentReceipts: [handoff, reply]))
+        try await waitForUpdate { !chat.outstanding }
+        #expect(chat.outgoingText == "New question")
+        #expect(chat.replyProgress == .thinking)
+        #expect(chat.teamStopTurnID == "turn")
+        #expect(chat.draft.text == "Next draft")
+        let snapshot = try #require(chat.snapshot)
+        #expect(TeamChatItem.ordered(snapshot, member: "lead").map(\.id) == [
+            "message:" + SessionMessage.projectedID(turnID: "first", messageID: "ack"),
+            "message:" + SessionMessage.projectedID(turnID: "return", messageID: "receipt:a"),
+            "file:doc"
+        ])
     }
 
     @Test func reservedSessionReusesAdmissionAcrossReopen() async throws {
@@ -81,7 +216,7 @@ struct TeamChatTests {
         #expect(try chat.scope.drafts.load(id).pending == nil)
     }
 
-    private func newChat(_ service: TeamListFixture) -> ConversationStore {
+    func newChat(_ service: TeamListFixture) -> ConversationStore {
         let row = SessionSummary(id: "primary-lead", title: "Lead", lastActivity: .now,
                                  hasActiveTurn: false, providerKind: "codex")
         let chat = ConversationStore(scope: context(service).scope, session: row, primaryAgentID: "lead")
@@ -89,7 +224,7 @@ struct TeamChatTests {
         return chat
     }
 
-    private func waitForUpdate(_ condition: () -> Bool) async throws {
+    func waitForUpdate(_ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(3)
         while !condition() {
             guard ContinuousClock.now < deadline else { throw ServiceError.network }
@@ -146,6 +281,7 @@ struct TeamChatTests {
         events.continuation.yield(.init(messages: [prompt, reply], activeTurnID: "next", waitingForInput: true))
         try await waitForUpdate { chat.snapshot?.waitingForInput == true }
         #expect(chat.replyProgress == nil)
+        #expect(chat.teamStopTurnID == nil)
         #expect(await service.sendRequests.count == 1)
     }
 
@@ -197,6 +333,7 @@ struct TeamChatTests {
         #expect(chat.snapshot?.messages == messages)
         #expect(chat.outgoingText == nil)
         #expect(chat.replyProgress == nil)
+        #expect(chat.teamStopTurnID == nil)
         #expect(await service.sendRequests.count == 1)
     }
 
@@ -248,6 +385,9 @@ struct TeamChatTests {
             return
         }
         #expect(answer.text == "Answer" && answer.isFinalAnswer)
+        #expect(items("handoff", reply: "Answer", answer: true).map(\.id) == ["message:q", "message:a"])
+        #expect(items("activity", reply: "Checking").count == 2)
+        #expect(items("failed", reply: "internal").map(\.id) == ["message:q", "status:t"])
         #expect(items("activity").map(\.id) == ["message:q"])
         for (kind, expected) in [(nil, TeamTurnStatus.noReply), ("stopped", .stopped),
                                  ("handoff", .assigned), ("failed", .failed(.unknown))] as [(String?, TeamTurnStatus)] {
@@ -320,18 +460,21 @@ struct TeamChatTests {
         #expect(work.approval.current == action)
         await work.respond(to: action, with: .decision(.allowOnce))
         await work.update()
+        #expect(!work.waiting && work.approval.acknowledged)
         await work.respond(to: action, with: .decision(.allowOnce))
         #expect(await service.resolutions == [action])
         #expect(await service.snapshots.isEmpty)
         #expect(await service.workReads == ["work", "work"])
     }
 
-    @Test func workKeepsAuthorizedSummaryWhenActiveTurnIsUnavailable() async throws {
+    @Test(arguments: [ServiceError.network, .unavailable])
+    func workKeepsAuthorizedSummaryWhenActiveTurnIsUnavailable(error: ServiceError) async throws {
         let row = SessionSummary(id: "work", title: "Check", lastActivity: .now, hasActiveTurn: false, providerKind: "codex")
         let service = TeamListFixture(members: [member("lead")], verified: row)
         let work = TeamWorkStore(context: context(service), sessionID: row.id, summary: row)
-        await service.setError(.network)
+        await service.setError(error)
         await work.update()
+        #expect(work.pollDelay == .seconds(5))
         #expect(work.summary == row)
         #expect(work.failure != nil)
         #expect(work.running == nil)
@@ -340,6 +483,11 @@ struct TeamChatTests {
         await work.update()
         #expect(work.running == false)
         #expect(work.failure == nil)
+        #expect(work.pollDelay == .seconds(12))
+        await service.setError(.forbidden)
+        await work.update()
+        #expect(work.summary == nil)
+        #expect(work.pollDelay == nil)
     }
 
     @Test func exchangeUsesSenderIdentityAndGroupsOnlyVisibleMessages() {

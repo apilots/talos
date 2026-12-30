@@ -11,6 +11,8 @@ struct TeamMemberEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: TeamMemberDraft
     @State private var providers: [AgentProvider] = []
+    @State private var choosingAvatar = false
+    @State private var uploaded: Data?
     @State private var loading = true
     @State private var failure: String?
     @State private var retry = 0
@@ -67,16 +69,19 @@ struct TeamMemberEditor: View {
             Label(store.computerName, systemImage: "laptopcomputer").foregroundStyle(TalosPalette.muted)
             Label(team.name, systemImage: "person.3").foregroundStyle(TalosPalette.muted)
             HStack {
-                Menu {
-                    ForEach(Self.faces, id: \.shape) { face in
-                        Button { draft.value.avatar = .preset(shape: face.shape, color: face.color) } label: {
-                            Label { Text(face.label) } icon: {
-                                TeamAvatar(avatar: .preset(shape: face.shape, color: face.color), size: 32)
-                            }
-                        }
-                    }
-                } label: { TeamAvatar(avatar: draft.value.avatar, size: 48, owner: member) }
+                Button { choosingAvatar = true } label: {
+                    TeamAvatar(avatar: draft.value.avatar, size: 48, owner: draft.original, uploaded: uploaded, track: "idle")
+                }
+                .buttonStyle(.plain)
                 .accessibilityLabel("选择头像")
+                .accessibilityIdentifier("teams.avatar")
+                .sheet(isPresented: $choosingAvatar) {
+                    TeamAvatarEditor(store: store, team: team, owner: draft.original, value: draft.value.avatar,
+                                     uploaded: uploaded) { avatar, data in
+                        draft.value.avatar = avatar
+                        uploaded = data
+                    }
+                }
                 TextField("成员名称", text: $draft.value.name)
                     .accessibilityIdentifier("teams.memberName")
             }
@@ -88,20 +93,6 @@ struct TeamMemberEditor: View {
         .listRowBackground(TalosPalette.light)
         .disabled(member != nil && !loadedDetail)
     }
-
-    private struct Face {
-        let shape: String
-        let color: String
-        let label: LocalizedStringKey
-    }
-    private static let faces = [
-        Face(shape: "orbit", color: "blue", label: "蓝色圆形"),
-        Face(shape: "clover", color: "orange", label: "橙色云朵"),
-        Face(shape: "arch", color: "mint", label: "绿色拱门"),
-        Face(shape: "petal", color: "lilac", label: "紫色星星"),
-        Face(shape: "capsule", color: "red", label: "红色方块"),
-        Face(shape: "hex", color: "ink", label: "墨色六边形")
-    ]
 
     private var configuration: some View {
         Section {

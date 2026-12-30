@@ -149,10 +149,14 @@ private extension AgentAvatar {
         case .image(let id):
             guard !id.isEmpty else { throw ServiceError.invalidRequest }
             return .image(fileId: id)
-        case .preset(let shape, let color):
+        case .preset(let shape, let color, let material):
             guard let shape = Wire.AgentAvatarShape(rawValue: shape), let color = Wire.AgentAvatarColor(rawValue: color)
             else { throw ServiceError.invalidRequest }
-            return .preset(color: color, shape: shape)
+            let finish = try material.map { name in
+                guard let value = Wire.AgentAvatarMaterial(rawValue: name) else { throw ServiceError.invalidRequest }
+                return GatewayField.value(value)
+            }
+            return .preset(color: color, material: finish ?? .absent, shape: shape)
         }
     }
 }

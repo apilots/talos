@@ -253,6 +253,10 @@ struct GatewayClientTests {
         let ack = try await client.start(submission)
         #expect(ack == TurnAdmission(turnID: "t", status: .accepted))
         try await client.interrupt(sessionID: "s", turnID: ack.turnID)
+        try await client.interruptRequest(sessionID: "s", requestID: "t")
+        await #expect(throws: ServiceError.invalidResponse) {
+            try await client.interruptRequest(sessionID: "s", requestID: "different-request")
+        }
     }
 
     @Test func checkoutAndFreshContextUseComputerScopedWireFields() async throws {

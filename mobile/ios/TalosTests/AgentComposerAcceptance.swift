@@ -121,8 +121,7 @@ extension LiveConnectionsTests {
         await chat.observe()
         try await render("team-receipts", run: run) {
             NavigationStack {
-                TeamChatActivity(context: context, store: chat, delegations: .constant([]),
-                                 failure: .constant(nil), established: true)
+                TeamChatActivity(context: context, store: chat, delegations: TeamDelegations(), established: true)
             }
         }
         guard confirmed == Set(recipients.map(\.id)) else { throw ServiceError.invalidResponse }

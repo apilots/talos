@@ -14,7 +14,6 @@ struct SessionComposer: View {
     var contactPeers: (() -> Void)?
     var established = true
     var stopAction: (() -> Void)?
-    var cancelling = false
     @State private var showingCamera = false
     @State private var showingPlugins = false
     @State private var isComposing = false
@@ -221,7 +220,7 @@ struct SessionComposer: View {
     }
 
     private func stopButton(_ stop: @escaping () -> Void) -> some View {
-        let busy = store.interrupting || cancelling
+        let busy = store.interrupting
         return Button(action: stop) {
             ZStack {
                 Circle().fill(TalosPalette.blue).frame(width: 38, height: 38)

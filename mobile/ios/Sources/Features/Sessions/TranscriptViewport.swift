@@ -39,6 +39,8 @@ struct TranscriptViewport: ViewModifier {
     let outgoing: String?
     var failed = false
     var decision: PendingAction? = nil
+    var latestTeamReceipt: AgentReceipt? = nil
+    @State private var readingHistory = false
     @State private var position: String?
     @State private var away = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -56,13 +58,22 @@ struct TranscriptViewport: ViewModifier {
             tracking(content)
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: outgoing) { _, text in
-                    if text != nil { reader.scrollTo(Self.end, anchor: .bottom) }
+                    if text != nil {
+                        readingHistory = false
+                        reader.scrollTo(Self.end, anchor: .bottom)
+                    }
+                }
+                .onChange(of: latestTeamReceipt, initial: true) { _, receipt in
+                    // A handoff or Work reply can add several rows without a local send.
+                    guard receipt != nil, decision == nil, !readingHistory else { return }
+                    if #available(iOS 18, *) { reader.scrollTo(Self.end, anchor: .bottom) }
                 }
                 .onChange(of: decision) { _, target in
                     if target != nil { reader.scrollTo("decision", anchor: .top) }
                 }
                 .safeAreaInset(edge: .bottom, spacing: -52) {
                     Button {
+                        readingHistory = false
                         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) {
                             reader.scrollTo(Self.end, anchor: .bottom)
                         }
@@ -91,6 +102,10 @@ struct TranscriptViewport: ViewModifier {
         if #available(iOS 18, *) {
             // A second position binding can overshoot the end as lazy rows resolve.
             content.defaultScrollAnchor(.bottom).defaultScrollAnchor(.top, for: .alignment)
+                .onScrollPhaseChange { old, phase in
+                    if phase == .interacting { readingHistory = true }
+                    if phase == .idle && (old == .interacting || old == .decelerating) { readingHistory = away }
+                }
                 // Lazy rows can appear and disappear several times per frame.
                 // Only cross the visibility threshold once the reader scrolls away.
                 .onScrollGeometryChange(for: Bool.self) { geometry in

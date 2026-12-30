@@ -2,14 +2,31 @@ import Foundation
 import Observation
 import TalosModels
 
-struct TeamPreview: Equatable, Sendable {
-    let reply: String?
-    let pending: Bool
+extension AgentReceipt {
+    // Cancellation can relabel a handoff as activity without withdrawing its public message.
+    package var publicText: String? {
+        guard ["handoff", "activity", "reply", "stopped"].contains(kind), let text,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return text
+    }
+}
 
-    init(_ snapshot: SessionSnapshot) {
-        pending = snapshot.waitingForInput || snapshot.pendingAction != nil
+struct TeamPreview: Equatable, Sendable {
+    let lastActivity: Date
+    let reply: String?
+    let activity: TeamActivity
+    var pending: Bool { activity == .waiting }
+
+    init(_ snapshot: SessionSnapshot, lastActivity: Date) {
+        self.lastActivity = lastActivity
+        activity = TeamActivity.live(snapshot).primary(outstanding: !TeamActivity.openRequests(snapshot.agentReceipts).isEmpty, branches: [])
         let latest = snapshot.messages.last { $0.role == .assistant && !$0.text.isEmpty }
-        reply = latest.map { String($0.text.prefix(200)) }
+        let notice = snapshot.agentReceipts.last { $0.publicText != nil }
+        let turns = snapshot.completedTurnIDs + [snapshot.activeTurnID].compactMap { $0 }
+        let latestIndex = latest?.turnID.flatMap { turns.lastIndex(of: $0) } ?? -1
+        let noticeIndex = notice.flatMap { turns.lastIndex(of: $0.turnID) } ?? -1
+        let text = noticeIndex > latestIndex ? notice?.publicText : latest?.text ?? notice?.publicText
+        reply = text.map { String($0.prefix(200)) }
     }
 }
 
@@ -29,6 +46,8 @@ package final class TeamStore {
     private(set) var saving = false
     private(set) var editFailure: String?
     private var generation = 0
+    private var loadedDetail: AgentTeam?
+    private var readingPreviews = false
 
     package init(service: any AgentTeamServing, sessions: any SessionServing, computerName: String,
                  isCurrent: @escaping () -> Bool, explain: @escaping (Error, String) -> String) {
@@ -65,8 +84,12 @@ package final class TeamStore {
 
     func load(detail: AgentTeam? = nil) async {
         guard current, !saving else { return }
+        // Decode motion data while the directory request is in flight, before laying out any avatars.
+        Task.detached(priority: .userInitiated) { _ = AvatarMotion.shared }
         generation += 1
         let request = generation
+        loadedDetail = detail
+        readingPreviews = false
         loading = true
         failure = nil
         defer { if request == generation { loading = false } }
@@ -88,6 +111,9 @@ package final class TeamStore {
                 members = grouped
             }
             loading = false
+            previews.removeAll()
+            readingPreviews = true
+            defer { if request == generation { readingPreviews = false } }
             try await summaries(scoped, request: request, includingReplies: detail != nil)
         } catch {
             guard request == generation else { return }
@@ -101,17 +127,56 @@ package final class TeamStore {
         }
     }
 
+    // Both screens share a store during navigation. Only the latest loaded scope may poll.
+    func canPoll(detail: AgentTeam?) -> Bool {
+        ready && loadedDetail == detail && !loading && !readingPreviews && !saving && failure == nil
+            && !pollableMembers(detail: detail).isEmpty
+    }
+
+    private func pollableMembers(detail: AgentTeam?) -> [AgentMember] {
+        let rows = detail.map(roster) ?? teams.flatMap { roster($0) }
+        return rows.filter { $0.enabled && $0.available && $0.conversationSessionID != nil }
+    }
+
+    func pollPreviews(detail: AgentTeam?) async {
+        var tick = 0
+        while current && canPoll(detail: detail) {
+            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+            tick += 1
+            await refreshPreviews(detail: detail, includeIdle: tick.isMultiple(of: 4))
+        }
+    }
+
+    func refreshPreviews(detail: AgentTeam?, includeIdle: Bool) async {
+        guard current, canPoll(detail: detail) else { return }
+        let request = generation
+        let active = pollableMembers(detail: detail).filter {
+            includeIdle || (previews[$0.id]?.activity ?? .idle) != .idle
+        }
+        guard !active.isEmpty else { return }
+        do {
+            try await summaries(active, request: request, includingReplies: detail != nil, refresh: true)
+        } catch {
+            guard current, request == generation else { return }
+            if let error = error as? ServiceError, error == .unauthorized || error == .forbidden {
+                previews.removeAll()
+                failure = explain(error, "暂时无法获取团队。")
+            }
+        }
+    }
+
     // Read only the server-bound personal conversation. Limit concurrent snapshot requests per Computer.
-    private func summaries(_ rows: [AgentMember], request: Int, includingReplies: Bool) async throws {
+    private func summaries(_ rows: [AgentMember], request: Int, includingReplies: Bool, refresh: Bool = false) async throws {
         let ordered = rows.filter(\.isLeader) + rows.filter { !$0.isLeader }
-        let active = ordered.filter { includingReplies || $0.conversationSessionID != nil }
-        previews.removeAll()
+        let active = ordered.filter { includingReplies || ($0.enabled && $0.available && $0.conversationSessionID != nil) }
+        let prior = previews
         try await withThrowingTaskGroup(of: (String, TeamPreview?).self) { group in
             var iterator = active.makeIterator()
             func enqueue(_ member: AgentMember) {
+                let previous = prior[member.id]
                 group.addTask { [service, sessions] in
                     do {
-                        if includingReplies, member.description.isEmpty {
+                        if includingReplies, !refresh, member.description.isEmpty {
                             do {
                                 let profile = try await service.agentMember(agentID: member.id)
                                 await self.applyProfile(profile, to: member, request: request)
@@ -121,13 +186,20 @@ package final class TeamStore {
                                 // An unavailable profile must not hide an existing public conversation.
                             }
                         }
-                        guard let sessionID = member.conversationSessionID, await self.accepts(request) else {
+                        guard member.enabled, member.available, let sessionID = member.conversationSessionID,
+                              await self.accepts(request) else {
                             return (member.id, nil)
                         }
                         let session = try await service.verifyAgentSession(agentID: member.id, sessionID: sessionID)
                         guard let session, session.id == sessionID, includingReplies || session.hasActiveTurn,
                               await self.accepts(request) else { return (member.id, nil) }
-                        return (member.id, TeamPreview(try await sessions.snapshot(sessionID: sessionID)))
+                        if !session.hasActiveTurn, previous?.activity == .idle, previous?.lastActivity == session.lastActivity {
+                            return (member.id, previous)
+                        }
+                        let snapshot = try await sessions.snapshot(sessionID: sessionID)
+                        return (member.id, TeamPreview(snapshot, lastActivity: session.lastActivity))
+                    } catch ServiceError.network {
+                        return (member.id, previous)
                     } catch let error as ServiceError where error == .unauthorized || error == .unavailable {
                         throw error
                     } catch {
@@ -173,6 +245,7 @@ package final class TeamStore {
         guard canEdit else { return nil }
         generation += 1
         let request = generation
+        readingPreviews = false
         saving = true
         editFailure = nil
         defer { saving = false }

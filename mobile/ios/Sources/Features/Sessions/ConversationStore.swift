@@ -1,3 +1,4 @@
+import AgentsFeature
 import AutomationFeature
 import ApprovalsFeature
 import SessionStorage
@@ -52,7 +53,15 @@ final class ConversationStore {
     private(set) var submittedMode: AutomationMode?
     private(set) var sessionID: String?
     private(set) var title: String
-    private(set) var snapshot: SessionSnapshot?
+    private(set) var openRequests = Set<String>()
+    var outstanding: Bool { !openRequests.isEmpty }
+    private(set) var snapshot: SessionSnapshot? {
+        didSet {
+            if primaryAgentID != nil, oldValue?.agentReceipts != snapshot?.agentReceipts {
+                openRequests = TeamActivity.openRequests(snapshot?.agentReceipts ?? [])
+            }
+        }
+    }
     private(set) var loadingHistory = false
     private(set) var historyFailure: String?
     private(set) var followUpPolicy: FollowUpRoute?
@@ -82,6 +91,7 @@ final class ConversationStore {
     private(set) var timelineFailure: String?
     private(set) var sending = false
     private(set) var interrupting = false
+    private(set) var reconnecting = false
     private(set) var syncing = false
     private(set) var refreshID = 0
     private(set) var submittedText: String?
@@ -89,7 +99,7 @@ final class ConversationStore {
     private var forking = false
     private var forkRequestIDs: [String: String] = [:]
     private var boundProvider: String?
-    private var acceptedTurnID: String?
+    private(set) var acceptedTurnID: String?
     private var catalogRevision = 0
     private var loadedDraft = false
     private var dirty = false
@@ -159,7 +169,7 @@ final class ConversationStore {
     }
 
     var followUpRoute: FollowUpRoute? {
-        guard let followUpPolicy, snapshot?.activeTurnID != nil else { return nil }
+        guard !teamInputLocked, let followUpPolicy, snapshot?.activeTurnID != nil else { return nil }
         return snapshot?.acceptsSteering == true && draft.mode == nil ? followUpPolicy : .queue
     }
 
@@ -172,6 +182,9 @@ final class ConversationStore {
     }
 
     private var baseline = 0
+    private(set) var restoringTeamHistory = false
+    private var refreshHandoffTurn: String?
+    private var observation = 0
 
     var queueKey: QueueKey? {
         guard child == nil, let sessionID, let snapshot, !syncing else { return nil }
@@ -240,7 +253,7 @@ final class ConversationStore {
     }
 
     func steerTurn(for input: QueuedInput) -> String? {
-        guard snapshot?.runningCompaction == nil, snapshot?.acceptsSteering == true, steerableIDs.contains(input.id) else { return nil }
+        guard !teamInputLocked, snapshot?.runningCompaction == nil, snapshot?.acceptsSteering == true, steerableIDs.contains(input.id) else { return nil }
         return snapshot?.activeTurnID
     }
 
@@ -403,8 +416,13 @@ final class ConversationStore {
         flush()
     }
 
+    private var teamInputLocked: Bool {
+        primaryAgentID != nil && (snapshot?.waitingForInput == true || snapshot?.pendingAction != nil ||
+            approval.acknowledged || snapshot?.cancellationRequested == true)
+    }
+
     var canSend: Bool {
-        guard child == nil, snapshot?.runningCompaction == nil else { return false }
+        guard child == nil, !teamInputLocked, snapshot?.runningCompaction == nil else { return false }
         let hasText = !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         guard project?.available != false, loadedDraft, draft.failed != true,
               hasText || (!draft.attachments.isEmpty && draft.mode == nil),
@@ -648,7 +666,20 @@ final class ConversationStore {
         title = saved
     }
 
+    func refreshTeamHistory(requestID: String? = nil) {
+        if let requestID {
+            refreshHandoffTurn = snapshot?.agentReceipts.first {
+                $0.kind == "handoff" && $0.requestID == requestID
+            }?.turnID
+        }
+        guard primaryAgentID != nil, snapshot != nil, !syncing, !sending, !interrupting else { return }
+        // A background branch can finish without another foreground event.
+        // Reconnect without disabling the composer or dropping a queued input.
+        refreshID += 1
+    }
+
     func refresh() {
+        reconnecting = false
         refreshID += 1
         syncing = sessionID != nil
     }
@@ -868,6 +899,7 @@ final class ConversationStore {
     func stop() async {
         guard child == nil else { return }
         guard project?.available != false, let id = sessionID, let turn = snapshot?.activeTurnID,
+              primaryAgentID == nil || teamStopTurnID == turn,
               !sending, !interrupting, !approval.submitting, !syncing, scope.drafts.isCurrent else { return }
         interrupting = true
         actionFailure = nil
@@ -882,10 +914,15 @@ final class ConversationStore {
 
     /// The view owns this task. Leaving or backgrounding cancels only the observation.
     func observe(keepListening: Bool = false) async {
+        guard !Task.isCancelled else { return }
+        observation += 1
+        let token = observation
+        reconnecting = false
+        defer { if token == observation { reconnecting = false } }
         let revision = refreshID
         let id = sessionID ?? draft.pending?.sessionID
         guard let id, sessionID != nil || draft.pendingTurnID != nil else { return }
-        func valid() -> Bool { !Task.isCancelled && scope.drafts.isCurrent && revision == refreshID }
+        func valid() -> Bool { !Task.isCancelled && scope.drafts.isCurrent && revision == refreshID && observation == token }
         timelineFailure = nil
         let liveTeam = keepListening && primaryAgentID != nil
         var attempt = 0
@@ -893,8 +930,13 @@ final class ConversationStore {
             guard valid() else { return }
             do {
                 if !liveTeam || snapshot == nil { syncing = true }
-                let current = try await scope.service.snapshot(sessionID: id)
+                var current = try await scope.service.snapshot(sessionID: id)
                 guard valid() else { return }
+                if liveTeam, let turn = refreshHandoffTurn, let history = scope.service as? any SessionHistoryServing {
+                    current = try await current.refreshHandoff(turn: turn, sessionID: id, service: history)
+                    guard valid() else { return }
+                    refreshHandoffTurn = nil
+                }
                 // A newly listed child can precede its first Turn in history. Retry the
                 // baseline before deciding this is an idle Session with no stream.
                 let awaitingChild = child?.status.active == true && current.activeTurnID == nil
@@ -905,6 +947,8 @@ final class ConversationStore {
                     try await Task.sleep(for: .milliseconds(350 * attempt))
                     continue
                 }
+                restoringTeamHistory = liveTeam && (reconnecting || snapshot == nil || attempt > 0)
+                reconnecting = false
                 baseline += 1
                 timelineFailure = nil
                 receive(current)
@@ -917,6 +961,7 @@ final class ConversationStore {
                     for try await update in scope.service.updates(sessionID: id, after: current.lastEventID) {
                         guard valid() else { return }
                         if liveTeam && attempt > 0 && update != snapshot { attempt = 0 }
+                        restoringTeamHistory = false
                         receive(update)
                         if !liveTeam && update.activeTurnID == nil {
                             if acceptedTurnID == nil && draft.pendingTurnID == nil { return }
@@ -924,14 +969,21 @@ final class ConversationStore {
                         }
                     }
                 }
+                guard valid() else { return }
+                // Admission gaps and clean idle EOFs require another read, not a connection warning.
+                if liveTeam {
+                    reconnecting = snapshot?.activeTurnID != nil
+                    if !reconnecting { attempt = 0 }
+                }
             } catch {
                 guard valid() else { return }
                 syncing = false
                 if let serviceError = error as? ServiceError, serviceError != .network,
-                   !(liveTeam && serviceError == .invalidResponse && attempt < 3) {
+                   !(liveTeam && (serviceError == .unavailable || (serviceError == .invalidResponse && attempt < 3))) {
                     timelineFailure = scope.explain(error, fallback: "暂时无法读取会话。")
                     return
                 }
+                if liveTeam { reconnecting = true }
             }
             guard valid() else { return }
             if attempt >= 3 && liveTeam { timelineFailure = "连接已中断，请刷新会话。" }
@@ -943,7 +995,8 @@ final class ConversationStore {
         if valid() { timelineFailure = "连接已中断，请刷新会话。" }
     }
 
-    private func receive(_ state: SessionSnapshot) {
+    private func receive(_ incoming: SessionSnapshot) {
+        let state = primaryAgentID == nil ? incoming : incoming.primaryUpdate(previous: snapshot)
         let contains = { (id: String) in state.activeTurnID == id || state.completedTurnIDs.contains(id) }
         if let pending = draft.pending, let id = draft.pendingTurnID, contains(id) {
             admit(pending, turnID: id)

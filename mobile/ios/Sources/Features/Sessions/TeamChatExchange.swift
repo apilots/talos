@@ -169,7 +169,7 @@ private struct ExchangeBubble: View {
     private var avatar: some View {
         Group {
             if !line.startsGroup { Color.clear }
-            else if let member { TeamAvatar(member: member, size: 40) }
+            else if let member { TeamAvatar(member: member, size: 40, historical: true) }
             else { Image(systemName: "person.crop.circle.fill").font(.title).foregroundStyle(TalosPalette.muted) }
         }
         .frame(width: 40, height: 40).accessibilityHidden(true)

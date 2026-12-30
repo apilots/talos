@@ -17,12 +17,24 @@ public protocol AgentTeamServing: SessionCatalogServing {
     func agentWorkOwner(sessionID: String) async throws -> String
     func agentWork(agentID: String, cursor: String?) async throws -> SessionPage
     func sendAgent(agentID: String, text: String, requestID: String) async throws -> AgentAdmission
+    func agentDelegationSnapshot(sessionID: String) async throws -> AgentDelegationSnapshot
     func agentDelegations(sessionID: String) async throws -> [AgentDelegation]
+    /// Interrupt the whole Primary request. A delegation ID cancels only one branch.
+    func interruptRequest(sessionID: String, requestID: String) async throws
+    func cancelDelegationSnapshot(sessionID: String, id: String) async throws -> AgentDelegationSnapshot
     func cancelDelegation(sessionID: String, id: String) async throws -> [AgentDelegation]
     func agentExchange(sessionID: String, requestID: String) async throws -> [AgentExchangeMessage]
 }
 
 public extension AgentTeamServing {
+    func agentDelegationSnapshot(sessionID: String) async throws -> AgentDelegationSnapshot {
+        try await AgentDelegationSnapshot(items: agentDelegations(sessionID: sessionID))
+    }
+
+    func cancelDelegationSnapshot(sessionID: String, id: String) async throws -> AgentDelegationSnapshot {
+        try await AgentDelegationSnapshot(items: cancelDelegation(sessionID: sessionID, id: id))
+    }
+
     /// Private Work cannot be read through session/get. Use only the server's bound Work list.
     func agentWorkSession(agentID: String, sessionID: String) async throws -> SessionSummary {
         guard let session = try await findWork(agentID: agentID, sessionID: sessionID) else {
@@ -74,7 +86,7 @@ public struct AgentTeam: Identifiable, Equatable, Sendable {
 }
 
 public enum AgentAvatar: Equatable, Sendable {
-    case preset(shape: String, color: String)
+    case preset(shape: String, color: String, material: String? = nil)
     case image(fileID: String)
 }
 
@@ -162,6 +174,16 @@ public struct AgentAdmission: Equatable, Sendable {
     }
 }
 
+public struct AgentDelegationSnapshot: Equatable, Sendable {
+    public let items: [AgentDelegation]
+    public let completedIDs: [String]
+
+    public init(items: [AgentDelegation], completedIDs: [String] = []) {
+        self.items = items
+        self.completedIDs = completedIDs
+    }
+}
+
 public struct AgentDelegation: Identifiable, Equatable, Sendable {
     public let id: String
     public let requestID: String
@@ -199,10 +221,11 @@ public struct AgentReceipt: Identifiable, Equatable, Sendable {
     public let agentIDs: [String]
     public let fileIDs: [String]
     public let text: String?
+    public let messageID: String?
     public let occurredAt: Date?
 
     public init(id: String, turnID: String, requestID: String, kind: String, agentIDs: [String],
-                fileIDs: [String] = [], text: String? = nil, occurredAt: Date? = nil) {
+                fileIDs: [String] = [], text: String? = nil, occurredAt: Date? = nil, messageID: String? = nil) {
         self.id = id
         self.turnID = turnID
         self.requestID = requestID
@@ -210,6 +233,7 @@ public struct AgentReceipt: Identifiable, Equatable, Sendable {
         self.agentIDs = agentIDs
         self.fileIDs = fileIDs
         self.text = text
+        self.messageID = messageID
         self.occurredAt = occurredAt
     }
 }

@@ -89,6 +89,19 @@ public enum TurnFailureReason: Equatable, Sendable {
     case invalidRequest, cancelled, unknown
 }
 
+/// A delivered Primary reply or a non-cancellation failure, never just a finished Turn.
+public struct PrimaryCompletion: Equatable, Sendable {
+    public let turnID: String
+    public let occurredAt: Date
+    public let failed: Bool
+
+    public init(turnID: String, occurredAt: Date, failed: Bool) {
+        self.turnID = turnID
+        self.occurredAt = occurredAt
+        self.failed = failed
+    }
+}
+
 public struct SessionSnapshot: Equatable, Sendable {
     public let turnFailures: [String: TurnFailureReason]
     public let compaction: SessionCompaction?
@@ -99,6 +112,8 @@ public struct SessionSnapshot: Equatable, Sendable {
     public let waitingForInput: Bool
     public let lastEventID: String?
     public let completedTurnIDs: [String]
+    public let primaryCompletion: PrimaryCompletion?
+    public let cancellationRequested: Bool
     public let executions: [TurnExecution]
     public let pendingAction: PendingAction?
     public let historyGeneration: UInt64?
@@ -112,7 +127,10 @@ public struct SessionSnapshot: Equatable, Sendable {
                 historyGeneration: UInt64? = nil, olderCursor: String? = nil,
                 acceptsSteering: Bool = false, queueRevision: UInt64? = nil,
                 agentReceipts: [AgentReceipt] = [], processTimings: [String: TurnProcessTiming] = [:],
-                compaction: SessionCompaction? = nil, turnFailures: [String: TurnFailureReason] = [:]) {
+                compaction: SessionCompaction? = nil, turnFailures: [String: TurnFailureReason] = [:],
+                primaryCompletion: PrimaryCompletion? = nil, cancellationRequested: Bool = false) {
+        self.cancellationRequested = activeTurnID != nil && cancellationRequested
+        self.primaryCompletion = primaryCompletion
         self.turnFailures = turnFailures
         self.compaction = compaction
         self.processTimings = processTimings

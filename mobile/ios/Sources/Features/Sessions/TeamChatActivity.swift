@@ -8,23 +8,23 @@ import TalosUI
 struct TeamChatActivity: View {
     let context: TeamChatContext
     let store: ConversationStore
-    @Binding var delegations: [AgentDelegation]
-    @Binding var failure: String?
+    let delegations: TeamDelegations
+    private var progress: TeamProgress { delegations.progress }
     let established: Bool
-    @State private var cancelling: AgentDelegation?
     @Environment(\.sessionReady) private var ready
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
+        let observing = ready && established && phase == .active
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                TeamMemberLabel(member: context.member)
+                TeamMemberLabel(member: context.member, live: store.primaryActivity(progress))
                 Text(verbatim: context.member.description).font(.subheadline).foregroundStyle(.secondary)
-                TeamChatDelegations(context: context, items: $delegations, failure: $failure,
-                                    active: ready && established, cancelling: $cancelling)
+                TeamChatDelegations(context: context, delegations: delegations, active: ready && established, store: store)
                 NavigationLink { TeamChatWork(context: context) } label: {
                     Label("工作记录", systemImage: "briefcase").frame(minHeight: 44)
                 }
-                NavigationLink { TeamChatPeers(context: context, store: store, enabled: ready) } label: {
+                NavigationLink { TeamChatPeers(context: context, store: store, enabled: ready, statuses: progress.members) } label: {
                     Label("联系团队成员", systemImage: "person.2").frame(minHeight: 44)
                 }
                 Divider()
@@ -37,6 +37,16 @@ struct TeamChatActivity: View {
                 }
             }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
         }.navigationTitle("协作动态").background(TalosPalette.base)
+            .modifier(TeamDelegationObserver(context: context, delegations: delegations,
+                                             enabled: established, keepPolling: true))
+            // The conversation is suspended under this route. A stop can rewrite an
+            // earlier handoff without emitting a new timeline event.
+            .task(id: observing ? store.refreshID : nil) {
+                if observing { await store.observe(keepListening: true) }
+            }
+            .onChange(of: progress.items) {
+                if observing && store.snapshot?.activeTurnID == nil { store.refreshTeamHistory() }
+            }
     }
 }
 
@@ -52,6 +62,7 @@ struct TeamChatPeers: View {
     let context: TeamChatContext
     let store: ConversationStore
     let enabled: Bool
+    let statuses: [String: TeamActivity]
     @State private var selected = Set<String>()
     @State private var direct: String?
     @State private var note = ""
@@ -83,7 +94,7 @@ struct TeamChatPeers: View {
                     } label: {
                         HStack {
                             Image(systemName: selected.contains(peer.id) ? "checkmark.circle.fill" : "circle")
-                            TeamMemberLabel(member: peer)
+                            TeamMemberLabel(member: peer, team: statuses[peer.id])
                             Spacer()
                         }.frame(minHeight: 44).contentShape(Rectangle())
                     }.buttonStyle(.plain).disabled(!peer.enabled || !peer.available)
@@ -137,75 +148,101 @@ struct TeamChatPeers: View {
 @MainActor
 struct TeamChatDelegations: View {
     let context: TeamChatContext
-    @Binding var items: [AgentDelegation]
-    @Binding var failure: String?
+    let delegations: TeamDelegations
+    private var progress: TeamProgress { delegations.progress }
+    private var items: [AgentDelegation] { progress.items }
     let active: Bool
-    @State private var revision = 0
-    @State private var confirmation: AgentDelegation?
-    @Binding var cancelling: AgentDelegation?
+    let store: ConversationStore
+    @State private var confirmation: TeamDelegations.Stop?
     var compact = false
-    @Environment(\.sessionReady) private var ready
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let failure { Button(LocalizedStringKey(failure)) { revision += 1 }.font(.footnote) }
-            if compact {
-                ForEach(items) { item in
-                    approvals(item)
-                }
-            }
-            ForEach(compact ? [] : items) { item in
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        if let owner = context.peers.first(where: { $0.id == item.agentID }) {
-                            NavigationLink { TeamChatView(context: context.selecting(owner)) } label: {
-                                TeamMemberLabel(member: owner)
+            if let failure = delegations.stopFailure { Text(LocalizedStringKey(failure)).font(.footnote).foregroundStyle(.orange) }
+            if let failure = delegations.failure { Button(LocalizedStringKey(failure)) { delegations.retry() }.font(.footnote) }
+            if compact && (!progress.members.isEmpty || !items.isEmpty) {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 12) {
+                        ForEach(([context.member] + context.peers).filter { progress.members[$0.id] != nil }) { peer in
+                            if let status = progress.members[peer.id] {
+                                HStack {
+                                    TeamAvatar(member: peer, size: 28, team: status)
+                                    Text(verbatim: peer.name).lineLimit(1)
+                                    Text(LocalizedStringKey(status.label)).foregroundStyle(TalosPalette.muted)
+                                }
                             }
-                        } else { Text(verbatim: context.name(item.agentID)) }
-                        Spacer()
-                        Text(!item.waitingSessionIDs.isEmpty ? "待确认" : item.queued ? "排队中" : "执行中")
-                            .font(.footnote).foregroundStyle(TalosPalette.gold)
+                        }
+                        ForEach(items) { item in approvals(item) }
+                    }.font(.footnote)
+                }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
+            }
+            ForEach(compact ? [] : progress.requests(including: store.openRequests)) { request in
+                VStack(alignment: .leading, spacing: 8) {
+                    if !request.id.isEmpty {
+                        HStack {
+                            Text(verbatim: requestTitle(request.id)).lineLimit(2)
+                            Spacer()
+                            Button("停止整个请求", role: .destructive) { confirmation = .request(request.id) }
+                                .frame(minHeight: 44).disabled(!active || delegations.cancelling != nil)
+                        }.font(.subheadline.weight(.medium))
                     }
-                    approvals(item)
-                    Button("停止这项任务", role: .destructive) { confirmation = item }
-                        .font(.footnote).frame(minHeight: 44).disabled(!active || cancelling != nil)
+                    ForEach(request.branches) { item in
+                        Divider()
+                        branch(item)
+                    }
                 }.padding(14).background(TalosPalette.panel, in: RoundedRectangle(cornerRadius: 17))
             }
         }
         .confirmationDialog("停止这项任务？", isPresented: Binding(get: { confirmation != nil },
-                            set: { if !$0 { confirmation = nil } }), presenting: confirmation) { item in
-            Button("停止执行", role: .destructive) { cancelling = item }
-        }
-        .task(id: active && ready ? revision : nil) {
-            guard active && ready, let id = context.member.conversationSessionID,
-                  let service = context.service else { return }
-            repeat {
-                do {
-                    let result = try await service.agentDelegations(sessionID: id)
-                    guard !Task.isCancelled, context.scope.drafts.isCurrent else { return }
-                    if cancelling == nil { items = result; failure = nil }
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    failure = context.scope.explain(error, fallback: "无法读取委派任务，请重试。")
-                    return
+                            set: { if !$0 { confirmation = nil } }), presenting: confirmation) { target in
+            Button(role: .destructive) {
+                guard active else { return }
+                Task {
+                    await delegations.cancel(target, in: context, open: store.openRequests)
+                    switch target {
+                    case .request(let id): store.refreshTeamHistory(requestID: id)
+                    case .branch(let item): store.refreshTeamHistory(requestID: item.requestID)
+                    }
                 }
-                do { try await Task.sleep(for: .seconds(items.isEmpty ? 8 : 3)) } catch { return }
-            } while !Task.isCancelled
-        }
-        .task(id: cancelling) {
-            guard let item = cancelling else { return }
-            defer { cancelling = nil }
-            guard active, ready, items.contains(item), let service = context.service,
-                  let id = context.member.conversationSessionID, context.scope.drafts.isCurrent else { return }
-            do {
-                let result = try await service.cancelDelegation(sessionID: id, id: item.id)
-                guard !Task.isCancelled, context.scope.drafts.isCurrent else { return }
-                items = result
-                revision += 1
-            } catch {
-                failure = context.scope.explain(error, fallback: "无法确认是否已停止，请检查任务状态。")
+            } label: {
+                if case .request = target { Text("停止整个请求") } else { Text("停止这项任务") }
+            }
+        } message: { target in
+            if case .branch(let item) = target {
+                let suffix = item.distinguishingID(in: items).map { " · " + $0 } ?? ""
+                Text(verbatim: context.name(item.agentID) + suffix)
+            } else if case .request(let id) = target {
+                Text(verbatim: requestTitle(id))
             }
         }
+    }
+
+    private func requestTitle(_ id: String) -> String {
+        guard let snapshot = store.snapshot,
+              let receipt = snapshot.agentReceipts.first(where: { $0.requestID == id && $0.kind == "handoff" }) else { return id }
+        let question = snapshot.messages.first {
+            $0.turnID == receipt.turnID && $0.role == .user && $0.steering == nil && !$0.text.isEmpty
+        }
+        return question?.text ?? receipt.publicText ?? id
+    }
+
+    @ViewBuilder private func branch(_ item: AgentDelegation) -> some View {
+        HStack {
+            if let owner = context.peers.first(where: { $0.id == item.agentID }) {
+                NavigationLink { TeamChatView(context: context.selecting(owner)) } label: {
+                    TeamMemberLabel(member: owner, team: progress.members[owner.id])
+                }
+            } else { Text(verbatim: context.name(item.agentID)) }
+            if let suffix = item.distinguishingID(in: items) {
+                Text(verbatim: "· " + suffix).font(.caption.monospacedDigit()).foregroundStyle(TalosPalette.muted)
+            }
+            Spacer()
+            Text(!item.waitingSessionIDs.isEmpty ? "待确认" : item.queued ? "排队中" : "执行中")
+                .font(.footnote).foregroundStyle(TalosPalette.gold)
+        }
+        approvals(item)
+        Button("停止这项任务", role: .destructive) { confirmation = .branch(item) }
+            .font(.footnote).frame(minHeight: 44).disabled(!active || delegations.cancelling != nil)
     }
 
     private func approvals(_ item: AgentDelegation) -> some View {

@@ -330,6 +330,8 @@ struct ChatFollowUpTests {
         #expect(result.olderCursor == nil)
         let fresh = service.state
         #expect(fresh.preservingHistory(from: result) == result)
+        let rechecked = try await fresh.refreshHandoff(turn: "x", sessionID: "session", service: service)
+        #expect(rechecked == result)
         let reset = SessionSnapshot(messages: [], completedTurnIDs: ["a"], historyGeneration: 3, olderCursor: "old")
         #expect(reset.preservingHistory(from: result) == reset)
     }

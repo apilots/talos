@@ -15,6 +15,15 @@ struct SessionScope {
                      onUnauthorized: onUnauthorized, onUnavailable: onUnavailable, management: management)
     }
 
+    // A disconnected Computer can briefly return a relay 502–504. Live readers
+    // should retry in place without navigating back to the directory.
+    static func interruptedConnection(_ error: Error) -> Bool {
+        switch error as? ServiceError {
+        case .network, .unavailable: true
+        default: false
+        }
+    }
+
     func explain(_ error: Error, fallback: String) -> String {
         guard drafts.isCurrent, !Task.isCancelled else { return fallback }
         switch error as? ServiceError {
