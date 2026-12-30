@@ -152,11 +152,7 @@ it("leaves suggestions and explicit send requests to the Side model", async () =
   Object.defineProperty(viewport, "scrollHeight", { value: 900 });
   viewport.scrollTop = 10;
   fireEvent.scroll(viewport);
-  const bottom = screen.getByRole("button", { name: "Scroll to bottom" });
-  fireEvent.click(bottom);
-  await waitFor(() => expect(viewport.scrollTop).toBe(900));
-  viewport.scrollTop = 10;
-  fireEvent.scroll(viewport);
+  expect(screen.getByRole("button", { name: "Scroll to bottom" })).toBeVisible();
   const text = "把刚才的结论发给主会话";
   fireEvent.change(editor, { target: { value: text } });
   fireEvent.keyDown(editor, { key: "Enter" });

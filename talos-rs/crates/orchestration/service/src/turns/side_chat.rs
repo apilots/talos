@@ -60,16 +60,8 @@ impl TalosService {
                 text,
             } => {
                 validate_request_id(&client_request_id)?;
-                if text.trim().is_empty() || text.len() > 32 * 1024 {
-                    return Err(TalosError::new(
-                        ErrorCode::InvalidRequest,
-                        "Invalid message to the main Session.",
-                    ));
-                }
-                check_side(&scope, &store.tree_identity(&side_id).await?, generation)?;
-                self.access
-                    .load_observation_binding(actor, &side_id)
-                    .await?;
+                let (_, tree) = self.access.observed_session(actor, &side_id).await?;
+                check_side(&scope, &tree, generation)?;
                 let request = talos_types::SessionSendRequest {
                     session_id: root.id.clone(),
                     client_request_id: format!("side-share:{side_id}:{client_request_id}"),
@@ -94,16 +86,6 @@ impl TalosService {
                 input,
             } => {
                 validate_side_input(&input)?;
-                let text = input
-                    .content
-                    .iter()
-                    .find_map(|part| match part {
-                        AgentUserContent::Text { text } if !text.trim().is_empty() => {
-                            Some(text.trim())
-                        }
-                        _ => None,
-                    })
-                    .unwrap_or(talos_types::DEFAULT_SESSION_TITLE);
                 validate_request_id(&client_request_id)?;
                 let key =
                     serde_json::to_vec(&(&actor.user_id, id, &client_request_id)).map_err(|e| {
@@ -125,16 +107,22 @@ impl TalosService {
                     session_id: child_id.clone(),
                     ..scope.clone()
                 };
-                let body =
-                    serde_json::to_vec(&(&side_id, &input, &model_selection, user_permission_mode))
-                        .map_err(|e| TalosError::internal_with_source("Encode Side request", e))?;
                 let command = AgentCommandIdentity {
                     command: IdempotentCommand::TurnSubmission,
                     idempotency_key: format!("side:{client_request_id}"),
                     request_id: client_request_id,
-                    request_hash: format!("{:x}", Sha256::digest(body)),
+                    request_hash: super::tools::send::digest(&(
+                        &side_id,
+                        &input,
+                        &model_selection,
+                        user_permission_mode,
+                    ))?,
                 };
-                let existing = store.tree_identity(&child_id).await?;
+                let existing = if side_id.is_some() {
+                    self.access.observed_session(actor, &child_id).await?.1
+                } else {
+                    store.tree_identity(&child_id).await?
+                };
                 if side_id.is_some() || !matches!(existing, SessionTreeIdentity::Primary) {
                     check_side(&scope, &existing, generation)?;
                     if let Some(replay) = store.command_replay(&child, &command).await? {
@@ -162,14 +150,9 @@ impl TalosService {
                 let (parent, progress) = self.turns.side_progress(&scope, generation).await?;
                 let mut context = self
                     .sessions
-                    .build_prepared_agent_context(&root, parent.clone(), None)
+                    .agent_context(&root, child, parent.clone(), None)
                     .await?;
-                context.session = child;
-                context.history_cursor = None;
                 if side_id.is_some() {
-                    self.access
-                        .load_observation_binding(actor, &child_id)
-                        .await?;
                     let saved = store.side_context(&child_id, id).await?;
                     context.model_selection = saved.model_selection;
                     context.permission_mode = saved.permission_mode;
@@ -181,6 +164,16 @@ impl TalosService {
                         side.progress = progress;
                     }
                 } else {
+                    let text = input
+                        .content
+                        .iter()
+                        .find_map(|part| match part {
+                            AgentUserContent::Text { text } if !text.trim().is_empty() => {
+                                Some(text.trim())
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or(talos_types::DEFAULT_SESSION_TITLE);
                     context.tree_identity = SessionTreeIdentity::Subagent {
                         parent,
                         tree_root_session_id: id.clone(),
@@ -192,25 +185,30 @@ impl TalosService {
                         }),
                     };
                 }
-                let catalog = self.sessions.session_model_catalog(&root).await?;
-                if user_permission_mode
-                    .is_some_and(|mode| !catalog.permission_modes.contains(&mode))
+                if model_selection.is_some()
+                    || user_permission_mode.is_some()
+                    || context.permission_mode.is_none()
                 {
-                    return Err(TalosError::new(
-                        ErrorCode::InvalidRequest,
-                        "Unsupported permission mode.",
-                    ));
-                }
-                context.permission_mode = user_permission_mode
-                    .or(context.permission_mode)
-                    .or(catalog.default_permission_mode);
-                if let Some(selection) = model_selection {
-                    talos_types::ModelListResponse::resolve_catalog_selection(
-                        root.provider_kind,
-                        catalog,
-                        &selection,
-                    )?;
-                    context.model_selection = selection;
+                    let catalog = self.sessions.session_model_catalog(&root).await?;
+                    if user_permission_mode
+                        .is_some_and(|mode| !catalog.permission_modes.contains(&mode))
+                    {
+                        return Err(TalosError::new(
+                            ErrorCode::InvalidRequest,
+                            "Unsupported permission mode.",
+                        ));
+                    }
+                    context.permission_mode = user_permission_mode
+                        .or(context.permission_mode)
+                        .or(catalog.default_permission_mode);
+                    if let Some(selection) = model_selection {
+                        talos_types::ModelListResponse::resolve_catalog_selection(
+                            root.provider_kind,
+                            catalog,
+                            &selection,
+                        )?;
+                        context.model_selection = selection;
+                    }
                 }
                 let peer = self.turns.core.require_peer_id()?;
                 let binding = self.turns.core.bind_session(context, &peer)?;

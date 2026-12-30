@@ -263,11 +263,11 @@ pub(crate) async fn build_request(
         },
     )
     .await?;
-    let skill_options = if crate::provider::is_primary_session(&context.session) {
+    let skill_options = if is_primary_session(&context.session) {
         if !projection.skills.is_empty() {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
-                "This session does not support skill execution",
+                "Primary Sessions do not support skill execution",
             ));
         }
         GeneralTurnSkillOptions {

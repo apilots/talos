@@ -362,20 +362,29 @@ impl SessionService {
                 "Agent identity does not match its source Session",
             ));
         }
-        if prepared
-            .bound_agent_id
-            .as_deref()
-            .is_some_and(|agent_id| agent_id.trim().is_empty())
-        {
-            return Err(
-                TalosError::internal("Session is missing its Agent binding.").context(format!(
-                    "session '{}' is missing its Agent binding",
-                    prepared.id
-                )),
-            );
-        }
+        let session = self
+            .build_agent_session_context(&prepared.binding())
+            .await?;
+        let cursor = self
+            .read_session_execution_state(session.clone())
+            .await?
+            .map(|state| state.history_cursor)
+            .unwrap_or_default();
+        let mut context = self
+            .agent_context(prepared, session, identity, verified_checkout)
+            .await?;
+        context.history_cursor = Some(cursor);
+        Ok(context)
+    }
 
-        let record = prepared;
+    /// A Side uses the root's settings and checkout but never its history cursor.
+    pub(crate) async fn agent_context(
+        &self,
+        record: &SessionRecord,
+        session: agent_protocol::AgentSessionContext,
+        identity: AgentTurnRef,
+        verified_checkout: Option<PathBuf>,
+    ) -> TalosResult<AgentContext> {
         let working_directory = match verified_checkout {
             Some(checkout) => Some(checkout),
             // Admission needs the persisted location, not permission to use it.
@@ -386,16 +395,10 @@ impl SessionService {
             }
         };
         let model_selection = Self::persisted_model_selection(record)?.clone();
-        let session_context = self.build_agent_session_context(&record.binding()).await?;
-        let history_cursor = self
-            .read_session_execution_state(session_context.clone())
-            .await?
-            .map(|state| state.history_cursor)
-            .unwrap_or_default();
         Ok(AgentContext {
             tree_identity: self.execution_tree_identity(record).await?,
-            history_cursor: Some(history_cursor),
-            session: session_context,
+            history_cursor: None,
+            session,
             turn_id: identity.turn_id,
             project_id: record.project_id.clone(),
             working_directory,

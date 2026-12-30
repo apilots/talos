@@ -107,19 +107,11 @@ impl crate::TalosService {
         session_id: &str,
         turn_id: &str,
     ) -> crate::ServiceResult<AgentInterruptOutcome> {
-        let session = self
-            .access
-            .load_observation_binding(actor, session_id)
-            .await?;
-        if session.session_kind == talos_types::SessionKind::Work {
+        let (session, tree) = self.access.observed_session(actor, session_id).await?;
+        if session.session_kind == talos_types::SessionKind::Work
+            || (session.tree_root_session_id.is_some() && tree.side().is_none())
+        {
             return Err(TalosError::authorization_denied());
-        }
-        if let Some(root) = &session.tree_root_session_id {
-            self.turns
-                .core
-                .execution_store()?
-                .side_context(session_id, root)
-                .await?;
         }
         self.ensure_session_execution_ready(&session).await?;
         if session.session_kind == talos_types::SessionKind::Primary {

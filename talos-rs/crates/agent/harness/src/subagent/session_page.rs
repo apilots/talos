@@ -40,18 +40,10 @@ impl Execution {
     ) -> TalosResult<ChildPage> {
         let store = self.core.subagent_store(&root, &[])?;
         store.check_tree_owner(&root, None).await?;
-        session_page(&store, &root, request).await
+        session_page(&store, &root, request, ChildFilter::Delegated).await
     }
 }
 pub async fn session_page(
-    store: &SqliteExecutionStore,
-    root: &AgentSessionContext,
-    request: SessionSubagentsRequest,
-) -> TalosResult<ChildPage> {
-    filtered_page(store, root, request, ChildFilter::Delegated).await
-}
-
-pub async fn filtered_page(
     store: &SqliteExecutionStore,
     root: &AgentSessionContext,
     request: SessionSubagentsRequest,
@@ -65,13 +57,13 @@ pub async fn filtered_page(
         .filtered_children(root, &root.session_id, None, None, filter)
         .await?;
     // Preserve the store's newest-first order within each section.
-    records.sort_by_key(|(_, active)| !active);
+    records.sort_by_key(|(_, active, _)| !active);
     let offset = match request.cursor {
         None => 0,
         Some(cursor) => {
             records
                 .iter()
-                .position(|(record, _)| record.subagent.session_id == cursor)
+                .position(|(record, _, _)| record.subagent.session_id == cursor)
                 .ok_or_else(|| {
                     TalosError::new(ErrorCode::InvalidRequest, "Invalid subagent cursor.")
                 })?
@@ -82,7 +74,7 @@ pub async fn filtered_page(
         .then(|| records[offset + limit - 1].0.subagent.session_id.clone());
     let mut data = Vec::new();
     let mut children = Vec::new();
-    for (record, active) in records.into_iter().skip(offset).take(limit) {
+    for (record, active, side) in records.into_iter().skip(offset).take(limit) {
         let id = &record.subagent.session_id;
         let turn = if active {
             store.active_turn_state(id).await?
@@ -112,22 +104,9 @@ pub async fn filtered_page(
             // A new session may exist briefly before initial turn admission.
             continue;
         };
-        let side = if matches!(filter, ChildFilter::CurrentSideChats) {
-            let context = store.side_context(id, &root.session_id).await?;
-            Some(talos_types::SideChatInfo {
-                title: context
-                    .tree_identity
-                    .side()
-                    .ok_or_else(TalosError::authorization_denied)?
-                    .title
-                    .clone(),
-                effective_mode: context
-                    .permission_mode
-                    .ok_or_else(TalosError::authorization_denied)?,
-            })
-        } else {
-            None
-        };
+        if matches!(filter, ChildFilter::CurrentSideChats) && side.is_none() {
+            return Err(TalosError::internal("Missing Side chat metadata."));
+        }
         data.push(SessionSubagent {
             side,
             subagent: record.subagent.clone(),

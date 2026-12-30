@@ -278,6 +278,7 @@ async fn migration_is_atomic_and_preserves_children_without_turns() {
             cursor: None,
             limit: Some(1),
         },
+        talos_store::ChildFilter::Delegated,
     )
     .await
     .unwrap();

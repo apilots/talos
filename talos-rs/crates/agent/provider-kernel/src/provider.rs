@@ -310,10 +310,8 @@ impl KernelAgentProvider {
             Arc<dyn ToolDefinitionProvider>,
             Arc<dyn ToolExecutorPort>,
         ) = if is_primary_session(context) {
-            (
-                Arc::new(PrimaryDisabledTools),
-                Arc::new(PrimaryDisabledTools),
-            )
+            let disabled = Arc::new(PrimaryDisabledTools);
+            (disabled.clone(), disabled)
         } else {
             (self.tool_registry.clone(), self.tool_executor.clone())
         };

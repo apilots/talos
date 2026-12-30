@@ -29,7 +29,7 @@ impl TurnService {
             {
                 return Err(no_parent());
             }
-            let latest = history.data.iter().max_by_key(|t| t.completed_event_seq);
+            let latest = history.data.first();
             if live.last_completed_event_seq != latest.map_or(0, |t| t.completed_event_seq) {
                 continue;
             }
@@ -51,13 +51,11 @@ impl TurnService {
             let mut lines = Vec::new();
             let mut remaining = talos_tools::tools::session::MAX_SESSION_RESULT_BYTES - 256;
             let mut truncated = history.next_cursor.is_some();
-            let mut turns = history.data.iter().collect::<Vec<_>>();
-            turns.sort_by_key(|t| std::cmp::Reverse(t.completed_event_seq));
             let recent = live
                 .active_turn
                 .iter()
                 .map(|a| (&a.active_turn.identity, &a.messages))
-                .chain(turns.into_iter().map(|t| {
+                .chain(history.data.iter().map(|t| {
                     (
                         &t.identity,
                         match &t.result {

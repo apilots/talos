@@ -30,7 +30,7 @@ struct PreparedSend {
     new_target: bool,
 }
 
-fn digest(value: &impl serde::Serialize) -> TalosResult<String> {
+pub(in crate::turns) fn digest(value: &impl serde::Serialize) -> TalosResult<String> {
     let raw = serde_json::to_vec(value)
         .map_err(|e| TalosError::internal_with_source("Encode Session send.", e))?;
     Ok(format!("{:x}", Sha256::digest(raw)))

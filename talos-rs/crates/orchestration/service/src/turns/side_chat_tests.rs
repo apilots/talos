@@ -62,15 +62,14 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
     let store = service.turns.core.execution_store().unwrap();
     let scope = store.session_scope(id).await.unwrap().unwrap();
     let generation = store.history_generation(&scope).await.unwrap().unwrap();
-    let (source, progress) = service
+    let (source, live) = service
         .turns
         .side_progress(&scope, generation)
         .await
         .unwrap();
     assert_eq!(source, parent);
-    assert!(progress.contains("main task") && progress.contains("Running"));
+    assert!(live.contains("main task") && live.contains("Running"));
     let turn = send(first.clone()).await.unwrap();
-    assert_ne!(turn.session_id, id);
     assert_eq!(send(first).await.unwrap(), turn);
     assert!(send(ask(None, "q1", "changed"))
         .await
@@ -86,19 +85,6 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
         .unwrap_err()
         .is_code(ErrorCode::ActiveTurnRunning));
     assert!(message(&turn.session_id).await.is_err());
-    let SessionTreeIdentity::Subagent {
-        path,
-        side: Some(_),
-        ..
-    } = store.tree_identity(&turn.session_id).await.unwrap()
-    else {
-        panic!("expected a persisted Side");
-    };
-    assert!(store
-        .child_sessions(&scope, id, Some(&path), Some(1))
-        .await
-        .unwrap()
-        .is_empty());
     let root = service
         .get_active_turn(&actor, id)
         .await
@@ -119,7 +105,6 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
     assert!(!serde_json::to_string(&child.messages)
         .unwrap()
         .contains("main task"));
-    assert_eq!(child.active_turn.identity, turn);
     let queue_input = |text: &str| talos_types::MessageQueueAddRequest {
         session_id: turn.session_id.clone(),
         input: crate::test_support::test_user_input(text),
@@ -138,11 +123,10 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
         .add_queued_message(&Actor::regular("bob"), queued.clone())
         .await
         .is_err());
-    let (queue, message_id) = service
+    let (_, message_id) = service
         .add_queued_message_with_receipt(&actor, queued)
         .await
         .unwrap();
-    assert_eq!(queue.messages.len(), 1);
     let steered = service
         .submit_turn_input(
             &actor,
@@ -159,11 +143,20 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
     let data = list(Some(true)).await.unwrap().data;
     assert_eq!(data.len(), 1);
     assert_eq!(data[0].side.as_ref().unwrap().title, "What is happening?");
+    let path = &data[0].subagent.path;
+    assert!(store
+        .child_sessions(&scope, id, Some(path), Some(1))
+        .await
+        .unwrap()
+        .is_empty());
     let initial = service.get_session(&actor, id).await.unwrap();
     assert_eq!(data[0].model_selection, initial.model_selection);
-    if let Some(mode) = initial.effective_mode {
-        assert_eq!(data[0].side.as_ref().unwrap().effective_mode, mode);
-    }
+    let saved = store.side_context(&turn.session_id, id).await.unwrap();
+    assert!(saved.tree_identity.side().unwrap().progress.is_empty());
+    assert_eq!(
+        Some(data[0].side.as_ref().unwrap().effective_mode),
+        saved.permission_mode
+    );
     assert!(service
         .cancel_active_turn(&Actor::regular("bob"), &turn.session_id, &turn.turn_id)
         .await

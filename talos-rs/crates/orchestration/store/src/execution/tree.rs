@@ -114,16 +114,13 @@ impl SqliteExecutionStore {
     }
 
     pub async fn tree_identity(&self, session_id: &str) -> TalosResult<SessionTreeIdentity> {
-        type TreeRow = (
-            String,
-            String,
-            String,
-            Option<i64>,
-            Option<String>,
-            Option<i64>,
-        );
+        // A clear invalidates the entire private branch, including delegated descendants.
+        type TreeRow = (String, String, String, Option<i64>, Option<String>, bool);
         let row: Option<TreeRow> = sqlx::query_as(
-            "SELECT c.root_id,c.agent_path,c.parent_json,c.side_generation,c.side_title,s.generation
+            "SELECT c.root_id,c.agent_path,c.parent_json,c.side_generation,c.side_title,
+                EXISTS (SELECT 1 FROM child_sessions side WHERE side.root_id=c.root_id
+                    AND side.side_generation IS NOT NULL AND side.side_generation IS NOT s.generation
+                    AND instr(c.agent_path || '/', side.agent_path || '/')=1)
              FROM child_sessions c LEFT JOIN sessions s ON s.session_key=c.root_id AND s.retired=0
              WHERE c.session_id=?",
         )
@@ -131,18 +128,16 @@ impl SqliteExecutionStore {
         .fetch_optional(&self.pool)
         .await
         .map_err(database_error)?;
-        let Some((tree_root_session_id, path, parent, generation, title, current)) = row else {
+        let Some((tree_root_session_id, path, parent, generation, title, stale)) = row else {
             return Ok(SessionTreeIdentity::Primary);
         };
         let side = match (generation, title) {
-            (None, None) => None,
-            (Some(generation), Some(title)) if Some(generation) == current => {
-                Some(talos_types::SideContext {
-                    generation: generation as u64,
-                    title,
-                    progress: String::new(),
-                })
-            }
+            (None, None) if !stale => None,
+            (Some(generation), Some(title)) if !stale => Some(talos_types::SideContext {
+                generation: generation as u64,
+                title,
+                progress: String::new(),
+            }),
             _ => return Err(TalosError::authorization_denied()),
         };
         Ok(SessionTreeIdentity::Subagent {
@@ -160,8 +155,12 @@ impl SqliteExecutionStore {
         path: Option<&AgentPath>,
         limit: Option<usize>,
     ) -> TalosResult<Vec<(ChildSession, bool)>> {
-        self.filtered_children(scope, root, path, limit, ChildFilter::Delegated)
-            .await
+        Ok(self
+            .filtered_children(scope, root, path, limit, ChildFilter::Delegated)
+            .await?
+            .into_iter()
+            .map(|(child, active, _)| (child, active))
+            .collect())
     }
 
     /// Delegated targets are the default. Maintenance must visit both purposes.
@@ -172,7 +171,7 @@ impl SqliteExecutionStore {
         path: Option<&AgentPath>,
         limit: Option<usize>,
         filter: ChildFilter,
-    ) -> TalosResult<Vec<(ChildSession, bool)>> {
+    ) -> TalosResult<Vec<(ChildSession, bool, Option<talos_types::SideChatInfo>)>> {
         let side = match filter {
             ChildFilter::All => None,
             ChildFilter::Delegated => Some(false),
@@ -189,11 +188,20 @@ impl SqliteExecutionStore {
             bool,
             String,
             String,
+            Option<String>,
         );
         // Delegated work below a Side is visible only inside that Side's subtree.
         // Filter before pagination, including for exact-path agent operations.
         let rows:Vec<Row>=sqlx::query_as("SELECT c.session_id,c.agent_path,c.provider_kind,c.parent_json,c.model_json,c.created_at,c.last_activity,
-            s.active_turn_id IS NOT NULL,c.user_id,c.workspace_id FROM child_sessions c LEFT JOIN sessions s ON c.session_id=s.session_key
+            s.active_turn_id IS NOT NULL,c.user_id,c.workspace_id,
+            CASE WHEN ? THEN (SELECT CASE WHEN mode IS NOT NULL AND c.side_title IS NOT NULL
+                THEN json_object('title',c.side_title,'effectiveMode',mode) END
+                FROM (SELECT coalesce(json_extract(a.request_json,'$.params.context.permission_mode'),
+                                      json_extract(a.request_json,'$.context.permission_mode')) AS mode
+                      FROM turn_admissions a WHERE a.session_id=c.session_id AND a.generation=s.generation
+                        AND json_extract(a.request_json,'$.type') IN ('run','compaction')
+                      ORDER BY a.first_offset DESC LIMIT 1)) END
+            FROM child_sessions c LEFT JOIN sessions s ON c.session_id=s.session_key
             WHERE c.root_id=? AND (? IS NULL OR c.agent_path=?)
             AND (? IS NULL OR (c.side_generation IS NOT NULL)=?)
             AND (? IS NOT 0 OR NOT EXISTS (
@@ -203,7 +211,7 @@ impl SqliteExecutionStore {
                   AND NOT EXISTS (SELECT 1 FROM child_sessions caller WHERE caller.session_id=?
                     AND caller.root_id=side.root_id AND instr(caller.agent_path || '/',side.agent_path || '/')=1)))
             AND (c.side_generation IS NULL OR ? IS NULL OR c.side_generation=(SELECT generation FROM sessions WHERE session_key=c.root_id)) ORDER BY c.last_activity DESC,c.session_id ASC LIMIT ?")
-            .bind(root).bind(path.map(AgentPath::as_str)).bind(path.map(AgentPath::as_str)).bind(side).bind(side).bind(side).bind(&scope.session_id).bind(side).bind(limit.map_or(-1,|n|n as i64))
+            .bind(side).bind(root).bind(path.map(AgentPath::as_str)).bind(path.map(AgentPath::as_str)).bind(side).bind(side).bind(side).bind(&scope.session_id).bind(side).bind(limit.map_or(-1,|n|n as i64))
             .fetch_all(&self.pool).await.map_err(database_error)?;
         rows.into_iter()
             .map(
@@ -218,6 +226,7 @@ impl SqliteExecutionStore {
                     active,
                     user,
                     workspace,
+                    info,
                 )| {
                     if user != scope.workspace.user_id || workspace != scope.workspace.workspace_id
                     {
@@ -237,6 +246,7 @@ impl SqliteExecutionStore {
                             last_activity: last_activity as u64,
                         },
                         active,
+                        info.as_deref().map(decode).transpose()?,
                     ))
                 },
             )

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use talos_error::{TalosError, TalosResult};
 use talos_store::project::{ProjectRecord, ProjectStore};
 use talos_store::session::{SessionBinding, SessionQuery, SessionRecord, SessionTreeScope};
-use talos_types::{SessionKind, SessionListRequest};
+use talos_types::{SessionKind, SessionListRequest, SessionTreeIdentity};
 
 use super::types::Actor;
 use crate::sessions::SessionService;
@@ -234,7 +234,16 @@ impl ResourceAccessService {
         actor: &Actor,
         session_id: &str,
     ) -> TalosResult<SessionBinding> {
+        Ok(self.observed_session(actor, session_id).await?.0)
+    }
+
+    pub(crate) async fn observed_session(
+        &self,
+        actor: &Actor,
+        session_id: &str,
+    ) -> TalosResult<(SessionBinding, SessionTreeIdentity)> {
         let record = self.visible_binding(actor, session_id).await?;
+        let mut identity = SessionTreeIdentity::Primary;
         if let Some(tree_root_session_id) = &record.tree_root_session_id {
             let root = self.visible_binding(actor, tree_root_session_id).await?;
             if root.tree_root_session_id.is_some()
@@ -245,19 +254,16 @@ impl ResourceAccessService {
                 return Err(TalosError::authorization_denied());
             }
             if let Some(store) = &self.sessions.execution_store {
-                // The execution directory rejects Side children from a cleared history.
-                if let Some(id) = store
-                    .tree_identity(session_id)
-                    .await?
+                identity = store.tree_identity(session_id).await?;
+                if identity
                     .tree_root_session_id()
+                    .is_some_and(|id| id != root.id)
                 {
-                    if id != root.id {
-                        return Err(TalosError::authorization_denied());
-                    }
+                    return Err(TalosError::authorization_denied());
                 }
             }
         }
-        Ok(record)
+        Ok((record, identity))
     }
 
     async fn visible_binding(

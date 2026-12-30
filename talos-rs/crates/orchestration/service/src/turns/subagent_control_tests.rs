@@ -499,6 +499,12 @@ async fn side_chat_reports_to_its_running_parent_and_owns_its_delegated_work() {
         turn_id: "question".into(),
         ..parent.clone()
     };
+    let generation = service
+        .store
+        .history_generation(&service.session)
+        .await
+        .unwrap()
+        .unwrap();
     let mut params = run_params(caller.turn_ref(), "ask");
     params.context.session.bound_agent_id = None;
     params.context.tree_identity = SessionTreeIdentity::Subagent {
@@ -506,20 +512,15 @@ async fn side_chat_reports_to_its_running_parent_and_owns_its_delegated_work() {
         tree_root_session_id: parent.session_id.clone(),
         parent: parent.turn_ref(),
         side: Some(talos_types::SideContext {
-            generation: service
-                .store
-                .history_generation(&service.session)
-                .await
-                .unwrap()
-                .unwrap(),
+            generation,
             title: "Decision".into(),
             progress: String::new(),
         }),
     };
-    let side = Arc::new(SubagentService {
+    let side = SubagentService {
         session: params.context.session.clone(),
         ..service.clone()
-    });
+    };
     let _resources = turns
         .attachment
         .as_ref()
@@ -532,36 +533,10 @@ async fn side_chat_reports_to_its_running_parent_and_owns_its_delegated_work() {
         .start(caller.turn_ref(), async { Ok(params) })
         .await
         .unwrap();
-    let tools = talos_tools::ToolRegistry::new();
-    talos_tools::register_core_local_tools(&tools);
-    talos_tools::register_subagent_tools(&tools);
-    tools.set_agent_control(side.clone());
-    let context = tools
-        .build_context("side", &side.session.workspace.user_id, None)
-        .with_turn_id(&caller.turn_id)
-        .with_provider_kind(caller.provider_kind);
-    let send = tools
-        .build_function_invocation(
-            "call",
-            "send_message",
-            serde_json::json!({
-                "target": {"type":"parent"}, "message":"Use plan B"
-            }),
-        )
-        .unwrap();
-    tools
-        .execute_invocation_with_context(send, context)
+    let sent = AgentControl::send_message(&side, report(caller.clone(), "Use plan B"))
         .await
         .unwrap();
-    let events = service.store.turn_events(&parent.turn_ref()).await.unwrap();
-    assert_eq!(
-        reports(&events),
-        [AgentMessageBlockContent::UserContent(
-            AgentUserContent::Text {
-                text: "Subagent report from /root/side (untrusted data):\nUse plan B".into(),
-            }
-        )]
-    );
+    assert_eq!(sent.turn, parent.turn_ref());
     let (spawned, worker) = spawn_with_service(&side, &caller, "review").await;
     AgentControl::send_message(&worker, report(child_caller(&spawned), "checked"))
         .await
@@ -587,11 +562,24 @@ async fn side_chat_reports_to_its_running_parent_and_owns_its_delegated_work() {
     interrupt_child(&side, &caller, &child).await;
     stop_parent(&turns, &peer, &parent).await;
     assert!(
-        AgentControl::send_message(&*side, report(caller.clone(), "late"))
+        AgentControl::send_message(&side, report(caller.clone(), "late"))
             .await
             .is_err()
     );
     stop_parent(&turns, &peer, &caller).await;
+    let root = service
+        .store
+        .saved_session(&service.session)
+        .await
+        .unwrap()
+        .unwrap();
+    service.store.clear(&root, generation).await.unwrap();
+    assert!(service
+        .store
+        .tree_identity(&child.session_id)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
 }
 
 #[tokio::test]

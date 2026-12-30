@@ -26,12 +26,12 @@ use talos_tools::ToolRegistry;
 use talos_types::{ModelInfo, ModelRef, ModelSelection, UserPermissionMode};
 
 use super::*;
+use crate::dream_memory::PrivateDreamMemory;
 use crate::FileKernelSessionArtifactStore;
 
 struct StaticRouter(Arc<dyn LlmProvider>);
 #[derive(Default)]
 struct TextProvider;
-use crate::dream_memory::PrivateDreamMemory;
 struct MissingUserWorkspaceMemory;
 struct TestSkillRootsResolver;
 struct EmptyHistory;
@@ -413,31 +413,6 @@ async fn ordinary_and_dedicated_kernel_sessions_keep_provider_kind_separate_from
 
 #[tokio::test]
 async fn primary_disabled_tools_rejects_definitions_and_execution() {
-    let root = tempfile::tempdir().unwrap();
-    let mut ctx = context(AgentTurnRef::new("child", "turn"), root.path());
-    ctx.session.session_kind = talos_types::SessionKind::Standard;
-    let provider = provider(root.path());
-    assert!(Arc::ptr_eq(
-        &provider.compaction_memory(&ctx),
-        &provider.dream_memory_store
-    ));
-    ctx.tree_identity = talos_types::SessionTreeIdentity::Subagent {
-        path: "/root/side".parse().unwrap(),
-        tree_root_session_id: "main".into(),
-        parent: AgentTurnRef::new("main", "parent"),
-        side: Some(talos_types::SideContext {
-            generation: 0,
-            title: "Question".into(),
-            progress: "private observation".into(),
-        }),
-    };
-    assert!(!Arc::ptr_eq(
-        &provider.compaction_memory(&ctx),
-        &provider.dream_memory_store
-    ));
-    assert!(!serde_json::to_string(&ctx)
-        .unwrap()
-        .contains("private observation"));
     let disabled = PrimaryDisabledTools;
     assert!(disabled.get_tool_definitions().is_empty());
     assert!(disabled

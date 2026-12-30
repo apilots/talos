@@ -4,28 +4,22 @@ import { describe, expect, it, vi } from "vitest";
 import type { HttpAdapter } from "../adapters";
 
 describe("TalosClient", () => {
-  it("pages subagents on the selected Computer with an encoded root Session ID", async () => {
+  it("routes Side listing and submission to the selected Computer and encoded root", async () => {
     const request = vi.fn().mockResolvedValue({ data: [], nextCursor: null });
     const client = createHttpClient(request).forComputer("computer-1");
-    await client.sessions.subagents({ sessionId: "root/a", cursor: "next+page", limit: 32 });
+    await client.sessions.subagents({ sessionId: "root/a", cursor: "next+page", limit: 32, sides: true });
     expect(request).toHaveBeenCalledExactlyOnceWith(
-      "http://localhost:8080/v1/sessions/root%2Fa/subagents?cursor=next%2Bpage&limit=32",
+      "http://localhost:8080/v1/sessions/root%2Fa/subagents?cursor=next%2Bpage&limit=32&sides=true",
       { headers: { "x-talos-computer": "computer-1" } },
     );
-  });
-
-  it("routes a Side question to its root on the selected Computer", async () => {
-    const request = vi.fn().mockResolvedValue({ sessionId: "child", turnId: "turn" });
-    const client = createHttpClient(request).forComputer("computer-1");
-    const question = {
-      sessionId: "root/a",
-      action: { type: "ask" as const, sideId: null, clientRequestId: "first", input: { content: [{ type: "text" as const, text: "Progress?" }] } },
-    };
+    const question = { sessionId: "root/a", action: {
+      type: "ask" as const, sideId: null, clientRequestId: "first", input: { content: [{ type: "text" as const, text: "Progress?" }] },
+    } };
+    request.mockResolvedValue({ sessionId: "child", turnId: "turn" });
     await client.sessions.sideChat(question);
-    expect(request).toHaveBeenCalledExactlyOnceWith(
-      "http://localhost:8080/v1/sessions/root%2Fa/side-chat",
-      { method: "POST", headers: { "x-talos-computer": "computer-1" }, body: JSON.stringify(question) },
-    );
+    expect(request).toHaveBeenLastCalledWith("http://localhost:8080/v1/sessions/root%2Fa/side-chat", {
+      method: "POST", headers: { "x-talos-computer": "computer-1" }, body: JSON.stringify(question),
+    });
   });
 
   it("preserves history sort and cursor in the HTTP request", async () => {
