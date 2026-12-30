@@ -11,20 +11,30 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 BASE = r"[0-9]+\.[0-9]+\.[0-9]+"
+STABLE = re.compile(rf"v({BASE})(?:-[1-9][0-9]*)?")
 NIGHTLY = re.compile(BASE + r"-nightly\.[0-9]{8}")
 SUFFIXES = ["macos-arm64.dmg"] + [
     f"linux-{arch}.{ext}" for arch in ("amd64", "arm64") for ext in ("AppImage", "deb")
 ]
 
 
-def verify_source():
-    # A rerun keeps the original SHA even if a newer Nightly has already shipped.
-    if os.environ["GITHUB_RUN_ATTEMPT"] == "1":
-        return
-    endpoint = f"repos/{os.environ['GITHUB_REPOSITORY']}/git/ref/heads/main"
-    head = subprocess.check_output(["gh", "api", endpoint, "--jq", ".object.sha"], text=True)
-    if head.strip() != os.environ["GITHUB_SHA"]:
-        raise SystemExit("Cannot rerun a Nightly after main has advanced")
+def version_key(tag):
+    base, date = tag.split("-nightly.")
+    return (*map(int, base.split(".")), int(date))
+
+
+def github(path, *args):
+    endpoint = f"repos/{os.environ['GITHUB_REPOSITORY']}/{path}"
+    return subprocess.check_output(["gh", "api", endpoint, *args], text=True)
+
+
+def run_date(sha):
+    # created_at is immutable across attempts, unlike run_started_at.
+    run = json.loads(github(f"actions/runs/{os.environ['GITHUB_RUN_ID']}"))
+    if run["head_sha"] != sha:
+        raise SystemExit("Nightly source does not match the original workflow run")
+    created = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
+    return created.astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
 
 
 def plan(snapshot, date, sha, published):
@@ -33,28 +43,39 @@ def plan(snapshot, date, sha, published):
     if not re.fullmatch(BASE + "-SNAPSHOT", snapshot):
         raise ValueError("Expected a main development snapshot")
     version = snapshot.removesuffix("-SNAPSHOT") + "-nightly." + date
+    candidate = version_key(version)
+    latest = None
     for release in published:
         tag = release["tag_name"]
-        if release["draft"] or not release["prerelease"] or not NIGHTLY.fullmatch(tag):
+        if release["draft"]:
             continue
-        if tag == version or release["target_commitish"] == sha:
+        if not release["prerelease"]:
+            stable = STABLE.fullmatch(tag)
+            if stable and tuple(map(int, stable[1].split("."))) >= candidate[:3]:
+                return None
+            continue
+        if not NIGHTLY.fullmatch(tag):
+            continue
+        if version_key(tag) >= candidate or release["target_commitish"] == sha:
+            return None
+        if latest is None or version_key(tag) > version_key(latest):
+            latest = tag
+    if latest:
+        # Compare against the actual published tag, even if main has moved on.
+        status = github(f"compare/{latest}...{sha}?per_page=1", "--jq", ".status").strip()
+        if status != "ahead":
             return None
     return version
 
 
 def eligible_version(snapshot, candidate=None):
-    verify_source()
-    endpoint = f"repos/{os.environ['GITHUB_REPOSITORY']}/releases?per_page=100"
-    releases = subprocess.check_output([
-        "gh", "api", "--paginate", endpoint,
-        "--jq", ".[] | {tag_name, target_commitish, prerelease, draft} | @json",
-    ], text=True)
-    date = datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
-    version = plan(snapshot, date, os.environ["GITHUB_SHA"],
-                   (json.loads(line) for line in releases.splitlines()))
-    # Rerunning only failed jobs may reuse a previous day's successful plan.
+    sha = os.environ["GITHUB_SHA"]
+    date = run_date(sha)
+    releases = github("releases?per_page=100", "--paginate",
+                      "--jq", ".[] | {tag_name, target_commitish, prerelease, draft} | @json")
+    version = plan(snapshot, date, sha, (json.loads(line) for line in releases.splitlines()))
     if candidate is not None and candidate != version:
-        raise SystemExit("Nightly already published or build plan expired")
+        raise SystemExit("Nightly already published, superseded or inconsistent with the original plan")
     return version
 
 
