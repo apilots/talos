@@ -9,6 +9,7 @@ import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { timelineDisconnected, timelineRecovered } from "../timeline-recovery";
 import { primaryOutcome, sessionHistory } from "../__tests__/streaming-fixtures";
+import { interruptSession } from "../session-interrupt";
 import { primaryProgress } from "../primary-progress";
 import { chatKeys } from "./chat-query-keys";
 import { useSessionStreaming } from "./useSessionStreaming";
@@ -79,7 +80,7 @@ describe("useSessionStreaming", () => {
     expect(result.current.streamState?.activeMessageId).toBe("canonical-input");
     expect(result.current.streamState?.pendingInput).toMatchObject({ text: "Original task", phase: "accepted", serverMessageId: "canonical-input" });
     expect(result.current.streamState?.pendingInput?.activationMode).toBe(mode);
-    expect(result.current.isStreaming).toBe(true);
+    expect(result.current.streamState?.isStreaming).toBe(true);
   });
 
   it("shows a start error and clears the pending response state", async () => {
@@ -150,6 +151,7 @@ describe("useSessionStreaming", () => {
     act(() => timelineRecovered("session-1"));
     expect(stream()?.error?.message).toBe(success ? undefined : "Stop failed");
     expect(mocks.retryTimelineTurn).not.toHaveBeenCalled();
+    expect(mocks.invalidateSessionQueries).toHaveBeenCalledOnce();
   });
 
   it("refreshes the handoff when stopping delegated work without creating a live turn", async () => {
@@ -159,8 +161,7 @@ describe("useSessionStreaming", () => {
     history.data[0].notices = [primaryOutcome(1, { kind: "handoff", requestId: "request-1", agentIds: ["peer"] }, "session-1")];
     client.setQueryData(key, history);
     const stale = client.prefetchQuery({ queryKey: key, queryFn: () => new Promise(() => {}) });
-    const result = renderStream(client);
-    await act(() => result.current.stopResponse("request-1", "request"));
+    await interruptSession(client, connectionScope(useAppStore.getState().connection), "session-1", { type: "request", id: "request-1" });
     expect(mocks.cancelActiveTurn).toHaveBeenCalledWith("session-1", "request-1");
     expect(client.getQueryState(key)).toMatchObject({ isInvalidated: true, fetchStatus: "idle" });
     await stale;
@@ -168,7 +169,16 @@ describe("useSessionStreaming", () => {
     expect(useAppStore.getState().streams["session-1"]?.isStreaming).toBeFalsy();
   });
 
-  it("isolates a failed handoff cancellation from a newer turn in the same session", async () => {
+  it("exposes a stop failure for its remote Turn without creating a local stream", async () => {
+    mocks.cancelActiveTurn.mockRejectedValueOnce(new Error("Stop failed"));
+    const result = renderStream();
+    await act(() => result.current.stopResponse("remote").catch(() => undefined));
+    await waitFor(() => expect(result.current.stopError).toMatchObject({ turnId: "remote", error: { message: "Stop failed" } }));
+    expect(result.current.streamState).toBeUndefined();
+  });
+
+  it("isolates a failed turn cancellation from a newer turn in the same session", async () => {
+    useAppStore.getState().setStreamMeta("session-1", { activeTurnId: "old", isStreaming: true });
     const error = new Error("Stop failed");
     mocks.cancelActiveTurn.mockImplementationOnce(() => {
       useAppStore.getState().setStreamMeta("session-1", {
@@ -178,23 +188,14 @@ describe("useSessionStreaming", () => {
     });
     const result = renderStream();
     await act(async () => {
-      await expect(result.current.stopResponse("request-1", "request")).rejects.toBe(error);
+      await expect(result.current.stopResponse("old")).rejects.toBe(error);
     });
-    await waitFor(() => expect(result.current.requestStopError).toEqual({ requestId: "request-1", error }));
     expect(result.current.streamState).toMatchObject({ activeTurnId: "new", isStreaming: true, connectionState: "streaming" });
     expect(result.current.streamState?.error).toBeUndefined();
   });
 
-  it("clears an unconfirmed stop on the next send", async () => {
-    mocks.cancelActiveTurn.mockResolvedValueOnce({ type: "cleanupUnconfirmed", taskCount: 1 });
-    const result = renderStream();
-    await act(async () => { await expect(result.current.stopResponse("a", "request")).rejects.toMatchObject({ code: "runCleanupUnconfirmed" }); });
-    await waitFor(() => expect(result.current.requestStopError).toBeDefined());
-    await act(() => result.current.sendText("another question"));
-    await waitFor(() => expect(result.current.requestStopError).toBeUndefined());
-  });
-
   it("keeps cancelling while the terminal refresh is pending", async () => {
+    useAppStore.getState().setStreamMeta("session-1", { activeTurnId: "turn-1", isStreaming: true });
     const result = renderStream();
 
     await act(() => result.current.stopResponse("turn-1"));
@@ -257,7 +258,7 @@ describe("useSessionStreaming", () => {
       input: { content: [{ type: "file", fileId: "file-2" }, { type: "file", fileId: "file-1" }] },
     }, expect.any(Function));
     expect(mocks.retryTimelineTurn.mock.calls[0]?.[0].clientMessageId).not.toBe("client-1");
-    expect(result.current.isCancelling).toBe(false);
+    expect(result.current.interrupts).toEqual([]);
     await act(() => result.current.stopResponse("retry-turn"));
     expect(mocks.cancelActiveTurn).toHaveBeenCalledWith("session-1", "retry-turn");
   });

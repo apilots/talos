@@ -141,7 +141,7 @@ async fn agent_send_replays_in_the_scoped_workspace_and_denies_session_send() {
             } else if turn.context.session.bound_agent_id.as_deref() == Some("peer-reviewer") {
                 r#"{"v":1,"action":"assign","tasks":[{"title":"Peer check","objective":"Inspect"}]}"#.into()
             } else if has_input("hello") {
-                r#"{"v":1,"action":"message","requests":[{"agentId":"peer-reviewer","text":"Review"}]}"#.into()
+                r#"{"v":1,"action":"message","text":"I am requesting a review.","requests":[{"agentId":"peer-reviewer","text":"Review"}]}"#.into()
             } else {
                 r#"{"v":1,"action":"reply","text":"Unexpected input"}"#.into()
             }
@@ -248,7 +248,10 @@ async fn agent_send_replays_in_the_scoped_workspace_and_denies_session_send() {
         .unwrap()
     };
     let public = wait_for_history(2).await;
-    assert!(public.contains("Finished"), "{public}");
+    assert!(
+        public.contains("I am requesting a review.") && public.contains("Finished"),
+        "{public}"
+    );
     assert!(
         !public.contains("private-evidence")
             && !public.contains("Inspect")

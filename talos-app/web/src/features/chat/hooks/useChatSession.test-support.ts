@@ -4,8 +4,8 @@ import { useAppStore } from "@/shared/store/app-store";
 
 const mocks = vi.hoisted(() => ({
   activeTurn: undefined as unknown,
-  isStreaming: false,
   turns: [] as AppProtocol.SessionHistoryResponse["data"],
+  stopError: undefined as { turnId: string; error: AppProtocol.ApiError } | undefined,
   stopResponse: vi.fn().mockResolvedValue(undefined),
   activeTurnError: null as Error | null,
   historyLoaded: true,
@@ -93,12 +93,12 @@ vi.mock("./useSessionTimelineEvents", () => ({
 vi.mock("./useSessionStreaming", () => ({
   useSessionStreaming: () => ({
     canRetryResponse: false,
-    isCancelling: false,
-    isStreaming: mocks.isStreaming,
+    interrupts: [],
     retryResponse: vi.fn(),
     sendMutation: { mutateAsync: mocks.send },
     sendText: vi.fn(),
     stopResponse: mocks.stopResponse,
+    stopError: mocks.stopError,
   }),
 }));
 
@@ -117,9 +117,9 @@ export function resetChatSessionMocks() {
   mocks.submitTurnInput.mockReset().mockResolvedValue(undefined);
   mocks.messageQueueHook.mockClear();
   mocks.timeline.mockClear();
-  mocks.isStreaming = false;
   mocks.turns = [];
   mocks.stopResponse.mockClear();
+  mocks.stopError = undefined;
   mocks.activeTurn = undefined;
   mocks.activeTurnError = null;
   mocks.historyLoaded = true;

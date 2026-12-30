@@ -2,7 +2,7 @@ import { useEffect, useMemo } from "react";
 import { createClientRequestId } from "@/shared/api/request-id";
 import { sessionReadErrorMessage } from "../session-read";
 import { useTranslation } from "react-i18next";
-import { apiErrorMessage, userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
+import { apiErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
 
 import { useSessionBlocks } from "./useSessionBlocks";
@@ -19,6 +19,7 @@ import { createInitialTurnRequest, submitTurnInput } from "../api";
 import {
   clearInactiveTurnSnapshot,
 } from "../stream-events";
+import { historySettlesTurn } from "../timeline-recovery";
 import { activeContextCompaction } from "../timeline-state";
 import { buildQueuedInput, type SendTextOptions } from "../session-input";
 export type { SendTextOptions } from "../session-input";
@@ -37,7 +38,6 @@ export function useChatSession(
   serverMessageCount?: number,
   sendPolicy: AppProtocol.SessionMessageSendPolicy = "queue",
   dynamicInput = true,
-  delegatedRequestId?: string,
 ) {
   const { t } = useTranslation("errors");
   const scope = useProductScope();
@@ -60,7 +60,7 @@ export function useChatSession(
     contextCompaction,
     retryTimeline,
     restartTimeline,
-    remoteActiveTurnId,
+    remoteActiveTurn,
     setCompactionObservationActive,
   } = useChatSessionTimelineLifecycle({
     activeTurnQuery,
@@ -70,35 +70,31 @@ export function useChatSession(
     sessionAvailable,
     streamState,
   });
-  const compacting = Boolean(activeContextCompaction(streamState));
   const pendingInput = streamState?.pendingInput;
   const pendingInputServerMessageId = streamState?.pendingInput?.serverMessageId;
   const {
-    isCancelling,
-    isStreaming,
+    interrupts,
     retryResponse,
     sendMutation,
     sendText: streamText,
     stopResponse,
-    requestStopError,
+    stopError,
     canRetryResponse,
   } =
     useSessionStreaming(sessionId);
-  const { blocks, pendingRequestId } = useSessionBlocks({
-    delegatedRequestId,
-    isCancelling,
+  const { blocks, execution } = useSessionBlocks({
+    activeTurn: remoteActiveTurn, interrupts,
     sessionId,
     streamState,
     sessionHistory: sessionHistoryQuery.data,
   });
-  const isResponding = isStreaming || Boolean(pendingRequestId);
+  const { activeTurnId } = execution;
+  const streamError = stopError && stopError.turnId === activeTurnId ? stopError.error : streamState?.error;
+  const canSteer = dynamicInput && execution.canSteer;
   const inputHistory = useMemo(
     () => buildSessionInputHistory(sessionHistoryQuery.data, pendingInput),
     [pendingInput, sessionHistoryQuery.data],
   );
-  const activeTurnId = streamState?.isStreaming
-    ? streamState.activeTurnId
-    : remoteActiveTurnId;
 
   useEffect(() => {
     const error = activeTurnQuery.error;
@@ -118,36 +114,28 @@ export function useChatSession(
   }, [activeTurn, activeTurnQuery.data?.latestEventId, activeTurnQuery.error, sessionId]);
 
   useEffect(() => {
-    const activeMessageId = streamState?.activeMessageId;
-    if (!activeMessageId) {
-      return;
-    }
-
-    const historyHasActiveMessage = Boolean(
-      sessionHistoryQuery.data?.data.some((turn) =>
-        turn.result.result.messages.some((message) => message.messageId === activeMessageId),
-      ),
-    );
-    if (!historyHasActiveMessage) {
-      return;
-    }
+    const state = useAppStore.getState();
+    const current = state.streams[sessionId];
+    if (!current?.activeMessageId && !current?.isStreaming) return;
+    if (current.activeTurnId !== streamState?.activeTurnId || current.activeMessageId !== streamState?.activeMessageId ||
+        !historySettlesTurn(sessionHistoryQuery.data, current.activeTurnId, current.activeMessageId)) return;
 
     const historyHasPendingInput =
       Boolean(pendingInputServerMessageId) &&
       sessionInputHistoryHasMessage(inputHistory, pendingInputServerMessageId);
-    const state = useAppStore.getState();
+    clearInactiveTurnSnapshot(sessionId, "settled_by_history");
     state.resetLiveResponse(sessionId);
     if (historyHasPendingInput) {
       state.setPendingInput(sessionId, undefined);
     }
     state.setStreamMeta(sessionId, {
-      activeMessageId: undefined,
       activeInput: undefined,
       activeClientMessageId: undefined,
       lastSequence: undefined,
     });
   }, [
     sessionId,
+    streamState?.activeTurnId,
     streamState?.activeMessageId,
     streamState?.isStreaming,
     streamState?.pendingUserAction,
@@ -157,18 +145,23 @@ export function useChatSession(
     sessionHistoryQuery.data,
   ]);
 
-  const sendText = (text: string, options?: SendTextOptions) => {
+  // A deliberate retry must recheck server ownership even if the local stream is stale.
+  const busyForSend = () => {
+    const stream = useAppStore.getState().streams[sessionId];
+    if (stream?.error?.code === AppProtocol.ErrorCode.SessionHeld) return false;
+    if (activeContextCompaction(stream)) {
+      throw new TalosApiError({ code: AppProtocol.ErrorCode.Conflict, message: "Context is compacting. Wait for it to finish before sending.", localization: null });
+    }
+    return execution.phase !== "idle";
+  };
+
+  const sendText = async (text: string, options?: SendTextOptions) => {
     const content = text.trim();
     const fileIds = options?.fileIds ?? [];
     if (!content && fileIds.length === 0) {
       return Promise.resolve();
     }
-    const stream = useAppStore.getState().streams[sessionId];
-    const retryAdmission = stream?.error?.code === AppProtocol.ErrorCode.SessionHeld;
-    if (!retryAdmission && activeContextCompaction(stream)) {
-      return Promise.reject(new TalosApiError({ code: AppProtocol.ErrorCode.Conflict, message: "Context is compacting. Wait for it to finish before sending.", localization: null }));
-    }
-    if (!retryAdmission && (activeTurnId || isStreaming)) {
+    if (busyForSend()) {
       return messageQueue.add(buildQueuedInput(content, options)).then(() => undefined);
     }
     const request = options ? createInitialTurnRequest(sessionId, content, { ...options, gitPlacement: undefined }) : undefined;
@@ -187,12 +180,7 @@ export function useChatSession(
       if (!text && fileIds.length === 0) {
         return;
       }
-      const stream = useAppStore.getState().streams[sessionId];
-      const retryAdmission = stream?.error?.code === AppProtocol.ErrorCode.SessionHeld;
-      if (!retryAdmission && activeContextCompaction(stream)) {
-        throw new TalosApiError({ code: AppProtocol.ErrorCode.Conflict, message: "Context is compacting. Wait for it to finish before sending.", localization: null });
-      }
-      const running = !retryAdmission && Boolean(activeTurnId || isStreaming);
+      const running = busyForSend();
       if (running && options?.gitPlacement) {
         throw new TalosApiError({ code: AppProtocol.ErrorCode.ActiveTurnRunning, message: "Wait for the current Turn before changing the Git checkout.", localization: null });
       }
@@ -202,10 +190,8 @@ export function useChatSession(
       // A lost receipt can outlive the original Turn. Reconcile it before routing a fresh send.
       const retry = saved?.sessionId === sessionId && saved.turnId && saved.body === body && !options?.gitPlacement
         ? saved : undefined;
-      const canSteer = running && !isCancelling && !streamState?.pendingUserAction &&
-        (streamState?.isStreaming || activeTurn?.state === "running") &&
-        dynamicInput && !options?.skillSelection && sendPolicy === "steer";
-      const turnId = retry?.turnId ?? (canSteer ? activeTurnId : undefined);
+      const steer = running && canSteer && !options?.skillSelection && sendPolicy === "steer";
+      const turnId = retry?.turnId ?? (steer ? activeTurnId : undefined);
       if (turnId) {
         const requestId = retry?.requestId ?? createClientRequestId();
         const release = () => {
@@ -253,14 +239,11 @@ export function useChatSession(
     retryResponse,
     canRetryResponse,
     stopResponse: () => {
-      // During admission the new turn has no ID yet. Never stop an older request in its place.
-      const stopping = activeTurnId ? stopResponse(activeTurnId)
-        : !isStreaming && pendingRequestId ? stopResponse(pendingRequestId, "request") : undefined;
-      // The timeline displays both stream errors and request-specific stop errors.
-      return stopping?.catch(() => undefined) ?? Promise.resolve();
+      if (!activeTurnId || execution.phase === "cancelling") return Promise.resolve();
+      return stopResponse(activeTurnId).catch(() => undefined);
     },
-    isStreaming: isResponding,
-    isCancelling,
+    isStreaming: execution.phase !== "idle",
+    isCancelling: execution.phase === "cancelling",
     contextCompaction,
     setCompactionObservationActive,
     activeTurnId,
@@ -268,8 +251,8 @@ export function useChatSession(
     messageQueue: {
       ...messageQueue,
       activeTurnId,
-      canStart: !compacting && !isResponding && !activeTurnId && !streamState?.pendingUserAction,
-      canSteer: dynamicInput && !compacting && !streamState?.pendingUserAction && activeTurn?.state !== "waitingForInput",
+      canStart: execution.canStart,
+      canSteer,
       start: async (messageId?: string) => {
         const response = await messageQueue.start(messageId);
         await activeTurnQuery.refetch();
@@ -281,10 +264,7 @@ export function useChatSession(
     showReconnectControls: Boolean(activeTurnReadError) || (streamState?.showReconnectControls ?? false),
     streamError: activeTurnReadError
       ? sessionReadErrorMessage(activeTurnReadError, t("activeTurnFailed"))
-      : streamState?.error ? apiErrorMessage(streamState.error)
-      : requestStopError && (requestStopError.requestId === pendingRequestId ||
-        (requestStopError.error instanceof TalosApiError && requestStopError.error.code === AppProtocol.ErrorCode.RunCleanupUnconfirmed))
-        ? userVisibleErrorMessage(requestStopError.error, t("agents:stopFailed")) : undefined,
+      : streamError ? apiErrorMessage(streamError) : undefined,
     sessionHistoryQuery,
   };
 }
