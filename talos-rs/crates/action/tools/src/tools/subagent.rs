@@ -19,6 +19,30 @@ const MAX_COLLABORATION_RESULT_BYTES: usize = 32 * 1024;
 const COLLABORATION_RESULT_POLICY: ToolResultPolicy =
     ToolResultPolicy::inline(MAX_COLLABORATION_RESULT_BYTES, 40);
 
+pub const SIDE_SEND_MESSAGE_DESCRIPTION: &str =
+    "Report a user-approved message to your running direct parent using target {\"type\":\"parent\"}.";
+
+#[derive(schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[allow(dead_code)]
+struct ParentOnlySendMessageArguments {
+    target: talos_types::RelativeAgentTarget,
+    #[schemars(length(min = 1, max = 32768))]
+    message: String,
+}
+
+static PARENT_SEND_MESSAGE_SCHEMA: std::sync::LazyLock<Value> =
+    std::sync::LazyLock::new(json_schema_for::<ParentOnlySendMessageArguments>);
+
+pub fn scope_send_message_definition_to_parent(
+    definition: &mut talos_llm_provider::ToolDefinition,
+) {
+    if definition.name == "send_message" {
+        definition.description = SIDE_SEND_MESSAGE_DESCRIPTION.to_string();
+        definition.parameters = Some(PARENT_SEND_MESSAGE_SCHEMA.clone());
+    }
+}
+
 /// Expose routing metadata only. Provider configuration can contain private request data.
 pub(crate) fn describe_models(description: &mut String, models: Vec<talos_types::ModelInfo>) {
     let choices = models

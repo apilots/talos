@@ -120,9 +120,12 @@ Explicit model selections must match the Computer's Kernel catalog.
 The retry identity includes the ordered input and both overrides.
 
 Use the standard input builder for text, skills and files, including images.
-Side runs with the ordinary Kernel tools and shares the parent's checkout.
-Address queue operations and Turn input, including approval responses, to
-the child ID. Delegated children remain under agent control.
+Side shares the parent's checkout and runs with a narrower Kernel tool policy.
+Standard workspace, file, shell, search and MCP tools remain available, while
+native subagent management (`spawn_agent`, `followup_task`, `list_agents`,
+`interrupt_agent`, `wait_agent`), `automation` and `session` are hidden and
+denied. Address queue operations and Turn input, including approval responses,
+to the child ID.
 
 The first question requires a running or completed root Turn. Retry a lost
 response with the same request ID and unchanged input and settings. Observe

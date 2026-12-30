@@ -13,6 +13,7 @@ mod execution;
 mod history;
 mod input;
 mod provider;
+mod side_tools;
 mod skill_roots;
 mod transcript;
 

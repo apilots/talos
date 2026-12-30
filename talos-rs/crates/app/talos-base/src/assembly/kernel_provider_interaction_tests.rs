@@ -69,6 +69,8 @@ async fn live_approval_service(
     params.attachment_reader = Arc::new(TestFileReader(AtomicBool::new(true)));
     let registry = ToolRegistry::new_with_sandbox(talos_tools_sandbox::test_sandbox());
     talos_tools::register_core_local_tools(&registry);
+    talos_tools::register_subagent_tools(&registry);
+    registry.register(Arc::new(talos_tools::tools::session::SessionTool));
     registry.register(gate.clone());
     params.tool_registry = Arc::new(registry);
     params.kernel_config.tool_parallelism = 3;
@@ -117,14 +119,68 @@ async fn side_chat_observes_a_live_tool_without_answering_its_approval() {
     );
     {
         let requests = llm.requests.lock().unwrap();
+        let parent_req = &requests[0];
+        assert!(parent_req
+            .tools
+            .iter()
+            .flatten()
+            .any(|tool| tool.name == "spawn_agent"));
+        let parent_send = parent_req
+            .tools
+            .iter()
+            .flatten()
+            .find(|tool| tool.name == "send_message")
+            .unwrap();
+        let parent_schema =
+            serde_json::to_string(parent_send.parameters.as_ref().unwrap()).unwrap();
+        assert!(parent_schema.contains("directChild") && parent_schema.contains("descendant"));
+
         let side = &requests[1];
-        for name in ["Read", "Bash", "Edit", "Write"] {
+        for name in ["Read", "Bash", "Edit", "Write", "send_message"] {
             assert!(side.tools.iter().flatten().any(|tool| tool.name == name));
         }
+        for denied in [
+            "spawn_agent",
+            "followup_task",
+            "list_agents",
+            "interrupt_agent",
+            "wait_agent",
+            "automation",
+            "session",
+        ] {
+            assert!(
+                !side.tools.iter().flatten().any(|tool| tool.name == denied),
+                "Side must not expose `{denied}`"
+            );
+        }
+        let side_send = side
+            .tools
+            .iter()
+            .flatten()
+            .find(|tool| tool.name == "send_message")
+            .unwrap();
+        assert_eq!(
+            side_send.description,
+            talos_tools::SIDE_SEND_MESSAGE_DESCRIPTION
+        );
+        let side_params = side_send.parameters.as_ref().unwrap();
+        let side_schema = serde_json::to_string(side_params).unwrap();
+        assert!(side_schema.contains("\"parent\""));
+        assert!(!side_schema.contains("directChild") && !side_schema.contains("descendant"));
+        assert_eq!(side_params["additionalProperties"], false);
+        assert_eq!(side_params["properties"]["message"]["minLength"], 1);
+        assert_eq!(side_params["properties"]["message"]["maxLength"], 32768);
+        let required = side_params["required"].as_array().unwrap();
+        assert!(required.iter().any(|field| field == "target"));
+        assert!(required.iter().any(|field| field == "message"));
         assert!(side
             .messages
             .iter()
             .any(|m| m.content.contains("Only the current Side user")));
+        assert!(!side
+            .messages
+            .iter()
+            .any(|m| m.content.contains("requested_tools:")));
         let input = side.messages.last().unwrap();
         let fields: serde_json::Value = serde_json::from_str(&input.content).unwrap();
         assert_eq!(fields["sideUserMessage"], "What is the current step?");

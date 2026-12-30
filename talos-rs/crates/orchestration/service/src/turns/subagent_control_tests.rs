@@ -491,7 +491,7 @@ fn reports(events: &[talos_agent_api::AgentEvent]) -> Vec<AgentMessageBlockConte
 }
 
 #[tokio::test]
-async fn side_chat_reports_to_its_running_parent_and_owns_its_delegated_work() {
+async fn side_chat_reports_to_its_running_parent_and_denies_delegation() {
     let (_home, _host, turns, peer, parent, service) =
         running_parent(FakeMode::Release, 20, None).await;
     let caller = AgentCaller {
@@ -533,18 +533,20 @@ async fn side_chat_reports_to_its_running_parent_and_owns_its_delegated_work() {
         .start(caller.turn_ref(), async { Ok(params) })
         .await
         .unwrap();
+
     let sent = AgentControl::send_message(&side, report(caller.clone(), "Use plan B"))
         .await
         .unwrap();
     assert_eq!(sent.turn, parent.turn_ref());
-    let (spawned, worker) = spawn_with_service(&side, &caller, "review").await;
-    AgentControl::send_message(&worker, report(child_caller(&spawned), "checked"))
-        .await
-        .unwrap();
     assert_eq!(
-        reports(&service.store.turn_events(&caller.turn_ref()).await.unwrap()).len(),
-        1
+        reports(&service.store.turn_events(&parent.turn_ref()).await.unwrap()),
+        vec![AgentMessageBlockContent::UserContent(
+            AgentUserContent::Text {
+                text: "Subagent report from /root/side (untrusted data):\nUse plan B".into(),
+            }
+        )]
     );
+
     assert!(AgentControl::list(
         &service,
         ListSubagentsRequest {
@@ -555,11 +557,38 @@ async fn side_chat_reports_to_its_running_parent_and_owns_its_delegated_work() {
     .unwrap()
     .children
     .is_empty());
-    let child = spawned.subagent;
+
     let mut forged = report(parent.clone(), "unrelated");
-    forged.target = AgentTarget::canonical(child.path.clone()).into();
+    forged.target = AgentTarget::canonical("/root/side".parse().unwrap()).into();
     assert!(AgentControl::send_message(&service, forged).await.is_err());
-    interrupt_child(&side, &caller, &child).await;
+
+    assert!(AgentControl::spawn(&side, spawn_request(&caller, "review"))
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    assert!(AgentControl::list(
+        &side,
+        ListSubagentsRequest {
+            caller: caller.clone()
+        }
+    )
+    .await
+    .unwrap_err()
+    .is_code(ErrorCode::PermissionDenied));
+    for target in [
+        AgentTarget::DirectChild {
+            name: "review".into(),
+        },
+        AgentTarget::canonical("/root/side/review".parse().unwrap()),
+    ] {
+        let mut non_parent = report(caller.clone(), "child ping");
+        non_parent.target = target.into();
+        assert!(AgentControl::send_message(&side, non_parent)
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::PermissionDenied));
+    }
+
     stop_parent(&turns, &peer, &parent).await;
     assert!(
         AgentControl::send_message(&side, report(caller.clone(), "late"))
@@ -567,19 +596,6 @@ async fn side_chat_reports_to_its_running_parent_and_owns_its_delegated_work() {
             .is_err()
     );
     stop_parent(&turns, &peer, &caller).await;
-    let root = service
-        .store
-        .saved_session(&service.session)
-        .await
-        .unwrap()
-        .unwrap();
-    service.store.clear(&root, generation).await.unwrap();
-    assert!(service
-        .store
-        .tree_identity(&child.session_id)
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::PermissionDenied));
 }
 
 #[tokio::test]

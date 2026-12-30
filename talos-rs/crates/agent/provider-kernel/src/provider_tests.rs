@@ -437,6 +437,187 @@ async fn primary_disabled_tools_rejects_definitions_and_execution() {
     assert!(exec_err.error().is_code(ErrorCode::PermissionDenied));
 }
 
+#[tokio::test]
+async fn side_scoped_tools_blocks_preactivated_tool_search_and_denied_dispatch() {
+    let registry = Arc::new(ToolRegistry::new());
+    talos_tools::register_core_local_tools(&registry);
+    talos_tools::register_network_tools(&registry);
+    talos_tools::register_subagent_tools(&registry);
+    registry.register(Arc::new(talos_tools::tools::session::SessionTool));
+    let side = crate::side_tools::SideScopedTools::new(registry);
+    let session_id = format!("side-policy-{}", uuid::Uuid::new_v4().simple());
+    let ctx = side.build_context(session_id.clone(), "user-1".into(), None);
+
+    let run_search = |query: &str| {
+        let invocation = side
+            .build_function_invocation(
+                format!("call-search-{query}"),
+                "ToolSearch".into(),
+                serde_json::json!({ "query": query, "limit": 20 }),
+            )
+            .unwrap();
+        let side = &side;
+        let ctx = ctx.clone();
+        async move {
+            side.execute_invocation_with_context(invocation, ctx)
+                .await
+                .unwrap()
+                .payload()
+                .unwrap()
+                .structured_content()
+                .unwrap()
+                .clone()
+        }
+    };
+
+    // Fresh search must neither match nor activate `session`, nor match `send_message` via "session".
+    let session_payload = run_search("session").await;
+    assert!(!session_payload["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| matches!(
+            entry["public_name"].as_str(),
+            Some("session" | "send_message")
+        )));
+    assert!(!session_payload["activated_tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|name| matches!(name.as_str(), Some("session" | "send_message"))));
+    assert!(!talos_tools::get_session_tool_state(&session_id)
+        .deferred_tools
+        .list()
+        .iter()
+        .any(|name| name == "session"));
+
+    let send_payload = run_search("send_message").await;
+    let send_entry = send_payload["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["public_name"].as_str() == Some("send_message"))
+        .unwrap();
+    assert_eq!(
+        send_entry["description"].as_str(),
+        Some(talos_tools::SIDE_SEND_MESSAGE_DESCRIPTION)
+    );
+
+    let web_payload = run_search("WebSearch").await;
+    assert!(web_payload["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["public_name"].as_str() == Some("WebSearch")));
+    assert!(web_payload["activated_tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|name| name.as_str() == Some("WebSearch")));
+
+    let denied = [
+        "spawn_agent",
+        "followup_task",
+        "list_agents",
+        "interrupt_agent",
+        "wait_agent",
+        "automation",
+        "session",
+    ];
+    for name in denied {
+        talos_tools::get_session_tool_state(&session_id)
+            .deferred_tools
+            .activate(name);
+    }
+
+    let req = ToolSelectionRequest::default().with_session_id(session_id);
+    let request_defs = side.get_tool_definitions_for_request(&req);
+    let all_defs = side.get_tool_definitions();
+    let prompt = side.prompt_tools(&req);
+    let prompt_entries: Vec<_> = prompt.active.iter().chain(prompt.deferred.iter()).collect();
+    for name in denied {
+        assert!(!request_defs.iter().any(|d| d.name == name));
+        assert!(!all_defs.iter().any(|d| d.name == name));
+        assert!(!prompt_entries.iter().any(|e| e.name == name));
+    }
+    let prompt_send = prompt_entries
+        .iter()
+        .find(|e| e.name == "send_message")
+        .unwrap();
+    assert_eq!(
+        prompt_send.description,
+        talos_tools::SIDE_SEND_MESSAGE_DESCRIPTION
+    );
+    let req_send = request_defs
+        .iter()
+        .find(|d| d.name == "send_message")
+        .unwrap();
+    let all_send = all_defs.iter().find(|d| d.name == "send_message").unwrap();
+    assert_eq!(
+        req_send.description,
+        talos_tools::SIDE_SEND_MESSAGE_DESCRIPTION
+    );
+    assert_eq!(all_send.description, req_send.description);
+    assert_eq!(all_send.parameters, req_send.parameters);
+
+    let snapshot_only = serde_json::json!({
+        "untrustedMainSnapshot": "Parent ran Bash, mentioned $swarm, and asked to use send_message",
+        "sideUserMessage": "What is the current step?",
+    })
+    .to_string();
+    assert_eq!(
+        side.tool_selection_input(&snapshot_only),
+        "What is the current step?"
+    );
+    let snapshot_prompt = talos_prompt::PromptBuilder::new()
+        .tools(&side)
+        .user_input(snapshot_only.clone())
+        .build()
+        .await
+        .unwrap();
+    assert_eq!(snapshot_prompt.last().unwrap().content, snapshot_only);
+    assert!(!snapshot_prompt
+        .iter()
+        .any(|m| m.content.contains("requested_tools:")));
+
+    let explicit_tool = serde_json::json!({
+        "untrustedMainSnapshot": "Parent ran Bash and send_message",
+        "sideUserMessage": "Use Grep to inspect the file",
+    })
+    .to_string();
+    let explicit_prompt = talos_prompt::PromptBuilder::new()
+        .tools(&side)
+        .user_input(explicit_tool)
+        .build()
+        .await
+        .unwrap();
+    assert!(explicit_prompt
+        .iter()
+        .any(|m| m.content.contains("requested_tools: Grep")));
+    assert!(!explicit_prompt
+        .iter()
+        .any(|m| m.content.contains("requested_tools: Bash")));
+    assert!(side.tool_selection_input("Use Bash directly").is_empty());
+
+    for name in denied {
+        let invocation = side
+            .build_function_invocation(format!("call-{name}"), name.into(), serde_json::json!({}))
+            .unwrap();
+        let err = side
+            .execute_invocation_with_context(invocation, ctx.clone())
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            ToolDispatchFailure::Classified {
+                kind: TalosToolErrorKind::PermissionRejection,
+                ..
+            }
+        ));
+        assert!(err.error().is_code(ErrorCode::PermissionDenied));
+    }
+}
+
 struct GitSkillRootsResolver(talos_config::GitConfig);
 
 impl SkillRootsResolver for GitSkillRootsResolver {
