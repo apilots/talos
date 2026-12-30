@@ -1,6 +1,7 @@
 package love.talos.sessions
 
 import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -35,6 +36,27 @@ class TeamExchangeTest {
         assertTrue(left.right < right.left)
         compose.onNodeWithText(direct).performClick()
         compose.runOnIdle { assertEquals(peer, opened) }
+    }
+
+    @Test fun handoffCentersTheEntireLinkAndKeepsLongNamesOnOneLine() {
+        val contact = TeamContact(source.id, "request", peer.id, time = 1700000000.0, handoff = true)
+        val longName = "Research and Engineering ".repeat(5).trim()
+        val name = mutableStateOf(source.name)
+        var opened: TeamContact? = null
+        compose.setContent {
+            TeamContactLink(contact, listOf(source.copy(name = name.value), peer)) { opened = it }
+        }
+        val center = compose.onRoot().fetchSemanticsNode().boundsInRoot.center.x
+        for (value in listOf(source.name, longName)) {
+            compose.runOnIdle { name.value = value }
+            val first = compose.onNodeWithText(value, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val last = compose.onNodeWithText("›", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertEquals(center, (first.left + last.right) / 2, 1f)
+            assertEquals(first.center.y, last.center.y, 1f)
+            assertTrue(first.right < last.left)
+        }
+        compose.onNodeWithText(peer.name).performClick()
+        compose.runOnIdle { assertEquals(contact, opened) }
     }
 
     @Test fun eachRecipientAndLaterDeliveryHasItsOwnReceipt() {

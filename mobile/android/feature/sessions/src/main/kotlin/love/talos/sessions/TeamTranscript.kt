@@ -7,6 +7,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import love.talos.sdk.*
 import love.talos.ui.TalosColors
 import java.text.DateFormat
@@ -84,19 +85,21 @@ internal class TeamTranscript(
 
 @Composable
 internal fun TeamContactLink(contact: TeamContact, members: List<TeamMember>, open: (TeamContact) -> Unit) {
-    TextButton(onClick = { open(contact) }, contentPadding = PaddingValues(horizontal = 4.dp),
-        colors = ButtonDefaults.textButtonColors(contentColor = TalosColors.blue)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(members.find { it.id == contact.source }?.name ?: contact.source, Modifier.weight(1f, fill = false),
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(if (contact.handoff) "→" else "↔")
-            Text(members.find { it.id == contact.peer }?.name ?: contact.peer, Modifier.weight(1f, fill = false),
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            contact.time?.let {
-                Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date((it * 1000).toLong())), color = TalosColors.muted,
-                    style = MaterialTheme.typography.labelMedium, maxLines = 1)
+    TextButton(onClick = { open(contact) }, modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 4.dp),
+        colors = ButtonDefaults.textButtonColors(contentColor = TalosColors.dim)) {
+        ProvideTextStyle(MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text(members.find { it.id == contact.source }?.name ?: contact.source, Modifier.weight(1f, fill = false),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (contact.handoff) "→" else "↔")
+                Text(members.find { it.id == contact.peer }?.name ?: contact.peer, Modifier.weight(1f, fill = false),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                contact.time?.let {
+                    Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date((it * 1000).toLong())), maxLines = 1)
+                }
+                Text("›")
             }
-            Text("›")
         }
     }
 }
