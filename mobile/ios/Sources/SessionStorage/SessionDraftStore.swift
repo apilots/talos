@@ -19,6 +19,7 @@ package struct SessionDraft: Equatable, Codable {
     package var gitPlacement: SessionGitPlacement?
     package var pending: TurnSubmission?
     package var pendingTurnID: String?
+    package var pendingMessageID: String?
     package var failed: Bool?
 
     package init() { version = 1 }
@@ -26,6 +27,7 @@ package struct SessionDraft: Equatable, Codable {
     package mutating func edit() {
         pending = nil
         pendingTurnID = nil
+        pendingMessageID = nil
         failed = nil
     }
 }

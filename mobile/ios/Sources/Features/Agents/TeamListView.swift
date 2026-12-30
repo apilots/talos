@@ -82,10 +82,9 @@ package struct TeamListView<Destination: View>: View {
                 .accessibilityIdentifier("teams.team.\(team.id)")
                 if !search.isEmpty {
                     ForEach(store.matches(team, query: search)) { member in
-                        NavigationLink { destination(team, members, member).environment(store) } label: {
-                            TeamMemberRow(member: member, preview: store.previews[member.id])
+                        TeamMemberRow(member: member, preview: store.previews[member.id]) {
+                            destination(team, members, member).environment(store)
                         }
-                        .accessibilityIdentifier("teams.member.\(member.id)")
                     }
                 }
             }

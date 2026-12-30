@@ -14,16 +14,20 @@ package struct TeamAvatar: View {
     private let size: CGFloat
     private var live: TeamActivity?
     private var team: TeamActivity?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var tapDate: Date?
+    private var interactive = false
     private var historical = false
     private var track: String?
     private var uploaded: Data?
 
     package init(member: AgentMember, size: CGFloat, live: TeamActivity? = nil, team: TeamActivity? = nil,
-                 historical: Bool = false) {
+                 historical: Bool = false, interactive: Bool = false) {
         self.init(avatar: member.avatar, size: size, owner: member)
         self.live = live
         self.team = team
         self.historical = historical
+        self.interactive = interactive
     }
 
     init(avatar: AgentAvatar?, size: CGFloat, owner: AgentMember? = nil, uploaded: Data? = nil,
@@ -36,6 +40,11 @@ package struct TeamAvatar: View {
         historical = thumbnail
     }
 
+    private var isPhoto: Bool {
+        if case .image = avatar { return true }
+        return false
+    }
+
     private var activity: TeamActivity {
         guard !historical, track == nil, let owner else { return .idle }
         let current = live ?? store?.previews[owner.id]?.activity ?? .idle
@@ -44,6 +53,21 @@ package struct TeamAvatar: View {
 
     package var body: some View {
         let status = activity
+        if interactive, !historical, !reduceMotion, !isPhoto {
+            Button { tapDate = .now } label: {
+                portrait(status).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(status == .completed || status == .offline || status == .paused)
+            .accessibilityLabel(Text("\(Text(verbatim: owner?.name ?? "")) \(Text(LocalizedStringKey(status.label)))"))
+            .accessibilityHint("预览动效")
+            .accessibilityIdentifier("teams.react.\(owner?.id ?? "")")
+        } else {
+            portrait(status)
+        }
+    }
+
+    private func portrait(_ status: TeamActivity) -> some View {
         Group {
             if case let .preset(shape, color, material) = avatar {
                 canvas(shape, color, material, status)
@@ -68,9 +92,12 @@ package struct TeamAvatar: View {
     }
 
     private func canvas(_ shape: String, _ color: String, _ material: String?, _ status: TeamActivity) -> some View {
-        AvatarCanvas(sprite: AvatarSprite(shape: shape, color: color, material: material,
-                                          pixels: Int((size * scale).rounded(.up))),
-                     track: track ?? status.rawValue, animate: !historical)
+        let sprite = AvatarSprite(shape: shape, color: color, material: material,
+                                  pixels: Int((size * scale).rounded(.up)))
+        // The shared idle track uses a lift of 10. Match the Web's 15 for small characters and 8 for previews.
+        let lift = size > 48 ? 0.8 : (sprite.cell == nil ? 1.5 : 1)
+        return AvatarCanvas(sprite: sprite, track: track ?? status.rawValue, animate: !historical,
+                            idleLift: lift, tapDate: tapDate)
     }
 }
 

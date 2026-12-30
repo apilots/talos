@@ -38,8 +38,9 @@ sample the 30-frame `gesture-<action>` track for idle taps and editor gestures.
 Other interactive states use `reaction-<state>` to preserve their expressions
 (thinking glances toward the viewer, failed shakes, the rest nod). Return to
 the ongoing activity when the reaction expires. Completed, paused and offline
-avatars ignore taps. Reduced motion and historical rows can draw one frame. An uploaded
-image keeps its original pixels. Its activity appears as a separate status dot.
+avatars ignore taps. Reduced motion and historical rows can draw one frame.
+An uploaded image keeps its original pixels. Its activity appears as a
+separate status dot.
 
 The catalog favors small-screen expression contrast. Character faces use the
 nearest sampled expression and do not reproduce continuous pupil or hair motion.

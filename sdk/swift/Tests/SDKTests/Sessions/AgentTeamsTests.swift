@@ -111,7 +111,7 @@ private final class TeamProtocol: URLProtocol, @unchecked Sendable {
             }
         case ("POST", "/v1/agents/a/send"):
             guard body["clientRequestId"] as? String == "r", body["text"] as? String == "Hello" else { return reject() }
-            payload = #"{"turnId":"t","sessionId":"s","requestId":"r","status":"accepted"}"#
+            payload = #"{"turnId":"t","sessionId":"s","requestId":"r","status":"accepted","messageId":"prompt"}"#
         case ("GET", "/v1/sessions") where url.query == "boundAgentId=a&kind=work&limit=20&nodeId=mac":
             payload = #"{"sessions":[\#(session)]}"#
         case ("GET", "/v1/sessions/s"), ("GET", "/v1/sessions/other"):
@@ -225,6 +225,7 @@ struct AgentTeamsTests {
         let service = gateway()
         let admission = try await service.sendAgent(agentID: "a", text: "Hello", requestID: "r")
         #expect(admission.turn.status == .accepted)
+        #expect(admission.turn.messageID == "prompt")
         let page = try await service.agentWork(agentID: "a", cursor: nil)
         #expect(try await service.agentWorkOwner(sessionID: "s") == "a")
         await #expect(throws: ServiceError.forbidden) { try await gateway(user: "other").agentWorkOwner(sessionID: "s") }
@@ -385,6 +386,9 @@ struct AgentTeamsTests {
         #expect(receipt?.agentIDs == ["peer"])
         #expect(receipt?.requestID == "r")
         #expect(receipt?.messageID == "primary-outcome:t:1")
+        let earlier = WireMessage(messageId: "commentary", turnId: "t", role: "agent", blocks: [])
+        let projected = try notice.receipt(for: .init(sessionId: "s", turnId: "t"), messages: [earlier])
+        #expect(projected?.messageID == "primary-outcome:t:1")
         #expect(receipt?.occurredAt == Date(timeIntervalSince1970: 1_700_000_000))
         #expect(throws: ServiceError.invalidResponse) { try notice.receipt(for: .init(sessionId: "s", turnId: "other")) }
     }

@@ -54,8 +54,12 @@ struct PrimaryNotice: Decodable {
         guard data.identity == identity, !eventId.isEmpty else { throw ServiceError.invalidResponse }
         // An in-place stop/activity update retains the public acknowledgement.
         let text = outcome.kind == "failed" ? nil : outcome.text.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
-        let wireID = messages.first { $0.turnId == identity.turnId && $0.role == "agent" }?.messageId
-        let messageID = wireID ?? eventSeq.map { "primary-outcome:\(identity.turnId):\($0)" }
+        // The public answer is keyed by the notice sequence, even when an earlier
+        // assistant message in this turn has the same text.
+        let prefix = "primary-outcome:\(identity.turnId):"
+        let messageID = eventSeq.map { prefix + String($0) } ?? messages.first {
+            $0.turnId == identity.turnId && $0.role == "agent" && $0.messageId.hasPrefix(prefix)
+        }?.messageId
         return AgentReceipt(id: eventId, turnID: identity.turnId, requestID: outcome.requestId ?? "",
                             kind: outcome.kind, agentIDs: outcome.agentIds ?? [], fileIDs: outcome.fileIds ?? [],
                             text: text,

@@ -152,9 +152,13 @@ struct TeamThread: View {
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Button { activity = true } label: {
-                    TeamMemberLabel(member: context.member, live: store.primaryActivity(progress))
-                }.accessibilityIdentifier("team.chat.activity")
+                HStack(spacing: 0) {
+                    TeamAvatar(member: context.member, size: 32, live: store.primaryActivity(progress), interactive: true)
+                    Button { activity = true } label: {
+                        Text(verbatim: context.member.name).font(.headline).foregroundStyle(TalosPalette.ink)
+                            .lineLimit(1).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }.accessibilityIdentifier("team.chat.activity")
+                }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {

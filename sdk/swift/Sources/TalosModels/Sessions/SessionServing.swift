@@ -287,7 +287,10 @@ public struct TurnAdmission: Equatable, Sendable {
     public let turnID: String
     public let status: Status
 
-    public init(turnID: String, status: Status) {
+    public let messageID: String?
+
+    public init(turnID: String, status: Status, messageID: String? = nil) {
+        self.messageID = messageID?.isEmpty == false ? messageID : nil
         self.turnID = turnID
         self.status = status
     }

@@ -192,6 +192,38 @@ struct TeamStoreTests {
         #expect(AvatarSelection.filename(Data(count: 2 * 1024 * 1024 + 1)) == nil)
     }
 
+    @Test func avatarTapsRespectActivityAndKeepItsClock() throws {
+        let motion = AvatarMotion.shared
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        func time(_ seconds: Double) -> Date { start.addingTimeInterval(seconds) }
+        var idle = AvatarPlayback(track: "idle", at: start)
+        func checkTap(_ seconds: Double, choices: [String]) throws {
+            let before = idle.frame(at: time(seconds))
+            idle.tap(at: time(seconds))
+            #expect(idle.frame(at: time(seconds)) == before)
+            let peak = try #require(idle.frame(at: time(seconds + 0.25)))
+            #expect(choices.contains { motion.frame(track: "gesture-" + $0, elapsed: 0.25) == peak })
+        }
+        try checkTap(0, choices: ["wink", "nod", "laugh"])
+        try checkTap(0.64, choices: ["startle", "shake", "hop"])
+        try checkTap(1.30, choices: ["wink", "nod", "laugh"])
+        let tapped = idle.frame(at: time(1.5))
+        idle.change(to: "completed", at: time(1.5))
+        #expect(idle.frame(at: time(1.5)) == tapped)
+        #expect(idle.frame(at: time(2)) == motion.frame(track: "completed", elapsed: 0.5))
+
+        for state in TeamActivity.allCases where state != .idle {
+            let track = state.rawValue
+            var playback = AvatarPlayback(track: track, at: start)
+            playback.tap(at: time(2))
+            let still = [.paused, .offline, .completed].contains(state)
+            let expected = try #require(motion.frame(track: still ? track : "reaction-" + track,
+                                                     elapsed: still ? 2.25 : 0.25))
+            #expect(playback.frame(at: time(2.25)) == expected)
+            #expect(playback.frame(at: time(4)) == motion.frame(track: track, elapsed: 4))
+        }
+    }
+
     @Test func bundledArtworkCoversEveryChoiceAndLoopsOnlyTheSteadyPart() async throws {
         let motion = AvatarMotion.shared
         #expect(motion.states == TeamActivity.allCases.map(\.rawValue))

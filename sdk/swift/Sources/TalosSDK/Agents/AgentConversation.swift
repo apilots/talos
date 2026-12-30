@@ -75,7 +75,8 @@ extension GatewayClient {
               let status = TurnAdmission.Status(rawValue: result.status.rawValue) else {
             throw ServiceError.invalidResponse
         }
-        return AgentAdmission(sessionID: result.sessionId, turn: .init(turnID: result.turnId, status: status))
+        return AgentAdmission(sessionID: result.sessionId, turn: .init(
+            turnID: result.turnId, status: status, messageID: result.messageId.value))
     }
 
     public func agentDelegations(sessionID: String) async throws -> [AgentDelegation] {

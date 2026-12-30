@@ -92,10 +92,9 @@ package struct TeamDetailView<Destination: View>: View {
 
     private func row(_ member: AgentMember, roster: [AgentMember]) -> some View {
         HStack(spacing: 0) {
-            NavigationLink { destination(team, roster, member).environment(store) } label: {
-                TeamMemberRow(member: member, preview: store.previews[member.id])
+            TeamMemberRow(member: member, preview: store.previews[member.id]) {
+                destination(team, roster, member).environment(store)
             }
-            .accessibilityIdentifier("teams.member.\(member.id)")
             Menu {
                 Button("编辑成员", systemImage: "pencil") { present(.edit(member)) }
                     .accessibilityIdentifier("teams.edit.\(member.id)")
@@ -118,54 +117,62 @@ package struct TeamDetailView<Destination: View>: View {
     }
 }
 
-struct TeamMemberRow: View {
+struct TeamMemberRow<Destination: View>: View {
     let member: AgentMember
     let preview: TeamPreview?
+    @ViewBuilder let destination: () -> Destination
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        HStack(spacing: 12) {
-            TeamAvatar(member: member, size: 50)
-            VStack(alignment: .leading, spacing: 4) {
-                let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
-                layout {
-                    Text(verbatim: member.name).font(.body.weight(.medium)).tracking(-0.2)
-                        .lineLimit(size.isAccessibilitySize ? nil : 1)
-                    if !size.isAccessibilitySize && (preview?.pending == true || !member.enabled || !member.available) {
-                        Spacer(minLength: 0)
-                    }
-                    if member.enabled && member.available && preview?.pending == true {
-                        Text("待确认").foregroundStyle(TalosPalette.gold)
-                    } else if !member.enabled {
-                        Text("已停用").foregroundStyle(TalosPalette.muted)
-                    } else if !member.available {
-                        Text("不可用").foregroundStyle(TalosPalette.muted)
-                    } else if let activity = preview?.activity, activity != .idle {
-                        Text(LocalizedStringKey(activity.label)).foregroundStyle(TalosPalette.muted)
-                    } else if let date = member.lastActivity {
-                        Group {
-                            if Calendar.current.isDateInToday(date) { Text(date, style: .time) }
-                            else { Text(date, format: .dateTime.month().day()) }
-                        }
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(TalosPalette.muted)
-                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                    }
-                }
-                .font(.footnote).frame(minHeight: 24)
-                Group {
-                    if let reply = preview?.reply { Text(verbatim: reply) }
-                    else if !member.description.isEmpty { Text(verbatim: member.description) }
-                    else { Text("暂无消息") }
-                }
-                    .font(.footnote).foregroundStyle(TalosPalette.muted)
-                    .lineLimit(size.isAccessibilitySize ? nil : 1).frame(minHeight: 20)
+        HStack(spacing: 0) {
+            TeamAvatar(member: member, size: 48, interactive: true)
+            NavigationLink(destination: destination) {
+                summary.padding(.leading, 12).padding(.vertical, 8)
+                    .frame(minHeight: 74).contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("teams.member.\(member.id)")
         }
-        .multilineTextAlignment(.leading).padding(.vertical, 8)
-        .frame(minHeight: 74).contentShape(Rectangle())
+    }
+
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+            layout {
+                Text(verbatim: member.name).font(.body.weight(.medium)).tracking(-0.2)
+                    .lineLimit(size.isAccessibilitySize ? nil : 1)
+                if !size.isAccessibilitySize && (preview?.pending == true || !member.enabled || !member.available) {
+                    Spacer(minLength: 0)
+                }
+                if member.enabled && member.available && preview?.pending == true {
+                    Text("待确认").foregroundStyle(TalosPalette.gold)
+                } else if !member.enabled {
+                    Text("已停用").foregroundStyle(TalosPalette.muted)
+                } else if !member.available {
+                    Text("不可用").foregroundStyle(TalosPalette.muted)
+                } else if let activity = preview?.activity, activity != .idle {
+                    Text(LocalizedStringKey(activity.label)).foregroundStyle(TalosPalette.muted)
+                } else if let date = member.lastActivity {
+                    Group {
+                        if Calendar.current.isDateInToday(date) { Text(date, style: .time) }
+                        else { Text(date, format: .dateTime.month().day()) }
+                    }
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(TalosPalette.muted)
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                }
+            }
+            .font(.footnote).frame(minHeight: 24)
+            Group {
+                if let reply = preview?.reply { Text(verbatim: reply) }
+                else if !member.description.isEmpty { Text(verbatim: member.description) }
+                else { Text("暂无消息") }
+            }
+                .font(.footnote).foregroundStyle(TalosPalette.muted)
+                .lineLimit(size.isAccessibilitySize ? nil : 1).frame(minHeight: 20)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .multilineTextAlignment(.leading)
     }
 }
 #endif

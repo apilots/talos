@@ -21,7 +21,16 @@ extension ConversationStore {
     var outgoingText: String? {
         if let submittedText { return submittedText }
         guard let request = draft.pending, request.followUpTurnID == nil,
-              sending || draft.pendingTurnID != nil, snapshot?.activeTurnID == nil else { return nil }
+              sending || draft.pendingTurnID != nil else { return nil }
+        if let snapshot, let active = snapshot.activeTurnID {
+            // A Primary may announce its turn before the input or admission arrives.
+            guard primaryAgentID != nil else { return nil }
+            if let turn = draft.pendingTurnID {
+                if snapshot.hasPublishedPrompt(turn, messageID: draft.pendingMessageID) { return nil }
+            } else if snapshot.messages.contains(where: { $0.matchesPending(request, in: active) }) {
+                return nil
+            }
+        }
         return displayText(request)
     }
 
@@ -74,9 +83,25 @@ extension ConversationStore {
     }
 }
 
+private extension SessionMessage {
+    // An unrelated turn may arrive while the send response is still in flight.
+    func matchesPending(_ request: TurnSubmission, in turn: String) -> Bool {
+        guard turnID == turn, role == .user, steering == nil,
+              text.trimmingCharacters(in: .whitespacesAndNewlines) ==
+                request.text.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+        let ids = parts.compactMap { part -> String? in
+            if case .fileReference(let id) = part { return id }
+            return nil
+        }
+        return ids == request.attachments.map(\.id)
+    }
+}
+
 extension SessionSnapshot {
-    func hasPublishedPrompt(_ turn: String) -> Bool {
-        completedTurnIDs.contains(turn) || messages.contains { message in
+    func hasPublishedPrompt(_ turn: String, messageID: String? = nil) -> Bool {
+        let expected = messageID.map { SessionMessage.projectedID(turnID: turn, messageID: $0) }
+        return completedTurnIDs.contains(turn) || messages.contains { message in
+            (expected == nil || message.id == expected) &&
             message.turnID == turn && message.role == .user && message.steering == nil &&
                 message.parts.contains { part in
                     if case .text(let text) = part { return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
