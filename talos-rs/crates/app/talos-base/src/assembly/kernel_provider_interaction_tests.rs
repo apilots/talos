@@ -67,7 +67,7 @@ async fn live_approval_service(
     let mut params =
         provider_params_with_llm(root, llm.clone(), Arc::new(FileKernelSessionArtifactStore));
     params.attachment_reader = Arc::new(TestFileReader(AtomicBool::new(true)));
-    let registry = ToolRegistry::new();
+    let registry = ToolRegistry::new_with_sandbox(talos_tools_sandbox::test_sandbox());
     talos_tools::register_core_local_tools(&registry);
     registry.register(gate.clone());
     params.tool_registry = Arc::new(registry);
@@ -156,12 +156,21 @@ async fn side_chat_observes_a_live_tool_without_answering_its_approval() {
         .unwrap();
     gate.release.notify_one();
     wait_for_handoff(&service, &actor, &turn.session_id, &turn.turn_id).await;
+    let events = recover_agent_events(&service, &actor, &turn.session_id).await;
+    for block in completed_messages(&events).flat_map(|message| &message.blocks) {
+        if let AgentMessageBlockContent::ToolResult(result) = &block.content {
+            assert!(
+                !result.is_error,
+                "{} failed: {:?}",
+                result.tool_name, result.content
+            );
+        }
+    }
     assert_eq!(std::fs::read_to_string(&marker).unwrap(), "x");
     assert_eq!(
         wait_for_action(&service, &actor, &parent, "call-1", false).await,
         action
     );
-    let events = recover_agent_events(&service, &actor, &turn.session_id).await;
     assert!(!serde_json::to_string(&events)
         .unwrap()
         .contains("Keep the note private."));
