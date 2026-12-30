@@ -87,14 +87,13 @@ struct TeamThread: View {
     @State private var stopping: String?
     @State private var mounted = false
     @State private var peers = false
-    @State private var activity = false
-    @State private var showLibrary = false
+    private enum Route: Hashable { case activity, library, work, routines }
+    @State private var route: Route?
+    private var activity: Bool { route == .activity }
     @State private var preferences: SessionPreferences?
     @State private var choosingModel = false
     @State private var preferenceFailure: String?
     @State private var preferenceRetry = 0
-    @State private var showWork = false
-    @State private var showRoutines = false
     @State private var dock = ActivityDock()
     @State private var delegations = TeamDelegations()
     private var progress: TeamProgress { delegations.progress }
@@ -154,7 +153,7 @@ struct TeamThread: View {
             ToolbarItem(placement: .principal) {
                 HStack(spacing: 0) {
                     TeamAvatar(member: context.member, size: 32, live: store.primaryActivity(progress), interactive: true)
-                    Button { activity = true } label: {
+                    Button { route = .activity } label: {
                         Text(verbatim: context.member.name).font(.headline).foregroundStyle(TalosPalette.ink)
                             .lineLimit(1).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }.accessibilityIdentifier("team.chat.activity")
@@ -162,15 +161,15 @@ struct TeamThread: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button("协作动态", systemImage: "waveform.path.ecg") { activity = true }
+                    Button("协作动态", systemImage: "waveform.path.ecg") { route = .activity }
                     Button("联系团队成员", systemImage: "person.2") { peers = true }
                     Button("模型与推理强度", systemImage: "lock") { choosingModel = true }
                         .disabled(!connected || store.sending)
-                    Button("资料库", systemImage: "books.vertical") { showLibrary = true }
+                    Button("资料库", systemImage: "books.vertical") { route = .library }
                         .accessibilityIdentifier("team.chat.library")
-                    Button("工作记录", systemImage: "briefcase") { showWork = true }
+                    Button("工作记录", systemImage: "briefcase") { route = .work }
                         .accessibilityIdentifier("team.chat.work")
-                    Button("例行任务", systemImage: "clock") { showRoutines = true }
+                    Button("例行任务", systemImage: "clock") { route = .routines }
                         .accessibilityIdentifier("team.chat.routines")
                     Button("刷新", systemImage: "arrow.clockwise") { reload() }
                 } label: {
@@ -178,15 +177,17 @@ struct TeamThread: View {
                 }.accessibilityIdentifier("team.chat.more")
             }
         }
-        .navigationDestination(isPresented: $showLibrary) {
-            TeamChatLibrary(context: context, established: hasSession)
-        }
-        .navigationDestination(isPresented: $showWork) { TeamChatWork(context: context) }
-        .navigationDestination(isPresented: $showRoutines) {
-            TeamChatRoutines(context: context, established: hasSession)
-        }
-        .navigationDestination(isPresented: $activity) {
-            TeamChatActivity(context: context, store: store, delegations: delegations, established: hasSession)
+        .navigationDestination(item: $route) { destination in
+            switch destination {
+            case .activity:
+                TeamChatActivity(context: context, store: store, delegations: delegations, established: hasSession)
+            case .library:
+                TeamChatLibrary(context: context, established: hasSession)
+            case .work:
+                TeamChatWork(context: context)
+            case .routines:
+                TeamChatRoutines(context: context, established: hasSession)
+            }
         }
         .sheet(isPresented: $peers) {
             NavigationStack {
