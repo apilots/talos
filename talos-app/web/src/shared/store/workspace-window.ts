@@ -9,6 +9,7 @@ export type WorkspaceWindow =
   | { kind: "file"; fileId: string; nodeId?: string; position?: FilePreviewPosition }
   | { kind: "artifacts"; sessionId: string; nodeId?: string }
   | { kind: "fileDetails"; fileId: string; nodeId?: string }
+  | { kind: "sideChat"; sessionId: string; nodeId: string; id: string; draft?: boolean; title?: string }
   | { kind: "subagents"; sessionId: string; listRevision?: number }
   | { kind: "swarm"; sessionId: string; swarmId?: string; create?: boolean }
   | { kind: "sessionFile"; sessionId: string; path: string; position?: FilePreviewPosition }
@@ -27,6 +28,7 @@ export function workspaceWindowKey(window: WorkspaceWindow): string {
     case "computer": return JSON.stringify([window.kind, window.nodeId]);
     case "fileDetails":
     case "file": return JSON.stringify(window.nodeId ? [window.kind, window.fileId, window.nodeId] : [window.kind, window.fileId]);
+    case "sideChat": return JSON.stringify([window.kind, window.nodeId, window.sessionId, window.id]);
     case "artifacts":
     case "subagents":
     case "swarm": return JSON.stringify([window.kind, window.sessionId]);

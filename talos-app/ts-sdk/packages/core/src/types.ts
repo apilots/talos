@@ -97,6 +97,8 @@ export type {
   RecoverTimelineRequest,
   SessionActiveTurnResponse,
   SessionActiveTurnChangedNotification,
+  SessionSideChatRequest,
+  SideChatInfo,
   SessionSubagentsRequest,
   SessionSubagentsResponse,
   SessionHistoryRequest,

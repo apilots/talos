@@ -62,12 +62,13 @@ async fn compact_mapped(
         .await?;
 
     let prompt_context = provider.prompt_context(&context.session);
+    let memory = provider.compaction_memory(context);
     let report = tokio::select! {
         result = compact_session_memory(
             MemoryFormationParams {
                 session_id: &context.session.session_id,
                 producer: talos_memory::MemoryProducer::Provider(context.session.provider_kind),
-                dream_memory_store: provider.dream_memory_store.as_ref(),
+                dream_memory_store: memory.as_ref(),
                 memory_scope: &memory_scope,
                 session_artifact_store: provider.session_artifact_store.as_ref(),
                 session_prompt_context_source: &prompt_context,

@@ -141,6 +141,7 @@ async fn stale_parent_or_child_activity_cannot_substitute_for_execution_verifica
         let context = AgentContext {
             tree_identity: if let Some(root) = record.tree_root_session_id {
                 talos_types::SessionTreeIdentity::Subagent {
+                    side: None,
                     tree_root_session_id: root,
                     parent: AgentTurnRef::new("delete-target", "parent-turn"),
                     path: "/root/child".parse().unwrap(),

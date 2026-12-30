@@ -62,6 +62,7 @@ macro_rules! gateway_api_manifest {
             (SwarmGet, "swarm/get", get_swarm, $crate::__reexports::talos_types::swarm::SwarmGetRequest, $crate::__reexports::talos_types::swarm::TaskSnapshot, [], obj, normal, none);
             (SwarmBoardList, "swarm/board/list", list_swarm_board, $crate::__reexports::talos_types::swarm::SwarmBoardListRequest, $crate::__reexports::talos_types::swarm::BoardPage, [], obj, normal, none);
             (SwarmDecide, "swarm/decide", decide_swarm, $crate::__reexports::talos_types::swarm::SwarmDecideRequest, $crate::__reexports::talos_types::swarm::TaskSnapshot, [], obj, normal, none);
+            (SessionSideChat, "session/sideChat", session_side_chat, $crate::__reexports::talos_types::SessionSideChatRequest, $crate::__reexports::talos_types::AgentTurnRef, [], obj, normal, none);
             (SessionSubagents, "session/subagents", get_session_subagents, $crate::__reexports::talos_types::SessionSubagentsRequest, $crate::__reexports::talos_types::SessionSubagentsResponse, [], obj, normal, none);
             (SessionActiveTurn, "session/active_turn", get_active_turn, $crate::__reexports::talos_types::SessionActiveTurnRequest, $crate::__reexports::talos_agent_api::SessionActiveTurnResponse, [], obj, normal, none);
             (SessionHistory, "session/history", get_session_history, $crate::__reexports::talos_types::SessionHistoryRequest, $crate::__reexports::talos_agent_api::SessionHistoryResponse, [], obj, normal, none);

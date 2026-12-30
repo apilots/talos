@@ -7,6 +7,8 @@ import { useAppStore } from "@/shared/store/app-store";
 import type { ChatRenderBlock, ChatTimelineItem } from "@/shared/types/ui";
 import { chatKeys, useActiveTurnQuery, useConnectionKey, useSessionHistoryQuery } from "./useChatQueries";
 import { useChatSessionTimelineLifecycle } from "./useChatSessionTimelineLifecycle";
+import type { useSessionMessageQueue } from "./useSessionMessageQueue";
+import { historySettlesTurn } from "../timeline-recovery";
 import { useSessionBlocks } from "./useSessionBlocks";
 
 type Subagent = AppProtocol.SessionSubagent;
@@ -77,15 +79,17 @@ export function useConversationBlocks(sessionId: string, blocks: ChatRenderBlock
   return query.isError ? blocks : filtered;
 }
 
-/** Observe a child on the root's computer without creating a queue, composer or command controller. */
-export function useChildTranscript(sessionId: string, computerId: string) {
+/** Only owner-controlled Side chats provide a queue. */
+export function useChildTranscript(sessionId: string, computerId: string, messageQueue?: ReturnType<typeof useSessionMessageQueue>) {
   const streamState = useAppStore(state => state.streams[sessionId]);
   const history = useSessionHistoryQuery(sessionId, true, computerId);
   const active = useActiveTurnQuery(sessionId, true, computerId);
-  const { retryTimeline } = useChatSessionTimelineLifecycle({
-    sessionId, observerComputerId: computerId, sessionAvailable: true, streamState,
+  const { retryTimeline, remoteActiveTurn } = useChatSessionTimelineLifecycle({
+    sessionId, messageQueue, observerComputerId: computerId, sessionAvailable: true, streamState,
     sessionHistoryQuery: history, activeTurnQuery: active,
   });
   const { blocks } = useSessionBlocks({ sessionId, streamState, sessionHistory: history.data });
-  return { blocks, history, active, retryTimeline, disconnected: streamState?.showReconnectControls };
+  const observedTurnId = streamState?.isStreaming && !historySettlesTurn(history.data, streamState.activeTurnId)
+    ? streamState.activeTurnId : remoteActiveTurn?.identity.turnId;
+  return { blocks, history, active, observedTurnId, retryTimeline, disconnected: streamState?.showReconnectControls };
 }

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { expect, it } from "vitest";
+import { api } from "./ChildSessions.test-utils";
 import { i18n } from "@/shared/i18n/setup";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
@@ -13,28 +14,6 @@ import { historyTextItem, sessionHistory } from "@/features/chat/__tests__/strea
 import { SubagentsMenu } from "./SubagentsMenu";
 import { SubagentsPanel } from "./SubagentsPanel";
 
-const api = vi.hoisted(() => ({
-  artifacts: vi.fn(),
-  history: vi.fn(),
-  gitCheckout: vi.fn(),
-  events: vi.fn<(id: string, after: string | undefined, onEvent: unknown, signal: AbortSignal) => Promise<void>>(() => new Promise(() => undefined)),
-  subagents: vi.fn(),
-}));
-
-vi.mock("@/shared/api/client", async original => ({
-  ...await original<typeof import("@/shared/api/client")>(),
-  getTalosClient: () => ({
-    fs: { gitCheckout: api.gitCheckout },
-    capabilities: { read: () => ({ sessionArtifacts: true }) },
-    artifacts: { list: api.artifacts },
-    models: { list: () => Promise.resolve({ models: [] }) },
-    sessions: { ...api, activeTurn: () => Promise.resolve({ activeTurn: null, latestEventId: "ev_2", lastCompletedEventSeq: 2 }) },
-    turns: { events: api.events },
-  }),
-}));
-
-afterEach(async () => { cleanup(); vi.unstubAllGlobals(); await i18n.changeLanguage("en"); });
-
 function Workspace() {
   const open = useAppStore(state => state.workspaceOpen);
   return <>
@@ -43,8 +22,39 @@ function Workspace() {
   </>;
 }
 
-it("opens a row of avatars, then the list and a read-only child transcript", async () => {
-  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+it("collapses Sides by default and opens a saved discussion without a creation action", async () => {
+  const store = useAppStore.getState();
+  store.setWorkspaceContext({ scope: "actor", context: { kind: "session", sessionId: "project" } }, true);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  api.subagents.mockResolvedValue({ data: [], nextCursor: null });
+  api.artifacts.mockResolvedValue({ data: [], nextCursor: null });
+  api.gitCheckout.mockResolvedValue({ checkout: null });
+  const page = { data: ["Release", "Build", "Design", "Testing"].map(title => ({ side: { title }, subagent: { sessionId: title } })), nextCursor: null };
+  render(<QueryClientProvider client={client}><SubagentsMenu sessionId="project" nodeId="local" /></QueryClientProvider>);
+  const toggle = () => screen.findByRole("button", { name: "Sides", expanded: false });
+  const overview = screen.getByRole("button", { name: "Session overview" });
+  fireEvent.click(overview);
+  fireEvent.click(await toggle());
+  expect(await screen.findByText("No side chats yet")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "New side chat" })).toBeNull();
+  api.subagents.mockImplementation(({ sides }) => Promise.resolve(sides ? page : { data: [], nextCursor: null }));
+  await act(async () => { await client.invalidateQueries({ queryKey: chatKeys.sideChats(connectionScope(store.connection), "project") }); });
+  expect(await screen.findByText("Release")).toBeVisible();
+  expect(screen.queryByText("Testing")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "View all" }));
+  expect(screen.queryByRole("button", { name: "New side chat" })).toBeNull();
+  expect(screen.getByText("Testing")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Sides", expanded: true }));
+  expect(screen.queryByText("Release")).toBeNull();
+  fireEvent.click(await toggle());
+  fireEvent.click(screen.getByText("Build"));
+  expect(useAppStore.getState().workspaceWindows).toContainEqual(expect.objectContaining({ kind: "sideChat", sessionId: "project", id: "Build" }));
+  fireEvent.click(overview);
+  expect(await toggle()).toBeVisible();
+  expect(screen.queryByText("Release")).toBeNull();
+});
+
+it("opens the Subagents menu row, then the list and a read-only child transcript", async () => {
   const store = useAppStore.getState();
   store.setWorkspaceContext({ scope: "actor", context: { kind: "session", sessionId: "root" } }, true);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -72,9 +82,10 @@ it("opens a row of avatars, then the list and a read-only child transcript", asy
   expect(useAppStore.getState().workspaceWindows.filter(w => w.kind === "artifacts"))
     .toEqual([{ kind: "artifacts", sessionId: "root", nodeId: "local" }]);
   fireEvent.click(screen.getByRole("button", { name: "Session overview" }));
-  const avatars = await screen.findByRole("button", { name: "Open Subagents" });
-  expect(avatars.textContent).toBe("");
-  fireEvent.click(avatars);
+  const subagents = await screen.findByRole("button", { name: "Open Subagents" });
+  expect(subagents).toHaveTextContent("Subagents");
+  expect(subagents).toHaveTextContent("1");
+  fireEvent.click(subagents);
   const row = await screen.findByRole("button", { name: /Verify/ });
   expect(row).not.toHaveTextContent("deepseek");
   fireEvent.click(row);
@@ -126,7 +137,6 @@ it("keeps actionable collaboration errors and ordinary tools, with a fallback fo
 });
 
 it("shows a detached checkout without a named project and clears its path after a failed refresh", async () => {
-  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const checkoutRoot = "/tmp/linked checkout";
   api.subagents.mockResolvedValue({ data: [], nextCursor: null });
@@ -142,13 +152,13 @@ it("shows a detached checkout without a named project and clears its path after 
 });
 
 it.each(["Notes", undefined])("omits Git details without a checkout for project %s", async project => {
-  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   api.subagents.mockResolvedValue({ data: [], nextCursor: null });
   api.gitCheckout.mockResolvedValue({ checkout: null });
   render(<QueryClientProvider client={client}><SubagentsMenu sessionId="plain" project={project} /></QueryClientProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Session overview" }));
-  await screen.findByText("No subagents yet");
+  const subagents = await screen.findByRole("button", { name: "Open Subagents" });
+  await waitFor(() => expect(subagents).toHaveTextContent("0"));
   await waitFor(() => expect(client.isFetching()).toBe(0));
   if (project) expect(screen.getByText(project)).toBeVisible();
   else expect(screen.queryByText("Current project")).toBeNull();

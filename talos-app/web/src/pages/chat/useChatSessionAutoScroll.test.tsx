@@ -49,6 +49,7 @@ describe("useChatSessionAutoScroll", () => {
     expect(viewport.scrollTop).toBe(0);
     flushFrame();
     expect(viewport.scrollTop).toBe(900);
+    expect(result.current.readingHistory).toBe(false);
     Object.defineProperty(viewport, "scrollHeight", { configurable: true, value: 1200 });
     rerender({ streaming: true, blocks: [...blocks] });
     flushFrame();
@@ -61,7 +62,9 @@ describe("useChatSessionAutoScroll", () => {
     rerender({ streaming: false, blocks });
     flushFrame();
     expect(viewport.scrollTop).toBe(100);
+    expect(result.current.readingHistory).toBe(true);
     act(() => result.current.followLatest());
+    expect(result.current.readingHistory).toBe(false);
     rerender({ streaming: true, blocks: [...blocks] });
     flushFrame();
     expect(viewport.scrollTop).toBe(1200);
@@ -132,9 +135,19 @@ describe("useChatSessionAutoScroll", () => {
     expect(height).toHaveBeenCalledTimes(reads);
     expect(viewport.scrollTop).toBe(100);
 
+    height.mockReturnValue(530);
+    act(() => resize());
+    expect(scroll.readingHistory).toBe(false);
+    height.mockReturnValue(1200);
+    flushFrame();
+    expect(viewport.scrollTop).toBe(1200);
+    viewport.scrollTop = 50;
+    act(() => scroll.handleScroll(viewport));
+    expect(scroll.readingHistory).toBe(true);
     act(() => resize());
     const previousFrame = [...frames.keys()][0];
     view.rerender(<View sessionId="second" blocks={[]} />);
+    expect(scroll.readingHistory).toBe(false);
     expect(frames.has(previousFrame)).toBe(false);
     expect(frames.size).toBe(1);
     flushFrame();

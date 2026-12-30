@@ -183,14 +183,16 @@ describe("useSessionTimelineEvents — ledger invariants", () => {
       .mockImplementation(() => new Promise(() => undefined));
     apiMocks.getActiveTurn.mockResolvedValue({ activeTurn: null, historyGeneration: 1, lastCompletedEventSeq: 30, latestEventId: "ev_30" });
     apiMocks.getSessionHistory.mockResolvedValue(freshHistory);
+    const onHistoryReset = vi.fn();
     renderHook(() => useSessionTimelineEvents("sess-1", "ev_15", true, undefined, undefined, {
-      ...historyOptions, history: { ...historyOptions.history, historyGeneration: 0 },
+      ...historyOptions, onHistoryReset, history: { ...historyOptions.history, historyGeneration: 0 },
     }));
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(useAppStore.getState().streams["sess-1"]).toMatchObject({
       isStreaming: false, lastEventId: "ev_30", serverHistoryGeneration: 1, blocks: [],
     });
     expect(useAppStore.getState().streams["sess-1"]?.pendingUserAction).toBeUndefined();
+    expect(onHistoryReset).toHaveBeenCalledOnce();
     expect(apiMocks.subscribeTimelineEvents.mock.calls.at(-1)?.[3]).toBe("ev_30");
   });
 

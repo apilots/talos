@@ -65,6 +65,41 @@ describe("ChatComposer suggestions", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([["/si", ""], ["/Side", ""], ["/side What changed?", "What changed?"]])(
+    "opens %s while the main Turn runs without steering or cancelling it", async (value, question) => {
+      const onSide = vi.fn().mockResolvedValue(undefined);
+      const onSend = vi.fn();
+      const onCancel = vi.fn();
+      renderControlledComposer({ onSide, onSend, onCancel, isStreaming: true });
+      setComposerValue(value);
+      if (!question) expect(await screen.findByText("Start a side chat")).toBeVisible();
+      fireEvent.keyDown(getComposerInput(), { key: "Enter" });
+      expect(onSide).toHaveBeenCalledExactlyOnceWith(question);
+      expect(onSend).not.toHaveBeenCalled();
+      expect(onCancel).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps a private /side draft out of the main Turn while Side is unavailable", () => {
+    const onSend = vi.fn();
+    renderControlledComposer({ checkingSide: true, onSend });
+    setComposerValue("/side private question");
+    fireEvent.keyDown(getComposerInput(), { key: "Enter" });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(screen.getByText("This side chat is unavailable.")).toBeVisible();
+    expect(getComposerInput()).toHaveValue("/side private question");
+  });
+
+  it("does not offer a Side within a sentence or on an ineligible composer", () => {
+    const view = renderControlledComposer();
+    setComposerValue("/si");
+    expect(screen.queryByText("Start a side chat")).toBeNull();
+    view.unmount();
+    renderControlledComposer({ onSide: vi.fn() });
+    setComposerValue("Discuss /si");
+    expect(screen.queryByText("Start a side chat")).toBeNull();
+  });
+
   it.each(["/compact", "/xxx", "/co", "/cl", "/m"])("submits literal %s to native agents on Enter", async (initialDraft) => {
     apiMocks.suggestSkills.mockResolvedValue([]);
     const onCommand = vi.fn();

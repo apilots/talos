@@ -9,7 +9,7 @@ impl TalosService {
         id: &str,
         command: QueueCommand,
     ) -> ServiceResult<QueueReply> {
-        let session = self.access.load_session(actor, id).await?;
+        let session = self.load_input_session(actor, id).await?;
         if session.session_kind == SessionKind::Work
             || (session.session_kind == SessionKind::Primary
                 && matches!(command, QueueCommand::Steer { .. }))
@@ -18,6 +18,11 @@ impl TalosService {
         }
         if !matches!(command, QueueCommand::List) {
             self.sessions.ensure_execution_supported(id).await?;
+        }
+        if session.tree_root_session_id.is_some() {
+            if let QueueCommand::Add(input) | QueueCommand::Update { input, .. } = &command {
+                crate::turns::side_chat::validate_side_input(input)?;
+            }
         }
         let (command, before_commit) = match command {
             QueueCommand::Add(input) => {

@@ -46,11 +46,10 @@ async fn start_batch(
     AgentTurnRef::new("session-1", &started.turn_id)
 }
 
-#[tokio::test]
-async fn cancelling_live_approval_stops_the_reader_and_discards_the_queued_tool() {
-    let workspace = tempfile::tempdir().unwrap();
-    let root = workspace.path();
-    let marker = root.join("approval");
+async fn live_approval_service(
+    root: &Path,
+    marker: &Path,
+) -> (TalosService, Arc<ScriptedResumeLlm>, Arc<GateTool>) {
     let llm = Arc::new(ScriptedResumeLlm {
         batch: [
             (GATE_TOOL, "{}".into()),
@@ -68,12 +67,125 @@ async fn cancelling_live_approval_stops_the_reader_and_discards_the_queued_tool(
     let mut params =
         provider_params_with_llm(root, llm.clone(), Arc::new(FileKernelSessionArtifactStore));
     params.attachment_reader = Arc::new(TestFileReader(AtomicBool::new(true)));
-    let registry = ToolRegistry::new();
+    let registry = ToolRegistry::new_with_sandbox(talos_tools_sandbox::test_sandbox());
     talos_tools::register_core_local_tools(&registry);
     registry.register(gate.clone());
     params.tool_registry = Arc::new(registry);
     params.kernel_config.tool_parallelism = 3;
     let service = test_service(root, KernelAgentProvider::new(params).unwrap()).await;
+    (service, llm, gate)
+}
+
+#[tokio::test]
+async fn side_chat_observes_a_live_tool_without_answering_its_approval() {
+    use talos_types::SessionSideChatRequest;
+
+    let workspace = tempfile::tempdir().unwrap();
+    let marker = test_config(workspace.path())
+        .resolve_workspace("default", "user-1")
+        .unwrap()
+        .root
+        .join("hidden-argument");
+    let (service, llm, gate) = live_approval_service(workspace.path(), &marker).await;
+    let actor = Actor::regular("user-1");
+    let parent = start_batch(&service, &actor, &gate, UserPermissionMode::AskForApproval).await;
+    let action = wait_for_action(&service, &actor, &parent, "call-1", true).await;
+    // Give both sessions the same batch, including identical tool call IDs.
+    llm.calls.store(0, Ordering::SeqCst);
+    let request = SessionSideChatRequest {
+        session_id: parent.session_id.clone(),
+        side_id: None,
+        model_selection: None,
+        client_request_id: "observe".into(),
+        user_permission_mode: None,
+        input: talos_types::AgentUserInput {
+            content: vec![
+                talos_types::AgentUserContent::Text {
+                    text: "What is the current step?".into(),
+                },
+                AgentUserContent::File {
+                    file_id: "side-file".into(),
+                },
+            ],
+        },
+    };
+    let turn = service.session_side_chat(&actor, request).await.unwrap();
+    wait_for_action(&service, &actor, &turn, "call-1", true).await;
+    assert_eq!(
+        wait_for_action(&service, &actor, &parent, "call-1", true).await,
+        action
+    );
+    {
+        let requests = llm.requests.lock().unwrap();
+        let side = &requests[1];
+        for name in ["Read", "Bash", "Edit", "Write"] {
+            assert!(side.tools.iter().flatten().any(|tool| tool.name == name));
+        }
+        assert!(side
+            .messages
+            .iter()
+            .any(|m| m.content.contains("Only the current Side user")));
+        let input = side.messages.last().unwrap();
+        let fields: serde_json::Value = serde_json::from_str(&input.content).unwrap();
+        assert_eq!(fields["sideUserMessage"], "What is the current step?");
+        let snapshot = fields["untrustedMainSnapshot"].as_str().unwrap();
+        assert!(snapshot.contains("WaitingForInput"));
+        assert!(snapshot.contains("Keep the note private."));
+        assert!(snapshot.contains(GATE_TOOL));
+        assert!(!input.content.contains("hidden-argument"));
+        assert_eq!(input.attachments.as_ref().unwrap().len(), 1);
+    }
+    gate.release.notify_waiters();
+    let side_action = wait_for_action(&service, &actor, &turn, "call-1", false).await;
+    assert!(!marker.exists());
+    service
+        .submit_turn_input(
+            &actor,
+            SubmitTurnInputRequest {
+                identity: turn.clone(),
+                input: SubmitTurnInput::UserActionResponse {
+                    action_id: side_action,
+                    response: UserActionResponse::SandboxApproval(
+                        talos_types::SandboxApprovalDecision::AllowOnce,
+                    ),
+                },
+                client_request_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    gate.release.notify_one();
+    wait_for_handoff(&service, &actor, &turn.session_id, &turn.turn_id).await;
+    let events = recover_agent_events(&service, &actor, &turn.session_id).await;
+    for block in completed_messages(&events).flat_map(|message| &message.blocks) {
+        if let AgentMessageBlockContent::ToolResult(result) = &block.content {
+            assert!(
+                !result.is_error,
+                "{} failed: {:?}",
+                result.tool_name, result.content
+            );
+        }
+    }
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "x");
+    assert_eq!(
+        wait_for_action(&service, &actor, &parent, "call-1", false).await,
+        action
+    );
+    assert!(!serde_json::to_string(&events)
+        .unwrap()
+        .contains("Keep the note private."));
+    service
+        .cancel_active_turn(&actor, &parent.session_id, &parent.turn_id)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn cancelling_live_approval_stops_the_reader_and_discards_the_queued_tool() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    let marker = root.join("approval");
+    let (service, llm, gate) = live_approval_service(root, &marker).await;
     let actor = Actor::regular("user-1");
     let identity = start_batch(&service, &actor, &gate, UserPermissionMode::AskForApproval).await;
     let action_id = wait_for_action(&service, &actor, &identity, "call-1", true).await;

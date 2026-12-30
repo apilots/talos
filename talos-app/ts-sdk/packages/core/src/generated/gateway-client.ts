@@ -63,6 +63,7 @@ interface GatewayRpcResults {
   "swarm/get": AppProtocol.SwarmTaskSnapshot;
   "swarm/board/list": AppProtocol.SwarmBoardPage;
   "swarm/decide": AppProtocol.SwarmTaskSnapshot;
+  "session/sideChat": AppProtocol.AgentTurnRef;
   "session/subagents": AppProtocol.SessionSubagentsResponse;
   "session/active_turn": AppProtocol.SessionActiveTurnResponse;
   "session/history": AppProtocol.SessionHistoryResponse;
@@ -244,6 +245,7 @@ export const GATEWAY_HTTP_ROUTES = {
   "session/fork": ["POST", "/v1/sessions/{sessionId}/fork", "json"],
   "session/send": ["POST", "/v1/sessions/{sessionId}/send", "json"],
   "session/rebuildView": ["POST", "/v1/sessions/{sessionId}/rebuild-view", "none"],
+  "session/sideChat": ["POST", "/v1/sessions/{sessionId}/side-chat", "json"],
   "session/subagents": ["GET", "/v1/sessions/{sessionId}/subagents", "queryRest"],
   "session/active_turn": ["GET", "/v1/sessions/{sessionId}/active-turn", "none"],
   "session/history": ["GET", "/v1/sessions/{sessionId}/history", "queryRest"],
@@ -535,6 +537,10 @@ export abstract class GeneratedGatewayClient {
 
   decideSwarm(request: GatewayRpcMethodMap["swarm/decide"]["params"]) {
     return this.call("swarm/decide", request);
+  }
+
+  sessionSideChat(request: GatewayRpcMethodMap["session/sideChat"]["params"]) {
+    return this.call("session/sideChat", request);
   }
 
   getSessionSubagents(request: GatewayRpcMethodMap["session/subagents"]["params"]) {
@@ -1032,6 +1038,7 @@ export function createSessionRpc(call: GatewayGroupCall<"session">) {
     send: (request: GatewayRpcMethodMap["session/send"]["params"]) => call("session/send", request),
     rebuildView: (request: GatewayRpcMethodMap["session/rebuildView"]["params"]) => call("session/rebuildView", request),
     activity: (request: GatewayRpcMethodMap["session/activity"]["params"]) => call("session/activity", request),
+    sideChat: (request: GatewayRpcMethodMap["session/sideChat"]["params"]) => call("session/sideChat", request),
     subagents: (request: GatewayRpcMethodMap["session/subagents"]["params"]) => call("session/subagents", request),
     active_turn: (request: GatewayRpcMethodMap["session/active_turn"]["params"]) => call("session/active_turn", request),
     history: (request: GatewayRpcMethodMap["session/history"]["params"]) => call("session/history", request),
@@ -1051,6 +1058,7 @@ export function createSessionHttpRpc(call: GatewayHttpGroupCall<"session">) {
     fork: (request: GatewayRpcMethodMap["session/fork"]["params"]) => call("session/fork", request),
     send: (request: GatewayRpcMethodMap["session/send"]["params"]) => call("session/send", request),
     rebuildView: (request: GatewayRpcMethodMap["session/rebuildView"]["params"]) => call("session/rebuildView", request),
+    sideChat: (request: GatewayRpcMethodMap["session/sideChat"]["params"]) => call("session/sideChat", request),
     subagents: (request: GatewayRpcMethodMap["session/subagents"]["params"]) => call("session/subagents", request),
     active_turn: (request: GatewayRpcMethodMap["session/active_turn"]["params"]) => call("session/active_turn", request),
     history: (request: GatewayRpcMethodMap["session/history"]["params"]) => call("session/history", request),

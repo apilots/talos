@@ -35,6 +35,7 @@ pub(crate) enum SettingsRefreshOutcome {
 /// Single-use attachment for scoped in-process tool and subagent calls.
 #[derive(Clone, Default)]
 pub struct ExecutionAttachment {
+    pub(super) local: Arc<RwLock<Option<super::resources::LocalResolver>>>,
     inner: Arc<ExecutionAttachmentInner>,
 }
 

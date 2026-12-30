@@ -14,6 +14,7 @@ use talos_tools::{SessionControl, SessionListFuture, ToolOutputPayload};
 use talos_types::{SessionToolListItem, SessionToolListRequest, SessionToolListResult};
 
 mod read;
+pub(super) use read::visible_text;
 pub(crate) mod resource_tools;
 pub(crate) mod send;
 

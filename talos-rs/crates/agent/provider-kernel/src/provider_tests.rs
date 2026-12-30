@@ -17,22 +17,21 @@ use talos_llm_provider::{
     ChatRequest, ChatResponse, ChatStream, LlmProvider, LlmProviderRouter, ReasoningOutput, Usage,
 };
 use talos_memory::{
-    DreamMemoryDate, DreamMemoryDayRevision, DreamMemoryDaySnapshot, DreamMemoryFormationStore,
-    DreamMemoryWriteRequest, MemoryProducer, MemoryScope, UserWorkspaceMemoryDocument,
-    UserWorkspaceMemoryEntry, UserWorkspaceMemoryEntryQuery, UserWorkspaceMemoryProducer,
-    UserWorkspaceMemoryReader, UserWorkspaceMemorySnapshot,
+    MemoryProducer, MemoryScope, UserWorkspaceMemoryDocument, UserWorkspaceMemoryEntry,
+    UserWorkspaceMemoryEntryQuery, UserWorkspaceMemoryProducer, UserWorkspaceMemoryReader,
+    UserWorkspaceMemorySnapshot,
 };
 use talos_skills::SkillRoots;
 use talos_tools::ToolRegistry;
 use talos_types::{ModelInfo, ModelRef, ModelSelection, UserPermissionMode};
 
 use super::*;
+use crate::dream_memory::PrivateDreamMemory;
 use crate::FileKernelSessionArtifactStore;
 
 struct StaticRouter(Arc<dyn LlmProvider>);
 #[derive(Default)]
 struct TextProvider;
-struct NoopDreamMemoryStore;
 struct MissingUserWorkspaceMemory;
 struct TestSkillRootsResolver;
 struct EmptyHistory;
@@ -112,30 +111,6 @@ impl LlmProvider for TextProvider {
 impl LlmProviderRouter for StaticRouter {
     fn provider_for(&self, _model_ref: &ModelRef) -> TalosResult<Arc<dyn LlmProvider>> {
         Ok(self.0.clone())
-    }
-}
-
-impl DreamMemoryFormationStore for NoopDreamMemoryStore {
-    fn read_day<'a>(
-        &'a self,
-        _scope: &'a MemoryScope,
-        date: DreamMemoryDate,
-    ) -> Pin<Box<dyn Future<Output = TalosResult<DreamMemoryDaySnapshot>> + Send + 'a>> {
-        Box::pin(async move {
-            Ok(DreamMemoryDaySnapshot::new(
-                date,
-                DreamMemoryDayRevision::Missing,
-                Vec::new(),
-            ))
-        })
-    }
-
-    fn write<'a>(
-        &'a self,
-        _scope: &'a MemoryScope,
-        _request: DreamMemoryWriteRequest,
-    ) -> Pin<Box<dyn Future<Output = TalosResult<()>> + Send + 'a>> {
-        Box::pin(async { Ok(()) })
     }
 }
 
@@ -338,7 +313,7 @@ fn provider_params(
         session_artifact_store,
         session_history_reader: Arc::new(EmptyHistory),
         memory_progress_store: Arc::new(MemoryProgress::default()),
-        dream_memory_store: Arc::new(NoopDreamMemoryStore),
+        dream_memory_store: Arc::new(PrivateDreamMemory),
         user_workspace_memory_reader: Arc::new(MissingUserWorkspaceMemory),
         attachment_reader: Arc::new(UnexpectedAttachmentReader),
         rich_input: rich_input(),

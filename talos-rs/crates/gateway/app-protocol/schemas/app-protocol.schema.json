@@ -6742,6 +6742,24 @@
           "properties": {
             "method": {
               "enum": [
+                "session/sideChat"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SessionSideChatRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "session/subagents"
               ],
               "type": "string"
@@ -11127,6 +11145,9 @@
         "session/send": {
           "$ref": "#/definitions/SessionSendResponse"
         },
+        "session/sideChat": {
+          "$ref": "#/definitions/AgentTurnRef"
+        },
         "session/subagents": {
           "$ref": "#/definitions/SessionSubagentsResponse"
         },
@@ -11324,6 +11345,7 @@
         "session/patch",
         "session/rebuildView",
         "session/send",
+        "session/sideChat",
         "session/subagents",
         "skills/list",
         "skills/read",
@@ -20103,6 +20125,53 @@
       ],
       "type": "object"
     },
+    "SessionSideChatRequest": {
+      "additionalProperties": false,
+      "description": "Owner input scoped to one Standard root on the selected Computer.",
+      "properties": {
+        "clientRequestId": {
+          "type": "string"
+        },
+        "input": {
+          "$ref": "#/definitions/AgentUserInput"
+        },
+        "modelSelection": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ModelSelection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "sideId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "userPermissionMode": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UserPermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "clientRequestId",
+        "input",
+        "sessionId"
+      ],
+      "type": "object"
+    },
     "SessionSourceProvider": {
       "description": "Concrete source provider.",
       "enum": [
@@ -20129,6 +20198,16 @@
       "properties": {
         "modelSelection": {
           "$ref": "#/definitions/ModelSelection"
+        },
+        "side": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SideChatInfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "status": {
           "$ref": "#/definitions/SessionSubagentStatus"
@@ -20181,6 +20260,13 @@
         },
         "sessionId": {
           "type": "string"
+        },
+        "sides": {
+          "description": "Only owner-created direct children. The default lists delegated agents.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "required": [
@@ -20256,6 +20342,21 @@
       "required": [
         "nodeId",
         "status"
+      ],
+      "type": "object"
+    },
+    "SideChatInfo": {
+      "properties": {
+        "effectiveMode": {
+          "$ref": "#/definitions/UserPermissionMode"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "effectiveMode",
+        "title"
       ],
       "type": "object"
     },
@@ -25503,6 +25604,9 @@
     "session_send_response": {
       "$ref": "#/definitions/SessionSendResponse"
     },
+    "session_side_chat_response": {
+      "$ref": "#/definitions/AgentTurnRef"
+    },
     "session_subagents_response": {
       "$ref": "#/definitions/SessionSubagentsResponse"
     },
@@ -25746,6 +25850,7 @@
     "session_loop",
     "session_rebuild_view_response",
     "session_send_response",
+    "session_side_chat_response",
     "session_subagents_response",
     "session_update_response",
     "skills_list_response",

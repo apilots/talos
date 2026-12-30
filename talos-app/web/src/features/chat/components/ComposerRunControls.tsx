@@ -67,7 +67,7 @@ export function ComposerRunControls({
       {automationMode}
       <div className="ml-auto flex min-w-0 max-w-full flex-[1_1_14rem] items-center justify-end gap-1 max-sm:basis-28 max-sm:[container-type:inline-size]">
         {!narrow && agentProviderPicker}
-        {!compact && models ? (
+        {models ? (
           <ComposerModelPicker
             disabled={Boolean(disabled || isBusy)}
             models={models}

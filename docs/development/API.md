@@ -69,8 +69,9 @@ finishes. Check the snapshot's outcome and wait again if needed.
 a primary session's descendants, active first. Each entry includes the child
 reference, effective model selection, status and status timestamp. The same
 actor can read child history, active turn and timeline under the parent's
-access checks. Child sessions remain outside ordinary session management
-and direct turn submission.
+access checks. Delegated children remain outside ordinary session management and direct
+turn submission. Set `sides=true` to list only the owner's current Side
+children. Omit it to keep the delegated view. Filtering precedes pagination.
 
 ## Swarm owner controls
 
@@ -100,6 +101,46 @@ an already running runtime without extending its idle deadline.
 A completed Turn can include multiple `sessionInputs` in `session/history`.
 Each pairs its destination message ID with the original message ID and the
 roles of the author and sender. Source Session and account IDs stay private.
+
+## Side chats
+
+Use `session/sideChat` or `POST /v1/sessions/{sessionId}/side-chat` on the
+selected Computer. Only the root owner can submit a question. Send the
+Standard Kernel root `sessionId`, `sideId` (null to create), `clientRequestId`,
+`input` (AgentUserInput) and optional `modelSelection` and `userPermissionMode`.
+The result is the child's `AgentTurnRef` with `sessionId` and `turnId`.
+
+List Sides with `session/subagents` and `sides: true`. Each entry includes
+`modelSelection` and a `side` object with `title` and `effectiveMode`.
+Stop the exact child Turn through `turn/interrupt`.
+
+On creation, omitted settings inherit the root's model, reasoning effort and
+effective permission mode. Later messages keep the Side's own settings.
+Explicit model selections must match the Computer's Kernel catalog.
+The retry identity includes the ordered input and both overrides.
+
+Use the standard input builder for text, skills and files, including images.
+Side runs with the ordinary Kernel tools and shares the parent's checkout.
+Address queue operations and Turn input, including approval responses, to
+the child ID. Delegated children remain under agent control.
+
+The first question requires a running or completed root Turn. Retry a lost
+response with the same request ID and unchanged input and settings. Observe
+the returned child through the existing history, active Turn and timeline APIs. Each
+question reads bounded visible progress. Stop running Sides before clearing
+the root. A clear invalidates its old Side chats.
+
+Submit questions, requests to share and replies to proposals as ordinary
+Side input. The model interprets the owner's intent. It can send a requested
+decision directly and must ask first for its own suggestions. Use
+`send_message` targeting `{"type":"parent"}` when the
+parent is running without pending input and collaboration is enabled.
+Reports retain their canonical path and untrusted-data treatment. The Turn
+reference acknowledges the Side question. Check the tool result for delivery
+to the parent.
+
+For an idle parent, the client can append a Side answer to the existing main
+draft. Only the main composer submits that draft through its usual flow.
 
 ## Compatibility review
 

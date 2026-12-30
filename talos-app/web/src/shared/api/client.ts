@@ -47,6 +47,7 @@ export type TalosWebClient = {
     | "fork"
     | "activity"
     | "activeTurn"
+    | "sideChat"
     | "subagents"
     | "history"
     | "recoverTimeline"

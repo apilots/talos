@@ -159,6 +159,7 @@ fn http_route_spec(
         "session/send" => ("POST", "/v1/sessions/{sessionId}/send", "json"),
         "session/rebuildView" => ("POST", "/v1/sessions/{sessionId}/rebuild-view", "none"),
         "session/active_turn" => ("GET", "/v1/sessions/{sessionId}/active-turn", "none"),
+        "session/sideChat" => ("POST", "/v1/sessions/{sessionId}/side-chat", "json"),
         "session/subagents" => ("GET", "/v1/sessions/{sessionId}/subagents", "queryRest"),
         "session/history" => ("GET", "/v1/sessions/{sessionId}/history", "queryRest"),
         "project/create" => ("POST", "/v1/projects", "json"),
