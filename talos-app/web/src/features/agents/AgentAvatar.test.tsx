@@ -6,12 +6,13 @@ import { useAppStore } from "@/shared/store/app-store";
 import { applyStreamEvent } from "../chat/stream-events";
 import { pendingUserAction, turnCompleted } from "../chat/__tests__/streaming-fixtures";
 import { AgentAvatarEditor } from "./AgentAvatarEditor";
-import { pose, transition } from "./avatar-motion";
+import * as animation from "./avatar-motion";
 import { defaultAgentAvatar } from "./avatar-options";
 import { AgentSidebarRow } from "./AgentSidebarRow";
 import { avatarStatus, memberActivity } from "./agent-status";
 import type { AppProtocol } from "@talos/sdk-core";
 
+const { pose, transition } = animation;
 const agent: AppProtocol.AgentSummary = { activity: null, conversationSessionId: "session-1", agentRef: { nodeId: "computer-1", agentId: "agent-1" }, name: "Agent name", enabled: true, providerKind: "kernel", definitionRevision: 1, system: false, metadata: null, available: true };
 
 afterEach(() => {
@@ -41,6 +42,63 @@ it("follows the pointer across its containing row and resets when the row is lef
   media.matches = true;
   fireEvent(interaction, new MouseEvent("pointermove", { bubbles: true, clientX: 100, clientY: 20 }));
   expect(avatar.getAttribute("style")).toBeNull();
+});
+
+it("layers hover and click reactions over the live sidebar state without swallowing selection", () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("Path2D", class {});
+  vi.stubGlobal("DOMMatrix", class {});
+  const media = { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() };
+  vi.stubGlobal("matchMedia", () => media);
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
+  let current!: animation.Motion;
+  let frame!: animation.Motion;
+  vi.spyOn(animation, "paintAvatar").mockImplementation((_canvas, _appearance, motion) => {
+    current = motion;
+    frame = { ...motion };
+  });
+  const select = vi.fn();
+  const row = (selectedStatus: Parameters<typeof AgentSidebarRow>[0]["selectedStatus"]) =>
+    <AgentSidebarRow agent={agent} active onSelect={select} selectedStatus={selectedStatus} />;
+  const { container, rerender } = render(row("idle"));
+  const canvas = container.querySelector("canvas")!;
+  const click = () => {
+    fireEvent.click(canvas);
+    vi.advanceTimersByTime(80);
+    return frame;
+  };
+  fireEvent.pointerEnter(canvas);
+  vi.advanceTimersByTime(300);
+  fireEvent.pointerLeave(canvas);
+  vi.advanceTimersByTime(500);
+  expect(frame.reaction).toBeUndefined();
+  fireEvent.pointerEnter(canvas);
+  vi.advanceTimersByTime(750);
+  expect(frame.reaction?.action).toBe("tilt");
+  expect(["wink", "nod", "laugh"]).toContain(click().reaction?.action);
+  expect(select).toHaveBeenCalledWith(agent.agentRef);
+  expect(["shake", "hop", "startle"]).toContain(click().reaction?.action);
+  for (const [state, action] of [["thinking", "glance"], ["working", "nod"], ["failed", "shake"]] as const) {
+    rerender(row(state));
+    const base = frame;
+    expect(base.reaction).toBeUndefined();
+    vi.advanceTimersByTime(1200);
+    const reacted = click();
+    expect(reacted).toMatchObject({ state, since: base.since, reaction: { action } });
+    const time = performance.now() / 1000;
+    expect(pose(reacted, time + 0.32)).not.toEqual(pose(base, time + 0.32));
+    expect(pose(reacted, time + 1.5)).toEqual(pose(base, time + 1.5));
+  }
+  rerender(row("completed"));
+  expect(click().action).toBe("hop");
+  expect(frame.reaction).toBeUndefined();
+  media.matches = true;
+  rerender(row("idle"));
+  // Reduced motion paints only once. Inspect the live object after the click.
+  expect(current.still).toBe(true);
+  fireEvent.click(canvas);
+  expect(current.reaction).toBeUndefined();
+  vi.advanceTimersByTime(50);
 });
 
 it("renders accessible thinking, working, and waiting avatar status from live stream state", () => {
@@ -214,4 +272,15 @@ it("keeps both eyes visible through the success hop, blink cycle and reduced mot
       expect(frame.expression.eyes.every(([, height]) => height > 0)).toBe(true);
     }
   }
+});
+
+it("breathes, blinks and looks around without pointer input unless motion is reduced", () => {
+  const idle = transition("idle", 0, 0, false);
+  const frames = Array.from({ length: 160 }, (_, i) => pose(idle, i / 20));
+  expect(frames.some(frame => frame.y > 6)).toBe(true);
+  expect(frames.some(frame => frame.y < -6)).toBe(true);
+  expect(frames.some(frame => frame.blink > 0.8)).toBe(true);
+  expect(frames.some(frame => frame.dx > 10)).toBe(true);
+  const still = transition("idle", 0, 0, true);
+  expect(pose(still, 7)).toEqual(pose(still, 0));
 });
