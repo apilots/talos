@@ -63,7 +63,7 @@ internal fun MessageAttachments(
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                // Keep an explicit preview button available for a retry.
+                // The unresolved placeholder lets the user retry without exposing a file ID.
             } finally {
                 unresolved.remove(file.id)
             }
@@ -82,7 +82,7 @@ internal fun MessageAttachments(
             ) {
                 Icon(Icons.Default.Description, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(file.label(), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(if (file.mimeType.isEmpty()) stringResource(R.string.attach_error) else file.label(), maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }

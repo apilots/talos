@@ -14,9 +14,6 @@ private class WorkRow(
 )
 
 @Serializable
-private class Delegations(val items: List<TeamDelegation>)
-
-@Serializable
 private class Exchange(val items: List<TeamMessage>)
 
 internal abstract class TeamConversations(private val transport: Transport) : TeamGateway {
@@ -41,7 +38,7 @@ internal abstract class TeamConversations(private val transport: Transport) : Te
         return "v1/sessions/${transport.segment(id)}"
     }
 
-    override suspend fun verifyPrimary(member: TeamMember, sessionId: String): Boolean {
+    override suspend fun primaryLastActivity(member: TeamMember, sessionId: String): Long? {
         checked(member)
         if (member.conversationSessionId != sessionId) fail(FORBIDDEN)
         val current = teamMember(member.id)
@@ -52,17 +49,17 @@ internal abstract class TeamConversations(private val transport: Transport) : Te
             transport.get(sessionPath(sessionId)).obj("session")
         } catch (error: TalosException) {
             // A primary may be reserved before its first turn creates any history.
-            if (error.reason == INVALID_RESPONSE && error.code in setOf("sessionNotFound", "resourceNotFound")) return false
+            if (error.reason == INVALID_RESPONSE && error.code in setOf("sessionNotFound", "resourceNotFound")) return null
             throw error
         }
         if (row.required("id") != sessionId || row.required("nodeId") != node ||
             row.required("userId") != transport.userId || row.string("boundAgentId") != member.id ||
             row.required("sessionKind") != "primary" || row.required("providerKind") != member.providerKind ||
             (row["projectId"] != null && row["projectId"] != JsonNull)) fail(FORBIDDEN)
-        return true
+        return (row["lastActivity"] as? JsonPrimitive)?.longOrNull ?: fail()
     }
 
-    override suspend fun sendAgent(member: TeamMember, text: String, requestId: String): String {
+    override suspend fun sendAgentAdmission(member: TeamMember, text: String, requestId: String): Admission {
         checked(member)
         if (text.isBlank() || requestId.isBlank() || !member.enabled || !member.available) fail(INVALID_REQUEST)
         verifyPrimary(member, member.conversationSessionId ?: fail(FORBIDDEN))
@@ -71,11 +68,14 @@ internal abstract class TeamConversations(private val transport: Transport) : Te
             put("clientRequestId", requestId)
             put("text", text)
         })
-        receipt.required("turnId")
-        if (receipt.required("status") !in setOf("pending", "accepted")) fail()
+        val status = when (receipt.required("status")) {
+            "pending" -> AdmissionStatus.PENDING
+            "accepted" -> AdmissionStatus.ACCEPTED
+            else -> fail()
+        }
         val session = receipt.required("sessionId")
         if (!session.validComponent() || member.conversationSessionId?.let { it != session } == true) fail(FORBIDDEN)
-        return session
+        return Admission(receipt.required("turnId"), status)
     }
 
     override suspend fun agentFiles(member: TeamMember, cursor: String?): AttachmentPage {
@@ -122,16 +122,21 @@ internal abstract class TeamConversations(private val transport: Transport) : Te
         return Snapshot(emptyList(), id, waiting, turn?.cancellationRequested == true, false, pendingAction = action)
     }
 
-    override suspend fun delegations(sessionId: String, cancelId: String?): List<TeamDelegation> {
+    override suspend fun delegations(sessionId: String, cancelId: String?): List<TeamDelegation> =
+        delegationSnapshot(sessionId, cancelId).items
+
+    override suspend fun delegationSnapshot(sessionId: String, cancelId: String?): TeamDelegations {
         if (cancelId?.isBlank() == true) fail(INVALID_REQUEST)
         val response = transport.post("${sessionPath(sessionId)}/activity", buildJsonObject {
             put("type", if (cancelId == null) "delegations" else "cancelDelegation")
             if (cancelId != null) put("id", cancelId)
         })
         if (response.required("type") != "delegations") fail()
-        return response.read<Delegations>().items.onEach {
+        val snapshot = response.read<TeamDelegations>()
+        snapshot.items.forEach {
             if (it.id.isBlank() || it.requestId.isBlank() || !it.agentId.validComponent()) fail()
         }
+        return snapshot
     }
 
     override suspend fun exchange(sessionId: String, requestId: String): List<TeamMessage> {

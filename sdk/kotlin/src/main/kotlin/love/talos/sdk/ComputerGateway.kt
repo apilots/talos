@@ -72,11 +72,28 @@ internal class ComputerGateway(
         return active.required("state") == "waitingForInput" && active["cancellationRequested"] != JsonPrimitive(true)
     }
 
+    override suspend fun turnPreview(sessionId: String): TurnPreview {
+        validateSession(sessionId)
+        val current = http.get("v1/sessions/${http.segment(sessionId)}/active-turn").read<Current>()
+        val active = current.activeTurn ?: return TurnPreview.IDLE
+        active.identity.checked(sessionId)
+        return when {
+            active.cancellationRequested || active.state == "cancelling" -> TurnPreview.CANCELLING
+            active.state == "waitingForInput" || active.pendingInput?.string("type") == "userAction" -> TurnPreview.WAITING
+            active.messages.any { row -> row.blocks.any { block ->
+                block.type == "toolCall" && (block.status == "running" || block.status == "queued")
+            } } -> TurnPreview.TOOL
+            else -> TurnPreview.RUNNING
+        }
+    }
+
     override suspend fun snapshot(sessionId: String) = timeline(sessionId).load().snapshot()
 
     override suspend fun olderHistory(sessionId: String, cursor: String) = timeline(sessionId).older(cursor)
 
     override fun observe(sessionId: String) = timeline(sessionId).observe()
+
+    override fun observePrimary(sessionId: String) = timeline(sessionId).observe(keepListening = true)
 
     private fun timeline(sessionId: String): Timeline {
         validateSession(sessionId)

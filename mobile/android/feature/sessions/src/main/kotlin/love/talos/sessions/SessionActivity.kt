@@ -29,6 +29,7 @@ internal class SessionActivity(val gateway: Gateway, val id: String) {
     var open by mutableStateOf<Panel?>(null)
     var modes by mutableStateOf<ModeSnapshot?>(null)
     var policy by mutableStateOf<FollowUpPolicy?>(null)
+    var policyFailureTurn by mutableStateOf<String?>(null)
     var queue by mutableStateOf<List<QueuedInput>?>(null)
     var children by mutableStateOf<List<SessionChild>?>(null)
     val swarm = SwarmStore(gateway, id)

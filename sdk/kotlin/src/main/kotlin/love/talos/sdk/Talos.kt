@@ -43,11 +43,16 @@ interface Gateway : ProjectGateway, AttachmentGateway, ModeGateway, WorkerGatewa
     suspend fun recent(cursor: String? = null): SessionPage
     suspend fun snapshot(sessionId: String): Snapshot
     suspend fun waitingForInput(sessionId: String): Boolean = snapshot(sessionId).waitingForInput
+    suspend fun turnPreview(sessionId: String): TurnPreview =
+        if (waitingForInput(sessionId)) TurnPreview.WAITING else TurnPreview.IDLE
     suspend fun olderHistory(sessionId: String, cursor: String): Snapshot =
         fail(TalosException.Reason.UNAVAILABLE)
 
     /** Starts with history and active state. Subsequent emissions replace the full snapshot. */
     fun observe(sessionId: String): Flow<Snapshot>
+    /** A background return may arrive even when there is no active foreground turn. */
+    fun observePrimary(sessionId: String): Flow<Snapshot> = observe(sessionId)
+    suspend fun interruptRequest(sessionId: String, requestId: String): StopOutcome = stop(sessionId, requestId)
     suspend fun send(sessionId: String, requestId: String, text: String, newSession: Boolean,
                      projectId: String? = null, attachments: List<Attachment> = emptyList(),
                      activation: ModeActivation? = null, options: ProviderOptions? = null,
@@ -81,6 +86,18 @@ data class Snapshot(
     val olderCursor: String? = null,
     val teamReceipts: List<TeamReceipt> = emptyList(),
     val compacting: Boolean = false,
+    val reconnecting: Boolean = false,
+    val primaryCompletion: PrimaryCompletion? = null,
+    val lastEventSeq: Long? = null,
+    val pendingUserAction: Boolean = false,
+)
+
+enum class TurnPreview { IDLE, RUNNING, TOOL, WAITING, CANCELLING }
+
+data class PrimaryCompletion(
+    val turnId: String,
+    val occurredAt: Long,
+    val failed: Boolean,
 )
 
 data class Steering(val messageId: String, val ended: Boolean)

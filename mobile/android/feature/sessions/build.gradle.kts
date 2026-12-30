@@ -1,8 +1,41 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import java.io.DataOutputStream
+
 plugins {
     id("com.android.library")
     kotlin("android")
     kotlin("plugin.compose")
 }
+
+// Pack the shared Web samples once at build time. Cold opening the editor should
+// not allocate thousands of boxed JSON numbers before showing its controls.
+val avatarSources = rootProject.file("../shared/agent-avatar/assets")
+val avatarDirectory = layout.buildDirectory.dir("generated/agentAvatar")
+val prepareAgentAvatar by tasks.registering(Sync::class) {
+    from(avatarSources) { exclude("manifest.json") }
+    into(avatarDirectory)
+    val manifest = avatarSources.resolve("manifest.json")
+    inputs.file(manifest)
+    doLast {
+        val catalog = JsonSlurper().parse(manifest) as Map<*, *>
+        val tracks = catalog["tracks"] as Map<*, *>
+        val output = avatarDirectory.get().asFile
+        output.resolve("avatar.json").writeText(JsonOutput.toJson(catalog.filterKeys { it != "tracks" }))
+        DataOutputStream(output.resolve("motions.bin").outputStream().buffered()).use { stream ->
+            stream.writeInt(tracks.size)
+            for ((name, frames) in tracks) {
+                stream.writeUTF(name as String)
+                stream.writeInt((frames as List<*>).size)
+                for (frame in frames) {
+                    require(frame is List<*> && frame.size == 21)
+                    frame.forEach { stream.writeFloat((it as Number).toFloat()) }
+                }
+            }
+        }
+    }
+}
+tasks.named("preBuild").configure { dependsOn(prepareAgentAvatar) }
 
 android {
     namespace = "love.talos.sessions"
@@ -17,6 +50,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    sourceSets["main"].assets.srcDir(avatarDirectory)
     buildFeatures { compose = true }
 }
 

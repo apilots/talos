@@ -12,12 +12,21 @@ interface TeamGateway {
     suspend fun saveMember(draft: TeamDraft, original: TeamMember? = null): TeamMember = fail(UNAVAILABLE)
     suspend fun deleteMember(member: TeamMember): Unit = fail(UNAVAILABLE)
     suspend fun transferMember(member: TeamMember, target: String?, successor: TeamMember?): Unit = fail(UNAVAILABLE)
-    suspend fun verifyPrimary(member: TeamMember, sessionId: String): Boolean = fail(UNAVAILABLE)
-    suspend fun sendAgent(member: TeamMember, text: String, requestId: String): String = fail(UNAVAILABLE)
+    /** Last activity of the verified Primary, or null when reserved but not yet created. */
+    suspend fun primaryLastActivity(member: TeamMember, sessionId: String): Long? = fail(UNAVAILABLE)
+    suspend fun verifyPrimary(member: TeamMember, sessionId: String): Boolean = primaryLastActivity(member, sessionId) != null
+    suspend fun sendAgentAdmission(member: TeamMember, text: String, requestId: String): Admission = fail(UNAVAILABLE)
+    suspend fun sendAgent(member: TeamMember, text: String, requestId: String): String {
+        val session = member.conversationSessionId ?: fail(INVALID_REQUEST)
+        sendAgentAdmission(member, text, requestId)
+        return session
+    }
     suspend fun agentFiles(member: TeamMember, cursor: String? = null): AttachmentPage = fail(UNAVAILABLE)
     suspend fun agentWork(member: TeamMember): List<SessionSummary> = fail(UNAVAILABLE)
     suspend fun workStatus(member: TeamMember, sessionId: String): Snapshot = fail(UNAVAILABLE)
     suspend fun delegations(sessionId: String, cancelId: String? = null): List<TeamDelegation> = fail(UNAVAILABLE)
+    suspend fun delegationSnapshot(sessionId: String, cancelId: String? = null): TeamDelegations =
+        TeamDelegations(delegations(sessionId, cancelId))
     suspend fun exchange(sessionId: String, requestId: String): List<TeamMessage> = fail(UNAVAILABLE)
 }
 
@@ -34,6 +43,7 @@ data class TeamMetadata(
     internal val avatar: JsonObject,
     internal val modelSelection: JsonObject? = null,
 ) {
+    val material get() = avatar.string("material")
     val color get() = avatar.string("color")
     val shape get() = avatar.string("shape")
     fun options(provider: String, catalog: ProviderCatalog): ProviderOptions {
@@ -76,7 +86,11 @@ data class TeamDraft(
     val imageId: String? = null,
     /** Null preserves existing provider options. A selection with no model restores the default. */
     val selection: ProviderOptions? = null,
+    val material: String? = null,
 )
+
+@Serializable
+data class TeamDelegations(val items: List<TeamDelegation>, val completedIds: List<String> = emptyList())
 
 @Serializable
 data class TeamDelegation(
@@ -179,7 +193,7 @@ internal class ComputerTeams(private val http: Transport) : TeamConversations(ht
         }
         val image = draft.imageId
         if (image != null) {
-            if (draft.color != null || draft.shape != null) fail(INVALID_REQUEST)
+            if (draft.color != null || draft.shape != null || draft.material != null) fail(INVALID_REQUEST)
             val file = ComputerAttachments(http, http.userId).attachment(image)
             if (!file.isImage || file.projectId != null) fail(INVALID_REQUEST)
         }
@@ -193,11 +207,14 @@ internal class ComputerTeams(private val http: Transport) : TeamConversations(ht
             if (image != null) putJsonObject("avatar") {
                 put("type", "image")
                 put("fileId", image)
-            } else if (avatar != null && draft.color == null && draft.shape == null) put("avatar", avatar)
+            } else if (avatar != null && draft.color == null && draft.shape == null && draft.material == null) put("avatar", avatar)
             else putJsonObject("avatar") {
                 put("type", "preset")
-                put("color", draft.color ?: "blue")
-                put("shape", draft.shape ?: "orbit")
+                val existing = original?.metadata
+                put("color", draft.color ?: existing?.color ?: "ink")
+                put("shape", draft.shape ?: existing?.shape ?: "orbit")
+                (draft.material ?: existing?.material?.takeIf { draft.shape == null })
+                    ?.let { put("material", it) }
             }
             if (original == null) {
                 put("teamId", draft.teamId)

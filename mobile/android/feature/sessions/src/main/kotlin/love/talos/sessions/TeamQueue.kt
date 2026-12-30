@@ -8,8 +8,8 @@ import kotlinx.coroutines.*
 import love.talos.sdk.*
 
 internal fun Snapshot?.teamRoute(policy: FollowUpPolicy?): FollowUpRoute? {
-    if (policy == null || this?.activeTurnId == null || cancelling) return null
-    return if (!policy.supportsSteering || waitingForInput || pendingAction != null) FollowUpRoute.QUEUE else policy.route
+    if (policy == null || this?.activeTurnId == null || cancelling || compacting) return null
+    return if (!policy.supportsSteering || awaitingAction) FollowUpRoute.QUEUE else policy.route
 }
 
 // Reuse the session queue panel without subscribing a primary chat to unrelated workspace panels.
@@ -40,6 +40,7 @@ internal fun rememberTeamQueue(
                 } catch (_: TalosException) {
                     null
                 }
+                activity.policyFailureTurn = turn?.takeIf { activity.policy == null }
                 delay(when {
                     turn != null -> 4500L
                     !activity.queue.isNullOrEmpty() -> 2000L

@@ -42,7 +42,7 @@ internal fun teamFailure(activity: TurnActivity?, receipt: TeamReceipt?): TurnFa
 
 internal fun Snapshot.teamQuestion(turn: String, writable: Boolean, draft: String, files: List<Attachment>): String? {
     if (!writable || draft.isNotEmpty() || files.isNotEmpty() || activeTurnId != null || cancelling ||
-        waitingForInput || pendingAction != null || compacting || turn !in completedTurnIds) return null
+        awaitingAction || compacting || turn !in completedTurnIds) return null
     val prompt = messages.singleOrNull { it.turnId == turn && it.isUser } ?: return null
     return prompt.text.takeIf { it.isNotBlank() && prompt.isPlainTextInput && !prompt.isSubagentReport &&
         prompt.steering == null && prompt.attachments.isEmpty() }

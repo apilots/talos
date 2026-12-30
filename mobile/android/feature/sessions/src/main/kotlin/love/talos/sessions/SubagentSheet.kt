@@ -37,9 +37,11 @@ fun SubagentIcon(modifier: Modifier = Modifier) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun WorkersSheet(
-    title: String, onDismiss: () -> Unit, back: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit,
+    title: String, onDismiss: () -> Unit, back: (() -> Unit)? = null,
+    modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit,
 ) {
     ModalBottomSheet(
+        modifier = modifier,
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = TalosColors.panel,

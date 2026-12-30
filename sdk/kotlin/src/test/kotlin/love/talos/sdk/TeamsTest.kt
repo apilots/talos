@@ -14,7 +14,7 @@ class TeamsTest {
         "providerKind":"kernel","enabled":true,"available":true,"system":false,"definitionRevision":2,
         "activity":{"lastActivityAt":1700000000},
         "conversationSessionId":"primary","metadata":{"agentRef":$ref,"metadataRevision":4,
-        "avatar":{"type":"preset","shape":"orbit","color":"blue"},"modelSelection":{"modelRef":{"id":"m","provider":"x"}}}}"""
+        "avatar":{"type":"preset","shape":"orbit","color":"blue","material":"plush"},"modelSelection":{"modelRef":{"id":"m","provider":"x"}}}}"""
     private val profile = """{"summary":$summary,"definition":{"agentId":"ada","providerKind":"kernel",
         "conversationSessionId":"primary","description":"Review"}}"""
     private val work = """{"id":"w","userId":"user","nodeId":"mac","title":"Check","lastActivity":2,
@@ -40,8 +40,27 @@ class TeamsTest {
         assertEquals("2", body["expectedDefinitionRevision"].toString())
         assertEquals("m", body.obj("modelSelection").obj("modelRef").required("id"))
         assertFalse("providerKind" in body)
+        assertEquals("plush", member.metadata?.material)
+        assertEquals("plush", body.obj("avatar").required("material"))
+        success(profile)
+        gateway.saveMember(TeamDraft("ada", "research", "Ada", shape = "screen", color = "ink", material = "matrix"), member)
+        assertEquals(decode<JsonObject>("""{"type":"preset","shape":"screen","color":"ink","material":"matrix"}"""),
+            decode<JsonObject>(server.takeRequest().body.readUtf8()).obj("avatar"))
+        success(profile)
+        gateway.saveMember(TeamDraft("ada", "research", "Ada", shape = "redPanda", color = "ink"), member)
+        assertFalse("material" in decode<JsonObject>(server.takeRequest().body.readUtf8()).obj("avatar"))
+        success(profile)
+        gateway.saveMember(TeamDraft("ada", "research", "Ada", shape = "orbit", color = "ink"), member)
+        assertFalse("material" in decode<JsonObject>(server.takeRequest().body.readUtf8()).obj("avatar"))
         success("""{"data":[${summary.replace("mac", "foreign")}]}""")
         assertEquals(TalosException.Reason.FORBIDDEN, assertFailsWith<TalosException> { gateway.teamMembers() }.reason)
+    }
+
+    @Test fun delegationCompletionRequiresExplicitIds() = runBlocking {
+        success("""{"type":"delegations","items":[],"completedIds":["completed"]}""")
+        assertEquals(listOf("completed"), gateway.delegationSnapshot("primary").completedIds)
+        success("""{"type":"delegations","items":[]}""")
+        assertTrue(gateway.delegationSnapshot("primary", "cancelled").completedIds.isEmpty())
     }
 
     @Test fun reservedPrimaryAllowsFirstContactButRejectsWorkSession() = runBlocking {
@@ -53,6 +72,9 @@ class TeamsTest {
         assertEquals("/v1/agents/ada?nodeId=mac", server.takeRequest().path)
         assertEquals("/v1/sessions/primary", server.takeRequest().path)
         assertEquals("/v1/agents/ada/send", server.takeRequest().path)
+        success(profile)
+        success(primary)
+        assertEquals(123L, gateway.primaryLastActivity(member, "primary"))
         success(profile)
         success("""{"session":${work.replace("\"w\"", "\"primary\"")}}""")
         assertEquals(TalosException.Reason.FORBIDDEN, assertFailsWith<TalosException> {
@@ -78,7 +100,7 @@ class TeamsTest {
     }
 
     private val primary = """{"session":{"id":"primary","userId":"user","nodeId":"mac","title":"Chat",
-        "sessionKind":"primary","boundAgentId":"ada","providerKind":"kernel",
+        "sessionKind":"primary","boundAgentId":"ada","providerKind":"kernel","lastActivity":123,
         "modelSelection":{"modelRef":{"provider":"x","id":"m"}}}}"""
     private val image = """{"fileId":"photo","scope":{"type":"personal"},"originalFilename":"photo.png",
         "mimeType":"image/png","sizeBytes":3}"""
@@ -173,22 +195,43 @@ class TeamsTest {
         }
     }
 
+    @Test fun primaryOutcomesMatchSharedCases() {
+        val source = checkNotNull(javaClass.getResource("/primary-outcomes.json"))
+        val identity = """{"sessionId":"s","turnId":"t"}"""
+        for (case in decode<List<JsonObject>>(source.readText())) {
+            val data = case.getValue("notice")
+            val notices = if (data == JsonNull) "[]" else """[{"eventId":"e","event":{"type":"systemNotice",
+                "data":{"identity":$identity,"notice":{"content":{"type":"primaryOutcome","data":$data}}}}}]"""
+            val history = """{"data":[{"identity":$identity,"completedEventSeq":2,"completedAt":123,
+                "result":{"status":${case["status"]},"result":{"messages":[]}},"notices":$notices}]}"""
+            val state = assertNotNull(Projection.combine("s", decode(history), Current(lastCompletedEventSeq = 2)))
+            val expected = when (case.required("expected")) {
+                "quiet" -> null
+                "completed" -> PrimaryCompletion("t", 123, false)
+                "failed" -> PrimaryCompletion("t", 123, true)
+                else -> error("Unknown Primary outcome")
+            }
+            assertEquals(expected, state.snapshot().primaryCompletion, case.required("name"))
+            assertEquals(case.string("publicText"), state.snapshot().teamReceipts.singleOrNull()?.text, case.required("name"))
+        }
+    }
+
     @Test fun historyTrustsOnlyPrimaryOutcomesMatchingTheirTurn() {
         val notice = """{"eventId":"e","eventSeq":2,"event":{"type":"systemNotice","data":{
             "identity":{"sessionId":"s","turnId":"t"},"occurredAt":1700000000,
             "notice":{"content":{"type":"primaryOutcome","data":{
-            "kind":"handoff","agentIds":["peer"],"requestId":"r","fileIds":["f"],"text":"hidden"}}}}}}"""
+            "kind":"handoff","agentIds":["peer"],"requestId":"r","fileIds":["f"],"text":"Accepted"}}}}}}"""
         val history = """{"data":[{"identity":{"sessionId":"s","turnId":"t"},"completedEventSeq":2,
             "result":{"status":"completed","result":{"messages":[]}},"notices":[
             {"eventId":"ignore","event":{"type":"agent","data":{}}},$notice]}]}"""
         val page = assertNotNull(Projection.combine("s", decode(history), Current(lastCompletedEventSeq = 2))).snapshot()
-        val receipt = TeamReceipt("e", "t", "r", "handoff", listOf("peer"), listOf("f"), null, 1700000000.0)
+        val receipt = TeamReceipt("e", "t", "r", "handoff", listOf("peer"), listOf("f"), "Accepted", 1700000000.0, messageId = "primary-outcome:t:2")
         assertEquals(listOf(receipt), page.teamReceipts)
         val latest = Snapshot(emptyList(), null, false, false, false, setOf("later"), olderCursor = "older")
         val merged = assertNotNull(latest.prependingHistory(page, "older"))
         assertEquals(listOf(receipt), latest.preservingHistory(merged).teamReceipts)
         val error = """{"code":"invalidRequest","message":"ACP Agent operation failed"}"""
-        val failed = notice.replace("handoff", "failed").replace("\"text\":\"hidden\"", "\"error\":$error")
+        val failed = notice.replace("handoff", "failed").replace("\"text\":\"Accepted\"", "\"error\":$error")
         assertEquals(TurnFailureReason.ACP_OPERATION,
             Identity("s", "t").receipts(listOf(decode(failed))).single().failureReason)
         val raw = decode<JsonObject>(notice)
@@ -210,7 +253,7 @@ class TeamsTest {
             assertFailsWith<TalosException> { gateway.saveMember(draft, member) }.reason)
         assertEquals("GET", server.takeRequest().method)
         success(file)
-        success(profile.replace(""""type":"preset","shape":"orbit","color":"blue"""", """"type":"image","fileId":"img""""))
+        success(profile.replace(""""type":"preset","shape":"orbit","color":"blue","material":"plush"""", """"type":"image","fileId":"img""""))
         assertEquals("img", gateway.saveMember(draft, member).metadata?.imageId)
         assertEquals("/v1/files/img", server.takeRequest().path)
         val avatar = decode<JsonObject>(server.takeRequest().body.readUtf8()).obj("avatar")

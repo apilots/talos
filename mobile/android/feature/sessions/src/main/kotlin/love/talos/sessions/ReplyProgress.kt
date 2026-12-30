@@ -9,8 +9,7 @@ internal data class TeamSubmission(val draft: Draft, val previousTurns: Set<Stri
     fun published(snapshot: Snapshot): Boolean {
         val turn = draft.acceptedTurn
         if (turn != null && turn in snapshot.completedTurnIds) return true
-        // Text-only sendAgent returns a session ID. Match only a new primary
-        // prompt, never an older identical question, queue item or steering event.
+        // Before admission, only a new matching prompt can replace the echo.
         return snapshot.messages.any { message ->
             message.isUser && message.steering == null && message.turnId !in previousTurns &&
                 if (turn != null) message.turnId == turn && (message.text.isNotBlank() || message.attachments.isNotEmpty())
@@ -21,7 +20,7 @@ internal data class TeamSubmission(val draft: Draft, val previousTurns: Set<Stri
 
 internal fun Snapshot.awaitingReply(): Boolean {
     val turn = activeTurnId ?: return false
-    if (waitingForInput || pendingAction != null || cancelling || compacting ||
+    if (awaitingAction || cancelling || compacting ||
         teamReceipts.any { it.turnId == turn }) return false
     return messages.none { message ->
         message.turnId == turn && !message.isUser && !message.isNotice && !message.isSubagentReport &&

@@ -37,10 +37,12 @@ class TeamTranscriptTest {
         val first = TeamReceipt("e", "t", "r", "handoff", listOf("me", "", "peer", "peer"), listOf("f"), null, null)
         val snapshot = Snapshot(emptyList(), null, false, false, false, teamReceipts = listOf(
             first, first.copy(kind = "reply", text = "@other", agentIds = listOf("other")),
-            first.copy(kind = "activity", turnId = "later", agentIds = listOf("peer", "another")),
-            first.copy(id = "next", turnId = "later", requestId = "second", agentIds = listOf("peer")),
+            first.copy(kind = "activity", turnId = "later", fileIds = emptyList(), agentIds = listOf("peer", "another")),
+            first.copy(id = "next", turnId = "later", fileIds = emptyList(), requestId = "second", agentIds = listOf("peer")),
             first.copy(requestId = "", agentIds = listOf("other")),
         ))
+        assertEquals(mapOf("r" to "e"), listOf(first).handoffs())
+        assertEquals(mapOf("second" to "next"), snapshot.teamReceipts.handoffs())
         val links = snapshot.teamLinks("me")
         assertEquals(listOf("r" to "peer", "r" to "another", "second" to "peer"),
             links.flatMap { it.contacts }.map { it.request to it.peer })
@@ -49,6 +51,62 @@ class TeamTranscriptTest {
         assertTrue(contact.includes(TeamMessage("peer", "me", "reply")))
         assertTrue(contact.includes(TeamMessage("me", "peer", "question")))
         assertFalse(contact.includes(TeamMessage("peer", "another", "private")))
+    }
+
+    @Test fun publicAcknowledgementAndDeliveryUseSeparateTurnsAndSurviveAnInPlaceUpdate() {
+        val ack = TeamReceipt("ack", "a", "work", "handoff", listOf("peer"), emptyList(), "Checking", null,
+            messageId = "published")
+        val reply = ack.copy(id = "done", turnId = "b", kind = "reply", messageId = "primary-outcome:b:2",
+            text = "Done", fileIds = listOf("file", "file", ""))
+        val page = Snapshot(emptyList(), "a", false, false, false, teamReceipts = listOf(ack))
+        assertNull(page.primaryState().activeTurnId)
+        assertEquals(listOf("Checking"), page.teamMessages().map { it.text })
+        val inPlace = page.copy(teamReceipts = listOf(ack.copy(kind = "activity", text = null)))
+        assertEquals("Checking", inPlace.primaryHistory(page).teamMessages().single().text)
+        assertTrue(inPlace.copy(historyGeneration = 2).primaryHistory(page).teamMessages().isEmpty())
+        val updated = page.copy(teamReceipts = listOf(ack.copy(kind = "activity"), reply, reply),
+            completedTurnIds = setOf("a", "b"))
+        assertEquals(listOf("Checking", "Done"), updated.teamMessages().map { it.text })
+        assertEquals(listOf("file"), updated.teamLinks("me").flatMap { it.files }.map { it.id })
+        assertTrue(updated.teamReceipts.handoffs().isEmpty())
+        val rows = listOf(Message("1:a:published", "a", false, "Checking now"), Message("other", "b", false, "Done"))
+        assertEquals(rows, updated.copy(messages = rows).teamMessages())
+        assertEquals(listOf("Checking"), page.copy(teamReceipts = listOf(ack.copy(kind = "stopped"))).teamMessages().map { it.text })
+    }
+
+    @Test fun lateReturnKeepsForegroundAndNeverMatchesANewSubmission() {
+        val row = Message("q", "new", true, "Check again")
+        val active = Snapshot(listOf(row), "new", false, false, false)
+        val reply = TeamReceipt("reply", "old", "r", "reply", emptyList(), emptyList(), "Ready", null)
+        val tail = Snapshot(emptyList(), null, false, false, false, setOf("old"), teamReceipts = listOf(reply))
+        val pending = TeamSubmission(Draft(row.text, acceptedTurn = "new"), emptySet())
+        assertFalse(pending.published(tail))
+        val next = tail.primaryHistory(active)
+        assertTrue(next.awaitingReply())
+        assertEquals(listOf("Ready", row.text), next.teamMessages().map { it.text })
+        assertEquals("new", next.stopTarget(pending))
+        assertNull(next.stopTarget(pending.copy(draft = Draft(row.text))))
+        assertNull(next.copy(cancelling = true).stopTarget(null))
+        assertNull(next.copy(reconnecting = true).stopTarget(null))
+        val handoff = reply.copy(turnId = "new", kind = "handoff")
+        assertEquals(mapOf("r" to row.text), active.copy(teamReceipts = listOf(handoff)).requestTitles())
+        assertEquals(mapOf("r" to "Ready"), tail.copy(teamReceipts = listOf(handoff)).requestTitles())
+        assertNull(next.copy(pendingUserAction = true).stopTarget(null))
+        assertNull(next.copy(activeTurnId = " ").stopTarget(null))
+        assertNull(tail.copy(completedTurnIds = setOf("old", "new")).primaryHistory(active).activeTurnId)
+    }
+
+    @Test fun requestGroupsKeepBranchesDistinctAndIncludeHandoffsBeforeTheFirstPoll() {
+        val branch = TeamDelegation("one", "r", "peer", false)
+        val second = branch.copy(id = "delegation-456789", queued = true)
+        val other = branch.copy(id = "three", requestId = "another")
+        val groups = listOf(branch, other, second).requestGroups(setOf("r", "pending"))
+        assertEquals(listOf(branch, second), groups["r"])
+        assertEquals("Alex · 456789", second.label("Alex", groups.getValue("r")))
+        assertEquals("Alex · 560_1", second.copy(id = "agent_560_1").label("Alex", groups.getValue("r")))
+        assertEquals("Alex", other.label("Alex", groups.getValue("another")))
+        assertEquals(listOf(other), groups["another"])
+        assertTrue(groups.getValue("pending").isEmpty())
     }
 
     @Test fun explicitFailureShowsOneSpecificReasonAndHandoffAloneNeverFails() {
@@ -112,6 +170,8 @@ class TeamTranscriptTest {
         assertNull(running.teamRoute(null))
         assertNull(running.copy(activeTurnId = null).teamRoute(steer))
         assertNull(running.copy(cancelling = true).teamRoute(steer))
+        assertNull(running.copy(compacting = true).teamRoute(steer))
+        assertEquals(FollowUpRoute.QUEUE, running.copy(pendingUserAction = true).teamRoute(steer))
         assertEquals(FollowUpRoute.QUEUE, running.copy(waitingForInput = true).teamRoute(steer))
         assertEquals(FollowUpRoute.QUEUE, running.teamRoute(steer.copy(supportsSteering = false)))
         assertEquals(FollowUpRoute.QUEUE, running.teamRoute(steer.copy(route = FollowUpRoute.QUEUE)))

@@ -48,20 +48,34 @@ class WorkspaceScreenTest {
         }
     }
 
-    @Test
-    fun teamReplyProgressFollowsAdmissionAndServerHistory() {
-        val member = TeamMember(TeamRef("mac", "a"), "Nova", "ops", "leader", true, true, false, "kernel", 1, "primary")
+    private fun showTeam(
+        updates: MutableStateFlow<Snapshot>, offlineFirst: Boolean = false,
+        interrupt: (String) -> StopOutcome = { error("unused") },
+    ): androidx.compose.ui.focus.FocusManager {
+        val member = TeamMember(TeamRef("mac", "a"), "小云", "ops", "leader", true, true, false, "kernel", 1, "primary")
         val route = TeamChatRoute(member)
-        val question = "Can we ship the release?"
-        val history = listOf(Message("q", "first", true, "How did the tests go?"),
-            Message("a", "first", false, "All **33 tests** passed. The release notes are ready."))
-        val updates = MutableStateFlow(Snapshot(history, null, false, false, false, completedTurnIds = setOf("first")))
         val gateway = object : WorkspaceTestGateway() {
-            override suspend fun verifyPrimary(member: TeamMember, sessionId: String) = true
+            override suspend fun interruptRequest(sessionId: String, requestId: String) = interrupt(requestId)
+            var firstRead = offlineFirst
+            var firstStatus = offlineFirst
+            override suspend fun verifyPrimary(member: TeamMember, sessionId: String): Boolean {
+                if (!firstRead) return true
+                firstRead = false
+                throw TalosException(TalosException.Reason.NETWORK)
+            }
+            override suspend fun agentWork(member: TeamMember) =
+                listOf(SessionSummary("task", "Morning orders", 1, true, "kernel"))
+            override suspend fun workStatus(member: TeamMember, sessionId: String): Snapshot {
+                if (!firstStatus) return updates.value
+                firstStatus = false
+                throw TalosException(TalosException.Reason.UNAVAILABLE)
+            }
             override fun observe(sessionId: String) = updates
+            override suspend fun delegationSnapshot(sessionId: String, cancelId: String?) = TeamDelegations(emptyList())
             override suspend fun queuedInputs(sessionId: String) = emptyList<QueuedInput>()
             override suspend fun followUpPolicy(provider: String) = FollowUpPolicy(FollowUpRoute.QUEUE, false)
-            override suspend fun sendAgent(member: TeamMember, text: String, requestId: String) = "primary"
+            override suspend fun sendAgentAdmission(member: TeamMember, text: String, requestId: String) =
+                Admission("next", AdmissionStatus.ACCEPTED)
         }
         lateinit var focus: androidx.compose.ui.focus.FocusManager
         compose.setContent {
@@ -75,11 +89,104 @@ class WorkspaceScreenTest {
                 }
             }
         }
+        compose.waitForIdle()
+        return focus
+    }
+
+    @Test
+    fun firstLoadAndWorkDetailsRecoverWithoutManualRetry() {
+        val message = Message("a", "turn", false, "Connection restored")
+        showTeam(MutableStateFlow(Snapshot(listOf(message), null, false, false, false)), offlineFirst = true)
+        label(R.string.worker_retry).assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(5200)
+        compose.onNodeWithText(message.text).assertIsDisplayed()
+        compose.onNodeWithContentDescription(context.getString(R.string.chat_more)).performClick()
+        compose.onNodeWithText(context.getString(R.string.team_work)).performClick()
+        compose.onNodeWithText("Morning orders").performClick()
+        label(R.string.worker_retry).assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(5200)
+        label(R.string.worker_retry).assertDoesNotExist()
+        label(R.string.team_idle).assertIsDisplayed()
+    }
+
+    @Test
+    fun failedStopKeepsRequestUntilExplicitRetry() {
+        val receipt = TeamReceipt("notice", "turn", "order", "handoff", emptyList(), emptyList(), "Checking", null)
+        val updates = MutableStateFlow(Snapshot(emptyList(), null, false, false, false,
+            completedTurnIds = setOf("turn"), teamReceipts = listOf(receipt)))
+        val requests = mutableListOf<String>()
+        showTeam(updates) { request ->
+            requests.add(request)
+            if (requests.size == 1) throw TalosException(TalosException.Reason.NETWORK)
+            updates.value = updates.value.copy(teamReceipts = listOf(receipt.copy(kind = "stopped")))
+            StopOutcome.CANCELLED
+        }
+        compose.onNodeWithContentDescription(context.getString(R.string.chat_more)).performClick()
+        compose.onNodeWithText(context.getString(R.string.team_collaboration)).performClick()
+        fun stop() {
+            label(R.string.team_stop_request).performClick()
+            compose.onNode(hasText(context.getString(R.string.team_stop_request)) and
+                hasClickAction() and hasAnyAncestor(hasAnyDescendant(
+                    hasText(context.getString(R.string.team_stop_request_detail, "Checking"))
+                ))).performClick()
+        }
+        stop()
+        label(R.string.team_action_failed).assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(5200)
+        assertEquals(listOf("order"), requests)
+        stop()
+        label(R.string.team_action_failed).assertDoesNotExist()
+        label(R.string.team_stop_request).assertDoesNotExist()
+        assertEquals(listOf("order", "order"), requests)
+    }
+
+    @Test
+    fun handoffAllowsAnotherQuestionAndShowsBothRepliesOnce() {
+        val question = Message("q", "order", true, "核对今天的订单，上午 18 单，下午 24 单。")
+        val ack = TeamReceipt("ack", "order", "a", "handoff", emptyList(), emptyList(),
+            "我正在核对两批订单，稍后把合计发到这里。", null)
+        val updates = MutableStateFlow(Snapshot(listOf(question), null, false, false, false,
+            completedTurnIds = setOf("order"), teamReceipts = listOf(ack)))
+        val focus = showTeam(updates)
+        compose.onNodeWithText(checkNotNull(ack.text)).assertIsDisplayed()
+        compose.onNodeWithContentDescription(context.getString(R.string.chat_stop)).assertDoesNotExist()
+        val text = "怎么称呼你？"
+        compose.onNode(hasSetTextAction()).performTextInput(text)
+        compose.onNodeWithContentDescription(context.getString(R.string.chat_send)).performClick()
+        compose.runOnIdle {
+            focus.clearFocus()
+            updates.value = updates.value.copy(messages = listOf(question, Message("follow", "next", true, text)),
+                completedTurnIds = setOf("order", "next", "return"), teamReceipts = listOf(ack,
+                    ack.copy(id = "direct", turnId = "next", requestId = "b", kind = "reply", text = "叫我小云就好。"),
+                    ack.copy(id = "result", turnId = "return", kind = "reply",
+                        text = "核对完成。上午 18 单，下午 24 单，今天共 42 单。")))
+        }
+        for (row in updates.value.teamReceipts) {
+            compose.onAllNodesWithText(checkNotNull(row.text)).assertCountEquals(1)
+        }
+        compose.onNodeWithContentDescription(context.getString(R.string.chat_thinking)).assertDoesNotExist()
+        compose.onNodeWithContentDescription(context.getString(R.string.chat_stop)).assertDoesNotExist()
+    }
+
+    @Test
+    fun teamReplyProgressFollowsAdmissionAndServerHistory() {
+        val question = "Can we ship the release?"
+        val history = listOf(Message("q", "first", true, "How did the tests go?"),
+            Message("a", "first", false, "All **33 tests** passed. The release notes are ready."))
+        val updates = MutableStateFlow(Snapshot(history, null, false, false, false, completedTurnIds = setOf("first")))
+        val focus = showTeam(updates)
         val send = compose.onNodeWithContentDescription(context.getString(R.string.chat_send))
         val stop = compose.onNodeWithContentDescription(context.getString(R.string.chat_stop))
         val thinking = context.getString(R.string.chat_thinking)
         compose.onNode(hasSetTextAction()).performTextInput(question)
         send.performClick()
+        compose.onAllNodesWithText(question).assertCountEquals(1)
+        compose.onNodeWithContentDescription(thinking).assertIsDisplayed()
+        stop.assertDoesNotExist()
+        val late = TeamReceipt("receipt", "return", "old", "reply", emptyList(), emptyList(), "Previous result", null)
+        compose.runOnIdle {
+            updates.value = updates.value.copy(teamReceipts = listOf(late), completedTurnIds = setOf("first", "return"))
+        }
         compose.onAllNodesWithText(question).assertCountEquals(1)
         compose.onNodeWithContentDescription(thinking).assertIsDisplayed()
         stop.assertDoesNotExist()
@@ -97,7 +204,7 @@ class WorkspaceScreenTest {
         compose.runOnIdle { focus.clearFocus() }
         stop.assertIsDisplayed()
         compose.runOnIdle {
-            updates.value = updates.value.copy(messages = active + Message("reply", "next", false, "Ready to ship."),
+            updates.value = updates.value.copy(teamReceipts = emptyList(), messages = active + Message("reply", "next", false, "Ready to ship."),
                 activeTurnId = null, completedTurnIds = setOf("first", "next"))
         }
         compose.onNodeWithText("Ready to ship.").assertIsDisplayed()
@@ -159,7 +266,7 @@ class WorkspaceScreenTest {
             override suspend fun teams() = listOf(AgentTeam("ops", "mac", "Operations", false))
             override suspend fun teamMembers(teamId: String?) = listOf(member, lead)
             override suspend fun teamMember(id: String) = member.copy(definitionRevision = 2, description = "Old description")
-            override suspend fun verifyPrimary(member: TeamMember, sessionId: String) = sessionId == "lead"
+            override suspend fun primaryLastActivity(member: TeamMember, sessionId: String) = 10L.takeIf { sessionId == "lead" }
             override suspend fun waitingForInput(sessionId: String): Boolean {
                 assertEquals("lead", sessionId)
                 return true
@@ -198,6 +305,33 @@ class WorkspaceScreenTest {
         compose.onNodeWithContentDescription(context.getString(R.string.chat_back)).performClick()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Spare"))
         label(R.string.pref_offline).assertIsDisplayed()
+    }
+
+    @Test
+    fun avatarPreviewIsTemporaryAndEditingUsesTheSharedCatalog() {
+        val gateway = object : WorkspaceTestGateway() {}
+        val original = TeamDraft("ada", "team")
+        var draft by mutableStateOf(original)
+        compose.setContent {
+            TalosTheme { TeamAvatarEditor(gateway, null, draft) { draft = it } }
+        }
+        label(R.string.avatar_choose).performClick()
+        compose.waitUntil(5000) {
+            compose.onAllNodesWithTag("teams.avatar.state.idle").fetchSemanticsNodes().isNotEmpty()
+        }
+        fun option(name: String) = compose.onNodeWithTag("teams.avatar.$name")
+        option("state.thinking").performScrollTo().performClick()
+        option("state.thinking").assertIsSelected()
+        compose.runOnIdle { assertEquals(original, draft) }
+        option("preview").performScrollTo().performClick()
+        option("state.idle").assertDoesNotExist()
+        option("featured.screen").performScrollTo().performClick()
+        option("material.matrix").assertIsSelected()
+        option("color.mint").performScrollTo().assertIsSelected()
+        option("done").performClick()
+        compose.runOnIdle {
+            assertEquals(original.copy(shape = "screen", color = "mint", material = "matrix"), draft)
+        }
     }
 
     @Test

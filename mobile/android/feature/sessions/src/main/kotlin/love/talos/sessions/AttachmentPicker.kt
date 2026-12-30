@@ -37,7 +37,7 @@ import java.io.File
 import java.io.IOException
 
 private const val MAX_FILE_BYTES = 20 * 1024 * 1024
-private class TooLarge : IOException()
+internal class TooLarge : IOException()
 
 internal class UploadQueue {
     val pending = mutableStateListOf<Uri>()
@@ -49,7 +49,7 @@ internal class UploadQueue {
     }
 }
 
-private fun Context.readFile(uri: Uri): Pair<String, ByteArray> {
+internal fun Context.readFile(uri: Uri, limit: Int = MAX_FILE_BYTES): Pair<String, ByteArray> {
     // Picker URIs are opaque. Do not accept file:// paths supplied by a third-party provider.
     if (uri.scheme != "content") throw IOException()
     val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
@@ -61,7 +61,7 @@ private fun Context.readFile(uri: Uri): Pair<String, ByteArray> {
         while (true) {
             val count = input.read(buffer)
             if (count < 0) break
-            if (count == 0 || count > MAX_FILE_BYTES - bytes.size()) throw TooLarge()
+            if (count == 0 || count > limit - bytes.size()) throw TooLarge()
             bytes.write(buffer, 0, count)
         }
     } ?: throw IOException()
@@ -74,7 +74,7 @@ private fun Context.readFile(uri: Uri): Pair<String, ByteArray> {
         try {
             bytes.reset()
             if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 90, bytes)) throw IOException()
-            if (bytes.size() > MAX_FILE_BYTES) throw TooLarge()
+            if (bytes.size() > limit) throw TooLarge()
             return name.substringBeforeLast('.') + ".jpg" to bytes.toByteArray()
         } finally {
             bitmap.recycle()

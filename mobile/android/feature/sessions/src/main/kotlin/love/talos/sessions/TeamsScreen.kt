@@ -27,6 +27,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -86,13 +89,19 @@ private class TeamDirectory(val id: String, val access: TeamAccess) {
 
     @Composable
     fun LoadPreview(member: TeamMember, includeProfile: Boolean) {
-        LaunchedEffect(this, member, revision, includeProfile, loading) {
+        val owner = LocalLifecycleOwner.current
+        LaunchedEffect(this, member, revision, includeProfile, loading, owner) {
             if (loading) return@LaunchedEffect
-            val existing = previews[member.agentRef]
-            if (existing != null && (!includeProfile || existing.hasProfile)) return@LaunchedEffect
-            val preview = reads.withPermit { gateway.memberPreview(member, includeProfile) }
-            ensureActive()
-            previews[member.agentRef] = preview
+            owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                do {
+                    val preview = reads.withPermit {
+                        gateway.memberPreview(member, includeProfile, previews[member.agentRef])
+                    }
+                    ensureActive()
+                    previews[member.agentRef] = preview
+                    delay(member.previewDelayMillis(preview.status) ?: break)
+                } while (isActive)
+            }
         }
     }
 
@@ -115,7 +124,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.directoryRows(
             for (member in rows) if (member.conversationSessionId != null && (term.isEmpty() || !matches(member, term))) {
                 key(member.agentRef) { LoadPreview(member, false) }
             }
-            TeamSummary(gateway, row, rows, rows.any { previews[it.agentRef]?.waiting == true }, !loading) {
+            TeamSummary(gateway, row, rows, previews, !loading) {
                 open(row.teamId)
             }
         }
@@ -128,9 +137,17 @@ private fun androidx.compose.foundation.lazy.LazyListScope.directoryRows(
 
 private data class TeamSelection(val directory: TeamDirectory, val teamId: String? = null, val member: TeamMember? = null)
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TeamsScreen(
+    sources: List<TeamSource>, combined: Boolean, query: String, onBack: () -> Unit,
+    directoryShell: @Composable (@Composable () -> Unit) -> Unit,
+) {
+    AvatarHostScope { TeamsContent(sources, combined, query, onBack, directoryShell) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TeamsContent(
     sources: List<TeamSource>, combined: Boolean, query: String, onBack: () -> Unit,
     directoryShell: @Composable (@Composable () -> Unit) -> Unit,
 ) {
@@ -306,13 +323,15 @@ private fun TeamMemberRow(
     open: () -> Unit, edit: ((TeamAction) -> Unit)?,
 ) {
     var menu by remember { mutableStateOf(false) }
-    val waiting = summary?.waiting == true
+    val activity = member.avatarStatus(summary?.status ?: AgentStatus.IDLE)
+    val waiting = activity == AgentStatus.WAITING
     val preview = summary?.reply?.takeIf { it.isNotBlank() }
         ?: (summary?.description ?: member.description).ifBlank { stringResource(R.string.team_no_messages) }
     val status = when {
         waiting -> stringResource(R.string.team_waiting)
         !member.enabled -> stringResource(R.string.team_disabled)
         !member.available -> stringResource(R.string.team_unavailable)
+        activity != AgentStatus.IDLE -> stringResource(activity.label)
         else -> null
     }
     val stacked = LocalConfiguration.current.let { it.screenWidthDp / it.fontScale < 340 }
@@ -323,7 +342,7 @@ private fun TeamMemberRow(
     Row(Modifier.fillMaxWidth().heightIn(min = 74.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).clickable(enabled = enabled, onClick = open).padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TeamAvatar(gateway, member.metadata, 50.dp)
+            TeamAvatar(gateway, member.metadata, 50.dp, activity)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {

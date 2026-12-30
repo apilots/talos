@@ -33,6 +33,9 @@
     <string name="team_no_work">No work yet</string>
     <string name="team_collaboration">Collaboration</string>
     <string name="team_no_collaboration">No active delegations</string>
+    <string name="team_request">Request %1$s</string>
+    <string name="team_stop_request">Stop request</string>
+    <string name="team_stop_request_detail">Stop all work for request %1$s?</string>
     <string name="team_cancel">Cancel delegation</string>
     <string name="team_exchange">Exchange</string>
     <string name="team_empty_exchange">No messages yet</string>

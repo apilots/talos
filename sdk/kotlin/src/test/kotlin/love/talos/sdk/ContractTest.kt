@@ -1,5 +1,6 @@
 package love.talos.sdk
 
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
@@ -160,6 +161,17 @@ class ContractTest {
         val turn = """{"identity":$identity,"state":"waitingForInput","cancellationRequested":false}"""
         success("""{"activeTurn":$turn}""")
         assertTrue(gateway.waitingForInput("demo-session"))
+        success(running)
+        assertEquals(TurnPreview.RUNNING, gateway.turnPreview("demo-session"))
+        val cancelling = running.replace(""""state":"running"""",
+            """"state":"waitingForInput","cancellationRequested":true,"pendingInput":{"type":"userAction"}""")
+        success(cancelling)
+        assertEquals(TurnPreview.CANCELLING, gateway.turnPreview("demo-session"))
+        val snapshot = assertNotNull(Projection.combine("demo-session", History(3, emptyList()), decode(cancelling))).snapshot()
+        assertTrue(snapshot.cancelling)
+        assertFalse(snapshot.waitingForInput || snapshot.pendingUserAction)
+        success(idle)
+        assertEquals(TurnPreview.IDLE, gateway.turnPreview("demo-session"))
         assertEquals("/v1/sessions/demo-session/active-turn", request().path)
         success("""{"activeTurn":$turn}""".replace("false", "true"))
         assertFalse(gateway.waitingForInput("demo-session"))
@@ -262,6 +274,10 @@ class ContractTest {
         val stop = request()
         assertEquals("/v1/turns/interrupt", stop.path)
         assertEquals(decode<JsonObject>(identity), decode<JsonObject>(stop.body.readUtf8()).obj("identity"))
+        val target = identity.replace("demo-turn", "request-id")
+        success("""{"identity":$target,"outcome":{"type":"cancelled"}}""")
+        assertEquals(StopOutcome.CANCELLED, gateway.interruptRequest("demo-session", "request-id"))
+        assertEquals(decode<JsonObject>(target), decode<JsonObject>(request().body.readUtf8()).obj("identity"))
         success("""{"identity":$identity,"outcome":{"type":"completed"}}""")
         assertEquals(INVALID_RESPONSE, assertFailsWith<TalosException> { gateway.stop("demo-session", "other") }.reason)
     }
@@ -320,7 +336,7 @@ class ContractTest {
         success("""
             {"historyGeneration":3,"lastStableEventId":"end","data":[
               ${if (earlier) "$emptyTurn," else ""}
-              {"identity":$identity,"completedEventSeq":6,"result":{"status":"completed","result":{"messages":[${message("Final")}]}}}
+              {"identity":$identity,"completedAt":123,"completedEventSeq":6,"result":{"status":"completed","result":{"messages":[${message("Final")}]}}}
             ]}
         """.trimIndent())
         success(idle.replace("Seq\":0", "Seq\":6"))
@@ -338,7 +354,9 @@ class ContractTest {
         stream("event: session/activeTurnChanged\ndata: {}\n\n")
         finish()
         val snapshots = gateway.observe("demo-session").toList()
-        assertEquals(listOf("A", "A好", "A好CD", "Final"), snapshots.map { it.messages.single().text })
+        assertEquals(listOf("A", "A好", "A好CD", "Final"), snapshots.filterNot { it.reconnecting }.map { it.messages.single().text })
+        assertEquals("A好", snapshots.single { it.reconnecting }.messages.single().text)
+        assertNull(snapshots.last().primaryCompletion)
         assertNull(snapshots.last().activeTurnId)
         assertEquals("desc", request().requestUrl?.queryParameter("sort"))
         assertEquals("/v1/sessions/demo-session/active-turn", request().path)
@@ -349,6 +367,47 @@ class ContractTest {
         assertEquals("id2", request().requestUrl?.queryParameter("after_event_id"))
         assertEquals("page+", request().requestUrl?.queryParameter("after_event_id"))
         assertEquals("id4", request().requestUrl?.queryParameter("after_event_id"))
+    }
+
+    @Test
+    fun primaryKeepsListeningAndAnOlderRequestCanFinishDuringAnotherTurn() = runBlocking {
+        success(fixture("empty-history"))
+        success(idle)
+        fun notice(seq: Int, kind: String, text: String) = """
+            {"eventSeq":$seq,"eventId":"e$seq","event":{"type":"systemNotice","data":{
+            "identity":{"sessionId":"demo-session","turnId":"t$seq"},
+            "notice":{"content":{"type":"primaryOutcome","data":{"kind":"$kind","requestId":"r","text":"$text"}}}}}}
+        """.trimIndent().replace("\n", "")
+        fun completed(seq: Int, record: String) = """
+            {"identity":{"sessionId":"demo-session","turnId":"t$seq"},"completedAt":123,"completedEventSeq":$seq,
+            "result":{"status":"completed","result":{"messages":[]}},"notices":[$record]}
+        """
+        val ack = notice(1, "handoff", "Accepted")
+        val result = notice(2, "reply", "Done")
+        val first = completed(1, ack)
+        val second = completed(2, result)
+        // A clean idle EOF must not turn the send button into a retry indicator.
+        stream("event: subscription/terminated\ndata: {}\n\n")
+        success(fixture("empty-history"))
+        success(idle)
+        stream("event: timeline/systemNotice\ndata: $ack\n\n")
+        success("""{"historyGeneration":3,"lastStableEventId":"e1","data":[$first]}""")
+        success("""{"historyGeneration":3,"lastCompletedEventSeq":1}""")
+        stream("event: timeline/systemNotice\ndata: $result\n\n")
+        success("""{"historyGeneration":3,"lastStableEventId":"e2","data":[$second,$first]}""")
+        success("""{"historyGeneration":3,"lastCompletedEventSeq":2,"activeTurn":{"identity":$identity,
+            "state":"running","lastEventSeq":1,"lastEventId":"e1","messages":[],"lastSequence":0}}""")
+        stream("event: session/activeTurnChanged\ndata: {}\n\n")
+        finish()
+        val states = gateway.observePrimary("demo-session").take(3).toList()
+        assertTrue(states.none { it.reconnecting })
+        assertNull(states[1].activeTurnId)
+        assertNull(states[1].primaryCompletion)
+        val latest = states.last()
+        assertEquals("demo-turn", latest.activeTurnId)
+        assertEquals(2L, latest.lastEventSeq)
+        assertEquals(listOf("Accepted", "Done"), latest.teamReceipts.map { it.text })
+        assertEquals(listOf("primary-outcome:t1:1", "primary-outcome:t2:2"), latest.teamReceipts.map { it.messageId })
     }
 
     @Test

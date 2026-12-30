@@ -21,7 +21,8 @@ internal class History(
 
 @Serializable
 internal class Completed(val identity: Identity, val completedEventSeq: Long, val result: Result,
-                         val notices: List<JsonObject>? = null, val pendingSteering: List<WireMessage>? = null) {
+                         val notices: List<JsonObject>? = null, val pendingSteering: List<WireMessage>? = null,
+                         val completedAt: Long? = null) {
     @Serializable
     class Result(val status: String, val result: Output)
 
@@ -110,6 +111,7 @@ internal class Projection private constructor(
     private val active: Active?,
     private val failed: Boolean,
     private val interrupted: Boolean,
+    private val completion: PrimaryCompletion?,
     var sequence: Long,
     var cursor: String?,
 ) {
@@ -137,17 +139,26 @@ internal class Projection private constructor(
                     failure = output.failure?.error, pendingSteering = turn.pendingSteering.orEmpty())
             }
             val active = current.activeTurn?.takeUnless { it.identity.checked(id) in completedTurnIds }
+            // Another primary request may publish a result before this turn has a public event.
+            val newerReturn = active != null && active.lastEventSeq < stable &&
+                ordered.lastOrNull()?.notices.orEmpty().any { it.obj("event").primaryNotice() != null }
             if (active != null && active.lastEventSeq <= stable &&
-                !(active.lastSequence == 0L && active.lastEventSeq == stable && current.lastCompletedEventSeq == stable)
+                !(active.lastSequence == 0L && current.lastCompletedEventSeq == stable &&
+                    (active.lastEventSeq == stable || newerReturn))
             ) return null
             val last = ordered.lastOrNull()?.result
             val interrupted = last?.result?.failure?.error?.code == "cancelled"
-            val receipts = ordered.flatMap { it.identity.receipts(it.notices) } +
-                active?.identity?.receipts(active.notices).orEmpty()
+            val receipts = ordered.flatMap { it.identity.receipts(it.notices, it.result.result.messages) } +
+                active?.identity?.receipts(active.notices, active.messages).orEmpty()
             return Projection(
                 id, history, receipts, page.historyGeneration, page.nextCursor, completedTurnIds, active, last?.status == "failed" && !interrupted, interrupted,
-                active?.lastEventSeq ?: stable,
-                if (active?.lastEventSeq == 0L) null else active?.lastEventId ?: page.lastStableEventId,
+                ordered.lastOrNull()?.primaryCompletion(receipts),
+                maxOf(active?.lastEventSeq ?: 0L, stable),
+                when {
+                    newerReturn -> page.lastStableEventId
+                    active?.lastEventSeq == 0L -> null
+                    else -> active?.lastEventId ?: page.lastStableEventId
+                },
             )
         }
     }
@@ -167,6 +178,9 @@ internal class Projection private constructor(
             olderCursor = olderCursor,
             teamReceipts = receipts,
             compacting = live.values.compacting(),
+            primaryCompletion = completion,
+            lastEventSeq = sequence,
+            pendingUserAction = !cancelling && active?.pendingInput?.string("type") == "userAction",
             pendingAction = if (waiting) active?.pendingInput?.let {
                 pendingAction(sessionId, active.identity.turnId, it)
             } else null,
@@ -195,7 +209,10 @@ internal class Projection private constructor(
                     if (pending.remove(id) != null) live.remove(id)
                     Change.PUBLISH
                 }
-                "primaryOutcome" -> Change.RELOAD
+                "primaryOutcome" -> {
+                    data.obj("identity").read<Identity>().checked(sessionId)
+                    Change.RELOAD
+                }
                 else -> Change.IGNORE
             }
         } else Change.IGNORE

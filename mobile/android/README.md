@@ -76,7 +76,18 @@ Keep screenshots and local test scripts under the repository's `output/`.
 ## Other destinations
 
 - Teams lists the selected computer's teams, members and primary conversations.
-  Open a member to view work, files, routines and exchanges.
+  Open a member to view work, files, routines and exchanges. After a public
+  handoff, you can send another message while delegated work continues.
+  Stop in the composer applies to the current foreground turn. In the
+  collaboration sheet, stop an entire request or cancel one delegation.
+  Choose an
+  avatar in the member editor to preview shapes, materials, characters,
+  expressions and actions, or upload a personal image up to 2 MB.
+  Live avatars use the shared [avatar assets](../shared/agent-avatar/assets)
+  and a single draw clock. The Gradle task `prepareAgentAvatar` packs the
+  motion samples into a binary asset during the build. Edit only the shared
+  sources and regenerate them as documented there. The clock stops when no animated avatar is
+  visible or system animations are disabled. Transcript portraits are static.
 - The workspace sheet opens projects, files, plugins, memory, automation,
   devices and settings. Use the automation menu to preselect Goal or Loop
   in an unsent draft. Plugin controls and previews require authorization.

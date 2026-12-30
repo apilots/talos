@@ -33,6 +33,9 @@
     <string name="team_no_work">暂无工作</string>
     <string name="team_collaboration">协作</string>
     <string name="team_no_collaboration">暂无进行中的协作</string>
+    <string name="team_request">请求 %1$s</string>
+    <string name="team_stop_request">停止整个请求</string>
+    <string name="team_stop_request_detail">停止请求 %1$s 下的所有工作？</string>
     <string name="team_cancel">取消委派</string>
     <string name="team_exchange">往来消息</string>
     <string name="team_empty_exchange">暂无往来消息</string>

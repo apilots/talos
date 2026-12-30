@@ -26,6 +26,7 @@ fun TalosHeader(
     back: () -> Unit,
     subtitle: String? = null,
     enabled: Boolean = true,
+    portrait: (@Composable () -> Unit)? = null,
     trailing: @Composable () -> Unit = {},
 ) {
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 14.dp),
@@ -35,8 +36,11 @@ fun TalosHeader(
                 Modifier.size(44.dp).background(TalosColors.light, CircleShape).padding(9.dp))
         }
         Column(Modifier.weight(1f).padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(title, Modifier.semantics { heading() }, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                portrait?.invoke()
+                Text(title, Modifier.weight(1f, fill = false).semantics { heading() },
+                    fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             if (!subtitle.isNullOrBlank()) Text(subtitle, color = TalosColors.muted, fontSize = 12.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

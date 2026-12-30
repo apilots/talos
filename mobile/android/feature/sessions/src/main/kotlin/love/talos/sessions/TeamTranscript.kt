@@ -23,9 +23,30 @@ internal data class TeamLinks(
     val turn: String, val contacts: List<TeamContact>, val files: List<Attachment>, val failure: TurnFailureReason?,
 )
 
+// Admission and delivery can share a request, but each belongs to its own turn.
+// Prefer the server message (including its metrics) over the notice fallback.
+internal fun Snapshot.teamMessages(): List<Message> {
+    if (teamReceipts.isEmpty()) return messages
+    val byTurn = messages.groupBy { it.turnId }
+    val receipts = teamReceipts.groupBy { it.turnId }
+    return buildList {
+        for (turn in completedTurnIds + byTurn.keys + receipts.keys) {
+            val rows = byTurn[turn].orEmpty()
+            addAll(rows)
+            val published = rows.filter { !it.isUser && !it.isNotice && !it.isSubagentReport }
+            val ids = rows.mapTo(mutableSetOf()) { it.id }
+            for (receipt in receipts[turn].orEmpty()) {
+                val text = receipt.text?.takeIf { it.isNotBlank() } ?: continue
+                val id = "${turn.length}:$turn:${receipt.messageId ?: "receipt:${receipt.id}"}"
+                if (receipt.kind == "failed" || !ids.add(id) || published.any { it.text == text }) continue
+                add(Message(id, turn, false, text))
+            }
+        }
+    }
+}
+
 internal fun Snapshot.teamLinks(source: String): List<TeamLinks> {
     val seen = mutableSetOf<Pair<String, String>>()
-    val files = mutableSetOf<String>()
     val failures = messages.filter { it.activity?.outcome == Outcome.FAILED }.associateBy { it.turnId }
     val grouped = teamReceipts.groupBy { it.turnId }
     return (grouped.keys + failures.keys).mapNotNull { turn ->
@@ -40,7 +61,8 @@ internal fun Snapshot.teamLinks(source: String): List<TeamLinks> {
                 else TeamContact(source, receipt.requestId, peer, receipt.occurredAt, receipt.kind == "handoff")
             }
         }
-        val attachments = receipts.flatMap { it.fileIds }.filter { it.isNotBlank() && files.add(it) }.map { Attachment(it) }
+        val attachments = receipts.filter { it.kind != "failed" }.flatMap { it.fileIds }
+            .filter { it.isNotBlank() }.distinct().map { Attachment(it) }
         if (contacts.isEmpty() && attachments.isEmpty() && failure == null) null
         else TeamLinks(turn, contacts, attachments, failure)
     }

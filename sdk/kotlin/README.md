@@ -23,6 +23,10 @@ Cancel its consumers on account or Computer changes.
   replaces the previous snapshot. Messages include attachments, activity
   and final-answer metrics when available. Only resolve a pending action
   against its original session, turn, input and request contents.
+  During recovery, `reconnecting` keeps the previous activity visible.
+  `primaryCompletion` identifies a delivered Primary reply or a non-cancelled
+  failure on the last settled turn, including historical turns. Its timestamp
+  is in seconds. Only animate fresh transitions after loading the baseline.
   On interruption, start a new collection to rebuild from server state.
 - Generate and persist the session ID, request ID and text and files before
   `send`. New sessions bind the optional project and choose a supported Provider or inherit the kernel model and
@@ -45,6 +49,19 @@ Read automation, queue and Swarm snapshots before changing them. Decisions
 must match the displayed task identity and revision. Acknowledged input
 does not imply a completed turn. The queue add endpoint has no client
 idempotency key. Reconcile an ambiguous response before resubmitting.
+
+For a verified member chat, collect `observePrimary(sessionId)` while the
+screen is visible, including idle periods. Use `sendAgentAdmission` to
+track the accepted turn separately from the text echoed in history.
+Only stop that foreground turn with `stop`. Use `interruptRequest` for
+an entire handoff or `cancelDelegation` for a single branch.
+
+After verifying the member and Primary binding, use `delegationSnapshot`
+to read both active branches and `completedIds`. Only an explicit completion
+of a previously observed branch indicates live success. An empty list may
+also follow cancellation. When editing a member, leave all avatar fields
+unset to preserve the original avatar. A shape selection carries its color
+and material, while an image uses a personal file ID.
 
 ## Files
 

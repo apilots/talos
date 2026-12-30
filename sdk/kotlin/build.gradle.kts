@@ -18,6 +18,6 @@ dependencies {
 sourceSets.test {
     resources {
         srcDir("../contracts")
-        include("cases.json")
+        include("cases.json", "primary-outcomes.json")
     }
 }

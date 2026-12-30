@@ -37,12 +37,12 @@ internal class Timeline(private val http: Transport, private val sessionId: Stri
         fail()
     }
 
-    fun observe(): Flow<Snapshot> = flow {
+    fun observe(keepListening: Boolean = false): Flow<Snapshot> = flow {
         var state = load()
         emit(state.snapshot())
         var attempts = 0
         var cursorExpired = false
-        while (state.running) {
+        while (state.running || keepListening) {
             var reload = false
             val after = if (cursorExpired) null else state.cursor
             http.events("$path/events", after)
@@ -58,6 +58,7 @@ internal class Timeline(private val http: Transport, private val sessionId: Stri
                 }
                 .takeWhile { frame ->
                     when {
+                        frame.event == "subscription/terminated" -> return@takeWhile false
                         frame.event.startsWith("timeline/") -> {
                             val change = state.apply(decode<Record>(frame.data))
                             when (change) {
@@ -79,9 +80,19 @@ internal class Timeline(private val http: Transport, private val sessionId: Stri
 
             if (reload) {
                 state = load()
+                attempts = 0
+                // An expired cursor must not be sent again by the refreshed snapshot.
+                if (cursorExpired && state.cursor != after) cursorExpired = false
+            } else if (!state.running) {
+                // A primary subscription can end normally between turns. Keep
+                // the composer available while rechecking the idle baseline.
+                // A failed read still propagates to the connection error UI.
+                delay(1000)
+                state = load()
             } else {
                 // EOF and [DONE] are not terminal acknowledgements.
                 if (++attempts > 3) fail(NETWORK)
+                emit(state.snapshot().copy(reconnecting = true))
                 delay((250L shl (attempts - 1)) + Random.nextLong(150))
                 state = try {
                     recover(state)
