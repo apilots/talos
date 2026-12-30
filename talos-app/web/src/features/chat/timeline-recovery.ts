@@ -26,6 +26,14 @@ export function observeHistoryGeneration(sessionId: string, scopeKey: string, ge
   return true;
 }
 
+// Primary returns can have no initial user message. Prefer the Turn identity
+// and fall back to the accepted message only until its Turn becomes known.
+export function historySettlesTurn(history?: SessionHistoryResponse, turnId?: string, messageId?: string) {
+  return history?.data.some(turn => turnId
+    ? turn.identity.turnId === turnId
+    : Boolean(messageId && turn.result.result.messages.some(message => message.messageId === messageId)));
+}
+
 /** Reconcile only proven coverage. Every exit validates its resume cursor. */
 export function applyTimelineRecoverySnapshot(params: {
   sessionId: string;
@@ -54,9 +62,7 @@ export function applyTimelineRecoverySnapshot(params: {
   const remote = current.activeTurn;
   const remoteCompleted = Boolean(remote && history.data.some(turn => turn.identity.turnId === remote.identity.turnId));
   const messageId = local?.activeMessageId ?? local?.pendingInput?.serverMessageId;
-  const settled = history.data.some(turn => local?.activeTurnId
-    ? turn.identity.turnId === local.activeTurnId
-    : Boolean(messageId && turn.result.result.messages.some(message => message.messageId === messageId)));
+  const settled = historySettlesTurn(history, local?.activeTurnId, messageId);
   const matchingActive = Boolean(remote && (local?.activeTurnId
     ? local.activeTurnId === remote.identity.turnId
     : messageId ? messageId === remote.initialMessageId : !local?.pendingInput));

@@ -57,6 +57,6 @@ function TeamRow({ team, onSelect, data }: {
 
 function TeamAvatar({ member }: { member: AppProtocol.AgentSummary }) {
   const status = useAgentActivityStatus(member.conversationSessionId);
-  return <AgentAvatar avatar={member.metadata?.avatar ?? defaultAgentAvatar} className="!size-6" nodeId={member.agentRef.nodeId}
+  return <AgentAvatar interactive="live" avatar={member.metadata?.avatar ?? defaultAgentAvatar} className="!size-6" nodeId={member.agentRef.nodeId}
     status={avatarStatus(member, status)} />;
 }

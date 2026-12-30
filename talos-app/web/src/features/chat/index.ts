@@ -1,3 +1,5 @@
+export { usePendingInterrupts } from "./session-interrupt";
+export { currentSessionTurn, deriveSessionExecution, type SessionExecutionState } from "./session-execution";
 export { buildBlocksFromHistorySnapshot } from "./stream-events";
 export { useSessionHistoryQuery } from "./hooks/useSessionHistoryQuery";
 export { recheckHandoff } from "./session-history-pages";

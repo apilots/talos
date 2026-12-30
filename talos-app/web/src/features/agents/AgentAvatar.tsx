@@ -8,11 +8,17 @@ import { useProductScope } from "../computers/hooks";
 import { cn } from "@/shared/lib/cn";
 import { isCharacter, avatarPalette, type AgentAvatarValue } from "./avatar-options";
 import type { AgentActivityStatus } from "./agent-status";
-import { animateAvatar } from "./avatar-animation";
+import { animateAvatar, type AvatarInteraction } from "./avatar-animation";
 import type { AvatarPreview, Motion } from "./avatar-motion";
 import "./agents.css";
 
-export function AgentAvatar({ avatar, nodeId, className, interactionRef, preview, thumbnail = false, interactive = false, status = "idle" }: {
+// Keep the gaze responsive inside a small face while tracking the rest of the row.
+function gazeAxis(distance: number, face: number, area: number) {
+  const limit = (size: number) => Math.max(-1, Math.min(1, distance * 2 / Math.max(1, size)));
+  return 0.6 * limit(face) + 0.4 * limit(area);
+}
+
+export function AgentAvatar({ avatar, nodeId, className, interactionRef, preview, thumbnail = false, interactive, status = "idle" }: {
   avatar: AgentAvatarValue;
   nodeId?: string;
   className?: string;
@@ -20,7 +26,7 @@ export function AgentAvatar({ avatar, nodeId, className, interactionRef, preview
   status?: AgentActivityStatus;
   preview?: AvatarPreview;
   thumbnail?: boolean;
-  interactive?: boolean;
+  interactive?: AvatarInteraction;
 }) {
   const { t } = useTranslation("agents");
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -44,8 +50,8 @@ export function AgentAvatar({ avatar, nodeId, className, interactionRef, preview
       if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       const bounds = area.getBoundingClientRect();
       const face = target.getBoundingClientRect();
-      const x = Math.max(-1, Math.min(1, (event.clientX - face.left - face.width / 2) / (bounds.width / 2)));
-      const y = Math.max(-1, Math.min(1, (event.clientY - face.top - face.height / 2) / (bounds.height / 2)));
+      const x = gazeAxis(event.clientX - face.left - face.width / 2, face.width, bounds.width);
+      const y = gazeAxis(event.clientY - face.top - face.height / 2, face.height, bounds.height);
       target.style.setProperty("--gaze-x", String(x));
       target.style.setProperty("--gaze-y", String(y));
     };

@@ -1,4 +1,4 @@
-import { interruptSession } from "../session-interrupt";
+import { useSessionInterrupt } from "../session-interrupt";
 import { useRef } from "react";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isServiceUnavailable } from "@/shared/api/is-service-unavailable";
@@ -271,14 +271,7 @@ export function useSessionActions(sessionId: string, onHistoryCleared?: () => vo
     await invalidateSessionsQueries(queryClient);
   };
   return {
-    cancelTurn: useMutation({
-      mutationFn: (target: string | { requestId: string }) => typeof target === "string"
-        ? interruptSession(queryClient, connectionKey, sessionId, target, false)
-        : interruptSession(queryClient, connectionKey, sessionId, target.requestId, true),
-      onSuccess: async () => {
-        await invalidateSessionsQueries(queryClient);
-      },
-    }),
+    cancelTurn: useSessionInterrupt(sessionId),
     compact: useMutation({
       mutationFn: () => compactSession(sessionId),
       onSuccess: applySessionResult,

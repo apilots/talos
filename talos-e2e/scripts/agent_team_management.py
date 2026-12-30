@@ -31,7 +31,7 @@ async def management(rpc, steps):
 
     session = alpha["conversationSessionId"]
     steps.extend([
-        ("management-task", {"action": "assign", "tasks": [
+        ("management-task", {"action": "assign", "text": "Starting the task.", "tasks": [
             {"title": "Ownership check", "objective": "private-management-work"}]}),
         ("private-management-work", "management-result"),
         ("management-result", {"action": "reply", "text": "management-complete"}),

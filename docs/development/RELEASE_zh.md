@@ -38,6 +38,17 @@ chore(release): prepare v<version>
 不带 v 前缀。预发布包含 macOS ARM64、Linux amd64/arm64 桌面安装包和校验清单，
 不更新 GitHub Latest、Docker 和 R2。
 
+### 重试桌面端 Nightly
+
+在原运行中选择 **Re-run failed jobs** 或执行 `gh run rerun <run-id> --failed`。
+运行器被取消时可用 `gh run rerun --job <job-id>` 单独重试。重新手动触发会创建独立运行。
+重试沿用原始 SHA 和首次创建运行时的北京时间日期，跨日也不变。
+同一次运行中成功的平台制品保留 30 天。制品过期或被删除后，需重新运行对应平台的构建任务。
+
+发布前再次核对已发布版本。`main` 新增提交不影响重试。若同一 SHA 已发布、
+已有相同或更高的 Nightly 版本，或本次提交不是最新 Nightly 提交的后代，则阻止发布。
+相同或更高基础版本的 Stable 已发布时，也会阻止补发旧 Nightly。
+
 ## 在 main 上准备正式版本
 
 常规发版先在 `main` 上提交正式版本号，从该提交切出发布分支。发布成功并完成公开验证后，

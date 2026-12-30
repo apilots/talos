@@ -6,6 +6,7 @@ import { AppProtocol } from "@talos/sdk-core";
 import { applyStreamEvent, buildBlocksFromHistorySnapshot } from "../stream-events";
 import { buildSessionBlocks } from "../hooks/useSessionBlocks";
 import { useAppStore } from "@/shared/store/app-store";
+import { systemNoticeMessage } from "@/shared/i18n/systemNoticeMessage";
 import { MessageList } from "@/widgets/message-list/MessageList";
 import { baseEvent, historyTextItem, primaryOutcome, sessionHistory, turnCompleted } from "./streaming-fixtures";
 
@@ -104,6 +105,18 @@ it("retains a turn prompt warning in the same process position through live and 
   }
 });
 
+it("keeps the delegation label separate from the public acknowledgement", () => {
+  const history = sessionHistory([]);
+  history.data = [applyStreamEvent("sess-1", primaryOutcome(1, {
+    kind: "handoff", requestId: "a", agentIds: ["peer"], text: "Checking now.",
+  }))!];
+  const { blocks } = buildBlocksFromHistorySnapshot(history);
+  const label = blocks.find(block => block.kind === "notice");
+  expect(systemNoticeMessage(label!.notice, new Map([["peer", "Ada"]]))).toBe("Working with Ada");
+  render(createElement(MessageList, { blocks, emptyTitle: "Empty", emptyDetail: "" }));
+  expect(screen.getAllByText("Checking now.")).toHaveLength(1);
+});
+
 it("keeps one exchange through clarification, local work and settlement with delivered files", () => {
   function outcome(eventSeq: number, data: AppProtocol.PrimaryTurnOutcomeNotice) {
     return applyStreamEvent("sess-1", primaryOutcome(eventSeq, data))!;
@@ -126,8 +139,7 @@ it("keeps one exchange through clarification, local work and settlement with del
     sessionId: "sess-1", streamState: useAppStore.getState().streams["sess-1"], history,
     waitingResponseTitle: "Waiting", waitingResponseDetail: "", stoppingResponseTitle: "Stopping", stoppingResponseDetail: "",
   });
-  expect(replay.pendingRequestId).toBe("b");
-  expect(render(replay)).toEqual([...replay.blocks, expect.objectContaining({ kind: "status", variant: "thinking" })]);
+  expect(render(replay)).toEqual(replay.blocks);
   expect(replay.blocks).toMatchObject([
     { id: "notice-ev_1", occurredAt: 1, notice: { content: { data: { agentIds: ["first"] } } } },
     { id: "notice-ev_2" },
@@ -138,7 +150,6 @@ it("keeps one exchange through clarification, local work and settlement with del
   ]);
   history.data.push(outcome(7, { kind: "stopped", requestId: "b", agentIds: [] }));
   const settled = buildBlocksFromHistorySnapshot(history);
-  expect(settled.pendingRequestId).toBeUndefined();
   expect(render(settled)).toEqual(settled.blocks);
   expect(useAppStore.getState().streams["sess-1"].lastOutcome).toBeUndefined();
 

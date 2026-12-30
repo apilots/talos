@@ -245,7 +245,7 @@ pub struct PrimaryTurnOutcomeNotice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub file_ids: Option<Vec<String>>,
-    /// Safe public text. Rendered as an assistant reply only when `kind == Reply`.
+    /// Safe public reply or acknowledgement of an accepted handoff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub text: Option<String>,
@@ -260,14 +260,16 @@ impl PrimaryTurnOutcomeNotice {
         self.text.as_deref().filter(|text| !text.is_empty())
     }
 
-    /// Build the single public assistant message for a `Reply` outcome.
+    /// Both an acknowledgement and a later reply finish their own Primary Turn.
     pub fn assistant_message(
         &self,
         identity: &talos_types::AgentTurnRef,
         event_seq: i64,
         occurred_at: i64,
     ) -> Option<AgentMessage> {
-        if self.kind != PrimaryTurnOutcomeKind::Reply {
+        // A stopped or superseded handoff retains its original public text.
+        // Peer-only activity and direct stops never carry text.
+        if self.kind == PrimaryTurnOutcomeKind::Failed {
             return None;
         }
         let text = self.public_text()?;
@@ -366,6 +368,7 @@ impl AgentSystemNotice {
             },
             SystemNoticeContent::PrimaryOutcome(outcome) => outcome
                 .public_text()
+                .filter(|_| outcome.kind != PrimaryTurnOutcomeKind::Stopped)
                 .or_else(|| outcome.error.as_ref().map(|error| error.message.as_str()))
                 .unwrap_or(match outcome.kind {
                     PrimaryTurnOutcomeKind::Reply => "",
