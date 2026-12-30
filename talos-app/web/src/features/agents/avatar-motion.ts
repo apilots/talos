@@ -77,6 +77,7 @@ export type Motion = {
   state: AgentActivityStatus;
   face: keyof typeof faces;
   action?: Action;
+  reaction?: { action: Action; since: number };
   since: number;
   offset: number;
   previous?: Pose;
@@ -156,8 +157,8 @@ function blend(a: Expression, b: Expression, t: number): Expression {
     features: a.features.map((v, i) => mix(v, b.features[i], t)),
   };
 }
-export function pose(o: Motion, t: number): Pose {
-  const { state, face, action } = o;
+export function pose(o: Motion, t: number, idleLift = 8): Pose {
+  const { state, face } = o;
   const local = t + (o.offset ?? 0);
   const phase = local * TAU;
   const p: Pose = { x: 0, y: 0, r: 0, s: 0, dx: 0, dy: 0, angle: 0, expression: expression(face), blink: 0, stars: 0 };
@@ -173,7 +174,11 @@ export function pose(o: Motion, t: number): Pose {
     p.blink = curve(blink, 0, 0, 2.94, 0, 3.02, 1, 3.13, 0, 6.56, 0, 6.64, 1, 6.76, 0);
     switch (state) {
       case "idle": {
-        if (face !== "natural" || q < 2) break;
+        if (face !== "natural") break;
+        p.y = idleLift * wave(3.25);
+        p.s = 0.036 * wave(3.25, 0.6);
+        p.r = 0.065 * wave(5.6);
+        if (q < 2) break;
         const glance = curve(local % 10, 0, 0, 6.1, 0, 6.55, 1, 7.35, 1, 7.95, 0);
         p.dx += 15 * glance;
         p.dy -= 7 * glance;
@@ -232,7 +237,7 @@ export function pose(o: Motion, t: number): Pose {
   }
   if (face === "drowsy") p.dy += 5;
   if (face === "curious") p.r -= 0.055;
-  if (state === "failed" && q < 0.55 && o.previous && action === "shake") {
+  if (state === "failed" && q < 0.55 && o.previous && o.action === "shake") {
     p.expression = blend(p.expression, expression("surprise"), curve(q, 0, 0, 0.13, 1, 0.23, 1, 0.55, 0));
     p.y -= curve(q, 0, 0, 0.18, 14, 0.55, 0);
   }
@@ -242,7 +247,10 @@ export function pose(o: Motion, t: number): Pose {
       p[key] = mix(o.previous[key], p[key], f);
     p.expression = blend(o.previous.expression, p.expression, f);
   }
-  const u = action ? q / durations[action] : 1;
+  // Pointer feedback has its own clock. The underlying state keeps advancing.
+  const reaction = o.reaction && t - o.reaction.since < durations[o.reaction.action] ? o.reaction : undefined;
+  const action = reaction?.action ?? o.action;
+  const u = action ? (t - (reaction?.since ?? o.since)) / durations[action] : 1;
   if (action && u >= 0 && u < 1) {
     const hold = curve(u, 0, 0, 0.26, 1, 0.63, 1, 1, 0);
     const a = u * TAU;
@@ -262,8 +270,16 @@ export function pose(o: Motion, t: number): Pose {
         p.dy -= 6 * hold;
         break;
       case "glance":
-        p.dx -= 34 * hold;
-        p.r -= 0.055 * hold;
+        if (reaction && state === "thinking") {
+          // Let the tracked pointer guide the eyes instead of looking off to the side.
+          p.dx *= 1 - hold;
+          p.dy *= 1 - hold;
+          p.r = mix(p.r, -0.08, hold);
+          p.expression = blend(p.expression, expression("natural"), hold);
+        } else {
+          p.dx -= 34 * hold;
+          p.r -= 0.055 * hold;
+        }
         break;
       case "startle":
         p.expression = blend(p.expression, expression("surprise"), hold);
@@ -367,8 +383,9 @@ export function paintAvatar(
   gaze: number[],
   small: boolean,
 ) {
-  const p = pose(o, t);
   const { shape, material, color } = appearance;
+  // Keep a visible breath at sidebar size, including the larger character view boxes.
+  const p = pose(o, t, small ? (isCharacter(shape) ? 15 : 10) : 8);
   if (small) {
     p.r *= 1.32;
     p.dx *= 1.22;

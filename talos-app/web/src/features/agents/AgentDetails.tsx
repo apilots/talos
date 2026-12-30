@@ -61,7 +61,7 @@ export function AgentDetails({ agent, initialTab = "activity", inheritedSessionI
   const canHandoff = Boolean(onHandoff && agent.role === "leader");
   const beforeFirstContact = !agent.activity && !session.data && isSessionNotFound(session.error);
   return <>
-    <div className="flex flex-col items-center gap-4 pb-6 pt-5"><AgentAvatar avatar={agent.metadata?.avatar ?? defaultAgentAvatar} className="!size-16" nodeId={agent.agentRef.nodeId} status={progress?.status} /><h2 className="max-w-full truncate text-sm font-medium">{agent.name}</h2></div>
+    <div className="flex flex-col items-center gap-4 pb-6 pt-5"><AgentAvatar interactive="live" avatar={agent.metadata?.avatar ?? defaultAgentAvatar} className="!size-16" nodeId={agent.agentRef.nodeId} status={progress?.status} /><h2 className="max-w-full truncate text-sm font-medium">{agent.name}</h2></div>
     <div className="agent-detail-tabs" role="tablist" aria-label={t("details")}>{detailTabs.map((item, index) => <button aria-controls={`agent-panel-${item}`} aria-selected={tab === item} id={`agent-tab-${item}`} key={item} onClick={() => setTab(item)} role="tab" tabIndex={tab === item ? 0 : -1} type="button" onKeyDown={event => {
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight" && event.key !== "Home" && event.key !== "End") return;
       event.preventDefault();

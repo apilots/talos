@@ -117,7 +117,7 @@ export function AgentAvatarEditor({ value, nodeId, onSave, onClose }: { value: A
         }}>{t(item)}</button>)}
     </div>
     {avatar ? <div className="relative flex items-center justify-center py-2">
-      <AgentAvatar avatar={avatar} interactive className={tab === "character" ? "!size-28 sm:!size-32" : "!size-24"}
+      <AgentAvatar avatar={avatar} interactive="preview" className={tab === "character" ? "!size-28 sm:!size-32" : "!size-24"}
         nodeId={nodeId} preview={preview} status={preview?.status} />
       {tab !== "upload" ? <button type="button" aria-expanded={!!preview}
         className="absolute right-0 max-w-[30%] rounded-lg bg-hover px-2 py-2 text-xs hover:bg-selected sm:px-3"
