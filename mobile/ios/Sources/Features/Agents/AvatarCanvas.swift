@@ -5,11 +5,18 @@ struct AvatarCanvas: View {
     let sprite: AvatarSprite
     let track: String
     let animate: Bool
+    let idleLift: Double
     @State private var tiles: AvatarTiles?
-    @State private var start = Date.now
+    let tapDate: Date?
+    @State private var playback = AvatarPlayback(track: "idle", at: .now)
     @State private var visible = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
+
+    private var initialPlayback: AvatarPlayback {
+        let offset = track == "idle" ? Double.random(in: 0..<8) : 0
+        return AvatarPlayback(track: track, at: Date.now.addingTimeInterval(-offset), idleLift: idleLift)
+    }
 
     var body: some View {
         Group {
@@ -17,27 +24,30 @@ struct AvatarCanvas: View {
                 if animate && visible && !reduceMotion && phase == .active &&
                     !track.hasPrefix("face-") && track != "offline" && track != "paused" {
                     TimelineView(.animation(minimumInterval: 1.0 / 15)) { time in
-                        artwork(tiles, elapsed: time.date.timeIntervalSince(start))
+                        artwork(tiles, frame: playback.frame(at: time.date))
                     }
                 } else {
-                    artwork(tiles, elapsed: 0)
+                    artwork(tiles, frame: AvatarMotion.shared.frame(track: track, elapsed: 0))
                 }
             } else { Color.clear }
         }
         .task(id: sprite) {
             let result = await AvatarArtwork.shared.tiles(for: sprite)
             guard !Task.isCancelled else { return }
-            if tiles == nil { start = .now }
+            if tiles == nil { playback = initialPlayback }
             tiles = result
         }
-        .onAppear { visible = true; start = .now }
+        .onAppear { visible = true; playback = initialPlayback }
         .onDisappear { visible = false }
-        .onChange(of: track) { start = .now }
+        .onChange(of: track) { playback.change(to: track, at: .now) }
+        .onChange(of: tapDate) {
+            if let tapDate, !reduceMotion, phase == .active { playback.tap(at: tapDate) }
+        }
     }
 
-    private func artwork(_ tiles: AvatarTiles, elapsed: TimeInterval) -> some View {
+    private func artwork(_ tiles: AvatarTiles, frame: [Double]?) -> some View {
         Canvas { context, size in
-            guard let frame = AvatarMotion.shared.frame(track: track, elapsed: elapsed), frame.count >= 21 else { return }
+            guard let frame, frame.count >= 21 else { return }
             let index = sprite.cell == nil ? Int(frame[5]) : 0
             guard tiles.images.indices.contains(index) else { return }
             context.scaleBy(x: size.width / 100, y: size.height / 100)

@@ -42,9 +42,12 @@ for name, frames in tracks.items():
         assert 0 <= row[5] < 12 and int(row[5]) == row[5] and 0 <= row[6] <= 1, name
     still = name.startswith("face-") or name in {"paused", "offline"}
     assert still == all(row == frames[0] for row in frames), name
+
 # The loop needs a visible breath even on a small icon.
 lift = [row[1] for row in tracks["idle"][-90:]]
 assert min(lift) < -3 and max(lift) > 3
+
+
 # At peak glance the thinking eyes center on the viewer. Editor glances look left.
 def gaze_x(track):
     row = tracks[track][round(durations["glance"] * 15 / 2)]

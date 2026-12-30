@@ -100,6 +100,7 @@ final class ConversationStore {
     private var forkRequestIDs: [String: String] = [:]
     private var boundProvider: String?
     private(set) var acceptedTurnID: String?
+    private var acceptedMessageID: String?
     private var catalogRevision = 0
     private var loadedDraft = false
     private var dirty = false
@@ -815,10 +816,11 @@ final class ConversationStore {
             guard scope.drafts.isCurrent else { return }
             switch response.status {
             case .accepted:
-                admit(request, turnID: response.turnID)
+                admit(request, turnID: response.turnID, messageID: response.messageID)
             case .pending:
                 guard (try scope.drafts.load(destination)).pending?.requestID == request.requestID else { return }
                 draft.pendingTurnID = response.turnID
+                draft.pendingMessageID = response.messageID
                 dirty = true
                 flush()
                 refresh()
@@ -826,6 +828,7 @@ final class ConversationStore {
                 guard (try scope.drafts.load(destination)).pending?.requestID == request.requestID else { return }
                 draft.failed = true
                 draft.pendingTurnID = nil
+                draft.pendingMessageID = nil
                 dirty = true
                 flush()
                 actionFailure = "本次执行未能启动。请在电脑端重试，或修改消息后重新发送。"
@@ -857,7 +860,7 @@ final class ConversationStore {
         return true
     }
 
-    private func admit(_ request: TurnSubmission, turnID: String) {
+    private func admit(_ request: TurnSubmission, turnID: String, messageID: String?) {
         guard consumeReceipt(request) else { return }
         if creating {
             sessionID = request.sessionID
@@ -869,7 +872,8 @@ final class ConversationStore {
         dirty = false
         // The foreground subscription may have delivered the message before
         // the HTTP admission returned. In that case no local echo is needed.
-        if snapshot?.hasPublishedPrompt(turnID) != true {
+        if snapshot?.hasPublishedPrompt(turnID, messageID: messageID) != true {
+            acceptedMessageID = messageID
             acceptedTurnID = turnID
             submittedMode = request.activation?.mode
             submittedText = displayText(request)
@@ -999,7 +1003,7 @@ final class ConversationStore {
         let state = primaryAgentID == nil ? incoming : incoming.primaryUpdate(previous: snapshot)
         let contains = { (id: String) in state.activeTurnID == id || state.completedTurnIDs.contains(id) }
         if let pending = draft.pending, let id = draft.pendingTurnID, contains(id) {
-            admit(pending, turnID: id)
+            admit(pending, turnID: id, messageID: draft.pendingMessageID)
         }
         if !creating {
             if snapshot?.activeTurnID != state.activeTurnID {
@@ -1013,7 +1017,8 @@ final class ConversationStore {
         }
         if let id = acceptedTurnID, contains(id) {
             // A turn ID can arrive before the user message in either kind of chat.
-            guard state.hasPublishedPrompt(id) else { return }
+            guard state.hasPublishedPrompt(id, messageID: acceptedMessageID) else { return }
+            acceptedMessageID = nil
             acceptedTurnID = nil
             submittedMode = nil
             submittedText = nil

@@ -10,6 +10,7 @@ struct AvatarMotion: Decodable {
 
     let palette: [String]
     let featured: [Featured]
+    let durations: [String: Double]
     let tracks: [String: [[Double]]]
 
     static let shared: Self = {
@@ -17,7 +18,7 @@ struct AvatarMotion: Decodable {
               let data = try? Data(contentsOf: url, options: .mappedIfSafe),
               let motion = try? JSONDecoder().decode(Self.self, from: data) else {
             return Self(shapes: [], colors: [], characters: [], materials: [], faces: [], gestures: [],
-                        states: [], ink: [], palette: [], featured: [], tracks: [:])
+                        states: [], ink: [], palette: [], featured: [], durations: [:], tracks: [:])
         }
         return motion
     }()

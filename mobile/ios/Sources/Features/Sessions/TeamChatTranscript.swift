@@ -74,7 +74,7 @@ enum TeamChatItem: Identifiable {
                 guard let text = receipt.publicText else { continue }
                 let id = SessionMessage.projectedID(turnID: turn, messageID: receipt.messageID ?? "receipt:" + receipt.id)
                 guard !rows.contains(where: {
-                    $0.id == id || ($0.role == .assistant && !$0.isCommentary && $0.text == text)
+                    $0.id == id || (receipt.messageID == nil && $0.role == .assistant && !$0.isCommentary && $0.text == text)
                 }) else { continue }
                 let answer = SessionMessage(id: id, role: .assistant, text: text, turnID: turn,
                                             isFinalAnswer: true, isLastFinalAnswer: true, completedAt: receipt.occurredAt)

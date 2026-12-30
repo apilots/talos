@@ -253,6 +253,35 @@ struct TeamChatTests {
         #expect(await service.requests.count == 1)
     }
 
+    @Test func primaryTurnMayStartBeforeAdmissionAndBeforeThePublishedPrompt() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let events = AsyncThrowingStream<SessionSnapshot, Error>.makeStream()
+        let gate = AsyncStream<Void>.makeStream()
+        let service = TeamListFixture(stream: events.stream, admissionGate: gate.stream)
+        let chat = newChat(service)
+        let observing = Task { await chat.observe(keepListening: true) }
+        defer { observing.cancel(); events.continuation.finish(); gate.continuation.finish() }
+        try await waitForUpdate { chat.snapshot != nil && !chat.syncing }
+        chat.setText("Review")
+        let sending = Task { await chat.send() }
+        try await waitForUpdate { chat.outgoingText == "Review" }
+        let other = SessionMessage(id: "earlier", role: .user, text: "Earlier", turnID: "other")
+        events.continuation.yield(.init(messages: [other], activeTurnID: "other"))
+        try await waitForUpdate { chat.snapshot?.activeTurnID == "other" }
+        #expect(chat.outgoingText == "Review")
+        events.continuation.yield(.init(messages: [], activeTurnID: "turn"))
+        try await waitForUpdate { chat.snapshot?.activeTurnID == "turn" }
+        #expect(chat.outgoingText == "Review")
+        let prompt = SessionMessage(id: "user", role: .user, text: "Review", turnID: "turn")
+        events.continuation.yield(.init(messages: [prompt], activeTurnID: "turn"))
+        try await waitForUpdate { chat.snapshot?.messages == [prompt] }
+        #expect(chat.outgoingText == nil)
+        gate.continuation.finish()
+        await sending.value
+        #expect(chat.outgoingText == nil)
+        #expect(chat.replyProgress == .thinking)
+    }
+
     @Test func teamEchoStaysUntilUserMessageAndProgressEndsOnFirstReply() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let events = AsyncThrowingStream<SessionSnapshot, Error>.makeStream()
@@ -290,6 +319,11 @@ struct TeamChatTests {
         let placeholder = SessionMessage(id: "new", role: .user, text: "", turnID: "second")
         let snapshot = SessionSnapshot(messages: [older, placeholder], activeTurnID: "second", completedTurnIDs: ["first"])
         #expect(!snapshot.hasPublishedPrompt("second"))
+        let echo = SessionMessage(id: SessionMessage.projectedID(turnID: "second", messageID: "prompt"),
+                                  role: .user, text: "Same text", turnID: "second")
+        let arrived = SessionSnapshot(messages: [older, echo], activeTurnID: "second")
+        #expect(!arrived.hasPublishedPrompt("second", messageID: "different"))
+        #expect(arrived.hasPublishedPrompt("second", messageID: "prompt"))
         #expect(snapshot.hasPublishedPrompt("first"))
         let attachment = SessionMessage(id: "photo", role: .user, parts: [.fileReference("photo")], turnID: "second")
         #expect(SessionSnapshot(messages: [attachment], activeTurnID: "second").hasPublishedPrompt("second"))
@@ -370,15 +404,18 @@ struct TeamChatTests {
 
     @Test func primaryOutcomeRowsDistinguishFailureSilenceAndDelegation() throws {
         let question = SessionMessage(id: "q", role: .user, text: "Question", turnID: "t")
-        func items(_ kind: String?, reply: String? = nil, answer: Bool = false) -> [TeamChatItem] {
+        func items(_ kind: String?, reply: String? = nil, answer: Bool = false, messageID: String? = nil) -> [TeamChatItem] {
             var messages = [question]
             if answer { messages.append(.init(id: "a", role: .assistant, text: "Answer", turnID: "t")) }
             let receipts: [AgentReceipt] = kind.map {
-                [.init(id: "e", turnID: "t", requestID: "r", kind: $0, agentIDs: ["lead"], text: reply)]
+                [.init(id: "e", turnID: "t", requestID: "r", kind: $0, agentIDs: ["lead"], text: reply, messageID: messageID)]
             } ?? []
             return TeamChatItem.ordered(.init(messages: messages, completedTurnIDs: ["t"], agentReceipts: receipts), member: "lead")
         }
         #expect(items("reply", reply: "Answer", answer: true).map(\.id) == ["message:q", "message:a"])
+        let distinct = items("reply", reply: "Answer", answer: true, messageID: "public")
+        #expect(distinct.map(\.id) == ["message:q", "message:a",
+                                       "message:" + SessionMessage.projectedID(turnID: "t", messageID: "public")])
         let fallback = items("reply", reply: "Answer")
         guard case .item(.item(.message(let answer))) = fallback.last else {
             Issue.record("Missing public reply")

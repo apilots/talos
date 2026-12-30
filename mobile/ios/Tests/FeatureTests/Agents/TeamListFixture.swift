@@ -5,6 +5,7 @@ actor TeamListFixture: SessionServing, AgentTeamServing {
     let members: [AgentMember]
     let verified: SessionSummary?
     private var response: SessionSnapshot
+    private let admissionGate: AsyncStream<Void>?
     private let stream: AsyncThrowingStream<SessionSnapshot, Error>?
     func setSnapshot(_ value: SessionSnapshot) { response = value }
     var requests: [TurnSubmission] = []
@@ -18,7 +19,8 @@ actor TeamListFixture: SessionServing, AgentTeamServing {
 
     init(teams: [AgentTeam] = [], members: [AgentMember] = [], verified: SessionSummary? = nil,
          snapshot: SessionSnapshot = .init(messages: []),
-         stream: AsyncThrowingStream<SessionSnapshot, Error>? = nil) {
+         stream: AsyncThrowingStream<SessionSnapshot, Error>? = nil, admissionGate: AsyncStream<Void>? = nil) {
+        self.admissionGate = admissionGate
         self.stream = stream
         self.teams = teams
         self.members = members
@@ -42,8 +44,9 @@ actor TeamListFixture: SessionServing, AgentTeamServing {
         if let error { throw error }
         return verified
     }
-    func sendAgent(agentID: String, text: String, requestID: String) throws -> AgentAdmission {
+    func sendAgent(agentID: String, text: String, requestID: String) async throws -> AgentAdmission {
         sendRequests.append((agentID, text, requestID))
+        if let admissionGate { for await _ in admissionGate { break } }
         if let error { throw error }
         return .init(sessionID: verified?.id ?? "primary-\(agentID)", turn: .init(turnID: "turn", status: .accepted))
     }

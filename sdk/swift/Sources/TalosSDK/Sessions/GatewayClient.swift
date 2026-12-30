@@ -153,7 +153,7 @@ public struct GatewayClient: SessionServing {
         guard ack.sessionId == submission.sessionID, !ack.turnId.isEmpty else {
             throw ServiceError.invalidResponse
         }
-        return TurnAdmission(turnID: ack.turnId, status: ack.status)
+        return TurnAdmission(turnID: ack.turnId, status: ack.status, messageID: ack.messageId)
     }
 
     public func interrupt(sessionID: String, turnID: String) async throws {
@@ -260,6 +260,7 @@ struct TurnIdentity: Codable, Equatable {
 }
 
 private struct AdmissionResponse: Decodable {
+    let messageId: String?
     let sessionId: String
     let turnId: String
     let status: TurnAdmission.Status

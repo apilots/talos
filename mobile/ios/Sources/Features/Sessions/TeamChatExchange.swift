@@ -156,23 +156,23 @@ private struct ExchangeBubble: View {
                                                            bottomLeadingRadius: 19, bottomTrailingRadius: 19,
                                                            topTrailingRadius: trailing ? 5 : 19))
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(Text(verbatim: name))
+            .accessibilityValue(Text(verbatim: line.text))
+            .accessibilityIdentifier("team.chat.message.\(line.id)")
             if trailing { avatar }
         }
         .frame(maxWidth: .infinity, alignment: trailing ? .trailing : .leading)
         .padding(trailing ? .leading : .trailing, inset)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(verbatim: name))
-        .accessibilityValue(Text(verbatim: line.text))
-        .accessibilityIdentifier("team.chat.message.\(line.id)")
     }
 
     private var avatar: some View {
         Group {
             if !line.startsGroup { Color.clear }
-            else if let member { TeamAvatar(member: member, size: 40, historical: true) }
+            else if let member { TeamAvatar(member: member, size: 40, live: .idle, interactive: true) }
             else { Image(systemName: "person.crop.circle.fill").font(.title).foregroundStyle(TalosPalette.muted) }
         }
-        .frame(width: 40, height: 40).accessibilityHidden(true)
+        .frame(width: 44, height: 44)
     }
 }
 #endif
