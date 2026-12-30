@@ -36,20 +36,22 @@ pub enum Action {
 }
 
 impl SqliteExecutionStore {
-    pub async fn agent_request(
+    /// Resolve both identities from admission, never from the model decision.
+    pub async fn agent_turn_origin(
         &self,
         session: &str,
         generation: u64,
         turn: &str,
-    ) -> TalosResult<Option<String>> {
-        sqlx::query_scalar(
-            "SELECT request_id FROM agent_operations WHERE target_session=? AND target_generation=?
-             AND admitted_turn=? ORDER BY revision DESC LIMIT 1",
+    ) -> TalosResult<(Option<String>, bool)> {
+        sqlx::query_as(
+            "SELECT (SELECT request_id FROM agent_operations WHERE target_session=?1 AND target_generation=?2
+             AND admitted_turn=?3 ORDER BY revision DESC LIMIT 1),
+             EXISTS(SELECT 1 FROM primary_user_inputs WHERE session_id=?1 AND generation=?2 AND turn_id=?3)",
         )
         .bind(session)
         .bind(generation as i64)
         .bind(turn)
-        .fetch_optional(&self.pool)
+        .fetch_one(&self.pool)
         .await
         .map_err(database_error)
     }

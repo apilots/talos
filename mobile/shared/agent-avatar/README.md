@@ -30,8 +30,15 @@ glint intensity, then two quadratic eye strokes. Each stroke has a width, a
 start point, a control point and an end point, relative to the center.
 
 Each live track has 36 entrance frames and 90 looping frames. Never replay the
-entrance on a routine snapshot refresh. Gestures and faces belong to editor
-previews. Reduced motion and historical rows can draw one frame. An uploaded
+entrance on a routine snapshot refresh. Idle lift is sampled at Web's small
+shape amplitude (10 units). Small characters use 1.5 times that lift.
+
+Tap reactions use a separate clock. Read `durations[action]` in seconds and
+sample the 30-frame `gesture-<action>` track for idle taps and editor gestures.
+Other interactive states use `reaction-<state>` to preserve their expressions
+(thinking glances toward the viewer, failed shakes, the rest nod). Return to
+the ongoing activity when the reaction expires. Completed, paused and offline
+avatars ignore taps. Reduced motion and historical rows can draw one frame. An uploaded
 image keeps its original pixels. Its activity appears as a separate status dot.
 
 The catalog favors small-screen expression contrast. Character faces use the

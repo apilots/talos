@@ -4,14 +4,15 @@ import { afterEach, expect, it, vi } from "vitest";
 import "@/shared/i18n/setup";
 import { useAppStore } from "@/shared/store/app-store";
 import { applyStreamEvent } from "../chat/stream-events";
-import { activeTurn, turnCompleted } from "../chat/__tests__/streaming-fixtures";
+import { pendingUserAction, turnCompleted } from "../chat/__tests__/streaming-fixtures";
 import { AgentAvatarEditor } from "./AgentAvatarEditor";
-import { pose, transition } from "./avatar-motion";
+import * as animation from "./avatar-motion";
 import { defaultAgentAvatar } from "./avatar-options";
 import { AgentSidebarRow } from "./AgentSidebarRow";
-import { avatarStatus, deriveAgentActivityStatus, teamActivity } from "./agent-status";
+import { avatarStatus, memberActivity } from "./agent-status";
 import type { AppProtocol } from "@talos/sdk-core";
 
+const { pose, transition } = animation;
 const agent: AppProtocol.AgentSummary = { activity: null, conversationSessionId: "session-1", agentRef: { nodeId: "computer-1", agentId: "agent-1" }, name: "Agent name", enabled: true, providerKind: "kernel", definitionRevision: 1, system: false, metadata: null, available: true };
 
 afterEach(() => {
@@ -43,12 +44,71 @@ it("follows the pointer across its containing row and resets when the row is lef
   expect(avatar.getAttribute("style")).toBeNull();
 });
 
+it("layers hover and click reactions over the live sidebar state without swallowing selection", () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("Path2D", class {});
+  vi.stubGlobal("DOMMatrix", class {});
+  const media = { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() };
+  vi.stubGlobal("matchMedia", () => media);
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
+  let current!: animation.Motion;
+  let frame!: animation.Motion;
+  vi.spyOn(animation, "paintAvatar").mockImplementation((_canvas, _appearance, motion) => {
+    current = motion;
+    frame = { ...motion };
+  });
+  const select = vi.fn();
+  const row = (selectedStatus: Parameters<typeof AgentSidebarRow>[0]["selectedStatus"]) =>
+    <AgentSidebarRow agent={agent} active onSelect={select} selectedStatus={selectedStatus} />;
+  const { container, rerender } = render(row("idle"));
+  const canvas = container.querySelector("canvas")!;
+  const click = () => {
+    fireEvent.click(canvas);
+    vi.advanceTimersByTime(80);
+    return frame;
+  };
+  fireEvent.pointerEnter(canvas);
+  vi.advanceTimersByTime(300);
+  fireEvent.pointerLeave(canvas);
+  vi.advanceTimersByTime(500);
+  expect(frame.reaction).toBeUndefined();
+  fireEvent.pointerEnter(canvas);
+  vi.advanceTimersByTime(750);
+  expect(frame.reaction?.action).toBe("tilt");
+  expect(["wink", "nod", "laugh"]).toContain(click().reaction?.action);
+  expect(select).toHaveBeenCalledWith(agent.agentRef);
+  expect(["shake", "hop", "startle"]).toContain(click().reaction?.action);
+  for (const [state, action] of [["thinking", "glance"], ["working", "nod"], ["failed", "shake"]] as const) {
+    rerender(row(state));
+    const base = frame;
+    expect(base.reaction).toBeUndefined();
+    vi.advanceTimersByTime(1200);
+    const reacted = click();
+    expect(reacted).toMatchObject({ state, since: base.since, reaction: { action } });
+    const time = performance.now() / 1000;
+    expect(pose(reacted, time + 0.32)).not.toEqual(pose(base, time + 0.32));
+    expect(pose(reacted, time + 1.5)).toEqual(pose(base, time + 1.5));
+  }
+  rerender(row("completed"));
+  expect(click().action).toBe("hop");
+  expect(frame.reaction).toBeUndefined();
+  media.matches = true;
+  rerender(row("idle"));
+  // Reduced motion paints only once. Inspect the live object after the click.
+  expect(current.still).toBe(true);
+  fireEvent.click(canvas);
+  expect(current.reaction).toBeUndefined();
+  vi.advanceTimersByTime(50);
+});
+
 it("renders accessible thinking, working, and waiting avatar status from live stream state", () => {
   render(<AgentSidebarRow agent={agent} active={false} onSelect={vi.fn()} />);
   expect(screen.queryByRole("status")).toBeNull();
   function update(stream: ReturnType<typeof useAppStore.getState>["streams"][string]) {
     act(() => { useAppStore.setState({ streams: { "session-1": stream } }); });
   }
+  update({ isStreaming: true, connectionState: "reconnecting", blocks: [] });
+  expect(screen.getByRole("status", { name: "Retrying" })).toBeTruthy();
   update({ isStreaming: true, connectionState: "awaiting", blocks: [] });
   expect(screen.getByRole("status", { name: "Thinking" }).getAttribute("data-status")).toBe("thinking");
   update({
@@ -59,54 +119,19 @@ it("renders accessible thinking, working, and waiting avatar status from live st
     }],
   });
   expect(screen.getByRole("status", { name: "Working" }).getAttribute("data-status")).toBe("working");
-  update({
-    isStreaming: true, blocks: [],
-    pendingUserAction: {
-      actionId: "a1", turnId: "turn-1", state: "pending",
-      action: { type: "askUser", prompt: "Confirm?", options: [] },
-    } as never,
-  });
+  update({ isStreaming: true, blocks: [], pendingUserAction: pendingUserAction() });
   expect(screen.getByRole("status", { name: "Waiting for your reply" }).getAttribute("data-status")).toBe("waiting");
+  update({ isStreaming: true, blocks: [], pendingUserAction: pendingUserAction({ state: "resuming" }) });
+  expect(screen.getByRole("status", { name: "Thinking" })).toBeTruthy();
 });
 
-it("prioritizes waiting over thinking, working, and idle", () => {
-  expect(deriveAgentActivityStatus({
-    stream: { isStreaming: true, blocks: [], pendingUserAction: { actionId: "a1", turnId: "t1", state: "pending" } as never },
-    hasActiveWork: true,
-  })).toBe("waiting");
-  expect(deriveAgentActivityStatus({
-    stream: { isStreaming: true, blocks: [] },
-    hasActiveWork: true,
-  })).toBe("thinking");
-  expect(deriveAgentActivityStatus({ hasActiveWork: true })).toBe("working");
-  expect(deriveAgentActivityStatus({})).toBe("idle");
-  expect(deriveAgentActivityStatus({stream: { isStreaming: true, connectionState: "reconnecting", blocks: [] }})).toBe("retrying");
-  expect(deriveAgentActivityStatus({stream: { isStreaming: true, connectionState: "cancelling", blocks: [] }})).toBe("paused");
-});
-
-it("uses a fresh active turn until the live stream catches up", () => {
-  const snapshot = activeTurn({ state: "waitingForInput", lastEventSeq: 8 });
-  expect(deriveAgentActivityStatus({ activeTurn: snapshot })).toBe("waiting");
-  expect(deriveAgentActivityStatus({ activeTurn: activeTurn({ state: "cancelling" }) })).toBe("paused");
-  expect(deriveAgentActivityStatus({
-    activeTurn: snapshot, stream: { isStreaming: true, blocks: [], lastEventSeq: 9 },
-  })).toBe("thinking");
-  expect(deriveAgentActivityStatus({
-    activeTurn: snapshot, stream: { isStreaming: false, blocks: [], lastEventSeq: 10 },
-  })).toBe("idle");
-});
-
-it("keeps the leader busy until work settles and prioritizes delegated requests for input", () => {
+it("prioritizes delegated requests for input over running and queued siblings", () => {
   const queued = { id: "1", agentId: "maker", requestId: "a", queued: true };
   const running = { ...queued, id: "2", queued: false };
   const waiting = { ...running, id: "3", waitingSessionIds: ["work"] };
-  expect(teamActivity("completed", true, []).status).toBe("collaborating");
-  expect(teamActivity("completed", false, []).status).toBe("completed");
-  expect(teamActivity("idle", false, [queued]).members.get("maker")).toBe("queued");
-  expect(teamActivity("idle", false, [running, queued]).members.get("maker")).toBe("working");
-  const team = teamActivity("thinking", true, [waiting, running, queued]);
-  expect(team.status).toBe("waiting");
-  expect(team.members.get("maker")).toBe("waiting");
+  expect(memberActivity([queued]).get("maker")).toBe("queued");
+  expect(memberActivity([running, queued]).get("maker")).toBe("working");
+  expect(memberActivity([waiting, running, queued]).get("maker")).toBe("waiting");
   expect(avatarStatus(agent, "working", true, "queued")).toBe("working");
   expect(avatarStatus(agent, "thinking", true, "completed")).toBe("thinking");
   expect(avatarStatus(agent, "idle", true, "completed")).toBe("completed");
@@ -247,4 +272,15 @@ it("keeps both eyes visible through the success hop, blink cycle and reduced mot
       expect(frame.expression.eyes.every(([, height]) => height > 0)).toBe(true);
     }
   }
+});
+
+it("breathes, blinks and looks around without pointer input unless motion is reduced", () => {
+  const idle = transition("idle", 0, 0, false);
+  const frames = Array.from({ length: 160 }, (_, i) => pose(idle, i / 20));
+  expect(frames.some(frame => frame.y > 6)).toBe(true);
+  expect(frames.some(frame => frame.y < -6)).toBe(true);
+  expect(frames.some(frame => frame.blink > 0.8)).toBe(true);
+  expect(frames.some(frame => frame.dx > 10)).toBe(true);
+  const still = transition("idle", 0, 0, true);
+  expect(pose(still, 7)).toEqual(pose(still, 0));
 });

@@ -23,8 +23,14 @@ vi.mock("@/features/agents", async () => ({
   avatarStatus: (await import("@/features/agents/agent-status")).avatarStatus,
   AgentAvatar: () => null,
   teamMembers: (entries: AppProtocol.AgentSummary[]) => entries,
-  AgentSidebar: ({ setQuery }: { setQuery: (query: string) => void }) =>
-    <input aria-label="Search agents" onChange={event => setQuery(event.target.value)} />,
+  AgentSidebar: ({ setQuery, onSelect, team }: {
+    setQuery: (query: string) => void;
+    onSelect: (target: AppProtocol.AgentRef) => void;
+    team?: AppProtocol.AgentTeam;
+  }) => team && <>
+    <input aria-label="Search agents" onChange={event => setQuery(event.target.value)} />
+    <button onClick={() => onSelect(ref)}>Select member</button>
+  </>,
   AgentEditorDialog: () => null,
   AgentDetails: () => null,
   AgentTransferDialog: () => null,
@@ -155,6 +161,18 @@ it("loads a disabled Agent definition while its Computer is reachable", () => {
   fireEvent.click(screen.getByRole("button", { name: "Reviewer" }));
   expect(mocks.useAgent).toHaveBeenCalledWith(ref, true);
   expect(screen.getByRole("button", { name: "Edit agent" })).toHaveProperty("disabled", false);
+});
+
+it("keeps the clicked member mounted while its summary loads and drops the hint on a missing member", () => {
+  mocks.summary = { isPending: true, isFetching: true };
+  const page = renderPage(undefined, "/agents?computerId=computer&teamId=alpha");
+  const row = screen.getByRole("button", { name: "Select member" });
+  fireEvent.click(row);
+  expect(screen.getByRole("button", { name: "Select member" })).toBe(row);
+  expect(mocks.useSessionQuery).not.toHaveBeenCalled();
+  mocks.summary = { data: null, isPending: false };
+  page.update();
+  expect(screen.queryByRole("button", { name: "Select member" })).toBeNull();
 });
 
 it("scopes a deep link to the addressed Agent even with conflicting Team parameters", () => {

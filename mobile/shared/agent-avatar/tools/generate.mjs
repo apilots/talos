@@ -14,16 +14,21 @@ const vite = createRequire(join(web, "package.json")).resolve("vite");
 const { buildSync } = createRequire(vite)("esbuild");
 const chrome = process.env.CHROME_BIN ?? (process.platform === "darwin"
   ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" : "chromium");
-mkdirSync(join(root, "output"), { recursive: true });
-const temp = mkdtempSync(join(root, "output/avatar-build-"));
+const output = process.env.AVATAR_OUTPUT ?? join(root, "output");
+mkdirSync(output, { recursive: true });
+const temp = mkdtempSync(join(output, "avatar-build-"));
 try {
   // Pull only the status constants. Importing agent-status directly would run the app's store.
   const agents = join(web, "src/features/agents");
   const status = readFileSync(join(agents, "agent-status.ts"), "utf8")
     .match(/export const activityStatuses = \[.*?\] as const;/s);
   if (!status) throw Error("Check the Web avatar status list");
+  const durations = readFileSync(join(agents, "avatar-motion.ts"), "utf8")
+    .match(/const durations = \{.*?\};/s);
+  if (!durations) throw Error("Check the Web avatar gesture durations");
   const source = readFileSync(join(here, "sample.ts"), "utf8")
-    .replace('import { activityStatuses } from "./agent-status";', status[0]);
+    .replace('import { activityStatuses } from "./agent-status";', status[0])
+    .replace("declare const durations: Record<Action, number>;", durations[0]);
   buildSync({
     stdin: { contents: source, loader: "ts", resolveDir: agents },
     outfile: join(temp, "sample.js"), bundle: true, loader: { ".webp": "dataurl" },

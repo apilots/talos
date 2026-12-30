@@ -4,7 +4,7 @@ import json
 import time
 from pathlib import Path
 
-from agent_team import create, finished, refused, work
+from agent_team import create, finished, outcome, refused, work
 from app_server_client import TIMEOUT
 from e2e_net import require
 from mock_tool_helpers import assert_bash_ok, assert_tool_error
@@ -38,10 +38,10 @@ async def approval(rpc, steps):
         # Keep direct allow and cancellation. Exercise denial across a peer boundary.
         peer = decision == "deny"
         if peer:
-            steps.append((start, {"action": "message", "requests": [
+            steps.append((start, {"action": "message", "text": "Asking for a check.", "requests": [
                 {"agentId": "maker", "text": "peer-approval", "purpose": "request"}]}))
         steps.extend([
-            ("peer-approval" if peer else start, {"action": "assign", "tasks": [{"title": "Approval check", "objective": private}]}),
+            ("peer-approval" if peer else start, {"action": "assign", "text": "Starting the check.", "tasks": [{"title": "Approval check", "objective": private}]}),
             (private, {"tool": {"id": f"call-work-{decision}", "name": "Bash", "arguments": {"command": command}},
                        "complete": complete if decision != "cancel" else None}),
         ])
@@ -49,7 +49,7 @@ async def approval(rpc, steps):
             steps.append((result, {"action": "reply", "text": "peer-blocked"}))
         if decision != "cancel":
             steps.append(("peer-blocked" if peer else result, {"action": "reply", "text": public}))
-        await rpc("agent/send", {"agentRef": lead["agentRef"], "text": start, "clientRequestId": start})
+        turn = await rpc("agent/send", {"agentRef": lead["agentRef"], "text": start, "clientRequestId": start})
         deadline = time.monotonic() + TIMEOUT
         while True:
             branches = await delegations()
@@ -78,6 +78,14 @@ async def approval(rpc, steps):
         primary = await rpc("session/active_turn", {"sessionId": session})
         require(private not in json.dumps(primary) and command not in json.dumps(primary),
                 "Private Work leaked to Primary")
+        if decision == "allowOnce":
+            # The pending approval keeps Work open without blocking the model fixture.
+            await finished(rpc, session, "Starting the check.")
+            steps.append(("another-question", {"action": "reply", "text": "immediate-answer"}))
+            followup = await rpc("agent/send", {"agentRef": lead["agentRef"], "text": "another-question",
+                                                 "clientRequestId": "followup"})
+            reply = await outcome(rpc, session, followup["turnId"], "reply")
+            require(reply["text"] == "immediate-answer", "Work blocked a new Primary message")
         identity = snapshot["identity"]
         response = {"type": "userActionResponse", "actionId": action["actionId"],
                     "response": {"type": "sandboxApproval", "response": "deny" if decision == "deny" else "allowOnce"}}
@@ -95,6 +103,8 @@ async def approval(rpc, steps):
             require(not await delegations() and not output.exists(), "Late approval revived cancelled Work")
             continue
         await rpc("turn/input", {"identity": identity, "input": response, "clientRequestId": None})
+        final = await outcome(rpc, session, turn["turnId"], "reply")
+        require(final["text"] == public, "Work returned to the wrong request")
         history = await finished(rpc, session, public)
         require(private not in json.dumps(history) and command not in json.dumps(history), "Private history leaked")
         require(output.exists() == (decision == "allowOnce"), "Unexpected command side effect")

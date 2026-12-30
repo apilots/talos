@@ -1,10 +1,11 @@
 // Bundled relative to Web's agents folder by generate.mjs. No browser runtime ships in the app.
 import { avatarColors, avatarShapes, avatarPalette, avatarMaterials, characterShapes, featuredAvatars } from "./avatar-options";
-import { avatarFaces, avatarGestures, paintAvatar, pose, transition, type Pose } from "./avatar-motion";
+import { avatarFaces, avatarGestures, paintAvatar, pose, transition, type Action, type Motion, type Pose } from "./avatar-motion";
 import { mix, rgb, texture, tint } from "./avatar-materials";
 import { storyImage } from "./avatar-story";
 import { activityStatuses } from "./agent-status";
 
+declare const durations: Record<Action, number>;
 const atlases: Record<string, string> = {};
 const tracks: Record<string, number[][]> = {};
 const faces = [...avatarFaces, "joy", "wink", "blink"] as const;
@@ -76,7 +77,7 @@ function sample() {
     const motion = transition(state, 0, 0, state === "paused" || state === "offline");
     const rows = Array.from({ length: 126 }, (_, i) => {
       const t = i / fps;
-      const p = pose(motion, t);
+      const p = pose(motion, t, 10);
       const burst = state === "completed" && t < 2.2 ? Math.sin(t * Math.PI / 2.2) : 0;
       return frame(p, nearest(p), burst);
     });
@@ -90,12 +91,20 @@ function sample() {
   for (const face of avatarFaces) {
     tracks["face-" + face] = [frame(pose(transition("idle", 0, 0, true, undefined, undefined, face), 0), faces.indexOf(face))];
   }
-  for (const gesture of avatarGestures) {
-    const motion = transition("idle", 0, 0, false, undefined, gesture);
-    tracks["gesture-" + gesture] = Array.from({ length: 30 }, (_, i) => {
-      const p = pose(motion, i / fps);
+  const reaction = (motion: Motion, action: Action) => {
+    motion.reaction = { action, since: 0 };
+    return Array.from({ length: 30 }, (_, i) => {
+      const p = pose(motion, i / fps, 10);
       return frame(p, nearest(p));
     });
+  };
+  for (const gesture of avatarGestures) {
+    tracks["gesture-" + gesture] = reaction(transition("idle", 0, 0, false), gesture);
+  }
+  for (const state of activityStatuses) {
+    if (state === "idle" || state === "paused" || state === "offline" || state === "completed") continue;
+    const action = state === "thinking" ? "glance" : state === "failed" ? "shake" : "nod";
+    tracks["reaction-" + state] = reaction(transition(state, 0, 0, false), action);
   }
 }
 
@@ -128,7 +137,7 @@ async function generate() {
   const manifest = {
     shapes, colors: avatarColors, materials: avatarMaterials, characters: characterShapes,
     palette: avatarColors.map(color => avatarPalette[color]), featured: featuredAvatars,
-    faces: avatarFaces, gestures: avatarGestures, states: activityStatuses,
+    faces: avatarFaces, gestures: avatarGestures, durations, states: activityStatuses,
     ink: avatarMaterials.flatMap(material => avatarColors.map(color => ink(material, avatarPalette[color]))),
     tracks,
   };

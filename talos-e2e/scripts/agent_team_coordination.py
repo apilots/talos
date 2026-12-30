@@ -18,7 +18,7 @@ async def coordination(rpc, steps):
         return turn["turnId"], await outcome(rpc, session, turn["turnId"], kind)
 
     def message(agent, text, purpose="request", **extra):
-        return {"action": "message", "requests": [
+        return {"action": "message", "text": "Requesting a review.", "requests": [
             dict(agentId=agent, text=text, purpose=purpose, **extra)]}
 
     def reply(text):
@@ -62,6 +62,8 @@ async def coordination(rpc, steps):
     notices = [n["event"]["data"]["notice"]["content"] for t in history["data"] for n in t.get("notices", [])]
     contacts = {n["data"]["requestId"] for n in notices if n["type"] == "primaryOutcome"
                 and "reviewer" in n["data"].get("agentIds", [])}
+    require(all(not n["data"].get("text") for n in notices if n["type"] == "primaryOutcome"),
+            "Internal coordination published a public acknowledgement")
     require(len(contacts) == 1, "An answer to a clarification opened a second exchange")
     thread = await rpc("session/activity", {"sessionId": primary,
         "action": {"type": "exchange", "requestId": contacts.pop()}})
@@ -71,7 +73,7 @@ async def coordination(rpc, steps):
             "Clarification created Work")
 
     steps.extend([
-        ("prepare-review", {"action": "assign", "tasks": [
+        ("prepare-review", {"action": "assign", "text": "Preparing the draft.", "tasks": [
             {"title": "Draft", "objective": "draft-v1"}]}),
         ("draft-v1", "draft-result-v1"),
         ("draft-result-v1", reply("draft-ready")),
@@ -90,7 +92,7 @@ async def coordination(rpc, steps):
 
     def revise(prompt):
         state["id"] = draft_index(prompt, 1)
-        return {"action": "continue", "tasks": [
+        return {"action": "continue", "text": "Revising the draft.", "tasks": [
             {"workId": state["id"], "revision": 1, "objective": "draft-v2"}]}
 
     steps.extend([("revise-draft", revise), ("draft-v2", "draft-result-v2"),

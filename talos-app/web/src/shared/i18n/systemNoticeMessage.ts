@@ -21,8 +21,8 @@ export function systemNoticeMessage(notice: AppProtocol.AgentSystemNotice, agent
     case "primaryOutcome": {
       const { kind, agentIds, text, error } = content.data;
       if (error) return apiErrorMessage(error);
-      if (text) return text;
       if (kind === "stopped") return i18n.t("agents:workStopped");
+      if (kind === "reply" && text) return text;
       const names = agentIds.map(id => agentNames?.get(id) ?? id).join(", ");
       if (!names) return i18n.t("agents:status.working");
       return i18n.t(kind === "activity" ? "agents:peerActivity" : "agents:delegatedWork", { names });

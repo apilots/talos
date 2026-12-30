@@ -158,9 +158,9 @@ async def collaboration(rpc, steps):
                                                   "tags": [], "metadata": {}}, "dataBase64": IMAGE})
     file_id = upload["file"]["fileId"]
     steps.extend([
-        ("delegate-image", {"action": "message", "requests": [
+        ("delegate-image", {"action": "message", "text": "Asking for an image check.", "requests": [
             {"agentId": "maker", "purpose": "request", "text": "inspect-image", "fileIds": [file_id]}]}),
-        ("inspect-image", {"action": "assign", "tasks": [
+        ("inspect-image", {"action": "assign", "text": "private-peer-ack", "tasks": [
             {"objective": "private-image-task", "title": "Check image", "fileIds": [file_id]}]}),
         ("private-image-task", "private-result"),
         ("private-result", {"action": "reply", "text": "peer-summary"}),
@@ -181,7 +181,7 @@ async def collaboration(rpc, steps):
     exchange = await rpc("session/activity", {"sessionId": session, "action": action})
     require([m["text"] for m in exchange["items"]] == ["inspect-image", "peer-summary"], "Wrong exchange")
     steps.extend([
-        ("return-image", {"action": "message", "requests": [
+        ("return-image", {"action": "message", "text": "Requesting the image.", "requests": [
             {"agentId": "maker", "purpose": "request", "text": "send-back", "fileIds": [file_id]}]}),
         ("send-back", {"action": "reply", "text": "image-returned", "fileIds": [file_id]}),
         ("image-returned", {"action": "reply", "text": "image-delivered", "fileIds": [file_id]}),
@@ -198,7 +198,7 @@ async def topics(rpc, steps):
     def resume(prompt):
         [previous] = region(prompt, "recent-work")
         require(previous["revision"] == 1, "Unexpected revision")
-        return {"action": "continue", "tasks": [{"workId": previous["workId"], "revision": 1,
+        return {"action": "continue", "text": "Updating the proposal.", "tasks": [{"workId": previous["workId"], "revision": 1,
                                                  "objective": "private-followup"}]}
 
     async def ask(topic, decision):
@@ -215,7 +215,7 @@ async def topics(rpc, steps):
         return {item["id"] for item in await work(rpc, "lead")}
 
     def assign(topic):
-        return {"action": "assign", "tasks": [{"title": topic, "objective": "private-" + topic}]}
+        return {"action": "assign", "text": "Starting the investigation.", "tasks": [{"title": topic, "objective": "private-" + topic}]}
 
     first = await ask("proposal", assign("proposal"))
     require(len(first) == 1 and await ask("followup", resume) == first, "Follow-up lost the Work Session")

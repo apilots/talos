@@ -38,16 +38,19 @@ async def execution(rpc, steps):
         return {"action": "reply", "text": "parallel-complete"}
 
     steps.extend([
-        ("parallel-start", {"action": "assign", "tasks": [
+        ("parallel-start", {"action": "assign", "text": "Checking both tasks.", "tasks": [
             {"title": "Parallel A", "objective": "parallel-task-a"},
             {"title": "Parallel B", "objective": "parallel-task-b"}]}),
         ("parallel-task-a", gate(entered, release, "parallel-result-a")),
         ("parallel-task-b", gate(entered, release, "parallel-result-b")),
         ("parallel-result-a", summarize),
     ])
-    await send("parallel-start")
+    turn = await send("parallel-start")
     try:
         require(await asyncio.to_thread(entered.wait, 10), "Work did not reach the model")
+        ack = await outcome(rpc, session, turn["turnId"], "handoff")
+        require(ack["text"] == "Checking both tasks.", "Missing public handoff")
+        await finished(rpc, session, ack["text"])
         deadline = time.monotonic() + 10
         while True:
             roots = await work(rpc, "lead")
@@ -57,6 +60,8 @@ async def execution(rpc, steps):
             await asyncio.sleep(.1)
     finally:
         release.set()
+    final = await outcome(rpc, session, turn["turnId"], "reply")
+    require(final["text"] == "parallel-complete", "Work did not reply to the original request")
     await finished(rpc, session, "parallel-complete")
     roots = await work(rpc, "lead")
     require(len(roots) == 2 and not any(root["hasActiveTurn"] for root in roots),
@@ -64,15 +69,16 @@ async def execution(rpc, steps):
 
     entered, release = threading.Event(), threading.Event()
     steps.extend([
-        ("cancel-start", {"action": "assign", "tasks": [
+        ("cancel-start", {"action": "assign", "text": "Starting the check.", "tasks": [
             {"title": "Cancelable", "objective": "cancel-task"}]}),
         ("cancel-task", gate(entered, release, "cancel-result")),
     ])
-    await send("cancel-start")
+    cancelled_turn = await send("cancel-start")
     try:
         require(await asyncio.to_thread(entered.wait, 10), "Cancelable Work did not start")
         delegations = await rpc("session/activity", {"sessionId": session, "action": {"type": "delegations"}})
         [branch] = delegations["items"]
+        count = (await rpc("session/get", {"sessionId": session}))["session"]["messageCount"]
         cancelled = await rpc("session/activity", {
             "sessionId": session, "action": {"type": "cancelDelegation", "id": branch["id"]}})
         require(not cancelled["items"], "Cancelled Work still has a live delegation")
@@ -80,6 +86,18 @@ async def execution(rpc, steps):
         release.set()
     require(not any(root["hasActiveTurn"] for root in await work(rpc, "lead")),
             "Cancelled Work still has an active Turn")
+
+    await outcome(rpc, session, cancelled_turn["turnId"], "stopped")
+    await finished(rpc, session, "Starting the check.")
+    require((await rpc("session/get", {"sessionId": session}))["session"]["messageCount"] == count,
+            "Stopping Work dropped the public handoff from the message count")
+    previous = await work(rpc, "lead")
+    steps.append(("missing-public-text", {"action": "assign", "text": " ", "tasks": [
+        {"title": "Invalid", "objective": "must-not-start"}]}))
+    invalid = await send("missing-public-text")
+    failed = await outcome(rpc, session, invalid["turnId"], "failed")
+    require(failed["error"]["code"] == "invalidRequest" and len(await work(rpc, "lead")) == len(previous),
+            "An empty public acknowledgement started Work")
 
     def failure_summary(prompt):
         records = results(prompt)
@@ -89,7 +107,7 @@ async def execution(rpc, steps):
         return {"action": "reply", "text": "failure-reported"}
 
     steps.extend([
-        ("failure-start", {"action": "message", "requests": [
+        ("failure-start", {"action": "message", "text": "Asking both reviewers.", "requests": [
             {"agentId": "maker", "text": "peer-good"},
             {"agentId": "broken", "text": "peer-bad"}]}),
         ("peer-good", {"action": "reply", "text": "peer-success"}),

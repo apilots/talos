@@ -43,6 +43,20 @@ The GitHub prerelease tag is the exact version without a v prefix. It carries
 the Desktop macOS ARM64 and Linux amd64/arm64 packages and a checksummed
 asset manifest. It never moves GitHub Latest, Docker or R2 references.
 
+### Retry a Desktop Nightly
+
+Use **Re-run failed jobs** or `gh run rerun <run-id> --failed` on the original
+run. For a cancelled runner, use `gh run rerun --job <job-id>`. A new dispatch
+starts a separate run. The version uses the original run creation date in
+Asia/Shanghai, even after midnight. The original SHA stays pinned. Successful
+platform artifacts remain available for 30 days within that run. If one expires
+or is deleted, rerun its build job before publishing.
+
+Publication checks the releases again. An advancing main is safe. A duplicate
+SHA, an equal or higher Nightly version, or a commit that does not descend from
+the latest published Nightly blocks publication. A published Stable release
+with the same or a higher base version also closes that preview line.
+
 ## Prepare the formal version on main
 
 For a regular release, prepare the formal version on `main`, cut the release

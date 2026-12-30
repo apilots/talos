@@ -212,6 +212,22 @@ it("forwards AbortSignal to HTTP Computer reads only when provided", async () =>
   ]);
 });
 
+it("separates HTTP host identity from the local Computer record used by the composer", async () => {
+  const local = { nodeId: "local", available: true, displayName: "Renamed" };
+  const request = vi.fn().mockResolvedValueOnce({ nodeId: "local" })
+    .mockResolvedValueOnce({ data: [{ nodeId: "other" }], nextCursor: "more" })
+    .mockResolvedValueOnce({ data: [local] })
+    .mockResolvedValueOnce({ data: [] });
+  const http = createHttpClient(request);
+  const signal = new AbortController().signal;
+  await expect(http.computers.local()).resolves.toEqual({ nodeId: "local" });
+  await expect(http.computers.read({ nodeId: "local" }, signal)).resolves.toEqual(local);
+  expect(request.mock.calls[0][0]).toMatch(/computers\/local$/);
+  expect(request.mock.calls[1]).toEqual([expect.stringMatching(/computers\?/), { signal }]);
+  expect(request.mock.calls[2]).toEqual([expect.stringContaining("cursor=more"), { signal }]);
+  await expect(http.computers.read({ nodeId: "local" })).rejects.toMatchObject({ code: "resourceNotFound" });
+});
+
 it("applies selected Computer scope once across special and generated endpoints", async () => {
   const request = vi.fn<(url: string, options?: import("../adapters").HttpRequestOptions) => Promise<unknown>>().mockResolvedValue({});
   const scoped = createHttpClient(request).forComputer("computer-b");

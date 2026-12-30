@@ -156,6 +156,9 @@ HANDLERS: dict[str, HandlerFactory] = {
             ("中文通过", "这是一句简短的中文回复，中文通过。"),
         ],
     ),
+    "09_app_server/sdk_stdio": lambda: _scripted_chat_handler(
+        "09_app_server/sdk_stdio", [("Answer exactly: ts-sdk-app-server-ok", "ts-sdk-app-server-ok")],
+    ),
     "06_tools/cli_bash": lambda: _bash_tool_handler("06_tools/cli_bash", expected_turns=1),
     "06_tools/http_bash": lambda: _bash_tool_handler("06_tools/http_bash", expected_turns=2),
 }

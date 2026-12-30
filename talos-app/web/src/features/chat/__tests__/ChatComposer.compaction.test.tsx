@@ -27,7 +27,7 @@ vi.mock("../hooks/useSessionMessageQueue", () => ({
   useSessionMessageQueue: () => ({ add: backend.add, update: vi.fn(), delete: vi.fn(), reorder: vi.fn(), start: vi.fn(), steer: vi.fn() }),
 }));
 vi.mock("../hooks/useSessionStreaming", () => ({
-  useSessionStreaming: () => ({ sendMutation: { mutateAsync: backend.start }, sendText: backend.streamText, stopResponse: vi.fn(), isStreaming: true, isCancelling: false, canRetryResponse: false }),
+  useSessionStreaming: () => ({ sendMutation: { mutateAsync: backend.start }, sendText: backend.streamText, stopResponse: vi.fn(), interrupts: [], canRetryResponse: false }),
 }));
 const attachment: FileInfo = { fileId: "notes-file", scope: { type: "personal" }, originalFilename: "notes.txt", mimeType: "text/plain", sizeBytes: 10, tags: [], metadata: {}, createdAt: 1, updatedAt: 1 };
 function Harness() {
@@ -41,6 +41,7 @@ beforeEach(() => {
   setTalosClientFactory(() => ({ files: { list:  () => Promise.resolve(({ data: [attachment], nextCursor: null })) } }) as unknown as TalosWebClient);
   useAppStore.setState({ streams: {}, composerDrafts: {} });
   backend.add.mockReset().mockResolvedValue(undefined); backend.start.mockClear(); backend.streamText.mockClear();
+  useAppStore.getState().setStreamMeta("sess-1", { isStreaming: true });
   applyStreamEvent("sess-1", contextCompactionStarted("compact-1", "summarizing", null, 1));
 });
 afterEach(() => { cleanup(); resetTalosClientFactory(); });
