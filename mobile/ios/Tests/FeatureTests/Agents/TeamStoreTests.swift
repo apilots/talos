@@ -197,9 +197,9 @@ struct TeamStoreTests {
         let start = Date(timeIntervalSinceReferenceDate: 0)
         func time(_ seconds: Double) -> Date { start.addingTimeInterval(seconds) }
         var idle = AvatarPlayback(track: "idle", at: start)
-        func checkTap(_ seconds: Double, choices: [String]) throws {
+        func checkTap(_ seconds: Double, doubleTap: Bool = false, choices: [String]) throws {
             let before = idle.frame(at: time(seconds))
-            idle.tap(at: time(seconds))
+            idle.tap(at: time(seconds), doubleTap: doubleTap)
             #expect(idle.frame(at: time(seconds)) == before)
             let peak = try #require(idle.frame(at: time(seconds + 0.25)))
             #expect(choices.contains { motion.frame(track: "gesture-" + $0, elapsed: 0.25) == peak })
@@ -207,10 +207,11 @@ struct TeamStoreTests {
         try checkTap(0, choices: ["wink", "nod", "laugh"])
         try checkTap(0.64, choices: ["startle", "shake", "hop"])
         try checkTap(1.30, choices: ["wink", "nod", "laugh"])
-        let tapped = idle.frame(at: time(1.5))
-        idle.change(to: "completed", at: time(1.5))
-        #expect(idle.frame(at: time(1.5)) == tapped)
-        #expect(idle.frame(at: time(2)) == motion.frame(track: "completed", elapsed: 0.5))
+        try checkTap(2, doubleTap: true, choices: ["startle", "shake", "hop"])
+        let tapped = idle.frame(at: time(2.25))
+        idle.change(to: "completed", at: time(2.25))
+        #expect(idle.frame(at: time(2.25)) == tapped)
+        #expect(idle.frame(at: time(2.75)) == motion.frame(track: "completed", elapsed: 0.5))
 
         for state in TeamActivity.allCases where state != .idle {
             let track = state.rawValue
