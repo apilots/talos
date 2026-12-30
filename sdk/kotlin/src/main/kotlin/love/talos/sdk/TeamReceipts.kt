@@ -27,8 +27,9 @@ internal fun Identity.receipts(notices: List<JsonObject>?, messages: List<WireMe
     val data = record.obj("event").primaryNotice() ?: return@mapNotNull null
     if (data.obj("identity").read<Identity>().checked(sessionId) != turnId) fail()
     val outcome = data.obj("notice").obj("content").obj("data").read<PrimaryOutcome>()
-    val messageId = (record["eventSeq"] as? JsonPrimitive)?.longOrNull?.let { "primary-outcome:$turnId:$it" }
-        ?: messages.singleOrNull { it.turnId == turnId && it.role == "agent" }?.messageId
+    val prefix = "primary-outcome:$turnId:"
+    val messageId = (record["eventSeq"] as? JsonPrimitive)?.longOrNull?.let { "$prefix$it" }
+        ?: messages.firstOrNull { it.turnId == turnId && it.role == "agent" && it.messageId.startsWith(prefix) }?.messageId
     TeamReceipt(record.required("eventId"), turnId, outcome.requestId.orEmpty(), outcome.kind,
         outcome.agentIds.orEmpty(), outcome.fileIds.orEmpty(), outcome.text?.takeIf { outcome.kind != "failed" && it.isNotBlank() },
         (data["occurredAt"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() },

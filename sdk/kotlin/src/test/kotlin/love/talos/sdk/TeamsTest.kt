@@ -242,6 +242,10 @@ class TeamsTest {
         val raw = decode<JsonObject>(notice)
         val unrelated = WireMessage("t", "other", "agent", mutableListOf())
         assertEquals(receipt, Identity("s", "t").receipts(listOf(raw), listOf(unrelated)).single())
+        val unsequenced = listOf(JsonObject(raw - "eventSeq"))
+        assertNull(Identity("s", "t").receipts(unsequenced, listOf(unrelated)).single().messageId)
+        val published = WireMessage("t", "primary-outcome:t:2", "agent", mutableListOf())
+        assertEquals(receipt, Identity("s", "t").receipts(unsequenced, listOf(unrelated, published)).single())
         assertFailsWith<TalosException> { Identity("s", "different").receipts(listOf(raw)) }
         val active = Active(Identity("s", "t"), "running", messages = emptyList(), lastEventId = "1",
             lastEventSeq = 1, notices = listOf(raw))
