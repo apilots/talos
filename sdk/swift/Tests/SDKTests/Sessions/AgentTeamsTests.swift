@@ -30,7 +30,7 @@ private final class TeamProtocol: URLProtocol, @unchecked Sendable {
         let summary = #"""
         {"agentRef":\#(ref),"name":"Ada","teamId":"research","role":"leader","conversationSessionId":"s",
          "enabled":true,"providerKind":"kernel","definitionRevision":8,"system":false,"available":true,
-         "metadata":{"agentRef":\#(ref),"avatar":{"type":"preset","shape":"orbit","color":"blue"},
+         "metadata":{"agentRef":\#(ref),"avatar":{"type":"preset","shape":"orbit","color":"blue","material":"jelly"},
          "metadataRevision":4,"createdAt":1,"updatedAt":2}}
         """#
         let info = #"{"summary":\#(summary),"definition":\#(definition)}"#
@@ -132,7 +132,7 @@ private final class TeamProtocol: URLProtocol, @unchecked Sendable {
         case ("POST", "/v1/sessions/s/activity"):
             switch body["type"] as? String {
             case "delegations":
-                payload = #"{"type":"delegations","items":[{"agentId":"peer","id":"d","queued":false,"requestId":"r","waitingSessionIds":["w"]}]}"#
+                payload = #"{"type":"delegations","completedIds":["earlier"],"items":[{"agentId":"peer","id":"d","queued":false,"requestId":"r","waitingSessionIds":["w"]}]}"#
             case "cancelDelegation" where body["id"] as? String == "d":
                 payload = #"{"type":"delegations","items":[]}"#
             case "exchange" where body["requestId"] as? String == "r":
@@ -193,6 +193,7 @@ struct AgentTeamsTests {
         let draft = AgentDraft(agentID: "a", name: "Ada", description: "Review")
         let member = try await service.createAgent(teamID: team.id, draft: draft)
         #expect(member.isLeader && member.metadataRevision == 4)
+        #expect(member.avatar == .preset(shape: "orbit", color: "blue"))
         #expect(try await service.agentMembers(teamID: team.id).first?.id == member.id)
         #expect(try await service.agentMember(agentID: "a") == member)
         #expect(try await service.updateAgent(member, draft: draft) == member)
