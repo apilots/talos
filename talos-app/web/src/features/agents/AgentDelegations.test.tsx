@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { type AppProtocol } from "@talos/sdk-core";
+import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
 import { AgentNames } from "@/shared/i18n/systemNoticeMessage";
-import { chatKeys } from "@/features/chat";
-import { getConnectionSettings } from "@/shared/store/app-store";
+import { chatKeys, useSessionActions, useSessionHistoryQuery } from "@/features/chat";
+import { getConnectionSettings, useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
-import { primaryOutcome } from "../chat/__tests__/streaming-fixtures";
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
+import { primaryOutcome, sessionHistory } from "../chat/__tests__/streaming-fixtures";
 import { runningTurn } from "../chat/__tests__/running-turn-fixture";
 import { DelegatedActions } from "./DelegatedActions";
 import { useAgentProgress } from "./agent-status";
@@ -23,7 +24,7 @@ vi.mock("@/shared/api/client", () => ({ getTalosClient: () => api }));
 function primaryCache(notice: AppProtocol.AgentSystemNotice) {
   const cache = new QueryClient();
   cache.setQueryData(chatKeys.sessionHistory(connectionScope(getConnectionSettings()), "primary"), {
-    data: [{ notices: [{ eventId: "notice", event: { type: "systemNotice", data: { notice } } }] }],
+    data: [{ notices: [{ eventId: "notice", event: { type: "systemNotice", data: { notice } } }] }], nextCursor: "earlier",
   });
   return cache;
 }
@@ -36,9 +37,10 @@ it("stops one visible Primary delegation without cancelling its sibling or expos
   const requestId = "private-request";
   const queued = { id: "private-first", requestId, agentId: "private-agent", queued: true };
   const running = { id: "private-second", requestId, agentId: "private-peer", queued: false };
+  const older = { ...queued, id: "older", agentId: "private-older", requestId: "older-request" };
   api.sessions.activity
-    .mockResolvedValueOnce({ type: "delegations", items: [queued, running, { ...queued, id: "other", requestId: "other" }] })
-    .mockResolvedValue({ type: "delegations", items: [running] });
+    .mockResolvedValueOnce({ type: "delegations", items: [queued, running, older] })
+    .mockResolvedValue({ type: "delegations", items: [running, older] });
   const notice: AppProtocol.AgentSystemNotice = { level: "info", content: {
     type: "primaryOutcome", data: { kind: "handoff", requestId, agentIds: [queued.agentId, running.agentId] },
   } };
@@ -52,14 +54,15 @@ it("stops one visible Primary delegation without cancelling its sibling or expos
   const cache = primaryCache(notice);
   const invalidate = vi.spyOn(cache, "invalidateQueries");
   const view = render(<QueryClientProvider client={cache}>
-    <AgentNames.Provider value={new Map([[queued.agentId, "Linus"], [running.agentId, "Turing"]])}>
+    <AgentNames.Provider value={new Map([[queued.agentId, "Linus"], [running.agentId, "Turing"], [older.agentId, "Ada"]])}>
       <Details />
     </AgentNames.Provider>
   </QueryClientProvider>);
   try {
     const button = await screen.findByRole("button", { name: "Stop task for Linus" });
     expect(api.sessions.activity).toHaveBeenCalledWith({ sessionId: session.id, action: { type: "delegations" } });
-    expect(screen.getByText("Queued")).toBeTruthy();
+    expect(screen.getAllByText("Queued")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Stop task for Ada" })).toBeTruthy();
     expect(screen.getByText("Running")).toBeTruthy();
     expect(view.container.textContent).not.toContain("private-");
     fireEvent.click(button);
@@ -68,12 +71,25 @@ it("stops one visible Primary delegation without cancelling its sibling or expos
     expect(api.sessions.cancel).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Stop task for Turing" })).toBeTruthy();
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["talos", expect.any(String), "session-history", session.id, undefined] });
-    api.sessions.cancel.mockResolvedValueOnce({ outcome: { type: "cleanupUnconfirmed", taskCount: 1 } });
-    fireEvent.click(screen.getByRole("button", { name: "Stop request" }));
-    await waitFor(() => expect(api.sessions.cancel).toHaveBeenCalledWith({ identity: { sessionId: session.id, turnId: requestId } }));
+    let finishStop!: () => void;
+    api.sessions.cancel.mockImplementationOnce(() => new Promise(resolve => {
+      finishStop = () => resolve({ outcome: { type: "cleanupUnconfirmed", taskCount: 1 } });
+    }));
+    api.sessions.activity.mockResolvedValue({ type: "delegations", items: [running] });
+    const [currentStop, olderStop] = screen.getAllByRole("button", { name: "Stop request" });
+    fireEvent.click(olderStop);
+    await waitFor(() => expect(api.sessions.cancel).toHaveBeenCalledWith({ identity: { sessionId: session.id, turnId: older.requestId } }));
+    await waitFor(() => expect(currentStop.hasAttribute("disabled")).toBe(true));
+    expect(await screen.findByRole("status", { name: "Paused" })).toBeTruthy();
+    act(() => useAppStore.getState().setStreamMeta(session.id, {
+      isStreaming: true, activeTurnId: "successor", connectionState: "streaming",
+    }));
+    expect(await screen.findByRole("status", { name: "Thinking" })).toBeTruthy();
+    act(finishStop);
     expect(await screen.findByText("The agent has not confirmed that all tasks stopped.")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Stop request" })).toBeNull();
-  } finally { view.unmount(); cache.clear(); }
+    expect(screen.queryByRole("button", { name: "Stop task for Ada" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop request" }).hasAttribute("disabled")).toBe(false);
+  } finally { view.unmount(); cache.clear(); useAppStore.getState().resetStream(session.id); }
 });
 
 it("answers delegated questions and approvals from the Primary with details closed", async () => {
@@ -124,6 +140,30 @@ it("answers delegated questions and approvals from the Primary with details clos
       });
     }
   } finally { view.unmount(); cache.clear(); }
+});
+
+it("shares a foreground Activity stop with chat until the live terminal event arrives", async () => {
+  const cache = new QueryClient();
+  const scope = connectionScope(getConnectionSettings());
+  const sessionId = "primary";
+  const id = "live";
+  useAppStore.getState().setStreamMeta(sessionId, { activeTurnId: id, isStreaming: true, observationConnected: true });
+  const invalidate = vi.spyOn(cache, "invalidateQueries");
+  const { result, unmount } = renderHook(() => ({
+    stop: useSessionActions(sessionId).cancelTurn, status: useAgentProgress(sessionId).status,
+  }), { wrapper: createQueryWrapper(cache) });
+  try {
+    const failure = new Error("Stop failed");
+    api.sessions.cancel.mockRejectedValueOnce(failure);
+    await act(async () => { await expect(result.current.stop.mutateAsync({ type: "turn", id })).rejects.toBe(failure); });
+    await waitFor(() => expect(result.current.status).toBe("thinking"));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.activeTurn(scope, sessionId) });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.sessionHistory(scope, sessionId) });
+    await act(() => result.current.stop.mutateAsync({ type: "turn", id }));
+    expect(result.current.status).toBe("paused");
+    act(() => useAppStore.getState().resetLiveResponse(sessionId));
+    expect(result.current.status).toBe("idle");
+  } finally { unmount(); cache.clear(); useAppStore.getState().resetStream(sessionId); }
 });
 
 it("follows the conversation's active turn without starting another poll or replaying cached state", async () => {
@@ -197,4 +237,54 @@ it.each(["pending", "idle"])("celebrates confirmed member results once after an 
     await update([], [first.id, second.id, next.id, "past"]);
     expect(screen.getByText("idle/idle/idle/idle")).toBeTruthy();
   } finally { view.unmount(); cache.clear(); vi.useRealTimers(); }
+});
+
+it.each(["stopped", "handoff", "cleanupUnconfirmed"] as const)("rechecks the retained handoff after cancelling the last branch (%s)", async outcome => {
+  const cache = new QueryClient();
+  const scope = connectionScope(getConnectionSettings());
+  const agent = { nodeId: "local", agentId: "lead" };
+  const sessionId = "primary";
+  const branch = { id: "branch", requestId: "request", agentId: "peer", queued: false };
+  cache.setQueryData(chatKeys.session(scope, sessionId), {
+    session: { id: sessionId, nodeId: agent.nodeId, boundAgentId: agent.agentId, sessionKind: "primary" },
+  });
+  const turn = (seq: number) => ({ ...sessionHistory([]).data[0], identity: { sessionId, turnId: `turn-${seq}` }, completedEventSeq: seq });
+  const older = (kind: "handoff" | "stopped") => ({
+    ...turn(1), notices: [primaryOutcome(1, { kind, requestId: branch.requestId, agentIds: [branch.agentId] }, sessionId)],
+  });
+  const tail = Array.from({ length: 60 }, (_, index) => turn(index + 2));
+  cache.setQueryData(chatKeys.sessionHistory(scope, sessionId), { data: [older("handoff"), ...tail], nextCursor: null, lastStableEventId: "ev_61" });
+  const kind = outcome === "handoff" ? "handoff" : "stopped";
+  api.sessions.history.mockClear().mockImplementation(({ cursor }) => {
+    const end = cursor === null ? tail.length : Number(cursor);
+    return end ? { data: tail.slice(end - 20, end), nextCursor: String(end - 20), lastStableEventId: `ev_${end + 1}` }
+      : { data: [older(kind)], nextCursor: null, lastStableEventId: "ev_1" };
+  });
+  const error = new TalosApiError({ code: AppProtocol.ErrorCode.RunCleanupUnconfirmed, message: "Unconfirmed", localization: null });
+  api.sessions.activity.mockResolvedValueOnce({ type: "delegations", items: [branch] })
+    .mockResolvedValue({ type: "delegations", items: [] });
+  if (outcome === "cleanupUnconfirmed") api.sessions.activity.mockRejectedValueOnce(error);
+  const { result, unmount } = renderHook(() => {
+    useSessionHistoryQuery(sessionId);
+    return useAgentProgress(sessionId, agent);
+  }, { wrapper: createQueryWrapper(cache) });
+  try {
+    await waitFor(() => expect(result.current.delegations.branches.data?.items).toEqual([branch]));
+    expect(result.current.work.has(branch.requestId)).toBe(true);
+    await act(async () => {
+      const stop = result.current.delegations.stop.mutateAsync(branch);
+      if (outcome === "cleanupUnconfirmed") await expect(stop).rejects.toBe(error);
+      else await stop;
+    });
+    // Finished siblings can still trigger a final reply even with no live branches.
+    await waitFor(() => expect(result.current.work.has(branch.requestId)).toBe(kind !== "stopped"));
+    expect(result.current.status).toBe(kind === "stopped" ? "idle" : "collaborating");
+    expect(result.current.execution.canStart).toBe(true);
+    if (outcome === "cleanupUnconfirmed") {
+      await waitFor(() => expect(result.current.delegations.stopError).toBe("The agent has not confirmed that all tasks stopped."));
+    }
+    expect(api.sessions.history).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: "0" }));
+    await act(() => cache.invalidateQueries({ queryKey: chatKeys.sessionHistory(scope, sessionId) }));
+    expect(api.sessions.history).toHaveBeenCalledTimes(5);
+  } finally { unmount(); cache.clear(); }
 });

@@ -14,6 +14,9 @@ concurrency:
 
 jobs:
   plan:
+    permissions:
+      actions: read
+      contents: read
     if: github.ref == 'refs/heads/main' && github.repository == 'apilots/talos'
     runs-on: ubuntu-24.04
     outputs:
@@ -21,6 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Skip published main commits and planned stable releases
         id: plan
@@ -37,6 +41,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
+      fail-fast: false
       matrix:
         include:
           - runner: macos-26
@@ -52,6 +57,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - run: cat .github/release-toolchain.env >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@master
@@ -96,21 +102,26 @@ jobs:
             dist/products/release/${{ matrix.target }}/*.AppImage
             dist/products/release/${{ matrix.target }}/*.deb
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 30
 
   publish:
     needs: [plan, build]
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: write
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
+          # Include successful matrix jobs from earlier attempts of this run.
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
           pattern: nightly-*
           merge-multiple: true
           path: assets

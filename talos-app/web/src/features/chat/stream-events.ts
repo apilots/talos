@@ -93,7 +93,6 @@ function clearEventAccumulator(sessionId: string) {
 }
 
 export interface ChatTimelineBuildResult {
-  pendingRequestId?: string;
   blocks: ChatRenderBlock[];
   inputItems: Array<{
     messageId: string;
@@ -106,9 +105,7 @@ export interface ChatTimelineBuildResult {
 
 export function buildBlocksFromHistorySnapshot(response: SessionHistoryResponse | undefined): ChatTimelineBuildResult {
   const result: ChatTimelineBuildResult = { blocks: [], inputItems: [], messageIds: new Set() };
-  const { hidden, work } = primaryProgress(response);
-  // A handoff ends a turn, but the composer stays busy until the request settles.
-  if (work.size) result.pendingRequestId = [...work.keys()].at(-1);
+  const { hidden } = primaryProgress(response);
   const contacts = new Map<string, Set<string>>();
   for (const turn of response?.data ?? []) {
     const primary = turn.notices.some(({ event }) =>
@@ -299,7 +296,8 @@ export function applyStreamEvent(
       const { kind, text, fileIds, error } = payload.data.notice.content.data;
       const accumulator = eventAccumulator(sessionId);
       const messages = accumulator.messages().filter(message => message.turnId === identity.turnId && message.role === "user");
-      if (kind === "reply" && text) {
+      // Cancellation can change a handoff in place without retracting its public text.
+      if (kind !== "failed" && text) {
         const messageId = `primary-outcome:${identity.turnId}:${envelope.eventSeq}`;
         const reply: AgentMessage = {
           messageId, turnId: identity.turnId, role: "agent", status: "completed",
@@ -315,8 +313,17 @@ export function applyStreamEvent(
       const result: AgentRunResult = kind === "failed" && error
         ? { status: "failed", result: { messages, metrics, failure: { error, retryable: false } } }
         : { status: "completed", result: { messages, metrics, completion: { stopReason: "endTurn" } } };
+      const completed = { identity, result, notices: [envelope], precedingNotices: [], completedEventSeq: envelope.eventSeq,
+        completedAt: occurredAt, automationInput: null };
+      // A return from older Work may arrive while another user send awaits admission.
+      // Append its message without completing that send or dropping its live state.
+      if (stream?.isStreaming && (stream.activeTurnId
+        ? stream.activeTurnId !== identity.turnId
+        : stream.pendingInput && stream.pendingInput.phase !== "completed" && !messages.some(message => message.role === "user"))) {
+        state.setStreamMeta(sessionId, { lastEventId: envelope.eventId, lastEventSeq: envelope.eventSeq });
+        return completed;
+      }
       markPendingInputCompleted(sessionId);
-      // A Primary return can have no active user message. Project text and files together from the completed Turn.
       state.resetLiveResponse(sessionId);
       state.setSessionStatus(sessionId, error ? "error" : undefined);
       state.setStreamError(sessionId, error);
@@ -325,8 +332,7 @@ export function applyStreamEvent(
           : kind === "failed" && error?.code !== "cancelled" ? { status: "failed", occurredAt } : undefined,
         lastEventId: envelope.eventId, lastEventSeq: envelope.eventSeq });
       clearEventAccumulator(sessionId);
-      return { identity, result, notices: [envelope], precedingNotices: [], completedEventSeq: envelope.eventSeq,
-        completedAt: occurredAt, automationInput: stream?.automationInput ?? null };
+      return { ...completed, automationInput: stream?.automationInput ?? null };
     }
     if (isPrecedingNotice(envelope)) {
       state.setStreamMeta(sessionId, {

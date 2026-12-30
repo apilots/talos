@@ -20,12 +20,15 @@ pub enum Decision {
         loop_decision: Option<talos_types::LoopWakeDecision>,
     },
     Message {
+        text: Option<String>,
         requests: Vec<Message>,
     },
     Assign {
+        text: Option<String>,
         tasks: Vec<Brief>,
     },
     Continue {
+        text: Option<String>,
         tasks: Vec<Revision>,
     },
 }
@@ -142,6 +145,7 @@ impl DecisionContext<'_> {
             return match action {
                 Decision::Reply { text, file_ids, .. } if !text.trim().is_empty() => {
                     Ok(Decision::Message {
+                        text: None,
                         requests: vec![Message {
                             agent_id: asking.to_owned(),
                             file_ids,
@@ -151,7 +155,7 @@ impl DecisionContext<'_> {
                         }],
                     })
                 }
-                Decision::Message { ref requests }
+                Decision::Message { ref requests, .. }
                     if requests.len() == 1
                         && requests[0].purpose == Purpose::Answer
                         && requests[0].review.is_none()
@@ -166,7 +170,7 @@ impl DecisionContext<'_> {
         let mut seen = HashSet::new();
         let valid = match &action {
             Decision::Reply { text, .. } => !text.trim().is_empty(),
-            Decision::Assign { tasks } => {
+            Decision::Assign { tasks, .. } => {
                 (1..=8).contains(&tasks.len())
                     && tasks.iter().all(|task| {
                         !task.objective.trim().is_empty()
@@ -176,7 +180,7 @@ impl DecisionContext<'_> {
                                 .is_none_or(|id| !id.trim().is_empty())
                     })
             }
-            Decision::Message { requests } => {
+            Decision::Message { requests, .. } => {
                 // An update alone would leave the caller waiting without a wake source.
                 (1..=8).contains(&requests.len())
                     && requests.iter().any(|m| m.purpose != Purpose::Update)
@@ -206,7 +210,7 @@ impl DecisionContext<'_> {
                             }
                     })
             }
-            Decision::Continue { tasks } => {
+            Decision::Continue { tasks, .. } => {
                 (1..=8).contains(&tasks.len())
                     && tasks.iter().all(|task| {
                         !task.objective.trim().is_empty()
@@ -234,9 +238,9 @@ impl Decision {
         };
         match self {
             Self::Reply { file_ids, .. } => allowed(file_ids),
-            Self::Assign { tasks } => tasks.iter().all(|task| allowed(&task.file_ids)),
-            Self::Continue { tasks } => tasks.iter().all(|task| allowed(&task.file_ids)),
-            Self::Message { requests } => requests.iter().all(|m| {
+            Self::Assign { tasks, .. } => tasks.iter().all(|task| allowed(&task.file_ids)),
+            Self::Continue { tasks, .. } => tasks.iter().all(|task| allowed(&task.file_ids)),
+            Self::Message { requests, .. } => requests.iter().all(|m| {
                 allowed(&m.file_ids) && (m.file_ids.is_empty() || m.purpose != Purpose::Update)
             }),
         }

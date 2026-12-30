@@ -2,7 +2,7 @@
 
 import { getChatSessionMocks, resetChatSessionMocks } from "./useChatSession.test-support";
 import { applyStreamEvent } from "../stream-events";
-import { contextCompactionCompleted, contextCompactionStarted, primaryOutcome } from "../__tests__/streaming-fixtures";
+import { contextCompactionCompleted, contextCompactionStarted } from "../__tests__/streaming-fixtures";
 
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -15,43 +15,6 @@ const mocks = getChatSessionMocks();
 
 describe("useChatSession", () => {
   beforeEach(resetChatSessionMocks);
-
-  it("keeps the composer running between a handoff and a final reply without inventing an active turn", async () => {
-    const outcome = (seq: number, data: AppProtocol.PrimaryTurnOutcomeNotice) =>
-      applyStreamEvent("session-1", primaryOutcome(seq, data, "session-1"))!;
-    const { result, rerender } = renderHook((id?: string) => useChatSession("session-1", 1, "queue", true, id),
-      { initialProps: "request-1" as string | undefined });
-    expect(result.current.blocks.at(-1)).toMatchObject({ variant: "thinking" });
-    act(() => { mocks.turns = [outcome(1, { kind: "handoff", requestId: "request-1", agentIds: ["peer"] })]; });
-    rerender(undefined);
-    expect(result.current.isStreaming).toBe(true);
-    expect(result.current.activeTurnId).toBeUndefined();
-    expect(result.current.messageQueue.canStart).toBe(false);
-    mocks.isStreaming = true;
-    rerender();
-    await act(() => result.current.stopResponse());
-    expect(mocks.stopResponse).not.toHaveBeenCalled();
-
-    mocks.isStreaming = false;
-    mocks.activeTurn = { state: "running", identity: { sessionId: "session-1", turnId: "recovered" } };
-    rerender();
-    await act(() => result.current.stopResponse());
-    expect(mocks.stopResponse).toHaveBeenLastCalledWith("recovered");
-
-    // A recovered snapshot may still point to the completed handoff turn.
-    mocks.activeTurn = { state: "running", identity: { sessionId: "session-1", turnId: "turn-1" } };
-    rerender();
-    expect(result.current.activeTurnId).toBeUndefined();
-    await act(() => result.current.stopResponse());
-    expect(mocks.stopResponse).toHaveBeenLastCalledWith("request-1", "request");
-    expect(result.current.blocks.at(-1)).toMatchObject({ kind: "status", variant: "thinking" });
-    act(() => {
-      mocks.turns = [...mocks.turns, outcome(2, { kind: "reply", requestId: "request-1", agentIds: [], text: "Done" })];
-    });
-    rerender();
-    expect(result.current.isStreaming).toBe(false);
-    expect(result.current.blocks.at(-1)).toMatchObject({ kind: "timeline", items: [{ text: "Done" }] });
-  });
 
   it("starts the running Turn query while History is still loading and waits to subscribe", () => {
     mocks.historyLoaded = false;
@@ -218,7 +181,7 @@ describe("useChatSession", () => {
   });
 
   it("queues during the accepted-start window before the first Timeline Turn identity arrives", async () => {
-    mocks.isStreaming = true;
+    act(() => useAppStore.getState().setStreamMeta("session-1", { isStreaming: true }));
     mocks.messageQueueAdd.mockClear().mockResolvedValue(undefined);
     const { result } = renderHook(() => useChatSession("session-1", 1));
     act(() => result.current.setDraft("Next input"));
@@ -304,7 +267,7 @@ describe("useChatSession", () => {
   it("rechecks Session ownership on a deliberate send despite stale running state", async () => {
     const sessionId = "session-1";
     const held = { code: AppProtocol.ErrorCode.SessionHeld, message: "Session held", localization: null };
-    mocks.isStreaming = true;
+    act(() => useAppStore.getState().setStreamMeta("session-1", { isStreaming: true }));
     mocks.send.mockRejectedValueOnce(new TalosApiError(held)).mockResolvedValueOnce(undefined);
     useAppStore.getState().setStreamError(sessionId, held);
     const { result } = renderHook(() => useChatSession(sessionId, 1));

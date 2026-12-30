@@ -62,7 +62,7 @@ def migrated_tasks(root: Path = ROOT) -> list[tuple[str, str, tuple[str, ...], s
     """Single catalog pass for newly mock-migrated cases in groups 06/08/09/13/17/18."""
     runner = scenario_runner(root)
     scenario_root = root / 'talos-e2e/scenarios'
-    buckets: dict[tuple[str, str, bool, bool], list[str]] = {}
+    buckets: dict[tuple[str, str, bool, bool, bool], list[str]] = {}
     for case in runner.discover(scenario_root):
         group = case.split('/', 1)[0]
         if group not in MIGRATION_GROUPS or case in EXISTING_MOCK_OWNED:
@@ -80,10 +80,12 @@ def migrated_tasks(root: Path = ROOT) -> list[tuple[str, str, tuple[str, ...], s
             else 'tui' if ('cli' in binaries and 'server' not in binaries)
             else 'server'
         )
-        buckets.setdefault((group, category, 'multi_computer_auth' in checks, 'caddy' in checks), []).append(case)
+        # Keep workspace installs out of Rust-only scenarios in the same group.
+        workspace = 'pnpm' in req.get('commands', [])
+        buckets.setdefault((group, category, 'multi_computer_auth' in checks, 'caddy' in checks, workspace), []).append(case)
     return [
         (group, category, tuple(ordered := sorted(cases)), '\n'.join('case:' + c.removesuffix('.sh') for c in ordered))
-        for (group, category, _, _), cases in sorted(buckets.items())
+        for (group, category, *_), cases in sorted(buckets.items())
     ]
 
 
@@ -565,6 +567,8 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
         # Generated wire contracts have both Rust and TypeScript consumers.
         direct_frontend.update(frontend.roots)
     result.frontend.update(frontend.closure(direct_frontend, reverse=True))
+    if '@talos/sdk-app-server' in result.frontend:
+        add_migrated(case='09_app_server/sdk_stdio.sh')
     if 'talos-web' in result.frontend:
         result.targets['webui'].update(PREVIEW_CASES['webui'] | {AUTOMATION_WEB_TARGET})
         result.targets['desktop'].update(PREVIEW_CASES['desktop'])

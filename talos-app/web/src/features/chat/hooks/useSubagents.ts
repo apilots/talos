@@ -8,6 +8,7 @@ import type { ChatRenderBlock, ChatTimelineItem } from "@/shared/types/ui";
 import { chatKeys, useActiveTurnQuery, useConnectionKey, useSessionHistoryQuery } from "./useChatQueries";
 import { useChatSessionTimelineLifecycle } from "./useChatSessionTimelineLifecycle";
 import type { useSessionMessageQueue } from "./useSessionMessageQueue";
+import { historySettlesTurn } from "../timeline-recovery";
 import { useSessionBlocks } from "./useSessionBlocks";
 
 type Subagent = AppProtocol.SessionSubagent;
@@ -83,12 +84,12 @@ export function useChildTranscript(sessionId: string, computerId: string, messag
   const streamState = useAppStore(state => state.streams[sessionId]);
   const history = useSessionHistoryQuery(sessionId, true, computerId);
   const active = useActiveTurnQuery(sessionId, true, computerId);
-  const { retryTimeline, remoteActiveTurnId } = useChatSessionTimelineLifecycle({
+  const { retryTimeline, remoteActiveTurn } = useChatSessionTimelineLifecycle({
     sessionId, messageQueue, observerComputerId: computerId, sessionAvailable: true, streamState,
     sessionHistoryQuery: history, activeTurnQuery: active,
   });
   const { blocks } = useSessionBlocks({ sessionId, streamState, sessionHistory: history.data });
-  const observedTurnId = streamState?.isStreaming && !history.data?.data.some(turn => turn.identity.turnId === streamState.activeTurnId)
-    ? streamState.activeTurnId : remoteActiveTurnId;
+  const observedTurnId = streamState?.isStreaming && !historySettlesTurn(history.data, streamState.activeTurnId)
+    ? streamState.activeTurnId : remoteActiveTurn?.identity.turnId;
   return { blocks, history, active, observedTurnId, retryTimeline, disconnected: streamState?.showReconnectControls };
 }

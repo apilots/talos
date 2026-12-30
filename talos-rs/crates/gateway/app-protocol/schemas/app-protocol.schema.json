@@ -16880,7 +16880,7 @@
           ]
         },
         "text": {
-          "description": "Safe public text. Rendered as an assistant reply only when `kind == Reply`.",
+          "description": "Safe public reply or acknowledgement of an accepted handoff.",
           "type": [
             "string",
             "null"

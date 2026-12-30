@@ -1,3 +1,4 @@
+import { currentSessionTurn } from "../session-execution";
 import { useCallback, useState } from "react";
 import { sessionFileListKey } from "@/features/files/api";
 
@@ -47,19 +48,16 @@ export function useChatSessionTimelineLifecycle({
     const generation = useAppStore.getState().streams[sessionId]?.serverHistoryGeneration;
     return generation === undefined || cached?.historyGeneration === undefined || generation === cached.historyGeneration;
   };
-  const activeTurn = activeTurnQuery.data?.activeTurn;
+  const remoteActiveTurn = activeTurnQuery.isFetchedAfterMount && activeTurnQuery.isSuccess
+    ? currentSessionTurn(sessionId, streamState, history, activeTurnQuery.data?.activeTurn) : undefined;
   const streamedTurnIsComplete = history?.data.some((turn) =>
     turn.identity.turnId === streamState?.activeTurnId,
   );
-  const hasRemoteActiveTurn = activeTurnQuery.isFetchedAfterMount &&
-    isLiveRecoverableActiveTurn(activeTurn?.state) &&
-    !history?.data.some((turn) => turn.identity.turnId === activeTurn?.identity.turnId) &&
-    !(streamState?.activeTurnId === activeTurn?.identity.turnId && !streamState?.isStreaming);
   // History owns completed Turns; the subscription only fills the unfinished tail.
   const shouldSubscribeTimeline =
     Boolean(streamState?.isStreaming && streamState.activeMessageId && !streamedTurnIsComplete) ||
     (sessionAvailable && sessionHistoryQuery.isSuccess) ||
-    (sessionHistoryQuery.isSuccess && hasRemoteActiveTurn) ||
+    (sessionHistoryQuery.isSuccess && Boolean(remoteActiveTurn)) ||
     observedMaintenanceSessionId === sessionId;
   const { retryTimeline } = useSessionTimelineEvents(
     sessionId,
@@ -119,7 +117,7 @@ export function useChatSessionTimelineLifecycle({
   }, [sessionId]);
 
   return {
-    remoteActiveTurnId: hasRemoteActiveTurn ? activeTurn?.identity.turnId : undefined,
+    remoteActiveTurn,
     contextCompaction,
     restartTimeline: retryTimeline,
     retryTimeline: activeTurnQuery.error && !streamState?.isStreaming
@@ -127,8 +125,4 @@ export function useChatSessionTimelineLifecycle({
       : retryTimeline,
     setCompactionObservationActive,
   };
-}
-
-function isLiveRecoverableActiveTurn(status: string | undefined) {
-  return status === "running" || status === "waitingForInput" || status === "cancelling";
 }

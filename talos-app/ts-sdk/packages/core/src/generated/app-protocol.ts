@@ -1261,7 +1261,7 @@ export type PrimaryTurnOutcomeKind = "reply" | "handoff" | "activity" | "stopped
 
 export type PrimaryTurnOutcomeNotice = { kind: PrimaryTurnOutcomeKind, requestId?: string, agentIds: Array<string>, fileIds?: Array<string>,
 /**
- * Safe public text. Rendered as an assistant reply only when `kind == Reply`.
+ * Safe public reply or acknowledgement of an accepted handoff.
  */
 text?: string,
 /**

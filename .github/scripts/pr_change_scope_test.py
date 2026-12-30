@@ -345,6 +345,15 @@ class ChangeScopeTests(unittest.TestCase):
         self.assertFalse(result.rust or result.installer)
         self.assertIn('case:20_browser_workspace/03_desktop_browser', result.targets['desktop'])
 
+        for path in ('talos-app/ts-sdk/packages/core/src/client.ts',
+                     'talos-app/ts-sdk/packages/app-server/src/stdio.ts',
+                     'talos-rs/crates/gateway/app-server/src/lib.rs'):
+            tasks = plan([path])['categories']['server']['scenarios']['include']
+            [task] = [task for task in tasks if '09_app_server/sdk_stdio.sh' in task['cases']]
+            self.assertEqual(task['cases'], ['09_app_server/sdk_stdio.sh'], path)
+            self.assertTrue(task['node'], path)
+            self.assertTrue({'app_server', 'mockllm'} <= set(task['binaries']), path)
+
     def test_docs_templates_skip_heavy_but_unknown_product_does_not(self):
         for path in ['docs/guide.md', 'talos-rs/README.md', '.github/ISSUE_TEMPLATE/agent-task.yml']:
             self.assertFalse(should_run('ci', [path]), path)

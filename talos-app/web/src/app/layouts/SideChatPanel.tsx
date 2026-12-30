@@ -106,7 +106,11 @@ function Discussion({ window: tab, visible, children, turnId, loading, initialMo
   const focus = useAppStore(state => state.workspaceFocusRevision);
   useEffect(() => {
     if (!visible || loading) return;
-    const frame = requestAnimationFrame(() => composer.current?.querySelector("textarea")?.focus({ preventScroll: true }));
+    const frame = requestAnimationFrame(() => {
+      // A saved tab can finish loading after the user has resumed typing elsewhere.
+      if (document.activeElement?.matches("textarea, input, [contenteditable=true]")) return;
+      composer.current?.querySelector("textarea")?.focus({ preventScroll: true });
+    });
     return () => cancelAnimationFrame(frame);
   }, [visible, loading, focus]);
   const send: ChatComposerProps["onSend"] = async attachments => {

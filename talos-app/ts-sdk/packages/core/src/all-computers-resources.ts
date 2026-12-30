@@ -5,7 +5,8 @@ import {
   type AllComputersSortKey,
   type ComputerDescriptor,
 } from "./all-computers";
-import type * as AppProtocol from "./generated/app-protocol";
+import * as AppProtocol from "./generated/app-protocol";
+import { TalosApiError } from "./adapters";
 
 export type ListComputersFn = (
   request: AppProtocol.ComputerListRequest,
@@ -23,14 +24,27 @@ export async function resolveAllComputersList(
   computers?: readonly ComputerDescriptor[],
   signal?: AbortSignal,
 ): Promise<readonly ComputerDescriptor[]> {
-  if (computers) return computers;
-  const all: ComputerDescriptor[] = [];
+  return computers ?? readDirectory(listComputers, signal);
+}
+
+// GET /v1/computers/local is the host identity endpoint, even when the
+// authorized Computer itself has the literal ID "local". Only the directory
+// supplies its availability and ownership. Never infer either from identity.
+export async function readLocalComputer(listComputers: ListComputersFn, signal?: AbortSignal): Promise<AppProtocol.NodeInfo> {
+  const nodes = await readDirectory(listComputers, signal, "local");
+  const local = nodes.find(node => node.nodeId === "local");
+  if (local) return local;
+  throw new TalosApiError({ code: AppProtocol.ErrorCode.ResourceNotFound, message: "Computer not found.", localization: null });
+}
+
+async function readDirectory(listComputers: ListComputersFn, signal?: AbortSignal, stopAt?: string) {
+  const all: AppProtocol.NodeInfo[] = [];
   const seenCursors = new Set<string>();
   let cursor: string | null = null;
   do {
     const page = await listComputers({ limit: 200, ...(cursor ? { cursor } : {}) }, signal);
     all.push(...page.data);
-    if (!page.nextCursor || seenCursors.has(page.nextCursor)) {
+    if ((stopAt && page.data.some(node => node.nodeId === stopAt)) || !page.nextCursor || seenCursors.has(page.nextCursor)) {
       break;
     }
     seenCursors.add(page.nextCursor);
