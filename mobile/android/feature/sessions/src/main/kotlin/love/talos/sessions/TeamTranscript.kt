@@ -5,6 +5,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import love.talos.sdk.*
 import love.talos.ui.TalosColors
@@ -37,8 +38,9 @@ internal fun Snapshot.teamMessages(): List<Message> {
             val ids = rows.mapTo(mutableSetOf()) { it.id }
             for (receipt in receipts[turn].orEmpty()) {
                 val text = receipt.text?.takeIf { it.isNotBlank() } ?: continue
-                val id = "${turn.length}:$turn:${receipt.messageId ?: "receipt:${receipt.id}"}"
-                if (receipt.kind == "failed" || !ids.add(id) || published.any { it.text == text }) continue
+                val id = Message.projectedId(turn, receipt.messageId ?: "receipt:${receipt.id}")
+                if (receipt.kind == "failed" || !ids.add(id)) continue
+                if (receipt.messageId == null && published.any { it.text == text }) continue
                 add(Message(id, turn, false, text))
             }
         }
@@ -82,13 +84,17 @@ internal class TeamTranscript(
 
 @Composable
 internal fun TeamContactLink(contact: TeamContact, members: List<TeamMember>, open: (TeamContact) -> Unit) {
-    TextButton(onClick = { open(contact) }) {
+    TextButton(onClick = { open(contact) }, contentPadding = PaddingValues(horizontal = 4.dp),
+        colors = ButtonDefaults.textButtonColors(contentColor = TalosColors.blue)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(members.find { it.id == contact.source }?.name ?: contact.source, Modifier.weight(1f, fill = false))
+            Text(members.find { it.id == contact.source }?.name ?: contact.source, Modifier.weight(1f, fill = false),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(if (contact.handoff) "→" else "↔")
-            Text(members.find { it.id == contact.peer }?.name ?: contact.peer, Modifier.weight(1f, fill = false))
+            Text(members.find { it.id == contact.peer }?.name ?: contact.peer, Modifier.weight(1f, fill = false),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
             contact.time?.let {
-                Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date((it * 1000).toLong())), color = TalosColors.muted)
+                Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date((it * 1000).toLong())), color = TalosColors.muted,
+                    style = MaterialTheme.typography.labelMedium, maxLines = 1)
             }
             Text("›")
         }

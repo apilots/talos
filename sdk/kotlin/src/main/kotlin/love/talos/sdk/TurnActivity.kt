@@ -83,7 +83,7 @@ internal fun projectTurn(
     val ordered = if (pendingIds.isEmpty()) messages else messages.filterNot { it.messageId in pendingIds } + pendingSteering
     for (message in ordered) {
         if (message.turnId != turn || message.messageId.isBlank()) fail()
-        val id = "${turn.length}:$turn:${message.messageId}"
+        val id = Message.projectedId(turn, message.messageId)
         if (message.role == "user") {
             val text = message.blocks.mapNotNull {
                 if (it.type == "userContent" && it.data?.string("type") == "text") it.data?.string("text") else null

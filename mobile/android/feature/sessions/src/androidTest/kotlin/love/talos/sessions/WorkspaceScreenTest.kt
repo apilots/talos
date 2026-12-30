@@ -295,6 +295,12 @@ class WorkspaceScreenTest {
         label(R.string.team_waiting).assertIsDisplayed()
         label(R.string.team_no_messages).assertIsDisplayed()
         compose.onNodeWithText("Old description").assertDoesNotExist()
+        if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            val reactions = compose.onAllNodesWithContentDescription(context.getString(R.string.avatar_react))
+            compose.waitUntil(5000) { reactions.fetchSemanticsNodes().isNotEmpty() }
+            reactions[0].performTouchInput { doubleClick() }
+            compose.onNodeWithText("Operations").assertIsDisplayed()
+        }
         compose.onAllNodesWithText("Echo")[0].performClick()
         compose.onNodeWithText("Operations · Desk").assertIsDisplayed()
         compose.onNodeWithContentDescription(context.getString(R.string.chat_back)).performClick()

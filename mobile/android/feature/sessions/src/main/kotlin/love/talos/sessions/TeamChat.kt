@@ -252,7 +252,7 @@ internal fun TeamChat(
                     if (result.status !in setOf(AdmissionStatus.ACCEPTED, AdmissionStatus.PENDING)) {
                         throw TalosException(TalosException.Reason.INVALID_RESPONSE)
                     }
-                    val accepted = submission?.copy(draft = pending.copy(acceptedTurn = result.turnId))
+                    val accepted = submission?.copy(draft = pending.copy(acceptedTurn = result.turnId), messageId = result.messageId)
                     submission = accepted?.takeUnless { snapshot?.let(it::published) == true }
                 }
                 reserved = false
@@ -280,7 +280,7 @@ internal fun TeamChat(
         retrying = uncertain && sending, stopping = stopping, sheet = destination.collaboration, revision = revision)
     val detail = if (activity.status == AgentStatus.IDLE) subtitle else stringResource(activity.status.label) + " · " + subtitle
     TalosHeader(member.name, stringResource(R.string.chat_back), back, detail, portrait = {
-        TeamAvatar(gateway, member.metadata, 30.dp, activity.status)
+        TeamAvatar(gateway, member.metadata, 36.dp, activity.status, interactive = true)
     }) {
         Box {
             IconButton(onClick = { menu = true }) {
@@ -622,7 +622,7 @@ private fun TeamActivity(
                     val lines = messages
                     if (lines == null) CircularProgressIndicator()
                     else TeamExchange(source, members.find { it.id == request.peer }, request, lines, openPeer) {
-                        TeamAvatar(gateway, it?.metadata, 36.dp)
+                        TeamAvatar(gateway, it?.metadata, 36.dp, it?.avatarStatus(), interactive = true)
                     }
                 }
                 else -> LazyColumn(state = history) {

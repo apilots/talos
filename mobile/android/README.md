@@ -80,8 +80,11 @@ Keep screenshots and local test scripts under the repository's `output/`.
   handoff, you can send another message while delegated work continues.
   Stop in the composer applies to the current foreground turn. In the
   collaboration sheet, stop an entire request or cancel one delegation.
-  Choose an
-  avatar in the member editor to preview shapes, materials, characters,
+  Tap a live avatar in the member list, chat header or exchange for a reaction.
+  Tap again within 650 ms for a different idle response. Tap the rest
+  of the member row to open the chat. Paused, offline and celebrating
+  avatars ignore taps, as do photos and static transcript portraits.
+  Choose an avatar in the member editor to preview shapes, materials, characters,
   expressions and actions, or upload a personal image up to 2 MB.
   Live avatars use the shared [avatar assets](../shared/agent-avatar/assets)
   and a single draw clock. The Gradle task `prepareAgentAvatar` packs the

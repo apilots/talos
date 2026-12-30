@@ -74,6 +74,11 @@ class TeamsTest {
         assertEquals("/v1/agents/ada/send", server.takeRequest().path)
         success(profile)
         success(primary)
+        success("""{"status":"accepted","sessionId":"primary","turnId":"next","messageId":"msg:2"}""")
+        assertEquals(Admission("next", AdmissionStatus.ACCEPTED, "msg:2"),
+            gateway.sendAgentAdmission(member, "Hello", "another"))
+        success(profile)
+        success(primary)
         assertEquals(123L, gateway.primaryLastActivity(member, "primary"))
         success(profile)
         success("""{"session":${work.replace("\"w\"", "\"primary\"")}}""")
@@ -235,6 +240,8 @@ class TeamsTest {
         assertEquals(TurnFailureReason.ACP_OPERATION,
             Identity("s", "t").receipts(listOf(decode(failed))).single().failureReason)
         val raw = decode<JsonObject>(notice)
+        val unrelated = WireMessage("t", "other", "agent", mutableListOf())
+        assertEquals(receipt, Identity("s", "t").receipts(listOf(raw), listOf(unrelated)).single())
         assertFailsWith<TalosException> { Identity("s", "different").receipts(listOf(raw)) }
         val active = Active(Identity("s", "t"), "running", messages = emptyList(), lastEventId = "1",
             lastEventSeq = 1, notices = listOf(raw))

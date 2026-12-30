@@ -118,6 +118,32 @@ class TeamAvatarTest {
         assertEquals(AgentStatus.FAILED, turn.copy(failed = true).liveStatus(null, 12))
     }
 
+    @Test fun liveReactionsRespectActivityAndTheRepeatBoundary() {
+        assertTrue(AgentStatus.IDLE.reaction(649) in listOf("startle", "shake", "hop"))
+        assertTrue(AgentStatus.IDLE.reaction(650) in listOf("wink", "nod", "laugh"))
+        assertEquals("glance", AgentStatus.THINKING.reaction(12))
+        assertEquals("shake", AgentStatus.FAILED.reaction(900))
+        assertEquals("nod", AgentStatus.COLLABORATING.reaction(300))
+        assertNull(AgentStatus.COMPLETED.reaction(0))
+        assertNull(AgentStatus.PAUSED.reaction(0))
+        assertNull(AgentStatus.OFFLINE.reaction(0))
+    }
+
+    @Test fun statusChangesBlendFromTheDisplayedPoseAndNeverInterpolateAtlasIndices() {
+        val motion = AvatarTransition()
+        val idle = FloatArray(21)
+        val busy = FloatArray(21) { 10f }
+        motion.frame("idle", 50, idle, true)
+        assertEquals(0f, motion.frame("thinking", 0, busy, true)[0])
+        val middle = motion.frame("thinking", 2, busy, true)
+        assertTrue(middle[0] in 4f..5f)
+        assertEquals(10f, middle[5])
+        val last = middle[0]
+        assertEquals(last, motion.frame("working", 0, idle, true)[0])
+        assertEquals(0f, motion.frame("working", 5, idle, true)[0])
+        assertEquals(10f, motion.frame("paused", 0, busy, false)[0])
+    }
+
     @Test fun selectingAnotherAvatarTypeClearsIncompatibleFields() {
         val draft = TeamDraft("a", "team", imageId = "f")
         val preset = draft.withAvatar(AvatarStyle("octo", "red", "jelly"))

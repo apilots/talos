@@ -1,4 +1,5 @@
 <resources>
+    <string name="avatar_react">点按头像互动</string>
     <string name="avatar_flat">平面</string>
     <string name="avatar_plush">毛绒</string>
     <string name="avatar_sticker">贴纸</string>

@@ -4,15 +4,21 @@ import android.content.res.AssetManager
 import android.graphics.*
 import android.util.LruCache
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import love.talos.ui.stringResource
 import org.json.JSONObject
 import java.io.DataInputStream
 
@@ -37,6 +43,7 @@ internal class AvatarArt(root: JSONObject, stream: DataInputStream) {
             AvatarStyle(item.getString("shape"), item.getString("color"), item.getString("material"))
         }
     }
+    val durations = root.getJSONObject("durations")
     val tracks = buildMap {
         repeat(stream.readInt()) {
             val name = stream.readUTF()
@@ -108,10 +115,25 @@ internal fun frameIndex(tick: Long, count: Int): Int {
     return if (tick < count) tick.toInt() else count - loop + ((tick - count) % loop).toInt()
 }
 
+private val singleTap = listOf("wink", "nod", "laugh")
+private val repeatTap = listOf("startle", "shake", "hop")
+
+internal val AgentStatus.canReact get() = this != AgentStatus.COMPLETED && this != AgentStatus.PAUSED && this != AgentStatus.OFFLINE
+
+internal fun AgentStatus.reaction(deltaMillis: Long): String? = when {
+    !canReact -> null
+    this == AgentStatus.IDLE -> if (deltaMillis in 0L..<650L) repeatTap.random() else singleTap.random()
+    this == AgentStatus.THINKING -> "glance"
+    this == AgentStatus.FAILED -> "shake"
+    else -> "nod"
+}
+
+private data class Reaction(val at: Long, val start: Long, val duration: Double, val frames: Array<FloatArray>)
+
 @Composable
 internal fun AvatarCanvas(
     style: AvatarStyle, modifier: Modifier, track: String = "idle", animate: Boolean = false, replay: Int = 0,
-    thumbnail: Boolean = false,
+    thumbnail: Boolean = false, live: AgentStatus? = null,
 ) {
     var visible by remember { mutableStateOf(false) }
     val bounds = modifier.onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }
@@ -129,11 +151,15 @@ internal fun AvatarCanvas(
     val idle = art.tracks.getValue("idle")
     val frames = art.tracks[track] ?: idle
     val gesture = track.startsWith("gesture-")
-    val indices = remember(character, color, frames, animate) {
+    val running = visible && animate && LocalAvatarHost.current?.running == true
+    var reaction by remember(style, live, running) { mutableStateOf<Reaction?>(null) }
+    val overlay = reaction
+    val indices = remember(character, color, frames, animate, overlay?.frames) {
         when {
             !character -> setOf(color)
             !animate -> setOf(frames.first()[5].toInt())
             else -> frames.mapTo(mutableSetOf()) { it[5].toInt() }.also { set ->
+                overlay?.frames?.mapTo(set) { it[5].toInt() }
                 if (gesture) idle.mapTo(set) { it[5].toInt() }
             }
         }
@@ -148,16 +174,67 @@ internal fun AvatarCanvas(
             }
         }
     }
-    val tick = avatarClock(track, visible && animate && frames.size > 1 && cells.size == indices.size, replay)
+    val tick = avatarClock(track, visible && animate && frames.size > 1 && cells.isNotEmpty(), replay)
     val paint = remember(file, sample) { AvatarPainter() }
     val ink = art.ink[material * art.colors.size + color]
-    Canvas(bounds) {
+    val touch = if (running && live != null && live.canReact) {
+        val description = stringResource(R.string.avatar_react)
+        bounds.semantics { contentDescription = description }.clickable(
+            interactionSource = remember { MutableInteractionSource() }, indication = null,
+        ) {
+            val now = android.os.SystemClock.uptimeMillis()
+            val action = live.reaction(reaction?.let { now - it.at } ?: Long.MAX_VALUE) ?: return@clickable
+            val key = if (live == AgentStatus.IDLE) "gesture-$action" else "reaction-$track"
+            reaction = Reaction(now, tick(), art.durations.getDouble(action), art.tracks.getValue(key))
+        }
+    } else bounds
+    Canvas(touch) {
         val time = tick()
-        val frame = if (gesture && time >= frames.size) idle[frameIndex(time - frames.size, idle.size)]
-            else frames[frameIndex(time, frames.size)]
+        val age = time - (overlay?.start ?: 0L)
+        val reacting = overlay != null && age >= 0 && age < overlay.duration * 15 && age < overlay.frames.size
+        val raw = when {
+            reacting -> checkNotNull(overlay).frames[age.toInt()]
+            gesture && time >= frames.size -> idle[frameIndex(time - frames.size, idle.size)]
+            else -> frames[frameIndex(time, frames.size)]
+        }
+        val lift = when {
+            track != "idle" || reacting -> 1f
+            size.minDimension > 48.dp.toPx() -> .8f
+            character -> 1.5f
+            else -> 1f
+        }
+        val frame = paint.motion.frame(track, time, raw, running && track != "paused" && track != "offline", lift)
         val bitmap = cells[if (character) frame[5].toInt() else color] ?: paint.lastBody ?: cells.values.firstOrNull() ?: return@Canvas
         paint.draw(drawContext.canvas.nativeCanvas, size.minDimension / 100, bitmap, frame,
             if (character) null else ink, track == "completed")
+    }
+}
+
+// Blend from the actual last pose, including an interrupted tap. Cell indices are discrete.
+internal class AvatarTransition {
+    private var previous: String? = null
+    private val current = FloatArray(21)
+    private var from: FloatArray? = null
+
+    fun frame(track: String, time: Long, raw: FloatArray, enabled: Boolean, lift: Float = 1f): FloatArray {
+        if (track != previous) {
+            from = if (enabled && previous != null) current.copyOf() else null
+            previous = track
+        }
+        val start = from
+        if (start == null || !enabled || time >= 5) {
+            from = null
+            raw.copyInto(current)
+            current[1] *= lift
+            return current
+        }
+        val t = (time / (15f * .28f)).coerceAtMost(1f)
+        val blend = t * t * (3 - 2 * t)
+        for (i in current.indices) {
+            val end = if (i == 1) raw[i] * lift else raw[i]
+            current[i] = if (i == 5) end else start[i] + (end - start[i]) * blend
+        }
+        return current
     }
 }
 
@@ -165,6 +242,8 @@ private class AvatarPainter {
     // Keep the last expression on screen while the next track is decoding.
     var lastBody: Bitmap? = null
         private set
+    val motion = AvatarTransition()
+
     private val brush = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
         strokeCap = Paint.Cap.ROUND
         style = Paint.Style.STROKE

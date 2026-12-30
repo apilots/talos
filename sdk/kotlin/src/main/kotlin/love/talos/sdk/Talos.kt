@@ -115,8 +115,13 @@ data class Message(
     val isSubagentReport: Boolean = false,
     /** True only for a single plain input, with no additional mode or file blocks. */
     val isPlainTextInput: Boolean = isUser && text.isNotBlank() && attachments.isEmpty() && steering == null,
-)
-data class Admission(val turnId: String, val status: AdmissionStatus)
+) {
+    companion object {
+        /** The timeline key for the first visible row of a wire message. */
+        fun projectedId(turnId: String, messageId: String) = "${turnId.length}:$turnId:$messageId"
+    }
+}
+data class Admission(val turnId: String, val status: AdmissionStatus, val messageId: String? = null)
 enum class AdmissionStatus { PENDING, ACCEPTED, FAILED, FAILED_NO_FIRST_EVENT }
 enum class StopOutcome { CANCELLED, COMPLETED, CLEANUP_UNCONFIRMED }
 

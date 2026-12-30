@@ -75,7 +75,7 @@ internal abstract class TeamConversations(private val transport: Transport) : Te
         }
         val session = receipt.required("sessionId")
         if (!session.validComponent() || member.conversationSessionId?.let { it != session } == true) fail(FORBIDDEN)
-        return Admission(receipt.required("turnId"), status)
+        return Admission(receipt.required("turnId"), status, receipt.string("messageId")?.takeIf { it.isNotBlank() })
     }
 
     override suspend fun agentFiles(member: TeamMember, cursor: String?): AttachmentPage {

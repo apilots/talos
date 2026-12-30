@@ -17,6 +17,7 @@ import love.talos.sdk.Gateway
 
 /** Share a draw clock and scoped photos only while Teams is mounted. */
 internal class AvatarHost {
+    var running by mutableStateOf(false)
     var visible by mutableIntStateOf(0)
     var tick by mutableLongStateOf(0L)
     private val photos = LruCache<Pair<Gateway, String>, ImageBitmap>(8)
@@ -45,11 +46,13 @@ internal fun AvatarHostScope(content: @Composable () -> Unit) {
         val scale = coroutineContext[MotionDurationScale]
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             snapshotFlow { if (host.visible == 0) 0f else scale?.scaleFactor ?: 1f }.collectLatest { factor ->
+                host.running = false
                 host.tick = 0
                 if (factor <= 0f || !android.animation.ValueAnimator.areAnimatorsEnabled()) return@collectLatest
                 val start = withFrameNanos { it }
+                host.running = true
                 while (isActive) {
-                    delay(60)
+                    delay(50)
                     host.tick = withFrameNanos { ((it - start) * 15.0 / (factor * 1e9)).toLong() }
                 }
             }

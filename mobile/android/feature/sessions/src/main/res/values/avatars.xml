@@ -1,4 +1,5 @@
 <resources>
+    <string name="avatar_react">Play avatar reaction</string>
     <string name="avatar_flat">Flat</string>
     <string name="avatar_plush">Plush</string>
     <string name="avatar_sticker">Sticker</string>

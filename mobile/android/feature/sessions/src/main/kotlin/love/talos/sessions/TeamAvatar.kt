@@ -27,14 +27,15 @@ internal fun TeamMetadata?.style() = AvatarStyle(this?.shape ?: "orbit", this?.c
 @Composable
 internal fun TeamAvatar(
     gateway: Gateway, metadata: TeamMetadata?, size: Dp = 44.dp, status: AgentStatus? = null,
-    image: String? = metadata?.imageId, style: AvatarStyle = metadata.style(),
+    image: String? = metadata?.imageId, style: AvatarStyle = metadata.style(), interactive: Boolean = false,
 ) {
     val label = status?.takeUnless { it == AgentStatus.IDLE }?.let { stringResource(it.label) }
     val modifier = Modifier.size(size).semantics {
         if (label != null) contentDescription = label
     }
     if (image == null) {
-        AvatarCanvas(style, modifier, status?.name?.lowercase() ?: "idle", animate = status != null)
+        AvatarCanvas(style, modifier, status?.name?.lowercase() ?: "idle", animate = status != null,
+            live = status.takeIf { interactive })
         return
     }
     val host = LocalAvatarHost.current ?: remember { AvatarHost() }

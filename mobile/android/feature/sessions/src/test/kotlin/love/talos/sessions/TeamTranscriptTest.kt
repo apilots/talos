@@ -16,6 +16,13 @@ class TeamTranscriptTest {
         assertTrue(pending.published(state.copy(messages = listOf(prompt))))
         val accepted = pending.copy(draft = Draft("", files = listOf(Attachment("f")), acceptedTurn = "new"))
         assertFalse(accepted.published(state))
+        val identified = pending.copy(draft = pending.draft.copy(acceptedTurn = "new"), messageId = "msg:2")
+        val confirmed = prompt.copy(id = "3:new:msg:2")
+        assertFalse(identified.published(state.copy(messages = listOf(prompt))))
+        assertFalse(identified.published(state.copy(messages = listOf(confirmed.copy(text = "")))))
+        assertTrue(identified.published(state.copy(messages = listOf(confirmed))))
+        assertTrue(pending.published(state.copy(messages = listOf(confirmed))))
+        assertTrue(identified.copy(messageId = null).published(state.copy(messages = listOf(prompt))))
         assertTrue(accepted.published(state.copy(messages = listOf(prompt.copy(text = "", attachments = listOf(Attachment("f")))))))
         assertTrue(accepted.published(state.copy(activeTurnId = null, completedTurnIds = setOf("new"))))
     }
@@ -69,8 +76,13 @@ class TeamTranscriptTest {
         assertEquals(listOf("Checking", "Done"), updated.teamMessages().map { it.text })
         assertEquals(listOf("file"), updated.teamLinks("me").flatMap { it.files }.map { it.id })
         assertTrue(updated.teamReceipts.handoffs().isEmpty())
-        val rows = listOf(Message("1:a:published", "a", false, "Checking now"), Message("other", "b", false, "Done"))
+        val rows = listOf(Message("1:a:published", "a", false, "Checking now"), Message("1:b:primary-outcome:b:2", "b", false, "Done"))
         assertEquals(rows, updated.copy(messages = rows).teamMessages())
+        val other = Message("1:b:other", "b", false, "Done")
+        assertEquals(listOf(other, rows.last()), updated.copy(messages = listOf(other), teamReceipts = listOf(reply))
+            .teamMessages())
+        assertEquals(listOf(other), updated.copy(messages = listOf(other), teamReceipts = listOf(reply.copy(messageId = null)))
+            .teamMessages())
         assertEquals(listOf("Checking"), page.copy(teamReceipts = listOf(ack.copy(kind = "stopped"))).teamMessages().map { it.text })
     }
 
