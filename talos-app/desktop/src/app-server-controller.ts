@@ -70,6 +70,7 @@ export class DesktopAppServerController {
 
   /** Only a verified user/current response can grant access to the main-process signer. */
   get routeAccount() { return this.verifiedAccount; }
+  invalidateRouteAccount() { this.clearSubscriptions(); }
   private get subscriptionAccount() { return this.verifiedAccount; }
   private set subscriptionAccount(next: { token: string; userId: string } | undefined) {
     if (next && this.verifiedAccount?.token === next.token && this.verifiedAccount.userId === next.userId) return;

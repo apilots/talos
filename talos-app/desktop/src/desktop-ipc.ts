@@ -61,12 +61,13 @@ export function registerDesktopIpcHandlers(
     assertProductRenderer(event);
     return device.registration(importHosts === true);
   }));
-  const protocolFetch = computerRoutes
+  const routes = computerRoutes
     ? createDesktopCloudRouteFetch(runtime, cloudFetch, { ...computerRoutes, media })
-    : device.send;
+    : undefined;
+  const protocolFetch = routes ?? device.send;
   ipcMain.handle(TALOS_IPC.routeNetworkChanged, event => {
     assertProductRenderer(event);
-    device.notifyNetworkChange();
+    (routes ?? device).notifyNetworkChange();
   });
   protocol.handle("talos-cloud", async request => {
     const response = await protocolFetch(request);

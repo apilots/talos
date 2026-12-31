@@ -133,8 +133,15 @@ export function desktopRouteDevice(runtime: DesktopAppServerController, control:
 
   const send: typeof fetch = async (input, init) => {
     const request = new Request(input, init);
+    if (request.method === "POST" && new URL(request.url).pathname === "/v1/auth/logout") {
+      // Revoke the signer and pending account lookups even if the network is down.
+      runtime.invalidateRouteAccount();
+      current = undefined;
+      return control(request);
+    }
     if (!request.headers.has("x-talos-computer")) return control(request);
     const routes = await active();
+    routes.account.signal.throwIfAborted();
     return routes.send(request);
   };
 
