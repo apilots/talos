@@ -45,6 +45,11 @@ internal fun JsonObject.required(name: String) = string(name)?.takeIf { it.isNot
 
 internal data class Frame(val event: String, val data: String, val bytes: ByteArray? = null)
 
+internal fun HttpUrl.route(path: String, query: Map<String, String?>): HttpUrl.Builder =
+    newBuilder().addEncodedPathSegments(path).apply {
+        query.forEach { (name, value) -> if (value != null) addQueryParameter(name, value) }
+    }
+
 internal fun HttpUrl.requireGatewayOrigin() {
     if (!isHttps && host !in setOf("127.0.0.1", "::1", "localhost")) fail(INVALID_REQUEST)
     if (encodedPath != "/" || username.isNotEmpty() || password.isNotEmpty() ||
@@ -199,8 +204,7 @@ internal class Transport(
     ): Flow<Frame> {
         if (nodeId != null && query["nodeId"] != null && query["nodeId"] != nodeId) fail(INVALID_REQUEST)
         if (nodeId != null && body != null && "nodeId" in body && body.string("nodeId") != nodeId) fail(INVALID_REQUEST)
-        val url = origin.newBuilder().addEncodedPathSegments(path)
-        query.forEach { (name, value) -> if (value != null) url.addQueryParameter(name, value) }
+        val url = origin.route(path, query)
         tags.forEach { url.addQueryParameter("tag", it) }
         val request = Request.Builder().url(url.build())
             .header("Accept", if (stream) "text/event-stream" else accept)

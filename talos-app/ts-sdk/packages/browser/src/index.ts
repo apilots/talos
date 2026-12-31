@@ -290,7 +290,7 @@ class BrowserDesktopStreamAdapter implements DesktopStreamAdapter {
   constructor(private readonly options: BrowserClientOptions) {}
   connect(grant: DesktopViewGrant): WebSocket {
     const url = `${this.options.baseUrl.replace(/\/$/, "")}/v1/desktop/stream`.replace(/^http/, "ws");
-    const socket = new WebSocket(url);
+    const socket = new WebSocket(`${url}?streamId=${encodeURIComponent(grant.streamId)}`);
     socket.addEventListener("open", () => socket.send(JSON.stringify({ ticket: grant.ticket, accessToken: this.options.getToken?.() })), { once: true });
     return socket;
   }

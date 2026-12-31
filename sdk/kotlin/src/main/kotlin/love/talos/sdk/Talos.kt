@@ -7,6 +7,7 @@ import java.io.IOException
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.serialization.json.JsonObject
 import love.talos.sdk.generated.TypedGateway
+import love.talos.sdk.generated.GatewayPaths
 
 interface Talos {
     suspend fun checkService()
@@ -35,10 +36,18 @@ interface TalosClient : Talos {
 
     companion object {
         fun production(): TalosClient = Connections()
-        fun forOrigin(origin: String): TalosClient {
+        fun forOrigin(origin: String): TalosClient = Connections(gatewayOrigin(origin))
+
+        /** Browser destination only. Does not issue a request or attach credentials. */
+        fun mcpOauthCallbackUrl(origin: String, state: String, code: String? = null,
+                                error: String? = null, issuer: String? = null): String =
+            gatewayOrigin(origin).route(GatewayPaths.AUTH_MCP_OAUTH_CALLBACK,
+                mcpCallbackQuery(state, code, error, issuer)).build().toString()
+
+        private fun gatewayOrigin(origin: String): okhttp3.HttpUrl {
             val url = origin.toHttpUrlOrNull() ?: fail(TalosException.Reason.INVALID_REQUEST)
             url.requireGatewayOrigin()
-            return Connections(url)
+            return url
         }
     }
 }

@@ -80,10 +80,12 @@ extension GatewayClient {
         guard var parts = route.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) else {
             throw ServiceError.invalidRequest
         }
-        parts.scheme = "wss"
+        // makeRequest permits HTTP only for the package's loopback test origin.
+        let scheme = parts.scheme
+        parts.scheme = scheme == "http" ? "ws" : "wss"
         guard let url = parts.url else { throw ServiceError.invalidRequest }
         var request = URLRequest(url: url)
-        parts.scheme = "https"
+        parts.scheme = scheme
         parts.path = ""
         parts.query = nil
         request.setValue(parts.string, forHTTPHeaderField: "Origin")

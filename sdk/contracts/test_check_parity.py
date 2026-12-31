@@ -41,6 +41,18 @@ def _make_report(
         "retry-admission": [("POST", "/v1/turns/retry")],
         "supported-relay-discovery": [("GET", "/health"), ("GET", "/v1/capabilities")],
     }
+    from positive import SCENARIO, probes
+    from probe_server import route
+    generated = []
+    for op, case in probes().items():
+        method, path = route(bundle["_remote"][op]["http"], case["params"] or {})
+        if op == "auth/mcpOauthCallback":
+            generated.append({"verifiedURL": path})
+        else:
+            event = {"method": method, "path": path, "status": 101 if op == "stream/desktop" else 200}
+            if path == "/v1/app/request":
+                event["body"] = {"method": op, "params": case["params"]}
+            generated.append(event)
     report = {
         "contractVersion": bundle["contractVersion"],
         "protocol": bundle["protocol"],
@@ -56,8 +68,8 @@ def _make_report(
         "generatedAt": generated_at or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "passed": True,
         "results": [
-            {"scenario": sid, "passed": True, "errors": [], "traceCount": len(requests.get(sid, [])),
-             "trace": [{"method": m, "path": p, "status": 206 if "/resources/" in p else 200} for m, p in requests.get(sid, [])]}
+            {"scenario": sid, "passed": True, "errors": [], "traceCount": len(generated) if sid == SCENARIO else len(requests.get(sid, [])),
+             "trace": generated if sid == SCENARIO else [{"method": m, "path": p, "status": 206 if "/resources/" in p else 200} for m, p in requests.get(sid, [])]}
             for sid in sc_ids
         ],
     }

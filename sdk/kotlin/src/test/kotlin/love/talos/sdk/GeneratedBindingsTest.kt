@@ -33,8 +33,6 @@ import love.talos.sdk.TalosException.Reason.FORBIDDEN
 import love.talos.sdk.TalosException.Reason.INVALID_REQUEST
 import love.talos.sdk.TalosException.Reason.UNAUTHORIZED
 import love.talos.sdk.TalosException.Reason.UNAVAILABLE
-import love.talos.sdk.generated.GatewayHttpMode
-import love.talos.sdk.generated.GatewayHttpScope
 import love.talos.sdk.generated.GatewayOperation
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -261,124 +259,41 @@ class GeneratedBindingsTest {
     }
 
     @Test
-    fun allMappedOperationsExecuteRealHttpRequestsWithExpectedEncoding() = runBlocking {
-        val pathParamPattern = Regex("\\{([^}]+)}")
-        for (op in GatewayOperation.entries) {
-            val route = op.route
-            val params = if (route.nullParams) {
-                null
-            } else {
-                buildJsonObject {
-                    for (match in pathParamPattern.findAll(route.path)) {
-                        when (val expr = match.groupValues[1]) {
-                            "agentRef.agentId" -> putJsonObject("agentRef") { put("agentId", "agent+1") }
-                            "nodeId" -> if (route.scope != GatewayHttpScope.COMPUTER) put("nodeId", "demo-mac")
-                            "sessionId" -> put("sessionId", "sess+1")
-                            "project_id" -> put("project_id", "proj+1")
-                            "fileId" -> put("fileId", "file+1")
-                            "date" -> put("date", "2026-12-30")
-                            "memoryId" -> put("memoryId", "mem+1")
-                            else -> put(expr, "val")
-                        }
-                    }
-                    when (route.mode) {
-                        GatewayHttpMode.QUERY, GatewayHttpMode.QUERY_REST -> put("cursor", "c1")
-                        GatewayHttpMode.JSON, GatewayHttpMode.JSON_REST -> put("marker", "m1")
-                        GatewayHttpMode.NONE -> Unit
-                        GatewayHttpMode.DISPATCH -> put("marker", "m1")
-                        GatewayHttpMode.MULTIPART -> {
-                            putJsonObject("request") { put("name", "file") }
-                            put("dataBase64", "YWJj")
-                        }
-                        GatewayHttpMode.CUSTOM -> {
-                            putJsonObject("value") { put("type", "llm") }
-                            putJsonObject("action") { put("type", "delegations") }
-                            put("content", "doc")
-                        }
-                    }
-                    when (op) {
-                        GatewayOperation.FILE_PREVIEW_PREPARE -> putJsonObject("source") { put("kind", "file") }
-                        GatewayOperation.TURN_RETRY -> {
-                            put("clientMessageId", "client")
-                            put("retryOfMessageId", "message")
-                        }
-                        else -> Unit
-                    }
-                }
-            }
+    fun mcpCallbackBrowserUrlMatchesAnonymousRequest() = runBlocking {
+        val url = TalosClient.mcpOauthCallbackUrl(server.url("/").toString(), "state+1", code = "a&b")
+        assertEquals(0, server.requestCount)
+        server.enqueue(MockResponse().setBody("complete"))
+        assertEquals("complete", client.mcpOauthCallback("state+1", code = "a&b"))
+        val request = takeRequest()
+        assertEquals(url, request.requestUrl.toString())
+        assertEquals("state+1", request.requestUrl?.queryParameter("state"))
+        assertEquals("a&b", request.requestUrl?.queryParameter("code"))
+        assertNull(request.getHeader("Authorization"))
+    }
 
-            enqueueSuccess("""{"wire":"${route.wire}"}""")
-            val response = gateway.call(op, params)
-            assertEquals(route.wire, response.required("wire"))
+    // These optional bindings are outside the shared remote-client positive profile.
+    @Test
+    fun artifactAndSwarmBindingsPreservePayloads() = runBlocking {
+        enqueueSuccess()
+        gateway.artifactList(buildJsonObject { put("cursor", "c1") })
+        scopedRequest("GET", "/v1/artifacts?cursor=c1")
 
-            val req = takeRequest()
-            assertEquals(route.verb.name, req.method, "HTTP verb mismatch for ${route.wire}")
-            val authorization = if (route.wire.startsWith("auth/login/")) null else "Bearer token"
-            assertEquals(authorization, req.getHeader("Authorization"), "Unexpected auth for ${route.wire}")
-            val root = route.wire.substringBefore('/') in setOf("auth", "user", "computer")
-            assertEquals(if (root) null else "demo-mac", req.getHeader("x-talos-computer"), "Missing computer header for ${route.wire}")
+        enqueueSuccess()
+        gateway.artifactPublish(buildJsonObject {
+            putJsonObject("request") { put("name", "file") }
+            put("dataBase64", "YWJj")
+        })
+        assertTrue(scopedRequest("POST", "/v1/artifacts").body.readUtf8().contains("abc"))
 
-            val url = checkNotNull(req.requestUrl)
-            assertFalse(url.encodedPath.contains('{'), "Unresolved path template for ${route.wire}: ${url.encodedPath}")
-            assertTrue(url.encodedPath.startsWith("/v1/"), "Unexpected path for ${route.wire}: ${url.encodedPath}")
-
-            val bodyText = req.body.readUtf8()
-            when (route.mode) {
-                GatewayHttpMode.CUSTOM -> when (op) {
-                    GatewayOperation.AGENT_READ -> assertEquals("demo-mac", url.queryParameter("nodeId"))
-                    GatewayOperation.CONFIG_UPDATE -> assertEquals("llm", decode<JsonObject>(bodyText).required("type"))
-                    GatewayOperation.SESSION_ACTIVITY -> assertEquals("delegations", decode<JsonObject>(bodyText).required("type"))
-                    GatewayOperation.TIMELINE_RECOVER -> assertEquals("", bodyText)
-                    GatewayOperation.WORKSPACE_DOC_WRITE -> assertEquals("must_not_exist",
-                        decode<JsonObject>(bodyText).obj("base_version").required("mode"))
-                    else -> error("Missing custom test for $op")
-                }
-                GatewayHttpMode.MULTIPART -> assertTrue(bodyText.contains("abc"))
-                GatewayHttpMode.DISPATCH -> {
-                    val body = decode<JsonObject>(bodyText)
-                    assertEquals(route.wire, body.required("method"))
-                    assertEquals("m1", body.obj("params").required("marker"))
-                }
-                GatewayHttpMode.NONE -> {
-                    assertEquals(0, url.querySize, "Expected no query params for ${route.wire}")
-                    assertEquals("", bodyText, "Expected empty body for ${route.wire}")
-                }
-                GatewayHttpMode.QUERY -> {
-                    assertEquals("c1", url.queryParameter("cursor"), "Missing query param for ${route.wire}")
-                    if (route.scope == GatewayHttpScope.COMPUTER) {
-                        assertEquals("demo-mac", url.queryParameter("nodeId"), "Missing scoped nodeId for ${route.wire}")
-                    }
-                    assertEquals("", bodyText, "Expected empty body for ${route.wire}")
-                }
-                GatewayHttpMode.QUERY_REST -> {
-                    assertEquals("c1", url.queryParameter("cursor"), "Missing query param for ${route.wire}")
-                    for (match in pathParamPattern.findAll(route.path)) {
-                        val topKey = match.groupValues[1].substringBefore('.')
-                        assertNull(url.queryParameter(topKey), "Path key $topKey leaked to query for ${route.wire}")
-                    }
-                    if (route.scope == GatewayHttpScope.COMPUTER) {
-                        assertEquals("demo-mac", url.queryParameter("nodeId"), "Missing scoped nodeId for ${route.wire}")
-                    }
-                    assertEquals("", bodyText, "Expected empty body for ${route.wire}")
-                }
-                GatewayHttpMode.JSON -> {
-                    val body = decode<JsonObject>(bodyText)
-                    assertEquals("m1", body.required("marker"), "Missing JSON field for ${route.wire}")
-                    if (route.scope == GatewayHttpScope.COMPUTER) {
-                        assertEquals("demo-mac", body.required("nodeId"), "Missing scoped nodeId in JSON for ${route.wire}")
-                    }
-                }
-                GatewayHttpMode.JSON_REST -> {
-                    val body = decode<JsonObject>(bodyText)
-                    assertEquals("m1", body.required("marker"), "Missing JSON field for ${route.wire}")
-                    for (match in pathParamPattern.findAll(route.path)) {
-                        val topKey = match.groupValues[1].substringBefore('.')
-                        assertFalse(topKey in body, "Path key $topKey leaked to JSON body for ${route.wire}")
-                    }
-                }
-            }
+        val params = buildJsonObject { put("marker", "m1") }
+        for (operation in GatewayOperation.entries.filter { it.route.wire.startsWith("swarm/") }) {
+            enqueueSuccess()
+            gateway.call(operation, params)
+            val request = scopedRequest("POST", "/v1/app/request")
+            val body = decode<JsonObject>(request.body.readUtf8())
+            assertEquals(operation.route.wire, body.required("method"))
+            assertEquals(params, body.obj("params"))
         }
-        assertEquals(GatewayOperation.entries.size, server.requestCount)
     }
 
     @Test

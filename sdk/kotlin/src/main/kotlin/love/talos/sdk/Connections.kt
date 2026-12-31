@@ -56,14 +56,18 @@ private class Node(
 @Serializable
 private class Directory(val data: List<Node>, val nextCursor: String? = null)
 
+internal fun mcpCallbackQuery(state: String, code: String?, error: String?, issuer: String?): Map<String, String?> {
+    if (state.isBlank() || (code == null) == (error == null)) fail(INVALID_REQUEST)
+    return mapOf("state" to state, "code" to code, "error" to error, "iss" to issuer)
+}
+
 internal class Connections(origin: HttpUrl = "https://connections.talos.love".toHttpUrl()) : TalosClient {
     private val root = Transport(origin)
 
     override suspend fun health() = root.get(GatewayPaths.DISCOVERY_HEALTH)
     override suspend fun capabilities() = root.get(GatewayPaths.DISCOVERY_CAPABILITIES)
     override suspend fun mcpOauthCallback(state: String, code: String?, error: String?, issuer: String?): String {
-        if (state.isBlank() || (code == null) == (error == null)) fail(INVALID_REQUEST)
-        return root.text(GatewayPaths.AUTH_MCP_OAUTH_CALLBACK, mapOf("state" to state, "code" to code, "error" to error, "iss" to issuer))
+        return root.text(GatewayPaths.AUTH_MCP_OAUTH_CALLBACK, mcpCallbackQuery(state, code, error, issuer))
     }
 
     override suspend fun checkService() {
