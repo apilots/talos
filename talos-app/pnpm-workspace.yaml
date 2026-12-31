@@ -1,5 +1,5 @@
 packages:
-  - "ts-sdk/packages/*"
+  - "../sdk/typescript/packages/*"
   - "desktop"
   - "web"
 allowBuilds:

@@ -1,6 +1,9 @@
 **
 !talos-rs/
 !talos-rs/**
+!sdk/
+!sdk/rust/
+!sdk/rust/**
 talos-rs/target/
 !deploy/
 !deploy/docker/

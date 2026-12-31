@@ -35,7 +35,7 @@ BUNDLE_FILES = (
 VERSION_RS_REL = "talos-rs/crates/gateway/app-protocol/src/version.rs"
 DEFAULT_REGEN_TOUCHED_FILES = (
     SCHEMA,
-    "talos-app/ts-sdk/packages/core/src/generated/gateway-client.ts",
+    "sdk/typescript/packages/core/src/generated/gateway-client.ts",
 )
 DEVELOPER_REQUIRED_TARGETS = (
     "rust:linux:remote_client",

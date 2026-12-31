@@ -47,17 +47,80 @@ importers:
         specifier: ^8.31.1
         version: 8.58.2(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3)
 
+  ../sdk/typescript/packages/app-server:
+    dependencies:
+      '@talos/sdk-core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.12.2
+      eslint:
+        specifier: ^9.25.0
+        version: 9.39.4(jiti@2.7.0)
+      jsdom:
+        specifier: ^29.0.2
+        version: 29.0.2
+      typescript:
+        specifier: ^5.8.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.1.2
+        version: 3.2.4(@types/debug@4.1.13)(@types/node@24.12.2)(jiti@2.7.0)(jsdom@29.0.2)(yaml@2.9.1)
+
+  ../sdk/typescript/packages/browser:
+    dependencies:
+      '@microsoft/fetch-event-source':
+        specifier: ^2.0.1
+        version: 2.0.1
+      '@talos/sdk-core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.12.2
+      eslint:
+        specifier: ^9.25.0
+        version: 9.39.4(jiti@2.7.0)
+      typescript:
+        specifier: ^5.8.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.1.2
+        version: 3.2.4(@types/debug@4.1.13)(@types/node@24.12.2)(jiti@2.7.0)(jsdom@29.0.2)(yaml@2.9.1)
+
+  ../sdk/typescript/packages/core:
+    dependencies:
+      decode-uri-component:
+        specifier: 0.5.1
+        version: 0.5.1
+    devDependencies:
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.12.2
+      eslint:
+        specifier: ^9.25.0
+        version: 9.39.4(jiti@2.7.0)
+      typescript:
+        specifier: ^5.8.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.1.2
+        version: 3.2.4(@types/debug@4.1.13)(@types/node@24.12.2)(jiti@2.7.0)(jsdom@29.0.2)(yaml@2.9.1)
+
   desktop:
     dependencies:
       '@talos/sdk-app-server':
         specifier: workspace:*
-        version: link:../ts-sdk/packages/app-server
+        version: link:../../sdk/typescript/packages/app-server
       '@talos/sdk-browser':
         specifier: workspace:*
-        version: link:../ts-sdk/packages/browser
+        version: link:../../sdk/typescript/packages/browser
       '@talos/sdk-core':
         specifier: workspace:*
-        version: link:../ts-sdk/packages/core
+        version: link:../../sdk/typescript/packages/core
       app-path:
         specifier: ^4.0.0
         version: 4.0.0
@@ -105,69 +168,6 @@ importers:
         specifier: ^3.1.2
         version: 3.2.4(@types/debug@4.1.13)(@types/node@24.12.2)(jiti@2.7.0)(jsdom@29.0.2)(yaml@2.9.1)
 
-  ts-sdk/packages/app-server:
-    dependencies:
-      '@talos/sdk-core':
-        specifier: workspace:*
-        version: link:../core
-    devDependencies:
-      '@types/node':
-        specifier: ^24.0.0
-        version: 24.12.2
-      eslint:
-        specifier: ^9.25.0
-        version: 9.39.4(jiti@2.7.0)
-      jsdom:
-        specifier: ^29.0.2
-        version: 29.0.2
-      typescript:
-        specifier: ^5.8.3
-        version: 5.9.3
-      vitest:
-        specifier: ^3.1.2
-        version: 3.2.4(@types/debug@4.1.13)(@types/node@24.12.2)(jiti@2.7.0)(jsdom@29.0.2)(yaml@2.9.1)
-
-  ts-sdk/packages/browser:
-    dependencies:
-      '@microsoft/fetch-event-source':
-        specifier: ^2.0.1
-        version: 2.0.1
-      '@talos/sdk-core':
-        specifier: workspace:*
-        version: link:../core
-    devDependencies:
-      '@types/node':
-        specifier: ^24.0.0
-        version: 24.12.2
-      eslint:
-        specifier: ^9.25.0
-        version: 9.39.4(jiti@2.7.0)
-      typescript:
-        specifier: ^5.8.3
-        version: 5.9.3
-      vitest:
-        specifier: ^3.1.2
-        version: 3.2.4(@types/debug@4.1.13)(@types/node@24.12.2)(jiti@2.7.0)(jsdom@29.0.2)(yaml@2.9.1)
-
-  ts-sdk/packages/core:
-    dependencies:
-      decode-uri-component:
-        specifier: 0.5.1
-        version: 0.5.1
-    devDependencies:
-      '@types/node':
-        specifier: ^24.0.0
-        version: 24.12.2
-      eslint:
-        specifier: ^9.25.0
-        version: 9.39.4(jiti@2.7.0)
-      typescript:
-        specifier: ^5.8.3
-        version: 5.9.3
-      vitest:
-        specifier: ^3.1.2
-        version: 3.2.4(@types/debug@4.1.13)(@types/node@24.12.2)(jiti@2.7.0)(jsdom@29.0.2)(yaml@2.9.1)
-
   web:
     dependencies:
       '@codemirror/commands':
@@ -202,13 +202,13 @@ importers:
         version: 1.6.1(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
       '@talos/sdk-app-server':
         specifier: workspace:*
-        version: link:../ts-sdk/packages/app-server
+        version: link:../../sdk/typescript/packages/app-server
       '@talos/sdk-browser':
         specifier: workspace:*
-        version: link:../ts-sdk/packages/browser
+        version: link:../../sdk/typescript/packages/browser
       '@talos/sdk-core':
         specifier: workspace:*
-        version: link:../ts-sdk/packages/core
+        version: link:../../sdk/typescript/packages/core
       '@tanstack/react-query':
         specifier: ^5.76.1
         version: 5.99.0(react@19.2.5)

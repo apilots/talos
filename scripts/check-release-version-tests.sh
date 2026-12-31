@@ -21,13 +21,13 @@ files = {
     "talos-rs/Cargo.toml": '[workspace.package]\nversion = "1.2.3"\n',
     "talos-rs/Cargo.lock": 'version = 4\n[[package]]\nname = "talos-test"\nversion = "1.2.3"\n[[package]]\nname = "external"\nversion = "2.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n',
     "talos-rs/apps/tui/src/utils.rs": 'pub const APP_VERSION: &str = "v1.2.3";\n',
-    "talos-app/ts-sdk/packages/app-server/src/stdio.ts": 'version: this.options.clientVersion ?? "1.2.3"\n',
+    "sdk/typescript/packages/app-server/src/stdio.ts": 'version: this.options.clientVersion ?? "1.2.3"\n',
     "deploy/docker/talos-server/.env.example": 'TALOS_SERVER_VERSION=v1.2.3\n',
     "deploy/docker/talos-server/docker-compose.yml": 'image: ghcr.io/apilots/talos-server:${TALOS_SERVER_VERSION:-v1.2.3}\n',
 }
-for package in ("", "web/", "desktop/", "ts-sdk/", "ts-sdk/packages/core/",
-                "ts-sdk/packages/browser/", "ts-sdk/packages/app-server/"):
-    files[f"talos-app/{package}package.json"] = '{"version":"1.2.3"}\n'
+for package in ("talos-app", "talos-app/web", "talos-app/desktop", "sdk/typescript",
+                "sdk/typescript/packages/core", "sdk/typescript/packages/browser", "sdk/typescript/packages/app-server"):
+    files[f"{package}/package.json"] = '{"version":"1.2.3"}\n'
 for name, text in files.items():
     path = Path(name)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -83,7 +83,7 @@ done
 git reset --hard -q
 python3 - <<'PY_METADATA'
 from pathlib import Path
-for root in [Path("talos-app"), Path("talos-rs")]:
+for root in [Path("talos-app"), Path("talos-rs"), Path("sdk")]:
     for path in root.rglob("*"):
         if path.is_file():
             path.write_text(path.read_text().replace("1.2.3", "1.2.4-SNAPSHOT"))

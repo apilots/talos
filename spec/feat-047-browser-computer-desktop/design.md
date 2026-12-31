@@ -2,7 +2,7 @@
 
 Status: implemented — 部分边界已被 [feat-050](../feat-050-desktop-browser-tabs/design.md)（Desktop 内嵌标签页）与 [refactor-056](../archive/2026/refactor-056-server-worker-boundary/design.md)（单节点 `talos-server` / `app-server` / `talos` 架构，退役 `talos-worker` 与 Managed Talo）取代；下文保留原始交付契约与协议边界，阅读时请以 `docs/architecture/` 与上述新 Spec 为准。
 
-沿用历史 [Computer 与工作区](../archive/2026/feat-043-computer-workspace/design.md)、[分布式执行](../archive/2026/feat-042-distributed-agent-execution/design.md)、[客户端分层](../../docs/architecture/CLIENT_ARCHITECTURE.md)和[统一错误契约](../../docs/development/DEVELOPMENT.md#error-handling)。执行计划在仓库根忽略的 `IMPLEMENTATION_PLAN.md`；实际验证与 Review 记录在忽略的 `output/`，临时原型在忽略的 `design/browser-mcp/`。
+沿用历史 [Computer 与工作区](../archive/2026/feat-043-computer-workspace/design.md)、[分布式执行](../archive/2026/feat-042-distributed-agent-execution/design.md)、[客户端分层](../../sdk/README.md)和[统一错误契约](../../docs/development/DEVELOPMENT.md#error-handling)。执行计划在仓库根忽略的 `IMPLEMENTATION_PLAN.md`；实际验证与 Review 记录在忽略的 `output/`，临时原型在忽略的 `design/browser-mcp/`。
 
 ## 1. 产品范围与复杂度边界
 
@@ -157,7 +157,7 @@ flowchart TB
 | `talos-app/web/src/features/settings/` and `features/computers/` | MCP settings remain enable/disable only. Computer content owns browser configuration and capability-gated view/actions; its active viewer owns media admission and cleanup, not application layout or a second window store. No authoritative client control state. |
 | `talos-app/desktop/src/` | Reuse bundled Chromium in an isolated local website view, with typed host operations through the existing app-server controller/server-request boundary. Also render Docker viewer and user-Chrome selection; no VNC server, capture or product-renderer debugging. |
 | `talos-app/shared/browser-home/` | Packaged offline home shared by managed Docker and native Desktop browsers; assets own static presentation only, without credentials or runtime authority. Existing builds own asset inclusion. ManagedBrowser supervises Docker's private loopback HTTP transport; native Desktop retains its packaged file URL. |
-| `talos-app/ts-sdk/` | Reuse generated shared types; HTTP/RPC/embedded command parity. sdk-browser owns authenticated WebSocket admission; sdk-app-server owns protected preload media framing, backpressure, error and close semantics. Both expose desktop.connect(grant); Web owns noVNC and reconnect UX. |
+| `sdk/typescript/` | Reuse generated shared types; HTTP/RPC/embedded command parity. sdk-browser owns authenticated WebSocket admission; sdk-app-server owns protected preload media framing, backpressure, error and close semantics. Both expose desktop.connect(grant); Web owns noVNC and reconnect UX. |
 | `build/worker/` and `deploy/docker/talos-worker/` | Standard Docker assets, restrained Talos wallpaper and compact Browser/Terminal/File manager launchers; all local applications use the existing managed display/process lifecycle. Persistent state, non-root execution and zero added inbound ports. Server image browser packaging is outside this increment. |
 
 ## 4. 目标与能力模型

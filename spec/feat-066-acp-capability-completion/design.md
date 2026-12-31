@@ -271,13 +271,13 @@ This stage is **100% inside `provider-acp`**, aligning to Talos's existing `IDEN
 [user-action]: ../../talos-rs/crates/common/types/src/user_action.rs
 [execution-proto]: ../../talos-rs/crates/common/agent-pb/proto/common/execution_types.proto
 [codegen-specs]: ../../talos-rs/crates/common/agent-protocol/codegen/specs.rs
-[gateway-sdk]: ../../talos-rs/crates/gateway/sdk/src/lib.rs
+[gateway-sdk]: ../../sdk/rust/src/lib.rs
 [user-action-resume]: ../../talos-rs/crates/orchestration/service/src/turn/user_action_resume.rs
 [settlement]: ../../talos-rs/crates/orchestration/store/src/session/agent_execution/settlement.rs
 [agent-store-exec]: ../../talos-rs/crates/agent/store/src/execution/mod.rs
 [turn-completion]: ../../talos-rs/crates/orchestration/service/src/turn/service/completion.rs
 [harness-input]: ../../talos-rs/crates/agent/harness/src/invocation/input.rs
-[ts-sdk-types]: ../../talos-app/ts-sdk/packages/core/src/types.ts
+[ts-sdk-types]: ../../sdk/typescript/packages/core/src/types.ts
 [desktop-ipc-guard]: ../../talos-app/desktop/src/ipc-guard.ts
 [stream-events]: ../../talos-app/web/src/features/chat/stream-events.ts
 [user-action-panel]: ../../talos-app/web/src/features/chat/components/user-action/UserActionPanel.tsx

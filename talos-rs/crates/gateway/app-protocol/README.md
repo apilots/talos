@@ -21,7 +21,7 @@ just gen-app-protocol
 The generator refreshes these repository paths:
 
 - `talos-rs/crates/gateway/app-protocol/schemas/app-protocol.schema.json`
-- `talos-app/ts-sdk/packages/core/src/generated/app-protocol.ts`
+- `sdk/typescript/packages/core/src/generated/app-protocol.ts`
 
 The generated TypeScript file is consumed by `@talos/sdk-core` and then
 re-exported through the browser and desktop-facing SDK packages. Product code

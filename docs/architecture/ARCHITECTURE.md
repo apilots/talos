@@ -238,6 +238,6 @@ Memory reflection updates its own memory scopes.
 - [Agent Provider architecture](RUNTIME_ARCHITECTURE.md)
 - [Domain model and scope](DOMAIN_MODEL.md)
 - [Memory architecture](MEMORY_ARCHITECTURE.md)
-- [Client architecture](CLIENT_ARCHITECTURE.md)
+- [SDK architecture](../../sdk/README.md)
 - [Error handling](../development/DEVELOPMENT.md#error-handling)
 - [Rust workspace modules](../reference/RUST_MODULES.md)

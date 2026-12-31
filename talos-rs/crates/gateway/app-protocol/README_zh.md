@@ -18,7 +18,7 @@ just gen-app-protocol
 Generator 刷新：
 
 - `talos-rs/crates/gateway/app-protocol/schemas/app-protocol.schema.json`
-- `talos-app/ts-sdk/packages/core/src/generated/app-protocol.ts`
+- `sdk/typescript/packages/core/src/generated/app-protocol.ts`
 
 生成的 TypeScript 文件由 `@talos/sdk-core` 消费，并通过面向 Browser 和 Desktop 的
 SDK package 重新导出。产品代码应从 SDK package 导入协议 Request/Response 类型，
