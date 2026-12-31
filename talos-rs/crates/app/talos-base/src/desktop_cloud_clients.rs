@@ -13,7 +13,7 @@ use talos_service::Actor;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::connections_client::{Enrollment, EnrollmentScope, PROFILE_ENV};
+use crate::connections_client::{Enrollment, EnrollmentScope};
 
 const MAX_COMPUTERS: usize = 16;
 const IDLE: Duration = Duration::from_secs(60);
@@ -162,13 +162,14 @@ impl ComputerClients {
             let config = config.clone();
             let actor = actor.clone();
             let target = target.to_owned();
-            tokio::task::spawn_blocking(move || {
-                let path =
-                    std::env::var_os(PROFILE_ENV).ok_or_else(TalosError::authorization_denied)?;
-                Enrollment::read(&config, &actor, &target, &path)
-            })
-            .await
-            .map_err(|error| TalosError::internal_with_source("Read Computer enrollment.", error))?
+            let home = host
+                .map(|host| host.config.talos_paths().talos_home)
+                .unwrap_or_else(talos_config::resolve_talos_home);
+            tokio::task::spawn_blocking(move || Enrollment::load(&config, &actor, &target, &home))
+                .await
+                .map_err(|error| {
+                    TalosError::internal_with_source("Read Computer enrollment.", error)
+                })?
         };
         let mut state = self.state.lock().expect("Computer clients");
         if state.generation != generation {

@@ -181,8 +181,12 @@ impl DesktopCloud {
         })
     }
 
+    pub(super) fn uses_routes(&self) -> bool {
+        crate::connections_client::Enrollment::enabled(&self.origin)
+    }
+
     pub async fn send(&self, actor: &Actor, call: CloudCall) -> TalosResult<Value> {
-        if std::env::var_os(crate::connections_client::PROFILE_ENV).is_some() {
+        if self.uses_routes() {
             let selection = self.select(actor, &call.computer_id).await?;
             let desktop = matches!(&call.params, ClientRequestParams::DesktopOpen(_));
             let cancelled = selection.cancellation();

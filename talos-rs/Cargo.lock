@@ -5628,6 +5628,7 @@ dependencies = [
  "image",
  "libc",
  "opendal",
+ "pkcs8",
  "rcgen",
  "reqwest 0.12.28",
  "reqwest-websocket",

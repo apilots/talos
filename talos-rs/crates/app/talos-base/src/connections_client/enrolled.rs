@@ -1,6 +1,6 @@
 //! Platform enrollment for the CLI, embedded runtime and native Desktop.
-//! A configured profile is mandatory for that process. It is never inferred
-//! from the selected Computer or downloaded during route discovery.
+//! HTTPS clients share one durable signing identity per issuer and account.
+//! An explicit profile remains authoritative when configured.
 
 use std::{sync::Arc, time::Duration};
 use talos_config::ConnectionsConfig;
@@ -25,8 +25,9 @@ pub fn computer_client(
     actor: &Actor,
     computer: &str,
 ) -> TalosResult<AppServerClient> {
-    if let Some(path) = std::env::var_os(PROFILE_ENV) {
-        return Enrollment::read(config, actor, computer, &path)?
+    let origin = talos_sdk::GatewayClientConfig::parse_origin(&config.base_url)?;
+    if Enrollment::enabled(&origin) {
+        return Enrollment::load(config, actor, computer, &talos_config::resolve_talos_home())?
             .ok_or_else(TalosError::authorization_denied)?
             .connect();
     }
@@ -68,6 +69,54 @@ pub(crate) struct Enrollment {
 }
 
 impl Enrollment {
+    pub(crate) fn enabled(origin: &reqwest::Url) -> bool {
+        (cfg!(unix) && origin.scheme() == "https") || std::env::var_os(PROFILE_ENV).is_some()
+    }
+
+    pub(crate) fn load(
+        config: &ConnectionsConfig,
+        actor: &Actor,
+        computer: &str,
+        home: &std::path::Path,
+    ) -> TalosResult<Option<Self>> {
+        if let Some(path) = std::env::var_os(PROFILE_ENV) {
+            return Self::read(config, actor, computer, &path);
+        }
+        let token = access_token(actor)?;
+        let origin = talos_sdk::GatewayClientConfig::parse_origin(&config.base_url)?;
+        if origin.scheme() != "https" || actor.auth_disabled || actor.user_id.trim().is_empty() {
+            return Err(TalosError::authorization_denied());
+        }
+        let issuer = origin.origin().ascii_serialization();
+        let ca = talos_service::read_trusted_ca(config.trusted_ca_file.as_deref())?;
+        let identity = format!("{issuer}\n{}", actor.user_id);
+        let key = device_key(home, &identity)?;
+        let device = EnrolledDevice::automatic(&key, computer.into()).map_err(|_| invalid())?;
+        // The same signing identity may be encoded as either PKCS#8 version.
+        let device_key_id = device.device_key_id();
+        let scope = EnrollmentScope {
+            profile: sha256_bytes(identity.as_bytes()),
+            signing_key: sha256_bytes(device_key_id.as_bytes()),
+            ca: ca.as_deref().map(sha256_bytes),
+        };
+        let config = ComputerRouteConfig::new(
+            &issuer,
+            &issuer,
+            &actor.user_id,
+            computer,
+            device_key_id,
+            token,
+        );
+        Ok(Some(Self {
+            scope,
+            direct_trust: None,
+            config,
+            device,
+            ca,
+            direct_ca: None,
+        }))
+    }
+
     pub(crate) fn connect(self) -> TalosResult<AppServerClient> {
         let transport = ReqwestRouteTransport::new(
             self.ca.as_deref(),
@@ -185,4 +234,81 @@ impl Enrollment {
             direct_ca,
         }))
     }
+}
+
+#[cfg(unix)]
+fn device_key(home: &std::path::Path, identity: &str) -> TalosResult<Vec<u8>> {
+    use pkcs8::{
+        der::{zeroize::Zeroizing, Encode},
+        PrivateKeyInfo,
+    };
+    use ring::{rand::SystemRandom, signature::Ed25519KeyPair};
+    use std::fs;
+    use std::io::{ErrorKind, Write};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    use talos_sdk::computer_routes::proof::sha256_base64url;
+
+    // Never follow a replacement directory or write a secret to a shared home.
+    let directory = home.join("connection-devices");
+    if !home.is_absolute() {
+        return Err(invalid());
+    }
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(home)
+        .map_err(|_| invalid())?;
+    let meta = home.symlink_metadata().map_err(|_| invalid())?;
+    // SAFETY: geteuid takes no arguments and has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o022 != 0 {
+        return Err(invalid());
+    }
+    if let Err(error) = fs::DirBuilder::new().mode(0o700).create(&directory) {
+        if error.kind() != ErrorKind::AlreadyExists {
+            return Err(invalid());
+        }
+    }
+    let meta = directory.symlink_metadata().map_err(|_| invalid())?;
+    if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
+        return Err(invalid());
+    }
+    let path = directory.join(format!("{}.pk8", sha256_base64url(identity.as_bytes())));
+    match path.symlink_metadata() {
+        Ok(_) => (),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            // Publish once, after a complete write. A concurrent CLI or Desktop
+            // process must adopt the winner's key, never replace it.
+            let key =
+                Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).map_err(|_| invalid())?;
+            // WebCrypto imports PKCS#8 v1. Omit the optional v2 public key
+            // only for a new file, preserving the seed and algorithm.
+            let mut info = PrivateKeyInfo::try_from(key.as_ref()).map_err(|_| invalid())?;
+            info.public_key = None;
+            let encoded = Zeroizing::new(info.to_der().map_err(|_| invalid())?);
+            let mut file = tempfile::NamedTempFile::new_in(&directory).map_err(|_| invalid())?;
+            file.write_all(&encoded).map_err(|_| invalid())?;
+            file.as_file().sync_all().map_err(|_| invalid())?;
+            if let Err(error) = file.persist_noclobber(&path) {
+                if error.error.kind() != ErrorKind::AlreadyExists {
+                    return Err(invalid());
+                }
+            }
+        }
+        Err(_) => return Err(invalid()),
+    }
+    // The Electron main process atomically publishes the same identity
+    // with link/unlink. Never accept a key while a second link exists.
+    for _ in 0..5 {
+        if !path.symlink_metadata().is_ok_and(|meta| meta.nlink() == 2) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    crate::owned_file::read_owned(&path, true)
+}
+
+#[cfg(not(unix))]
+fn device_key(_: &std::path::Path, _: &str) -> TalosResult<Vec<u8>> {
+    Err(invalid())
 }

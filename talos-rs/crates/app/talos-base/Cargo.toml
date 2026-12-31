@@ -88,6 +88,7 @@ tempfile = "3"
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+pkcs8 = { version = "0.10.2", features = ["alloc"] }
 
 [dev-dependencies]
 image = { version = "0.25.10", default-features = false, features = ["png"] }

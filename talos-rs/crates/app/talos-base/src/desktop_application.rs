@@ -377,13 +377,9 @@ impl AppServerApplication for DesktopApplication {
                 .await;
         }
         use futures_util::StreamExt;
-        let selection = if std::env::var_os(crate::connections_client::PROFILE_ENV).is_some() {
-            self.cloud()
-                .await
-                .map_err(project_error)?
-                .select(actor, &target)
-                .await
-                .map_err(project_error)?
+        let cloud = self.cloud().await.map_err(project_error)?;
+        let selection = if cloud.uses_routes() {
+            cloud.select(actor, &target).await.map_err(project_error)?
         } else {
             let client = crate::connections_client::computer_client(
                 &self.config.connections,

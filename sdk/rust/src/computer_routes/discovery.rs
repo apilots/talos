@@ -71,6 +71,7 @@ pub fn validate_cloud_access_token(token: &str) -> Result<(), RouteError> {
 /// Low-level typed client for Control plane and restricted Host handshake calls.
 #[derive(Clone)]
 pub(crate) struct RouteControlClient {
+    pub(crate) automatic_device: Option<Arc<super::EnrolledDevice>>,
     platform: Arc<dyn super::transport::RemotePlatformAdapter>,
     control_origin: reqwest::Url,
     transport: Arc<dyn RemoteRouteTransport>,
@@ -85,6 +86,7 @@ impl RouteControlClient {
         platform: Arc<dyn super::transport::RemotePlatformAdapter>,
     ) -> Self {
         Self {
+            automatic_device: None,
             platform,
             control_origin,
             transport,
@@ -163,21 +165,50 @@ impl RouteControlClient {
             &self.control_origin,
             &["v1", "computers", computer_id, "resolve"],
         )?;
-        let response: ResolveComputerRouteResponse = self
-            .post_control_json(
-                cloud_token,
-                url,
-                request,
-                timeout,
+        let malformed = || {
+            RouteError::new(
                 RouteFailureKind::MalformedDiscovery,
+                "Malformed Computer resolution.",
             )
-            .await?;
+        };
+        let raw = if self.automatic_device.is_some() {
+            let body = serde_json::to_vec(request).map_err(|_| malformed())?;
+            self.signed_control(
+                cloud_token,
+                computer_id,
+                &request.device_key_id,
+                url,
+                Some(body),
+                timeout,
+            )
+            .await?
+        } else {
+            self.post_control_raw(cloud_token, url, request, timeout)
+                .await?
+        };
+        let mut data: serde_json::Value =
+            decode_envelope(&raw, RouteFailureKind::MalformedDiscovery, None)?;
+        let key = data
+            .as_object_mut()
+            .ok_or_else(malformed)?
+            .remove("hostVerificationKey")
+            .map(serde_json::from_value::<Option<String>>)
+            .transpose()
+            .map_err(|_| malformed())?
+            .flatten();
+        let response: ResolveComputerRouteResponse =
+            serde_json::from_value(data).map_err(|_| malformed())?;
         response.validate()?;
         if response.computer_id != computer_id {
             return Err(RouteError::new(
                 RouteFailureKind::OriginOrPeerMismatch,
                 "Resolved Computer identity does not match the requested target.",
             ));
+        }
+        if let Some(device) = &self.automatic_device {
+            device
+                .accept_resolution(&response, key.as_deref())
+                .map_err(|kind| RouteError::new(kind, "Invalid Control Host verification key."))?;
         }
         Ok(response)
     }
@@ -204,7 +235,7 @@ impl RouteControlClient {
             )
         })?;
         let response = self
-            .signed_demand(
+            .signed_control(
                 cloud_token,
                 computer_id,
                 &request.device_key_id,
@@ -247,12 +278,12 @@ impl RouteControlClient {
             &["v1", "computers", computer_id, "demand", demand_id],
         )?;
         let response = self
-            .signed_demand(cloud_token, computer_id, device_key_id, url, None, timeout)
+            .signed_control(cloud_token, computer_id, device_key_id, url, None, timeout)
             .await?;
         decode_envelope(&response, RouteFailureKind::LeaseUnavailableOrExpired, None)
     }
 
-    async fn signed_demand(
+    async fn signed_control(
         &self,
         cloud_token: &str,
         computer_id: &str,
@@ -278,13 +309,20 @@ impl RouteControlClient {
                 "Unexpected Control origin.",
             )
         })?;
-        let binding = talos_types::computer_request_binding(
-            method.as_str(),
-            path,
-            body.as_deref().unwrap_or_default(),
-            mime,
-            "",
-        );
+        let binding = if method == Method::POST && path.ends_with("/resolve") {
+            format!(
+                "talos.device-access.v1.{}",
+                super::proof::sha256_base64url(cloud_token.as_bytes())
+            )
+        } else {
+            talos_types::computer_request_binding(
+                method.as_str(),
+                path,
+                body.as_deref().unwrap_or_default(),
+                mime,
+                "",
+            )
+        };
         // The Control origin uses the same single-operation device signature as the Native edge.
         let proof = self
             .platform
@@ -302,7 +340,7 @@ impl RouteControlClient {
                 target_session_id: "@computer".into(),
             })
             .await
-            .map_err(|kind| RouteError::new(kind, "Cannot sign activation request."))?;
+            .map_err(|kind| RouteError::new(kind, "Cannot sign Control request."))?;
         headers.insert(HEADER_ROUTE_DEVICE_PROOF.into(), proof);
         let request = RemoteHttpRequest {
             role: RemoteTransportRole::Control,

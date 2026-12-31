@@ -96,7 +96,7 @@ impl DesktopCloud {
                     .await?,
             )
         } else {
-            if std::env::var_os(crate::connections_client::PROFILE_ENV).is_some() {
+            if self.uses_routes() {
                 return Err(TalosError::authorization_denied());
             }
             let mut url = self

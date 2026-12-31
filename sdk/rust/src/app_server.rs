@@ -40,6 +40,7 @@ use crate::{
 mod desktop;
 mod routes;
 pub use desktop::DesktopStream;
+pub use routes::devices::{ConnectionDevice, ListDevicesResponse, RevokeDeviceResponse};
 mod login;
 pub use login::GatewayLoginClient;
 mod product;

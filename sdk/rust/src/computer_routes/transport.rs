@@ -324,7 +324,7 @@ pub fn validate_request_credentials(
                 if lower == HEADER_COMPUTER_TARGET
                     || lower == HEADER_NEGOTIATED_NATIVE_FALLBACK
                     || lower == HEADER_ROUTE_SESSION_TOKEN
-                    || (lower == HEADER_ROUTE_DEVICE_PROOF && !signed_demand_target(request))
+                    || (lower == HEADER_ROUTE_DEVICE_PROOF && !signed_control_target(request))
                 {
                     return Err(RouteError::new(
                         RouteFailureKind::AccessDenied,
@@ -463,7 +463,7 @@ pub(crate) fn status_to_failure_kind(
     }
 }
 
-fn signed_demand_target(request: &RemoteHttpRequest) -> bool {
+fn signed_control_target(request: &RemoteHttpRequest) -> bool {
     if !request.headers.contains_key(HEADER_DEVICE_KEY_ID) {
         return false;
     }
@@ -472,7 +472,9 @@ fn signed_demand_target(request: &RemoteHttpRequest) -> bool {
     };
     let parts: Vec<_> = url.path().split('/').collect();
     match parts.as_slice() {
-        ["", "v1", "computers", id, "demand"] => !id.is_empty() && request.method == Method::POST,
+        ["", "v1", "computers", id, "demand" | "resolve"] => {
+            !id.is_empty() && request.method == Method::POST
+        }
         ["", "v1", "computers", id, "demand", handle] => {
             !id.is_empty() && !handle.is_empty() && request.method == Method::DELETE
         }
