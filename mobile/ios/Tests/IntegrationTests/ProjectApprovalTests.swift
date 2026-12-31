@@ -7,14 +7,10 @@ import TalosSDK
 import Testing
 import os
 
-private final class ProjectGateway: URLProtocol, @unchecked Sendable {
+private final class ProjectGateway: GatewayFixture, @unchecked Sendable {
     static let starts = OSAllocatedUnfairLock(initialState: [String]())
     static let skillReads = OSAllocatedUnfairLock(initialState: 0)
     static let answers = OSAllocatedUnfairLock(initialState: 0)
-
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
 
     override func startLoading() {
         guard let url = request.url, url.host == "project.invalid",
@@ -42,7 +38,7 @@ private final class ProjectGateway: URLProtocol, @unchecked Sendable {
                     ["type": "text", "text": "Fix CI"]
                   ] else { return reject() }
             if Self.starts.withLock({ $0.append(requestID); return $0.count }) == 1 {
-                return clientFailure()
+                return reject(.networkConnectionLost)
             }
             result = #"{"sessionId":"source","turnId":"t1","status":"accepted"}"#
         case ("GET", "/v1/projects"):
@@ -84,30 +80,8 @@ private final class ProjectGateway: URLProtocol, @unchecked Sendable {
             result = #"{"identity":{"sessionId":"s","turnId":"t"},"requestId":"r","messageId":"msg_action_a"}"#
         default: return reject()
         }
-        reply(#"{"status":"success","data":\#(result)}"#, type: "application/json")
-        client?.urlProtocolDidFinishLoading(self)
+        success(result)
     }
-
-    private func body() -> NSDictionary? {
-        if let data = request.httpBody { return try? JSONSerialization.jsonObject(with: data) as? NSDictionary }
-        guard let stream = request.httpBodyStream else { return nil }
-        stream.open()
-        defer { stream.close() }
-        return try? JSONSerialization.jsonObject(with: stream) as? NSDictionary
-    }
-
-    private func reply(_ text: String, type: String) {
-        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
-                                       headerFields: ["Content-Type": type])!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(text.utf8))
-    }
-
-    private func clientFailure() {
-        client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
-    }
-
-    private func reject() { client?.urlProtocol(self, didFailWithError: URLError(.badURL)) }
 }
 
 @MainActor
@@ -117,10 +91,7 @@ struct ProjectApprovalTests {
         ProjectGateway.skillReads.withLock { $0 = 0 }
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [ProjectGateway.self]
-        let http = HTTPClient(origin: URL(string: "https://project.invalid")!, configuration: config)
-        let service = GatewayClient(http: http, token: "fixture", userID: "u", nodeID: "mac")
+        let service = GatewayClient(http: ProjectGateway.http("project"), token: "fixture", userID: "u", nodeID: "mac")
         let scope = SessionScope(service: service, drafts: SessionDraftStore(userID: "u", computerID: "mac", root: root),
                                  computerName: "Laptop", onUnauthorized: {}, onUnavailable: {})
         let session = SessionSummary(id: "source", title: "CI", lastActivity: .now, hasActiveTurn: false,
@@ -151,10 +122,7 @@ struct ProjectApprovalTests {
         ProjectGateway.answers.withLock { $0 = 0 }
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [ProjectGateway.self]
-        let http = HTTPClient(origin: URL(string: "https://project.invalid")!, configuration: configuration)
-        let service: any SessionServing = GatewayClient(http: http, token: "fixture", userID: "u", nodeID: "mac")
+        let service = GatewayClient(http: ProjectGateway.http("project"), token: "fixture", userID: "u", nodeID: "mac")
         let scope = SessionScope(service: service, drafts: SessionDraftStore(userID: "u", computerID: "mac", root: root),
                                  computerName: "Laptop", onUnauthorized: {}, onUnavailable: {})
         let home = SessionListStore(scope: scope)

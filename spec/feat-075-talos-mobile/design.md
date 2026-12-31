@@ -1,6 +1,6 @@
 # Talos Mobile clients
 
-**feat-075 · Draft** · [Registry](../REGISTRY.md) · Gateway baseline `335b35578`
+**feat-075 · Draft** · [Registry](../REGISTRY.md) · [Gateway contract](../../sdk/README.md)
 
 ## Decision
 
@@ -12,8 +12,9 @@ and leaves room to evaluate shared code after measuring duplication.
 
 Use a typed remote SDK on each platform, following the
 [SDK-first architecture](../../sdk/README.md#client-ownership).
-Keep the [Swift SDK](../../sdk/swift/README.md) independent of the app. Future language SDKs consume the same [Gateway contracts](../../sdk/README.md). Extend SDK coverage by feature and make remaining parity
-gaps explicit. No WebView product shell, separate proxy, phone execution
+Keep the [Swift](../../sdk/swift/README.md) and [Kotlin](../../sdk/kotlin/README.md)
+packages independent of the apps. New languages follow the same
+[Gateway contracts](../../sdk/README.md). No WebView product shell, separate proxy, phone execution
 runtime, Desktop IPC or Computer registration credential is needed.
 
 ```text
@@ -46,11 +47,11 @@ is a local visual reference, with independent example phones.
 
 ## Integration questions and release boundaries
 
-| Finding at the pinned baseline | Resolution and owner |
+| Integration boundary | Resolution and owner |
 | --- | --- |
 | [Cloud login](../../talos-rs/crates/infra/auth/src/cloud.rs) accepts `web`, `desktop`, `tui` and `cli`. | Cloud and Gateway owners must agree on a supported mobile value and verify routing, expiry and logout. Prefer a shared mobile kind with a distinct client name per OS. No unrecognized value or silent impersonation. The iPhone implementation uses the browser flow with an explicit Talos iOS name and the existing web kind. Tests use synthetic grants. Live acceptance and owner confirmation remain open before distribution. |
 | Tagged Turn inputs must preserve the pending action or queued message ID. | The shared schema and SDK cases cover both variants. Verify [the inputs](../../mobile/contracts/README.md#tagged-turn-inputs) through Connections before release. |
-| Main has personal Agent records. The parallel Team editor at `codex/agent-work-295:e90739ba0` adds `teamId`. | Bind to the merged definitions and authorized exchange identifiers. A selected Team must never silently become an unassigned Agent. No guessed membership, fabricated receipts or access to arbitrary Sessions. |
+| The generated Agent creation request supports `teamId`. | Bind to the generated definitions and authorized exchange identifiers. A selected Team must never silently become an unassigned Agent. No guessed membership, fabricated receipts or access to arbitrary Sessions. |
 | `profile/read` exposes daily usage and a separate model summary. | Keep aggregate model totals labelled independently until the service provides matching period-specific rows. |
 | Mobile notification registration and delivery are outside this Gateway baseline. | Refresh on foreground. Add push only after a separate delivery, opt-in, revocation and deep-link contract exists. No credentials or task content in push. |
 
