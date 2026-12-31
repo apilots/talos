@@ -11,6 +11,7 @@ Usage:
 
 Examples:
   scripts/generate-release-notes.sh v0.1.7 --from v0.1.6 --to ae00bfd9 --output /tmp/talos-v0.1.7.md
+  scripts/generate-release-notes.sh 0.1.8-nightly.20261229 --from 0.1.8-nightly.20261228
   scripts/generate-release-notes.sh 0.1.8 --from v0.1.7 --output /tmp/talos-v0.1.8.md
 EOF
 }
@@ -22,12 +23,15 @@ die() {
 
 normalize_version() {
   local input="$1"
-  if [[ "${input}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[1-9][0-9]*)?$ ]]; then
+  if [[ "${input}" =~ ^[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}$ ]]; then
+    TAG="${input}"
+    nightly=true
+  elif [[ "${input}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[1-9][0-9]*)?$ ]]; then
     TAG="${input}"
   elif [[ "${input}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[1-9][0-9]*)?$ ]]; then
     TAG="v${input}"
   else
-    die "expected a formal version such as 0.1.17 or 0.1.17-1 (optional v prefix)"
+    die "expected a formal version or a Desktop Nightly such as 0.1.8-nightly.20261229"
   fi
 }
 
@@ -59,6 +63,7 @@ emit_section() {
   printf '\n'
 }
 
+nightly=false
 TAG=""
 FROM_REF=""
 TO_REF="HEAD"
@@ -104,6 +109,15 @@ git rev-parse --verify "${FROM_REF}^{commit}" >/dev/null 2>&1 || die "unknown fr
 git rev-parse --verify "${TO_REF}^{commit}" >/dev/null 2>&1 || die "unknown to ref: ${TO_REF}"
 git merge-base --is-ancestor "${FROM_REF}" "${TO_REF}" || die "${FROM_REF} is not an ancestor of ${TO_REF}"
 
+compare_from="${FROM_REF}"
+compare_to="${TAG}"
+if [[ "${nightly}" == true ]]; then
+  export LC_ALL=C  # Count bytes for the release body budget.
+  # The previous Nightly tag expires. Keep its changelog link usable.
+  compare_from="$(git rev-parse "${FROM_REF}^{commit}")"
+  compare_to="$(git rev-parse "${TO_REF}^{commit}")"
+fi
+
 temp_dir="$(mktemp -d)"
 trap 'rm -rf "${temp_dir}"' EXIT
 
@@ -125,7 +139,10 @@ touch "${features_file}" "${fixes_file}" "${performance_file}" "${improvements_f
 commit_pattern="^(${COMMIT_TYPES_PATTERN})(\(([^)]+)\))?(!)?:[[:space:]]*(.+)$"
 typed_pattern='^[a-z][a-z0-9-]*(\([^)]*\))?(!)?:'
 entry_count=0
+remaining=59000
+truncated=false
 
+git log --no-merges --pretty=format:%s "${FROM_REF}..${TO_REF}" > "${temp_dir}/subjects"
 while IFS= read -r subject || [[ -n "${subject}" ]]; do
   [[ -n "${subject}" ]] || continue
   if [[ "${subject}" =~ ^Release[[:space:]]+(Talos[[:space:]]+)?v?[0-9]+\.[0-9]+\.[0-9]+(-[1-9][0-9]*)?$ ]]; then
@@ -133,6 +150,15 @@ while IFS= read -r subject || [[ -n "${subject}" ]]; do
   fi
   if [[ "${subject}" =~ ^chore\(release\):[[:space:]]+(prepare[[:space:]]+v?[0-9]+\.[0-9]+\.[0-9]+(-[1-9][0-9]*)?|start[[:space:]]+v?[0-9]+\.[0-9]+\.[0-9]+[[:space:]]+development)$ ]]; then
     continue
+  fi
+
+  if [[ "${nightly}" == true ]]; then
+    # Reserve space for Markdown, section headings and the comparison link.
+    remaining=$((remaining - ${#subject} - 32))
+    if (( remaining < 0 )); then
+      truncated=true
+      break
+    fi
   fi
 
   if [[ "${subject}" =~ ${commit_pattern} ]]; then
@@ -166,9 +192,9 @@ while IFS= read -r subject || [[ -n "${subject}" ]]; do
     append_entry "${other_file}" "" "" "${subject}"
   fi
   entry_count=$((entry_count + 1))
-done < <(git log --no-merges --pretty=format:%s "${FROM_REF}..${TO_REF}")
+done < "${temp_dir}/subjects"
 
-[[ "${entry_count}" -gt 0 ]] || die "no release note entries found in ${FROM_REF}..${TO_REF}"
+[[ "${nightly}" == true || "${entry_count}" -gt 0 ]] || die "no release note entries found in ${FROM_REF}..${TO_REF}"
 
 render_notes() {
   printf '# Talos %s\n\n' "${TAG}"
@@ -183,9 +209,12 @@ render_notes() {
   emit_section "Maintenance" "${maintenance_file}"
   emit_section "Reverts" "${reverts_file}"
   emit_section "Other Changes" "${other_file}"
+  if [[ "${truncated}" == true ]]; then
+    printf 'More changes are available in the full changelog.\n\n'
+  fi
   printf '## Full Changelog\n\n'
   printf '[%s...%s](https://github.com/%s/compare/%s...%s)\n' \
-    "${FROM_REF}" "${TAG}" "${SOURCE_REPOSITORY}" "${FROM_REF}" "${TAG}"
+    "${FROM_REF}" "${TAG}" "${SOURCE_REPOSITORY}" "${compare_from}" "${compare_to}"
 }
 
 if [[ -n "${OUTPUT_FILE}" ]]; then
