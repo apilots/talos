@@ -24,7 +24,7 @@ pub(crate) struct ServerComputerRouter {
 
 struct CachedProxyClient {
     endpoint: String,
-    ca_file: Option<std::path::PathBuf>,
+    trust: Option<[u8; 32]>,
     origin: url::Url,
     client: reqwest::Client,
 }
@@ -115,10 +115,15 @@ impl ServerComputerRouter {
         if endpoint.is_empty() {
             return Err(connections_unavailable());
         }
-        let ca_file = self.host.config.connections.trusted_ca_file.clone();
+        let pem = talos_service::read_trusted_ca(
+            self.host.config.connections.trusted_ca_file.as_deref(),
+        )?;
+        let trust = pem
+            .as_deref()
+            .map(talos_sdk::computer_routes::proof::sha256_bytes);
         let mut guard = self.proxy_client.lock().expect("proxy client lock");
         if let Some(cached) = guard.as_ref() {
-            if cached.endpoint == endpoint && cached.ca_file == ca_file {
+            if cached.endpoint == endpoint && cached.trust == trust {
                 return Ok((cached.origin.clone(), cached.client.clone()));
             }
         }
@@ -126,7 +131,7 @@ impl ServerComputerRouter {
         let mut builder = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(30));
-        if let Some(pem) = talos_service::read_trusted_ca(ca_file.as_deref())? {
+        if let Some(pem) = pem {
             let certs = reqwest::Certificate::from_pem_bundle(&pem).map_err(|error| {
                 TalosError::from_source(
                     ErrorCode::ServiceUnavailable,
@@ -147,7 +152,7 @@ impl ServerComputerRouter {
         })?;
         *guard = Some(CachedProxyClient {
             endpoint: endpoint.to_owned(),
-            ca_file,
+            trust,
             origin: origin.clone(),
             client: client.clone(),
         });
@@ -208,21 +213,19 @@ impl ServerComputerRouter {
             )
         })?;
         let (origin, client) = self.proxy_client()?;
-        self.ensure_remote_ownership(actor, &token, &target).await?;
+        self.ensure_remote_ownership(actor, token, &target).await?;
 
         let (parts, body) = request.into_parts();
         let target_url = build_upstream_url(&origin, parts.uri.path(), parts.uri.query())?;
         let method = reqwest::Method::from_bytes(parts.method.as_str().as_bytes())
             .map_err(|_| TalosError::new(ErrorCode::InvalidRequest, "Unsupported HTTP method."))?;
         let mut upstream_req = client.request(method.clone(), target_url);
-        let mut has_auth = false;
+
         for (name, value) in &parts.headers {
             if should_skip_request_header(name) {
                 continue;
             }
-            if name == header::AUTHORIZATION {
-                has_auth = true;
-            }
+
             if let Ok(req_name) = reqwest::header::HeaderName::from_bytes(name.as_str().as_bytes())
             {
                 if let Ok(req_val) = reqwest::header::HeaderValue::from_bytes(value.as_bytes()) {
@@ -230,15 +233,18 @@ impl ServerComputerRouter {
                 }
             }
         }
-        if !has_auth {
-            upstream_req = upstream_req.bearer_auth(&token);
-        }
-        upstream_req = upstream_req.header(COMPUTER_HEADER, &target);
+        // Keep caller-signed Native headers intact. Only Connections can verify
+        // them or accept an unsigned legacy request. Never mint a proof from
+        // this shared Server's enrollment on behalf of a remote caller.
+        upstream_req = upstream_req
+            .bearer_auth(token)
+            .header(COMPUTER_HEADER, &target);
 
         let skip_body = matches!(
             method,
             reqwest::Method::GET | reqwest::Method::HEAD | reqwest::Method::DELETE
-        ) && !parts.headers.contains_key(header::CONTENT_LENGTH);
+        ) && !parts.headers.contains_key(header::CONTENT_LENGTH)
+            && !parts.headers.contains_key(header::TRANSFER_ENCODING);
         if !skip_body {
             upstream_req = upstream_req.body(reqwest::Body::wrap_stream(body.into_data_stream()));
         }
@@ -312,18 +318,25 @@ impl ProductRequestRouter for ServerComputerRouter {
     }
 }
 
-fn bearer_token(actor: &talos_auth::Actor, headers: &HeaderMap) -> Option<String> {
-    if let Some(token) = actor.access_token.as_deref().map(str::trim) {
-        if !token.is_empty() {
-            return Some(token.to_owned());
+fn bearer_token<'a>(actor: &'a talos_auth::Actor, headers: &HeaderMap) -> Option<&'a str> {
+    use talos_sdk::computer_routes::{HEADER_ROUTE_SESSION_TOKEN, SYSTEM_TOKEN_PREFIX};
+    // Host session credentials never belong on Control. A delegated identity
+    // without a verified user token cannot supply one through a second header.
+    let token = actor.access_token.as_deref()?.trim();
+    if token.is_empty()
+        || token.starts_with(SYSTEM_TOKEN_PREFIX)
+        || headers.contains_key(HEADER_ROUTE_SESSION_TOKEN)
+    {
+        return None;
+    }
+    let mut values = headers.get_all(header::AUTHORIZATION).iter();
+    if let Some(value) = values.next() {
+        let (scheme, bearer) = value.to_str().ok()?.split_once(' ')?;
+        if !scheme.eq_ignore_ascii_case("Bearer") || bearer != token || values.next().is_some() {
+            return None;
         }
     }
-    let header = headers.get(header::AUTHORIZATION)?.to_str().ok()?.trim();
-    let token = header
-        .strip_prefix("Bearer ")
-        .or_else(|| header.strip_prefix("bearer "))?
-        .trim();
-    (!token.is_empty()).then(|| token.to_owned())
+    Some(token)
 }
 
 fn parse_connections_origin(endpoint: &str) -> TalosResult<url::Url> {
@@ -360,6 +373,7 @@ fn build_upstream_url(origin: &url::Url, path: &str, query: Option<&str>) -> Tal
 
 fn should_skip_request_header(name: &HeaderName) -> bool {
     is_hop_by_hop_header(name)
+        || *name == header::AUTHORIZATION
         || *name == header::HOST
         || *name == header::CONTENT_LENGTH
         || name.as_str() == COMPUTER_HEADER

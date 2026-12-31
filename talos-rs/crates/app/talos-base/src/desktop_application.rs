@@ -65,7 +65,9 @@ impl DesktopApplication {
 
     async fn cloud(&self) -> TalosResult<&DesktopCloud> {
         self.cloud
-            .get_or_try_init(|| async { DesktopCloud::new(&self.config.connections) })
+            .get_or_try_init(|| async {
+                DesktopCloud::for_host(&self.host, &self.config.connections)
+            })
             .await
     }
 
@@ -174,6 +176,7 @@ impl AppServerApplication for DesktopApplication {
 
     fn close_connection(&self) {
         self.media.close_all();
+        self.host.invalidate_computer_clients();
     }
 
     fn subscribe_registration_failures(
@@ -259,6 +262,7 @@ impl AppServerApplication for DesktopApplication {
                 ClientRequestParams::AuthLogout(_) | ClientRequestParams::AuthSessionClear(_)
             ) {
                 let _media_suspension = self.media.suspend();
+                self.host.invalidate_computer_clients();
                 // Enrollment may hold the connections lock while the server is unavailable.
                 // Cancel its account owner before taking that lock for logout.
                 let account = if matches!(request.params, ClientRequestParams::AuthSessionClear(_))
@@ -373,28 +377,46 @@ impl AppServerApplication for DesktopApplication {
                 .await;
         }
         use futures_util::StreamExt;
-        use talos_sdk::GatewayClient;
-        let mut client =
-            crate::connections_client::computer_client(&self.config.connections, actor, &target)
-                .map_err(project_error)?;
-        let (response, messages) = client
-            .open_remote_timeline_messages(params)
-            .await
+        let selection = if std::env::var_os(crate::connections_client::PROFILE_ENV).is_some() {
+            self.cloud()
+                .await
+                .map_err(project_error)?
+                .select(actor, &target)
+                .await
+                .map_err(project_error)?
+        } else {
+            let client = crate::connections_client::computer_client(
+                &self.config.connections,
+                actor,
+                &target,
+            )
             .map_err(project_error)?;
+            crate::desktop_cloud::Selection::standalone(client, target)
+        };
+        let cancelled = selection.cancellation();
+        let (response, messages) = tokio::select! {
+            biased;
+            _ = cancelled.cancelled() => return Err(project_error(TalosError::authorization_denied())),
+            result = selection.client.open_remote_timeline_messages(params) => result.map_err(project_error)?,
+        };
         let (sender, events) = tokio::sync::mpsc::channel(256);
         tokio::spawn(async move {
-            let mut messages = std::pin::pin!(messages);
-            loop {
-                tokio::select! {
-                    _ = sender.closed() => break,
-                    message = messages.next() => {
-                        let Some(message) = message else { break };
-                        if sender.send(message).await.is_err() { break; }
+            // This API returns an owned response stream. Drop it on disconnect,
+            // without shutting down readers on other handles of the same client.
+            let _selection = selection;
+            let pump = async {
+                let mut messages = std::pin::pin!(messages);
+                while let Some(message) = messages.next().await {
+                    if sender.send(message).await.is_err() {
+                        break;
                     }
                 }
-            }
-            if let Err(error) = client.shutdown().await {
-                talos_logging::report_error(&error);
+            };
+            tokio::select! {
+                biased;
+                _ = cancelled.cancelled() => (),
+                _ = sender.closed() => (),
+                _ = pump => (),
             }
         });
         Ok(TimelineSubscription {

@@ -8,6 +8,7 @@ use tokio::task::JoinHandle;
 
 #[derive(Default)]
 pub(crate) struct RefreshTasks {
+    pub(crate) clients: crate::desktop_cloud::ComputerClients,
     closed: bool,
     tasks: HashMap<String, RefreshTask>,
     paused: HashMap<String, usize>,
@@ -44,6 +45,7 @@ struct RefreshTask {
 
 impl Drop for RefreshTasks {
     fn drop(&mut self) {
+        self.clients.invalidate();
         for refresh in self.tasks.values() {
             refresh.task.abort();
         }
@@ -84,6 +86,7 @@ impl ApplicationHost {
             // A new verified credential can restore a Web account after logout.
             background.suspended.remove(&actor.user_id);
         }
+        background.clients.refresh_actor(actor);
         self.start_refresh(actor, &mut background);
     }
 
@@ -168,6 +171,27 @@ impl ApplicationHost {
         pause
     }
 
+    pub(crate) fn invalidate_computer_clients(&self) {
+        self.background
+            .lock()
+            .expect("Account refresh tasks lock")
+            .clients
+            .invalidate();
+    }
+
+    /// Establish the request generation under the same lock as suspension.
+    pub(crate) fn begin_computer_request(&self, actor: &Actor) -> talos_error::TalosResult<u64> {
+        let background = self.background.lock().expect("Account refresh tasks lock");
+        if background.closed
+            || background.suspended.contains_key(&actor.user_id)
+            || actor.auth_disabled
+            || actor.access_token.is_none()
+        {
+            return Err(TalosError::authorization_denied());
+        }
+        Ok(background.clients.refresh_actor(actor))
+    }
+
     pub(crate) fn account_connections_allowed(&self, account_id: &str) -> bool {
         let background = self.background.lock().expect("Account refresh tasks lock");
         !background.closed && !background.suspended.contains_key(account_id)
@@ -191,6 +215,7 @@ impl ApplicationHost {
                     .get(&actor.user_id)
                     .and_then(|refresh| refresh.actor.borrow().access_token.clone())
             });
+            background.clients.invalidate();
             background.suspended.insert(actor.user_id.clone(), token);
         }
         self.pause_refresh(&actor.user_id).await
@@ -200,6 +225,7 @@ impl ApplicationHost {
         let tasks = {
             let mut background = self.background.lock().expect("Account refresh tasks lock");
             background.closed = true;
+            background.clients.invalidate();
             std::mem::take(&mut background.tasks)
         };
         for task in tasks.into_values() {

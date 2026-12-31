@@ -5,7 +5,6 @@ use futures_util::{SinkExt, StreamExt};
 use reqwest_websocket::{Message, RequestBuilderExt, WebSocket};
 use serde_json::json;
 use tokio::sync::mpsc;
-use tokio_util::sync::CancellationToken;
 
 impl DesktopCloud {
     // A media exchange must use the SDK session that issued its ticket.
@@ -13,7 +12,7 @@ impl DesktopCloud {
     pub(super) async fn retain_viewer(
         &self,
         actor: &Actor,
-        client: talos_sdk::AppServerClient,
+        selection: Selection,
         grant: &mut talos_types::DesktopViewGrant,
     ) -> TalosResult<()> {
         let token = actor
@@ -23,7 +22,12 @@ impl DesktopCloud {
         let now = chrono::Utc::now().timestamp();
         let mut viewers = self.viewers.lock().await;
         viewers.retain(|_, v| v.expires > now);
-        if viewers.len() >= 128 || grant.ticket.is_empty() || grant.expires_at <= now {
+        let cancelled = selection.cancellation();
+        if cancelled.is_cancelled()
+            || viewers.len() >= 128
+            || grant.ticket.is_empty()
+            || grant.expires_at <= now
+        {
             return Err(TalosError::authorization_denied());
         }
         let handle = uuid::Uuid::new_v4().to_string();
@@ -31,7 +35,7 @@ impl DesktopCloud {
         viewers.insert(
             handle.clone(),
             PendingViewer {
-                client,
+                selection,
                 stream: grant.stream_id.clone(),
                 ticket: std::mem::replace(&mut grant.ticket, format!("scoped:{handle}")),
                 user: actor.user_id.clone(),
@@ -41,7 +45,10 @@ impl DesktopCloud {
         );
         let weak = std::sync::Arc::downgrade(&self.viewers);
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_secs((expires - now) as u64)).await;
+            tokio::select! {
+                _ = cancelled.cancelled() => (),
+                _ = tokio::time::sleep(Duration::from_secs((expires - now) as u64)) => (),
+            }
             if let Some(viewers) = weak.upgrade() {
                 viewers.lock().await.remove(&handle);
             }
@@ -59,6 +66,7 @@ impl DesktopCloud {
             .access_token
             .as_deref()
             .ok_or_else(TalosError::authorization_denied)?;
+        let mut pinned = None;
         let mut socket = if let Some(handle) = ticket.strip_prefix("scoped:") {
             let mut viewers = self.viewers.lock().await;
             let valid = viewers.get(handle).is_some_and(|pending| {
@@ -75,8 +83,14 @@ impl DesktopCloud {
                 .remove(handle)
                 .ok_or_else(TalosError::authorization_denied)?;
             drop(viewers);
+            let current = self.select(actor, &pending.selection.computer).await?;
+            if !pending.selection.same_owner(&current) {
+                return Err(TalosError::authorization_denied());
+            }
+            pinned = Some(current);
             MediaSocket::Scoped(
                 pending
+                    .selection
                     .client
                     .connect_desktop_ticket(&pending.ticket, stream_id)
                     .await?,
@@ -132,9 +146,13 @@ impl DesktopCloud {
             })?;
         let (outgoing, mut input) = mpsc::channel::<Vec<u8>>(64);
         let (output, incoming) = mpsc::channel(64);
-        let stopped = CancellationToken::new();
+        let stopped = pinned
+            .as_ref()
+            .map(|owner| owner.cancellation().child_token())
+            .unwrap_or_default();
         let stop = stopped.clone();
         tokio::spawn(async move {
+            let _pinned = pinned;
             if output.send(Ok(first)).await.is_err() {
                 return;
             }

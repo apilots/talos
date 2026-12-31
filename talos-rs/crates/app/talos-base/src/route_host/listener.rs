@@ -309,10 +309,6 @@ impl RestrictedHttpsListener {
         })
     }
 
-    /// Test-only helper serving a pre-built [`Router`]. Production callers must
-    /// use [`super::RestrictedGatewayListeners`] which mounts strictly
-    /// `HttpServer::restricted_remote_router`.
-
     /// Return the currently bound socket address when running.
     pub async fn bound_addr(&self) -> Option<SocketAddr> {
         self.running

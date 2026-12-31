@@ -11,6 +11,11 @@ use talos_types::ApiResponse;
 
 use super::application_host::ApplicationHost;
 
+#[path = "desktop_cloud_clients.rs"]
+mod clients;
+pub(crate) use clients::ComputerClients;
+pub(crate) use clients::Selection;
+
 pub(super) const SERVER_TICKET: &str = "server:";
 
 pub(super) struct CloudCall {
@@ -94,7 +99,9 @@ impl talos_gateway_http::ProductRequestRouter for PersonalComputerRouter {
                 .ok_or_else(TalosError::authorization_denied)?;
             let cloud = self
                 .cloud
-                .get_or_try_init(|| async { DesktopCloud::new(&self.host.config.connections) })
+                .get_or_try_init(|| async {
+                    DesktopCloud::for_host(&self.host, &self.host.config.connections)
+                })
                 .await?;
             let data = cloud.send(&actor, call).await?;
             Ok(ProductRoute::Remote(
@@ -105,7 +112,7 @@ impl talos_gateway_http::ProductRequestRouter for PersonalComputerRouter {
 }
 
 struct PendingViewer {
-    client: talos_sdk::AppServerClient,
+    selection: Selection,
     stream: String,
     ticket: String,
     user: String,
@@ -114,6 +121,8 @@ struct PendingViewer {
 }
 
 pub(super) struct DesktopCloud {
+    host: Option<std::sync::Weak<ApplicationHost>>,
+    pub(super) clients: ComputerClients,
     client: Client,
     origin: Url,
     config: ConnectionsConfig,
@@ -121,6 +130,32 @@ pub(super) struct DesktopCloud {
 }
 
 impl DesktopCloud {
+    pub(super) fn for_host(
+        host: &std::sync::Arc<ApplicationHost>,
+        config: &ConnectionsConfig,
+    ) -> TalosResult<Self> {
+        let mut cloud = Self::new(config)?;
+        cloud.clients = host
+            .background
+            .lock()
+            .expect("Account refresh tasks lock")
+            .clients
+            .clone();
+        cloud.host = Some(std::sync::Arc::downgrade(host));
+        Ok(cloud)
+    }
+
+    pub(super) async fn select(&self, actor: &Actor, target: &str) -> TalosResult<Selection> {
+        let host = self
+            .host
+            .as_ref()
+            .map(|host| host.upgrade().ok_or_else(TalosError::authorization_denied))
+            .transpose()?;
+        self.clients
+            .select(&self.config, actor, target, host.as_deref())
+            .await
+    }
+
     pub fn new(config: &ConnectionsConfig) -> TalosResult<Self> {
         let origin = talos_sdk::GatewayClientConfig::parse_origin(&config.base_url)
             .map_err(|_| invalid_origin())?;
@@ -138,6 +173,8 @@ impl DesktopCloud {
         }
         Ok(Self {
             config: config.clone(),
+            host: None,
+            clients: Default::default(),
             viewers: Default::default(),
             client: client.build().map_err(request_error)?,
             origin,
@@ -146,16 +183,20 @@ impl DesktopCloud {
 
     pub async fn send(&self, actor: &Actor, call: CloudCall) -> TalosResult<Value> {
         if std::env::var_os(crate::connections_client::PROFILE_ENV).is_some() {
-            let client =
-                crate::connections_client::computer_client(&self.config, actor, &call.computer_id)?;
+            let selection = self.select(actor, &call.computer_id).await?;
             let desktop = matches!(&call.params, ClientRequestParams::DesktopOpen(_));
-            let result = client.send_computer_request(call.params).await?;
+            let cancelled = selection.cancellation();
+            let result = tokio::select! {
+                biased;
+                _ = cancelled.cancelled() => return Err(TalosError::authorization_denied()),
+                result = selection.client.send_computer_request(call.params) => result?,
+            };
             if !desktop {
                 return Ok(result);
             }
             let mut grant: talos_types::DesktopViewGrant =
                 serde_json::from_value(result).map_err(|_| TalosError::authorization_denied())?;
-            self.retain_viewer(actor, client, &mut grant).await?;
+            self.retain_viewer(actor, selection, &mut grant).await?;
             return serde_json::to_value(grant).map_err(|_| TalosError::authorization_denied());
         }
         talos_sdk::app_server::forward_computer_request(

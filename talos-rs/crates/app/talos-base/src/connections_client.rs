@@ -2,7 +2,7 @@
 
 mod enrolled;
 pub use enrolled::computer_client;
-pub(crate) use enrolled::PROFILE_ENV;
+pub(crate) use enrolled::{Enrollment, EnrollmentScope, PROFILE_ENV};
 
 use std::{path::Path, time::Duration};
 
