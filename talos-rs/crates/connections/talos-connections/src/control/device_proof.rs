@@ -4,7 +4,7 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::body::{to_bytes, Body};
+use axum::body::{to_bytes, Body, Bytes};
 use axum::http::{header, Request};
 use axum::response::Response;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -13,7 +13,7 @@ use ring::signature::{UnparsedPublicKey, ED25519};
 use sha2::{Digest, Sha256};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{computer_request_binding, native_request_transcript};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
 use crate::control::CurrentProofRef;
@@ -59,14 +59,27 @@ impl Nonces {
 
 pub(crate) struct DeviceProofs {
     nonces: Mutex<Nonces>,
-    bytes: Semaphore,
+    bytes: Arc<Semaphore>,
+}
+
+// Keep the reservation with the backing storage, including slices held by
+// a slow forwarder. Completing admission must not free the buffer budget.
+struct ReservedBody {
+    data: Bytes,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl AsRef<[u8]> for ReservedBody {
+    fn as_ref(&self) -> &[u8] {
+        &self.data
+    }
 }
 
 impl Default for DeviceProofs {
     fn default() -> Self {
         Self {
             nonces: Mutex::default(),
-            bytes: Semaphore::new(2 * MAX_BODY),
+            bytes: Arc::new(Semaphore::new(2 * MAX_BODY)),
         }
     }
 }
@@ -217,26 +230,16 @@ impl RouteControl {
         } else {
             length.unwrap_or(MAX_BODY)
         };
-        if limit > MAX_BODY {
-            return Err(denied());
-        }
-        let _permit = self
-            .device_proofs
-            .bytes
-            .try_acquire_many(limit as u32)
-            .map_err(|_| {
-                TalosError::new(
-                    ErrorCode::ServiceUnavailable,
-                    "Native request buffer is full.",
-                )
-            })?;
-        let body = tokio::time::timeout(
+        let (body, permit) = tokio::time::timeout(
             Duration::from_secs(30),
-            to_bytes(std::mem::take(request.body_mut()), limit),
+            self.device_proofs.read_body(
+                std::mem::take(request.body_mut()),
+                limit,
+                length.is_none(),
+            ),
         )
         .await
-        .map_err(|_| denied())?
-        .map_err(|_| denied())?;
+        .map_err(|_| denied())??;
         if length.is_some_and(|n| n != body.len()) {
             return Err(denied());
         }
@@ -260,7 +263,14 @@ impl RouteControl {
             request.headers_mut().remove(header);
         }
         request.headers_mut().remove("idempotency-key");
-        *request.body_mut() = Body::from(body);
+        *request.body_mut() = if body.is_empty() {
+            Body::empty()
+        } else {
+            Body::from(Bytes::from_owner(ReservedBody {
+                data: body,
+                _permit: permit,
+            }))
+        };
         let host = self.host_state_snapshot(computer);
         let target = ResourceAuthority {
             epoch: &admission.epoch,
@@ -284,6 +294,55 @@ impl RouteControl {
 }
 
 impl DeviceProofs {
+    async fn read_body(
+        &self,
+        body: Body,
+        limit: usize,
+        unknown_length: bool,
+    ) -> TalosResult<(Bytes, OwnedSemaphorePermit)> {
+        if limit > MAX_BODY {
+            return Err(denied());
+        }
+        let reserve = |size: usize| {
+            self.bytes
+                .clone()
+                .try_acquire_many_owned(size as u32)
+                .map_err(|_| {
+                    TalosError::new(
+                        ErrorCode::ServiceUnavailable,
+                        "Native request buffer is full.",
+                    )
+                })
+        };
+        if !unknown_length || limit == 0 {
+            let permit = reserve(limit)?;
+            let data = to_bytes(body, limit).await.map_err(|_| denied())?;
+            return Ok((data, permit));
+        }
+
+        // Charge the allocated capacity before growing. Never wait for more
+        // permits while holding part of the budget for an incomplete upload.
+        let mut permit = reserve(4096)?;
+        let mut data = Vec::new();
+        let mut chunks = body.into_data_stream();
+        while let Some(chunk) = chunks.next().await {
+            let chunk = chunk.map_err(|_| denied())?;
+            let size = data.len().checked_add(chunk.len()).ok_or_else(denied)?;
+            if size > limit {
+                return Err(denied());
+            }
+            if size > data.capacity() {
+                let capacity = size.next_power_of_two().max(4096);
+                if capacity > permit.num_permits() {
+                    permit.merge(reserve(capacity - permit.num_permits())?);
+                }
+                data.reserve_exact(capacity - data.len());
+            }
+            data.extend_from_slice(&chunk);
+        }
+        Ok((Bytes::from(data), permit))
+    }
+
     fn verify(&self, computer: &str, key: &str, proof: &str, binding: &str) -> TalosResult<()> {
         if proof.len() > 256 {
             return Err(denied());
