@@ -5,6 +5,9 @@
 //! `TALOS_S3_ORIGIN`. Never uses hand-written HTTP, mocks, or unsupported-to-success
 //! conversions.
 
+#[path = "s3_conformance_adapter/positive.rs"]
+mod positive;
+
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -139,6 +142,7 @@ async fn run() -> AdapterOutput {
     };
 
     match scenario.as_str() {
+        "positive-operations" => positive::run(&origin, &input).await,
         "account-directory" => {
             let mut client = match connect_scoped(&origin, &input) {
                 Ok(client) => client,

@@ -1,43 +1,9 @@
 import { createHttpClient } from "./http-client.fixture";
 import { describe, expect, it, vi } from "vitest";
 
-import { GATEWAY_HTTP_ROUTES } from "../generated/gateway-client";
 import type { HttpAdapter } from "../adapters";
 
 describe("TalosClient", () => {
-  it.each(Object.entries(GATEWAY_HTTP_ROUTES))("dispatches %s through the public client", async (operation, [verb, path]) => {
-    const request = vi.fn<HttpAdapter["request"]>().mockResolvedValue({ success: true });
-    const client = createHttpClient(request).forComputer("computer-a");
-    // Map public naming differences only. The generated catalog supplies the operations and wire routes.
-    const groups: Record<string, Record<string, unknown>> = {
-      agent: client.agents, agentProvider: client.agentProviders, agentTeam: client.agentTeams,
-      automation: client.automation, builtinJob: client.builtinJobs, computer: client.computers,
-      profile: client.profile, trajectory: client.trajectory, session: client.sessions, project: client.projects,
-      "git/worktree": { manage: client.fs.gitWorktree }, "git/checkout": { read: client.fs.gitCheckout },
-      "git/worktree/inventory": { list: client.fs.gitWorktreeInventoryList, remove: client.fs.gitWorktreeInventoryRemove },
-      "fs/directory": client.fs.directory, turn: { ...client.turns, interrupt: client.sessions.cancel },
-      messageQueue: client.messageQueue, model: client.models, config: client.config, file: client.files,
-      "memory/file": { list: client.memory.list, read: client.memory.get, write: client.memory.put },
-      "memory/entry": { list: client.memory.listEntries }, memory: { search: client.memory.search, get: client.memory.getEntry },
-      workspace: client.workspaceDocs, "workspace/doc": client.workspaceDocs, skills: client.skills,
-      "plugin/source": client.plugin.sources, plugin: client.plugin, browser: client.browser, desktop: client.desktop,
-      "mcp/server": client.mcp, "mcp/server/credentials": { update: client.mcp.updateCredentials },
-      "mcp/server/auth": { start: client.mcp.startAuthentication, read: client.mcp.readAuthentication },
-      auth: client.auth, user: client.user,
-    };
-    const split = operation.lastIndexOf("/");
-    const call = groups[operation.slice(0, split)][operation.slice(split + 1)] as (params: object) => Promise<unknown>;
-    const params = { nodeId: "computer-a", computerId: "computer-a", agentRef: { nodeId: "computer-a", agentId: "a/b" },
-      sessionId: "a/b", project_id: "a/b", fileId: "a/b", memoryId: "a/b", date: "a/b" };
-    await call(params);
-    expect(request).toHaveBeenCalledTimes(1);
-    const [[url, options]] = request.mock.calls;
-    expect(options?.method ?? "GET").toBe(verb);
-    expect(new URL(url).pathname).toBe(path.replace("{nodeId}", params.nodeId).replace(/\{[^}]+\}/g, "a%2Fb"));
-    const central = /^(auth|user|computer)\//.test(operation);
-    expect(options?.headers?.["x-talos-computer"]).toBe(central ? undefined : params.nodeId);
-  });
-
   it("routes Side listing and submission to the selected Computer and encoded root", async () => {
     const request = vi.fn().mockResolvedValue({ data: [], nextCursor: null });
     const client = createHttpClient(request).forComputer("computer-1");

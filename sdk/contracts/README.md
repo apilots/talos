@@ -36,9 +36,8 @@ media and browser redirects.
   request. For the shared RPC endpoint the method in the body must match.
   The scenario evaluator checks the operation-specific results and ordering.
 - `unverifiedRequiredOperations` lists every remaining requirement for that
-  target. An operation may have language-specific tests or an implementation
-  and still lack shared behavioral evidence. These entries stay visible even
-  on a successful developer check. This report cannot certify full parity.
+  target. Any gap fails aggregation. Coverage establishes a successful path
+  per required operation, not every argument variant or backend behavior.
 - The adapter suite exercises synthetic loopback credentials and server data.
   In particular, the native configuration deletion tests verify request shape
   and response decoding. The current configuration service rejects deletion.
@@ -46,11 +45,18 @@ media and browser redirects.
 ## Extending coverage
 
 For a new or changed required remote route, implement the public call in each
-SDK and exercise it in a mandatory remote scenario in `behavior.json`. List
-successful wire operation IDs in `positiveOperations`, check the expected
-result in the evaluator and update the four adapters and fixture. Include
-any special transport handling, for example a WebSocket handshake, in the
-fixture before claiming coverage.
+SDK. The mandatory `positive-operations` scenario selects all requirements
+outside explicit `positiveOperations` lists. `positive.py` derives requests
+and responses from the wire schema. Run `python3 sdk/contracts/generate_native_probes.py`
+to refresh typed Swift and Kotlin calls. Rust expands the protocol manifest
+and TypeScript resolves the public client groups at runtime.
+
+The runner sends only parameters to adapters. Each adapter calls the public
+SDK and returns decoded values. The loopback fixture checks the actual route,
+target, credentials, payload and results. An RPC dispatch also exercises
+`transfer/appRequest`. The OAuth callback is a URL construction check.
+New transports need explicit probes. Keep ordering, streaming and stateful
+checks in named scenarios. Retain platform tests for distinct local behavior.
 
 Pull requests compare the aggregate with the target commit via `--base-rev`.
 Once the base has a contract, removing or downgrading a required operation,

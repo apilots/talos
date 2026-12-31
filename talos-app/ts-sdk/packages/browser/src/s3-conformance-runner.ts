@@ -65,6 +65,12 @@ export async function runS3Scenario(
   const scoped = client.forComputer(input.targetComputer);
 
   switch (scenario) {
+    case "positive-operations": {
+      const { runPositiveOperations } = await import("./positive-operations");
+      await runPositiveOperations(scoped);
+      return { status: "ok" };
+    }
+
     case "account-directory": {
       const params = <M extends keyof GatewayRpcMethodMap>(method: M) =>
         input.casePayloads[method] as GatewayRpcMethodMap[M]["params"];

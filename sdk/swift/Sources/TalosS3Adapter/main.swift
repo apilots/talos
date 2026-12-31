@@ -57,8 +57,42 @@ private func safeErrorCode(_ error: Error) -> String {
     return String(describing: type(of: error))
 }
 
-@main
 struct TalosS3Adapter {
+    private static func runPositiveOperations(
+        env: [String: String], http: HTTPClient, gateway: GatewayClient
+    ) async throws {
+        guard let source = env["TALOS_S3_CASES"], let destination = env["TALOS_S3_RESULTS"] else {
+            throw ServiceError.invalidRequest
+        }
+        let data = try Data(contentsOf: URL(fileURLWithPath: source))
+        let cases = try JSONDecoder().decode([String: GatewayValue].self, from: data)
+        var results: [String: GatewayValue] = [:]
+        for (method, params) in cases.sorted(by: { $0.key < $1.key }) {
+            switch method {
+            case "auth/mcpOauthCallback":
+                guard let state = params["state"]?.string, let code = params["code"]?.string else {
+                    throw ServiceError.invalidRequest
+                }
+                let url = try http.mcpOAuthCallbackURL(state: state, result: .code(code))
+                results[method] = .string(url.absoluteString)
+            case "transfer/llmConfigRead":
+                results[method] = try await .encode(gateway.getLLM())
+            case "transfer/llmConfigWrite":
+                results[method] = try await .encode(gateway.updateLLM(params.decode(Wire.LlmConfig.self)))
+            case "stream/desktop":
+                let grant = try await gateway.api.desktopOpen(params.decode(Wire.DesktopOpenRequest.self))
+                let stream = try await gateway.connectDesktop(grant)
+                var frames = stream.frames.makeAsyncIterator()
+                guard let frame = try await frames.next() else { throw ServiceError.invalidResponse }
+                await stream.close()
+                results[method] = try .encode(Array(frame))
+            default:
+                results[method] = try await positiveRPC(method, params, gateway.api)
+            }
+        }
+        try JSONEncoder().encode(results).write(to: URL(fileURLWithPath: destination))
+    }
+
     static func main() async {
         let env = ProcessInfo.processInfo.environment
         guard let originString = env["TALOS_S3_ORIGIN"],
@@ -88,6 +122,10 @@ struct TalosS3Adapter {
 
         do {
             switch scenario {
+            case "positive-operations":
+                let gateway = try talos.forComputer(input.targetComputer, credential: credential)
+                try await runPositiveOperations(env: env, http: http, gateway: gateway)
+                emit(AdapterOutput(status: "ok"))
             case "account-directory":
                 func params<T: Decodable>(_ method: String) throws -> T {
                     guard let payload = input.casePayloads?[method] else { throw ServiceError.invalidRequest }
@@ -345,3 +383,5 @@ struct TalosS3Adapter {
         )
     }
 }
+
+await TalosS3Adapter.main()

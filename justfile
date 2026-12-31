@@ -118,6 +118,7 @@ gen-app-protocol:
     cargo run -p talos-app-protocol --example generate_app_protocol_artifacts
     python3 -B ../sdk/swift/scripts/generate_routes.py
     python3 -B ../sdk/kotlin/scripts/generate_gateway_bindings.py
+    python3 -B ../sdk/contracts/generate_native_probes.py
 
 # Run E2E scenarios. Pass runner args such as `--group 01_models` or `--case 01_models/health_and_models`.
 e2e *args:

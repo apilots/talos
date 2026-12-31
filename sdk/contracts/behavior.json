@@ -12,6 +12,8 @@
       "TALOS_S3_ORIGIN": "Loopback HTTP origin, e.g. http://127.0.0.1:54321",
       "TALOS_S3_SCENARIO": "Scenario id from scenarios[].id",
       "TALOS_S3_INPUT": "JSON object with targetComputer, alternateComputer, sessionId, bearerToken (synthetic), and casePayloads resolved from cases.json",
+      "TALOS_S3_CASES": "For positive-operations only, input JSON file mapping operation IDs to public call parameters.",
+      "TALOS_S3_RESULTS": "For positive-operations only, write decoded SDK results keyed by operation ID to this JSON file.",
       "TALOS_S3_TIMEOUT_MS": "Per-scenario timeout in milliseconds"
     },
     "stdout": {
@@ -32,6 +34,15 @@
     }
   },
   "scenarios": [
+    {
+      "id": "positive-operations",
+      "profiles": ["remote_client"],
+      "description": "Exercise every remaining required remote operation with generated public calls.",
+      "caseRefs": [],
+      "targetComputer": "computer-a",
+      "sessionId": "session-a",
+      "requiredWire": ["Compare actual calls and decoded results against generated contract examples."]
+    },
     {
       "id": "account-directory",
       "profiles": ["remote_client"],

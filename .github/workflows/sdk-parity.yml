@@ -56,6 +56,7 @@ jobs:
         run: |
           python3 -B sdk/contracts/validate.py --typescript
           python3 -B sdk/contracts/conformance.py --self-test
+          python3 -B sdk/contracts/generate_native_probes.py --check
           python3 -B -m unittest discover -s sdk/contracts -p 'test_*.py'
           python3 -B sdk/swift/scripts/generate_routes.py --check
           python3 -B sdk/kotlin/scripts/generate_gateway_bindings.py --check

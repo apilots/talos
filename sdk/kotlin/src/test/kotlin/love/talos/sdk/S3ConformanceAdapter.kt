@@ -7,6 +7,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -21,6 +23,7 @@ import love.talos.sdk.generated.FilePreviewPrepareRequest
 import love.talos.sdk.generated.FilePreviewReadRequest
 import love.talos.sdk.generated.FilePreviewCloseRequest
 import love.talos.sdk.generated.FilePreviewSource
+import java.io.File
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
@@ -45,6 +48,10 @@ internal object S3ConformanceAdapter {
         try {
             withTimeout(timeoutMs) {
                 when (scenario) {
+                    "positive-operations" -> {
+                        runPositiveOperations(origin, gateway)
+                        0 to buildJsonObject { put("status", "ok") }
+                    }
                     "account-directory" -> {
                         val cases = input.obj("casePayloads")
                         val attempt = client.startLogin(cases.obj("auth/login/start").read())
@@ -88,6 +95,27 @@ internal object S3ConformanceAdapter {
             val code = e.code ?: e.reason.name
             1 to errorOutput(code)
         }
+    }
+
+    private suspend fun runPositiveOperations(origin: String, gateway: GatewayClient) {
+        val source = File(requireNotNull(System.getenv("TALOS_S3_CASES")))
+        val destination = File(requireNotNull(System.getenv("TALOS_S3_RESULTS")))
+        val cases = json.parseToJsonElement(source.readText()).jsonObject
+        val results = cases.toSortedMap().mapValues { (method, params) ->
+            when (method) {
+                "auth/mcpOauthCallback" -> JsonPrimitive(TalosClient.mcpOauthCallbackUrl(
+                    origin, params.jsonObject.required("state"), code = params.jsonObject.required("code")
+                ))
+                "transfer/llmConfigRead" -> gateway.llmConfigRead()
+                "transfer/llmConfigWrite" -> gateway.llmConfigWrite(params.jsonObject)
+                "stream/desktop" -> {
+                    val frame = gateway.desktopStream(params.jsonObject, emptyFlow()).first()
+                    buildJsonArray { frame.forEach { add(JsonPrimitive(it.toInt() and 255)) } }
+                }
+                else -> positiveRpc(method, params, gateway.typed)
+            }
+        }
+        destination.writeText(JsonObject(results).toString())
     }
 
     private suspend fun runAccountDirectory(gateway: GatewayClient, cases: JsonObject): Pair<Int, JsonObject> {

@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import positive as generator
 from wire_schema import referenced_types, rpc_signatures
 
 HERE = Path(__file__).resolve().parent
@@ -295,7 +296,11 @@ def _observed_transport(op: str, spec: dict, trace: list, language: str) -> str 
 
     pattern = "/".join(segment(part) for part in route["path"].split("/"))
     for req in trace:
-        if not isinstance(req, dict) or not isinstance(req.get("status"), int):
+        if not isinstance(req, dict):
+            continue
+        if op == "auth/mcpOauthCallback" and req.get("verifiedURL") == route["path"]:
+            return "callback_url"
+        if not isinstance(req.get("status"), int):
             continue
         status = req["status"]
         success = status == 101 if "web_socket" in spec["transports"] else 200 <= status < 300
@@ -342,6 +347,7 @@ def compute_bundle_info(repo_root: Path, source_rev: str | None = None) -> dict[
     )
     remote = _remote_requirements(parsed["sdk/contracts/inventory.json"], parsed[SCHEMA], parsed[ENUM_FIELDS])
     positive = _positive_cases(parsed["sdk/contracts/behavior.json"])
+    positive[generator.SCENARIO] = generator.remaining(parsed["sdk/contracts/inventory.json"], parsed["sdk/contracts/behavior.json"])
     for sid, ids in positive.items():
         if (sid not in mandatory_by_profile["remote_client"] or not isinstance(ids, list) or not ids
                 or not all(isinstance(op, str) and op in remote for op in ids) or len(set(ids)) != len(ids)):
@@ -827,6 +833,8 @@ def aggregate_reports(
             "reportPath": label,
         }
         if prof == "remote_client":
+            if set(bundle["_remote"]) != set(evidence):
+                errors.append(f"{target_key}: incomplete operation evidence")
             targets_summary[target_key]["positiveOperations"] = evidence
             targets_summary[target_key]["unverifiedRequiredOperations"] = sorted(
                 bundle["_remote"].keys() - evidence.keys()

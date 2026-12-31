@@ -17,6 +17,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import positive
+from probe_server import ProbeServer
 from check_parity import compute_bundle_info
 
 HERE = Path(__file__).resolve().parent
@@ -289,6 +291,7 @@ class FixtureState:
         self, scenario: dict, secret: str, allow_rust_rpc: bool = False
     ) -> None:
         self.scenario = scenario
+        self.probe = ProbeServer(INVENTORY) if scenario["id"] == positive.SCENARIO else None
         self.secret = secret
         self.allow_rust_rpc = allow_rust_rpc
         self.lock = threading.Lock()
@@ -582,6 +585,8 @@ def start_fixture_server(state: FixtureState) -> tuple[ThreadingHTTPServer, str]
             parsed = urlparse(self.path)
             path = parsed.path
             query = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+            if state.probe:
+                return state.probe.serve(self, state, path, query, api_ok)
             body = self._read_json() if method in ("POST", "PUT", "PATCH") else None
             auth = self.headers.get("Authorization", "")
             auth_ok = (auth == f"Bearer {state.secret}") and not state.logged_out
@@ -763,6 +768,9 @@ def evaluate(
         errs.append("Synthetic credential leaked in adapter output")
     if result.get("status") == "unavailable":
         errs.append("Unavailable stub is forbidden for required S3 scenario")
+
+    if sid == positive.SCENARIO:
+        return errs
 
     product = [
         r
@@ -1014,9 +1022,15 @@ def run_scenario(
         with tempfile.TemporaryDirectory(prefix="talos-s3-") as signals:
             state.preview_started_path = Path(signals) / "read-started"
             env["TALOS_S3_READ_STARTED"] = str(state.preview_started_path)
+            if state.probe:
+                state.probe.prepare(env, signals)
             proc = subprocess.run(
                 adapter_cmd, env=env, capture_output=True, text=True, timeout=timeout_s
             )
+            if state.probe:
+                state.probe.finish(origin)
+                if not state.probe.errors and "auth/mcpOauthCallback" in state.probe.cases:
+                    state.trace.append({"verifiedURL": INVENTORY["auth/mcpOauthCallback"]["http"]["path"]})
         state.sse_done.wait(0.5)
         state.preview_read_done.wait(0.5)
         leaked = secret in proc.stdout or secret in proc.stderr
@@ -1032,6 +1046,10 @@ def run_scenario(
             state,
             allow_rust_rpc=allow_rust_rpc,
         )
+        if state.probe:
+            errors.extend(state.probe.errors)
+            if result.get("status") != "ok":
+                errors.append(f"Probe adapter failed: {result.get('errorCode')}")
         if proc.returncode != 0:
             errors.append(f"Adapter exited with code {proc.returncode}")
         return {
@@ -1098,7 +1116,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--adapter", help="Command string invoking a real SDK adapter")
     parser.add_argument("--scenario", help="Run a single scenario id")
-    parser.add_argument("--timeout", type=float, default=5.0)
+    parser.add_argument("--timeout", type=float, default=30.0)
     parser.add_argument("--language", default="unknown")
     parser.add_argument("--platform", default="unknown")
     parser.add_argument("--profile", default="remote_client")
@@ -1112,6 +1130,7 @@ def main() -> int:
     )
     args = parser.parse_args()
     if args.self_test:
+        positive.validate()
         validate_fixture_schemas()
         return 0
     if not args.adapter:
