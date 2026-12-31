@@ -1,0 +1,25 @@
+.build/
+.swiftpm/
+xcuserdata/
+*.xcuserstate
+DerivedData/
+
+# Local Xcode builds, test runs and signing exports
+/build/
+*.xcresult/
+*.xcarchive/
+*.ipa
+*.dSYM/
+*.mobileprovision
+*.p12
+*.xcconfig.local
+.env
+.env.local
+
+# App Store Connect API keys
+*.p8
+*.pfx
+*.provisionprofile
+LocalSigning.xcconfig
+*.xctestrun
+*.xcdistributionlogs/

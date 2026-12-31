@@ -1,0 +1,669 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 60;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		17F4208BAFDB2CE5771759C8 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AD6CAD5003749F855B551A3A /* Foundation.framework */; };
+		1F67BDF7516449570C2F24AB /* TalosSDK in Frameworks */ = {isa = PBXBuildFile; productRef = F20FA7B062C0A74A86941E03 /* TalosSDK */; };
+		636B17F6BBA6D7807D431F05 /* TalosModels in Frameworks */ = {isa = PBXBuildFile; productRef = F1333D0D0DD1F51651245FCB /* TalosModels */; };
+		6EB6264123E65B41DC66B1E0 /* TalosApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 190CE3CFCA2617FBB831F42D /* TalosApp.swift */; };
+		7230B08695E310F450888157 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BA9EB1D4F866FDC5594D26C7 /* Assets.xcassets */; };
+		5F9B328D8178A3F5CE348447 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 5F9B328D8178A3F5CE348448 /* Localizable.xcstrings */; };
+		5F9B328D8178A3F5CE348449 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 5F9B328D8178A3F5CE34844A /* InfoPlist.xcstrings */; };
+		5F9B328D8178A3F5CE34844B /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 5F9B328D8178A3F5CE34844C /* PrivacyInfo.xcprivacy */; };
+		97BDD270F7CFE6682485FE6B /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AD6CAD5003749F855B551A3A /* Foundation.framework */; };
+		9D5B3BD73EE73227AEF1DDF1 /* KeychainVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B52804F7682989DCA99C88A /* KeychainVault.swift */; };
+		9E33F8FB31D34265BFF7E302 /* LiveConnectionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E33F8FB31D34265BFF7E301 /* LiveConnectionsTests.swift */; };
+		DB550B2F31D34265BFF7E302 /* PluginProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB550B2F31D34265BFF7E301 /* PluginProbe.swift */; };
+		DC550B2F31D34265BFF7E302 /* SettingsProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC550B2F31D34265BFF7E301 /* SettingsProbe.swift */; };
+		DD550B2F31D34265BFF7E302 /* FilesProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD550B2F31D34265BFF7E301 /* FilesProbe.swift */; };
+		DE550B2F31D34265BFF7E302 /* ChatProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE550B2F31D34265BFF7E301 /* ChatProbe.swift */; };
+		DF550B2F31D34265BFF7E302 /* WorkspaceProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF550B2F31D34265BFF7E301 /* WorkspaceProbe.swift */; };
+		CA550B2F31D34265BFF7E302 /* MemoryProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA550B2F31D34265BFF7E301 /* MemoryProbe.swift */; };
+		BD550B2F31D34265BFF7E302 /* LiveActivityChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD550B2F31D34265BFF7E301 /* LiveActivityChecks.swift */; };
+		AF55022F31D34265BFF7E302 /* WorkspaceAcceptance.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF55022F31D34265BFF7E301 /* WorkspaceAcceptance.swift */; };
+		AF55072F31D34265BFF7E302 /* TeamAcceptance.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF55072F31D34265BFF7E301 /* TeamAcceptance.swift */; };
+		8967C76BE5F2F5A59304FB6B /* AttachmentAcceptance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10EA919D90FD7A529079C955 /* AttachmentAcceptance.swift */; };
+		B7F99762D2FAB4E886E25DEF /* AutomationControlAcceptance.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE3ABFC1860A1361339673A0 /* AutomationControlAcceptance.swift */; };
+		7C9CF762B5E7613159DD79EF /* MemberWorkAcceptance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A1D0F0F47FF739C43D342A2 /* MemberWorkAcceptance.swift */; };
+		826CFD17F34260625115AAD3 /* MediaAcceptance.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBE88931F3D9AC1B75EAA915 /* MediaAcceptance.swift */; };
+		D85E59309F5270C14979DE7D /* AgentComposerAcceptance.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE95C50CA1D8C8DC0FF99C4A /* AgentComposerAcceptance.swift */; };
+		D0377B4D20D7AFE18941D2E0 /* SwarmAcceptance.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCD1F987231B927279B51468 /* SwarmAcceptance.swift */; };
+		AF55012F31D34265BFF7E302 /* ExecutionAcceptance.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF55012F31D34265BFF7E301 /* ExecutionAcceptance.swift */; };
+		AF55002F31D34265BFF7E302 /* ComposerAcceptance.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF55002F31D34265BFF7E301 /* ComposerAcceptance.swift */; };
+		AC440A3F31D34265BFF7E302 /* ReviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC440A3F31D34265BFF7E301 /* ReviewTests.swift */; };
+		C8B8698E32D06FD3F8D551A5 /* PlatformTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BD8C7B4A7D05AC103432242 /* PlatformTests.swift */; };
+		F0BE835A6C48EC4F12DCC70C /* Features in Frameworks */ = {isa = PBXBuildFile; productRef = DDB3E290EDC58EF5160745E9 /* Features */; };
+		554900000000000000000001 /* NavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 554900000000000000000002 /* NavigationTests.swift */; };
+		5549000F0000000000000001 /* MediaNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5549000F0000000000000002 /* MediaNavigation.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		4EB91DF818B252A5E9D8596A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EF4138C8DBAE8760CED8A5E7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C938DBDFEBD8E79F7F6A5F8A;
+			remoteInfo = Talos;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		109C55C7DEDBD4FF9ADB2C07 /* TalosTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TalosTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		190CE3CFCA2617FBB831F42D /* TalosApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TalosApp.swift; sourceTree = "<group>"; };
+		9E33F8FB31D34265BFF7E301 /* LiveConnectionsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LiveConnectionsTests.swift; sourceTree = "<group>"; };
+		DB550B2F31D34265BFF7E301 /* PluginProbe.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PluginProbe.swift; sourceTree = "<group>"; };
+		DC550B2F31D34265BFF7E301 /* SettingsProbe.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsProbe.swift; sourceTree = "<group>"; };
+		DD550B2F31D34265BFF7E301 /* FilesProbe.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FilesProbe.swift; sourceTree = "<group>"; };
+		DE550B2F31D34265BFF7E301 /* ChatProbe.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChatProbe.swift; sourceTree = "<group>"; };
+		DF550B2F31D34265BFF7E301 /* WorkspaceProbe.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WorkspaceProbe.swift; sourceTree = "<group>"; };
+		CA550B2F31D34265BFF7E301 /* MemoryProbe.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MemoryProbe.swift; sourceTree = "<group>"; };
+		BD550B2F31D34265BFF7E301 /* LiveActivityChecks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LiveActivityChecks.swift; sourceTree = "<group>"; };
+		AF55022F31D34265BFF7E301 /* WorkspaceAcceptance.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WorkspaceAcceptance.swift; sourceTree = "<group>"; };
+		AF55072F31D34265BFF7E301 /* TeamAcceptance.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TeamAcceptance.swift; sourceTree = "<group>"; };
+		10EA919D90FD7A529079C955 /* AttachmentAcceptance.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AttachmentAcceptance.swift; sourceTree = "<group>"; };
+		CE3ABFC1860A1361339673A0 /* AutomationControlAcceptance.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AutomationControlAcceptance.swift; sourceTree = "<group>"; };
+		3A1D0F0F47FF739C43D342A2 /* MemberWorkAcceptance.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MemberWorkAcceptance.swift; sourceTree = "<group>"; };
+		EBE88931F3D9AC1B75EAA915 /* MediaAcceptance.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MediaAcceptance.swift; sourceTree = "<group>"; };
+		EE95C50CA1D8C8DC0FF99C4A /* AgentComposerAcceptance.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AgentComposerAcceptance.swift; sourceTree = "<group>"; };
+		DCD1F987231B927279B51468 /* SwarmAcceptance.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SwarmAcceptance.swift; sourceTree = "<group>"; };
+		AF55012F31D34265BFF7E301 /* ExecutionAcceptance.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ExecutionAcceptance.swift; sourceTree = "<group>"; };
+		AF55002F31D34265BFF7E301 /* ComposerAcceptance.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ComposerAcceptance.swift; sourceTree = "<group>"; };
+		AC440A3F31D34265BFF7E301 /* ReviewTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReviewTests.swift; sourceTree = "<group>"; };
+		4BD8C7B4A7D05AC103432242 /* PlatformTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PlatformTests.swift; sourceTree = "<group>"; };
+		7B52804F7682989DCA99C88A /* KeychainVault.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KeychainVault.swift; sourceTree = "<group>"; };
+		AD6CAD5003749F855B551A3A /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
+		AE2F7EAFD43D46248EB3C8FF /* Talos.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Talos.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BA9EB1D4F866FDC5594D26C7 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		5F9B328D8178A3F5CE348448 /* Localizable.xcstrings */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		5F9B328D8178A3F5CE34844A /* InfoPlist.xcstrings */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
+		5F9B328D8178A3F5CE34844C /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		554900000000000000000002 /* NavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TalosUITests/NavigationTests.swift; sourceTree = "<group>"; };
+		5549000F0000000000000002 /* MediaNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TalosUITests/MediaNavigation.swift; sourceTree = "<group>"; };
+		554900000000000000000003 /* TalosUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = TalosUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		76B6526107B1806E9CA92CAC /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				97BDD270F7CFE6682485FE6B /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9DED3CE587B4E35C15B42F3A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				17F4208BAFDB2CE5771759C8 /* Foundation.framework in Frameworks */,
+				636B17F6BBA6D7807D431F05 /* TalosModels in Frameworks */,
+				1F67BDF7516449570C2F24AB /* TalosSDK in Frameworks */,
+				F0BE835A6C48EC4F12DCC70C /* Features in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		011959F2A51BE697615FB3B1 /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				AD6CAD5003749F855B551A3A /* Foundation.framework */,
+			);
+			name = iOS;
+			sourceTree = "<group>";
+		};
+		1502EFCB1CB1916DD2C3F14A /* TalosTests */ = {
+			isa = PBXGroup;
+			children = (
+				9E33F8FB31D34265BFF7E301 /* LiveConnectionsTests.swift */,
+				DB550B2F31D34265BFF7E301 /* PluginProbe.swift */,
+				DC550B2F31D34265BFF7E301 /* SettingsProbe.swift */,
+				DD550B2F31D34265BFF7E301 /* FilesProbe.swift */,
+				DE550B2F31D34265BFF7E301 /* ChatProbe.swift */,
+				DF550B2F31D34265BFF7E301 /* WorkspaceProbe.swift */,
+				CA550B2F31D34265BFF7E301 /* MemoryProbe.swift */,
+				BD550B2F31D34265BFF7E301 /* LiveActivityChecks.swift */,
+				AF55022F31D34265BFF7E301 /* WorkspaceAcceptance.swift */,
+				AF55072F31D34265BFF7E301 /* TeamAcceptance.swift */,
+				10EA919D90FD7A529079C955 /* AttachmentAcceptance.swift */,
+				CE3ABFC1860A1361339673A0 /* AutomationControlAcceptance.swift */,
+				3A1D0F0F47FF739C43D342A2 /* MemberWorkAcceptance.swift */,
+				EBE88931F3D9AC1B75EAA915 /* MediaAcceptance.swift */,
+				EE95C50CA1D8C8DC0FF99C4A /* AgentComposerAcceptance.swift */,
+				DCD1F987231B927279B51468 /* SwarmAcceptance.swift */,
+				AF55012F31D34265BFF7E301 /* ExecutionAcceptance.swift */,
+				AF55002F31D34265BFF7E301 /* ComposerAcceptance.swift */,
+				AC440A3F31D34265BFF7E301 /* ReviewTests.swift */,
+				4BD8C7B4A7D05AC103432242 /* PlatformTests.swift */,
+			);
+			name = TalosTests;
+			path = TalosTests;
+			sourceTree = "<group>";
+		};
+		48EDDA48D1CC6911AF6779F8 = {
+			isa = PBXGroup;
+			children = (
+				5C648D2E21CC35DE2EDC6879 /* Products */,
+				BA386086FBDA2E4F34EC0ABE /* Frameworks */,
+				EAB511C3A389F671BFC34447 /* Talos */,
+				1502EFCB1CB1916DD2C3F14A /* TalosTests */,
+				554900000000000000000002 /* NavigationTests.swift */,
+				5549000F0000000000000002 /* MediaNavigation.swift */,
+			);
+			sourceTree = "<group>";
+		};
+		5C648D2E21CC35DE2EDC6879 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				AE2F7EAFD43D46248EB3C8FF /* Talos.app */,
+				109C55C7DEDBD4FF9ADB2C07 /* TalosTests.xctest */,
+				554900000000000000000003 /* TalosUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		BA386086FBDA2E4F34EC0ABE /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				011959F2A51BE697615FB3B1 /* iOS */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		EAB511C3A389F671BFC34447 /* Talos */ = {
+			isa = PBXGroup;
+			children = (
+				190CE3CFCA2617FBB831F42D /* TalosApp.swift */,
+				7B52804F7682989DCA99C88A /* KeychainVault.swift */,
+				BA9EB1D4F866FDC5594D26C7 /* Assets.xcassets */,
+				5F9B328D8178A3F5CE348448 /* Localizable.xcstrings */,
+				5F9B328D8178A3F5CE34844A /* InfoPlist.xcstrings */,
+				5F9B328D8178A3F5CE34844C /* PrivacyInfo.xcprivacy */,
+			);
+			name = Talos;
+			path = Talos;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		B6BFD74E4943F4CCFC5DBE89 /* TalosTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CCE89D784E1C40BD29517ABE /* Build configuration list for PBXNativeTarget "TalosTests" */;
+			buildPhases = (
+				8CEE325462EEFDD7335B3300 /* Sources */,
+				76B6526107B1806E9CA92CAC /* Frameworks */,
+				D82A8604CEFD50F925A6479B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				663015CD881D4D3DA3DD6A2A /* PBXTargetDependency */,
+			);
+			name = TalosTests;
+			productName = TalosTests;
+			productReference = 109C55C7DEDBD4FF9ADB2C07 /* TalosTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		C938DBDFEBD8E79F7F6A5F8A /* Talos */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2823B6435AC49727022790C3 /* Build configuration list for PBXNativeTarget "Talos" */;
+			buildPhases = (
+				0E39A08F2DBCDED8A895AB0E /* Sources */,
+				9DED3CE587B4E35C15B42F3A /* Frameworks */,
+				A8CED684085F7935F5EFAC5D /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Talos;
+			packageProductDependencies = (
+				F1333D0D0DD1F51651245FCB /* TalosModels */,
+				F20FA7B062C0A74A86941E03 /* TalosSDK */,
+				DDB3E290EDC58EF5160745E9 /* Features */,
+			);
+			productName = Talos;
+			productReference = AE2F7EAFD43D46248EB3C8FF /* Talos.app */;
+			productType = "com.apple.product-type.application";
+		};
+		554900000000000000000005 /* TalosUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 554900000000000000000006;
+			buildPhases = (554900000000000000000004 /* UI Sources */);
+			buildRules = ();
+			dependencies = (663015CD881D4D3DA3DD6A2A /* PBXTargetDependency */);
+			name = TalosUITests;
+			productName = TalosUITests;
+			productReference = 554900000000000000000003 /* TalosUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		EF4138C8DBAE8760CED8A5E7 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = 3FB3D7EDA9DCC90C39BCC98E /* Build configuration list for PBXProject "Talos" */;
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				"zh-Hans",
+				en,
+				Base,
+			);
+			mainGroup = 48EDDA48D1CC6911AF6779F8;
+			minimizedProjectReferenceProxies = 0;
+			packageReferences = (
+				86C9EAE37361C39DE555445F /* XCLocalSwiftPackageReference "." */,
+				F5710BCA0FD242B2BAFA4101 /* XCLocalSwiftPackageReference "../../sdk/swift" */,
+			);
+			productRefGroup = 5C648D2E21CC35DE2EDC6879 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				C938DBDFEBD8E79F7F6A5F8A /* Talos */,
+				B6BFD74E4943F4CCFC5DBE89 /* TalosTests */,
+				554900000000000000000005 /* TalosUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A8CED684085F7935F5EFAC5D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7230B08695E310F450888157 /* Assets.xcassets in Resources */,
+				5F9B328D8178A3F5CE348447 /* Localizable.xcstrings in Resources */,
+				5F9B328D8178A3F5CE348449 /* InfoPlist.xcstrings in Resources */,
+				5F9B328D8178A3F5CE34844B /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D82A8604CEFD50F925A6479B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		0E39A08F2DBCDED8A895AB0E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6EB6264123E65B41DC66B1E0 /* TalosApp.swift in Sources */,
+				9D5B3BD73EE73227AEF1DDF1 /* KeychainVault.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8CEE325462EEFDD7335B3300 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9E33F8FB31D34265BFF7E302 /* LiveConnectionsTests.swift in Sources */,
+				DB550B2F31D34265BFF7E302 /* PluginProbe.swift in Sources */,
+				DC550B2F31D34265BFF7E302 /* SettingsProbe.swift in Sources */,
+				DD550B2F31D34265BFF7E302 /* FilesProbe.swift in Sources */,
+				DE550B2F31D34265BFF7E302 /* ChatProbe.swift in Sources */,
+				DF550B2F31D34265BFF7E302 /* WorkspaceProbe.swift in Sources */,
+				CA550B2F31D34265BFF7E302 /* MemoryProbe.swift in Sources */,
+				BD550B2F31D34265BFF7E302 /* LiveActivityChecks.swift in Sources */,
+				AF55022F31D34265BFF7E302 /* WorkspaceAcceptance.swift in Sources */,
+				AF55072F31D34265BFF7E302 /* TeamAcceptance.swift in Sources */,
+				8967C76BE5F2F5A59304FB6B /* AttachmentAcceptance.swift in Sources */,
+				B7F99762D2FAB4E886E25DEF /* AutomationControlAcceptance.swift in Sources */,
+				7C9CF762B5E7613159DD79EF /* MemberWorkAcceptance.swift in Sources */,
+				826CFD17F34260625115AAD3 /* MediaAcceptance.swift in Sources */,
+				D85E59309F5270C14979DE7D /* AgentComposerAcceptance.swift in Sources */,
+				D0377B4D20D7AFE18941D2E0 /* SwarmAcceptance.swift in Sources */,
+				AF55012F31D34265BFF7E302 /* ExecutionAcceptance.swift in Sources */,
+				AF55002F31D34265BFF7E302 /* ComposerAcceptance.swift in Sources */,
+				AC440A3F31D34265BFF7E302 /* ReviewTests.swift in Sources */,
+				C8B8698E32D06FD3F8D551A5 /* PlatformTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		554900000000000000000004 /* UI Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (554900000000000000000001 /* NavigationTests.swift in Sources */, 5549000F0000000000000001 /* MediaNavigation.swift in Sources */);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		663015CD881D4D3DA3DD6A2A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = Talos;
+			target = C938DBDFEBD8E79F7F6A5F8A /* Talos */;
+			targetProxy = 4EB91DF818B252A5E9D8596A /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		2B804D9DC924DB8E1641E667 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		37BBE9F877A4E687EAE9FA57 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSCameraUsageDescription = "拍摄照片并将其作为附件上传到当前电脑。";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 0.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = love.talos.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		5566C8DDF7E145530E376002 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		819AD21A5B5EC1B1381FFC62 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = love.talos.ios.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Talos.app/Talos";
+			};
+			name = Debug;
+		};
+		9CD5AE65FD9E41B2C7B81411 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = love.talos.ios.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Talos.app/Talos";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		FF570E4D1F1C8DB76F420654 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSCameraUsageDescription = "拍摄照片并将其作为附件上传到当前电脑。";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 0.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = love.talos.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		554900000000000000000007 /* UI Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = love.talos.ios.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Talos;
+			};
+			name = Debug;
+		};
+		554900000000000000000008 /* UI Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = love.talos.ios.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Talos;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		2823B6435AC49727022790C3 /* Build configuration list for PBXNativeTarget "Talos" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FF570E4D1F1C8DB76F420654 /* Release */,
+				37BBE9F877A4E687EAE9FA57 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		3FB3D7EDA9DCC90C39BCC98E /* Build configuration list for PBXProject "Talos" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5566C8DDF7E145530E376002 /* Debug */,
+				2B804D9DC924DB8E1641E667 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		CCE89D784E1C40BD29517ABE /* Build configuration list for PBXNativeTarget "TalosTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9CD5AE65FD9E41B2C7B81411 /* Release */,
+				819AD21A5B5EC1B1381FFC62 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		554900000000000000000006 /* TalosUITests */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (554900000000000000000007, 554900000000000000000008);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		86C9EAE37361C39DE555445F /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+		F5710BCA0FD242B2BAFA4101 /* XCLocalSwiftPackageReference "../../sdk/swift" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "../../sdk/swift";
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		DDB3E290EDC58EF5160745E9 /* Features */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 86C9EAE37361C39DE555445F /* XCLocalSwiftPackageReference "." */;
+			productName = Features;
+		};
+		F1333D0D0DD1F51651245FCB /* TalosModels */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F5710BCA0FD242B2BAFA4101 /* XCLocalSwiftPackageReference "../../sdk/swift" */;
+			productName = TalosModels;
+		};
+		F20FA7B062C0A74A86941E03 /* TalosSDK */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F5710BCA0FD242B2BAFA4101 /* XCLocalSwiftPackageReference "../../sdk/swift" */;
+			productName = TalosSDK;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = EF4138C8DBAE8760CED8A5E7 /* Project object */;
+}
