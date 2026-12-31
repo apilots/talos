@@ -85,51 +85,13 @@ def cleanup(published):
         subprocess.run(["gh", "release", "delete", tag, "--cleanup-tag", "--yes"], check=True)
 
 
-def release_notes(published, sha):
-    repo = "https://github.com/" + os.environ["GITHUB_REPOSITORY"]
-    lines = [f"Experimental Desktop build from main at [`{sha[:9]}`]({repo}/commit/{sha})."]
+def release_notes(published, version, sha):
     tags = nightly_tags(published)
     if not tags:
-        return "\n".join(lines + ["", "First Desktop Nightly."])
-
-    previous = tags[0]
-    pages = github(f"compare/{previous}...{sha}?per_page=100", "--paginate", "--jq",
-                   "{base: .base_commit.sha, commits: [.commits[] | "
-                   "{sha, subject: (.commit.message | split(\"\\n\")[0])}]} | @json")
-    groups = {"Features": [], "Bug Fixes": [], "Improvements": []}
-    base = None
-    for page in pages.splitlines():
-        data = json.loads(page)
-        base = data["base"]
-        for commit in data["commits"]:
-            subject = commit["subject"]
-            if subject.startswith("Merge pull request "):
-                continue  # The comparison already includes the merged commits.
-            link = f"[`{commit['sha'][:9]}`]({repo}/commit/{commit['sha']})"
-            pr = re.search(r"\s+\(#([0-9]+)\)$", subject)
-            if pr:
-                link = f"[#{pr[1]}]({repo}/pull/{pr[1]})"
-                subject = subject[:pr.start()]
-            kind = re.match(r"([a-z]+)(?:\([^)]+\))?!?:\s*", subject)
-            section = {"feat": "Features", "fix": "Bug Fixes"}.get(
-                kind[1] if kind else None, "Improvements")
-            title = re.sub(r"([\\`*_\[\]<>])", r"\\\1", subject)
-            groups[section].append(f"- {title} ({link})")
-    if not base:
-        raise ValueError("Missing Nightly comparison base")
-    # SHA links survive removal of the older release and its tag.
-    footer = f"[Full changelog since {previous}]({repo}/compare/{base}...{sha})"
-    # Reserve space for the comparison and add only complete entries.
-    remaining = 59000
-    for section, entries in groups.items():
-        for index, entry in enumerate(entries):
-            remaining -= len(entry.encode()) + 1
-            if remaining < 0:
-                return "\n".join(lines + ["", "More changes are available in the full changelog.", "", footer])
-            if index == 0:
-                lines.extend(["", f"## {section}", ""])
-            lines.append(entry)
-    return "\n".join(lines + ["", footer])
+        return f"First Desktop Nightly from main at {sha}.\n"
+    return subprocess.check_output([
+        "bash", "scripts/generate-release-notes.sh", version, "--from", tags[0], "--to", sha,
+    ], text=True)
 
 
 def eligible_version(snapshot, candidate=None, published=None):
@@ -178,7 +140,7 @@ if __name__ == "__main__":
     elif sys.argv[1] == "verify-publish":
         published = releases()
         eligible_version(snapshot, sys.argv[2], published)
-        Path("nightly-notes.md").write_text(release_notes(published, os.environ["GITHUB_SHA"]) + "\n")
+        Path("nightly-notes.md").write_text(release_notes(published, sys.argv[2], os.environ["GITHUB_SHA"]))
     elif sys.argv[1] == "cleanup":
         cleanup(releases())
     elif sys.argv[1] == "stamp":

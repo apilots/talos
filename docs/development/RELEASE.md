@@ -43,8 +43,9 @@ The GitHub prerelease tag is the exact version without a v prefix. It carries
 the Desktop macOS ARM64 and Linux amd64/arm64 packages and a checksummed
 asset manifest. It never moves GitHub Latest, Docker or R2 references.
 
-Each Nightly groups changes since the previous published Nightly and links
-to the full comparison by commit SHA. After each successful publication,
+Stable and Nightly share `scripts/generate-release-notes.sh`. Nightly groups
+changes since the previous published Nightly and links to the full comparison
+by commit SHA. After each successful publication,
 a separate job keeps the 10 highest Nightly versions and deletes older
 Nightly prereleases and their tags. Stable releases and drafts are excluded.
 

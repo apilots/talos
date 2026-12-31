@@ -94,34 +94,23 @@ class NightlyTest(unittest.TestCase):
         self.assertIn("merge-multiple: true", publish)
         self.assertIn('nightly.py verify-publish "$VERSION"', publish)
         self.assertIn('--target "$GITHUB_SHA"', publish)
+        self.assertIn("fetch-depth: 0", publish)
 
-    @patch.dict(os.environ, GITHUB_REPOSITORY="example/test")
-    @patch("nightly.github")
-    def test_notes_use_previous_nightly_and_permanent_compare_links(self, api):
+    @patch("nightly.subprocess.check_output")
+    def test_notes_use_shared_generator_with_previous_nightly_and_pinned_sha(self, generate):
         old = dict(tag_name="0.1.9-nightly.20261219", draft=False, prerelease=True)
         latest = dict(old, tag_name="0.1.10-nightly.20261220")
         ignored = [dict(latest, tag_name="0.1.11-nightly.20261221", draft=True),
                    dict(old, tag_name="v0.1.11", prerelease=False)]
-        self.assertIn("First Desktop Nightly", release_notes(ignored, "head"))
-        api.assert_not_called()
-        api.return_value = "\n".join(json.dumps(dict(base="base", commits=page)) for page in [
-            [dict(subject="feat(ui): add panel (#123)", sha="abc")],
-            [dict(subject="fix: repair panel", sha="def"), dict(subject="docs: explain", sha="ghi")]])
-        notes = release_notes([latest, old, *ignored], "head")
-        self.assertEqual(api.call_args.args[0], "compare/0.1.10-nightly.20261220...head?per_page=100")
-        self.assertIn("--paginate", api.call_args.args)
-        for text in ("## Features", "/pull/123", "## Bug Fixes", "/commit/def",
-                     "## Improvements", "/compare/base...head"):
-            self.assertIn(text, notes)
-
-        api.return_value = json.dumps(dict(base="base", commits=[
-            dict(subject="feat: small", sha="small"), dict(subject="界" * 30000, sha="huge")]))
-        notes = release_notes([latest], "head")
-        self.assertLess(len(notes.encode()), 61000)
-        self.assertIn("/commit/small", notes)
-        self.assertNotIn("界", notes)
-        self.assertNotIn("## Improvements", notes)
-        self.assertIn("/compare/base...head", notes)
+        version = "0.1.11-nightly.20261222"
+        self.assertIn("First Desktop Nightly", release_notes(ignored, version, "head"))
+        generate.assert_not_called()
+        generate.return_value = "shared notes\n"
+        self.assertEqual(release_notes([latest, old, *ignored], version, "head"), "shared notes\n")
+        generate.assert_called_once_with([
+            "bash", "scripts/generate-release-notes.sh", version,
+            "--from", latest["tag_name"], "--to", "head",
+        ], text=True)
 
     @patch("nightly.subprocess.run")
     def test_cleanup_keeps_ten_newest_nightlies_only(self, run):
