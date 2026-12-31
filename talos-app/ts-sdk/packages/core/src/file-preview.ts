@@ -11,8 +11,12 @@ export interface FilePreviewTransport {
 /** A single-use byte stream with current source metadata. */
 export interface FilePreviewStream { metadata: FilePreviewMetadata; chunks: AsyncIterable<Uint8Array> }
 
-/** Shared resource operations; shells supply only their resource URL adapter. */
-export function createFilePreviewClient(transport: FilePreviewTransport, resourceUrl: (preview: FilePreviewDescriptor, path: string) => string) {
+/** Native transports use preview RPC. HTTP can read the same range as binary data. */
+export function createFilePreviewClient(
+  transport: FilePreviewTransport,
+  resourceUrl: (preview: FilePreviewDescriptor, path: string) => string,
+  readRange?: (parts: string[], offset: number, end: number, signal?: AbortSignal) => Promise<Uint8Array>,
+) {
   const readBytes = async (request: FilePreviewReadRequest, signal?: AbortSignal) => {
     const part = await transport.read(request, signal);
     const data = decodeFileBytes(part.dataBase64);
@@ -34,6 +38,23 @@ export function createFilePreviewClient(transport: FilePreviewTransport, resourc
   return {
     ...transport,
     readBytes,
+    async readResource(request: FilePreviewReadRequest, signal?: AbortSignal) {
+      const { previewId, resourcePath, offset, limit } = request;
+      const parts = [previewId, ...resourcePath.split("/")];
+      if (parts.some(part => !part || part === "." || part === ".." || /[\\/]/.test(part))) {
+        throw new Error("Invalid preview resource path.");
+      }
+      const end = offset + limit - 1;
+      if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || !Number.isSafeInteger(end)) {
+        throw new Error("Invalid preview byte range.");
+      }
+      if (readRange) return readRange(parts, offset, end, signal);
+      const { data, metadata } = await readBytes(request, signal);
+      if (offset >= metadata.sizeBytes || data.byteLength !== Math.min(limit, metadata.sizeBytes - offset)) {
+        throw new Error("Incomplete preview response.");
+      }
+      return data;
+    },
     stream,
     resolvePath: resolvePreviewResourcePath,
     resourceUrl: (preview: FilePreviewDescriptor, path = preview.entryPath) => resourceUrl(preview, path),

@@ -483,25 +483,8 @@ export class TalosClient {
 
   files = {
     ...createFileHttpRpc(this.httpCall),
-    preview: {
-      readResource: ({ previewId, resourcePath, offset, limit }: AppProtocol.FilePreviewReadRequest, signal?: AbortSignal) => {
-        const parts = [previewId, ...resourcePath.split("/")];
-        if (parts.some(part => !part || part === "." || part === ".." || /[\\/]/.test(part))) {
-          throw new Error("Invalid preview resource path.");
-        }
-        const end = offset + limit - 1;
-        if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || !Number.isSafeInteger(end)) {
-          throw new Error("Invalid preview byte range.");
-        }
-        // Never forward Server credentials to a descriptor-provided media origin.
-        const path = parts.map(encodeURIComponent).join("/");
-        return this.http.request<Uint8Array>(this.url(`/v1/file-previews/resources/${path}`), {
-          headers: { Range: `bytes=${offset}-${end}` },
-          responseType: "partialBytes",
-          signal,
-        });
-      },
-      ...createFilePreviewClient({
+    preview: createFilePreviewClient(
+      {
         prepare: (request: AppProtocol.FilePreviewPrepareRequest) =>
           this.http.request<AppProtocol.FilePreviewDescriptor>(this.url("/v1/file-previews"), {
             method: "POST",
@@ -522,8 +505,18 @@ export class TalosClient {
             body: JSON.stringify(request),
             signal,
           }),
-      }, (preview, path) => `${preview.resourceBaseUrl ?? this.url(`/v1/file-previews/resources/${encodeURIComponent(preview.previewId)}/`)}${path.split("/").map(encodeURIComponent).join("/")}`),
-    },
+      },
+      (preview, path) => `${preview.resourceBaseUrl ?? this.url(`/v1/file-previews/resources/${encodeURIComponent(preview.previewId)}/`)}${path.split("/").map(encodeURIComponent).join("/")}`,
+      (parts, offset, end, signal) => {
+        // Never forward Server credentials to a descriptor-provided media origin.
+        const path = parts.map(encodeURIComponent).join("/");
+        return this.http.request<Uint8Array>(this.url(`/v1/file-previews/resources/${path}`), {
+          headers: { Range: `bytes=${offset}-${end}` },
+          responseType: "partialBytes",
+          signal,
+        });
+      },
+    ),
 
     upload: (
       request: AppProtocol.FileUploadRequest,
