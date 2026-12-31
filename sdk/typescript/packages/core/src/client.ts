@@ -35,6 +35,7 @@ import {
   combineAbortSignals,
   parsePilotRouteOperation,
   restrictedSessionRead,
+  serverFeatures,
   RouteSelectionError,
   type ComputerConnectionRegistry,
 } from "./computer-routes";
@@ -225,14 +226,14 @@ export class TalosClient {
     );
   };
 
-  private async isRelayPlane(): Promise<boolean> {
+  private async hasComputerDirectory(): Promise<boolean> {
     const root = this.routeRoot ?? this;
     if (root.computerRoutes) {
       const mode = await root.computerRoutes.ensureNegotiated();
       return mode.mode === "routeAware" || mode.mode === "legacyNative";
     }
     if (root.cachedCapabilities !== undefined) {
-      return root.cachedCapabilities.relay === true;
+      return serverFeatures(root.cachedCapabilities).computerDirectory;
     }
     if (!root.capabilitiesInFlight) {
       root.capabilitiesInFlight = root.capabilities.read()
@@ -242,7 +243,7 @@ export class TalosClient {
         });
     }
     const caps = await root.capabilitiesInFlight;
-    return caps?.relay === true;
+    return serverFeatures(caps).computerDirectory;
   }
 
   private url(path: string): string {
@@ -315,10 +316,7 @@ export class TalosClient {
     signal?: AbortSignal,
   ): Promise<GatewayRpcMethodMap[M]["result"]> => {
     const [verb, template, mode, scope = "none"] = GATEWAY_HTTP_ROUTES[method];
-    // An explicitly addressed Computer reports its own identity. Directory
-    // operations and the unscoped local lookup remain on the management Server.
-    const identity = method === "computer/local" && this.computerId;
-    const client = scope === "root" && !identity ? (this.routeRoot ?? this) : this;
+    const client = scope === "root" ? (this.routeRoot ?? this) : this;
     const payload = client.withComputer((params ?? {}) as Record<string, unknown>, scope === "computer");
     const pathKeys = new Set<string>();
     const path = template.replace(/\{([^}]+)\}/g, (_match, expr: string) => {
@@ -465,7 +463,7 @@ export class TalosClient {
     list: async (query?: AppProtocol.SessionListRequest, signal?: AbortSignal): Promise<AppProtocol.SessionListResponse> => {
       // Agent identities are local to one Computer. Only aggregate ordinary Sessions.
       const ordinary = query?.boundAgentId == null && (query?.kind ?? "standard") === "standard";
-      if (ordinary && !query?.nodeId && !this.computerId && await this.isRelayPlane()) {
+      if (ordinary && !query?.nodeId && !this.computerId && await this.hasComputerDirectory()) {
         const result = await this.sessions.listAllComputers({
           pinned: query?.pinned,
           withoutProject: query?.withoutProject,
@@ -546,7 +544,7 @@ export class TalosClient {
   agents = {
     ...createAgentHttpRpc(this.httpCall),
     list: async (request: AppProtocol.AgentListRequest = {}, signal?: AbortSignal): Promise<AppProtocol.AgentListResponse> => {
-      if (!request.nodeId && !request.agentId && !this.computerId && await this.isRelayPlane()) {
+      if (!request.nodeId && !request.agentId && !this.computerId && await this.hasComputerDirectory()) {
         const result = await this.agents.listAllComputers({
           query: request.query,
           cursor: request.cursor ?? undefined,
@@ -585,7 +583,7 @@ export class TalosClient {
   projects = {
     ...this.projectRpc,
     list: async (request: AppProtocol.ProjectListRequest = {}, signal?: AbortSignal): Promise<AppProtocol.ProjectListResponse> => {
-      if (!request.nodeId && !this.computerId && await this.isRelayPlane()) {
+      if (!request.nodeId && !this.computerId && await this.hasComputerDirectory()) {
         const result = await this.projects.listAllComputers({ signal });
         return { projects: result.items.map((entry) => entry.item) };
       }

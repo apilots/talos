@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { createElectronAppServerClient } from "@talos/sdk-app-server/desktop";
-import { TalosApiError, AppProtocol } from "@talos/sdk-core";
+import { serverFeatures, TalosApiError, AppProtocol } from "@talos/sdk-core";
 import { getTalosClient } from "@/shared/api/client";
 import { getDesktopBridge } from "@/shared/api/desktop-client";
 import { withManagementTimeout } from "@/shared/api/desktop-owner";
@@ -60,7 +60,7 @@ function useWebHostComputerId() {
         throw error;
       }
     },
-    enabled: webReady && membership !== undefined && capabilities.data?.relay === false,
+    enabled: webReady && membership !== undefined && serverFeatures(capabilities.data).localComputer,
     retry: false,
   }).data ?? undefined;
 }

@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { serverFeatures } from "@talos/sdk-core";
 import type { AppProtocol } from "@talos/sdk-browser";
 import { createContext, useContext, type ReactNode } from "react";
 import { isServiceUnavailable } from "@/shared/api/is-service-unavailable";
@@ -36,9 +37,8 @@ export function SwarmProvider({ children, nodeId, sessionId }: {
     staleTime: 60_000,
     queryFn: async () => {
       const client = await getTalosClient({ nodeId, sessionId });
-      // A relay cannot advertise the selected Computer's Session eligibility.
       const capabilities = await client.capabilities?.read?.();
-      return capabilities?.relay === true || capabilities?.swarm === true;
+      return serverFeatures(capabilities).swarm;
     },
   });
   const supported = Boolean(nodeId && sessionId && capability.data && !capability.error);

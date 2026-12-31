@@ -181,9 +181,6 @@ export function deferProductClient(local: TalosWebClient, resolve: () => Promise
   });
   return new Proxy(local, {
     get: (source, key, receiver): unknown => {
-      if (key === "computers") {
-        return { ...source.computers, local: async () => (await resolve()).computers.local() };
-      }
       const value: unknown = typeof key === "string" && productNamespaces.has(key)
         ? namespace([key]) : Reflect.get(source, key, receiver);
       return value;

@@ -7,6 +7,7 @@ import {
   type ClientNegotiationPolicy,
   type ComputerRouteCapabilities,
   type NegotiatedRouteMode,
+  type ExtendedServerCapabilities,
   type PublicForwarderKind,
   type PublicRouteState,
   type ResolveComputerRouteResponse,
@@ -37,6 +38,26 @@ export const DEFAULT_NEGOTIATION_POLICY: ClientNegotiationPolicy = {
   allowLegacyNative: true,
   allowStandalone: false,
 };
+
+/** Directory capabilities describe discovery. The selected Host checks each feature request. */
+export function serverFeatures(caps?: ExtendedServerCapabilities | null) {
+  let computerDirectory = false;
+  if (caps && (caps.relay || caps.computerRoutes != null)) {
+    try {
+      const mode = negotiateComputerRoutes(caps.relay, caps.computerRoutes);
+      computerDirectory = mode.mode === "routeAware" || mode.mode === "legacyNative";
+    } catch (error) {
+      if (!(error instanceof RouteSelectionError)) throw error;
+      // Never classify an incompatible directory as a local computer.
+    }
+  }
+  return {
+    computerDirectory,
+    localComputer: caps?.relay === false && caps.computerRoutes == null,
+    sessionArtifacts: computerDirectory || caps?.sessionArtifacts === true,
+    swarm: computerDirectory || caps?.swarm === true,
+  };
+}
 
 function requireNonEmpty(value: unknown, message: string): string {
   if (typeof value !== "string" || value.trim().length === 0) {

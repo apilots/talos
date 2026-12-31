@@ -1,7 +1,7 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { useInfiniteQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import type { AppProtocol, FileInfo } from "@talos/sdk-browser";
-import type { ArtifactInfo } from "@talos/sdk-core";
+import { serverFeatures, type ArtifactInfo } from "@talos/sdk-core";
 import { useTranslation } from "react-i18next";
 import { useConnectionKey, useProjectsQuery } from "@/features/chat/hooks/useChatQueries";
 import { chatKeys } from "@/features/chat/hooks/chat-query-keys";
@@ -30,8 +30,7 @@ export function useCollection(target: CollectionTarget, view: LibraryView, activ
   const { sessionId, nodeId, fileId, projectId, withoutProject } = target;
   const published = view === "artifacts";
   const capabilities = useServerCapabilities(active && published, fileTarget(target));
-  // Connections advertises the relay itself. The selected Computer owns the list.
-  const supported = capabilities.isSuccess ? (capabilities.data.relay || capabilities.data.sessionArtifacts === true) : undefined;
+  const supported = capabilities.isSuccess ? serverFeatures(capabilities.data).sessionArtifacts : undefined;
   const query = useInfiniteQuery({
     queryKey: [...(sessionId ? sessionFileListKey(scope, sessionId) : fileListQueryKey(scope)), { nodeId, view, fileId, projectId, withoutProject }],
     enabled: active && (!published || supported === true),
