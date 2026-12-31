@@ -23,6 +23,7 @@ interface Talos {
 
     companion object {
         fun production(): Talos = TalosClient.production()
+        fun production(routes: ComputerRoutesConfig): Talos = TalosClient.production(routes)
     }
 }
 

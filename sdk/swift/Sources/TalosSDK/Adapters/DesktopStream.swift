@@ -83,9 +83,7 @@ extension GatewayClient {
         }
         let query = [URLQueryItem(name: "streamId", value: grant.streamId)]
         let route = try http.makeRequest("GET", "/v1/desktop/stream", query, nil, [:])
-        let product = try await routeManager?.prepareProduct(
-            route, session: http.session, body: Data(grant.ticket.utf8), desktop: true
-        )
+        let product = try await routeManager?.prepareDesktop(route, session: http.session, grant: grant)
         let signed = product?.request ?? route
         guard var parts = signed.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) else {
             throw ServiceError.invalidRequest
@@ -117,9 +115,13 @@ extension GatewayClient {
         var trackingID: UUID?
         do {
             if let product {
+                try await routeManager?.checkProduct(product)
                 trackingID = try await routeManager?.trackProduct(product) { socket.cancel() }
             }
             try await socket.send(.string(String(decoding: payload, as: UTF8.self)))
+            if let product, let trackingID {
+                try await routeManager?.desktopAdmitted(trackingID, product: product)
+            }
             try Task.checkCancellation()
         } catch {
             socket.cancel()

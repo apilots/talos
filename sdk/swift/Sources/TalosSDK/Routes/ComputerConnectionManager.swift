@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import TalosModels
 
@@ -79,6 +80,7 @@ public actor ComputerConnectionManager {
     private let suppressionTTLMs: UInt64
     private let operationDeadlineMs: UInt64
 
+    private let discovery: RouteDiscovery
     private var negotiatedMode: NegotiatedRouteMode?
     private var scopeGeneration: UInt64 = 1
     private var loggedOut = false
@@ -92,9 +94,17 @@ public actor ComputerConnectionManager {
     private var sessions: [SessionKey: CachedSession] = [:]
     private var activeDemands: [String: String] = [:]
     private struct ProductCancellation {
-        let kind: RouteKind
+        var networkBound: Bool
         let cancel: @Sendable () -> Void
     }
+    private struct DesktopIssuer {
+        let streamID: String
+        let generation: String
+        let ticketDigest: SHA256.Digest
+        let path: SelectedPath
+        let network: UInt64
+    }
+    private var pendingDesktop: [DesktopIssuer] = []
     private var activeProducts: [UUID: ProductCancellation] = [:]
     private var activeStreams: [UUID: ActiveStreamHandle] = [:]
     public private(set) var lastRoute: ActiveRouteObservation?
@@ -113,7 +123,10 @@ public actor ComputerConnectionManager {
         operationDeadlineMs: UInt64 = ComputerRoutesConstants.defaultOperationDeadlineMs
     ) {
         self.issuer = issuer
-        self.controlHTTP = controlHTTP.scoped(token: credential.token, userID: credential.account.id)
+        discovery = controlHTTP.routeOwners?.discovery ?? RouteDiscovery()
+        var control = controlHTTP.scoped(token: credential.token, userID: credential.account.id)
+        control.routeOwners = nil
+        self.controlHTTP = control
         self.credential = credential
         self.accountID = credential.account.id
         self.computerID = computerID
@@ -138,29 +151,8 @@ public actor ComputerConnectionManager {
     public func discover() async throws -> NegotiatedRouteMode {
         try ensureActiveScope()
         if let pinned = negotiatedMode { return pinned }
-        struct DiscoveryPayload: Decodable {
-            let relay: Bool
-            let computerRoutes: ComputerRouteCapabilities?
-        }
-        let data: Data
-        do {
-            data = try await controlHTTP.unauthenticatedCapabilitiesData()
-        } catch let error as ServiceError {
-            throw mapControlError(error)
-        } catch {
-            throw RouteError(.malformedDiscovery)
-        }
-        let payload: DiscoveryPayload
-        do {
-            payload = try JSONDecoder().decode(DiscoveryPayload.self, from: data)
-        } catch let routeError as RouteError {
-            throw routeError
-        } catch {
-            throw RouteError(.malformedDiscovery)
-        }
-        let mode = try negotiateComputerRoutes(relay: payload.relay, advertised: payload.computerRoutes, policy: policy)
+        let mode = try await discovery.negotiate(controlHTTP, policy: policy)
         try ensureActiveScope()
-        if let pinned = negotiatedMode, pinned != mode { throw RouteError(.conflictingRouteMode) }
         negotiatedMode = mode
         return mode
     }
@@ -169,6 +161,7 @@ public actor ComputerConnectionManager {
 
     public func invalidate() {
         scopeGeneration &+= 1
+        pendingDesktop.removeAll()
         cachedResolves.removeAll()
         suppressedDirectUntilMs.removeAll()
         sessions.removeAll()
@@ -201,6 +194,7 @@ public actor ComputerConnectionManager {
 
     public func onNetworkChange(generation: UInt64) {
         knownNetworkGeneration = generation
+        pendingDesktop.removeAll()
         cachedResolves.removeAll()
         suppressedDirectUntilMs.removeAll()
         sessions = sessions.filter { $0.key.routeKind != .direct }
@@ -208,7 +202,7 @@ public actor ComputerConnectionManager {
             entry.task.cancel()
             inflightAdmissions.removeValue(forKey: key)
         }
-        for (id, handle) in activeProducts where handle.kind == .direct {
+        for (id, handle) in activeProducts where handle.networkBound {
             activeProducts.removeValue(forKey: id)
             handle.cancel()
         }
@@ -225,9 +219,7 @@ public actor ComputerConnectionManager {
 
     // MARK: - Pilot Operations & Non-Pilot Isolation
 
-    public func checkNonPilotOperationAllowed(_ method: String) async throws {
-        try ensureActiveScope()
-        let mode = try await discover()
+    private func checkNativeAccess(_ mode: NegotiatedRouteMode) throws {
         switch mode {
         case .legacyNative:
             return
@@ -266,17 +258,7 @@ public actor ComputerConnectionManager {
         return try await executePilotRead(operation: operation, sessionID: id, path: path, query: query)
     }
 
-    public func sessionHistory(sessionID: String, query: [URLQueryItem] = []) async throws -> Data {
-        let path = "/v1/sessions/\(try GatewayClient.component(sessionID))/history"
-        return try await executePilotRead(operation: .sessionHistoryRead, sessionID: sessionID, path: path, query: query)
-    }
-
-    public func timelineRecovery(sessionID: String, query: [URLQueryItem] = []) async throws -> Data {
-        let path = "/v1/sessions/\(try GatewayClient.component(sessionID))/timeline/recovery"
-        return try await executePilotRead(operation: .sessionTimelineRecoveryRead, sessionID: sessionID, path: path, query: query)
-    }
-
-    public func subscribeEvents(
+    func subscribeEvents(
         sessionID: String, query: [URLQueryItem] = []
     ) async throws -> AsyncThrowingStream<ServerEvent, Error> {
         let startGen = try ensureActiveScope()
@@ -510,8 +492,60 @@ public actor ComputerConnectionManager {
 
     func prepareProduct(
         _ request: URLRequest, session: URLSession, body: Data? = nil,
-        nativeSelected: Bool = false, desktop: Bool = false
+        nativeSelected: Bool = false
     ) async throws -> ProductRequest {
+        try await prepare(request, session: session, body: body, nativeSelected: nativeSelected).0
+    }
+
+    // Keep only a bounded, single-use binding for the split desktopOpen / connectDesktop API.
+    func openDesktop(_ request: URLRequest, http: HTTPClient) async throws -> Data {
+        let network = await platform.networkGeneration()
+        if knownNetworkGeneration != network { onNetworkChange(generation: network) }
+        let (product, path) = try await prepare(request, session: http.session, network: network)
+        let (data, response) = try await performProduct(product) { try await $0.data(for: $1) }
+        try Task.checkCancellation()
+        try ensureSameScope(product.generation)
+        guard knownNetworkGeneration == network else { throw RouteError(.transportLostBeforeDispatch) }
+        guard let response = response as? HTTPURLResponse else { throw ServiceError.invalidResponse }
+        let payload = try http.payload(data, response, raw: false)
+        let grant: Wire.DesktopViewGrant = try GatewayClient.decode(payload)
+        guard !grant.streamId.isEmpty, !grant.ticket.isEmpty else { throw ServiceError.invalidResponse }
+        if pendingDesktop.count >= 64 { pendingDesktop.removeFirst() }
+        pendingDesktop.append(DesktopIssuer(
+            streamID: grant.streamId, generation: grant.generation,
+            ticketDigest: SHA256.hash(data: Data(grant.ticket.utf8)),
+            path: path, network: network
+        ))
+        return payload
+    }
+
+    func prepareDesktop(
+        _ request: URLRequest, session: URLSession, grant: Wire.DesktopViewGrant
+    ) async throws -> ProductRequest {
+        let ticket = Data(grant.ticket.utf8)
+        let digest = SHA256.hash(data: ticket)
+        guard let index = pendingDesktop.firstIndex(where: {
+            $0.streamID == grant.streamId && $0.generation == grant.generation && $0.ticketDigest == digest
+        }) else { throw RouteError(.grantInvalidOrConsumed) }
+        let issuer = pendingDesktop.remove(at: index)
+        let (product, _) = try await prepare(
+            request, session: session, body: ticket, pinned: issuer.path, network: issuer.network
+        )
+        try await checkProduct(product)
+        if case .alternate(let alt) = issuer.path {
+            guard sessions[alt.sessionKey]?.response.routeSessionId == alt.session.routeSessionId,
+                  alt.session.expiresAt > clock.nowUnixSeconds else {
+                throw RouteError(.leaseUnavailableOrExpired, routeKind: alt.session.routeKind)
+            }
+        }
+        return product
+    }
+
+    private func prepare(
+        _ request: URLRequest, session: URLSession, body: Data? = nil,
+        nativeSelected: Bool = false, pinned: SelectedPath? = nil, network: UInt64? = nil
+    ) async throws -> (ProductRequest, SelectedPath) {
+        let desktop = pinned != nil
         let gen = try ensureActiveScope()
         let mode = try await discover()
         try ensureSameScope(gen)
@@ -519,11 +553,13 @@ public actor ComputerConnectionManager {
               case .routeAware(_, let forwarder, let lanVersion, _) = mode else {
             if desktop, case .routeAware = mode { throw RouteError(.unauthenticated) }
             // Keep injected read-only adapters isolated from new restricted operations.
-            try await checkNonPilotOperationAllowed(request.httpMethod ?? "")
-            return ProductRequest(request: request, session: session, generation: gen, network: nil, kind: .native)
+            try checkNativeAccess(mode)
+            return (ProductRequest(request: request, session: session, generation: gen, network: network, kind: .native), .legacyNative)
         }
         let selected: SelectedPath
-        if nativeSelected || (forwarder == .native && lanVersion == nil) {
+        if let pinned {
+            selected = pinned
+        } else if nativeSelected || (forwarder == .native && lanVersion == nil) {
             guard forwarder == .native else { throw RouteError(.conflictingRouteMode) }
             selected = .nativeFallback(deviceKeyID: try await platform.deviceKeyID())
         } else {
@@ -548,7 +584,7 @@ public actor ComputerConnectionManager {
             }
             try ensureSameScope(gen)
             lastRoute = ActiveRouteObservation(routeKind: .native, origin: nil, routeID: nil, sessionID: nil)
-            return ProductRequest(request: signed, session: session, generation: gen, network: nil, kind: .native)
+            return (ProductRequest(request: signed, session: session, generation: gen, network: network, kind: .native), selected)
         case .alternate(let alt):
             let kind = alt.session.routeKind
             guard let transport = alternateTransport as? URLSessionAlternateTransport,
@@ -573,23 +609,33 @@ public actor ComputerConnectionManager {
             for (name, value) in auth { signed.setValue(value, forHTTPHeaderField: name) }
             let product = ProductRequest(
                 request: signed, session: transport.session, generation: gen,
-                network: kind == .direct ? alt.sessionKey.networkGeneration : nil, kind: kind
+                network: kind == .direct ? alt.sessionKey.networkGeneration : network, kind: kind
             )
             try await checkProduct(product)
             lastRoute = ActiveRouteObservation(routeKind: kind, origin: alt.origin, routeID: alt.session.routeId,
                                                sessionID: alt.session.routeSessionId)
-            return product
+            return (product, selected)
         }
     }
 
     func trackProduct(_ product: ProductRequest, cancel: @escaping @Sendable () -> Void) throws -> UUID {
         try ensureSameScope(product.generation)
         if let network = product.network, network != knownNetworkGeneration {
-            throw RouteError(.noLocalRoute, routeKind: .direct)
+            throw RouteError(.transportLostBeforeDispatch, routeKind: product.kind)
         }
         let id = UUID()
-        activeProducts[id] = ProductCancellation(kind: product.kind, cancel: cancel)
+        activeProducts[id] = ProductCancellation(networkBound: product.network != nil, cancel: cancel)
         return id
+    }
+
+    // A network change during the send must not resurrect a cancelled socket.
+    // After admission public media remains account-bound, Direct also stays network-bound.
+    func desktopAdmitted(_ id: UUID, product: ProductRequest) async throws {
+        try await checkProduct(product)
+        guard activeProducts[id] != nil else {
+            throw RouteError(.transportLostBeforeDispatch, routeKind: product.kind)
+        }
+        activeProducts[id]?.networkBound = product.kind == .direct
     }
 
     func finishProduct(_ id: UUID) { activeProducts.removeValue(forKey: id) }
@@ -621,7 +667,7 @@ public actor ComputerConnectionManager {
     func checkProduct(_ product: ProductRequest, status: Int? = nil) async throws {
         if let network = product.network,
            await platform.networkGeneration() != network || knownNetworkGeneration != network {
-            throw RouteError(.noLocalRoute, routeKind: .direct)
+            throw RouteError(.transportLostBeforeDispatch, routeKind: product.kind)
         }
         try ensureSameScope(product.generation)
         if product.kind != .native, let status {

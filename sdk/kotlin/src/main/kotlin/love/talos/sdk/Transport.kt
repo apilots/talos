@@ -77,6 +77,7 @@ internal class Transport(
     private val subscriptions: MutableMap<Job, Credential> = mutableMapOf(),
     val routes: ComputerConnectionManager? = null,
     private val owner: Connections? = null,
+    private val desktopRoute: ComputerConnectionManager.DesktopRoute? = null,
 ) {
     val api by lazy { GatewayHttpExecutor(this) }
     val userId get() = credential?.userId ?: fail(INVALID_REQUEST)
@@ -201,7 +202,11 @@ internal class Transport(
     fun nativeEvents(path: String, query: Map<String, String?>, headers: Map<String, String>) =
         request(path, query, stream = true, extraHeaders = headers)
 
-    fun requireDesktopOrigin() = origin.requireGatewayOrigin()
+    fun desktopAttempt(): Transport {
+        origin.requireGatewayOrigin()
+        if (routes == null) return this
+        return Transport(origin, client, credential, nodeId, subscriptions, routes, owner, routes.DesktopRoute())
+    }
 
     fun validateTarget(payload: JsonObject) {
         val owner = nodeId ?: return
@@ -234,7 +239,8 @@ internal class Transport(
         val site = origin.newBuilder().encodedPath("/").build().toString().removeSuffix("/")
         val request = Request.Builder().url(url).header("Origin", site).build()
         val ticket = grant.required("ticket")
-        val product = routes?.prepareProduct(request, client, coroutineContext.job, ticket)
+        if (routes != null && desktopRoute == null) fail(INVALID_REQUEST)
+        val product = desktopRoute?.prepare(request, client, coroutineContext.job, ticket)
         val signed = product?.request ?: request
         val session = signed.header("x-talos-route-session")
         val admission = buildJsonObject {
@@ -249,7 +255,11 @@ internal class Transport(
         }
         val upgrade = if (session == null) request else Request.Builder().url(signed.url).build()
         product?.check?.invoke()
-        (product?.client ?: client).desktopFrames(upgrade, admission, outgoing).collect { send(it) }
+        val job = coroutineContext.job
+        (product?.client ?: client).desktopFrames(upgrade, admission, outgoing) { socket, payload ->
+            if (desktopRoute == null) socket.send(payload)
+            else desktopRoute.admit(job) { socket.send(payload) }
+        }.collect { send(it) }
     }
 
     private fun request(
@@ -307,7 +317,8 @@ internal class Transport(
     }
 
     private fun exchange(request: Request, stream: Boolean, range: LongRange?, detectRouteDraining: Boolean): Flow<Frame> = channelFlow {
-        val product = routes?.prepareProduct(request, client, coroutineContext.job)
+        val product = desktopRoute?.prepare(request, client, coroutineContext.job)
+            ?: routes?.prepareProduct(request, client, coroutineContext.job)
         val signed = product?.request ?: request
         val alternate = signed.header("x-talos-route-session") != null
         val call = (product?.client ?: client).newCall(signed)

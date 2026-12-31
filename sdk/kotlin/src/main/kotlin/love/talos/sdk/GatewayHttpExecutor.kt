@@ -59,7 +59,6 @@ internal class GatewayHttpExecutor(
         // Check before stripping path parameters, including directory paths with no body.
         val target = when (operation) {
             AUTH_LOGIN_START, AUTH_LOGIN_STATUS, AUTH_LOGIN_CANCEL -> http.anonymous()
-            COMPUTER_LOCAL -> if (http.routes != null) http else http.account()
             else -> if (route.scope == GatewayHttpScope.ROOT) http.account() else http
         }
         target.validateTarget(payload)

@@ -64,8 +64,14 @@ public struct ConnectionClient: ConnectionService {
     private let http: HTTPClient
     private let profile: BrowserLoginProfile
     private let routeManagers = BoundRouteManagers()
+    private let routes: (any ComputerRequestPlatform)?
 
-    public init(http: HTTPClient = HTTPClient(), profile: BrowserLoginProfile = .standard) {
+    /// Supply an enrolled device to enable negotiated routing on every Computer binding.
+    public init(
+        http: HTTPClient = HTTPClient(), profile: BrowserLoginProfile = .standard,
+        routes: (any ComputerRequestPlatform)? = nil
+    ) {
+        self.routes = routes
         var client = http
         client.routeOwners = routeManagers
         self.http = client
@@ -80,7 +86,16 @@ public struct ConnectionClient: ConnectionService {
 
     /// Bind the same transport and credential to a single directory entry.
     public func gateway(for computer: Computer, credential: Credential) -> GatewayClient {
-        GatewayClient(http: http, token: credential.token, userID: credential.account.id, nodeID: computer.id)
+        boundGateway(computer.id, credential: credential)
+    }
+
+    private func boundGateway(_ id: String, credential: Credential) -> GatewayClient {
+        let manager = routes.map { platform in
+            routeManagers.manager(http: http, credential: credential, computerID: id, platform: platform)
+        }
+        return GatewayClient(
+            http: http, token: credential.token, userID: credential.account.id, nodeID: id, routeManager: manager
+        )
     }
 
     /// Bind the same transport and credential to a Computer ID without probing or provisioning.
@@ -89,7 +104,7 @@ public struct ConnectionClient: ConnectionService {
               HTTPClient.safeHeader(credential.token), !credential.account.id.isEmpty else {
             throw ServiceError.invalidRequest
         }
-        return GatewayClient(http: http, token: credential.token, userID: credential.account.id, nodeID: id)
+        return boundGateway(id, credential: credential)
     }
 
     /// Bind the same transport and credential to a directory Computer entry.
@@ -103,7 +118,7 @@ public struct ConnectionClient: ConnectionService {
     ) throws -> GatewayClient {
         guard HTTPClient.safeHeader(id), id.count <= 128,
               HTTPClient.safeHeader(credential.token), !credential.account.id.isEmpty,
-              routes.computerID == id,
+              self.routes == nil, routes.computerID == id,
               routes.accountID == credential.account.id,
               routes.controlOrigin == http.originURL,
               routes.matchesCredential(credential) else {
@@ -126,44 +141,22 @@ public struct ConnectionClient: ConnectionService {
     public func checkServiceNegotiated(
         policy: ClientNegotiationPolicy = .v1Remote(lanDirect: true, nativeControl: false)
     ) async throws -> NegotiatedRouteMode {
-        struct Health: Decodable {
-            let auth_enabled: Bool
-            let status: String
-            let service: String
-            let cloud_auth_url: URL
-        }
-        struct DiscoveryCapabilities: Decodable {
-            let relay: Bool
-            let computerRoutes: ComputerRouteCapabilities?
-        }
-        let health: Health = try await http.get("/health")
+        let health = try await http.health()
         guard health.status == "healthy", health.service == "talos-connections",
-              health.auth_enabled, profile.accepts(health.cloud_auth_url) else {
+              health.authEnabled, let url = health.cloudAuthURL, profile.accepts(url) else {
             throw RouteError(.malformedDiscovery)
         }
-        let data: Data
-        do {
-            data = try await http.unauthenticatedCapabilitiesData()
-        } catch let error as ServiceError {
-            switch error {
-            case .unauthorized: throw RouteError(.unauthenticated)
-            case .forbidden: throw RouteError(.accessDenied)
-            case .unavailable: throw RouteError(.leaseUnavailableOrExpired)
-            default: throw RouteError(.malformedDiscovery)
-            }
-        }
-        let caps: DiscoveryCapabilities
-        do {
-            caps = try JSONDecoder().decode(DiscoveryCapabilities.self, from: data)
-        } catch let routeError as RouteError {
-            throw routeError
-        } catch {
-            throw RouteError(.malformedDiscovery)
-        }
-        return try negotiateComputerRoutes(relay: caps.relay, advertised: caps.computerRoutes, policy: policy)
+        // Only the policy used by the automatic Computer bindings can populate their cache.
+        let shared = routes != nil && policy == .v1Remote(lanDirect: true, nativeControl: false)
+        let discovery = shared ? routeManagers.discovery : RouteDiscovery()
+        return try await discovery.negotiate(http, policy: policy, refresh: true)
     }
 
     public func checkService() async throws {
+        if routes != nil {
+            _ = try await checkServiceNegotiated()
+            return
+        }
         let health = try await http.health()
         guard health.status == "healthy", health.service == "talos-connections",
               health.authEnabled, let url = health.cloudAuthURL, profile.accepts(url) else { throw ServiceError.unavailable }
@@ -279,6 +272,44 @@ public struct ConnectionClient: ConnectionService {
 
 private struct Acknowledgement: Decodable { let success: Bool }
 
+/// Pin one negotiated mode across discovery and all Computers of a configured client.
+actor RouteDiscovery {
+    private var mode: NegotiatedRouteMode?
+
+    func negotiate(
+        _ http: HTTPClient, policy: ClientNegotiationPolicy, refresh: Bool = false
+    ) async throws -> NegotiatedRouteMode {
+        if !refresh, let mode { return mode }
+        struct DiscoveryCapabilities: Decodable {
+            let relay: Bool
+            let computerRoutes: ComputerRouteCapabilities?
+        }
+        let data: Data
+        do {
+            data = try await http.unauthenticatedCapabilitiesData()
+        } catch let error as ServiceError {
+            switch error {
+            case .unauthorized: throw RouteError(.unauthenticated)
+            case .forbidden: throw RouteError(.accessDenied)
+            case .unavailable: throw RouteError(.leaseUnavailableOrExpired)
+            default: throw RouteError(.malformedDiscovery)
+            }
+        }
+        let caps: DiscoveryCapabilities
+        do {
+            caps = try JSONDecoder().decode(DiscoveryCapabilities.self, from: data)
+        } catch let routeError as RouteError {
+            throw routeError
+        } catch {
+            throw RouteError(.malformedDiscovery)
+        }
+        let candidate = try negotiateComputerRoutes(relay: caps.relay, advertised: caps.computerRoutes, policy: policy)
+        if let mode, mode != candidate { throw RouteError(.conflictingRouteMode) }
+        mode = candidate
+        return candidate
+    }
+}
+
 /// Instance-scoped ownership table for `ComputerConnectionManager`s bound via a `ConnectionClient`.
 /// Avoids any global/static leakage while enforcing shared manager ownership per `(issuer, account, computer)`.
 final class BoundRouteManagers: @unchecked Sendable {
@@ -288,8 +319,25 @@ final class BoundRouteManagers: @unchecked Sendable {
         let computerID: String
     }
 
+    let discovery = RouteDiscovery()
     private let lock = NSLock()
     private var managers: [Key: ComputerConnectionManager] = [:]
+
+    func manager(
+        http: HTTPClient, credential: Credential, computerID: String, platform: any ComputerRequestPlatform
+    ) -> ComputerConnectionManager {
+        let key = Key(issuer: http.originURL.absoluteString, accountID: credential.account.id, computerID: computerID)
+        return lock.withLock {
+            if let existing = managers[key], existing.matchesCredential(credential) { return existing }
+            let manager = ComputerConnectionManager(
+                issuer: key.issuer, controlHTTP: http, credential: credential, computerID: computerID, platform: platform
+            )
+            if let previous = managers.updateValue(manager, forKey: key) {
+                Task { await previous.onLogout() }
+            }
+            return manager
+        }
+    }
 
     func register(_ manager: ComputerConnectionManager) throws {
         let key = Key(issuer: manager.issuer, accountID: manager.accountID, computerID: manager.computerID)

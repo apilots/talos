@@ -90,7 +90,8 @@ internal class ComputerConnectionManager(
     private val suppressions = HashMap<SuppressionKey, Long>()
     private val sessions = HashMap<SessionKey, ActiveRouteSession>()
 
-    private val activeProducts = mutableSetOf<Job>()
+    private enum class Lifetime { NETWORK, ACCOUNT }
+    private val activeProducts = mutableMapOf<Job, Lifetime>()
 
     internal class ProductRequest(
         val request: Request,
@@ -99,7 +100,54 @@ internal class ComputerConnectionManager(
         val reject: () -> Unit = {},
     )
 
-    suspend fun prepareProduct(request: Request, client: OkHttpClient, job: Job, ticket: String? = null): ProductRequest {
+    // One instance per collection. A grant can only be redeemed on its issuing attachment.
+    inner class DesktopRoute {
+        private val generation = scopeGeneration.get()
+        private val network = networkGeneration.get()
+        private var issuer: SelectedRoute? = null
+
+        private fun check() {
+            checkScope(generation)
+            if (networkGeneration.get() != network) {
+                throw TalosRouteException(RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH)
+            }
+            val session = (issuer as? SelectedRoute.Alternate)?.session ?: return
+            if (session.expiresAt <= config.clock.nowEpochSecs() ||
+                synchronized(this@ComputerConnectionManager) { sessions[session.key] !== session }
+            ) throw TalosRouteException(RouteFailureKind.LEASE_UNAVAILABLE_OR_EXPIRED, session.routeKind)
+        }
+
+        // OkHttp enqueues the text frame synchronously. Serialize that handoff with
+        // network changes and revocation so a cancelled admission cannot become active.
+        fun admit(job: Job, send: () -> Boolean): Boolean = synchronized(this@ComputerConnectionManager) {
+            check()
+            if (!job.isActive || activeProducts[job] != Lifetime.NETWORK || issuer == null) {
+                throw TalosRouteException(RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH)
+            }
+            if (!send()) return@synchronized false
+            check()
+            if ((issuer as? SelectedRoute.Alternate)?.session?.routeKind != RouteKind.DIRECT) {
+                activeProducts[job] = Lifetime.ACCOUNT
+            }
+            true
+        }
+
+        suspend fun prepare(request: Request, client: OkHttpClient, job: Job, ticket: String? = null): ProductRequest {
+            check()
+            if ((ticket == null) != (issuer == null)) fail(TalosException.Reason.INVALID_REQUEST)
+            val product = prepareProduct(request, client, job, ticket, issuer) { issuer = it }
+            check()
+            return product
+        }
+    }
+
+    suspend fun prepareProduct(request: Request, client: OkHttpClient, job: Job): ProductRequest =
+        prepareProduct(request, client, job, null, null) {}
+
+    private suspend fun prepareProduct(
+        request: Request, client: OkHttpClient, job: Job, ticket: String?,
+        pinned: SelectedRoute?, onSelected: (SelectedRoute) -> Unit,
+    ): ProductRequest {
         val gen = scopeGeneration.get()
         checkScope(gen)
         val mode = modeProvider()
@@ -113,18 +161,22 @@ internal class ComputerConnectionManager(
             if (mode is NegotiatedRouteMode.RouteAware && mode.publicForwarder == PublicForwarderKind.CLOUDFLARE) {
                 throw TalosRouteException(RouteFailureKind.OPERATION_NOT_ALLOWED)
             }
-            return ProductRequest(request, client, { checkScope(gen) })
+            onSelected(SelectedRoute.Native(false))
+            val product = ProductRequest(request, client, { checkScope(gen) })
+            if (ticket != null) track(job, product)
+            return product
         }
         if (mode !is NegotiatedRouteMode.RouteAware) throw TalosRouteException(RouteFailureKind.UPGRADE_REQUIRED)
         val operation = RouteOperation.COMPUTER_REQUEST
         val target = "@computer"
-        val selected = if (request.header("x-talos-route-fallback") != null ||
+        val selected = pinned ?: if (request.header("x-talos-route-fallback") != null ||
             (mode.publicForwarder == PublicForwarderKind.NATIVE && mode.lanDirectVersion == null)
         ) {
             // Already selected by the session read path.
             SelectedRoute.Native(true)
         } else selectRoute(operation, target, gen, skipDirect = false)
         checkScope(gen)
+        onSelected(selected)
         val result = when (selected) {
             is SelectedRoute.Native -> {
                 val proof = signer.signNative(nodeId, config.deviceKeyId, request.computerBinding(ticket))
@@ -155,12 +207,16 @@ internal class ComputerConnectionManager(
                     { evictSession(session.key) })
             }
         }
+        track(job, result)
+        return result
+    }
+
+    private fun track(job: Job, product: ProductRequest) {
         synchronized(this) {
-            result.check()
-            activeProducts.add(job)
+            product.check()
+            activeProducts[job] = Lifetime.NETWORK
         }
         job.invokeOnCompletion { synchronized(this) { activeProducts.remove(job) } }
-        return result
     }
 
     suspend fun executePilotJson(
@@ -269,29 +325,30 @@ internal class ComputerConnectionManager(
         checkActive = { checkActive(gen, session.routeKind, session.networkGen) },
     )
 
-    fun onNetworkChanged() {
-        networkGeneration.incrementAndGet()
-        resetLocalState()
-    }
+    fun onNetworkChanged() = resetLocalState(revoke = false)
 
-    fun invalidate() {
-        revoked.set(true)
-        scopeGeneration.incrementAndGet()
-        resetLocalState()
-    }
+    fun invalidate() = resetLocalState(revoke = true)
 
-    private fun resetLocalState() {
-        val jobs = synchronized(this) { activeProducts.toList().also { activeProducts.clear() } }
-        jobs.forEach { it.cancel() }
-        alternate.cancelAndEvict()
-        synchronized(this) {
+    private fun resetLocalState(revoke: Boolean) {
+        val jobs = synchronized(this) {
+            if (revoke) {
+                revoked.set(true)
+                scopeGeneration.incrementAndGet()
+            } else {
+                networkGeneration.incrementAndGet()
+            }
+            val cancelled = activeProducts.filterValues { revoke || it == Lifetime.NETWORK }.keys
+            activeProducts.keys.removeAll(cancelled)
             resolveCache.clear()
             inflightResolves.clear()
             inflightDemands.clear()
             inflightSessions.clear()
             suppressions.clear()
             sessions.clear()
+            cancelled
         }
+        jobs.forEach { it.cancel() }
+        alternate.cancelAndEvict()
     }
 
     private fun shouldEvictSession(kind: RouteFailureKind): Boolean = when (kind) {

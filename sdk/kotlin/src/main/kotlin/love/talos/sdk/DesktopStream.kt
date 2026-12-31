@@ -22,6 +22,7 @@ internal fun OkHttpClient.desktopFrames(
     request: Request,
     admission: JsonObject,
     outgoing: Flow<ByteArray>,
+    admit: (WebSocket, String) -> Boolean,
 ): Flow<ByteArray> = callbackFlow {
     val ticket = admission.toString()
     if (ticket.encodeToByteArray().size > 8192) fail(INVALID_REQUEST)
@@ -30,7 +31,13 @@ internal fun OkHttpClient.desktopFrames(
     var receivedMedia = false
     val socket = newWebSocket(request, object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
-            if (webSocket.send(ticket)) opened.complete(Unit) else close(TalosException(NETWORK))
+            try {
+                if (admit(webSocket, ticket)) opened.complete(Unit) else close(TalosException(NETWORK))
+            } catch (error: TalosRouteException) {
+                webSocket.cancel()
+                close(error)
+                return
+            }
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {

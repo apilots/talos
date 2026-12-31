@@ -131,6 +131,9 @@ public struct HTTPClient: Sendable {
         }
         let request = try makeRequest(method, path, query, body, headers)
         do {
+            if let routeGuard, path == GatewayRoute.desktopOpen.path, method == GatewayRoute.desktopOpen.verb {
+                return try await routeGuard.openDesktop(request, http: self)
+            }
             let (bytes, response) = try await sendProduct(request) { try await $0.data(for: $1) }
             try Task.checkCancellation()
             return try payload(bytes, response, raw: path == "/health")
