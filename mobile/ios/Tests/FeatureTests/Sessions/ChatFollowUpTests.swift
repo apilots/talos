@@ -10,7 +10,7 @@ private actor RunningChat: SessionServing, SteeringServing, FollowUpServing, Ses
     var fail = false
     let state: SessionSnapshot
     let events: AsyncThrowingStream<SessionSnapshot, Error>?
-    let optionsGate: AsyncStream<Void>?
+    private var optionsGate: AsyncStream<Void>?
 
     private(set) var withdrawals: [(String, String)] = []
 
@@ -52,7 +52,10 @@ private actor RunningChat: SessionServing, SteeringServing, FollowUpServing, Ses
     func replaceQueue(_ inputs: [QueuedInput]) { queue = inputs }
     func queuedInputs(sessionID: String) async throws -> [QueuedInput] { queue }
     func followUpOptions(provider: String) async throws -> (route: FollowUpRoute, canSteer: Bool) {
-        if let optionsGate { for await _ in optionsGate { break } }
+        if let optionsGate {
+            self.optionsGate = nil
+            for await _ in optionsGate { break }
+        }
         return (route, provider == "kernel")
     }
 
@@ -191,10 +194,7 @@ struct ChatFollowUpTests {
             let oldKey = chat.queueKey
             let observation = Task { await chat.observe() }
             defer { observation.cancel() }
-            for _ in 0..<100 where chat.queueKey == nil || chat.queueKey == oldKey {
-                try await Task.sleep(for: .milliseconds(5))
-            }
-            try #require(chat.queueKey != nil && chat.queueKey != oldKey)
+            try await waitForUpdate { chat.queueKey != nil && chat.queueKey != oldKey }
             await chat.observeQueue()
         }
 
