@@ -30,7 +30,7 @@ describe("selected fetch upload progress", () => {
     expect(progress.at(-1)).toEqual({ loadedBytes: receivedBytes, totalBytes: receivedBytes });
   });
 
-  it("recreates the multipart stream after admitting the original actor", async () => {
+  it("uploads once after recovering the original actor on a read", async () => {
     const onProgress = vi.fn<(progress: FileUploadProgress) => void>();
     let attempts = 0;
     let completedBytes = 0;
@@ -38,14 +38,12 @@ describe("selected fetch upload progress", () => {
       if ((input instanceof Request ? input.url : input.toString()).endsWith("/v1/user")) {
         return Response.json({ status: "success", data: { user: { user_id: "actor" } } });
       }
+      if (init?.method === "GET") {
+        return attempts++ === 0 ? new Response(null, { status: 401 }) : success();
+      }
       const request = new Request(input, init);
       expect(request.headers.get("authorization")).toBe("Bearer token");
       const bytes = await request.arrayBuffer();
-      if (attempts++ === 0) {
-        expect(onProgress).toHaveBeenLastCalledWith({ loadedBytes: bytes.byteLength, totalBytes: bytes.byteLength });
-        onProgress.mockClear();
-        return new Response(null, { status: 401 });
-      }
       completedBytes = bytes.byteLength;
       const form = await new Response(bytes, { headers: request.headers }).formData();
       expect(await (form.get("file") as Blob).text()).toBe("content");
@@ -53,9 +51,10 @@ describe("selected fetch upload progress", () => {
     });
     const client = createBrowserTalosClient({ baseUrl, fetch: send, getToken: () => "token", getUserId: () => "actor" });
 
+    await client.files.list();
     await client.files.upload(metadata, new Blob(["content"]), { onProgress });
 
-    expect(send.mock.calls.map(([url]) => url)).toEqual([baseUrl + "/v1/files", baseUrl + "/v1/user", baseUrl + "/v1/files"]);
+    expect(send.mock.calls.map(([url]) => url)).toEqual([baseUrl + "/v1/files", baseUrl + "/v1/user", baseUrl + "/v1/files", baseUrl + "/v1/files"]);
     expect(onProgress).toHaveBeenLastCalledWith({ loadedBytes: completedBytes, totalBytes: completedBytes });
   });
 

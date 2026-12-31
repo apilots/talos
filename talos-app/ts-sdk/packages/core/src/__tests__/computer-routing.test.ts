@@ -21,12 +21,25 @@ describe("Computer routing through both client transports", () => {
     expect(request.mock.calls[2][1]?.headers).toEqual({ "x-talos-computer": "computer-c" });
   });
 
+  it("ends sibling Computer streams on logout and gives new subscriptions a fresh signal", async () => {
+    const request = vi.fn<HttpAdapter["request"]>().mockResolvedValue({ success: true });
+    const stream = vi.fn<StreamAdapter["stream"]>().mockResolvedValue(undefined);
+    const root = new TalosClient({ request: request as HttpAdapter["request"] }, { stream }, "https://talos.test");
+    const scoped = root.forComputer("computer-a");
+    await scoped.turns.events("session", undefined, () => undefined);
+    await root.forComputer("computer-b").auth.logout();
+    await scoped.turns.events("next", undefined, () => undefined);
+    expect(stream.mock.calls.map(([, options]) => options.signal?.aborted)).toEqual([true, false]);
+    expect(request).toHaveBeenCalledExactlyOnceWith("https://talos.test/v1/auth/logout", { method: "POST" });
+  });
+
   it("keeps File conversion on the selected Computer and Session paths on their saved owner", async () => {
     const request = vi.fn<HttpAdapter["request"]>().mockResolvedValue({});
     const client = createHttpClient(request, "https://talos.test").forComputer("computer-b");
     await client.files.preview.prepare({ source: { kind: "file", fileId: "report" } });
-    await client.files.preview.prepare({ source: { kind: "file", fileId: "report", nodeId: "computer-c" } });
+    await client.forComputer("computer-c").files.preview.prepare({ source: { kind: "file", fileId: "report", nodeId: "computer-c" } });
     await client.files.preview.prepare({ source: { kind: "sessionPath", sessionId: "saved", path: "report.docx" } });
+    expect(request.mock.calls[1][1]?.headers).toEqual({ "x-talos-computer": "computer-c" });
     expect(request.mock.calls.map(([, options]) => JSON.parse(options!.body as string) as unknown)).toEqual([
       { source: { kind: "file", fileId: "report", nodeId: "computer-b" } },
       { source: { kind: "file", fileId: "report", nodeId: "computer-c" } },
@@ -242,7 +255,7 @@ it("applies selected Computer scope once across special and generated endpoints"
   await scoped.llm.get();
   await scoped.config.get("llm");
   await scoped.workspaceDocs.get("identity");
-  await scoped.models.list();
+  await scoped.models.list({ nodeId: "computer-b" });
   await scoped.sessions.list();
   expect(request.mock.calls.map(([url]) => url)).toEqual([
     "http://localhost:8080/v1/llm?nodeId=computer-b",

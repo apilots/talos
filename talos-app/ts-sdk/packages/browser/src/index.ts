@@ -53,22 +53,20 @@ class BrowserServerSession {
     this.fetchServer = options.fetch ?? globalThis.fetch.bind(globalThis);
   }
 
-  fetch(url: string, init: RequestInit, onUploadProgress?: HttpRequestOptions["onUploadProgress"]) {
-    return this.withBootstrap(url, init.signal, () => this.fetchServer(url, {
+  async fetch(url: string, init: RequestInit, onUploadProgress?: HttpRequestOptions["onUploadProgress"]) {
+    const send = () => this.fetchServer(url, {
       ...(init.body instanceof FormData && onUploadProgress ? uploadRequest(url, init, onUploadProgress) : init),
       redirect: "error",
-    }));
-  }
-
-  async withBootstrap<T extends HttpResponse>(url: string, signal: AbortSignal | null | undefined, send: () => Promise<T>): Promise<T> {
+    });
     this.assertSameActor();
     const response = await send();
     if (response.status !== 401 || !this.token || !this.userId || url === this.userUrl) return response;
 
+    if ((init.method ?? "GET") !== "GET") return response;
     await response.text();
     this.assertSameActor();
     const bootstrap = await this.fetchServer(this.userUrl, {
-      method: "GET", headers: { Authorization: `Bearer ${this.token}` }, signal, redirect: "error",
+      method: "GET", headers: { Authorization: `Bearer ${this.token}` }, signal: init.signal, redirect: "error",
     });
     const identity = await readJson<AppProtocol.UserCurrentResponse>(bootstrap, this.userUrl, "GET");
     this.assertSameActor(identity?.user?.user_id === this.userId);
@@ -86,20 +84,38 @@ class BrowserHttpAdapter implements HttpAdapter {
   constructor(private readonly options: BrowserClientOptions) {}
 
   async request<T>(url: string, options?: HttpRequestOptions): Promise<T> {
-    const session = new BrowserServerSession(this.options);
+    const session = new BrowserServerSession(options?.anonymous
+      ? { baseUrl: this.options.baseUrl, fetch: this.options.fetch }
+      : this.options);
     const isMultipart = options?.body instanceof FormData;
     const method = options?.method ?? "GET";
-    const response = isMultipart && options?.onUploadProgress && !this.options.fetch
-      ? await session.withBootstrap(url, options.signal, () => xhrRequest(url, options, session.token))
-      : await session.fetch(url, {
-        method, signal: options?.signal,
-        headers: {
-          ...(!isMultipart ? { "Content-Type": "application/json" } : {}),
-          ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}),
-          ...(options?.headers ?? {}),
-        },
-        body: options?.body,
-      }, options?.onUploadProgress);
+    if (isMultipart && options?.onUploadProgress && !this.options.fetch) {
+      return readJson<T>(await xhrRequest(url, options, session.token), url, method);
+    }
+    const response = await session.fetch(url, {
+      method, signal: options?.signal,
+      ...(options?.anonymous ? { credentials: "omit" } : {}),
+      headers: {
+        ...(!isMultipart ? { "Content-Type": "application/json" } : {}),
+        ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}),
+        ...(options?.headers ?? {}),
+      },
+      body: options?.body,
+    }, options?.onUploadProgress);
+    if (response.ok && options?.responseType === "json") return parseTalosJson(await response.text()) as T;
+    if (response.ok && options?.responseType === "partialBytes") {
+      const range = /^bytes=(\d+)-(\d+)$/.exec(new Headers(options.headers).get("Range") ?? "");
+      const returned = response.headers.get("Content-Range");
+      const size = Number(returned?.split("/")[1]);
+      const start = Number(range?.[1]);
+      const last = Math.min(Number(range?.[2]), size - 1);
+      if (response.status !== 206 || !Number.isSafeInteger(size) || start > last || returned !== `bytes ${start}-${last}/${size}`) {
+        throw new Error("Expected a matching partial preview response.");
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.byteLength !== last - start + 1) throw new Error("Incomplete preview response.");
+      return bytes as T;
+    }
     return readJson<T>(response, url, method);
   }
 }

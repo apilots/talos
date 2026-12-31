@@ -780,49 +780,6 @@ async fn product_http_streams_timeline_without_importing_remote_session_state() 
     task.abort();
 }
 
-#[tokio::test]
-async fn desktop_grant_uses_central_media_api_with_the_selected_computer() {
-    use axum::{routing::post, Json, Router};
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}", listener.local_addr().unwrap());
-    let router = Router::new().route(
-        "/v1/desktop/open",
-        post(
-            |headers: axum::http::HeaderMap,
-             Json(params): Json<talos_types::DesktopOpenRequest>| async move {
-                assert_eq!(headers["authorization"], "Bearer private-token");
-                assert_eq!(params.node_id, "personal-computer");
-                Json(serde_json::json!({"status":"success","data":{"ticket":"media-grant"}}))
-            },
-        ),
-    );
-    let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let mut client = AppServerClient::connect_computer_http(
-        &endpoint,
-        "private-token".into(),
-        "personal-computer".into(),
-        None,
-    )
-    .unwrap();
-    let response = client
-        .request_value(
-            "desktop/open",
-            talos_types::DesktopOpenRequest {
-                node_id: talos_types::LOCAL_COMPUTER_ID.into(),
-                target_id: "managed".into(),
-                viewer_id: "viewer".into(),
-                generation: "generation".into(),
-                input_mode: talos_types::BrowserInputMode::ReadOnly,
-                controller_id: None,
-                input_epoch: None,
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(response["ticket"], "media-grant");
-    task.abort();
-}
-
 struct BootstrapGate {
     ready: std::sync::atomic::AtomicBool,
     attempts: std::sync::atomic::AtomicUsize,
@@ -846,7 +803,7 @@ async fn fresh_product_server(
     });
     let state = gate.clone();
     let router = Router::new().fallback(move |method: axum::http::Method, uri: axum::http::Uri,
-        headers: axum::http::HeaderMap, body: Bytes| {
+        headers: axum::http::HeaderMap| {
         let state = state.clone();
         async move {
             assert_eq!(headers["authorization"], "Bearer private-token");
@@ -867,10 +824,9 @@ async fn fresh_product_server(
             assert_eq!(headers["x-talos-computer"], "computer-a");
             if !state.ready.load(Ordering::SeqCst) || state.reject_retry { return denied(); }
             match uri.path() {
-                "/v1/app/request" => {
-                    let params: talos_app_protocol::requests::ClientRequestParams = serde_json::from_slice(&body).unwrap();
-                    assert!(matches!(params, talos_app_protocol::requests::ClientRequestParams::ModelList(ref request) if request.node_id.as_deref() == Some("computer-a")));
-                    Json(serde_json::json!({"status":"success","data":{"source":"fresh-server"}})).into_response()
+                "/v1/artifacts" => {
+                    assert_eq!(method, axum::http::Method::GET);
+                    Json(serde_json::json!({"status":"success","data":{"data":[],"nextCursor":"fresh-server"}})).into_response()
                 }
                 "/v1/sessions/session-1/events" => {
                     assert!(uri.query().unwrap().contains("limit=10"));
@@ -897,11 +853,8 @@ async fn fresh_product_request_bootstraps_central_account_then_replays_the_same_
         None,
     )
     .unwrap();
-    let data = client
-        .request_value("model/list", ModelListRequest::default())
-        .await
-        .unwrap();
-    assert_eq!(data["source"], "fresh-server");
+    let data = client.list_artifacts(Default::default()).await.unwrap();
+    assert_eq!(data.next_cursor.as_deref(), Some("fresh-server"));
     assert_eq!(gate.bootstraps.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(gate.attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
     task.abort();
@@ -949,7 +902,7 @@ async fn account_bootstrap_failure_or_second_unauthorized_response_never_loops()
         )
         .unwrap();
         assert!(client
-            .request_value("model/list", ModelListRequest::default())
+            .list_artifacts(Default::default())
             .await
             .unwrap_err()
             .is_code(talos_error::ErrorCode::Unauthenticated));

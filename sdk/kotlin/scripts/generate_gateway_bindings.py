@@ -4,11 +4,12 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
 import sys
 from pathlib import Path
+
+from generate_wire_models import render_models
 
 SDK_KOTLIN_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = SDK_KOTLIN_DIR.parents[1]
@@ -26,11 +27,14 @@ DEFAULT_OUTPUT = (
 )
 
 sys.path.insert(0, str(CONTRACTS_DIR))
-from wire_schema import SCHEMA, wire_definitions  # noqa: E402
+from wire_schema import rpc_signatures, type_name, wire_definitions  # noqa: E402
 
 VALID_VERBS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
 VALID_MODES = {
     "none": "NONE",
+    "custom": "CUSTOM",
+    "multipart": "MULTIPART",
+    "dispatch": "DISPATCH",
     "query": "QUERY",
     "queryRest": "QUERY_REST",
     "json": "JSON",
@@ -39,18 +43,8 @@ VALID_MODES = {
 VALID_SCOPES = {
     "none": "NONE",
     "computer": "COMPUTER",
+    "root": "ROOT",
 }
-
-
-def read_protocol_version() -> tuple[int, int]:
-    version_rs = SCHEMA.parents[1] / "src" / "version.rs"
-    match = re.search(
-        r"pub const CURRENT: Self = Self \{ major: (\d+), minor: (\d+)",
-        version_rs.read_text(encoding="utf-8"),
-    )
-    if not match:
-        raise ValueError(f"Could not parse PROTOCOL_VERSION from {version_rs}")
-    return int(match.group(1)), int(match.group(2))
 
 
 def to_camel_case(wire: str) -> str:
@@ -69,14 +63,6 @@ def to_enum_name(wire: str) -> str:
     step1 = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", wire)
     parts = [p for p in re.split(r"[/_\-]", step1) if p]
     return "_".join(p.upper() for p in parts)
-
-
-def ref_name(spec: dict) -> str:
-    if spec.get("type") == "null":
-        return "null"
-    if "$ref" in spec:
-        return spec["$ref"].split("/")[-1]
-    raise ValueError(f"Unsupported schema ref: {spec!r}")
 
 
 def validate_path_param(definitions: dict, def_name: str, expr: str) -> None:
@@ -107,34 +93,35 @@ def can_default_empty_params(definitions: dict, req_type: str, scope: str) -> bo
     return len(required) == 0
 
 
-def load_validated_routes() -> tuple[tuple[int, int], list[dict], str]:
+def load_validated_routes() -> tuple[tuple[int, int], list[dict], str, dict[str, str]]:
     definitions = wire_definitions()
-    major, minor = read_protocol_version()
+    inventory = json.loads((CONTRACTS_DIR / "inventory.json").read_text())
+    version = inventory["protocolVersion"]
 
-    requests = {
-        variant["properties"]["method"]["enum"][0]: ref_name(variant["properties"]["params"])
-        for variant in definitions["ClientRequestParams"]["oneOf"]
-    }
-    results = {
-        wire: ref_name(spec)
-        for wire, spec in definitions["GatewayRpcResults"]["properties"].items()
-    }
-
-    raw_routes = json.loads((CONTRACTS_DIR / "gateway-http.json").read_text(encoding="utf-8"))
-    if not raw_routes:
-        raise ValueError("sdk/contracts/gateway-http.json is empty")
+    request_specs, result_specs = rpc_signatures(definitions)
+    requests = {k: type_name(v) for k, v in request_specs.items()}
+    results = {k: type_name(v) for k, v in result_specs.items()}
 
     seen_wires: set[str] = set()
     seen_methods: set[str] = set()
     seen_enums: set[str] = set()
     enriched: list[dict] = []
 
-    for row in raw_routes:
-        wire = row["wire"]
+    paths = {}
+    for operation in inventory["operations"]:
+        row = operation.get("http")
+        if not row:
+            continue
+        if operation["kind"] != "rpc":
+            paths[to_enum_name(operation["id"])] = row["path"].removeprefix("/")
+            continue
+        wire = operation["id"]
         verb = row["verb"]
         path = row["path"]
         mode = row["mode"]
         scope = row["scope"]
+        if row["source"] == "rpc_dispatch":
+            mode = "dispatch"
 
         if wire in seen_wires:
             raise ValueError(f"Duplicate wire route: {wire!r}")
@@ -149,6 +136,8 @@ def load_validated_routes() -> tuple[tuple[int, int], list[dict], str]:
         if not path.startswith("/v1/"):
             raise ValueError(f"Unexpected path {path!r} for {wire!r}")
 
+        if (operation["rpc"]["requestType"], operation["rpc"]["responseType"]) != (requests[wire], results[wire]):
+            raise ValueError(f"RPC signature mismatch for {wire!r}")
         req_type = requests[wire]
         res_type = results[wire]
         path_params = re.findall(r"\{([^}]+)\}", path)
@@ -185,32 +174,32 @@ def load_validated_routes() -> tuple[tuple[int, int], list[dict], str]:
             }
         )
 
-    canonical = json.dumps(
-        {
-            "protocolVersion": {"major": major, "minor": minor},
-            "routes": raw_routes,
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    digest = hashlib.sha256(canonical).hexdigest()
-    return (major, minor), enriched, digest
+    return (version["major"], version["minor"]), enriched, inventory["digest"].removeprefix("sha256:"), paths
 
 
-def render_kotlin(version: tuple[int, int], routes: list[dict], digest: str) -> str:
+def render_kotlin(version: tuple[int, int], routes: list[dict], digest: str, paths: dict[str, str]) -> str:
     major, minor = version
     lines = [
         "// Generated by sdk/kotlin/scripts/generate_gateway_bindings.py. DO NOT EDIT.",
-        "// Source: sdk/contracts/gateway-http.json + talos-rs/crates/gateway/app-protocol/schemas/app-protocol.schema.json",
+        "// Source: sdk/contracts/inventory.json + talos-rs/crates/gateway/app-protocol/schemas/app-protocol.schema.json",
+        "@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)",
         "package love.talos.sdk.generated",
         "",
-        "import kotlinx.serialization.json.JsonObject",
+        "import kotlinx.serialization.*",
+        "import kotlinx.serialization.json.*",
+        "import love.talos.sdk.PatchField",
+        "import love.talos.sdk.read",
+        "import love.talos.sdk.wire",
+        "",
+        "internal object GatewayPaths {",
+        *(f'    const val {key} = "{value}"' for key, value in paths.items()),
+        "}",
         "",
         "enum class GatewayHttpVerb { GET, POST, PUT, PATCH, DELETE }",
         "",
-        "enum class GatewayHttpMode { NONE, QUERY, QUERY_REST, JSON, JSON_REST }",
+        "enum class GatewayHttpMode { NONE, QUERY, QUERY_REST, JSON, JSON_REST, CUSTOM, MULTIPART, DISPATCH }",
         "",
-        "enum class GatewayHttpScope { NONE, COMPUTER }",
+        "enum class GatewayHttpScope { NONE, COMPUTER, ROOT }",
         "",
         "data class GatewayHttpRoute(",
         "    val wire: String,",
@@ -266,6 +255,8 @@ def render_kotlin(version: tuple[int, int], routes: list[dict], digest: str) -> 
 
     for route in routes:
         method = route["methodName"]
+        if method == "configUpdate":  # RemoteGateway already accepts the unwrapped value.
+            method = "configUpdateRpc"
         enum_name = route["enumName"]
         if route["nullParams"]:
             lines.append(
@@ -283,7 +274,7 @@ def render_kotlin(version: tuple[int, int], routes: list[dict], digest: str) -> 
             )
 
     lines.append("}")
-    lines.append("")
+    lines.extend(render_models(wire_definitions(), routes))
     return "\n".join(lines)
 
 
@@ -302,8 +293,8 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    version, routes, digest = load_validated_routes()
-    rendered = render_kotlin(version, routes, digest)
+    version, routes, digest, paths = load_validated_routes()
+    rendered = render_kotlin(version, routes, digest, paths)
 
     if args.check:
         if not args.output.exists():

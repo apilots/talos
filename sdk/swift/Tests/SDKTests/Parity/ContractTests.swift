@@ -53,7 +53,7 @@ private func contract<T: Decodable>(_ name: String, as type: T.Type) throws -> T
         let wire, verb, path, mode, scope: String
     }
     let rows = try contract("gateway-http", as: [Row].self)
-    #expect(rows.count == 106)
+    #expect(Set(rows.map(\.wire)).count == rows.count)
     #expect(rows.contains { $0.wire == "session/sideChat" && $0.verb == "POST" && $0.path == "/v1/sessions/{sessionId}/side-chat" })
     let http = HTTPClient().scoped(token: "fixture", userID: "owner", nodeID: "mac")
     for row in rows {

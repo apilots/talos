@@ -25,6 +25,9 @@ macro_rules! impl_app_server_gateway_client {
                 &mut self,
                 request: AuthLogoutRequest,
             ) -> TalosResult<AuthLogoutResponse> {
+                if let Some(http) = &self.computer_http {
+                    http.tasks.shutdown().await;
+                }
                 let response = self.request_typed("auth/logout", request).await?;
                 self.actor_credentials = None;
                 Ok(response)

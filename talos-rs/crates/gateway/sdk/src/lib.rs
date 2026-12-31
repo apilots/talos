@@ -1,7 +1,6 @@
 //! Talos Rust SDK facade.
 //!
-//! The SDK exposes the local JSON-RPC stdio client used by CLI, TUI, Desktop,
-//! and protocol integration tests.
+//! Clients can use local JSON-RPC stdio or connect to a remote HTTP Gateway.
 
 #![recursion_limit = "512"]
 
@@ -36,8 +35,9 @@ pub use talos_types::swarm::{
 };
 
 pub use app_server::{
-    AppServerClient, AppServerClientConfig, AppServerOwnership, FilePreviewByteRange,
-    FilePreviewResourceResponse,
+    AppServerClient, AppServerClientConfig, AppServerOwnership, DesktopStream,
+    FilePreviewByteRange, FilePreviewResourceResponse, GatewayHealth, GatewayLoginClient,
+    McpOAuthCallback,
 };
 pub use contract::{
     AutomationChangeStream, GatewayClient, MessageQueueChangeStream, TimelineEventStream,
@@ -145,7 +145,7 @@ pub use talos_types::{
     PluginSourceRefreshResponse, PluginSourceRemoveRequest, PluginSourceRemoveResponse,
     PluginStatus, PluginUninstallRequest, PluginUninstallResponse, PluginUpdateConflictPolicy,
     PluginUpdateRequest, PluginUpdateResponse, RenameComputerRequest, RotateCredentialRequest,
-    SetComputerStatusRequest, SkillPlugin,
+    SetComputerStatusRequest, SkillPlugin, LOCAL_COMPUTER_ID,
 };
 pub use talos_types::{
     ExternalPermissionOption, ExternalPermissionOptionKind, ExternalPermissionParams,
@@ -185,8 +185,9 @@ pub use talos_types::{
 };
 
 pub use talos_types::{
-    BrowserControlState, BrowserDisplayCapability, BrowserOperation, BrowserReadiness,
-    BrowserRequest, BrowserSnapshot, BrowserTarget, DesktopOpenRequest, DesktopViewGrant,
+    BrowserControlState, BrowserDisplayCapability, BrowserInputMode, BrowserOperation,
+    BrowserReadiness, BrowserRequest, BrowserSnapshot, BrowserTarget, DesktopOpenRequest,
+    DesktopViewGrant,
 };
 
 pub use talos_agent_api::trajectory;

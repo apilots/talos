@@ -99,7 +99,9 @@ fn http_route_spec(
     wire: &str,
     target: &str,
 ) -> Option<(&'static str, String, &'static str, &'static str)> {
-    let scope = if matches!(target, "opt_node_id" | "req_node_id") {
+    let scope = if wire.starts_with("computer/") || matches!(wire, "auth/logout" | "user/current") {
+        "root"
+    } else if matches!(target, "opt_node_id" | "req_node_id") {
         "computer"
     } else {
         "none"

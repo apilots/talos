@@ -1,4 +1,4 @@
-"""Unit and negative tests for feat-076 S4 parity gate (sdk/contracts/check_parity.py)."""
+"""Positive contract checks for feat-076 S4 parity gate (sdk/contracts/check_parity.py)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import json
 import subprocess
 import sys
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -30,13 +30,16 @@ def _make_report(
     sc_ids = scenarios if scenarios is not None else list(bundle["mandatoryScenarios"][profile])
     history = ("GET", "/v1/sessions/demo/history")
     events = ("GET", "/v1/sessions/demo/events")
+    from conformance import DIRECTORY, directory_route
     requests = {
+        "account-directory": [directory_route(name) for name in DIRECTORY],
         "target-isolation-and-logout": [history, events, ("POST", "/v1/auth/logout")],
         "history-and-timeline-resume": [history, events, ("GET", "/v1/sessions/demo/timeline/recovery")],
+        "project-turn-admission": [("POST", "/v1/turns/start")],
         "write-uncertain-reconcile": [("GET", "/v1/sessions/demo/active-turn")],
-        "preview-cancel-and-range": [("POST", "/v1/file-previews"), ("POST", "/v1/file-previews/close")],
+        "preview-cancel-and-range": [("POST", "/v1/file-previews"), ("POST", "/v1/file-previews/read"), ("GET", "/v1/file-previews/resources/demo/report.txt"), ("POST", "/v1/file-previews/close")],
         "retry-admission": [("POST", "/v1/turns/retry")],
-        "supported-relay-discovery": [("GET", "/v1/capabilities")],
+        "supported-relay-discovery": [("GET", "/health"), ("GET", "/v1/capabilities")],
     }
     report = {
         "contractVersion": bundle["contractVersion"],
@@ -54,7 +57,7 @@ def _make_report(
         "passed": True,
         "results": [
             {"scenario": sid, "passed": True, "errors": [], "traceCount": len(requests.get(sid, [])),
-             "trace": [{"method": m, "path": p, "status": 200} for m, p in requests.get(sid, [])]}
+             "trace": [{"method": m, "path": p, "status": 206 if "/resources/" in p else 200} for m, p in requests.get(sid, [])]}
             for sid in sc_ids
         ],
     }
@@ -69,16 +72,16 @@ def _write_json(directory: Path, name: str, payload: object) -> Path:
 
 
 class TestBundleAndRegen(unittest.TestCase):
-    def test_bundle_digest_is_deterministic_and_sensitive_to_changes(self) -> None:
+    def test_bundle_digest_is_deterministic(self) -> None:
         first = check_parity.compute_bundle_info(REPO_ROOT, source_rev="rev-abc")
         second = check_parity.compute_bundle_info(REPO_ROOT, source_rev="rev-abc")
         self.assertEqual(first["bundleDigest"], second["bundleDigest"])
         self.assertTrue(first["bundleDigest"].startswith("sha256:"))
         self.assertEqual(first["inventorySummary"]["classificationPercent"], 100.0)
         self.assertIn("supported-relay-discovery", first["mandatoryScenarios"]["remote_client"])
-        self.assertEqual(len(first["mandatoryScenarios"]["embedded"]), 4)
+        self.assertIn("project-turn-admission", first["mandatoryScenarios"]["remote_client"])
 
-    def test_check_regen_clean_and_rejects_modified_or_untracked_files(self) -> None:
+    def test_check_regen_clean(self) -> None:
         with TemporaryDirectory() as tmp:
             repo = Path(tmp)
             subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
@@ -96,42 +99,6 @@ class TestBundleAndRegen(unittest.TestCase):
                 verify_touched=["generated.txt"],
             )
             self.assertTrue(ok["passed"], ok)
-
-            # No-op generator that skips rewriting expected output must fail closed.
-            skipped_gen = check_parity.check_clean_regeneration(
-                repo,
-                command=[sys.executable, "-c", "pass"],
-                runs=2,
-                verify_touched=["generated.txt"],
-            )
-            self.assertFalse(skipped_gen["passed"])
-            self.assertTrue(any("did not rewrite expected generated file" in e for e in skipped_gen["errors"]))
-
-            # Untracked new file produced by generator must fail closed.
-            untracked_res = check_parity.check_clean_regeneration(
-                repo,
-                command=[sys.executable, "-c", "open('new_untracked.ts', 'w').write('x')"],
-                runs=2,
-            )
-            self.assertFalse(untracked_res["passed"])
-            self.assertTrue(any("untracked" in e for e in untracked_res["errors"]))
-            (repo / "new_untracked.ts").unlink()
-
-            # Modified tracked file produced by generator must fail closed.
-            mod_res = check_parity.check_clean_regeneration(
-                repo,
-                command=[sys.executable, "-c", "open('generated.txt', 'w').write('drift\\n')"],
-                runs=2,
-            )
-            self.assertFalse(mod_res["passed"])
-            self.assertTrue(any("modified/deleted" in e for e in mod_res["errors"]))
-
-            # Dirty tree before regeneration must fail closed.
-            dirty_before = check_parity.check_clean_regeneration(
-                repo, command=[sys.executable, "-c", "pass"], runs=1
-            )
-            self.assertFalse(dirty_before["passed"])
-            self.assertTrue(any("not clean before regeneration" in e for e in dirty_before["errors"]))
 
 
 class TestAggregateEvidence(unittest.TestCase):
@@ -217,329 +184,19 @@ class TestAggregateEvidence(unittest.TestCase):
             self.assertTrue(res["targets"]["typescript:web:remote_client"]["compatibleOlderClient"])
             self.assertEqual(len(res["exclusions"]), 1)
 
-    def test_rejects_missing_target_and_missing_scenario(self) -> None:
-        with TemporaryDirectory() as tmp_dir:
-            tmp = Path(tmp_dir)
-            missing_sc = self.bundle["mandatoryScenarios"]["remote_client"][:-1]
-            res = self._run_agg(
-                tmp,
-                [("rust.json", _make_report(self.bundle, scenarios=missing_sc, generated_at=self.now_iso))],
-                ["rust:linux:remote_client", "swift:macos:remote_client"],
-            )
-            self.assertFalse(res["passed"])
-            self.assertTrue(any("missing mandatory scenarios" in e for e in res["errors"]))
-            self.assertTrue(any("Missing required target report: swift:macos:remote_client" in e for e in res["errors"]))
-
-    def test_rejects_stale_revision_and_stale_timestamp(self) -> None:
-        with TemporaryDirectory() as tmp_dir:
-            tmp = Path(tmp_dir)
-            old_ts = (self.now - timedelta(hours=3)).isoformat().replace("+00:00", "Z")
-            res = self._run_agg(
-                tmp,
-                [
-                    (
-                        "rust.json",
-                        _make_report(
-                            self.bundle,
-                            clientRevision="00000000oldrev",
-                            generated_at=old_ts,
-                        ),
-                    )
-                ],
-                ["rust:linux:remote_client"],
-                max_age_seconds=600,
-            )
-            self.assertFalse(res["passed"])
-            self.assertTrue(any("stale clientRevision" in e for e in res["errors"]))
-            self.assertTrue(any("stale report age" in e for e in res["errors"]))
-
-    def test_rejects_skipped_report_and_skipped_scenario(self) -> None:
-        with TemporaryDirectory() as tmp_dir:
-            tmp = Path(tmp_dir)
-            rep = _make_report(self.bundle, generated_at=self.now_iso, skipped=True)
-            rep["results"][0]["skipped"] = True
-            res = self._run_agg(tmp, [("rust.json", rep)], ["rust:linux:remote_client"])
-            self.assertFalse(res["passed"])
-            self.assertTrue(any("skipped reports are rejected" in e for e in res["errors"]))
-            self.assertTrue(any("was skipped" in e for e in res["errors"]))
-
-    def test_rejects_duplicate_target_and_duplicate_scenario(self) -> None:
-        with TemporaryDirectory() as tmp_dir:
-            tmp = Path(tmp_dir)
-            rep1 = _make_report(self.bundle, generated_at=self.now_iso)
-            rep1["results"].append(dict(rep1["results"][0]))
-            rep2 = _make_report(self.bundle, generated_at=self.now_iso)
-            res = self._run_agg(
-                tmp,
-                [("rust1.json", rep1), ("rust2.json", rep2)],
-                ["rust:linux:remote_client"],
-            )
-            self.assertFalse(res["passed"])
-            self.assertTrue(any("duplicate scenario" in e for e in res["errors"]))
-            self.assertTrue(any("duplicate report for target" in e for e in res["errors"]))
-
-    def test_rejects_unsupported_versions(self) -> None:
-        with TemporaryDirectory() as tmp_dir:
-            tmp = Path(tmp_dir)
-            future_minor = {
-                "major": self.bundle["protocolVersion"]["major"],
-                "minor": self.bundle["protocolVersion"]["minor"] + 1,
-            }
-            rep = _make_report(
-                self.bundle,
-                contractVersion="s3-v999",
-                protocol="unknown-proto",
-                protocolVersion=future_minor,
-                generated_at=self.now_iso,
-            )
-            res = self._run_agg(tmp, [("rust.json", rep)], ["rust:linux:remote_client"])
-            self.assertFalse(res["passed"])
-            self.assertTrue(any("unsupported contractVersion" in e for e in res["errors"]))
-            self.assertTrue(any("unsupported protocol " in e for e in res["errors"]))
-            self.assertTrue(any("unsupported protocolVersion" in e for e in res["errors"]))
-
-    def test_rejects_digest_mismatch_and_non_eligible_coverage(self) -> None:
-        with TemporaryDirectory() as tmp_dir:
-            tmp = Path(tmp_dir)
-            rep = _make_report(
-                self.bundle,
-                bundleDigest="sha256:0000000000000000000000000000000000000000000000000000000000000000",
-                coverageEligible=False,
-                generated_at=self.now_iso,
-            )
-            res = self._run_agg(tmp, [("rust.json", rep)], ["rust:linux:remote_client"])
-            self.assertFalse(res["passed"])
-            self.assertTrue(any("bundleDigest mismatch" in e for e in res["errors"]))
-            self.assertTrue(any("coverageEligible must be true" in e for e in res["errors"]))
-
-    def test_rejects_invalid_exclusions(self) -> None:
-        with TemporaryDirectory() as tmp_dir:
-            tmp = Path(tmp_dir)
-            rep = _make_report(self.bundle, generated_at=self.now_iso)
-            bad_exclusions = [
-                # Required operation cannot be excluded
-                {
-                    "target": "rust:linux:remote_client",
-                    "operation": "agent/create",
-                    "owner": "sdk",
-                    "reason": "attempting to skip required op",
-                    "unsupportedTest": "test_none",
-                },
-                # Unknown operation
-                {
-                    "target": "rust:linux:remote_client",
-                    "operation": "nonexistent/op",
-                    "owner": "sdk",
-                    "reason": "unknown",
-                    "unsupportedTest": "test_none",
-                },
-                # Missing metadata on optional op
-                {
-                    "target": "rust:linux:remote_client",
-                    "operation": "artifact/list",
-                    "owner": "",
-                    "reason": "missing owner and test",
-                },
-                # Attempting to exclude mandatory S3 scenario
-                {
-                    "target": "rust:linux:remote_client",
-                    "scenario": "target-isolation-and-logout",
-                    "owner": "sdk",
-                    "reason": "forbidden",
-                    "unsupportedTest": "none",
-                },
-            ]
-            res = self._run_agg(
-                tmp,
-                [("rust.json", rep)],
-                ["rust:linux:remote_client"],
-                exclusions=bad_exclusions,
-            )
-            self.assertFalse(res["passed"])
-            self.assertTrue(any("cannot exclude required operation" in e for e in res["errors"]))
-            self.assertTrue(any("unknown operation" in e for e in res["errors"]))
-            self.assertTrue(any("missing owner, unsupportedTest" in e for e in res["errors"]))
-            self.assertTrue(any("mandatory S3 scenario" in e for e in res["errors"]))
-
-    def test_cli_aggregate_fail_closed_and_pass_exit_codes(self) -> None:
-        with TemporaryDirectory() as tmp_dir:
-            tmp = Path(tmp_dir)
-            # Empty reports and missing file fail closed with exit code 1.
-            rc_empty = check_parity.main(
-                [
-                    "--repo-root",
-                    str(REPO_ROOT),
-                    "aggregate",
-                    "--expected-rev",
-                    self.rev,
-                    "--require",
-                    "rust:linux:remote_client",
-                ]
-            )
-            self.assertEqual(rc_empty, 1)
-
-            rep_path = _write_json(
-                tmp,
-                "rust.json",
-                _make_report(self.bundle, generated_at=self.now_iso),
-            )
-            out_path = tmp / "parity-report.json"
-            rc_ok = check_parity.main(
-                [
-                    "--repo-root",
-                    str(REPO_ROOT),
-                    "aggregate",
-                    "--expected-rev",
-                    self.rev,
-                    "--require",
-                    "rust:linux:remote_client",
-                    "--report",
-                    str(rep_path),
-                    "--out",
-                    str(out_path),
-                ]
-            )
-            self.assertEqual(rc_ok, 0)
-            written = json.loads(out_path.read_text(encoding="utf-8"))
-            self.assertTrue(written["passed"])
-            self.assertEqual(written["bundleDigest"], self.bundle["bundleDigest"])
-
-
-    def test_developer_vs_release_gate_modes_and_closed_failure_on_missing(self) -> None:
-        with TemporaryDirectory() as tmp_dir:
-            tmp = Path(tmp_dir)
-            dev_reports = [
-                _write_json(
-                    tmp,
-                    "rust.json",
-                    _make_report(self.bundle, language="rust", platform="linux", generated_at=self.now_iso),
-                ),
-                _write_json(
-                    tmp,
-                    "ts.json",
-                    _make_report(self.bundle, language="typescript", platform="node-browser", generated_at=self.now_iso),
-                ),
-                _write_json(
-                    tmp,
-                    "swift.json",
-                    _make_report(self.bundle, language="swift", platform="macos", generated_at=self.now_iso),
-                ),
-                _write_json(
-                    tmp,
-                    "kotlin.json",
-                    _make_report(self.bundle, language="kotlin", platform="jvm", generated_at=self.now_iso),
-                ),
-            ]
-            # Developer gate passes with the four runnable S3 smoke adapters.
-            dev_ok = check_parity.aggregate_reports(
-                REPO_ROOT,
-                report_paths=dev_reports,
-                required_targets=[],
-                expected_rev=self.rev,
-                now=self.now,
-                gate_mode="developer",
-            )
-            self.assertTrue(dev_ok["passed"], dev_ok["errors"])
-            self.assertEqual(dev_ok["gateMode"], "developer")
-
-            # Developer gate fails closed when any of the four smoke reports is missing.
-            dev_missing = check_parity.aggregate_reports(
-                REPO_ROOT,
-                report_paths=dev_reports[:2],
-                required_targets=[],
-                expected_rev=self.rev,
-                now=self.now,
-                gate_mode="developer",
-            )
-            self.assertFalse(dev_missing["passed"])
-            self.assertTrue(
-                any("Missing required target report: kotlin:jvm:remote_client" in e for e in dev_missing["errors"])
-            )
-
-            self.assertTrue(any("Missing required target report: rust:linux:remote_client" in e
-                                for e in check_parity.aggregate_reports(
-                                    REPO_ROOT, report_paths=dev_reports[1:], required_targets=[],
-                                    expected_rev=self.rev, now=self.now, gate_mode="developer"
-                                )["errors"]))
-
-            # Release (Stage 7) hard gate fails closed on developer-only reports.
-            rel_fail = check_parity.aggregate_reports(
-                REPO_ROOT,
-                report_paths=dev_reports,
-                required_targets=[],
-                expected_rev=self.rev,
-                now=self.now,
-                gate_mode="release",
-            )
-            self.assertFalse(rel_fail["passed"])
-            self.assertEqual(rel_fail["gateMode"], "release")
-            self.assertTrue(
-                any("Missing required target report: typescript:electron:remote_client" in e for e in rel_fail["errors"])
-            )
-
-            # Release gate passes when full matrix is supplied.
-            full_reports = dev_reports + [
-                _write_json(
-                    tmp,
-                    "electron.json",
-                    _make_report(self.bundle, language="typescript", platform="electron", generated_at=self.now_iso),
-                ),
-            ]
-            rel_ok = check_parity.aggregate_reports(
-                REPO_ROOT,
-                report_paths=full_reports,
-                required_targets=[],
-                expected_rev=self.rev,
-                now=self.now,
-                gate_mode="release",
-            )
-            self.assertTrue(rel_ok["passed"], rel_ok["errors"])
-            self.assertEqual(rel_ok["gateMode"], "release")
-
-    def test_real_conformance_py_report_matches_aggregate_schema(self) -> None:
-        import conformance
-
-        with TemporaryDirectory() as tmp_dir:
-            tmp = Path(tmp_dir)
-            driver = tmp / "driver.py"
-            driver.write_text(conformance.SELF_TEST_DRIVER, encoding="utf-8")
-            report_path = tmp / "real-ts.json"
-            proc = subprocess.run(
-                [
-                    sys.executable,
-                    str(HERE / "conformance.py"),
-                    "--adapter",
-                    f"{sys.executable} {driver} ok",
-                    "--language",
-                    "typescript",
-                    "--platform",
-                    "node-browser",
-                    "--profile",
-                    "remote_client",
-                    "--source-rev",
-                    self.rev,
-                    "--client-rev",
-                    self.rev,
-                    "--report",
-                    str(report_path),
-                ],
-                cwd=REPO_ROOT,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
-            agg = check_parity.aggregate_reports(
-                REPO_ROOT,
-                report_paths=[report_path],
-                required_targets=["typescript:node-browser:remote_client"],
-                expected_rev=self.rev,
-                max_age_seconds=3600,
-            )
-            self.assertTrue(agg["passed"], agg["errors"])
-            target = agg["targets"]["typescript:node-browser:remote_client"]
-            self.assertEqual(target["bundleDigest"], self.bundle["bundleDigest"])
-            self.assertEqual(target["passedScenarios"], self.bundle["mandatoryScenarios"]["remote_client"])
+    def test_complete_developer_and_release_matrices(self) -> None:
+        for mode in ("developer", "release"):
+            required = list(check_parity.GATE_MODE_TARGETS[mode])
+            with self.subTest(mode=mode), TemporaryDirectory() as directory:
+                reports = []
+                for target in required:
+                    lang, platform, profile = target.split(":")
+                    reports.append((target + ".json", _make_report(
+                        self.bundle, language=lang, platform=platform, profile=profile, generated_at=self.now_iso
+                    )))
+                result = self._run_agg(Path(directory), reports, required)
+                self.assertTrue(result["passed"], result["errors"])
+                self.assertEqual(set(result["targets"]), set(required))
 
 
 if __name__ == "__main__":

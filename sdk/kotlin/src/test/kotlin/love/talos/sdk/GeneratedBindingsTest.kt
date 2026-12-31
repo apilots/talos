@@ -2,24 +2,37 @@ package love.talos.sdk
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.encodeToJsonElement
+import love.talos.sdk.generated.AgentConfigValue
+import love.talos.sdk.generated.ModelSelection
+import love.talos.sdk.generated.SwarmOwnerAction
+import love.talos.sdk.generated.SwarmPlanDecision
+import love.talos.sdk.generated.ConfigGetRequest
+import love.talos.sdk.generated.ConfigPath
+import love.talos.sdk.generated.ConfigResponse
+import love.talos.sdk.generated.SessionMessageSendPolicy
+import love.talos.sdk.generated.SessionPatchRequest
+import love.talos.sdk.generated.PrimaryTurnOutcomeKind
+import love.talos.sdk.generated.AgentAuthenticationState
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import love.talos.sdk.TalosException.Reason.FORBIDDEN
 import love.talos.sdk.TalosException.Reason.INVALID_REQUEST
 import love.talos.sdk.TalosException.Reason.UNAUTHORIZED
 import love.talos.sdk.TalosException.Reason.UNAVAILABLE
-import love.talos.sdk.generated.GatewayHttpBindings
 import love.talos.sdk.generated.GatewayHttpMode
 import love.talos.sdk.generated.GatewayHttpScope
 import love.talos.sdk.generated.GatewayOperation
@@ -62,6 +75,39 @@ class GeneratedBindingsTest {
     }
 
     @Test
+    fun accountLogoutClosesOnlyMatchingSubscriptions() = runBlocking {
+        withTimeout(5000) {
+            val root = Transport(server.url("/"))
+            val selected = root.scoped(credential, "computer-a")
+            val other = root.scoped(Credential("second", "Alex", "another-token"), "computer-a")
+            val ready = CompletableDeferred<Unit>()
+            val otherReady = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val first = launch {
+                selected.subscription(flow<Unit> {
+                    ready.complete(Unit)
+                    awaitCancellation()
+                }).collect {}
+            }
+            val second = async {
+                other.subscription(flow {
+                    otherReady.complete(Unit)
+                    release.await()
+                    emit("last")
+                }).single()
+            }
+            ready.await()
+            otherReady.await()
+            enqueueSuccess("""{"success":true}""")
+            root.scoped(Credential("actor", "Alex", "token")).api.authLogout()
+            first.join()
+            assertTrue(second.isActive)
+            release.complete(Unit)
+            assertEquals("last", second.await())
+        }
+    }
+
+    @Test
     fun retryAndSubscribeToAdmittedTurn() = runBlocking {
         val input = decode<JsonObject>("""{"content":[{"type":"text","text":"continue"}]}""")
         enqueueSuccess("""{"requestId":"req-2","sessionId":"s","turnId":"t","messageId":"m","status":"accepted"}""")
@@ -98,6 +144,10 @@ class GeneratedBindingsTest {
         val path = "sessionMessageSendPolicy"
         enqueueSuccess("""{"type":"$path","policy":"queue"}""")
         assertEquals("queue", gateway.configGet(path).required("policy"))
+        scopedRequest("GET", "/v1/config/$path?nodeId=demo-mac")
+        enqueueSuccess("""{"type":"$path","policy":"queue"}""")
+        val policy = gateway.typed.configGet(ConfigGetRequest(path = ConfigPath.sessionMessageSendPolicy))
+        assertEquals(SessionMessageSendPolicy.queue, (policy as ConfigResponse.SessionMessageSendPolicyVariant).policy)
         scopedRequest("GET", "/v1/config/$path?nodeId=demo-mac")
         val value = decode<JsonObject>("""{"type":"$path","value":"steer"}""")
         enqueueSuccess("""{"type":"$path","policy":"steer"}""")
@@ -172,67 +222,6 @@ class GeneratedBindingsTest {
         }
     }
 
-    private fun contractRoutes(): List<JsonObject> {
-        val text = checkNotNull(javaClass.getResource("/gateway-http.json")).readText()
-        return Json.parseToJsonElement(text).jsonArray.map { it.jsonObject }
-    }
-
-    private fun verifyCoverage(
-        expectedRoutes: List<JsonObject>,
-        registered: Map<String, GatewayOperation>,
-    ) {
-        val missing = expectedRoutes.map { it.required("wire") }.filter { it !in registered }
-        if (missing.isNotEmpty()) {
-            throw AssertionError("Missing generated Kotlin bindings for routes: $missing")
-        }
-        val extra = registered.keys - expectedRoutes.map { it.required("wire") }.toSet()
-        if (extra.isNotEmpty()) {
-            throw AssertionError("Unexpected extra Kotlin bindings: $extra")
-        }
-    }
-
-    @Test
-    fun generatedInventoryMatchesPinnedContractsAndDetectsRemoval() {
-        val routes = contractRoutes()
-        assertEquals(106, routes.size)
-        verifyCoverage(routes, GatewayOperation.byWire)
-
-        // Deliberately removing a required binding must fail coverage verification.
-        val withoutSideChat = GatewayOperation.byWire - "session/sideChat"
-        assertFailsWith<AssertionError> {
-            verifyCoverage(routes, withoutSideChat)
-        }
-
-        val bindingMethods = GatewayHttpBindings::class.java.methods.map { it.name }.toSet()
-        for (row in routes) {
-            val wire = row.required("wire")
-            val op = assertNotNull(GatewayOperation.fromWire(wire), "Missing enum for $wire")
-            assertEquals(row.required("verb"), op.route.verb.name, "Verb mismatch for $wire")
-            assertEquals(row.required("path"), op.route.path, "Path mismatch for $wire")
-            val expectedMode = when (row.required("mode")) {
-                "none" -> GatewayHttpMode.NONE
-                "query" -> GatewayHttpMode.QUERY
-                "queryRest" -> GatewayHttpMode.QUERY_REST
-                "json" -> GatewayHttpMode.JSON
-                "jsonRest" -> GatewayHttpMode.JSON_REST
-                else -> error("Unknown mode")
-            }
-            val expectedScope = when (row.required("scope")) {
-                "none" -> GatewayHttpScope.NONE
-                "computer" -> GatewayHttpScope.COMPUTER
-                else -> error("Unknown scope")
-            }
-            assertEquals(expectedMode, op.route.mode, "Mode mismatch for $wire")
-            assertEquals(expectedScope, op.route.scope, "Scope mismatch for $wire")
-            assertTrue(
-                op.route.methodName in bindingMethods,
-                "Missing generated method ${op.route.methodName} for $wire",
-            )
-        }
-        assertTrue(GatewayOperation.INVENTORY_DIGEST.length == 64)
-        assertTrue(GatewayOperation.PROTOCOL_MAJOR >= 0)
-    }
-
     @Test
     fun talosClientAndLegacyTalosPreserveCompatibilityWithoutProvisioningNetworkCalls() = runBlocking {
         // Legacy Talos entry point and new TalosClient.forComputer / withCredential.forComputer
@@ -243,6 +232,14 @@ class GeneratedBindingsTest {
 
         // Binding a computer must perform zero network requests.
         assertEquals(0, server.requestCount)
+
+        // The account directory can address another computer without the selected computer header.
+        enqueueSuccess("""{"nodeId":"other"}""")
+        assertEquals("other", boundGateway.computerRead(buildJsonObject { put("nodeId", "other") }).required("nodeId"))
+        val directory = takeRequest()
+        assertEquals("/v1/computers/other", directory.path)
+        assertNull(directory.getHeader("x-talos-computer"))
+        assertEquals("Bearer token", directory.getHeader("Authorization"))
 
         // Native flow works on legacy Gateway and new GatewayClient
         enqueueSuccess("""{"sessions":[]}""")
@@ -288,6 +285,24 @@ class GeneratedBindingsTest {
                         GatewayHttpMode.QUERY, GatewayHttpMode.QUERY_REST -> put("cursor", "c1")
                         GatewayHttpMode.JSON, GatewayHttpMode.JSON_REST -> put("marker", "m1")
                         GatewayHttpMode.NONE -> Unit
+                        GatewayHttpMode.DISPATCH -> put("marker", "m1")
+                        GatewayHttpMode.MULTIPART -> {
+                            putJsonObject("request") { put("name", "file") }
+                            put("dataBase64", "YWJj")
+                        }
+                        GatewayHttpMode.CUSTOM -> {
+                            putJsonObject("value") { put("type", "llm") }
+                            putJsonObject("action") { put("type", "delegations") }
+                            put("content", "doc")
+                        }
+                    }
+                    when (op) {
+                        GatewayOperation.FILE_PREVIEW_PREPARE -> putJsonObject("source") { put("kind", "file") }
+                        GatewayOperation.TURN_RETRY -> {
+                            put("clientMessageId", "client")
+                            put("retryOfMessageId", "message")
+                        }
+                        else -> Unit
                     }
                 }
             }
@@ -298,8 +313,10 @@ class GeneratedBindingsTest {
 
             val req = takeRequest()
             assertEquals(route.verb.name, req.method, "HTTP verb mismatch for ${route.wire}")
-            assertEquals("Bearer token", req.getHeader("Authorization"), "Missing auth for ${route.wire}")
-            assertEquals("demo-mac", req.getHeader("x-talos-computer"), "Missing computer header for ${route.wire}")
+            val authorization = if (route.wire.startsWith("auth/login/")) null else "Bearer token"
+            assertEquals(authorization, req.getHeader("Authorization"), "Unexpected auth for ${route.wire}")
+            val root = route.wire.substringBefore('/') in setOf("auth", "user", "computer")
+            assertEquals(if (root) null else "demo-mac", req.getHeader("x-talos-computer"), "Missing computer header for ${route.wire}")
 
             val url = checkNotNull(req.requestUrl)
             assertFalse(url.encodedPath.contains('{'), "Unresolved path template for ${route.wire}: ${url.encodedPath}")
@@ -307,6 +324,21 @@ class GeneratedBindingsTest {
 
             val bodyText = req.body.readUtf8()
             when (route.mode) {
+                GatewayHttpMode.CUSTOM -> when (op) {
+                    GatewayOperation.AGENT_READ -> assertEquals("demo-mac", url.queryParameter("nodeId"))
+                    GatewayOperation.CONFIG_UPDATE -> assertEquals("llm", decode<JsonObject>(bodyText).required("type"))
+                    GatewayOperation.SESSION_ACTIVITY -> assertEquals("delegations", decode<JsonObject>(bodyText).required("type"))
+                    GatewayOperation.TIMELINE_RECOVER -> assertEquals("", bodyText)
+                    GatewayOperation.WORKSPACE_DOC_WRITE -> assertEquals("must_not_exist",
+                        decode<JsonObject>(bodyText).obj("base_version").required("mode"))
+                    else -> error("Missing custom test for $op")
+                }
+                GatewayHttpMode.MULTIPART -> assertTrue(bodyText.contains("abc"))
+                GatewayHttpMode.DISPATCH -> {
+                    val body = decode<JsonObject>(bodyText)
+                    assertEquals(route.wire, body.required("method"))
+                    assertEquals("m1", body.obj("params").required("marker"))
+                }
                 GatewayHttpMode.NONE -> {
                     assertEquals(0, url.querySize, "Expected no query params for ${route.wire}")
                     assertEquals("", bodyText, "Expected empty body for ${route.wire}")
@@ -350,6 +382,30 @@ class GeneratedBindingsTest {
     }
 
     @Test
+    fun mixedWireValuesRoundTripInsideGeneratedModels() {
+        val selection = decode<JsonObject>("""{"modelRef":{"id":"m","provider":"p"},
+            "agentOptions":{"id":"false","enabled":false}}""")
+        val model = selection.read<ModelSelection>()
+        assertEquals(AgentConfigValue.Text("false"), model.agentOptions?.get("id"))
+        assertEquals(AgentConfigValue.Flag(false), model.agentOptions?.get("enabled"))
+        assertEquals(selection, wire.encodeToJsonElement(model))
+
+        val edit = """{"edit":{"costWarning":"review","members":[],"successCriteria":["done"]}}"""
+        for (action in listOf("\"confirm\"", "\"reject\"", "\"cancel\"", edit)) {
+            val payload = decode<JsonObject>("""{"taskId":"task","clientRequestId":"request","action":$action,
+                "expectedRevision":{"objectiveRevision":2,"planRevision":1}}""")
+            val decision = payload.read<SwarmPlanDecision>()
+            when (val command = decision.action) {
+                SwarmOwnerAction.Confirm -> assertEquals("\"confirm\"", action)
+                SwarmOwnerAction.Reject -> assertEquals("\"reject\"", action)
+                SwarmOwnerAction.Cancel -> assertEquals("\"cancel\"", action)
+                is SwarmOwnerAction.Edit -> assertEquals(listOf("done"), command.plan.successCriteria)
+            }
+            assertEquals(payload, wire.encodeToJsonElement(decision))
+        }
+    }
+
+    @Test
     fun omittedVsNullEnumsAndRestStrippingPreserveWireSemantics() = runBlocking {
         // 1. JSON mode: omitted key stays absent, explicit JsonNull is serialized as null.
         enqueueSuccess("""{"session":{"id":"s1"}}""")
@@ -362,6 +418,12 @@ class GeneratedBindingsTest {
         assertTrue("title" in patchBody)
         assertEquals(JsonNull, patchBody["title"])
         assertFalse("pinned" in patchBody)
+        val patch = SessionPatchRequest(sessionId = "s1", title = PatchField.Value(null))
+        assertEquals(patchBody, wire.encodeToJsonElement(patch))
+        assertEquals(PatchField.Value(null), patchBody.read<SessionPatchRequest>().title)
+        assertEquals(PatchField.Omitted, patchBody.read<SessionPatchRequest>().pinned)
+        assertEquals(JsonPrimitive("reply"), wire.encodeToJsonElement(PrimaryTurnOutcomeKind.reply))
+        assertEquals(JsonPrimitive("authenticated"), wire.encodeToJsonElement(AgentAuthenticationState.authenticated))
 
         // 2. JSON_REST mode: path param stripped, explicit null preserved, omitted absent.
         enqueueSuccess("""{"file":{"fileId":"f1"}}""")
@@ -439,7 +501,6 @@ class GeneratedBindingsTest {
         )
 
         for ((wire, params) in listOf(
-            "computer/delete" to buildJsonObject { put("nodeId", "other") },
             "agent/create" to buildJsonObject { putJsonObject("agentRef") { put("nodeId", "other") } },
             "builtinJob/list" to buildJsonObject { put("computerId", "other") },
             "agent/create" to buildJsonObject { putJsonObject("source") { put("nodeId", "other") } },

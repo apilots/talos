@@ -75,7 +75,7 @@ internal class ComputerQueue(private val http: Transport) : QueueGateway {
 
     private suspend fun queue(sessionId: String): List<Entry> {
         if (sessionId.isBlank()) fail(INVALID_REQUEST)
-        return http.post("v1/message-queue/list", buildJsonObject { put("sessionId", sessionId) }).entriesInQueue()
+        return http.api.messageQueueList(buildJsonObject { put("sessionId", sessionId) }).entriesInQueue()
     }
 
     override suspend fun queuedInputs(sessionId: String) = queue(sessionId).mapNotNull { it.user }
@@ -92,11 +92,11 @@ internal class ComputerQueue(private val http: Transport) : QueueGateway {
         currentCoroutineContext().ensureActive()
         when (action) {
             QueueAction.Recall -> {
-                val remaining = http.post("v1/message-queue/delete", target).entriesInQueue()
+                val remaining = http.api.messageQueueDelete(target).entriesInQueue()
                 if (remaining.any { it.id == input.id }) fail()
             }
             QueueAction.Start -> {
-                val ack = http.post("v1/message-queue/start", target)
+                val ack = http.api.messageQueueStart(target)
                 if (ack.required("sessionId") != sessionId || ack.required("status") !in listOf("accepted", "pending")) fail()
                 ack.required("turnId")
             }
@@ -117,7 +117,7 @@ internal class ComputerQueue(private val http: Transport) : QueueGateway {
                     for (part in parts) if (part.jsonObject.required("type") != "text") add(part)
                 }
                 if (content.isEmpty()) fail(INVALID_REQUEST)
-                http.post("v1/message-queue/update", buildJsonObject {
+                http.api.messageQueueUpdate(buildJsonObject {
                     put("sessionId", sessionId)
                     put("messageId", input.id)
                     putJsonObject("input") { put("content", content) }
@@ -127,7 +127,7 @@ internal class ComputerQueue(private val http: Transport) : QueueGateway {
                 val other = users.indexOf(action.neighbor)
                 if (other < 0 || kotlin.math.abs(index - other) != 1) fail(INVALID_REQUEST)
                 // Keep scheduled occurrences in their original slots.
-                http.post("v1/message-queue/reorder", buildJsonObject {
+                http.api.messageQueueReorder(buildJsonObject {
                     put("sessionId", sessionId)
                     putJsonArray("messageIds") {
                         for (row in rows) add(when (row.user) {
@@ -172,7 +172,7 @@ internal class ComputerQueue(private val http: Transport) : QueueGateway {
             if (route == FollowUpRoute.STEER) active.requireSteerable()
         }
         when (route) {
-            FollowUpRoute.QUEUE -> http.post("v1/message-queue/add", buildJsonObject {
+            FollowUpRoute.QUEUE -> http.api.messageQueueAdd(buildJsonObject {
                 put("sessionId", sessionId)
                 put("input", input)
             }).entriesInQueue()
@@ -186,7 +186,7 @@ internal class ComputerQueue(private val http: Transport) : QueueGateway {
     }
 
     private suspend fun activeTurn(sessionId: String, turnId: String): JsonObject {
-        val current = http.get("v1/sessions/${http.segment(sessionId)}/active-turn")
+        val current = http.api.sessionActiveTurn(queryParams("sessionId" to sessionId))
         val active = current["activeTurn"] as? JsonObject ?: fail(INVALID_REQUEST)
         if (active.obj("identity").read<Identity>().checked(sessionId) != turnId ||
             (active["messages"] as? JsonArray)?.map { (it as? JsonObject ?: fail()).read<WireMessage>() }?.compacting() == true) fail(INVALID_REQUEST)
@@ -201,7 +201,7 @@ internal class ComputerQueue(private val http: Transport) : QueueGateway {
 
     override suspend fun withdrawInput(sessionId: String, turnId: String, messageId: String, requestId: String): Withdrawal {
         if (listOf(sessionId, turnId, messageId, requestId).any { it.isBlank() }) fail(INVALID_REQUEST)
-        val ack = http.post("v1/turns/input/withdraw", buildJsonObject {
+        val ack = http.api.turnWithdrawInput(buildJsonObject {
             put("clientRequestId", requestId)
             putJsonObject("identity") {
                 put("sessionId", sessionId)
@@ -221,7 +221,7 @@ internal class ComputerQueue(private val http: Transport) : QueueGateway {
     }
 
     private suspend fun steer(sessionId: String, turnId: String, requestId: String, input: JsonObject) {
-        val ack = http.post("v1/turns/input", buildJsonObject {
+        val ack = http.api.turnInput(buildJsonObject {
             put("clientRequestId", requestId)
             putJsonObject("identity") {
                 put("sessionId", sessionId)
@@ -235,14 +235,12 @@ internal class ComputerQueue(private val http: Transport) : QueueGateway {
         if (input.string("type") == "queuedMessage" && id != input.required("messageId")) fail()
     }
 
-    private val query get() = mapOf("nodeId" to nodeId)
-
-    private suspend fun readPolicy() = http.get("v1/config/sessionMessageSendPolicy", query).policy()
+    private suspend fun readPolicy() = http.api.configGet(queryParams("path" to "sessionMessageSendPolicy")).policy()
 
     override suspend fun sessionMessageSendPolicy(): FollowUpRoute {
         // Only the account directory can establish ownership of the selected computer.
         if (!nodeId.validComponent()) fail(INVALID_REQUEST)
-        val computer = http.account().get("v1/computers/${http.segment(nodeId)}")
+        val computer = http.api.computerRead(queryParams("nodeId" to nodeId))
         if (computer.required("nodeId") != nodeId || computer.string("ownerUserId") != http.userId) fail(FORBIDDEN)
         if (computer["available"] != JsonPrimitive(true) || computer.required("status") != "enabled") fail(UNAVAILABLE)
         return readPolicy()
@@ -252,7 +250,7 @@ internal class ComputerQueue(private val http: Transport) : QueueGateway {
         val current = sessionMessageSendPolicy()
         if (previous != null && current != previous) fail(INVALID_REQUEST)
         if (current == route) return
-        val response = http.put("v1/config", query, buildJsonObject {
+        val response = ComputerRemote(http).configUpdate(buildJsonObject {
             put("type", "sessionMessageSendPolicy")
             put("value", route.name.lowercase())
         })
@@ -263,7 +261,7 @@ internal class ComputerQueue(private val http: Transport) : QueueGateway {
         if (provider.isBlank()) fail(INVALID_REQUEST)
         val requested = readPolicy()
         val supported = try {
-            val catalog = http.get("v1/models", query + ("providerKind" to provider))
+            val catalog = http.api.modelList(queryParams("nodeId" to nodeId, "providerKind" to provider))
             when (catalog["agentCapabilities"]) {
                 null, JsonNull -> provider == "kernel"
                 else -> when (catalog.obj("agentCapabilities")["dynamicInput"]) {

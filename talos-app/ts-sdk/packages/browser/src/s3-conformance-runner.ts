@@ -3,7 +3,7 @@ import { registerHooks } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import type { AppProtocol } from "./index";
+import type { AppProtocol, GatewayRpcMethodMap } from "./index";
 
 export interface S3ScenarioInput {
   targetComputer: string;
@@ -18,10 +18,12 @@ export interface S3ScenarioInput {
 export interface S3ScenarioResult {
   status: "ok" | "error";
   errorCode?: string;
+  directoryNodeId?: string;
   lateReplyDiscarded?: boolean;
   receivedEventIds?: string[];
   reconciledTurnId?: string | null;
   admittedTurnId?: string;
+  turnId?: string;
   writeUncertain?: boolean;
   previewClosed?: boolean;
   previewRangeBytes?: number;
@@ -55,7 +57,7 @@ export async function runS3Scenario(
   ensureBrowserEventSourceGlobals();
   const sdk = await import("./index");
 
-  let activeToken: string | null = input.bearerToken;
+  let activeToken: string | null = scenario === "account-directory" ? null : input.bearerToken;
   const client = sdk.createBrowserTalosClient({
     baseUrl: origin,
     getToken: () => activeToken,
@@ -63,64 +65,36 @@ export async function runS3Scenario(
   const scoped = client.forComputer(input.targetComputer);
 
   switch (scenario) {
+    case "account-directory": {
+      const params = <M extends keyof GatewayRpcMethodMap>(method: M) =>
+        input.casePayloads[method] as GatewayRpcMethodMap[M]["params"];
+      await scoped.auth.login.start(params("auth/login/start"));
+      await scoped.auth.login.status(params("auth/login/status"));
+      await scoped.auth.login.cancel(params("auth/login/cancel"));
+      activeToken = input.bearerToken;
+      await scoped.user.current();
+      await scoped.computers.local();
+      await scoped.computers.list(params("computer/list"));
+      await scoped.computers.create(params("computer/create"));
+      const computer = await scoped.computers.read(params("computer/read"));
+      await scoped.computers.rename(params("computer/rename"));
+      await scoped.computers.setStatus(params("computer/setStatus"));
+      await scoped.computers.rotateCredential(params("computer/rotateCredential"));
+      await scoped.computers.delete(params("computer/delete"));
+      return { status: "ok", directoryNodeId: computer.nodeId };
+    }
+
     case "target-isolation-and-logout": {
       await scoped.sessions.historyById(input.sessionId);
-      const scopeAbort = new AbortController();
-      let loggedOut = false;
       let receivedAfterLogout = false;
-      let firstEventSeen = false;
-      let logoutPromise: Promise<void> | undefined;
-
-      try {
-        await scoped.turns.events(
-          input.sessionId,
-          undefined,
-          () => {
-            if (loggedOut) {
-              receivedAfterLogout = true;
-              return;
-            }
-            if (!firstEventSeen) {
-              firstEventSeen = true;
-              loggedOut = true;
-              scopeAbort.abort();
-              logoutPromise = client.auth.logout().finally(() => {
-                activeToken = null;
-              });
-            }
-          },
-          scopeAbort.signal,
-        );
-      } catch (error) {
-        scopeAbort.abort();
-        if (logoutPromise) await logoutPromise;
-        return {
-          status: "error",
-          errorCode: classifyError(error, sdk),
-          lateReplyDiscarded: false,
-        };
-      }
-
-      if (!logoutPromise) {
-        scopeAbort.abort();
-        return {
-          status: "error",
-          errorCode: "missing_initial_event",
-          lateReplyDiscarded: false,
-        };
-      }
-
-      await logoutPromise;
+      let logout: Promise<void> | undefined;
+      await scoped.turns.events(input.sessionId, undefined, () => {
+        if (logout) receivedAfterLogout = true;
+        else logout = scoped.auth.logout().finally(() => { activeToken = null; });
+      });
+      if (!logout) return { status: "error", errorCode: "missing_initial_event" };
+      await logout;
       await delay(120);
-      // Confirm an already-aborted scope dispatches zero post-logout SSE requests.
-      await scoped.turns.events(
-        input.sessionId,
-        undefined,
-        () => {
-          receivedAfterLogout = true;
-        },
-        scopeAbort.signal,
-      );
       return {
         status: receivedAfterLogout ? "error" : "ok",
         ...(receivedAfterLogout ? { errorCode: "late_reply_delivered" } : {}),
@@ -175,6 +149,13 @@ export async function runS3Scenario(
         : { status: "error", errorCode: "invalid_admission" };
     }
 
+    case "project-turn-admission": {
+      const ack = await scoped.turns.start(input.casePayloads["project-first-turn"] as AppProtocol.StartTurnRequest);
+      return ack.status === "accepted" && ack.sessionId === input.sessionId
+        ? { status: "ok", turnId: ack.turnId }
+        : { status: "error", errorCode: "invalid_admission" };
+    }
+
     case "write-uncertain-reconcile": {
       const startRequest = input.casePayloads["project-first-turn"] as AppProtocol.StartTurnRequest;
       let writeUncertain = false;
@@ -212,39 +193,38 @@ export async function runS3Scenario(
     }
 
     case "preview-cancel-and-range": {
+      const marker = process.env.TALOS_S3_READ_STARTED;
+      if (!marker) return { status: "error", errorCode: "missing_read_marker" };
       const descriptor = await scoped.files.preview.prepare({
         source: { kind: "file", fileId: "demo-file" },
       });
       const readAbort = new AbortController();
-      const stream = await scoped.files.preview.stream(descriptor, descriptor.entryPath, readAbort.signal);
-      const iterator = stream.chunks[Symbol.asyncIterator]();
-      const first = await iterator.next();
-      if (first.done || !first.value) {
-        return { status: "error", errorCode: "missing_preview_chunk", previewClosed: false };
-      }
-      const inFlight = iterator.next();
-      await delay(50);
+      const resource = { previewId: descriptor.previewId, resourcePath: descriptor.entryPath, limit: 16 };
+      const first = await scoped.files.preview.readResource({ ...resource, offset: 0 });
+      const { data } = await scoped.files.preview.readBytes({ ...resource, offset: 0 });
+      const matches = first.byteLength === resource.limit && data.byteLength === resource.limit &&
+        first.every((byte, index) => byte === data[index]);
+      const inFlight = scoped.files.preview.readResource({ ...resource, offset: first.byteLength }, readAbort.signal)
+        .then(() => false, (error: unknown) => error instanceof Error && error.name === "AbortError");
+      const deadline = performance.now() + 1500;
+      while (!existsSync(marker) && performance.now() < deadline) await delay(5);
+      const started = existsSync(marker);
       readAbort.abort();
-      let aborted = false;
-      try {
-        await inFlight;
-      } catch {
-        aborted = true;
-      }
-      await iterator.return?.();
+      const aborted = await inFlight;
       const closed = await scoped.files.preview.close({ previewId: descriptor.previewId });
+      const passed = matches && started && aborted && closed.closed;
       return {
-        status: aborted && closed.closed ? "ok" : "error",
-        ...(aborted && closed.closed ? {} : { errorCode: "preview_cancel_failed" }),
+        status: passed ? "ok" : "error",
+        ...(passed ? {} : { errorCode: "preview_cancel_failed" }),
         previewClosed: closed.closed,
-        previewRangeBytes: first.value.byteLength,
+        previewRangeBytes: first.byteLength,
       };
     }
 
-    case "supported-relay-discovery":
-    case "unsupported-method-or-version": {
+    case "supported-relay-discovery": {
+      const health = await scoped.health();
       const capabilities = await client.capabilities.read();
-      if (!capabilities.relay) {
+      if (health.status !== "healthy" || !capabilities.relay) {
         return { status: "error", errorCode: "unsupported_capability" };
       }
       return { status: "ok" };

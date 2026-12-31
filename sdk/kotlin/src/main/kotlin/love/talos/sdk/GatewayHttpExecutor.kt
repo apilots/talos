@@ -1,15 +1,24 @@
 package love.talos.sdk
 
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.*
+import love.talos.sdk.generated.GatewayOperation.*
 import love.talos.sdk.TalosException.Reason.INVALID_REQUEST
 import love.talos.sdk.generated.GatewayHttpBindings
 import love.talos.sdk.generated.GatewayHttpMode
 import love.talos.sdk.generated.GatewayHttpScope
 import love.talos.sdk.generated.GatewayOperation
+
+internal fun Map<String, String?>.asParams() = JsonObject(mapValues { JsonPrimitive(it.value) })
+
+internal fun queryParams(vararg fields: Pair<String, String?>) = mapOf(*fields).asParams()
+
+internal fun sessionParams(id: String, passive: Boolean = false): JsonObject {
+    if (!id.validComponent()) fail(INVALID_REQUEST)
+    return buildJsonObject {
+        put("sessionId", id)
+        if (passive) put("passive", true)
+    }
+}
 
 private val PATH_PARAM_PATTERN = Regex("\\{([^}]+)}")
 
@@ -35,18 +44,25 @@ internal class GatewayHttpExecutor(
         if (route.nullParams && params != null && params.isNotEmpty()) {
             fail(INVALID_REQUEST)
         }
-        val payload = params ?: JsonObject(emptyMap())
-        // Check before stripping path parameters, including directory paths with no body.
-        http.nodeId?.let { owner ->
-            val targets = listOf(
-                payload["nodeId"], payload["computerId"],
-                (payload["agentRef"] as? JsonObject)?.get("nodeId"),
-                (payload["source"] as? JsonObject)?.get("nodeId"),
-            )
-            if (targets.any { it != null && it !is JsonNull && it != JsonPrimitive(owner) }) {
-                fail(INVALID_REQUEST)
+        val input = params ?: JsonObject(emptyMap())
+        val payload = when (operation) {
+            CONFIG_GET -> if ("path" in input) input else JsonObject(input + ("path" to JsonPrimitive("llm")))
+            FILE_PREVIEW_PREPARE -> {
+                val source = input.obj("source")
+                if (source.string("kind") == "file") buildJsonObject {
+                    input.forEach { (key, value) -> put(key, value) }
+                    put("source", scopedObject(source, GatewayHttpScope.COMPUTER))
+                } else input
             }
+            else -> input
         }
+        // Check before stripping path parameters, including directory paths with no body.
+        val target = when (operation) {
+            AUTH_LOGIN_START, AUTH_LOGIN_STATUS, AUTH_LOGIN_CANCEL -> http.anonymous()
+            else -> if (route.scope == GatewayHttpScope.ROOT) http.account() else http
+        }
+        target.validateTarget(payload)
+        if (operation == AUTH_LOGOUT) target.cancelSubscriptions()
         val pathKeys = linkedSetOf<String>()
         val resolvedPath = PATH_PARAM_PATTERN.replace(route.path.removePrefix("/")) { match ->
             val expr = match.groupValues[1]
@@ -58,22 +74,72 @@ internal class GatewayHttpExecutor(
         }
 
         val verb = route.verb.name
+        val key = when (operation) {
+            TURN_START -> payload.string("clientRequestId") ?: idempotencyKey ?: java.util.UUID.randomUUID().toString()
+            TURN_RETRY -> "retry_${payload.required("clientMessageId")}_${payload.required("retryOfMessageId")}"
+            else -> idempotencyKey
+        }
+        if (idempotencyKey != null && key != idempotencyKey) fail(INVALID_REQUEST)
+        if (operation == FILE_LIST) {
+            val fields = payload.filterKeys { it != "tags" && (it != "scope" || payload["scope"] is JsonPrimitive) }.toMutableMap()
+            (payload["scope"] as? JsonObject)?.let {
+                fields["scope"] = JsonPrimitive(it.required("type"))
+                it["projectId"]?.let { id -> fields["projectId"] = id }
+            }
+            val tags = (payload["tags"] as? JsonArray)?.map {
+                (it as? JsonPrimitive)?.takeIf { t -> t.isString }?.content ?: fail(INVALID_REQUEST)
+            }.orEmpty()
+            return target.get(resolvedPath, encodeQuery(JsonObject(fields)), tags)
+        }
         return when (route.mode) {
-            GatewayHttpMode.NONE -> http.execute(
+            GatewayHttpMode.MULTIPART -> {
+                val bytes = try {
+                    java.util.Base64.getDecoder().decode(payload.string("dataBase64") ?: fail(INVALID_REQUEST))
+                } catch (_: IllegalArgumentException) {
+                    fail(INVALID_REQUEST)
+                }
+                target.upload(payload.obj("request"), bytes, resolvedPath)
+            }
+            GatewayHttpMode.DISPATCH -> target.dispatch(route.wire, scopedObject(payload, route.scope), key)
+            GatewayHttpMode.CUSTOM -> when (operation) {
+                AGENT_READ -> target.get(resolvedPath, mapOf("nodeId" to
+                    (payload.obj("agentRef").string("nodeId") ?: http.nodeId)))
+                SESSION_ACTIVITY -> target.post(resolvedPath, payload.obj("action"), key)
+                TIMELINE_RECOVER -> target.get(resolvedPath, mapOf(
+                    "after_event_id" to payload.string("afterEventId"),
+                    "limit" to (payload["replayLimit"] as? JsonPrimitive)?.contentOrNull,
+                ))
+                CONFIG_UPDATE -> target.put(resolvedPath, mapOf("nodeId" to http.nodeId), payload.obj("value"))
+                WORKSPACE_DOC_WRITE -> target.put(resolvedPath,
+                    mapOf("nodeId" to http.nodeId, "agentId" to payload.string("agentId")), buildJsonObject {
+                        put("content", payload.string("content") ?: fail(INVALID_REQUEST))
+                        putJsonObject("base_version") {
+                            when (payload["expected_version"]) {
+                                null, JsonNull -> put("mode", "must_not_exist")
+                                else -> {
+                                    put("mode", "match")
+                                    put("version_token", payload.required("expected_version"))
+                                }
+                            }
+                        }
+                    })
+                else -> fail(INVALID_REQUEST)
+            }
+            GatewayHttpMode.NONE -> target.execute(
                 method = verb,
                 path = resolvedPath,
-                key = idempotencyKey,
+                key = key,
             )
             GatewayHttpMode.QUERY, GatewayHttpMode.QUERY_REST -> {
                 val entries = scopedObject(
                     source = if (route.mode == GatewayHttpMode.QUERY_REST) stripKeys(payload, pathKeys) else payload,
                     scope = route.scope,
                 )
-                http.execute(
+                target.execute(
                     method = verb,
                     path = resolvedPath,
                     query = encodeQuery(entries),
-                    key = idempotencyKey,
+                    key = key,
                 )
             }
             GatewayHttpMode.JSON, GatewayHttpMode.JSON_REST -> {
@@ -81,11 +147,11 @@ internal class GatewayHttpExecutor(
                     source = if (route.mode == GatewayHttpMode.JSON_REST) stripKeys(payload, pathKeys) else payload,
                     scope = route.scope,
                 )
-                http.execute(
+                target.execute(
                     method = verb,
                     path = resolvedPath,
-                    body = body,
-                    key = idempotencyKey,
+                    body = if (operation == TURN_START) JsonObject(body + ("clientRequestId" to JsonPrimitive(key))) else body,
+                    key = key,
                 )
             }
         }

@@ -10,7 +10,9 @@ The library has no Android framework, storage or UI dependency.
 current interval until expiry and verify the authenticated credential
 before saving it. A restored credential also needs verification.
 A Computer client binds one credential and one node for its lifetime.
-Cancel its consumers on account or Computer changes.
+Cancel its consumers on account or Computer changes. Logging out stops active
+session observations and SSE streams for the matching user and token on
+this client, including streams on other Computers.
 
 ## Ordinary and project sessions
 
@@ -42,6 +44,28 @@ Cancel its consumers on account or Computer changes.
 Use `TalosClient.production().forComputer(credential, nodeId)` to obtain a
 `GatewayClient`. Its [remote methods](src/main/kotlin/love/talos/sdk/RemoteGateway.kt)
 use the same account and Computer as the generated HTTP bindings.
+Use `TalosClient.forOrigin("https://gateway.example.com")` for a custom
+Gateway. HTTP is available only on loopback. Call `health()` or
+`capabilities()` to inspect discovery responses directly. Account and
+computer-directory operations omit the selected Computer header.
+
+`gateway.typed` accepts generated Kotlin requests and returns typed responses.
+For example, `gateway.typed.fileContent(FileReadRequest("file-id"))` returns
+file metadata and Base64 content. Import wire models from
+`love.talos.sdk.generated`. Nullable PATCH fields use `PatchField.Omitted`
+to preserve a value and `PatchField.Value(null)` to send JSON null.
+The existing JSON methods remain available for raw payloads.
+
+Run `python3 sdk/kotlin/scripts/generate_gateway_bindings.py` from the repo
+root after updating the shared inventory or protocol schema. Add `--check`
+to verify generated sources without rewriting them.
+
+- Use `filePreviewPrepare`, `filePreviewRead` and `filePreviewClose` for
+  preview leases. `filePreviewResource(id, path, 0L..15L)` reads an inclusive
+  byte range and validates the partial response. Release the lease after use.
+- Use `llmConfigRead()` and `llmConfigWrite(config)` for the dedicated LLM
+  endpoint. `workspaceDocWrite` maps an expected version to a conditional
+  write and requires a new document when the version is absent.
 
 - Use `turnRetry` for a terminal turn. Pass its original message ID, a stable
   client message ID and the full `AgentUserInput` JSON object. Reuse both IDs

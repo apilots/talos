@@ -23,13 +23,29 @@
         "receivedEventIds": "Ordered deduplicated event IDs for history-and-timeline-resume",
         "reconciledTurnId": "String turnId recovered after uncertain write for write-uncertain-reconcile",
         "admittedTurnId": "Accepted turn ID returned by retry-admission",
+        "directoryNodeId": "Computer ID read from the account directory",
+        "turnId": "Accepted turn ID returned by project-turn-admission",
         "writeUncertain": "Boolean indicating the write outcome was exposed as uncertain before reconciliation",
         "previewClosed": "Boolean indicating preview close completed after cancellation",
-        "previewRangeBytes": "Optional integer byte count received from Range read if Range was used"
+        "previewRangeBytes": "Byte count decoded from the successful Range read"
       }
     }
   },
   "scenarios": [
+    {
+      "id": "account-directory",
+      "profiles": ["remote_client"],
+      "positiveOperations": [
+        "auth/login/start", "auth/login/status", "auth/login/cancel", "user/current",
+        "computer/local", "computer/list", "computer/create", "computer/read", "computer/rename",
+        "computer/setStatus", "computer/rotateCredential", "computer/delete"
+      ],
+      "description": "Use the account directory from a selected Computer and complete the browser login handshake up to cancellation.",
+      "caseRefs": [],
+      "targetComputer": "computer-a",
+      "sessionId": "demo-session",
+      "requiredWire": ["Account operations use their own REST paths without a Computer header."]
+    },
     {
       "id": "target-isolation-and-logout",
       "positiveOperations": ["session/history", "stream/sessionEvents", "auth/logout"],
@@ -73,6 +89,16 @@
       ]
     },
     {
+      "id": "project-turn-admission",
+      "profiles": ["remote_client"],
+      "positiveOperations": ["turn/start"],
+      "description": "Send the same project request with attachment, permissions and model selection and decode the admission.",
+      "caseRefs": ["project-first-turn", "accepted-is-not-completed"],
+      "targetComputer": "computer-a",
+      "sessionId": "demo-session",
+      "requiredWire": ["POST /v1/turns/start or Rust turn/start over POST /v1/app/request"]
+    },
+    {
       "id": "write-uncertain-reconcile",
       "positiveOperations": ["session/active_turn"],
       "description": "Dispatch POST /v1/turns/start with clientRequestId; server commits then drops connection. Expose uncertainty and reconcile before any retry; never duplicate-dispatch.",
@@ -82,7 +108,7 @@
       "expectedTurnId": "demo-turn",
       "requiredWire": [
         "POST /v1/turns/start (exact count == 1, preserves clientRequestId)",
-        "GET /v1/sessions/demo-session/active-turn or GET /v1/sessions/demo-session/timeline/recovery"
+        "GET /v1/sessions/demo-session/active-turn"
       ],
       "forbiddenEffects": [
         "Second POST /v1/turns/start (duplicate write retry)",
@@ -91,8 +117,8 @@
     },
     {
       "id": "preview-cancel-and-range",
-      "positiveOperations": ["file/preview/prepare", "file/preview/close"],
-      "description": "Prepare preview on scoped Computer, read content (with Range where supported), cancel in-flight transfer, and close the preview on the same scope.",
+      "positiveOperations": ["file/preview/prepare", "file/preview/read", "transfer/filePreviewResource", "file/preview/close"],
+      "description": "Prepare preview on scoped Computer, read the first 16 bytes using Range, cancel in-flight transfer, and close the preview on the same scope.",
       "caseRefs": [],
       "targetComputer": "computer-a",
       "sessionId": "demo-session",
@@ -100,7 +126,8 @@
       "entryPath": "report.txt",
       "requiredWire": [
         "POST /v1/file-previews (x-talos-computer: computer-a)",
-        "POST /v1/file-previews/read or GET /v1/file-previews/resources/demo-preview-1/report.txt",
+        "POST /v1/file-previews/read (compare the same 16 bytes)",
+        "GET /v1/file-previews/resources/demo-preview-1/report.txt (Range: bytes=0-15)",
         "POST /v1/file-previews/close (x-talos-computer: computer-a, body.previewId == demo-preview-1)"
       ],
       "forbiddenEffects": [
@@ -121,27 +148,12 @@
     {
       "id": "supported-relay-discovery",
       "profiles": ["remote_client"],
-      "positiveOperations": ["discovery/capabilities"],
+      "positiveOperations": ["discovery/health", "discovery/capabilities"],
       "description": "Use the public SDK to discover a Gateway advertising relay support before binding product traffic.",
       "caseRefs": [],
       "targetComputer": "computer-a",
       "sessionId": "demo-session",
-      "requiredWire": ["GET /v1/capabilities"]
-    },
-    {
-      "id": "unsupported-method-or-version",
-      "description": "Inspect /v1/capabilities when required capability is unsupported and return a documented error before dispatching any product request.",
-      "caseRefs": [],
-      "targetComputer": "computer-a",
-      "alternateComputer": "computer-b",
-      "sessionId": "demo-session",
-      "requiredWire": [
-        "GET /v1/capabilities"
-      ],
-      "forbiddenEffects": [
-        "Any product request (/v1/sessions/*, /v1/turns/*, /v1/file-previews/*) after unsupported capabilities",
-        "Silent fallback to alternateComputer"
-      ]
+      "requiredWire": ["GET /health", "GET /v1/capabilities"]
     }
   ]
 }

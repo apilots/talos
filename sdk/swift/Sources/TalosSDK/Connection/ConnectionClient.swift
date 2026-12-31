@@ -19,6 +19,43 @@ public struct BrowserLoginProfile: Sendable {
     }
 }
 
+/// Health is returned directly by both the Gateway and Connections.
+public struct GatewayHealth: Decodable, Sendable {
+    public let status, service: String
+    public let timestamp: String?
+    public let authEnabled: Bool
+    public let cloudAuthURL: URL?
+
+    enum CodingKeys: String, CodingKey {
+        case status, service, timestamp
+        case authEnabled = "auth_enabled", cloudAuthURL = "cloud_auth_url"
+    }
+}
+
+extension HTTPClient {
+    public func health() async throws -> GatewayHealth {
+        try await get("/health")
+    }
+
+    /// Build the browser destination without forwarding account credentials.
+    public func mcpOAuthCallbackURL(state: String, result: OAuthResult, issuer: String? = nil) throws -> URL {
+        var query = [URLQueryItem(name: "state", value: state)]
+        switch result {
+        case .code(let code): query.append(URLQueryItem(name: "code", value: code))
+        case .error(let error): query.append(URLQueryItem(name: "error", value: error))
+        }
+        if let issuer { query.append(URLQueryItem(name: "iss", value: issuer)) }
+        guard !state.isEmpty, let url = try makeRequest("GET", "/v1/mcp/oauth/callback", query, nil, [:]).url
+        else { throw ServiceError.invalidRequest }
+        return url
+    }
+
+    public enum OAuthResult: Sendable {
+        case code(String)
+        case error(String)
+    }
+}
+
 /// Common cross-SDK name for a deployment-scoped client with account operations.
 /// Preserves full compatibility with `ConnectionClient` and `ConnectionService`.
 public typealias TalosClient = ConnectionClient
@@ -58,17 +95,10 @@ public struct ConnectionClient: ConnectionService {
     }
 
     public func checkService() async throws {
-        struct Health: Decodable {
-            let auth_enabled: Bool
-            let status: String
-            let service: String
-            let cloud_auth_url: URL
-        }
-        struct Capabilities: Decodable { let relay: Bool }
-        let health: Health = try await http.get("/health")
+        let health = try await http.health()
         guard health.status == "healthy", health.service == "talos-connections",
-              health.auth_enabled, profile.accepts(health.cloud_auth_url) else { throw ServiceError.unavailable }
-        let capabilities: Capabilities = try await http.get("/v1/capabilities")
+              health.authEnabled, let url = health.cloudAuthURL, profile.accepts(url) else { throw ServiceError.unavailable }
+        let capabilities = try await http.capabilities()
         guard capabilities.relay else { throw ServiceError.unavailable }
     }
 

@@ -86,7 +86,6 @@ private class Profile(
 internal class ComputerPreferences(private val http: Transport) : PreferencesGateway {
     override val serviceHost get() = http.host
     override val preferencesNodeId get() = http.nodeId
-    private val query get() = mapOf("nodeId" to (http.nodeId ?: fail(INVALID_REQUEST)))
 
     override suspend fun checkConnections() = http.checkConnections()
 
@@ -98,10 +97,10 @@ internal class ComputerPreferences(private val http: Transport) : PreferencesGat
         return ComputerGateway(http.forComputer(current.nodeId), http.userId, current.nodeId)
     }
 
-    override suspend fun profileUsage() = http.get("v1/profile", query).read<Profile>().visible()
+    override suspend fun profileUsage() = http.api.profileRead().read<Profile>().visible()
 
     override suspend fun workspaceIdentity(): WorkspaceIdentity {
-        val doc = http.get("v1/workspace/docs/identity", query).obj("doc").read<WorkspaceDoc>()
+        val doc = http.api.workspaceDocRead(queryParams("kind" to "identity")).obj("doc").read<WorkspaceDoc>()
         if (doc.kind != "identity" || doc.path.isBlank()) fail()
         return WorkspaceIdentity(doc.path, if (doc.exists) doc.content ?: fail() else null)
     }

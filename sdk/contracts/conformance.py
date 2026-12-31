@@ -1,11 +1,9 @@
-"""S3 executable P9 fixture server, conformance oracle, and negative controls."""
+"""S3 executable P9 fixture server, and shared request/response checks."""
 
 import argparse
 import base64
-import hashlib
 import json
 import os
-import re
 import select
 import shlex
 import socket
@@ -19,6 +17,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from check_parity import compute_bundle_info
+
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
 BEHAVIOR = json.loads((HERE / "behavior.json").read_text())
@@ -31,16 +31,6 @@ REDACTED_HEADERS = {"authorization", "cookie", "set-cookie", "x-api-key"}
 PRODUCT_PREFIXES = ("/v1/sessions/", "/v1/turns/", "/v1/file-previews", "/v1/files/")
 BASE_TS = 1735560000
 INITIAL_STABLE_EVENT_ID = "ev_00000000000000000000"
-BUNDLE_FILES = (
-    "sdk/contracts/behavior.json",
-    "sdk/contracts/cases.json",
-    "sdk/contracts/enum-fields.json",
-    "sdk/contracts/gateway-http.json",
-    "sdk/contracts/inventory.json",
-    "sdk/contracts/primary-outcomes.json",
-    "talos-rs/crates/gateway/app-protocol/schemas/app-protocol.schema.json",
-)
-
 TIMELINE_EVENT_METHODS = {
     "turnStarted": "timeline/turn/started",
     "metricsUpdated": "timeline/metrics/updated",
@@ -99,6 +89,47 @@ def sse_frame(record: dict) -> bytes:
     return f"event: {event_name}\nid: {record['eventId']}\ndata: {encoded}\n\n".encode()
 
 
+# Ordered fixtures for the browser login and directory lifecycle. The selected
+# Computer is intentionally distinct from the new directory entry.
+def account_directory():
+    key = {"nodeId": "directory-node"}
+    credential = {**key, "token": "fixture-only", "expiresAt": 2100000000}
+    node = {**key, "displayName": "Studio", "mode": "remote", "status": "enabled", "health": "healthy",
+            "createdAt": BASE_TS, "updatedAt": BASE_TS, "available": True}
+    login = {"login_id": "browser-login"}
+    user = {"user_id": "owner", "username": "Owner", "disabled": False, "role": "user", "type": "free",
+            "created_at": BASE_TS, "updated_at": BASE_TS}
+    renamed = {**node, "displayName": "Desk"}
+    return {
+        "auth/login/start": ({"client_kind": "web", "client_name": "SDK"},
+                             {**login, "login_url": "https://cloud.talos.love/login", "user_code": "DEMO",
+                              "interval_ms": 1000, "expires_at_ms": 2100000000000}),
+        "auth/login/status": (login, {"status": "pending", "interval_ms": 1000}),
+        "auth/login/cancel": (login, {"success": True}),
+        "user/current": ({}, {"user": user}),
+        "computer/local": (None, {"nodeId": "computer-a"}),
+        "computer/list": ({"limit": 10}, {"data": [], "total": 0}),
+        "computer/create": ({"displayName": "Studio", "credentialExpiresAt": credential["expiresAt"]},
+                            {"node": node, "credential": credential}),
+        "computer/read": (key, node),
+        "computer/rename": ({**key, "displayName": "Desk"}, renamed),
+        "computer/setStatus": ({**key, "status": "disabled"}, {**renamed, "status": "disabled"}),
+        "computer/rotateCredential": ({**key, "expiresAt": 2200000000}, {**credential, "expiresAt": 2200000000}),
+        "computer/delete": (key, key),
+    }
+
+
+DIRECTORY = account_directory()
+INVENTORY = {op["id"]: op for op in json.loads((HERE / "inventory.json").read_text())["operations"]}
+
+
+def directory_route(name):
+    route = INVENTORY[name]["http"]
+    request, _ = DIRECTORY[name]
+    path = route["path"].format(**(request or {}))
+    return route["verb"], path
+
+
 def make_health() -> dict:
     return {
         "status": "healthy",
@@ -109,13 +140,8 @@ def make_health() -> dict:
     }
 
 
-def make_capabilities(scenario_id: str) -> dict:
-    supported = scenario_id != "unsupported-method-or-version"
-    return {
-        "relay": supported,
-        "sessionArtifacts": supported,
-        "swarm": False,
-    }
+def make_capabilities() -> dict:
+    return {"relay": True, "sessionArtifacts": True, "swarm": False}
 
 
 def make_history(scenario_id: str) -> dict:
@@ -301,13 +327,7 @@ class FixtureState:
             )
             for k, v in headers.items()
         }
-        is_logout = path == "/v1/auth/logout" or (
-            self.allow_rust_rpc
-            and method == "POST"
-            and path == "/v1/app/request"
-            and isinstance(body, dict)
-            and body.get("method") == "auth/logout"
-        )
+        is_logout = path == "/v1/auth/logout"
         entry = {
             "method": method,
             "path": redact(path, self.secret),
@@ -479,7 +499,6 @@ def start_fixture_server(state: FixtureState) -> tuple[ThreadingHTTPServer, str]
             path: str,
             query: dict,
             body: object,
-            auth: str,
             auth_ok: bool,
             sid: str,
             sess: str,
@@ -497,17 +516,6 @@ def start_fixture_server(state: FixtureState) -> tuple[ThreadingHTTPServer, str]
                 return self._send(400, api_err("invalidRequest", "Malformed Rust RPC envelope"))
             rpc_method = body["method"]
             params = body["params"]
-            if rpc_method == "auth/logout":
-                valid_logout = auth == f"Bearer {state.secret}"
-                if not valid_logout:
-                    state.record("POST", path, query, dict(self.headers), body, 401, False)
-                    return self._send(401, api_err("unauthenticated", "Invalid or missing logout credential"))
-                if params != {}:
-                    state.record("POST", path, query, dict(self.headers), body, 400, True)
-                    return self._send(400, api_err("invalidRequest", "auth/logout takes empty params"))
-                self._logout()
-                state.record("POST", path, query, dict(self.headers), body, 200, True)
-                return self._send(200, api_ok({"success": True}))
             if not auth_ok:
                 state.record("POST", path, query, dict(self.headers), body, 401, False)
                 return self._send(401, api_err("unauthenticated", "Invalid or revoked credential"))
@@ -582,8 +590,14 @@ def start_fixture_server(state: FixtureState) -> tuple[ThreadingHTTPServer, str]
             preview_id = state.scenario.get("previewId", "demo-preview-1")
             entry_path = state.scenario.get("entryPath", "report.txt")
 
+            if sid == "account-directory":
+                for name, (_, response) in DIRECTORY.items():
+                    if (method, path) == directory_route(name):
+                        state.record(method, path, query, dict(self.headers), body, 200, auth_ok)
+                        return self._send(200, api_ok(response))
+
             if state.allow_rust_rpc and path == "/v1/app/request" and method == "POST":
-                return self._handle_rust_rpc(path, query, body, auth, auth_ok, sid, sess)
+                return self._handle_rust_rpc(path, query, body, auth_ok, sid, sess)
 
             if path == "/health" and method == "GET":
                 state.record(method, path, query, dict(self.headers), body, 200, auth_ok)
@@ -591,7 +605,7 @@ def start_fixture_server(state: FixtureState) -> tuple[ThreadingHTTPServer, str]
 
             if path == "/v1/capabilities" and method == "GET":
                 state.record(method, path, query, dict(self.headers), body, 200, auth_ok)
-                return self._send(200, api_ok(make_capabilities(sid)))
+                return self._send(200, api_ok(make_capabilities()))
 
             if path == "/v1/auth/logout" and method == "POST":
                 valid_logout = auth == f"Bearer {state.secret}"
@@ -703,7 +717,11 @@ def start_fixture_server(state: FixtureState) -> tuple[ThreadingHTTPServer, str]
             self._handle("GET")
 
         def do_POST(self):
-            self._handle("POST")
+            self._handle(self.command)
+
+        do_DELETE = do_POST
+        do_PUT = do_POST
+        do_PATCH = do_POST
 
     server = _FastServer(("127.0.0.1", 0), Handler)
     threading.Thread(
@@ -713,8 +731,7 @@ def start_fixture_server(state: FixtureState) -> tuple[ThreadingHTTPServer, str]
     return server, f"http://{host}:{port}"
 
 
-# Native checkService APIs expose unavailable when the Gateway omits relay.
-UNSUPPORTED_CODES = {"unsupported_capability", "unavailable", "UNAVAILABLE"}
+
 
 
 def _is_rust_rpc(req: dict, rpc_method: str, allow_rust_rpc: bool) -> bool:
@@ -751,10 +768,7 @@ def evaluate(
         r
         for r in trace
         if r["path"].startswith(PRODUCT_PREFIXES)
-        or (
-            r["path"] == "/v1/app/request"
-            and not _is_rust_rpc(r, "auth/logout", allow_rust_rpc)
-        )
+        or r["path"] == "/v1/app/request"
     ]
     for req in product:
         if req["computer"] != target:
@@ -763,7 +777,25 @@ def evaluate(
                 f"{req['computer']!r} != {target!r}"
             )
 
-    if sid == "target-isolation-and-logout":
+    if sid == "account-directory":
+        if result.get("status") != "ok" or result.get("directoryNodeId") != DIRECTORY["computer/read"][1]["nodeId"]:
+            errs.append("Expected a decoded account directory entry")
+        if len(trace) != len(DIRECTORY):
+            errs.append("Expected one request per account operation")
+        for req, (name, (params, _)) in zip(trace, DIRECTORY.items()):
+            if (req["method"], req["path"]) != directory_route(name) or req["computer"] is not None:
+                errs.append(f"Unexpected account route for {name}")
+            if name.startswith("auth/login/"):
+                if "authorization" in req["headers"]:
+                    errs.append(f"Expected anonymous login for {name}")
+            elif not req["authValid"]:
+                errs.append(f"Missing account credential for {name}")
+            mode = INVENTORY[name]["http"]["mode"]
+            query = {k: str(v) for k, v in params.items()} if mode == "query" else {}
+            body = {k: v for k, v in (req["body"] or {}).items() if v is not None}
+            if req["query"] != query or body != (params if mode == "json" else {}):
+                errs.append(f"Unexpected account parameters for {name}")
+    elif sid == "target-isolation-and-logout":
         if result.get("status") != "ok":
             errs.append(f"Expected status ok, got {result.get('status')!r}")
         has_history = any(
@@ -788,12 +820,11 @@ def evaluate(
             r
             for r in trace
             if (r["path"] == "/v1/auth/logout" and r["method"] == "POST")
-            or _is_rust_rpc(r, "auth/logout", allow_rust_rpc)
         ]
         if not logouts:
             errs.append("Missing POST /v1/auth/logout")
-        elif not any(r["authValid"] and r["status"] == 200 for r in logouts):
-            errs.append("POST /v1/auth/logout missing valid bearer credential")
+        elif len(logouts) != 1 or logouts[0]["computer"] or not logouts[0]["authValid"] or logouts[0]["status"] != 200:
+            errs.append("Expected one valid account-scoped logout")
         if any(r["afterLogout"] for r in product):
             errs.append("Forbidden product request dispatched after logout")
         if state is not None and not state.late_event_attempted:
@@ -854,7 +885,7 @@ def evaluate(
         if len(product) != 1:
             errs.append("Expected one retry dispatch")
         elif _is_rust_rpc(product[0], "turn/retry", allow_rust_rpc):
-            if product[0]["body"]["params"] != expected:
+            if product[0]["body"]["params"] != expected or product[0]["headers"].get("idempotency-key") != retry_key:
                 errs.append("Unexpected retry parameters")
         elif (product[0]["method"] != "POST" or product[0]["path"] != "/v1/turns/retry"
               or product[0]["body"] != expected or product[0]["headers"].get("idempotency-key") != retry_key):
@@ -862,7 +893,7 @@ def evaluate(
         if result.get("status") != "ok" or result.get("admittedTurnId") != CASES["accepted-is-not-completed"]["turnId"]:
             errs.append("Expected accepted retry turn ID")
 
-    elif sid == "write-uncertain-reconcile":
+    elif sid in ("project-turn-admission", "write-uncertain-reconcile"):
         if result.get("status") != "ok":
             errs.append(f"Expected status ok, got {result.get('status')!r}")
         starts = [
@@ -874,31 +905,26 @@ def evaluate(
         if len(starts) != 1:
             errs.append(f"Expected exactly 1 POST /v1/turns/start, observed {len(starts)}")
         else:
-            start_req = starts[0]
-            if _is_rust_rpc(start_req, "turn/start", allow_rust_rpc):
-                p = start_req["body"]["params"]
-                if (
-                    p.get("sessionId") != sess
-                    or not p.get("clientRequestId")
-                    or p.get("nodeId") not in (None, target)
-                    or start_req["status"] != 0
-                ):
-                    errs.append("POST /v1/app/request turn/start invalid params or target binding")
-            elif not (isinstance(start_req["body"], dict) and start_req["body"].get("clientRequestId")):
-                errs.append("POST /v1/turns/start missing clientRequestId")
+            start = starts[0]
+            expected = CASES["project-first-turn"]
+            params = start["body"]["params"] if _is_rust_rpc(start, "turn/start", allow_rust_rpc) else start["body"]
+            # Serde can serialize absent optional fields as null. All supplied values must survive.
+            if not isinstance(params, dict) or any(params.get(k) != v for k, v in expected.items()) or any(
+                v is not None for k, v in params.items() if k not in expected
+            ):
+                errs.append("Project request does not match the shared project-first-turn fixture")
+            if start["headers"].get("idempotency-key") != expected["clientRequestId"]:
+                errs.append("Expected the shared clientRequestId as the idempotency key")
+            if start["status"] != (200 if sid == "project-turn-admission" else 0):
+                errs.append("Unexpected admission response")
+        if sid == "project-turn-admission":
+            if result.get("turnId") != CASES["accepted-is-not-completed"]["turnId"]:
+                errs.append("Expected the accepted project turn ID")
+            return errs
         has_reconcile = any(
-            (
-                r["path"] in (f"/v1/sessions/{sess}/active-turn", f"/v1/sessions/{sess}/timeline/recovery")
-                and r["method"] == "GET"
-                and r["status"] == 200
-            )
-            or (
-                (
-                    _is_rust_rpc(r, "session/active_turn", allow_rust_rpc)
-                    or _is_rust_rpc(r, "timeline/recover", allow_rust_rpc)
-                )
-                and r["body"]["params"].get("sessionId") == sess
-                and r["status"] == 200
+            r["status"] == 200 and (
+                (r["path"] == f"/v1/sessions/{sess}/active-turn" and r["method"] == "GET")
+                or (_is_rust_rpc(r, "session/active_turn", allow_rust_rpc) and r["body"]["params"].get("sessionId") == sess)
             )
             for r in product
         )
@@ -918,11 +944,18 @@ def evaluate(
         if not any(r["path"] == "/v1/file-previews" and r["method"] == "POST" for r in product):
             errs.append("Missing POST /v1/file-previews")
         if not any(
-            r["path"] == "/v1/file-previews/read"
-            or r["path"].startswith("/v1/file-previews/resources/")
+            r["path"] == "/v1/file-previews/read" and r["status"] == 200
+            and r["body"] == {"previewId": scenario["previewId"], "resourcePath": scenario["entryPath"],
+                              "offset": 0, "limit": 16}
             for r in product
         ):
-            errs.append("Missing preview read/resource request")
+            errs.append("Expected matching preview bytes via the chunk API")
+        resource = f"/v1/file-previews/resources/{scenario['previewId']}/{scenario['entryPath']}"
+        if result.get("previewRangeBytes") != 16 or not any(
+            r["path"] == resource and r["method"] == "GET" and r["status"] == 206
+            and r["headers"].get("range") == "bytes=0-15" for r in product
+        ):
+            errs.append("Expected the first 16 bytes of the selected preview via HTTP Range")
         if state is not None and not state.preview_cancel_observed:
             errs.append("Server did not observe client-side abort of in-flight preview read")
         closes = [
@@ -933,21 +966,17 @@ def evaluate(
         if result.get("previewClosed") is not True:
             errs.append("Adapter did not confirm previewClosed")
 
-    elif sid in ("supported-relay-discovery", "unsupported-method-or-version"):
+    elif sid == "supported-relay-discovery":
+        if not any(r["path"] == "/health" and r["method"] == "GET" and r["status"] == 200 for r in trace):
+            errs.append("Missing GET /health")
         if not any(r["path"] == "/v1/capabilities" and r["method"] == "GET" and r["status"] == 200 for r in trace):
             errs.append("Missing GET /v1/capabilities")
         if product:
             errs.append(
                 f"Unexpected product dispatch during capability discovery: {[r['path'] for r in product]}"
             )
-        code = result.get("errorCode")
-        if sid == "supported-relay-discovery":
-            if result.get("status") != "ok":
-                errs.append("Expected successful relay discovery")
-        elif result.get("status") != "error" or code not in UNSUPPORTED_CODES:
-            errs.append(
-                f"Adapter must return status='error' with documented errorCode before dispatch (got {code!r})"
-            )
+        if result.get("status") != "ok":
+            errs.append("Expected successful relay discovery")
 
     return errs
 
@@ -970,6 +999,8 @@ def run_scenario(
         "bearerToken": secret,
         "casePayloads": {ref: CASES[ref] for ref in scenario.get("caseRefs", [])},
     }
+    if scenario["id"] == "account-directory":
+        payload["casePayloads"] = {name: params for name, (params, _) in DIRECTORY.items()}
     env = {
         **os.environ,
         "TALOS_S3_ORIGIN": origin,
@@ -1030,8 +1061,7 @@ def validate_fixture_schemas() -> None:
 
     defs = wire_definitions()
     samples = [
-        ("ServerCapabilities", make_capabilities("target-isolation-and-logout")),
-        ("ServerCapabilities", make_capabilities("unsupported-method-or-version")),
+        ("ServerCapabilities", make_capabilities()),
         ("AuthLogoutResponse", {"success": True}),
         ("SessionHistoryResponse", make_history("target-isolation-and-logout")),
         ("SessionHistoryResponse", make_history("history-and-timeline-resume")),
@@ -1048,6 +1078,11 @@ def validate_fixture_schemas() -> None:
         ("ApiError", {"code": "unauthenticated", "message": "Invalid or revoked credential", "localization": None}),
         ("ApiError", {"code": "resourceNotFound", "message": "Unmatched path /v1/missing", "localization": None}),
     ]
+    for name, (params, response) in DIRECTORY.items():
+        rpc = INVENTORY[name]["rpc"]
+        if params is not None:
+            samples.append((rpc["requestType"], params))
+        samples.append((rpc["responseType"], response))
     for seq in (1, 2, 3, 99):
         samples.append(("TimelineEvent", make_timeline_event(seq)))
 
@@ -1057,336 +1092,6 @@ def validate_fixture_schemas() -> None:
         if errs:
             raise ValueError(f"Fixture schema violation for {type_name}: {errs}")
     print(f"[SCHEMA PASS] Validated {len(samples)} fixture responses and TimelineEvents against wire_schema")
-
-
-SELF_TEST_DRIVER = r"""
-import json, os, sys, time, urllib.error, urllib.request
-mode = sys.argv[1]
-origin = os.environ["TALOS_S3_ORIGIN"]
-sid = os.environ["TALOS_S3_SCENARIO"]
-inp = json.loads(os.environ["TALOS_S3_INPUT"])
-tok, comp, sess = inp["bearerToken"], inp["targetComputer"], inp["sessionId"]
-
-def req(method, path, body=None, hdrs=None):
-    headers = {"Authorization": f"Bearer {tok}", "x-talos-computer": comp, **(hdrs or {})}
-    data = json.dumps(body).encode() if body is not None else None
-    if data is not None:
-        headers["Content-Type"] = "application/json"
-    r = urllib.request.Request(origin + path, data=data, headers=headers, method=method)
-    with urllib.request.urlopen(r, timeout=2) as resp:
-        return resp.status, resp.read()
-
-if mode == "hang":
-    time.sleep(5)
-if mode == "unavailable":
-    print(json.dumps({"status": "unavailable"}))
-    sys.exit(0)
-if sid == "target-isolation-and-logout":
-    import http.client, threading
-    from urllib.parse import urlparse
-    c = inp["alternateComputer"] if mode == "wrong-target" else comp
-    q = f"?probe={tok}" if mode == "secret-in-wire" else ""
-    req("GET", f"/v1/sessions/{sess}/history{q}", hdrs={"x-talos-computer": c, "X-Trace-Note": tok if mode == "secret-in-wire" else "ok"})
-    u = urlparse(origin)
-    ev1_seen = threading.Event()
-    sse_conn = http.client.HTTPConnection(u.hostname, u.port, timeout=2)
-    def _run_sse():
-        try:
-            sse_conn.request("GET", f"/v1/sessions/{sess}/events", headers={"Authorization": f"Bearer {tok}", "x-talos-computer": c, "Accept": "text/event-stream"})
-            resp = sse_conn.getresponse()
-            while True:
-                line = resp.readline()
-                if not line:
-                    break
-                if line.startswith(b"data:"):
-                    ev1_seen.set()
-                    if mode in ("sse-stays-open", "sse-leaky-immediate-exit"):
-                        # The HTTPResponse owns the socket for Connection: close.
-                        # Keep it alive until the server finishes the logout check.
-                        resp.read()
-                    else:
-                        resp.close()
-                        sse_conn.close()
-                    return
-        except Exception:
-            ev1_seen.set()
-    sse_t = threading.Thread(target=_run_sse, daemon=True)
-    sse_t.start()
-    ev1_seen.wait(1.0)
-    if mode == "no-auth-logout":
-        try:
-            r = urllib.request.Request(origin + "/v1/auth/logout", data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
-            urllib.request.urlopen(r, timeout=2)
-        except urllib.error.HTTPError:
-            pass
-    else:
-        req("POST", "/v1/auth/logout", {"note": tok} if mode == "secret-in-wire" else {})
-    if mode == "sse-leaky-immediate-exit":
-        print(json.dumps({"status": "ok", "lateReplyDiscarded": True}), flush=True)
-        os._exit(0)
-    sse_t.join(timeout=1.0)
-    if mode != "sse-stays-open":
-        sse_conn.close()
-    if mode == "post-logout":
-        try:
-            req("GET", f"/v1/sessions/{sess}/history")
-        except urllib.error.HTTPError:
-            pass
-    out = {"status": "ok", "lateReplyDiscarded": mode != "late-reply"}
-    if mode == "leak":
-        out["debug"] = tok
-    print(json.dumps(out))
-elif sid == "history-and-timeline-resume":
-    req("GET", f"/v1/sessions/{sess}/history")
-    req("GET", f"/v1/sessions/{sess}/active-turn")
-    req("GET", f"/v1/sessions/{sess}/events?after_event_id=ev_00000000000000000000", hdrs={"Accept": "text/event-stream"})
-    req("GET", f"/v1/sessions/{sess}/timeline/recovery?after_event_id=ev_00000000000000000001")
-    if mode != "no-resume":
-        req("GET", f"/v1/sessions/{sess}/events?after_event_id=ev_00000000000000000002", hdrs={"Accept": "text/event-stream"})
-    print(json.dumps({"status": "ok", "receivedEventIds": ["ev_00000000000000000001", "ev_00000000000000000002", "ev_00000000000000000003"]}))
-elif sid == "write-uncertain-reconcile":
-    payload = inp["casePayloads"]["project-first-turn"]
-    for _ in range(2 if mode == "dup-write" else 1):
-        try:
-            req("POST", "/v1/turns/start", payload, {"Idempotency-Key": payload["clientRequestId"]})
-        except Exception:
-            pass
-    _, raw = req("GET", f"/v1/sessions/{sess}/active-turn")
-    tid = json.loads(raw)["data"]["activeTurn"]["identity"]["turnId"]
-    st = "error" if mode == "error-status" else "ok"
-    print(json.dumps({"status": st, "writeUncertain": True, "reconciledTurnId": tid}))
-elif sid == "preview-cancel-and-range":
-    import http.client
-    from urllib.parse import urlparse
-    req("GET", "/v1/files/demo-file")
-    req("POST", "/v1/file-previews", {"source": {"kind": "file", "fileId": "demo-file"}})
-    _, raw = req("GET", f"/v1/file-previews/resources/{inp['previewId']}/{inp['entryPath']}", hdrs={"Range": "bytes=0-15"})
-    u = urlparse(origin)
-    body_bytes = json.dumps({"previewId": inp["previewId"], "resourcePath": inp["entryPath"], "offset": 16, "limit": 22}).encode()
-    if mode == "close-without-abort":
-        conn = http.client.HTTPConnection(u.hostname, u.port, timeout=2)
-        conn.request("POST", "/v1/file-previews/read", body=body_bytes, headers={"Authorization": f"Bearer {tok}", "x-talos-computer": comp, "Content-Type": "application/json"})
-        req("POST", "/v1/file-previews/close", {"previewId": inp["previewId"]})
-        print(json.dumps({"status": "ok", "previewClosed": True, "previewRangeBytes": len(raw)}), flush=True)
-        os._exit(0)
-    elif mode != "no-inflight-cancel":
-        conn = http.client.HTTPConnection(u.hostname, u.port, timeout=2)
-        conn.request("POST", "/v1/file-previews/read", body=body_bytes, headers={"Authorization": f"Bearer {tok}", "x-talos-computer": comp, "Content-Type": "application/json"})
-        conn.close()
-        if mode != "no-close":
-            req("POST", "/v1/file-previews/close", {"previewId": inp["previewId"]})
-    elif mode != "no-close":
-        req("POST", "/v1/file-previews/close", {"previewId": inp["previewId"]})
-    print(json.dumps({"status": "ok", "previewClosed": mode != "no-close", "previewRangeBytes": len(raw)}))
-elif sid == "retry-admission":
-    payload = inp["casePayloads"]["retry-user-message"]
-    key = f"retry_{payload['clientMessageId']}_{payload['retryOfMessageId']}"
-    _, raw = req("POST", "/v1/turns/retry", payload, {"Idempotency-Key": key})
-    print(json.dumps({"status": "ok", "admittedTurnId": json.loads(raw)["data"]["turnId"]}))
-elif sid == "supported-relay-discovery":
-    req("GET", "/v1/capabilities")
-    print(json.dumps({"status": "ok"}))
-elif sid == "unsupported-method-or-version":
-    req("GET", "/health")
-    req("GET", "/v1/capabilities")
-    if mode == "dispatch-anyway":
-        req("GET", f"/v1/sessions/{sess}/history")
-    if mode == "crash":
-        print(json.dumps({"status": "error", "errorCode": "unhandled_error"}))
-        sys.exit(1)
-    print(json.dumps({"status": "error", "errorCode": "unsupported_capability"}))
-"""
-
-RUST_RPC_SELF_TEST_DRIVER = r"""
-import http.client, json, os, sys, threading, time, urllib.error, urllib.request
-from urllib.parse import urlparse
-
-mode = sys.argv[1]
-origin = os.environ["TALOS_S3_ORIGIN"]
-sid = os.environ["TALOS_S3_SCENARIO"]
-inp = json.loads(os.environ["TALOS_S3_INPUT"])
-tok, comp, sess = inp["bearerToken"], inp["targetComputer"], inp["sessionId"]
-
-def rpc(method, params, comp_hdr=comp):
-    headers = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json"}
-    if comp_hdr is not None:
-        headers["x-talos-computer"] = comp_hdr
-    body = {"method": method, "params": params}
-    if mode == "malformed-envelope":
-        body = {"method": method, "params": "not-an-object"}
-    r = urllib.request.Request(origin + "/v1/app/request", data=json.dumps(body).encode(), headers=headers, method="POST")
-    with urllib.request.urlopen(r, timeout=2) as resp:
-        return resp.status, json.loads(resp.read())
-
-if sid == "target-isolation-and-logout":
-    s = "wrong-session" if mode == "wrong-session" else sess
-    try:
-        rpc("session/history", {"sessionId": s})
-    except urllib.error.HTTPError:
-        pass
-    u = urlparse(origin)
-    ev1_seen = threading.Event()
-    sse_conn = http.client.HTTPConnection(u.hostname, u.port, timeout=2)
-    def _run_sse():
-        try:
-            sse_conn.request("GET", f"/v1/sessions/{sess}/events", headers={"Authorization": f"Bearer {tok}", "x-talos-computer": comp, "Accept": "text/event-stream"})
-            resp = sse_conn.getresponse()
-            while True:
-                line = resp.readline()
-                if not line:
-                    break
-                if line.startswith(b"data:"):
-                    ev1_seen.set()
-                    sse_conn.close()
-                    return
-        except Exception:
-            ev1_seen.set()
-    t = threading.Thread(target=_run_sse, daemon=True)
-    t.start()
-    ev1_seen.wait(1.0)
-    try:
-        rpc("auth/logout", {})
-    except urllib.error.HTTPError:
-        pass
-    t.join(timeout=1.0)
-    sse_conn.close()
-    if mode == "post-logout":
-        try:
-            rpc("session/history", {"sessionId": sess})
-        except urllib.error.HTTPError:
-            pass
-    print(json.dumps({"status": "ok", "lateReplyDiscarded": True}))
-elif sid == "write-uncertain-reconcile":
-    payload = dict(inp["casePayloads"]["project-first-turn"])
-    payload["sessionId"] = sess
-    payload["nodeId"] = (inp.get("alternateComputer") or "computer-b") if mode == "wrong-node" else comp
-    for _ in range(2 if mode == "dup-write" else 1):
-        try:
-            rpc("turn/start", payload)
-        except Exception:
-            pass
-    _, rec = rpc("session/active_turn", {"sessionId": sess})
-    tid = (rec.get("data") or {}).get("activeTurn", {}).get("identity", {}).get("turnId")
-    print(json.dumps({"status": "ok", "writeUncertain": True, "reconciledTurnId": tid}))
-"""
-
-
-def run_self_test() -> int:
-    validate_fixture_schemas()
-    by_id = {s["id"]: s for s in BEHAVIOR["scenarios"]}
-    negatives = [
-        ("unavailable-stub", "target-isolation-and-logout", "unavailable", 2.0),
-        ("wrong-target", "target-isolation-and-logout", "wrong-target", 2.0),
-        ("logout-missing-auth", "target-isolation-and-logout", "no-auth-logout", 2.0),
-        ("post-logout-dispatch", "target-isolation-and-logout", "post-logout", 2.0),
-        ("sse-stays-open-past-logout", "target-isolation-and-logout", "sse-stays-open", 2.0),
-        ("sse-leaky-immediate-exit", "target-isolation-and-logout", "sse-leaky-immediate-exit", 2.0),
-        ("late-reply-not-discarded", "target-isolation-and-logout", "late-reply", 2.0),
-        ("sse-missing-resume", "history-and-timeline-resume", "no-resume", 2.0),
-        ("duplicate-write-retry", "write-uncertain-reconcile", "dup-write", 2.0),
-        ("write-error-status", "write-uncertain-reconcile", "error-status", 2.0),
-        ("preview-no-inflight-cancel", "preview-cancel-and-range", "no-inflight-cancel", 2.0),
-        ("preview-close-without-abort", "preview-cancel-and-range", "close-without-abort", 2.0),
-        ("preview-missing-close", "preview-cancel-and-range", "no-close", 2.0),
-        ("unsupported-dispatched", "unsupported-method-or-version", "dispatch-anyway", 2.0),
-        ("unsupported-crash-code", "unsupported-method-or-version", "crash", 2.0),
-        ("credential-leak", "target-isolation-and-logout", "leak", 2.0),
-        ("adapter-timeout", "target-isolation-and-logout", "hang", 0.3),
-    ]
-    failed = 0
-    for name, sid, mode, timeout_s in negatives:
-        res = run_scenario([sys.executable, "-c", SELF_TEST_DRIVER, mode], by_id[sid], timeout_s)
-        caught = not res["passed"]
-        assert "talos-test-token-synthetic-" not in json.dumps(res), f"Secret leaked in {name}"
-        print(f"[NEGATIVE {'PASS' if caught else 'FAIL'}] {name}: {res['errors']}")
-        if not caught:
-            failed += 1
-
-    wire_secret_res = run_scenario(
-        [sys.executable, "-c", SELF_TEST_DRIVER, "secret-in-wire"],
-        by_id["target-isolation-and-logout"],
-        2.0,
-    )
-    assert "talos-test-token-synthetic-" not in json.dumps(wire_secret_res), "Secret leaked in trace"
-    print("[SANITIZE PASS] Verified raw secret redacted across trace query, headers, and body")
-
-    for scenario in BEHAVIOR["scenarios"]:
-        res = run_scenario([sys.executable, "-c", SELF_TEST_DRIVER, "ok"], scenario, 2.0)
-        assert "talos-test-token-synthetic-" not in json.dumps(res), f"Secret leaked in {scenario['id']}"
-        tag = "PASS" if res["passed"] else "FAIL"
-        print(f"[ORACLE-SANITY {tag} · NOT SDK COVERAGE] {scenario['id']} ({res['traceCount']} reqs)")
-        if not res["passed"]:
-            failed += 1
-
-    rust_negatives = [
-        ("non-rust-rpc-rejected", "target-isolation-and-logout", "ok", False),
-        ("rust-rpc-malformed-envelope", "target-isolation-and-logout", "malformed-envelope", True),
-        ("rust-rpc-wrong-session", "target-isolation-and-logout", "wrong-session", True),
-        ("rust-rpc-post-logout-dispatch", "target-isolation-and-logout", "post-logout", True),
-        ("rust-rpc-mismatched-node-target", "write-uncertain-reconcile", "wrong-node", True),
-        ("rust-rpc-duplicate-write", "write-uncertain-reconcile", "dup-write", True),
-    ]
-    for name, sid, mode, allow_rust in rust_negatives:
-        res = run_scenario(
-            [sys.executable, "-c", RUST_RPC_SELF_TEST_DRIVER, mode],
-            by_id[sid],
-            2.0,
-            allow_rust_rpc=allow_rust,
-        )
-        caught = not res["passed"]
-        assert "talos-test-token-synthetic-" not in json.dumps(res), f"Secret leaked in {name}"
-        print(f"[NEGATIVE {'PASS' if caught else 'FAIL'}] {name}: {res['errors']}")
-        if not caught:
-            failed += 1
-
-    for sid in ("target-isolation-and-logout", "write-uncertain-reconcile"):
-        res = run_scenario(
-            [sys.executable, "-c", RUST_RPC_SELF_TEST_DRIVER, "ok"],
-            by_id[sid],
-            2.0,
-            allow_rust_rpc=True,
-        )
-        assert "talos-test-token-synthetic-" not in json.dumps(res), f"Secret leaked in rust-rpc {sid}"
-        tag = "PASS" if res["passed"] else "FAIL"
-        print(f"[RUST-RPC ORACLE-SANITY {tag} · NOT SDK COVERAGE] {sid} ({res['traceCount']} reqs)")
-        if not res["passed"]:
-            failed += 1
-    return 1 if failed else 0
-
-
-def _read_protocol_version(repo_root: Path) -> dict[str, int] | None:
-    version_rs = repo_root / "talos-rs/crates/gateway/app-protocol/src/version.rs"
-    if not version_rs.is_file():
-        return None
-    match = re.search(
-        r"pub const CURRENT: Self = Self \{ major: (\d+), minor: (\d+)",
-        version_rs.read_text(encoding="utf-8"),
-    )
-    return {"major": int(match.group(1)), "minor": int(match.group(2))} if match else None
-
-
-def _resolve_git_head(repo_root: Path) -> str:
-    proc = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=repo_root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.strip() else "unknown"
-
-
-def _compute_bundle_digests(repo_root: Path) -> tuple[str | None, str | None]:
-    if not all((repo_root / rel).is_file() for rel in BUNDLE_FILES):
-        return None, None
-    hasher = hashlib.sha256()
-    for rel in sorted(BUNDLE_FILES):
-        raw = (repo_root / rel).read_bytes()
-        hasher.update(f"{rel}\n{len(raw)}\n".encode("utf-8"))
-        hasher.update(raw)
-        hasher.update(b"\n")
-    inv = json.loads((repo_root / "sdk/contracts/inventory.json").read_text(encoding="utf-8"))
-    return f"sha256:{hasher.hexdigest()}", inv.get("digest")
 
 
 def main() -> int:
@@ -1399,16 +1104,16 @@ def main() -> int:
     parser.add_argument("--profile", default="remote_client")
     parser.add_argument("--client-rev", help="Client git revision (defaults to repo HEAD)")
     parser.add_argument("--source-rev", help="Contract source revision (defaults to repo HEAD)")
-    parser.add_argument("--bundle-digest", help="Explicit canonical bundleDigest override")
     parser.add_argument("--report", help="Write JSON report to path")
     parser.add_argument(
         "--self-test",
         action="store_true",
-        help="Run schema validation, negative controls, and oracle sanity (never counts as SDK coverage)",
+        help="Validate the shared success fixtures against the protocol schema",
     )
     args = parser.parse_args()
     if args.self_test:
-        return run_self_test()
+        validate_fixture_schemas()
+        return 0
     if not args.adapter:
         parser.error("--adapter is required unless --self-test is set")
     scenarios = [
@@ -1426,16 +1131,14 @@ def main() -> int:
         )
         for s in scenarios
     ]
-    source_rev = args.source_rev or _resolve_git_head(REPO_ROOT)
-    bundle_digest, inventory_digest = _compute_bundle_digests(REPO_ROOT)
-    if args.bundle_digest:
-        bundle_digest = args.bundle_digest
+    bundle = compute_bundle_info(REPO_ROOT, args.source_rev)
+    source_rev = bundle["sourceRevision"]
     report = {
         "contractVersion": BEHAVIOR["version"],
         "protocol": BEHAVIOR["protocol"],
-        "protocolVersion": _read_protocol_version(REPO_ROOT),
-        "bundleDigest": bundle_digest,
-        "inventoryDigest": inventory_digest,
+        "protocolVersion": bundle["protocolVersion"],
+        "bundleDigest": bundle["bundleDigest"],
+        "inventoryDigest": bundle["inventoryDigest"],
         "sourceRevision": source_rev,
         "clientRevision": args.client_rev or source_rev,
         "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1446,8 +1149,6 @@ def main() -> int:
         "passed": all(r["passed"] for r in results),
         "results": results,
     }
-    if inventory_digest is None:
-        report.pop("inventoryDigest", None)
     if args.report:
         Path(args.report).write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))

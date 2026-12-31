@@ -219,19 +219,19 @@ pub(super) fn classify_rpc_without_generated_http(
             None,
         ),
         "auth/login/start" => rpc_http(
-            route("POST", "/v1/auth/login/start", "json", "none", manual),
+            route("POST", "/v1/auth/login/start", "json", "root", manual),
             rest,
             profile_map(req, req, req),
             None,
         ),
         "auth/login/status" => rpc_http(
-            route("GET", "/v1/auth/login/status", "query", "none", manual),
+            route("GET", "/v1/auth/login/status", "query", "root", manual),
             rest,
             profile_map(req, req, req),
             None,
         ),
         "auth/login/cancel" => rpc_http(
-            route("POST", "/v1/auth/login/cancel", "json", "none", manual),
+            route("POST", "/v1/auth/login/cancel", "json", "root", manual),
             rest,
             profile_map(req, req, req),
             None,

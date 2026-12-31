@@ -10,7 +10,6 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -18,7 +17,11 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import love.talos.sdk.generated.FilePreviewPrepareRequest
+import love.talos.sdk.generated.FilePreviewReadRequest
+import love.talos.sdk.generated.FilePreviewCloseRequest
+import love.talos.sdk.generated.FilePreviewSource
+import java.util.Base64
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 
@@ -30,22 +33,25 @@ internal object S3ConformanceAdapter {
         scenario: String,
         inputJson: String,
         timeoutMs: Long,
-        awaitPreviewRead: suspend () -> Unit = {
-            val signal = java.io.File(requireNotNull(System.getenv("TALOS_S3_READ_STARTED")))
-            while (!signal.isFile) delay(5)
-        },
     ): Pair<Int, JsonObject> = runBlocking {
         val input = json.parseToJsonElement(inputJson).jsonObject
         val targetComputer = input.required("targetComputer")
         val sessionId = input.required("sessionId")
         val token = input.required("bearerToken")
         val credential = Credential(userId = "s3-actor", username = "S3 Actor", token = token)
-        val client: TalosClient = Connections(origin.toHttpUrl())
-        val gateway: GatewayClient = client.forComputer(credential, targetComputer)
+        val client: TalosClient = TalosClient.forOrigin(origin)
+        val gateway by lazy { client.forComputer(credential, targetComputer) }
 
         try {
             withTimeout(timeoutMs) {
                 when (scenario) {
+                    "account-directory" -> {
+                        val cases = input.obj("casePayloads")
+                        val attempt = client.startLogin(cases.obj("auth/login/start").read())
+                        if (client.pollLogin(attempt.loginId) !is LoginResult.Pending) fail()
+                        client.cancelLogin(attempt.loginId)
+                        runAccountDirectory(gateway, cases)
+                    }
                     "target-isolation-and-logout" -> runTargetIsolationAndLogout(client, gateway, credential, sessionId)
                     "history-and-timeline-resume" -> runHistoryAndTimelineResume(gateway, sessionId)
                     "retry-admission" -> {
@@ -58,9 +64,18 @@ internal object S3ConformanceAdapter {
                             put("admittedTurnId", ack.turnId)
                         }
                     }
+                    "project-turn-admission" -> {
+                        val ack = gateway.turnStart(input.obj("casePayloads").obj("project-first-turn"))
+                            .turnAdmission(sessionId)
+                        if (ack.status != AdmissionStatus.ACCEPTED) fail()
+                        0 to buildJsonObject {
+                            put("status", "ok")
+                            put("turnId", ack.turnId)
+                        }
+                    }
                     "write-uncertain-reconcile" -> runWriteUncertainReconcile(gateway, sessionId, input)
-                    "preview-cancel-and-range" -> runPreviewCancelAndRange(gateway, input, awaitPreviewRead)
-                    "supported-relay-discovery", "unsupported-method-or-version" -> {
+                    "preview-cancel-and-range" -> runPreviewCancelAndRange(gateway, input)
+                    "supported-relay-discovery" -> {
                         client.checkService()
                         0 to buildJsonObject { put("status", "ok") }
                     }
@@ -71,8 +86,23 @@ internal object S3ConformanceAdapter {
             1 to errorOutput("timeout")
         } catch (e: TalosException) {
             val code = e.code ?: e.reason.name
-            val exitCode = if (scenario == "unsupported-method-or-version") 0 else 1
-            exitCode to errorOutput(code)
+            1 to errorOutput(code)
+        }
+    }
+
+    private suspend fun runAccountDirectory(gateway: GatewayClient, cases: JsonObject): Pair<Int, JsonObject> {
+        gateway.userCurrent(cases.obj("user/current"))
+        gateway.computerLocal()
+        gateway.computerList(cases.obj("computer/list"))
+        gateway.computerCreate(cases.obj("computer/create"))
+        val computer = gateway.computerRead(cases.obj("computer/read"))
+        gateway.computerRename(cases.obj("computer/rename"))
+        gateway.computerSetStatus(cases.obj("computer/setStatus"))
+        gateway.computerRotateCredential(cases.obj("computer/rotateCredential"))
+        gateway.computerDelete(cases.obj("computer/delete"))
+        return 0 to buildJsonObject {
+            put("status", "ok")
+            put("directoryNodeId", computer.required("nodeId"))
         }
     }
 
@@ -112,7 +142,6 @@ internal object S3ConformanceAdapter {
             }
 
             loggedOut.set(true)
-            job.cancel()
             client.logout(credential)
             job.join()
             // Wait past the server's post-logout late-frame window.
@@ -160,18 +189,9 @@ internal object S3ConformanceAdapter {
         sessionId: String,
         input: JsonObject,
     ): Pair<Int, JsonObject> {
-        val casePayload = (input["casePayloads"] as? JsonObject)?.get("project-first-turn") as? JsonObject
-        val requestId = casePayload?.string("clientRequestId") ?: "s3-client-req-1"
-        val text = "s3 write reconciliation check"
-
         var writeUncertain = false
         try {
-            gateway.send(
-                sessionId = sessionId,
-                requestId = requestId,
-                text = text,
-                newSession = true,
-            )
+            gateway.turnStart(input.obj("casePayloads").obj("project-first-turn"))
         } catch (e: TalosException) {
             if (e.reason == TalosException.Reason.NETWORK || e.reason == TalosException.Reason.UNAVAILABLE) {
                 writeUncertain = true
@@ -184,11 +204,9 @@ internal object S3ConformanceAdapter {
         val activeResponse = gateway.sessionActiveTurn(buildJsonObject {
             put("sessionId", sessionId)
         })
-        val activeTurn = activeResponse["activeTurn"] as? JsonObject
-        val turnId = activeTurn?.string("turnId")
-            ?: (activeTurn?.get("identity") as? JsonObject)?.string("turnId")
+        val turnId = activeResponse.obj("activeTurn").obj("identity").required("turnId")
 
-        return if (writeUncertain && !turnId.isNullOrBlank()) {
+        return if (writeUncertain) {
             0 to buildJsonObject {
                 put("status", "ok")
                 put("writeUncertain", true)
@@ -206,24 +224,30 @@ internal object S3ConformanceAdapter {
     private suspend fun runPreviewCancelAndRange(
         gateway: GatewayClient,
         input: JsonObject,
-        awaitPreviewRead: suspend () -> Unit,
     ): Pair<Int, JsonObject> {
-        val fileId = input.string("fileId") ?: "demo-file"
-        var cancelledInFlight = false
+        val api = gateway.typed
+        val descriptor = api.filePreviewPrepare(FilePreviewPrepareRequest(
+            FilePreviewSource.File(input.string("fileId") ?: "demo-file")
+        ))
+        val id = descriptor.previewId
+        val path = descriptor.entryPath
+        val bytes = gateway.filePreviewResource(id, path, 0L..15L)
+        val first = api.filePreviewRead(FilePreviewReadRequest(16, 0, id, path))
+        if (first.offset != 0L || !bytes.contentEquals(Base64.getDecoder().decode(first.dataBase64))) fail()
         kotlinx.coroutines.coroutineScope {
-            val job = launch {
-                gateway.loadAttachment(Attachment(fileId))
+            val job = launch { api.filePreviewRead(FilePreviewReadRequest(22, 16, id, path)) }
+            val signal = java.io.File(requireNotNull(System.getenv("TALOS_S3_READ_STARTED")))
+            withTimeout(2_000L) {
+                while (job.isActive && !signal.isFile) delay(5)
             }
-            awaitPreviewRead()
-            if (job.isActive) {
-                cancelledInFlight = true
-                job.cancelAndJoin()
-            }
+            if (!job.isActive) fail()
+            job.cancelAndJoin()
         }
+        val closed = api.filePreviewClose(FilePreviewCloseRequest(id)).closed
         return 0 to buildJsonObject {
-            put("status", if (cancelledInFlight) "ok" else "error")
-            if (!cancelledInFlight) put("errorCode", "preview_not_cancelled_in_flight")
-            put("previewClosed", cancelledInFlight)
+            put("status", "ok")
+            put("previewClosed", closed)
+            put("previewRangeBytes", bytes.size)
         }
     }
 

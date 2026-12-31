@@ -46,6 +46,10 @@ through `agentExchange`. Filter the returned exchange to the selected peer.
 For private Work, use `agentWork` and `agentWorkSnapshot`. The latter exposes
 the running state and pending decision without any private messages.
 
+Use `HTTPClient.health()` for Gateway health and `capabilities()` for discovery.
+`GatewayClient.previewResource(previewID:resourcePath:offset:limit:)` returns a
+validated HTTP byte range. Use the same preview lease and close it after use.
+
 ## Gateway API
 
 The [method matrix](METHODS.md) maps all RPC methods to Swift, including

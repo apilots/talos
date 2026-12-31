@@ -65,3 +65,42 @@ extension GatewayAPI {
         return data
     }
 }
+
+extension GatewayClient {
+    /// Reads a single byte range from the selected Computer, including a short final range.
+    public func previewResource(previewID: String, resourcePath: String, offset: UInt64, limit: UInt64) async throws -> Data {
+        try validatePreviewResource(resourcePath, limit: limit)
+        guard limit > 0, offset <= UInt64.max - (limit - 1) else { throw ServiceError.invalidRequest }
+        let resource = try resourcePath.components(separatedBy: "/").map(Self.component).joined(separator: "/")
+        let path = "/v1/file-previews/resources/\(try Self.component(previewID))/\(resource)"
+        var request = try http.makeRequest("GET", path, [], nil, [:])
+        request.setValue("*/*", forHTTPHeaderField: "Accept")
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        let end = offset + (limit - 1)
+        request.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
+        do {
+            let (bytes, response) = try await http.send(request) { try await http.session.bytes(for: request) }
+            defer { bytes.task.cancel() }
+            guard (200..<300).contains(response.statusCode) else {
+                throw HTTPClient.statusError(response.statusCode, code: nil)
+            }
+            guard response.statusCode == 206,
+                  let header = response.value(forHTTPHeaderField: "Content-Range"),
+                  let size = header.split(separator: "/").last.flatMap({ UInt64($0) }), size > offset
+            else { throw ServiceError.invalidResponse }
+            let last = min(end, size - 1)
+            guard header == "bytes \(offset)-\(last)/\(size)" else { throw ServiceError.invalidResponse }
+            let expected = Int(last - offset + 1)
+            var result = Data(capacity: expected)
+            for try await byte in bytes {
+                guard result.count < expected else { throw ServiceError.invalidResponse }
+                result.append(byte)
+            }
+            try Task.checkCancellation()
+            guard result.count == expected else { throw ServiceError.invalidResponse }
+            return result
+        } catch {
+            throw HTTPClient.failure(error)
+        }
+    }
+}

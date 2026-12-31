@@ -122,7 +122,7 @@ async fn credentials_cannot_cross_configuration_modes() {
 async fn explicit_gateway_publishes_lists_and_downloads_artifacts_over_http() {
     use axum::{
         extract::{Path as AxumPath, RawQuery},
-        http::{header, HeaderMap, StatusCode},
+        http::{header, HeaderMap},
         response::IntoResponse,
         routing::{get, post},
         Json, Router,
@@ -165,16 +165,7 @@ async fn explicit_gateway_publishes_lists_and_downloads_artifacts_over_http() {
                     assert!(body_text.contains("\"clientRequestId\":\"req-1\""));
                     assert!(body_text.contains("name=\"file\"; filename=\"report.pdf\""));
                     assert!(body_text.contains("%PDF-1.7"));
-                    if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
-                        return (
-                            StatusCode::UNAUTHORIZED,
-                            Json(serde_json::json!({
-                                "status": "error",
-                                "error": { "code": "unauthenticated", "message": "bootstrap" }
-                            })),
-                        )
-                            .into_response();
-                    }
+                    attempts.fetch_add(1, Ordering::SeqCst);
                     Json(serde_json::json!({
                         "status": "success",
                         "data": {
@@ -223,22 +214,22 @@ async fn explicit_gateway_publishes_lists_and_downloads_artifacts_over_http() {
     let config = GatewayClientConfig::explicit(&origin, String::from("fixture").into()).unwrap();
     let mut client = connect_gateway(config).await.unwrap();
 
-    let published = client
-        .publish_artifact(
-            talos_types::ArtifactPublishRequest {
-                target: talos_types::ArtifactTarget::Talos {
-                    session_id: "s7".into(),
-                },
-                client_request_id: "req-1".into(),
-                filename: "report.pdf".into(),
-                title: Some("Quarterly report".into()),
-                delivery_group: Some("q4".into()),
-            },
-            bytes::Bytes::from_static(b"%PDF-1.7\n"),
-        )
+    let request = talos_types::ArtifactPublishRequest {
+        target: talos_types::ArtifactTarget::Talos {
+            session_id: "s7".into(),
+        },
+        client_request_id: "req-1".into(),
+        filename: "report.pdf".into(),
+        title: Some("Quarterly report".into()),
+        delivery_group: Some("q4".into()),
+    };
+    let file = bytes::Bytes::from_static(b"%PDF-1.7\n");
+    client
+        .current_user(talos_types::UserCurrentRequest {})
         .await
         .unwrap();
-    assert_eq!(publish_attempts.load(Ordering::SeqCst), 2);
+    let published = client.publish_artifact(request, file).await.unwrap();
+    assert_eq!(publish_attempts.load(Ordering::SeqCst), 1);
     assert_eq!(published.artifact_id, "art-1");
     assert_eq!(published.file_id, "file-9");
     assert_eq!(published.revision, 1);

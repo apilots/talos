@@ -3,27 +3,9 @@ name: CI · SDK parity
 on:
   workflow_dispatch:
   pull_request:
-    paths:
-      - justfile
-      - sdk/**
-      - talos-rs/crates/gateway/app-protocol/**
-      - talos-rs/crates/gateway/sdk/**
-      - talos-rs/crates/gateway/http/**
-      - talos-rs/crates/gateway/relay-server/**
-      - talos-app/ts-sdk/**
-      - .github/workflows/sdk-parity.yml
   push:
     branches:
       - main
-    paths:
-      - justfile
-      - sdk/**
-      - talos-rs/crates/gateway/app-protocol/**
-      - talos-rs/crates/gateway/sdk/**
-      - talos-rs/crates/gateway/http/**
-      - talos-rs/crates/gateway/relay-server/**
-      - talos-app/ts-sdk/**
-      - .github/workflows/sdk-parity.yml
 
 concurrency:
   group: talos-sdk-parity-${{ github.event.pull_request.number || github.ref }}

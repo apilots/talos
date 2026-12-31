@@ -5,7 +5,7 @@
     "minor": 6
   },
   "fixtureVersion": "1",
-  "digest": "sha256:60a0b1d6f8cd0c55bd47760957137d3543f284a1a95d9209c7bdfe89c359fcac",
+  "digest": "sha256:0fee57d44e4a8dba1dcc6d3fd6003b949a997c3e9c24e3fa6f6a52e823b6b0ea",
   "counts": {
     "totalOperations": 151,
     "rpcOperations": 142,
@@ -517,7 +517,7 @@
         "verb": "POST",
         "path": "/v1/auth/login/cancel",
         "mode": "json",
-        "scope": "none",
+        "scope": "root",
         "source": "manual",
         "supportsRange": false
       }
@@ -549,7 +549,7 @@
         "verb": "POST",
         "path": "/v1/auth/login/start",
         "mode": "json",
-        "scope": "none",
+        "scope": "root",
         "source": "manual",
         "supportsRange": false
       }
@@ -581,7 +581,7 @@
         "verb": "GET",
         "path": "/v1/auth/login/status",
         "mode": "query",
-        "scope": "none",
+        "scope": "root",
         "source": "manual",
         "supportsRange": false
       }
@@ -613,7 +613,7 @@
         "verb": "POST",
         "path": "/v1/auth/logout",
         "mode": "none",
-        "scope": "none",
+        "scope": "root",
         "source": "generated",
         "supportsRange": false
       }
@@ -967,7 +967,7 @@
         "verb": "POST",
         "path": "/v1/computers",
         "mode": "json",
-        "scope": "none",
+        "scope": "root",
         "source": "generated",
         "supportsRange": false
       }
@@ -999,7 +999,7 @@
         "verb": "DELETE",
         "path": "/v1/computers/{nodeId}",
         "mode": "none",
-        "scope": "none",
+        "scope": "root",
         "source": "generated",
         "supportsRange": false
       }
@@ -1031,7 +1031,7 @@
         "verb": "GET",
         "path": "/v1/computers",
         "mode": "query",
-        "scope": "none",
+        "scope": "root",
         "source": "generated",
         "supportsRange": false
       }
@@ -1063,7 +1063,7 @@
         "verb": "GET",
         "path": "/v1/computers/local",
         "mode": "none",
-        "scope": "none",
+        "scope": "root",
         "source": "generated",
         "supportsRange": false
       }
@@ -1095,7 +1095,7 @@
         "verb": "GET",
         "path": "/v1/computers/{nodeId}",
         "mode": "none",
-        "scope": "none",
+        "scope": "root",
         "source": "generated",
         "supportsRange": false
       }
@@ -1127,7 +1127,7 @@
         "verb": "PATCH",
         "path": "/v1/computers/{nodeId}/name",
         "mode": "json",
-        "scope": "none",
+        "scope": "root",
         "source": "generated",
         "supportsRange": false
       }
@@ -1159,7 +1159,7 @@
         "verb": "POST",
         "path": "/v1/computers/{nodeId}/credential",
         "mode": "json",
-        "scope": "none",
+        "scope": "root",
         "source": "generated",
         "supportsRange": false
       }
@@ -1191,7 +1191,7 @@
         "verb": "PUT",
         "path": "/v1/computers/{nodeId}/status",
         "mode": "json",
-        "scope": "none",
+        "scope": "root",
         "source": "generated",
         "supportsRange": false
       }
@@ -4543,7 +4543,7 @@
         "verb": "GET",
         "path": "/v1/user",
         "mode": "none",
-        "scope": "none",
+        "scope": "root",
         "source": "generated",
         "supportsRange": false
       }

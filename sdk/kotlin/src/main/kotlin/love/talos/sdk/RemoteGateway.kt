@@ -1,5 +1,7 @@
 package love.talos.sdk
 
+import love.talos.sdk.generated.GatewayPaths
+import love.talos.sdk.generated.ConfigDeleteResponse
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -11,6 +13,11 @@ import love.talos.sdk.TalosException.Reason.INVALID_REQUEST
 data class SessionEvent(val event: String, val data: JsonObject)
 
 interface RemoteGateway {
+    suspend fun appRequest(method: String, params: JsonObject): JsonObject
+    suspend fun llmConfigRead(): JsonObject
+    suspend fun llmConfigWrite(config: JsonObject): JsonObject
+    suspend fun filePreviewResource(previewId: String, resourcePath: String, range: LongRange): ByteArray
+
     suspend fun turnRetry(sessionId: String, clientMessageId: String, retryOfMessageId: String,
                           input: JsonObject): Admission
 
@@ -41,6 +48,19 @@ internal fun JsonObject.turnAdmission(sessionId: String, messageId: String? = nu
 internal class ComputerRemote(private val http: Transport) : RemoteGateway {
     private val nodeId get() = http.nodeId ?: fail(INVALID_REQUEST)
 
+    override suspend fun appRequest(method: String, params: JsonObject) = http.dispatch(method, params)
+    override suspend fun llmConfigRead() = http.get(GatewayPaths.TRANSFER_LLM_CONFIG_READ, mapOf("nodeId" to nodeId))
+    override suspend fun llmConfigWrite(config: JsonObject) = http.put(GatewayPaths.TRANSFER_LLM_CONFIG_WRITE, mapOf("nodeId" to nodeId), config)
+
+    override suspend fun filePreviewResource(previewId: String, resourcePath: String, range: LongRange): ByteArray {
+        val parts = listOf(previewId) + resourcePath.split('/')
+        if (parts.any { !it.validComponent() }) fail(INVALID_REQUEST)
+        val path = GatewayPaths.TRANSFER_FILE_PREVIEW_RESOURCE
+            .replace("{previewId}", http.segment(previewId))
+            .replace("{resourcePath}", parts.drop(1).joinToString("/") { http.segment(it) })
+        return http.range(path, range)
+    }
+
     override suspend fun turnRetry(sessionId: String, clientMessageId: String, retryOfMessageId: String,
                                    input: JsonObject): Admission {
         if (!sessionId.validComponent() || clientMessageId.isBlank() || retryOfMessageId.isBlank() ||
@@ -51,38 +71,32 @@ internal class ComputerRemote(private val http: Transport) : RemoteGateway {
             put("clientMessageId", clientMessageId)
             put("retryOfMessageId", retryOfMessageId)
         }
-        val ack = http.post("v1/turns/retry", body, "retry_${clientMessageId}_$retryOfMessageId")
+        val ack = http.api.turnRetry(body)
         return ack.turnAdmission(sessionId, ack.string("messageId"))
     }
 
     override suspend fun configGet(path: String): JsonObject {
         if (!path.validComponent()) fail(INVALID_REQUEST)
-        return http.get("v1/config/${http.segment(path)}", mapOf("nodeId" to nodeId))
+        return http.api.configGet(buildJsonObject { put("path", path) })
             .also { if (it.required("type") != path) fail() }
     }
 
     override suspend fun configUpdate(value: JsonObject): JsonObject {
         val type = value.string("type")?.takeIf { it.isNotBlank() } ?: fail(INVALID_REQUEST)
-        return http.put("v1/config", mapOf("nodeId" to nodeId), value)
+        return http.api.configUpdateRpc(buildJsonObject { put("value", value) })
             .also { if (it.required("type") != type) fail() }
     }
 
     override suspend fun configDelete(path: String): Boolean {
         if (path.isBlank()) fail(INVALID_REQUEST)
-        return http.post("v1/app/request", buildJsonObject {
-            put("method", "config/delete")
-            putJsonObject("params") {
-                put("nodeId", nodeId)
-                put("path", path)
-            }
-        }).read<ConfigDeleteResponse>().success
+        return http.api.configDelete(buildJsonObject { put("path", path) }).read<ConfigDeleteResponse>().success
     }
 
     override fun sessionEvents(sessionId: String, afterEventId: String?, turnId: String?, closeWhenIdle: Boolean?,
                                closeOnTerminal: Boolean?, limit: Int?): Flow<SessionEvent> {
         if (!sessionId.validComponent() || afterEventId?.isBlank() == true || turnId?.isBlank() == true ||
             (limit != null && limit <= 0)) fail(INVALID_REQUEST)
-        return http.events("v1/sessions/${http.segment(sessionId)}/events", afterEventId, turnId,
+        val events = http.events(sessionId, afterEventId, turnId,
             closeWhenIdle, closeOnTerminal, limit).transform { frame ->
             val data = decode<JsonObject>(frame.data)
             if (frame.event == "subscription/terminated") {
@@ -98,11 +112,12 @@ internal class ComputerRemote(private val http: Transport) : RemoteGateway {
             } else if (data.required("sessionId") != sessionId) fail()
             emit(SessionEvent(frame.event, data))
         }
+        return http.subscription(events)
     }
 
     override fun desktopStream(request: JsonObject, outgoing: Flow<ByteArray>) = flow {
         http.requireDesktopOrigin()
-        val grant = GatewayHttpExecutor(http).desktopOpen(request)
+        val grant = http.api.desktopOpen(request)
         for (key in listOf("viewerId", "generation", "inputMode")) {
             if (grant.required(key) != request.string(key)) fail()
         }
@@ -114,6 +129,3 @@ internal class ComputerRemote(private val http: Transport) : RemoteGateway {
         emitAll(http.desktop(grant, outgoing))
     }
 }
-
-@kotlinx.serialization.Serializable
-private class ConfigDeleteResponse(val success: Boolean)

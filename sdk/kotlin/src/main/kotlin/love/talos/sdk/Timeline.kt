@@ -12,10 +12,10 @@ import kotlin.random.Random
 @Serializable
 private class Replay(val events: List<Record>, val nextCursor: String? = null)
 
-internal class Timeline(private val http: Transport, private val sessionId: String, private val path: String) {
+internal class Timeline(private val http: Transport, private val sessionId: String) {
     private suspend fun history(cursor: String? = null): History {
         val query = mapOf("sort" to "desc", "limit" to "20", "cursor" to cursor)
-        return http.get("$path/history", query).read<History>()
+        return http.api.sessionHistory((query + ("sessionId" to sessionId)).asParams()).read<History>()
     }
 
     suspend fun older(cursor: String): Snapshot {
@@ -31,13 +31,15 @@ internal class Timeline(private val http: Transport, private val sessionId: Stri
         // A completion or reset can race these reads. Never pair a live cursor with stale history.
         repeat(2) {
             val history = history()
-            val active = http.get("$path/active-turn").read<Current>()
+            val active = http.api.sessionActiveTurn(queryParams("sessionId" to sessionId)).read<Current>()
             Projection.combine(sessionId, history, active)?.let { return it }
         }
         fail()
     }
 
-    fun observe(keepListening: Boolean = false): Flow<Snapshot> = flow {
+    fun observe(keepListening: Boolean = false): Flow<Snapshot> = http.subscription(observeTimeline(keepListening))
+
+    private fun observeTimeline(keepListening: Boolean): Flow<Snapshot> = flow {
         var state = load()
         emit(state.snapshot())
         var attempts = 0
@@ -45,7 +47,7 @@ internal class Timeline(private val http: Transport, private val sessionId: Stri
         while (state.running || keepListening) {
             var reload = false
             val after = if (cursorExpired) null else state.cursor
-            http.events("$path/events", after)
+            http.events(sessionId, after)
                 .catch { error ->
                     if (error !is TalosException) throw error
                     when {
@@ -110,8 +112,8 @@ internal class Timeline(private val http: Transport, private val sessionId: Stri
         var cursor = state.cursor
         val seen = mutableSetOf<String>()
         do {
-            val query = mapOf("after_event_id" to cursor, "limit" to "100")
-            val page = http.get("$path/timeline/recovery", query).obj("replay").read<Replay>()
+            val query = queryParams("sessionId" to sessionId, "afterEventId" to cursor, "replayLimit" to "100")
+            val page = http.api.timelineRecover(query).obj("replay").read<Replay>()
             for (record in page.events) {
                 when (state.apply(record)) {
                     Change.GAP, Change.RELOAD -> return load()

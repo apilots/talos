@@ -10,9 +10,67 @@ describe("authenticated Server recovery", () => {
   const success = (data: unknown) => Response.json({ status: "success", data });
   const unauthorized = () => new Response(null, { status: 401, statusText: "Unauthorized" });
 
-  it("replays the identical mutation once after the expected Server user is admitted", async () => {
+  it("keeps discovery, authentication and the Computer directory on the Server", async () => {
+    const health = { status: "healthy", service: "talos-connections", timestamp: "2026-12-30T00:00:00Z",
+      auth_enabled: true, cloud_auth_url: null };
+    const login = { login_id: "login/a", login_url: "https://cloud.talos.love/login", user_code: "test",
+      expires_at_ms: 12345, interval_ms: 500 };
     const request = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(unauthorized())
+      .mockResolvedValueOnce(Response.json(health))
+      .mockResolvedValueOnce(success(login))
+      .mockResolvedValueOnce(success({ status: "pending", interval_ms: 500 }))
+      .mockResolvedValueOnce(success({ success: true }))
+      .mockResolvedValueOnce(success({ user: { user_id: getUserId() } }))
+      .mockResolvedValueOnce(success({ data: [], nextCursor: null }))
+      .mockResolvedValueOnce(success({ success: true }));
+    const scoped = createBrowserTalosClient({ baseUrl, getToken, getUserId, fetch: request }).forComputer("computer-a");
+    await expect(scoped.health()).resolves.toEqual(health);
+    const start = { client_name: "test", client_kind: "web" as const };
+    await expect(scoped.auth.login.start(start)).resolves.toEqual(login);
+    const id = { login_id: login.login_id };
+    await expect(scoped.auth.login.status(id)).resolves.toMatchObject({ status: "pending" });
+    await expect(scoped.auth.login.cancel(id)).resolves.toEqual({ success: true });
+    await scoped.user.current();
+    await scoped.computers.list();
+    await scoped.auth.logout();
+    expect(request.mock.calls.map(([url, init]) => [init?.method, (url instanceof Request ? url.url : url.toString()).slice(baseUrl.length), init?.body])).toEqual([
+      ["GET", "/health", undefined],
+      ["POST", "/v1/auth/login/start", JSON.stringify(start)],
+      ["GET", "/v1/auth/login/status?login_id=login%2Fa", undefined],
+      ["POST", "/v1/auth/login/cancel", JSON.stringify(id)],
+      ["GET", "/v1/user", undefined],
+      ["GET", "/v1/computers", undefined],
+      ["POST", "/v1/auth/logout", undefined],
+    ]);
+    for (const [, init] of request.mock.calls) expect(new Headers(init?.headers).get("x-talos-computer")).toBeNull();
+    for (const [, init] of request.mock.calls.slice(1, 4)) {
+      expect(init?.credentials).toBe("omit");
+      expect(new Headers(init?.headers).get("Authorization")).toBeNull();
+    }
+    for (const [, init] of request.mock.calls.slice(4)) {
+      expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer session-token");
+    }
+    expect(scoped.auth.mcpOauthCallbackUrl({ state: "s", code: "a+b" })).toBe(baseUrl + "/v1/mcp/oauth/callback?state=s&code=a%2Bb");
+  });
+
+  it("reads binary preview ranges with the selected Computer and Server credentials", async () => {
+    const bytes = new Uint8Array([255, 0, 127]);
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(bytes, {
+      status: 206, headers: { "Content-Range": "bytes 7-9/10" },
+    }));
+    const scoped = createBrowserTalosClient({ baseUrl, getToken, fetch: request }).forComputer("computer-a");
+    const signal = new AbortController().signal;
+    await expect(scoped.files.preview.readResource({
+      previewId: "preview", resourcePath: "assets/report #1", offset: 7, limit: 3,
+    }, signal)).resolves.toEqual(bytes);
+    const [[url, init]] = request.mock.calls;
+    expect(url).toBe(baseUrl + "/v1/file-previews/resources/preview/assets/report%20%231");
+    expect(init?.signal).toBe(signal);
+    expect(init?.headers).toMatchObject({ Range: "bytes=7-9", Authorization: "Bearer session-token", "x-talos-computer": "computer-a" });
+  });
+
+  it("admits one keyed turn after verifying the Server user", async () => {
+    const request = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(success({ user: { user_id: getUserId() } }))
       .mockResolvedValueOnce(success({ turnId: "turn-1" }));
     const client = createBrowserTalosClient({ baseUrl, getToken, getUserId, fetch: request });
@@ -21,12 +79,12 @@ describe("authenticated Server recovery", () => {
       sessionId: "session", input: { content: [{ type: "text", text: "hello" }] },
       userPermissionMode: null, modelSelection: null, projectId: null, currentDirectory: null, clientRequestId: null,
     };
+    await client.user.current();
     await expect(client.turns.startWithIdempotencyKey(turn, "one-turn")).resolves.toMatchObject({ turnId: "turn-1" });
     expect(request.mock.calls.map(([url]) => url)).toEqual([
-      baseUrl + "/v1/turns/start", baseUrl + "/v1/user", baseUrl + "/v1/turns/start",
+      baseUrl + "/v1/user", baseUrl + "/v1/turns/start",
     ]);
-    expect(request.mock.calls[2]).toEqual(request.mock.calls[0]);
-    expect(request.mock.calls[0][1]?.headers).toMatchObject({ "idempotency-key": "one-turn" });
+    expect(request.mock.calls[1][1]?.headers).toMatchObject({ "idempotency-key": "one-turn" });
     for (const [, init] of request.mock.calls) {
       expect(init?.redirect).toBe("error");
       expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer session-token");

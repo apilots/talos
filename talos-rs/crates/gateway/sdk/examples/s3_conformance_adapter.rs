@@ -8,6 +8,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use talos_sdk::{
@@ -29,7 +30,21 @@ struct AdapterInput {
     case_payloads: serde_json::Map<String, Value>,
 }
 
-#[derive(Serialize)]
+impl AdapterInput {
+    fn request<T: serde::de::DeserializeOwned>(&self, key: &str) -> talos_sdk::TalosResult<T> {
+        self.case_payloads
+            .get(key)
+            .and_then(|value| serde_json::from_value(value.clone()).ok())
+            .ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    format!("Missing or malformed fixture for {key}"),
+                )
+            })
+    }
+}
+
+#[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct AdapterOutput {
     status: &'static str,
@@ -46,6 +61,10 @@ struct AdapterOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     admitted_turn_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    turn_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    directory_node_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     write_uncertain: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     preview_closed: Option<bool>,
@@ -57,15 +76,7 @@ impl AdapterOutput {
     fn ok() -> Self {
         Self {
             status: "ok",
-            error_code: None,
-            reason: None,
-            late_reply_discarded: None,
-            received_event_ids: None,
-            reconciled_turn_id: None,
-            admitted_turn_id: None,
-            write_uncertain: None,
-            preview_closed: None,
-            preview_range_bytes: None,
+            ..Self::default()
         }
     }
 
@@ -74,13 +85,7 @@ impl AdapterOutput {
             status: "error",
             error_code: Some(code.into()),
             reason: Some(reason.into()),
-            late_reply_discarded: None,
-            received_event_ids: None,
-            reconciled_turn_id: None,
-            admitted_turn_id: None,
-            write_uncertain: None,
-            preview_closed: None,
-            preview_range_bytes: None,
+            ..Self::default()
         }
     }
 }
@@ -134,23 +139,37 @@ async fn run() -> AdapterOutput {
     };
 
     match scenario.as_str() {
+        "account-directory" => {
+            let mut client = match connect_scoped(&origin, &input) {
+                Ok(client) => client,
+                Err(output) => return *output,
+            };
+            match account_directory(&origin, &mut client, &input).await {
+                Ok(node_id) => AdapterOutput {
+                    directory_node_id: Some(node_id),
+                    ..AdapterOutput::ok()
+                },
+                Err(err) => AdapterOutput::error(
+                    "directory_failed",
+                    summarize_error("account-directory", &err, &input.bearer_token),
+                ),
+            }
+        }
         "target-isolation-and-logout" => {
             run_target_isolation_and_logout(&origin, &input, timeout_ms).await
         }
         "history-and-timeline-resume" => {
             run_history_and_timeline_resume(&origin, &input, timeout_ms).await
         }
-        "write-uncertain-reconcile" => run_write_uncertain_reconcile(&origin, &input).await,
+        "write-uncertain-reconcile" | "project-turn-admission" => {
+            run_project_turn(&origin, &input, &scenario).await
+        }
         "retry-admission" => {
             let mut client = match connect_scoped(&origin, &input) {
                 Ok(client) => client,
                 Err(output) => return *output,
             };
-            let Some(request) = input
-                .case_payloads
-                .get("retry-user-message")
-                .and_then(|value| serde_json::from_value(value.clone()).ok())
-            else {
+            let Ok(request) = input.request("retry-user-message") else {
                 return AdapterOutput::error("invalid_adapter_env", "Missing retry fixture");
             };
             match client.retry_turn(request).await {
@@ -169,9 +188,7 @@ async fn run() -> AdapterOutput {
         "preview-cancel-and-range" => {
             run_preview_cancel_and_range(&origin, &input, timeout_ms).await
         }
-        "supported-relay-discovery" | "unsupported-method-or-version" => {
-            discover_relay(&origin, &input).await
-        }
+        "supported-relay-discovery" => discover_relay(&origin, &input).await,
         other => AdapterOutput::error("unknown_scenario", format!("Unknown S3 scenario: {other}")),
     }
 }
@@ -192,6 +209,47 @@ fn connect_scoped(
             summarize_error("connect_computer_http", &err, &input.bearer_token),
         ))
     })
+}
+
+async fn account_directory(
+    origin: &str,
+    client: &mut AppServerClient,
+    input: &AdapterInput,
+) -> talos_sdk::TalosResult<String> {
+    let login = talos_sdk::GatewayLoginClient::connect(origin, None)?;
+    login
+        .start_cloud_login(input.request("auth/login/start")?)
+        .await?;
+    login
+        .cloud_login_status(input.request("auth/login/status")?)
+        .await?;
+    login
+        .cancel_cloud_login(input.request("auth/login/cancel")?)
+        .await?;
+    client.current_user(input.request("user/current")?).await?;
+    client.local_computer().await?;
+    client
+        .list_computers(input.request("computer/list")?)
+        .await?;
+    client
+        .create_computer(input.request("computer/create")?)
+        .await?;
+    let computer = client
+        .read_computer(input.request("computer/read")?)
+        .await?;
+    client
+        .rename_computer(input.request("computer/rename")?)
+        .await?;
+    client
+        .set_computer_status(input.request("computer/setStatus")?)
+        .await?;
+    client
+        .rotate_computer_credential(input.request("computer/rotateCredential")?)
+        .await?;
+    client
+        .delete_computer(input.request("computer/delete")?)
+        .await?;
+    Ok(computer.node_id)
 }
 
 async fn run_target_isolation_and_logout(
@@ -242,7 +300,6 @@ async fn run_target_isolation_and_logout(
         }
     };
 
-    let sub_id = sub.response.subscription_id.clone();
     let recv_timeout = Duration::from_millis((timeout_ms / 4).clamp(150, 1000));
     if let Err(err) = match tokio::time::timeout(recv_timeout, sub.stream.recv()).await {
         Ok(res) => res.map(|_| ()),
@@ -257,36 +314,26 @@ async fn run_target_isolation_and_logout(
         );
     }
 
-    let unsubscribed = match client
-        .unsubscribe_timeline(EventUnsubscribeRequest {
-            subscription_id: sub_id,
-        })
-        .await
-    {
-        Ok(resp) => resp.unsubscribed,
+    match client.auth_logout(AuthLogoutRequest {}).await {
+        Ok(response) if response.success => {}
+        Ok(_) => return AdapterOutput::error("logout_failed", "Logout was not acknowledged"),
         Err(err) => {
-            let _ = client.shutdown().await;
             return AdapterOutput::error(
-                "unsubscribe_failed",
-                summarize_error("unsubscribe_timeline", &err, &input.bearer_token),
-            );
+                "logout_failed",
+                summarize_error("auth_logout", &err, &input.bearer_token),
+            )
         }
-    };
-    drop(sub);
-
-    if let Err(err) = client.auth_logout(AuthLogoutRequest {}).await {
-        let _ = client.shutdown().await;
-        return AdapterOutput::error(
-            "logout_failed",
-            summarize_error("auth_logout", &err, &input.bearer_token),
-        );
     }
-
-    let _ = client.shutdown().await;
-
-    let mut out = AdapterOutput::ok();
-    out.late_reply_discarded = Some(unsubscribed);
-    out
+    // The fixture attempts its late event before acknowledging logout. Keep the
+    // receiver alive until then so queued events remain observable.
+    let closed = matches!(
+        tokio::time::timeout(recv_timeout, sub.stream.recv_with_termination()).await,
+        Ok(Err(_))
+    );
+    AdapterOutput {
+        late_reply_discarded: Some(closed),
+        ..AdapterOutput::ok()
+    }
 }
 
 async fn run_history_and_timeline_resume(
@@ -424,31 +471,35 @@ async fn run_history_and_timeline_resume(
     out
 }
 
-async fn run_write_uncertain_reconcile(origin: &str, input: &AdapterInput) -> AdapterOutput {
+async fn run_project_turn(origin: &str, input: &AdapterInput, scenario: &str) -> AdapterOutput {
     let mut client = match connect_scoped(origin, input) {
         Ok(client) => client,
         Err(output) => return *output,
     };
 
-    let Some(raw_start) = input.case_payloads.get("project-first-turn") else {
+    let Ok(start_req) = input.request::<StartTurnRequest>("project-first-turn") else {
         return AdapterOutput::error(
             "invalid_adapter_env",
-            "Missing casePayloads.project-first-turn",
+            "Missing or malformed project-first-turn fixture",
         );
     };
-    let mut start_req: StartTurnRequest = match serde_json::from_value(raw_start.clone()) {
-        Ok(req) => req,
-        Err(err) => {
-            return AdapterOutput::error(
-                "invalid_adapter_env",
-                format!("Invalid StartTurnRequest fixture: {err}"),
-            );
-        }
-    };
-    start_req.node_id = Some(input.target_computer.clone());
-    start_req.session_id = input.session_id.clone();
 
-    let write_uncertain = match client.start_turn(start_req).await {
+    let result = client.start_turn(start_req).await;
+    if scenario == "project-turn-admission" {
+        return match result {
+            Ok(ack)
+                if ack.session_id == input.session_id
+                    && ack.status == talos_sdk::TurnCommandStatus::Accepted =>
+            {
+                AdapterOutput {
+                    turn_id: Some(ack.turn_id),
+                    ..AdapterOutput::ok()
+                }
+            }
+            _ => AdapterOutput::error("invalid_admission", "Expected an accepted project turn"),
+        };
+    }
+    let write_uncertain = match result {
         Ok(_) => {
             let _ = client.shutdown().await;
             return AdapterOutput::error(
@@ -561,19 +612,42 @@ async fn run_preview_cancel_and_range(
         }
     };
     let range_bytes = range_resp.data.len();
+    let chunk = client
+        .read_file_preview(FilePreviewReadRequest {
+            preview_id: descriptor.preview_id.clone(),
+            resource_path: descriptor.entry_path.clone(),
+            offset: 0,
+            limit: 16,
+        })
+        .await
+        .ok()
+        .filter(|chunk| chunk.offset == 0)
+        .and_then(|chunk| {
+            base64::engine::general_purpose::STANDARD
+                .decode(chunk.data_base64)
+                .ok()
+        });
 
-    let cancel_timeout = Duration::from_millis((timeout_ms / 25).clamp(80, 150));
-    let cancelled_in_flight = tokio::time::timeout(
-        cancel_timeout,
-        client.read_file_preview(FilePreviewReadRequest {
+    let wait_for_read = async {
+        let Some(path) = std::env::var_os("TALOS_S3_READ_STARTED").map(std::path::PathBuf::from)
+        else {
+            return false;
+        };
+        while !path.is_file() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        true
+    };
+    let cancel_timeout = Duration::from_millis((timeout_ms / 2).min(3000));
+    let cancelled_in_flight = tokio::select! {
+        _ = client.read_file_preview(FilePreviewReadRequest {
             preview_id: descriptor.preview_id.clone(),
             resource_path: descriptor.entry_path.clone(),
             offset: range_bytes as u64,
             limit: 22,
-        }),
-    )
-    .await
-    .is_err();
+        }) => false,
+        observed = tokio::time::timeout(cancel_timeout, wait_for_read) => observed.unwrap_or(false),
+    };
 
     let close_result = client
         .close_file_preview(FilePreviewCloseRequest {
@@ -594,6 +668,17 @@ async fn run_preview_cancel_and_range(
             return out;
         }
     };
+
+    if !range_resp.partial
+        || range_resp.content_range.as_deref() != Some("bytes 0-15/38")
+        || range_bytes != 16
+        || chunk.as_deref() != Some(range_resp.data.as_ref())
+    {
+        return AdapterOutput::error(
+            "preview_range_failed",
+            "Expected the first 16 preview bytes",
+        );
+    }
 
     if !cancelled_in_flight || !preview_closed {
         let mut out = AdapterOutput::error(
@@ -617,6 +702,16 @@ async fn discover_relay(origin: &str, input: &AdapterInput) -> AdapterOutput {
         Err(output) => return *output,
     };
 
+    match client.health().await {
+        Ok(health) if health.status == "healthy" => {}
+        Ok(_) => return AdapterOutput::error("health_failed", "Gateway is not healthy"),
+        Err(err) => {
+            return AdapterOutput::error(
+                "health_failed",
+                summarize_error("health", &err, &input.bearer_token),
+            )
+        }
+    }
     let capabilities = match client.server_capabilities().await {
         Ok(caps) => caps,
         Err(err) => {

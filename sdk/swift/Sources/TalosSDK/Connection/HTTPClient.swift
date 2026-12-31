@@ -51,7 +51,7 @@ public struct HTTPClient: Sendable {
                   allowLoopbackHTTP: true)
     }
 
-    private init(root: HTTPClient, actor: Actor, nodeID: String?) {
+    private init(root: HTTPClient, actor: Actor?, nodeID: String?) {
         origin = root.origin
         transport = root.transport
         self.actor = actor
@@ -63,6 +63,30 @@ public struct HTTPClient: Sendable {
         HTTPClient(root: self, actor: Actor(token: token, userID: userID), nodeID: nodeID)
     }
 
+    func anonymousScope() -> HTTPClient {
+        var client = HTTPClient(root: self, actor: nil, nodeID: nil)
+        client.detailedErrors = detailedErrors
+        return client
+    }
+
+    func accountScope() throws -> HTTPClient {
+        guard let actor else { throw ServiceError.unauthorized }
+        var account = scoped(token: actor.token, userID: actor.userID)
+        account.detailedErrors = detailedErrors
+        return account
+    }
+
+    private func cancelEventStreams() async {
+        guard let actor else { return }
+        for task in await session.allTasks {
+            guard let original = task.originalRequest,
+                  original.value(forHTTPHeaderField: "Accept") == "text/event-stream",
+                  original.value(forHTTPHeaderField: "Authorization") == "Bearer \(actor.token)"
+            else { continue }
+            task.cancel()
+        }
+    }
+
     func request(_ route: GatewayRoute, query: [URLQueryItem] = [], body: Data? = nil) async throws -> Data {
         guard route.scope != .computer || nodeID != nil || directEndpoint, route.scope != .root || nodeID == nil else {
             throw ServiceError.invalidRequest
@@ -72,6 +96,7 @@ public struct HTTPClient: Sendable {
         case .query, .queryRest: guard body == nil else { throw ServiceError.invalidRequest }
         case .json, .jsonRest, .rpcDispatch: guard body != nil, query.isEmpty else { throw ServiceError.invalidRequest }
         }
+        if route.path == GatewayRoute.authLogout.path { await cancelEventStreams() }
         return try await request(route.verb, route.path, query: query, body: body)
     }
 

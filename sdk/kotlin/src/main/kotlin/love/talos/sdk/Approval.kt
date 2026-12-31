@@ -134,7 +134,7 @@ private fun JsonObject.prompt(permission: Boolean): ActionRequest.Prompt {
 internal suspend fun Transport.respond(action: PendingAction, answer: Answer) {
     fun invalid(): Nothing = fail(TalosException.Reason.INVALID_REQUEST)
     if (!action.allows(answer) || action.sessionId in setOf("", ".", "..")) invalid()
-    val active = get("v1/sessions/${segment(action.sessionId)}/active-turn").read<Current>().activeTurn ?: invalid()
+    val active = api.sessionActiveTurn(queryParams("sessionId" to action.sessionId)).read<Current>().activeTurn ?: invalid()
     val turn = active.identity
     if (turn.sessionId != action.sessionId || turn.turnId != action.turnId ||
         active.cancellationRequested || active.state != "waitingForInput" ||
@@ -166,7 +166,7 @@ internal suspend fun Transport.respond(action: PendingAction, answer: Answer) {
         }
     }
     currentCoroutineContext().ensureActive()
-    val ack = post("v1/turns/input", body)
+    val ack = api.turnInput(body)
     if (ack.obj("identity") != identity || ack.required("messageId") != "msg_action_${action.actionId}") fail()
     ack.required("requestId")
 }

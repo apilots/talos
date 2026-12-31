@@ -27,15 +27,15 @@ describe("TalosClient profile", () => {
     expect(request).toHaveBeenCalledWith("http://localhost:8080/v1/profile?nodeId=computer-b");
   });
 
-  it("keeps scoped and explicit Computer identities available to server validation", async () => {
+  it("matches explicit and inherited Computer identities in the query and header", async () => {
     const { client: root, request } = fixture();
     const client = root.forComputer("computer-a");
     await client.profile.read();
-    await client.profile.read({ nodeId: "computer-b" });
+    await client.profile.read({ nodeId: "computer-a" });
 
     expect(request.mock.calls).toEqual([
       ["http://localhost:8080/v1/profile?nodeId=computer-a", { headers: { "x-talos-computer": "computer-a" } }],
-      ["http://localhost:8080/v1/profile?nodeId=computer-b", { headers: { "x-talos-computer": "computer-a" } }],
+      ["http://localhost:8080/v1/profile?nodeId=computer-a", { headers: { "x-talos-computer": "computer-a" } }],
     ]);
   });
 });

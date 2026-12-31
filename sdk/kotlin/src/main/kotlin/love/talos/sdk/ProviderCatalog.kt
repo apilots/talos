@@ -76,7 +76,7 @@ internal class ComputerProviders(private val http: Transport) : ProviderGateway 
 
     override suspend fun providers(): List<String> {
         if (!node.validComponent()) fail(INVALID_REQUEST)
-        val response = http.get("v1/computers/${http.segment(node)}/agent-providers").read<Providers>()
+        val response = http.api.agentProviderList().read<Providers>()
         return response.data.filter { it.available && it.providerKind in knownProviders }.map { it.providerKind }.distinct()
     }
 
@@ -84,12 +84,7 @@ internal class ComputerProviders(private val http: Transport) : ProviderGateway 
         if (provider !in knownProviders || agentId?.isBlank() == true) fail(INVALID_REQUEST)
         val query = if (agentId == null) mapOf("nodeId" to node, "providerKind" to provider)
             else mapOf("agentId" to agentId, "nodeId" to node)
-        return http.get("v1/models", query).read<Catalog>().project()
-    }
-
-    private fun path(id: String): String {
-        if (!id.validComponent()) fail(INVALID_REQUEST)
-        return "v1/sessions/${http.segment(id)}"
+        return http.api.modelList(query.asParams()).read<Catalog>().project()
     }
 
     private fun check(row: JsonObject, id: String, provider: String, agent: String?): SessionConfig {
@@ -103,7 +98,7 @@ internal class ComputerProviders(private val http: Transport) : ProviderGateway 
 
     override suspend fun providerSettings(sessionId: String, provider: String, agentId: String?): ProviderSettings {
         val response = try {
-            http.get(path(sessionId))
+            http.api.sessionGet(sessionParams(sessionId))
         } catch (e: TalosException) {
             if (agentId == null || e.code !in listOf("sessionNotFound", "resourceNotFound")) throw e
             val member = ComputerTeams(http).teamMember(agentId)
@@ -154,9 +149,9 @@ internal class ComputerProviders(private val http: Transport) : ProviderGateway 
             }
         }
         if (providerSettings(id, expected.provider, expected.agentId) != expected) fail(INVALID_REQUEST)
-        if (http.get("${path(id)}/active-turn")["activeTurn"] != JsonNull) fail(INVALID_REQUEST)
+        if (http.api.sessionActiveTurn(sessionParams(id))["activeTurn"] != JsonNull) fail(INVALID_REQUEST)
         currentCoroutineContext().ensureActive()
-        val saved = check(http.patch(path(id), patch), id, expected.provider, expected.agentId)
+        val saved = check(http.api.sessionPatch(patch), id, expected.provider, expected.agentId)
         return saved.project(expected.catalog)
     }
 }

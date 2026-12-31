@@ -28,16 +28,6 @@ internal abstract class TeamConversations(private val transport: Transport) : Te
         return member
     }
 
-    protected fun agentPath(id: String): String {
-        if (!id.validComponent()) fail(INVALID_REQUEST)
-        return "v1/agents/${transport.segment(id)}"
-    }
-
-    private fun sessionPath(id: String): String {
-        if (!id.validComponent()) fail(INVALID_REQUEST)
-        return "v1/sessions/${transport.segment(id)}"
-    }
-
     override suspend fun primaryLastActivity(member: TeamMember, sessionId: String): Long? {
         checked(member)
         if (member.conversationSessionId != sessionId) fail(FORBIDDEN)
@@ -46,7 +36,7 @@ internal abstract class TeamConversations(private val transport: Transport) : Te
             current.providerKind != member.providerKind || current.enabled != member.enabled ||
             current.available != member.available) fail(FORBIDDEN)
         val row = try {
-            transport.get(sessionPath(sessionId)).obj("session")
+            transport.api.sessionGet(sessionParams(sessionId)).obj("session")
         } catch (error: TalosException) {
             // A primary may be reserved before its first turn creates any history.
             if (error.reason == INVALID_RESPONSE && error.code in setOf("sessionNotFound", "resourceNotFound")) return null
@@ -63,7 +53,7 @@ internal abstract class TeamConversations(private val transport: Transport) : Te
         checked(member)
         if (text.isBlank() || requestId.isBlank() || !member.enabled || !member.available) fail(INVALID_REQUEST)
         verifyPrimary(member, member.conversationSessionId ?: fail(FORBIDDEN))
-        val receipt = transport.post("${agentPath(member.id)}/send", buildJsonObject {
+        val receipt = transport.api.agentSend(buildJsonObject {
             put("agentRef", wire.encodeToJsonElement(member.agentRef))
             put("clientRequestId", requestId)
             put("text", text)
@@ -82,7 +72,7 @@ internal abstract class TeamConversations(private val transport: Transport) : Te
         if (cursor?.isBlank() == true) fail(INVALID_REQUEST)
         val id = member.conversationSessionId ?: fail(FORBIDDEN)
         if (!verifyPrimary(member, id)) fail(FORBIDDEN)
-        val page = transport.get("v1/files", mapOf("cursor" to cursor, "limit" to "100",
+        val page = transport.api.fileList(queryParams("cursor" to cursor, "limit" to "100",
             "scope" to "personal", "sessionId" to id))
         val files = (page["data"] as? JsonArray ?: fail()).mapNotNull {
             val row = it as? JsonObject ?: fail()
@@ -99,7 +89,7 @@ internal abstract class TeamConversations(private val transport: Transport) : Te
         val cursors = mutableSetOf<String>()
         var cursor: String? = null
         do {
-            val page = transport.get("v1/sessions", mapOf("after" to cursor, "boundAgentId" to member.id,
+            val page = transport.api.sessionList(queryParams("after" to cursor, "boundAgentId" to member.id,
                 "kind" to "work", "limit" to "20", "nodeId" to node)).read<MemberWork>()
             for (row in page.sessions) {
                 if (row.userId != transport.userId || row.nodeId != node || row.sessionKind != "work" ||
@@ -115,7 +105,7 @@ internal abstract class TeamConversations(private val transport: Transport) : Te
     // Work is private. Never request its transcript, timeline or session/get projection.
     override suspend fun workStatus(member: TeamMember, sessionId: String): Snapshot {
         if (agentWork(member).none { it.id == sessionId }) fail(FORBIDDEN)
-        val turn = transport.get("${sessionPath(sessionId)}/active-turn").read<Current>().activeTurn
+        val turn = transport.api.sessionActiveTurn(sessionParams(sessionId)).read<Current>().activeTurn
         val id = turn?.identity?.checked(sessionId)
         val waiting = turn != null && turn.state == "waitingForInput" && !turn.cancellationRequested
         val action = if (waiting && id != null) turn?.pendingInput?.let { pendingAction(sessionId, id, it) } else null
@@ -125,9 +115,13 @@ internal abstract class TeamConversations(private val transport: Transport) : Te
     override suspend fun delegations(sessionId: String, cancelId: String?): List<TeamDelegation> =
         delegationSnapshot(sessionId, cancelId).items
 
+    private suspend fun activity(sessionId: String, action: JsonObject) = transport.api.sessionActivity(
+        JsonObject(sessionParams(sessionId) + ("action" to action))
+    )
+
     override suspend fun delegationSnapshot(sessionId: String, cancelId: String?): TeamDelegations {
         if (cancelId?.isBlank() == true) fail(INVALID_REQUEST)
-        val response = transport.post("${sessionPath(sessionId)}/activity", buildJsonObject {
+        val response = activity(sessionId, buildJsonObject {
             put("type", if (cancelId == null) "delegations" else "cancelDelegation")
             if (cancelId != null) put("id", cancelId)
         })
@@ -141,7 +135,7 @@ internal abstract class TeamConversations(private val transport: Transport) : Te
 
     override suspend fun exchange(sessionId: String, requestId: String): List<TeamMessage> {
         if (requestId.isBlank()) fail(INVALID_REQUEST)
-        val response = transport.post("${sessionPath(sessionId)}/activity", buildJsonObject {
+        val response = activity(sessionId, buildJsonObject {
             put("type", "exchange")
             put("requestId", requestId)
         })

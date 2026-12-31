@@ -61,7 +61,7 @@ describe("Browser artifacts client", () => {
     });
   });
 
-  it("preserves multipart artifact payload and progress across Browser XHR admission", async () => {
+  it("preserves multipart artifact payload and progress after explicit Server admission", async () => {
     const baseUrl = "http://localhost:8080";
     const xhr = installPendingXhr();
     const bootstrap = vi
@@ -73,14 +73,13 @@ describe("Browser artifacts client", () => {
       getToken: () => "session-token",
       getUserId: () => "account-a",
     });
+    await client.user.current();
     const onProgress = vi.fn();
 
     const publish = client.artifacts.publish(publishRequest, new Uint8Array([1, 2, 3]), { onProgress });
-    const originalBody = xhr.body;
-    xhr.finishWith(401, "");
-    await vi.waitFor(() => expect(xhr.open).toHaveBeenCalledTimes(2));
-    expect(xhr.open).toHaveBeenLastCalledWith("POST", baseUrl + "/v1/artifacts");
-    expect(xhr.body).toBe(originalBody);
+    expect(xhr.open).toHaveBeenCalledTimes(1);
+    expect(xhr.body).toBeInstanceOf(FormData);
+    expect(xhr.setRequestHeader).toHaveBeenCalledWith("Authorization", "Bearer session-token");
     expect(bootstrap.mock.calls[0]?.[0]).toBe(baseUrl + "/v1/user");
     xhr.emitProgress(3, 3);
     xhr.finishWith(200, JSON.stringify({ status: "success", data: published }));

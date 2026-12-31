@@ -41,12 +41,11 @@ private class Swarms(val enabled: Boolean, val tasks: List<SessionSwarm>)
 internal class ComputerWorkers(private val http: Transport) : WorkerGateway {
     override suspend fun subagents(sessionId: String): List<SessionChild> {
         if (!validSession(sessionId)) fail(INVALID_REQUEST)
-        val path = "v1/sessions/${http.segment(sessionId)}/subagents"
         val cursors = mutableSetOf<String>()
         val children = mutableMapOf<String, SessionChild>()
         var cursor: String? = null
         do {
-            val page = http.get(path, mapOf("limit" to "32", "cursor" to cursor)).read<ChildPage>()
+            val page = http.api.sessionSubagents(queryParams("sessionId" to sessionId, "limit" to "32", "cursor" to cursor)).read<ChildPage>()
             for (row in page.data) {
                 val id = row.subagent.sessionId
                 if (!validSession(id) || id == sessionId) fail()
@@ -64,12 +63,9 @@ internal class ComputerWorkers(private val http: Transport) : WorkerGateway {
         sessionId: String, method: String, params: JsonObjectBuilder.() -> Unit = {},
     ): JsonObject {
         if (!validSession(sessionId)) fail(INVALID_REQUEST)
-        return http.post("v1/app/request", buildJsonObject {
-            put("method", method)
-            putJsonObject("params") {
-                put("sessionId", sessionId)
-                params()
-            }
+        return http.api.call(method, buildJsonObject {
+            put("sessionId", sessionId)
+            params()
         })
     }
 

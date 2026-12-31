@@ -20,6 +20,8 @@ private struct AdapterOutput: Encodable {
     var receivedEventIds: [String]?
     var reconciledTurnId: String?
     var admittedTurnId: String?
+    var turnId: String?
+    var directoryNodeId: String?
     var writeUncertain: Bool?
     var previewClosed: Bool?
     var previewRangeBytes: Int?
@@ -86,6 +88,26 @@ struct TalosS3Adapter {
 
         do {
             switch scenario {
+            case "account-directory":
+                func params<T: Decodable>(_ method: String) throws -> T {
+                    guard let payload = input.casePayloads?[method] else { throw ServiceError.invalidRequest }
+                    return try payload.decode(T.self)
+                }
+                let login = talos.loginAPI
+                _ = try await login.authLoginStart(params("auth/login/start"))
+                _ = try await login.authLoginStatus(params("auth/login/status"))
+                _ = try await login.authLoginCancel(params("auth/login/cancel"))
+                let api = try talos.forComputer(input.targetComputer, credential: credential).api
+                _ = try await api.userCurrent(params("user/current"))
+                _ = try await api.computerLocal()
+                _ = try await api.computerList(params("computer/list"))
+                _ = try await api.computerCreate(params("computer/create"))
+                let node = try await api.computerRead(params("computer/read"))
+                _ = try await api.computerRename(params("computer/rename"))
+                _ = try await api.computerSetStatus(params("computer/setStatus"))
+                _ = try await api.computerRotateCredential(params("computer/rotateCredential"))
+                _ = try await api.computerDelete(params("computer/delete"))
+                emit(AdapterOutput(status: "ok", directoryNodeId: node.nodeId))
             case "target-isolation-and-logout":
                 emit(try await runTargetIsolationAndLogout(talos: talos, input: input, credential: credential))
             case "history-and-timeline-resume":
@@ -96,11 +118,11 @@ struct TalosS3Adapter {
                 let ack = try await gateway.api.turnRetry(payload.decode(Wire.RetryTurnRequest.self))
                 guard ack.status == .accepted, ack.sessionId == input.sessionId else { throw ServiceError.invalidResponse }
                 emit(AdapterOutput(status: "ok", admittedTurnId: ack.turnId))
-            case "write-uncertain-reconcile":
-                emit(try await runWriteUncertainReconcile(talos: talos, input: input, credential: credential))
+            case "write-uncertain-reconcile", "project-turn-admission":
+                emit(try await runProjectTurn(scenario: scenario, talos: talos, input: input, credential: credential))
             case "preview-cancel-and-range":
                 emit(try await runPreviewCancelAndRange(talos: talos, input: input, credential: credential))
-            case "supported-relay-discovery", "unsupported-method-or-version":
+            case "supported-relay-discovery":
                 try await talos.checkService()
                 emit(AdapterOutput(status: "ok"))
             default:
@@ -174,8 +196,8 @@ struct TalosS3Adapter {
             return AdapterOutput(status: "error", errorCode: "missing_initial_event", lateReplyDiscarded: false)
         }
         await state.markLoggedOut()
-        _ = try await subscription.unsubscribe()
-        try await talos.logout(credential)
+        let logout = try await gateway.api.authLogout(.init())
+        guard logout.success else { throw ServiceError.invalidResponse }
         try? await Task.sleep(nanoseconds: 120_000_000)
         streamTask.cancel()
         _ = await streamTask.value
@@ -236,25 +258,17 @@ struct TalosS3Adapter {
         return AdapterOutput(status: "ok", receivedEventIds: ordered)
     }
 
-    private static func runWriteUncertainReconcile(
-        talos: TalosClient, input: AdapterInput, credential: Credential
+    private static func runProjectTurn(
+        scenario: String, talos: TalosClient, input: AdapterInput, credential: Credential
     ) async throws -> AdapterOutput {
         let gateway = try talos.forComputer(input.targetComputer, credential: credential)
-        let basePayload = input.casePayloads?["project-first-turn"]
-        var startRequest: Wire.StartTurnRequest
-        if let basePayload {
-            startRequest = try basePayload.decode(Wire.StartTurnRequest.self)
-            startRequest.nodeId = .value(input.targetComputer)
-            startRequest.sessionId = input.sessionId
-        } else {
-            startRequest = Wire.StartTurnRequest(
-                clientRequestId: .value("s3-write-1"),
-                input: .init(content: [.text(text: "Summarize the attached report.")]),
-                nodeId: .value(input.targetComputer),
-                sessionId: input.sessionId
-            )
+        guard let payload = input.casePayloads?["project-first-turn"] else { throw ServiceError.invalidRequest }
+        let startRequest = try payload.decode(Wire.StartTurnRequest.self)
+        if scenario == "project-turn-admission" {
+            let ack = try await gateway.api.turnStart(startRequest)
+            guard ack.status == .accepted, ack.sessionId == input.sessionId else { throw ServiceError.invalidResponse }
+            return AdapterOutput(status: "ok", turnId: ack.turnId)
         }
-
         var writeUncertain = false
         do {
             _ = try await gateway.api.turnStart(startRequest)
@@ -285,13 +299,20 @@ struct TalosS3Adapter {
             source: .file(fileId: "demo-file", nodeId: .value(input.targetComputer))
         ))
 
-        let chunk = try await gateway.api.readFilePreviewBytes(
+        let chunk = try await gateway.previewResource(
             previewID: descriptor.previewId,
             resourcePath: descriptor.entryPath,
             offset: 0,
             limit: 16
         )
 
+        let content = try await gateway.api.readFilePreviewBytes(
+            previewID: descriptor.previewId, resourcePath: descriptor.entryPath, offset: 0, limit: 16
+        )
+        guard chunk == content.data else { throw ServiceError.invalidResponse }
+        guard let signal = ProcessInfo.processInfo.environment["TALOS_S3_READ_STARTED"] else {
+            throw ServiceError.invalidRequest
+        }
         let inFlight = Task {
             try await gateway.api.readFilePreviewBytes(
                 previewID: descriptor.previewId,
@@ -300,7 +321,14 @@ struct TalosS3Adapter {
                 limit: 22
             )
         }
-        try? await Task.sleep(nanoseconds: 60_000_000)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !FileManager.default.fileExists(atPath: signal) {
+            guard ContinuousClock.now < deadline else {
+                inFlight.cancel()
+                throw ServiceError.unavailable
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
         inFlight.cancel()
         let cancelled: Bool
         switch await inFlight.result {
@@ -313,7 +341,7 @@ struct TalosS3Adapter {
             status: (cancelled && closed.closed) ? "ok" : "error",
             errorCode: (cancelled && closed.closed) ? nil : "preview_cancel_failed",
             previewClosed: closed.closed,
-            previewRangeBytes: chunk.data.count
+            previewRangeBytes: chunk.count
         )
     }
 }

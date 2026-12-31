@@ -10,28 +10,18 @@ from tempfile import TemporaryDirectory
 
 from jsonschema import Draft7Validator
 
-from wire_schema import HERE, SCHEMA, wire_definitions
-
-
-def rust_protocol_version() -> dict:
-    rust = (SCHEMA.parents[1] / "src/version.rs").read_text()
-    major, minor = re.search(
-        r"pub const CURRENT: Self = Self \{ major: (\d+), minor: (\d+)", rust
-    ).groups()
-    return {"major": int(major), "minor": int(minor)}
+from check_parity import read_rust_protocol_version
+from wire_schema import HERE, rpc_signatures, type_name, wire_definitions
 
 
 def check_methods(definitions: dict) -> None:
-    def name(spec):
-        return "null" if spec.get("type") == "null" else spec["$ref"].split("/")[-1]
-
-    requests = {v["properties"]["method"]["enum"][0]: name(v["properties"]["params"])
-                for v in definitions["ClientRequestParams"]["oneOf"]}
-    results = {k: name(v) for k, v in definitions["GatewayRpcResults"]["properties"].items()}
+    req, res = rpc_signatures(definitions)
+    requests = {k: type_name(v) for k, v in req.items()}
+    results = {k: type_name(v) for k, v in res.items()}
     generated = HERE.parents[1] / "talos-app/ts-sdk/packages/core/src/generated"
     source = (generated / "app-protocol.ts").read_text()
     version = json.loads(re.search(r"export const PROTOCOL_VERSION = (.*?) as const", source)[1])
-    if version != rust_protocol_version():
+    if version != read_rust_protocol_version(HERE.parents[1]):
         raise ValueError("Protocol version mismatch")
     protocol = source.split("export type ClientRequestParams = ", 1)[1].split(";", 1)[0]
     client = (generated / "gateway-client.ts").read_text().split("interface GatewayRpcResults {", 1)[1].split("}", 1)[0]
@@ -68,10 +58,9 @@ def typecheck(cases: list, definitions: dict) -> None:
     """Compile the same fixtures as TS callers, without widening literals to string."""
     root = HERE.parents[1]
     path = root / "talos-app/ts-sdk/packages/core/src/generated/gateway-client"
-    requests = {x["properties"]["params"]["$ref"].split("/")[-1]: x["properties"]["method"]["enum"][0]
-                for x in definitions["ClientRequestParams"]["oneOf"] if "$ref" in x["properties"]["params"]}
-    results = {v["$ref"].split("/")[-1]: k for k, v in definitions["GatewayRpcResults"]["properties"].items()
-               if "$ref" in v}
+    req, res = rpc_signatures(definitions)
+    requests = {type_name(v): k for k, v in req.items() if "$ref" in v}
+    results = {type_name(v): k for k, v in res.items() if "$ref" in v}
     source = [f'import type {{ GatewayRpcParams, GatewayRpcMethodMap }} from "{path.as_posix()}";']
     for index, fixture in enumerate(cases):
         kind = fixture["type"]
@@ -127,7 +116,7 @@ def check_inventory(definitions: dict, inventory: dict | None = None) -> None:
         inventory = json.loads((HERE / "inventory.json").read_text())
     if inventory.get("schemaVersion") != 1:
         raise ValueError(f"Unexpected inventory schemaVersion {inventory.get('schemaVersion')!r}")
-    if inventory.get("protocolVersion") != rust_protocol_version():
+    if inventory.get("protocolVersion") != read_rust_protocol_version(HERE.parents[1]):
         raise ValueError(f"Inventory protocolVersion mismatch: {inventory.get('protocolVersion')!r}")
     if inventory.get("fixtureVersion") != "1":
         raise ValueError(f"Unexpected inventory fixtureVersion {inventory.get('fixtureVersion')!r}")
@@ -176,6 +165,9 @@ def check_inventory(definitions: dict, inventory: dict | None = None) -> None:
             elif source in ("manual", "rpc_dispatch"):
                 manual_count += 1
 
+    generated = {op["id"] for op in rpc_ops if op.get("http", {}).get("source") == "generated"}
+    if generated != routes.keys():
+        raise ValueError(f"Generated HTTP table differs from inventory: {sorted(generated ^ routes.keys())}")
     expected_counts = {
         "totalOperations": len(ops),
         "rpcOperations": len(rpc_ops),

@@ -1,5 +1,8 @@
 package love.talos.sdk
 
+import love.talos.sdk.generated.CloudLoginClientKind
+import love.talos.sdk.generated.CloudLoginStartRequest
+import love.talos.sdk.generated.GatewayPaths
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.*
@@ -37,7 +40,7 @@ private class User(val user_id: String, val username: String, val disabled: Bool
 }
 
 internal suspend fun Transport.verifyAccount(credential: Credential): Credential {
-    val user = get("v1/user").obj("user").read<User>()
+    val user = api.userCurrent().obj("user").read<User>()
     if (user.user_id != credential.userId) fail(UNAUTHORIZED)
     return user.credential(credential.token)
 }
@@ -56,23 +59,29 @@ private class Directory(val data: List<Node>, val nextCursor: String? = null)
 internal class Connections(origin: HttpUrl = "https://connections.talos.love".toHttpUrl()) : TalosClient {
     private val root = Transport(origin)
 
+    override suspend fun health() = root.get(GatewayPaths.DISCOVERY_HEALTH)
+    override suspend fun capabilities() = root.get(GatewayPaths.DISCOVERY_CAPABILITIES)
+    override suspend fun mcpOauthCallback(state: String, code: String?, error: String?, issuer: String?): String {
+        if (state.isBlank() || (code == null) == (error == null)) fail(INVALID_REQUEST)
+        return root.text(GatewayPaths.AUTH_MCP_OAUTH_CALLBACK, mapOf("state" to state, "code" to code, "error" to error, "iss" to issuer))
+    }
+
     override suspend fun checkService() {
         // A resumed client can still have idle sockets on the previous network.
         // Recheck over a fresh connection without interrupting active requests or replaying writes.
         root.discardIdleConnections()
-        val health = root.get("health")
+        val health = health()
         if (health.string("service") != "talos-connections" || health.string("status") != "healthy" ||
             health["auth_enabled"] != JsonPrimitive(true)
         ) fail(UNAVAILABLE)
         health.required("cloud_auth_url").cloudUrl()
-        if (root.get("v1/capabilities")["relay"] != JsonPrimitive(true)) fail(UNAVAILABLE)
+        if (capabilities()["relay"] != JsonPrimitive(true)) fail(UNAVAILABLE)
     }
 
-    override suspend fun startLogin(): LoginAttempt {
-        val result = root.post("v1/auth/login/start", buildJsonObject {
-            put("client_name", "Talos Android")
-            put("client_kind", "web")
-        })
+    override suspend fun startLogin() = startLogin(CloudLoginStartRequest(CloudLoginClientKind.web, "Talos Android"))
+
+    override suspend fun startLogin(request: CloudLoginStartRequest): LoginAttempt {
+        val result = root.api.authLoginStart(wire.encodeToJsonElement(request).jsonObject)
         return LoginAttempt(
             result.required("login_id"),
             result.required("login_url").cloudUrl(),
@@ -83,7 +92,7 @@ internal class Connections(origin: HttpUrl = "https://connections.talos.love".to
     }
 
     override suspend fun pollLogin(loginId: String): LoginResult {
-        val result = root.get("v1/auth/login/status", mapOf("login_id" to loginId))
+        val result = root.api.authLoginStatus(queryParams("login_id" to loginId))
         return when (result.required("status")) {
             "pending" -> LoginResult.Pending(result.interval())
             "authenticated" -> {
@@ -97,7 +106,7 @@ internal class Connections(origin: HttpUrl = "https://connections.talos.love".to
     }
 
     override suspend fun cancelLogin(loginId: String) {
-        val result = root.post("v1/auth/login/cancel", buildJsonObject { put("login_id", loginId) })
+        val result = root.api.authLoginCancel(buildJsonObject { put("login_id", loginId) })
         if (result["success"] != JsonPrimitive(true)) fail()
     }
 
@@ -109,7 +118,7 @@ internal class Connections(origin: HttpUrl = "https://connections.talos.love".to
         val cursors = mutableSetOf<String>()
         var cursor: String? = null
         do {
-            val page = account.get("v1/computers", mapOf("cursor" to cursor)).read<Directory>()
+            val page = account.api.computerList(queryParams("cursor" to cursor)).read<Directory>()
             for (node in page.data) {
                 if (node.ownerUserId != null && node.ownerUserId != credential.userId) fail(FORBIDDEN)
                 if (!node.nodeId.headerSafe() || node.nodeId.length > 128) fail()
@@ -122,7 +131,7 @@ internal class Connections(origin: HttpUrl = "https://connections.talos.love".to
     }
 
     override suspend fun logout(credential: Credential) {
-        if (root.scoped(credential).post("v1/auth/logout")["success"] != JsonPrimitive(true)) fail()
+        if (root.scoped(credential).api.authLogout()["success"] != JsonPrimitive(true)) fail()
     }
 
     override fun gateway(credential: Credential, nodeId: String): GatewayClient =

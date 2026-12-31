@@ -55,19 +55,21 @@ struct HTTPGateway: GatewayTransport {
         default: throw ServiceError.invalidRequest
         }
         if method.hasPrefix("auth/login/") {
-            guard access == .anonymous else { throw ServiceError.invalidRequest }
-            return try await http.specialOperation(method, params: fields)
+            return try await http.anonymousScope().specialOperation(method, params: fields)
         }
         guard access != .anonymous else { throw ServiceError.unauthorized }
-        if let owner = http.nodeID { try Self.checkOwner(owner, params: params) }
+        func checkedClient() throws -> HTTPClient {
+            if let owner = http.nodeID { try Self.checkOwner(owner, params: params) }
+            return http
+        }
         switch method {
         case "session/activity", "timeline/recover", "turn/start", "turn/retry":
-            return try await http.eventOperation(method, params: fields)
+            return try await checkedClient().eventOperation(method, params: fields)
         case "artifact/list", "artifact/publish", "file/list", "file/content", "file/upload",
              "file/preview/prepare", "file/preview/read", "file/preview/close":
-            return try await http.transfer(method, params: fields)
+            return try await checkedClient().transfer(method, params: fields)
         case "agent/read", "config/get", "config/update", "workspace/doc/read", "workspace/doc/write":
-            return try await http.specialOperation(method, params: fields)
+            return try await checkedClient().specialOperation(method, params: fields)
         default:
             return try await http.standardOperation(method, params: fields)
         }

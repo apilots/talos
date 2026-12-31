@@ -623,4 +623,28 @@ class ContractTest {
         assertEquals("my", gateway.computerFiles(null).files.single().id)
         assertEquals("personal", request().requestUrl?.queryParameter("scope"))
     }
+    @Test
+    fun snapshotPreservesLegacy16ArgPositionalConstructorAndComponent16() {
+        val snapshot = Snapshot(
+            emptyList(),
+            "turn-1",
+            false,
+            false,
+            false,
+            setOf("turn-0"),
+            false,
+            null,
+            3L,
+            null,
+            emptyList(),
+            false,
+            false,
+            null,
+            7L,
+            true,
+        )
+        assertEquals(true, snapshot.pendingUserAction)
+        assertEquals(true, snapshot.component16())
+        assertEquals(null, snapshot.lastEventId)
+    }
 }

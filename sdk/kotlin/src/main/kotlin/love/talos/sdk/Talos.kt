@@ -1,8 +1,12 @@
 package love.talos.sdk
 
 import kotlinx.coroutines.flow.Flow
+import love.talos.sdk.generated.CloudLoginStartRequest
 import love.talos.sdk.generated.GatewayHttpBindings
 import java.io.IOException
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import kotlinx.serialization.json.JsonObject
+import love.talos.sdk.generated.TypedGateway
 
 interface Talos {
     suspend fun checkService()
@@ -20,12 +24,22 @@ interface Talos {
 }
 
 interface TalosClient : Talos {
+    suspend fun startLogin(request: CloudLoginStartRequest): LoginAttempt
+    suspend fun health(): JsonObject
+    suspend fun capabilities(): JsonObject
+    suspend fun mcpOauthCallback(state: String, code: String? = null, error: String? = null,
+                                 issuer: String? = null): String
     override fun gateway(credential: Credential, nodeId: String): GatewayClient
     fun forComputer(credential: Credential, nodeId: String): GatewayClient = gateway(credential, nodeId)
     fun withCredential(credential: Credential): BoundTalosClient = BoundTalosClient(this, credential)
 
     companion object {
         fun production(): TalosClient = Connections()
+        fun forOrigin(origin: String): TalosClient {
+            val url = origin.toHttpUrlOrNull() ?: fail(TalosException.Reason.INVALID_REQUEST)
+            url.requireGatewayOrigin()
+            return Connections(url)
+        }
     }
 }
 
@@ -81,7 +95,9 @@ interface Gateway : ProjectGateway, AttachmentGateway, ModeGateway, WorkerGatewa
     suspend fun stop(sessionId: String, turnId: String): StopOutcome
 }
 
-interface GatewayClient : Gateway, GatewayHttpBindings, RemoteGateway
+interface GatewayClient : Gateway, GatewayHttpBindings, RemoteGateway {
+    val typed: TypedGateway get() = TypedGateway(this)
+}
 
 data class SessionPage(val sessions: List<SessionSummary>, val nextCursor: String?)
 data class SessionSummary(

@@ -37,11 +37,17 @@ use crate::{
     TimelineStreamSubscription,
 };
 
+mod desktop;
+pub use desktop::DesktopStream;
+mod login;
+pub use login::GatewayLoginClient;
 mod remote;
 mod request;
 mod response;
 mod stdout;
-pub use remote::{FilePreviewByteRange, FilePreviewResourceResponse};
+pub use remote::{
+    FilePreviewByteRange, FilePreviewResourceResponse, GatewayHealth, McpOAuthCallback,
+};
 use stdout::spawn_stdout_reader;
 
 #[path = "app_server/credentials.rs"]

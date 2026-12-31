@@ -115,13 +115,18 @@ private final class EchoRoute: URLProtocol, @unchecked Sendable {
 
 @Test func anonymousLoginAndUnsupportedSpecialOperations() async throws {
     let http = EchoRoute.http()
+    let callback = try http.mcpOAuthCallbackURL(state: "s+1", result: .code("ok&done"))
+    #expect(callback.path == "/v1/mcp/oauth/callback")
+    #expect(callback.query == "state=s%2B1&code=ok%26done")
     let login = try await http.specialOperation("auth/login/start", params: [
         "client_kind": .string("web"), "client_name": .string("Swift")
     ])
     #expect(login["route"] == .string("POST /v1/auth/login/start"))
     #expect(login["authorized"] == .bool(false))
     let fields: [String: GatewayValue] = ["login_id": .string("a+b")]
-    let status = try await http.specialOperation("auth/login/status", params: fields)
+    let selected = GatewayClient(http: http, token: "example", userID: "owner", nodeID: "mac")
+    let status = try await selected.api.transport.call("auth/login/status", params: .object(fields))
+    #expect(status["authorized"] == .bool(false))
     #expect(status["query"] == .string("login_id=a%2Bb"))
     let cancel = try await http.specialOperation("auth/login/cancel", params: fields)
     #expect(cancel["body"] == .object(fields))

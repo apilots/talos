@@ -15,21 +15,25 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from wire_schema import referenced_types, rpc_signatures
+
 HERE = Path(__file__).resolve().parent
 DEFAULT_REPO_ROOT = HERE.parents[1]
 
+SCHEMA = "talos-rs/crates/gateway/app-protocol/schemas/app-protocol.schema.json"
+ENUM_FIELDS = "sdk/contracts/enum-fields.json"
 BUNDLE_FILES = (
     "sdk/contracts/behavior.json",
     "sdk/contracts/cases.json",
-    "sdk/contracts/enum-fields.json",
+    ENUM_FIELDS,
     "sdk/contracts/gateway-http.json",
     "sdk/contracts/inventory.json",
     "sdk/contracts/primary-outcomes.json",
-    "talos-rs/crates/gateway/app-protocol/schemas/app-protocol.schema.json",
+    SCHEMA,
 )
 VERSION_RS_REL = "talos-rs/crates/gateway/app-protocol/src/version.rs"
 DEFAULT_REGEN_TOUCHED_FILES = (
-    "talos-rs/crates/gateway/app-protocol/schemas/app-protocol.schema.json",
+    SCHEMA,
     "talos-app/ts-sdk/packages/core/src/generated/gateway-client.ts",
 )
 DEVELOPER_REQUIRED_TARGETS = (
@@ -69,7 +73,7 @@ def _read_json(path: Path) -> Any:
         raise ParityError(f"Invalid JSON in {path}: {exc}") from exc
 
 
-def _read_rust_protocol_version(repo_root: Path) -> dict[str, int]:
+def read_rust_protocol_version(repo_root: Path) -> dict[str, int]:
     version_rs = repo_root / VERSION_RS_REL
     if not version_rs.is_file():
         raise ParityError(f"Missing protocol version source: {version_rs}")
@@ -204,11 +208,44 @@ def _mandatory_scenarios_by_profile(
     return contract_version, protocol, all_ids, by_profile
 
 
-def _remote_requirements(inventory: dict) -> dict[str, dict]:
-    return {
+def _remote_requirements(inventory: dict, schema: dict, enum_fields: dict) -> dict[str, dict]:
+    """Bind every RPC to its transitive wire types, including shared helpers and enum spellings."""
+    specs = {
         op["id"]: {key: value for key, value in op.items() if key not in ("profiles", "id")}
         for op in inventory["operations"] if op["profiles"]["remote_client"] == "required"
     }
+
+    definitions = schema["definitions"]
+    requests, responses = rpc_signatures(definitions)
+
+    def components(node):
+        if isinstance(node, list):
+            return [components(v) for v in node]
+        if isinstance(node, dict):
+            # Ignore documentation, never a property whose wire name is "description".
+            return {k: components(v) for k, v in node.items()
+                    if not (k in ("description", "title", "$comment") and isinstance(v, str))}
+        return node
+
+    def digest(node):
+        data = json.dumps(components(node), sort_keys=True, separators=(",", ":")).encode()
+        return hashlib.sha256(data).hexdigest()
+
+    types = {name: (digest([spec, enum_fields.get(name)]), set(referenced_types(spec)))
+             for name, spec in definitions.items()}
+    for method, spec in specs.items():
+        if "rpc" not in spec:
+            continue
+        signature = [requests[method], responses[method]]
+        pending = set(referenced_types(signature))
+        reachable = {}
+        while pending:
+            name = pending.pop()
+            fingerprint, children = types[name]
+            reachable[name] = fingerprint
+            pending.update(children - reachable.keys())
+        spec["wireDigest"] = "sha256:" + digest([signature, reachable])
+    return specs
 
 
 def _positive_cases(behavior: dict) -> dict[str, list[str]]:
@@ -231,8 +268,11 @@ def _compare_base(repo: Path, rev: str, bundle: dict, errors: list[str]) -> None
         return  # First introduction of the contract bundle.
     if len(files) != 2:
         raise ParityError(f"Incomplete base contract at {rev}")
-    previous = _remote_requirements(json.loads(git("show", f"{base}:{inventory}")))
-    previous_cases = _positive_cases(json.loads(git("show", f"{base}:{behavior}")))
+    def previous_file(path):
+        return json.loads(git("show", f"{base}:{path}"))
+
+    previous = _remote_requirements(previous_file(inventory), previous_file(SCHEMA), previous_file(ENUM_FIELDS))
+    previous_cases = _positive_cases(previous_file(behavior))
     current = bundle["_remote"]
     cases = bundle["_positive"]
     covered = {op for ids in cases.values() for op in ids}
@@ -268,9 +308,13 @@ def _observed_transport(op: str, spec: dict, trace: list, language: str) -> str 
                 continue
             if op == "transfer/appRequest":
                 return "http_rpc_dispatch"
-            if body["method"] == op and (route["source"] == "rpc_dispatch" or (language == "rust" and "rpc" in spec)):
+            if body["method"] == op and (route["source"] == "rpc_dispatch" or (
+                language == "rust" and "rpc" in spec and route["scope"] != "root"
+            )):
                 return "http_rpc_dispatch"
         elif method == route["verb"] and isinstance(path, str) and re.fullmatch(pattern, path):
+            if route.get("supportsRange") and status != 206:
+                continue
             return f"{method} {route['path']}"
     return None
 
@@ -278,7 +322,7 @@ def _observed_transport(op: str, spec: dict, trace: list, language: str) -> str 
 def compute_bundle_info(repo_root: Path, source_rev: str | None = None) -> dict[str, Any]:
     """Compute canonical digest over inventory + schema + fixtures and validate metadata."""
     repo_root = repo_root.resolve()
-    rust_version = _read_rust_protocol_version(repo_root)
+    rust_version = read_rust_protocol_version(repo_root)
     hasher = hashlib.sha256()
     file_digests: dict[str, str] = {}
     parsed: dict[str, Any] = {}
@@ -296,7 +340,7 @@ def compute_bundle_info(repo_root: Path, source_rev: str | None = None) -> dict[
     contract_version, protocol, all_scenarios, mandatory_by_profile = _mandatory_scenarios_by_profile(
         parsed["sdk/contracts/behavior.json"], inv_info["profiles"]
     )
-    remote = _remote_requirements(parsed["sdk/contracts/inventory.json"])
+    remote = _remote_requirements(parsed["sdk/contracts/inventory.json"], parsed[SCHEMA], parsed[ENUM_FIELDS])
     positive = _positive_cases(parsed["sdk/contracts/behavior.json"])
     for sid, ids in positive.items():
         if (sid not in mandatory_by_profile["remote_client"] or not isinstance(ids, list) or not ids

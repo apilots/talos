@@ -3,7 +3,7 @@
     "case": "project-first-turn",
     "type": "StartTurnRequest",
     "value": {
-      "nodeId": "demo-mac",
+      "nodeId": "computer-a",
       "providerKind": "kernel",
       "sessionId": "demo-session",
       "projectId": "demo-project",

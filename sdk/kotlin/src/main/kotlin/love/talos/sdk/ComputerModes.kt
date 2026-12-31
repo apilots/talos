@@ -7,7 +7,7 @@ import love.talos.sdk.TalosException.Reason.*
 internal class ComputerModes(private val http: Transport) : ModeGateway {
     override suspend fun modes(sessionId: String): ModeSnapshot {
         if (sessionId.isBlank()) fail(INVALID_REQUEST)
-        val response = http.post("v1/automation/read", buildJsonObject { put("sessionId", sessionId) })
+        val response = http.api.automationRead(buildJsonObject { put("sessionId", sessionId) })
         return response.read<ModeState>().snapshot(sessionId)
     }
 
@@ -16,7 +16,7 @@ internal class ComputerModes(private val http: Transport) : ModeGateway {
         // Commands address an ID only. Revalidate the entire displayed task immediately before dispatch.
         if (task !in modes(task.sessionId).tasks) fail(INVALID_REQUEST)
         val target = task.mode.name.lowercase()
-        val result = http.post("v1/automation/execute", buildJsonObject {
+        val result = http.api.automationExecute(buildJsonObject {
             put("sessionId", task.sessionId)
             putJsonObject("action") {
                 put("target", target)
@@ -38,7 +38,7 @@ internal class ComputerModes(private val http: Transport) : ModeGateway {
         var selected = mode
         var prompt = text
         if (text.trimStart().startsWith('/')) {
-            val response = http.post("v1/automation/resolve-command", buildJsonObject { put("text", text) })
+            val response = http.api.automationResolveCommand(buildJsonObject { put("text", text) })
             if (response["command"] != JsonNull) {
                 val command = response.obj("command")
                 when (command.required("type")) {
@@ -60,7 +60,7 @@ internal class ComputerModes(private val http: Transport) : ModeGateway {
         val resolved = selected ?: return ModeSubmission.Message(null)
         if (prompt.isBlank()) fail(INVALID_REQUEST)
         val nodeId = http.nodeId ?: fail(INVALID_REQUEST)
-        val catalog = http.get("v1/skills", mapOf("nodeId" to nodeId, "include_disabled" to "false")).read<ModeSkills>()
+        val catalog = http.api.skillsList(queryParams("nodeId" to nodeId, "include_disabled" to "false")).read<ModeSkills>()
         val skill = catalog.data.firstOrNull {
             it.name == resolved.name.lowercase() && it.scope == "system" && it.enabled && it.read_only
         } ?: fail(UNAVAILABLE)
