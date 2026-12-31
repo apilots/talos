@@ -195,6 +195,7 @@ class S3ConformanceAdapterTest {
 
     @Test
     fun previewCancelClosesLeaseOnSameComputerScope() {
+        val reading = kotlinx.coroutines.CompletableDeferred<Unit>()
         startLoopback()
         val requests = CopyOnWriteArrayList<RecordedRequest>()
         val payload = "Talos preview payload 0123456789abcdef".toByteArray()
@@ -211,6 +212,7 @@ class S3ConformanceAdapterTest {
                         if (reqBody.contains("\"offset\":0")) {
                             ok("""{"offset":0,"dataBase64":"${Base64.getEncoder().encodeToString(firstChunk)}","metadata":$meta}""")
                         } else {
+                            reading.complete(Unit)
                             ok("""{"offset":16,"dataBase64":"${Base64.getEncoder().encodeToString(payload.copyOfRange(16, payload.size))}","metadata":$meta}""")
                                 .setHeadersDelay(2, java.util.concurrent.TimeUnit.SECONDS)
                         }
@@ -224,6 +226,7 @@ class S3ConformanceAdapterTest {
         val (code, out) = S3ConformanceAdapter.run(
             origin = originUrl(),
             scenario = "preview-cancel-and-range",
+            awaitPreviewRead = { reading.await() },
             inputJson = baseInput(),
             timeoutMs = 5000,
         )

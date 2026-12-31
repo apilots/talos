@@ -30,6 +30,10 @@ internal object S3ConformanceAdapter {
         scenario: String,
         inputJson: String,
         timeoutMs: Long,
+        awaitPreviewRead: suspend () -> Unit = {
+            val signal = java.io.File(requireNotNull(System.getenv("TALOS_S3_READ_STARTED")))
+            while (!signal.isFile) delay(5)
+        },
     ): Pair<Int, JsonObject> = runBlocking {
         val input = json.parseToJsonElement(inputJson).jsonObject
         val targetComputer = input.required("targetComputer")
@@ -45,7 +49,7 @@ internal object S3ConformanceAdapter {
                     "target-isolation-and-logout" -> runTargetIsolationAndLogout(client, gateway, credential, sessionId)
                     "history-and-timeline-resume" -> runHistoryAndTimelineResume(gateway, sessionId)
                     "write-uncertain-reconcile" -> runWriteUncertainReconcile(gateway, sessionId, input)
-                    "preview-cancel-and-range" -> runPreviewCancelAndRange(gateway, input)
+                    "preview-cancel-and-range" -> runPreviewCancelAndRange(gateway, input, awaitPreviewRead)
                     "unsupported-method-or-version" -> runUnsupportedMethodOrVersion(client)
                     else -> 1 to errorOutput("unknown_scenario")
                 }
@@ -189,6 +193,7 @@ internal object S3ConformanceAdapter {
     private suspend fun runPreviewCancelAndRange(
         gateway: GatewayClient,
         input: JsonObject,
+        awaitPreviewRead: suspend () -> Unit,
     ): Pair<Int, JsonObject> {
         val fileId = input.string("fileId") ?: "demo-file"
         var cancelledInFlight = false
@@ -196,8 +201,7 @@ internal object S3ConformanceAdapter {
             val job = launch {
                 gateway.loadAttachment(Attachment(fileId))
             }
-            // Wait for prepare + first 16-byte chunk + second in-flight chunk read to block, then cancel.
-            delay(120)
+            awaitPreviewRead()
             if (job.isActive) {
                 cancelledInFlight = true
                 job.cancelAndJoin()

@@ -11,6 +11,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from datetime import datetime, timezone
@@ -277,6 +278,7 @@ class FixtureState:
         self.start_count = 0
         self.admitted_req_id: str | None = None
         self.preview_closed = threading.Event()
+        self.preview_started_path: Path | None = None
         self.preview_abort_event = threading.Event()
         self.preview_read_done = threading.Event()
         self.preview_read_done.set()
@@ -373,6 +375,8 @@ def start_fixture_server(state: FixtureState) -> tuple[ThreadingHTTPServer, str]
             with state.lock:
                 state.preview_read_in_flight += 1
                 state.preview_read_done.clear()
+                if state.preview_started_path is not None:
+                    state.preview_started_path.touch()
             aborted = False
             try:
                 deadline = time.monotonic() + 2.0
@@ -955,9 +959,14 @@ def run_scenario(
         "TALOS_S3_TIMEOUT_MS": str(int(timeout_s * 1000)),
     }
     try:
-        proc = subprocess.run(
-            adapter_cmd, env=env, capture_output=True, text=True, timeout=timeout_s
-        )
+        # Let the adapter wait for the second read to reach the server. Never
+        # infer cancellation from the signal. The fixture must observe a FIN.
+        with tempfile.TemporaryDirectory(prefix="talos-s3-") as signals:
+            state.preview_started_path = Path(signals) / "read-started"
+            env["TALOS_S3_READ_STARTED"] = str(state.preview_started_path)
+            proc = subprocess.run(
+                adapter_cmd, env=env, capture_output=True, text=True, timeout=timeout_s
+            )
         state.sse_done.wait(0.5)
         state.preview_read_done.wait(0.5)
         leaked = secret in proc.stdout or secret in proc.stderr
