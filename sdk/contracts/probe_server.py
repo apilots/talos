@@ -7,31 +7,39 @@ import re
 from email.parser import BytesParser
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
-from positive import pairs, probes
+from positive import examples, pairs, probes
 from wire_schema import rpc_signatures, wire_definitions
 
 
-def matches(expected, actual, spec=None, defs=None):
-    """Check supplied fields. Requests may add only declared defaults or nulls."""
+def matches(expected, actual, spec=None, defs=None, strict=False):
+    """Named business cases allow only declared defaults for omitted fields."""
     if spec is not None:
         # Follow the same schema branch used to generate the input.
         if "$ref" in spec:
-            return matches(expected, actual, defs[spec["$ref"].split("/")[-1]], defs)
+            return matches(expected, actual, defs[spec["$ref"].split("/")[-1]], defs, strict)
         for group in ("oneOf", "anyOf", "allOf"):
             if group in spec:
-                return matches(expected, actual, spec[group][0], defs)
+                branches = spec[group]
+                if isinstance(expected, dict) and "type" in expected:
+                    for branch in branches:
+                        tag = branch.get("properties", {}).get("type", {})
+                        if expected["type"] in tag.get("enum", []):
+                            return matches(expected, actual, branch, defs, strict)
+                return matches(expected, actual, branches[0], defs, strict)
     if isinstance(expected, dict):
         if not isinstance(actual, dict):
             return False
         fields = spec.get("properties", {}) if spec is not None else None
         if fields is not None:
             for k in actual.keys() - expected.keys():
-                if k not in fields or not matches(fields[k].get("default"), actual[k]):
+                if k not in fields or (strict and "default" not in fields[k]):
+                    return False
+                if not matches(fields[k].get("default"), actual[k]):
                     return False
         return all(
             k in actual
             and matches(
-                v, actual[k], fields.get(k, {}) if fields is not None else None, defs
+                v, actual[k], fields.get(k, {}) if fields is not None else None, defs, strict
             )
             for k, v in expected.items()
         )
@@ -40,7 +48,7 @@ def matches(expected, actual, spec=None, defs=None):
             isinstance(actual, list)
             and len(expected) == len(actual)
             and all(
-                matches(a, b, spec.get("items", {}) if spec is not None else None, defs)
+                matches(a, b, spec.get("items", {}) if spec is not None else None, defs, strict)
                 for a, b in zip(expected, actual)
             )
         )
@@ -154,8 +162,8 @@ def route_key(method, path):
 
 
 class ProbeServer:
-    def __init__(self, inventory):
-        self.cases = probes()
+    def __init__(self, inventory, scenario):
+        self.cases = examples(scenario) if "examples" in scenario else probes()
         self.defs = wire_definitions()
         self.requests, _ = rpc_signatures(self.defs)
         self.requests["transfer/llmConfigWrite"] = {"$ref": "#/definitions/LlmConfig"}
@@ -248,6 +256,7 @@ class ProbeServer:
             value,
             spec,
             self.defs,
+            strict="examples" in state.scenario,
         ):
             with state.lock:
                 self.errors.append(f"{op}: parameter mismatch")

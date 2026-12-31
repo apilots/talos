@@ -38,6 +38,12 @@ private final class SessionProtocol: URLProtocol, @unchecked Sendable {
         return try? JSONSerialization.jsonObject(with: body) as? [String: Any]
     }
 
+    private static func editQueue(_ text: String = "Hi", swapped: Bool = false) -> String {
+        let file = #"{"id":"q","input":{"content":[{"type":"text","text":"\#(text)"},{"type":"file","fileId":"f"}]}}"#
+        let skill = #"{"id":"n","input":{"content":[{"type":"skillSelection","name":"goal","path":"p"}]}}"#
+        let rows = swapped ? [skill, scheduled, file] : [file, scheduled, skill]
+        return #"{"revision":2,"maxMessages":10,"messages":[\#(rows.joined(separator: ","))]}"#
+    }
     private static let scheduled = #"""
     {"id":"loop","source":{"type":"loop","loopId":"l","occurrenceId":"o"},"input":{"content":[{"type":"text","text":"Auto"}]}}
     """#
@@ -50,15 +56,22 @@ private final class SessionProtocol: URLProtocol, @unchecked Sendable {
             messageCount: 1, modelSelection: .init(modelRef: .init(id: "m", provider: "test")),
             nodeId: "mac", pinned: true, projectId: .value("p"), providerKind: .kernel, sessionKind: .standard,
             sourceProvider: .http, sourceType: .http, title: "Chat",
-            usage: .init(tokens: .init(input_tokens: 8, output_tokens: 2, total_tokens: 10)), userId: "user")
+            usage: .init(context: .value(.init(contextWindowTokens: 128000, effectivePromptBudgetTokens: 120000,
+                                            measuredAt: 1000, usedTokens: 4200)),
+                         tokens: .init(input_tokens: 8, output_tokens: 2, total_tokens: 10)), userId: "user")
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let file = Wire.FileInfo(createdAt: 2, fileId: "file", metadata: [:], mimeType: "text/plain",
+                originalFilename: "notes.txt", scope: .project(projectId: "p"), sizeBytes: 10, tags: [], updatedAt: 3)
         switch (request.httpMethod, url.path) {
         case ("GET", "/v1/sessions") where query.contains(.init(name: "nodeId", value: "mac"))
             && query.contains(.init(name: "pinned", value: "true")) && query.contains(.init(name: "projectId", value: "p")):
             if query.contains(.init(name: "after", value: "more")) {
                 var next = row
                 next.id = "other"
-                return try json(Wire.SessionListResponse(sessions: [row, next]))
+                var member = row
+                member.id = "member"
+                member.boundAgentId = .value("agent")
+                return try json(Wire.SessionListResponse(sessions: [row, member, next]))
             }
             return try json(Wire.SessionListResponse(nextCursor: .value("more"), sessions: [row]))
         case ("GET", "/v1/sessions/s") where url.query == "passive=true",
@@ -78,11 +91,16 @@ private final class SessionProtocol: URLProtocol, @unchecked Sendable {
         case ("DELETE", "/v1/sessions/child"):
             return try json(Wire.SessionDeleteResponse(success: true))
         case ("GET", "/v1/files") where url.query == "sessionId=s&attachmentsOnly=true&limit=50":
-            let file = Wire.FileInfo(createdAt: 2, fileId: "file", metadata: [:], mimeType: "text/plain",
-                originalFilename: "notes.txt", scope: .project(projectId: "p"), sizeBytes: 10, tags: [], updatedAt: 3)
             return try json(Wire.FileListResponse(data: [file], nextCursor: .value("more")))
         case ("GET", "/v1/artifacts") where url.query == "sessionId=s&cursor=more&limit=50":
-            return try json(Wire.ArtifactListResponse(data: []))
+            let saved = Wire.ArtifactInfo(artifactId: "a", createdAt: 2, file: .value(file), media: [],
+                origin: .init(sessionId: .value("s")), producer: .sessionPublish, projectState: .linked,
+                revision: 1, status: .saved, title: .value("Notes"))
+            var deleted = saved
+            deleted.artifactId = "b"
+            deleted.status = .deleted
+            deleted.file = .absent
+            return try json(Wire.ArtifactListResponse(data: [deleted, saved]))
         default: throw ServiceError.invalidRequest
         }
     }
@@ -144,21 +162,16 @@ private final class SessionProtocol: URLProtocol, @unchecked Sendable {
         case ("GET", "/v1/models") where url.query == "nodeId=mac&providerKind=kernel":
             payload = #"{"models":[]}"#
         case ("POST", "/v1/message-queue/list") where url.host == "editing.test":
-            payload = #"""
-            {"revision":1,"maxMessages":10,"messages":[
-              {"id":"q","input":{"content":[{"type":"text","text":"Hi"},{"type":"file","fileId":"f"}]}},
-              \#(Self.scheduled),
-              {"id":"n","input":{"content":[{"type":"skillSelection","name":"goal","path":"p"}]}}]}
-            """#
+            payload = Self.editQueue()
         case ("POST", "/v1/message-queue/update"):
             guard let body = jsonBody(), body["messageId"] as? String == "q",
                   let input = body["input"] as? [String: Any],
                   input["content"] as? [[String: String]] == [["type":"text","text":"New"],["type":"file","fileId":"f"]]
             else { return reject() }
-            payload = #"{"revision":2,"maxMessages":10,"messages":[]}"#
+            payload = Self.editQueue("New")
         case ("POST", "/v1/message-queue/reorder"):
             guard jsonBody()?["messageIds"] as? [String] == ["n", "loop", "q"] else { return reject() }
-            payload = #"{"revision":2,"maxMessages":10,"messages":[]}"#
+            payload = Self.editQueue(swapped: true)
         case ("POST", "/v1/message-queue/start"):
             guard jsonBody()?["messageId"] as? String == "q" else { return reject() }
             payload = #"{"requestId":"r","sessionId":"s","turnId":"new","status":"accepted"}"#
@@ -261,7 +274,8 @@ struct GatewayClientTests {
         let pinned = try await client.pinnedSessions(projectID: "p")
         #expect(pinned.map(\.id) == ["s", "other"])
         let actions = try await client.actions(sessionID: "s", projectID: "p")
-        #expect(actions == SessionActionState(title: "Chat", pinned: true, canFork: true, sessionTotalTokens: 10))
+        #expect(actions == SessionActionState(title: "Chat", pinned: true, canFork: true,
+            contextWindowTokens: 128000, contextUsedTokens: 4200, sessionTotalTokens: 10))
         let renamed = try await client.renameSession("  New  ", sessionID: "s", projectID: "p")
         #expect(renamed == "New")
         try await client.setPinned(false, sessionID: "s")
@@ -274,7 +288,7 @@ struct GatewayClientTests {
         #expect(files.nextCursor == "more")
         #expect(files.items.first?.file.projectID == "p")
         let page = try await client.sessionFiles(.published, sessionID: "s", projectID: "p", cursor: "more")
-        #expect(page.items.isEmpty)
+        #expect(page.items.compactMap { $0.title } == ["Notes"])
     }
 
     @Test func queueActionsPreserveAttachmentsAndScheduledSlots() async throws {

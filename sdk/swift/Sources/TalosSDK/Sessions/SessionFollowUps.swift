@@ -55,6 +55,7 @@ extension GatewayClient: FollowUpServing {
         switch route {
         case .queue:
             _ = try await activeTurn(sessionID: request.sessionID, turnID: turnID)
+            try Task.checkCancellation()
             let queue = try await workspaceCall {
                 try await api.messageQueueAdd(.init(input: input, sessionId: request.sessionID))
             }
@@ -76,6 +77,7 @@ extension GatewayClient: FollowUpServing {
     private func steer(_ input: Wire.SubmitTurnInput, sessionID: String, turnID: String,
                        requestID: String) async throws -> String {
         let turn = try await activeTurn(sessionID: sessionID, turnID: turnID)
+        try Task.checkCancellation()
         guard turn.state == "running", turn.pendingInput == nil, turn.cancellationRequested != true
         else { throw ServiceError.invalidRequest }
         let receipt = try await workspaceCall {
@@ -113,6 +115,7 @@ extension GatewayClient: UserQueueControlling {
 
     public func changeQueuedInput(sessionID: String, input: QueuedInput, action: UserQueueAction) async throws {
         let queue = try await currentQueue(sessionID)
+        try Task.checkCancellation()
         let items = queue.messages
         let users = try queue.userItems()
         guard let index = users.firstIndex(where: { $0.input == input }),
@@ -127,8 +130,10 @@ extension GatewayClient: UserQueueControlling {
                 }
                 if !text.isEmpty { content.insert(.text(text: text), at: 0) }
                 guard !content.isEmpty else { throw ServiceError.invalidRequest }
-                _ = try await api.messageQueueUpdate(.init(input: .init(content: content),
+                let updated = try await api.messageQueueUpdate(.init(input: .init(content: content),
                                                            messageId: input.id, sessionId: sessionID))
+                guard try updated.userItems().contains(where: { $0.input.id == input.id && $0.input.text == text })
+                else { throw ServiceError.invalidResponse }
             case .swap(let neighbor):
                 guard let other = users.firstIndex(where: { $0.input == neighbor }), abs(other - index) == 1,
                       let target = items.firstIndex(where: { $0.id == neighbor.id })
@@ -136,7 +141,9 @@ extension GatewayClient: UserQueueControlling {
                 // Move user input only. Scheduled occurrences retain their positions.
                 var order = items.map(\.id)
                 order.swapAt(source, target)
-                _ = try await api.messageQueueReorder(.init(messageIds: order, sessionId: sessionID))
+                let updated = try await api.messageQueueReorder(.init(messageIds: order, sessionId: sessionID))
+                _ = try updated.userItems()
+                guard updated.messages.map(\.id) == order else { throw ServiceError.invalidResponse }
             case .start:
                 let receipt = try await api.messageQueueStart(.init(messageId: .value(input.id), sessionId: sessionID))
                 guard receipt.sessionId == sessionID, !receipt.turnId.isEmpty,
@@ -155,7 +162,7 @@ private extension Wire.MessageQueue {
     func userItems() throws -> [UserQueueItem] {
         var ids = Set<String>()
         return try messages.compactMap { message in
-            guard !message.id.isEmpty, ids.insert(message.id).inserted else { throw ServiceError.invalidResponse }
+            guard !message.input.content.isEmpty, !message.id.isEmpty, ids.insert(message.id).inserted else { throw ServiceError.invalidResponse }
             if case .loop = message.source { return nil }
             let content = message.input.content
             let text = content.compactMap { part -> String? in

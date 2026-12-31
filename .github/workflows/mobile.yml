@@ -1,0 +1,102 @@
+name: CI · Mobile apps
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: talos-mobile-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  boundaries:
+    name: Mobile SDK boundaries and app selection
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      ios: ${{ steps.apps.outputs.ios }}
+      android: ${{ steps.apps.outputs.android }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: apps
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 -B .github/scripts/mobile_ci.py
+
+  ios:
+    name: iOS · SwiftPM tests and iPhone Simulator smoke
+    needs: boundaries
+    if: needs.boundaries.outputs.ios == 'true'
+    runs-on: macos-26
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: mobile/ios
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check modules, localization and unit tests
+        run: sh scripts/test.sh
+      - name: Build app and run offline platform tests on an available iPhone
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -er '
+            first(.devices | to_entries[] | select(.key | contains(".iOS-")) |
+                  .value[] | select(.name | startswith("iPhone")) | .udid)')
+          result="$RUNNER_TEMP/Platform.xcresult"
+          xcodebuild test -project Talos.xcodeproj -scheme Talos \
+            -destination "platform=iOS Simulator,id=$device" \
+            -only-testing:TalosTests/PlatformTests \
+            -resultBundlePath "$result"
+          xcrun xcresulttool get test-results summary --path "$result" |
+            jq -e '.passedTests > 0 and .failedTests == 0 and .skippedTests == 0'
+
+  android:
+    name: Android · build, unit tests, lint and API 35 Gateway smoke
+    needs: boundaries
+    if: needs.boundaries.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build, test and lint Android
+        working-directory: mobile/android
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          ./gradlew :app:assembleDebug test lint
+      - name: Allow hardware acceleration on the hosted runner
+        run: sudo chown "$USER" /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          working-directory: mobile/android
+          script: ./gradlew :feature:sessions:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=love.talos.sessions.GatewayRuntimeTest
+      - name: Require a passing runtime test
+        working-directory: mobile/android
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          reports = Path("feature/sessions/build/outputs/androidTest-results/connected")
+          tests = [test for path in reports.rglob("TEST-*.xml")
+                   for test in ET.parse(path).iter("testcase")
+                   if test.get("classname") == "love.talos.sessions.GatewayRuntimeTest"]
+          if not tests or any(child.tag in {"skipped", "failure", "error"} for test in tests for child in test):
+              raise SystemExit("Expected passing GatewayRuntimeTest results on API 35")
+          PY

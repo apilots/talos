@@ -150,6 +150,7 @@ extension GatewayClient: SessionContextManaging {
     public func changeContext(_ action: SessionContextAction, sessionID: String, projectID: String?) async throws {
         // Verify ownership before mutating a session, including when the active computer changed.
         _ = try await actions(sessionID: sessionID, projectID: projectID)
+        try Task.checkCancellation()
         try await workspaceCall {
             let row: Wire.SessionInfo
             switch action {

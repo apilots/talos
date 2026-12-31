@@ -10,7 +10,7 @@
     "invocation": "Runner executes the adapter command once per scenario with environment variables below.",
     "env": {
       "TALOS_S3_ORIGIN": "Loopback HTTP origin, e.g. http://127.0.0.1:54321",
-      "TALOS_S3_SCENARIO": "Scenario id from scenarios[].id",
+      "TALOS_S3_SCENARIO": "Scenario id, or positive-operations for scenarios with examples",
       "TALOS_S3_INPUT": "JSON object with targetComputer, alternateComputer, sessionId, bearerToken (synthetic), and casePayloads resolved from cases.json",
       "TALOS_S3_CASES": "For positive-operations only, input JSON file mapping operation IDs to public call parameters.",
       "TALOS_S3_RESULTS": "For positive-operations only, write decoded SDK results keyed by operation ID to this JSON file.",
@@ -165,6 +165,63 @@
       "targetComputer": "computer-a",
       "sessionId": "demo-session",
       "requiredWire": ["GET /health", "GET /v1/capabilities"]
+    },
+    {
+      "id": "queue-provenance",
+      "profiles": ["remote_client"],
+      "description": "Keep the scheduled occurrence in the complete permutation when swapping two user messages.",
+      "caseRefs": [],
+      "targetComputer": "computer-a",
+      "sessionId": "session/one",
+      "examples": {
+        "messageQueue/list": {"response": {"maxMessages": 10, "messages": [{"id": "a", "input": {"content": [{"type": "text", "text": "Review"}]}}, {"id": "tick", "input": {"content": [{"type": "text", "text": "Daily check"}]}, "source": {"type": "loop", "loopId": "daily", "occurrenceId": "first"}}, {"id": "b", "input": {"content": [{"type": "text", "text": "Summarize"}]}}], "revision": 7}},
+        "messageQueue/reorder": {"params": {"sessionId": "session/one", "messageIds": ["b", "tick", "a"]}, "response": {"maxMessages": 10, "messages": [{"id": "b", "input": {"content": [{"type": "text", "text": "Summarize"}]}}, {"id": "tick", "input": {"content": [{"type": "text", "text": "Daily check"}]}, "source": {"type": "loop", "loopId": "daily", "occurrenceId": "first"}}, {"id": "a", "input": {"content": [{"type": "text", "text": "Review"}]}}], "revision": 8}}
+      }
+    },
+    {
+      "id": "session-management",
+      "profiles": ["remote_client"],
+      "description": "Preserve the session identity, manual title and pin in the returned session.",
+      "caseRefs": [],
+      "targetComputer": "computer-a",
+      "sessionId": "session/one",
+      "examples": {
+        "session/patch": {"params": {"sessionId": "session/one", "title": "Review notes", "pinned": true}, "response": {"session": {"createdAt": 3, "id": "session/one", "lastActivity": 3, "messageCount": 3, "modelSelection": {"modelRef": {"id": "id-a", "provider": "provider-a"}}, "nodeId": "computer-a", "providerKind": "kernel", "sessionKind": "standard", "sourceProvider": "http", "sourceType": "http", "title": "Review notes", "userId": "userId-a", "pinned": true}}}
+      }
+    },
+    {
+      "id": "session-permission",
+      "profiles": ["remote_client"],
+      "description": "Set an explicit session permission without resetting other fields.",
+      "caseRefs": [],
+      "targetComputer": "computer-a",
+      "sessionId": "session/one",
+      "examples": {
+        "session/patch": {"params": {"sessionId": "session/one", "conf": {"userPermissionMode": "askForApproval"}}, "response": {"session": {"createdAt": 3, "id": "session/one", "lastActivity": 3, "messageCount": 3, "modelSelection": {"modelRef": {"id": "id-a", "provider": "provider-a"}}, "nodeId": "computer-a", "providerKind": "kernel", "sessionKind": "standard", "sourceProvider": "http", "sourceType": "http", "title": "Review notes", "userId": "userId-a", "effectiveMode": "askForApproval", "configuredDefaultMode": "approveForMe", "pinned": true}}}
+      }
+    },
+    {
+      "id": "turn-approval",
+      "profiles": ["remote_client"],
+      "description": "Submit a one-time sandbox approval to a specific action on the active turn.",
+      "caseRefs": [],
+      "targetComputer": "computer-a",
+      "sessionId": "session/one",
+      "examples": {
+        "turn/input": {"params": {"clientRequestId": "approval-a", "identity": {"sessionId": "session/one", "turnId": "turnId-a"}, "input": {"type": "userActionResponse", "actionId": "action-a", "response": {"type": "sandboxApproval", "response": "allowOnce"}}}}
+      }
+    },
+    {
+      "id": "team-delegations",
+      "profiles": ["remote_client"],
+      "description": "Correlate an accepted request with active and queued branches while retaining prior completion evidence.",
+      "caseRefs": [],
+      "targetComputer": "computer-a",
+      "sessionId": "session/one",
+      "examples": {
+        "agent/send": {"params": {"agentRef": {"agentId": "agent/one", "nodeId": "computer-a"}, "clientRequestId": "clientRequestId-a", "text": "Compare both options"}},
+        "session/activity": {"params": {"sessionId": "session/one", "action": {"type": "delegations"}}, "response": {"type": "delegations", "items": [{"agentId": "agent/a", "id": "a", "requestId": "requestId-a", "queued": false, "waitingSessionIds": ["session/waiting"]}, {"agentId": "agent/b", "id": "b", "requestId": "requestId-a", "queued": true}], "completedIds": ["previous"]}}
+      }
     }
   ]
 }
