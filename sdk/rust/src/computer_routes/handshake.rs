@@ -1,6 +1,8 @@
 //! Coalesced resolve, LAN Direct probe/suppression, Cloudflare Tunnel demand
 //! activation lifetime, and alternate route session establishment.
 
+use std::collections::HashMap;
+use std::hash::Hash;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -19,6 +21,27 @@ use super::selection::{
     ResolveCacheKey, SelectedRoute, SessionCacheKey, SuppressionKey,
 };
 use super::transport::{RouteError, SessionProofInput};
+
+// A long-lived client can visit many sessions, each with multiple read grants.
+// Evict only cached entries. Active requests and streams own their own handles.
+fn cache_binding<K: Eq + Hash + Clone, V>(
+    cache: &mut HashMap<K, V>,
+    key: K,
+    value: V,
+    expires: impl Fn(&V) -> Instant,
+) {
+    const MAX_BINDINGS: usize = 256;
+    if cache.len() >= MAX_BINDINGS && !cache.contains_key(&key) {
+        if let Some(oldest) = cache
+            .iter()
+            .min_by_key(|(_, entry)| expires(entry))
+            .map(|(key, _)| key.clone())
+        {
+            cache.remove(&oldest);
+        }
+    }
+    cache.insert(key, value);
+}
 
 impl ComputerConnectionManager {
     pub(super) async fn resolve_coalesced(
@@ -90,12 +113,14 @@ impl ComputerConnectionManager {
                 let ttl_secs = (resp.expires_at - self.now_secs())
                     .clamp(1, MAX_ROUTE_DESCRIPTOR_CACHE_SECS)
                     as u64;
-                state.resolve_cache.insert(
+                cache_binding(
+                    &mut state.resolve_cache,
                     key,
                     CachedResolve {
                         response: resp.clone(),
                         monotonic_expires_at: Instant::now() + Duration::from_secs(ttl_secs),
                     },
+                    |entry| entry.monotonic_expires_at,
                 );
             }
         }
@@ -573,13 +598,6 @@ impl ComputerConnectionManager {
             .await?;
 
         self.ensure_active(lifecycle_gen)?;
-        if descriptor.kind == RouteKind::Direct && self.network_generation() != network_gen {
-            return Err(RouteError::new(
-                RouteFailureKind::TransportLostBeforeDispatch,
-                "Network changed before Direct session could be published.",
-            )
-            .with_route_kind(RouteKind::Direct));
-        }
         let now_wall = self.now_secs();
         if created.route_id != descriptor.route_id
             || created.route_kind != descriptor.kind
@@ -642,11 +660,27 @@ impl ComputerConnectionManager {
             authority_epoch: resolved.authority_epoch.clone(),
             network_generation: network_gen,
         };
-        self.state
-            .lock()
-            .expect("manager state")
-            .session_cache
-            .insert(cache_key, session.clone());
+        // Serialize publication with logout and Direct network invalidation.
+        let mut state = self.state.lock().expect("manager state");
+        if self.disposed.load(Ordering::SeqCst) || self.lifecycle_generation() != lifecycle_gen {
+            return Err(RouteError::new(
+                RouteFailureKind::AccessRevoked,
+                "Computer session invalidated.",
+            ));
+        }
+        if descriptor.kind == RouteKind::Direct && self.network_generation() != network_gen {
+            return Err(RouteError::new(
+                RouteFailureKind::TransportLostBeforeDispatch,
+                "Network changed before Direct session could be published.",
+            )
+            .with_route_kind(RouteKind::Direct));
+        }
+        cache_binding(
+            &mut state.session_cache,
+            cache_key,
+            session.clone(),
+            |entry| entry.monotonic_expires_at,
+        );
 
         Ok(session)
     }

@@ -4,13 +4,12 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use futures_util::StreamExt;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION, COOKIE};
 use talos_types::computer_routes::{RouteFailureKind, RouteKind};
 
 use super::{
     validate_request_credentials, RemoteHttpRequest, RemoteHttpResponse, RemoteRouteTransport,
-    RemoteSseResponse, RemoteTransportRole, RouteError, SYSTEM_TOKEN_PREFIX,
+    RemoteTransportRole, RouteError, SYSTEM_TOKEN_PREFIX,
 };
 
 /// Real `reqwest`-based transport with separate Control/Native and Alternate
@@ -371,90 +370,19 @@ impl RemoteRouteTransport for ReqwestRouteTransport {
         &self,
         request: RemoteHttpRequest,
     ) -> Result<RemoteHttpResponse, RouteError> {
-        validate_request_credentials(&request, None)?;
-        validate_direct_reqwest_target(&request.url, request.role)?;
-        let client = self.client_for(request.role);
-        let headers = build_headers(&request.headers)?;
-        let mut builder = client
-            .request(request.method, &request.url)
-            .headers(headers)
-            .timeout(request.timeout);
-        if let Some(body) = request.body {
-            builder = builder.body(body);
-        }
-        let response = builder
-            .send()
-            .await
-            .map_err(|error| classify_reqwest_error(&error, request.role, false))?;
-        validate_direct_remote_addr(&response, request.role)?;
+        let role = request.role;
+        let timeout = request.timeout;
+        let response = self.send_prepared(request, Some(timeout), None).await?;
         let status = response.status();
-        if status.is_redirection() {
-            return Err(RouteError::new(
-                RouteFailureKind::RedirectRejected,
-                format!("HTTP redirect ({status}) is rejected on remote routes."),
-            ));
-        }
         let response_headers = extract_headers(response.headers());
         let body = response
             .bytes()
             .await
-            .map_err(|error| classify_reqwest_error(&error, request.role, true))?;
+            .map_err(|error| classify_reqwest_error(&error, role, true))?;
         Ok(RemoteHttpResponse {
             status: status.as_u16(),
             headers: response_headers,
             body,
-        })
-    }
-
-    async fn open_sse(&self, request: RemoteHttpRequest) -> Result<RemoteSseResponse, RouteError> {
-        validate_request_credentials(&request, None)?;
-        validate_direct_reqwest_target(&request.url, request.role)?;
-        let client = self.client_for(request.role);
-        let headers = build_headers(&request.headers)?;
-        // Bound only connect/header setup; never set total-body `.timeout()` on live SSE.
-        let builder = client
-            .request(request.method, &request.url)
-            .headers(headers);
-        let response = tokio::time::timeout(request.timeout, builder.send())
-            .await
-            .map_err(|_| {
-                let mut err = RouteError::new(
-                    RouteFailureKind::ReachabilityTimeout,
-                    "Remote SSE connection timed out before receiving response headers.",
-                );
-                if let RemoteTransportRole::AlternateProduct { route_kind } = request.role {
-                    err = err.with_route_kind(route_kind);
-                }
-                err
-            })?
-            .map_err(|error| classify_reqwest_error(&error, request.role, false))?;
-        validate_direct_remote_addr(&response, request.role)?;
-        let status = response.status();
-        if status.is_redirection() {
-            return Err(RouteError::new(
-                RouteFailureKind::RedirectRejected,
-                format!("HTTP redirect ({status}) is rejected on remote SSE streams."),
-            ));
-        }
-        let response_headers = extract_headers(response.headers());
-        if !status.is_success() {
-            let error_body = response.bytes().await.ok();
-            return Ok(RemoteSseResponse {
-                status: status.as_u16(),
-                headers: response_headers,
-                stream: Box::pin(futures_util::stream::empty()),
-                error_body,
-            });
-        }
-        let role = request.role;
-        let stream = response
-            .bytes_stream()
-            .map(move |chunk| chunk.map_err(|error| classify_reqwest_error(&error, role, true)));
-        Ok(RemoteSseResponse {
-            status: status.as_u16(),
-            headers: response_headers,
-            stream: Box::pin(stream),
-            error_body: None,
         })
     }
 }

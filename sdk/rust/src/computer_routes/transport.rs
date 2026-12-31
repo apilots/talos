@@ -6,12 +6,10 @@ mod reqwest_transport;
 pub use reqwest_transport::ReqwestRouteTransport;
 
 use std::collections::BTreeMap;
-use std::pin::Pin;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use futures_util::Stream;
 use reqwest::{Method, StatusCode};
 use talos_error::{ErrorCode, TalosError};
 use talos_types::computer_routes::{
@@ -158,16 +156,6 @@ pub struct RemoteHttpResponse {
     pub body: Bytes,
 }
 
-pub type RemoteSseByteStream =
-    Pin<Box<dyn Stream<Item = Result<Bytes, RouteError>> + Send + 'static>>;
-
-pub struct RemoteSseResponse {
-    pub status: u16,
-    pub headers: BTreeMap<String, String>,
-    pub stream: RemoteSseByteStream,
-    pub error_body: Option<Bytes>,
-}
-
 /// Input for signing a device proof during `POST /v1/route-sessions`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SessionProofInput {
@@ -290,14 +278,12 @@ impl RemotePlatformAdapter for DefaultFailClosedPlatformAdapter {
     }
 }
 
-/// Abstract HTTP + SSE transport for Control, Native, Direct, and Tunnel calls.
+/// Buffered HTTP transport for route discovery and admission.
 /// Production uses [`ReqwestRouteTransport`]; tests can inject a recording transport.
 #[async_trait]
 pub trait RemoteRouteTransport: Send + Sync {
     async fn send_json(&self, request: RemoteHttpRequest)
         -> Result<RemoteHttpResponse, RouteError>;
-
-    async fn open_sse(&self, request: RemoteHttpRequest) -> Result<RemoteSseResponse, RouteError>;
 }
 
 /// Enforce strict credential separation and no-local-secret invariants before any send.

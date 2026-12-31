@@ -6,7 +6,7 @@ mod config;
 pub use config::ComputerRouteConfig;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -46,15 +46,6 @@ pub(crate) enum SelectedRoute {
         lifecycle_generation: u64,
     },
     Alternate(ActiveAlternateSession),
-}
-
-impl SelectedRoute {
-    pub fn route_kind(&self) -> RouteKind {
-        match self {
-            Self::Native { .. } => RouteKind::Native,
-            Self::Alternate(session) => session.route_kind,
-        }
-    }
 }
 
 /// Scoped Direct or Tunnel session established via challenge + grant + redemption.
@@ -208,7 +199,6 @@ pub struct ComputerConnectionManager {
     network_generation: AtomicU64,
     network_tx: watch::Sender<u64>,
     pub(super) disposed: AtomicBool,
-    active_consumers: AtomicUsize,
     clock_origin_wall: Duration,
     clock_origin_instant: Instant,
 }
@@ -268,26 +258,9 @@ impl ComputerConnectionManager {
             network_generation: AtomicU64::new(1),
             network_tx,
             disposed: AtomicBool::new(false),
-            active_consumers: AtomicUsize::new(0),
             clock_origin_wall,
             clock_origin_instant,
         })
-    }
-
-    pub(super) fn matches_enrollment(&self, config: &ComputerRouteConfig) -> bool {
-        self.device_key_id == config.device_key_id
-            && self.policy == config.negotiation_policy
-            && validate_control_origin(&config.control_origin)
-                .as_ref()
-                .ok()
-                == Some(self.control.control_origin())
-            && self
-                .state
-                .lock()
-                .expect("manager state")
-                .access_token
-                .as_ref()
-                == Some(&config.access_token)
     }
 
     pub fn scope(&self) -> &ComputerScopeKey {
@@ -328,25 +301,6 @@ impl ComputerConnectionManager {
             .expect("manager state")
             .negotiated_mode
             .clone()
-    }
-
-    pub fn active_consumer_count(&self) -> usize {
-        self.active_consumers.load(Ordering::SeqCst)
-    }
-
-    pub(crate) fn register_consumer(&self) {
-        self.active_consumers.fetch_add(1, Ordering::SeqCst);
-    }
-
-    /// Release one local consumer. When the last consumer releases, local
-    /// cached sessions are cleared without deleting any shared Tunnel.
-    pub(crate) fn release_consumer(&self) {
-        let prev = self.active_consumers.fetch_sub(1, Ordering::SeqCst);
-        if prev == 1 {
-            let mut state = self.state.lock().expect("manager state");
-            state.session_cache.clear();
-            state.resolve_cache.clear();
-        }
     }
 
     /// Fence all in-flight work, clear credentials and caches, and terminate

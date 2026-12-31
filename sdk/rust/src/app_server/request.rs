@@ -6,6 +6,7 @@ use super::{
     AppServerClient, PendingResponse, PendingResponses, SubscriptionStream,
     APP_SERVER_PLUGIN_REQUEST_TIMEOUT, APP_SERVER_REQUEST_TIMEOUT,
 };
+use crate::computer_routes::{ProductScope, SessionRead};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::sync::Arc;
@@ -305,8 +306,18 @@ impl super::ComputerHttpTransport {
         &self,
         request: reqwest::RequestBuilder,
     ) -> TalosResult<reqwest::Response> {
+        self.send_scoped(request, ProductScope::Computer).await
+    }
+
+    pub(super) async fn send_scoped(
+        &self,
+        request: reqwest::RequestBuilder,
+        scope: ProductScope<'_>,
+    ) -> TalosResult<reqwest::Response> {
         if let Some(routes) = &self.routes {
-            return routes.send(request.build().map_err(http_error)?).await;
+            return routes
+                .send(request.build().map_err(http_error)?, scope)
+                .await;
         }
         self.send_control(request).await
     }
@@ -411,6 +422,13 @@ impl super::ComputerHttpTransport {
                 .computer_target()
                 .filter(|id| *id != talos_types::LOCAL_COMPUTER_ID)
         });
+        let mut scope = ProductScope::Computer;
+        let restricted = self
+            .routes
+            .as_ref()
+            .map(|_| SessionRead::for_request(&self.origin, &params))
+            .transpose()?
+            .flatten();
         let outgoing = if system {
             let ClientRequestParams::GitWorktreeManage(params) = &params else {
                 return Err(TalosError::authorization_denied());
@@ -420,23 +438,35 @@ impl super::ComputerHttpTransport {
                 .join("v1/git/worktree/manage")
                 .map_err(http_error)?;
             self.client.post(url).json(params)
-        } else if self.routes.is_some() && matches!(&params, ClientRequestParams::ComputerLocal(_))
-        {
-            self.client
-                .get(self.origin.join("v1/computers/local").map_err(http_error)?)
+        } else if let Some((read, url)) = restricted {
+            scope = ProductScope::Session(read);
+            self.client.get(url)
         } else {
             product_request(&self.client, &self.origin, &params)?
         };
         let outgoing = authorize(outgoing, &self.access_token, target);
-        let response = self
-            .send_authorized(outgoing.timeout(
-                if method.as_str().starts_with("plugin/") || target.is_some() {
-                    APP_SERVER_PLUGIN_REQUEST_TIMEOUT
-                } else {
-                    APP_SERVER_REQUEST_TIMEOUT
-                },
-            ))
+        let mut response = self
+            .send_scoped(
+                outgoing.timeout(
+                    if method.as_str().starts_with("plugin/") || target.is_some() {
+                        APP_SERVER_PLUGIN_REQUEST_TIMEOUT
+                    } else {
+                        APP_SERVER_REQUEST_TIMEOUT
+                    },
+                ),
+                scope,
+            )
             .await?;
+        if let (Some(routes), ClientRequestParams::DesktopOpen(open)) = (&self.routes, &params) {
+            let issuer = response
+                .extensions_mut()
+                .remove::<super::routes::DesktopIssuer>()
+                .ok_or_else(TalosError::authorization_denied)?;
+            let data: Value = Self::decode_response(response).await?;
+            let grant = serde_json::from_value(data.clone()).map_err(http_error)?;
+            routes.retain_desktop(issuer, open, grant)?;
+            return Ok(data);
+        }
         Self::decode_response(response).await
     }
 
@@ -471,7 +501,6 @@ impl super::ComputerHttpTransport {
             }
             P::AuthLogout(_) => client.post(url("v1/auth/logout")?),
             P::UserCurrent(_) => client.get(url("v1/user")?),
-            P::ComputerLocal(_) if self.routes.is_some() => return Ok(None),
             P::ComputerLocal(_) => client.get(url("v1/computers/local")?),
             P::ComputerList(req) => client.get(url("v1/computers")?).query(req),
             P::ComputerCreate(req) => client.post(url("v1/computers")?).json(req),

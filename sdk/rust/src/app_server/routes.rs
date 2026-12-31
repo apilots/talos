@@ -1,6 +1,8 @@
 //! Adapt typed Gateway HTTP requests after serialization. Control requests stay
 //! on the fixed account origin and never enter the product selector.
-use std::sync::Arc;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use reqwest::{header, Method, Request, Response, Url};
 use serde_json::Value;
@@ -11,13 +13,29 @@ use talos_types::computer_routes::{RouteFailureKind, RouteKind};
 use super::{AppServerClient, ComputerHttpTransport, HttpAuthMode, APP_SERVER_REQUEST_TIMEOUT};
 use crate::computer_routes::{
     validate_control_origin, ComputerConnectionManager, ComputerRouteConfig, EnrolledDevice,
-    RemoteHttpRequest, ReqwestRouteTransport, RouteError, HEADER_ROUTE_DEVICE_PROOF,
-    HEADER_ROUTE_SESSION_TOKEN,
+    ProductPayload, ProductScope, RemoteHttpRequest, ReqwestRouteTransport, RouteError,
+    SelectedRoute, HEADER_ROUTE_DEVICE_PROOF, HEADER_ROUTE_SESSION_TOKEN,
 };
 
 pub(super) struct RoutedComputer {
     manager: ComputerConnectionManager,
     transport: Arc<ReqwestRouteTransport>,
+    pending: Mutex<HashMap<String, PendingDesktop>>,
+}
+
+// Scoped to a single enrolled client and its HTTP clones. Never expose an
+// alternate session or the Native token in the public grant.
+#[derive(Clone)]
+pub(super) struct DesktopIssuer {
+    route: SelectedRoute,
+    network: u64,
+}
+
+struct PendingDesktop {
+    issuer: DesktopIssuer,
+    digest: [u8; 32],
+    generation: String,
+    expires_at: i64,
 }
 
 impl AppServerClient {
@@ -39,7 +57,11 @@ impl AppServerClient {
         let manager = ComputerConnectionManager::new(config, transport.clone(), device)?;
         Ok(Self::from_http(ComputerHttpTransport {
             client: transport.control_client(),
-            routes: Some(Arc::new(RoutedComputer { manager, transport })),
+            routes: Some(Arc::new(RoutedComputer {
+                manager,
+                transport,
+                pending: Default::default(),
+            })),
             origin,
             access_token: token,
             computer_id: Some(computer),
@@ -72,7 +94,7 @@ impl AppServerClient {
         move || {
             if let Some((routes, tasks)) = &state {
                 if let Some(routes) = routes {
-                    routes.manager.on_logout();
+                    routes.logout();
                 }
                 tasks.abort();
             }
@@ -87,6 +109,7 @@ impl AppServerClient {
             .and_then(|http| http.routes.as_ref())
         {
             routes.manager.on_network_change();
+            routes.pending.lock().expect("desktop grants").clear();
         }
     }
 }
@@ -94,7 +117,7 @@ impl AppServerClient {
 impl ComputerHttpTransport {
     pub(super) fn invalidate_routes(&self) {
         if let Some(routes) = &self.routes {
-            routes.manager.on_logout();
+            routes.logout();
         }
     }
 }
@@ -122,9 +145,16 @@ pub(super) struct StreamFence {
     lifecycle: Option<tokio::sync::watch::Receiver<u64>>,
     network: Option<tokio::sync::watch::Receiver<u64>>,
     _owner: Option<Arc<RoutedComputer>>,
+    public_media: bool,
 }
 
 impl StreamFence {
+    pub(super) fn admitted(&mut self) {
+        if self.public_media {
+            self.network = None;
+        }
+    }
+
     async fn changed(receiver: &mut Option<tokio::sync::watch::Receiver<u64>>) {
         if let Some(receiver) = receiver {
             let _ = receiver.clone().changed().await;
@@ -152,11 +182,23 @@ impl RoutedComputer {
             lifecycle: Some(self.manager.subscribe_lifecycle()),
             network: Some(self.manager.subscribe_network()),
             _owner: Some(self.clone()),
+            public_media: false,
         }
     }
 
-    pub(super) async fn send(self: &Arc<Self>, original: Request) -> TalosResult<Response> {
+    fn logout(&self) {
+        self.manager.on_logout();
+        self.pending.lock().expect("desktop grants").clear();
+    }
+
+    pub(super) async fn send(
+        self: &Arc<Self>,
+        original: Request,
+        scope: ProductScope<'_>,
+    ) -> TalosResult<Response> {
         let fence = self.stream_fence();
+        let network = self.manager.network_generation();
+        let desktop = original.url().path() == "/v1/desktop/open";
         let events = text_header(&original, header::ACCEPT)? == Some("text/event-stream");
         let bytes = original
             .body()
@@ -178,13 +220,20 @@ impl RoutedComputer {
         let response = self
             .manager
             .send_product_with(
-                original.method().clone(),
                 &target(original.url()),
-                bytes,
-                text_header(&original, header::CONTENT_TYPE)?,
-                text_header(&original, header::RANGE)?,
-                |mut request, generation, kind| {
+                ProductPayload {
+                    method: original.method().clone(),
+                    body: bytes,
+                    content_type: text_header(&original, header::CONTENT_TYPE)?,
+                    range: text_header(&original, header::RANGE)?,
+                },
+                scope,
+                |mut request, generation, kind, route| {
                     let mut fence = fence.clone();
+                    let issuer = desktop.then(|| DesktopIssuer {
+                        route: route.clone(),
+                        network,
+                    });
                     async move {
                         // Never inherit the source credentials or headers on fallback.
                         if events {
@@ -204,7 +253,7 @@ impl RoutedComputer {
                                     .insert("idempotency-key".into(), value.into());
                             }
                         }
-                        if kind != RouteKind::Direct {
+                        if !desktop && kind != RouteKind::Direct {
                             fence.network = None;
                         }
                         let mut response = self
@@ -212,6 +261,9 @@ impl RoutedComputer {
                             .await?;
                         if events {
                             response.extensions_mut().insert(fence);
+                        }
+                        if let Some(issuer) = issuer {
+                            response.extensions_mut().insert(issuer);
                         }
                         Ok(response)
                     }
@@ -256,29 +308,82 @@ impl RoutedComputer {
             })?
     }
 
+    pub(super) fn retain_desktop(
+        &self,
+        issuer: DesktopIssuer,
+        open: &talos_types::DesktopOpenRequest,
+        grant: talos_types::DesktopViewGrant,
+    ) -> TalosResult<()> {
+        let now = self.manager.now_secs();
+        let mut pending = self.pending.lock().expect("desktop grants");
+        pending.retain(|_, item| item.expires_at > now);
+        self.manager
+            .ensure_active(self.manager.lifecycle_generation())?;
+        if issuer.network != self.manager.network_generation()
+            || grant.generation != open.generation
+            || grant.viewer_id != open.viewer_id
+            || grant.ticket.is_empty()
+            || grant.ticket.len() > 8192
+            || grant.stream_id.is_empty()
+            || grant.expires_at <= now
+            || pending.len() >= 128
+            || pending.contains_key(&grant.stream_id)
+        {
+            return Err(TalosError::authorization_denied());
+        }
+        pending.insert(
+            grant.stream_id,
+            PendingDesktop {
+                issuer,
+                digest: Sha256::digest(grant.ticket.as_bytes()).into(),
+                generation: grant.generation,
+                expires_at: grant.expires_at.min(now + 60),
+            },
+        );
+        Ok(())
+    }
+
     pub(super) async fn upgrade(
         self: &Arc<Self>,
         url: &Url,
         key: &str,
         ticket: &str,
+        stream_id: &str,
+        generation: Option<&str>,
     ) -> TalosResult<(Response, String, StreamFence)> {
         let fence = self.stream_fence();
+        let issuer = {
+            let mut pending = self.pending.lock().expect("desktop grants");
+            let grant = pending
+                .get(stream_id)
+                .ok_or_else(TalosError::authorization_denied)?;
+            let digest: [u8; 32] = Sha256::digest(ticket.as_bytes()).into();
+            if grant.digest != digest
+                || grant.expires_at <= self.manager.now_secs()
+                || grant.issuer.network != self.manager.network_generation()
+                || generation.is_some_and(|value| value != grant.generation)
+            {
+                return Err(TalosError::authorization_denied());
+            }
+            pending.remove(stream_id).expect("pending grant").issuer
+        };
         let result = self
             .manager
             .send_product_with(
-                Method::GET,
                 &target(url),
-                Some(ticket.as_bytes()),
-                None,
-                None,
-                |request, generation, kind| {
+                ProductPayload {
+                    method: Method::GET,
+                    body: Some(ticket.as_bytes()),
+                    content_type: None,
+                    range: None,
+                },
+                ProductScope::Desktop(&issuer.route),
+                |request, generation, kind, _| {
                     let mut fence = fence.clone();
                     async move {
                         let admission =
                             self.desktop_admission(&request, generation, kind, ticket)?;
-                        if kind != RouteKind::Direct {
-                            fence.network = None;
-                        }
+                        fence.public_media = kind != RouteKind::Direct;
                         let response = self
                             .dispatch(
                                 request,

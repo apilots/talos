@@ -194,13 +194,20 @@ impl AppServerClient {
                 },
             );
         }
+        use crate::computer_routes::{ProductScope, SessionRead};
+        let scope = if http.routes.is_some() {
+            ProductScope::Session(SessionRead::events(&request.session_id)?)
+        } else {
+            ProductScope::Computer
+        };
         let response = http
-            .send_authorized(
+            .send_scoped(
                 http.authorized(
                     http.client
                         .get(url)
                         .header(reqwest::header::ACCEPT, "text/event-stream"),
                 ),
+                scope,
             )
             .await?;
         if !response.status().is_success() {

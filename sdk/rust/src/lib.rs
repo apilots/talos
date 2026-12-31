@@ -28,9 +28,9 @@ mod connection;
 mod contract;
 mod login;
 pub use computer_routes::{
-    ComputerConnectionManager, ComputerConnectionRegistry, ComputerRouteConfig, ComputerScopeKey,
+    ComputerConnectionManager, ComputerRouteConfig, ComputerScopeKey,
     DefaultFailClosedPlatformAdapter, RemotePlatformAdapter, RemoteRouteTransport,
-    RemoteTimelineSubscription, ReqwestRouteTransport, RouteError, ScopedComputerClient,
+    ReqwestRouteTransport, RouteError,
 };
 pub use connection::{
     connect_gateway, connect_harness, GatewayClientConfig, GatewayToken, LocalGatewayRegistration,

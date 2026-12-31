@@ -29,7 +29,7 @@ impl AppServerClient {
         &self,
         grant: &crate::DesktopViewGrant,
     ) -> TalosResult<DesktopStream> {
-        self.connect_desktop_ticket(&grant.ticket, &grant.stream_id)
+        self.exchange_desktop_ticket(&grant.ticket, &grant.stream_id, Some(&grant.generation))
             .await
     }
 
@@ -38,6 +38,15 @@ impl AppServerClient {
         &self,
         ticket: &str,
         stream_id: &str,
+    ) -> TalosResult<DesktopStream> {
+        self.exchange_desktop_ticket(ticket, stream_id, None).await
+    }
+
+    async fn exchange_desktop_ticket(
+        &self,
+        ticket: &str,
+        stream_id: &str,
+        generation: Option<&str>,
     ) -> TalosResult<DesktopStream> {
         let http = self.remote_http()?;
         http.require_user_auth()?;
@@ -49,7 +58,9 @@ impl AppServerClient {
         url.query_pairs_mut().append_pair("streamId", stream_id);
         let key = generate_key();
         let (response, admission, mut fence) = if let Some(routes) = &http.routes {
-            routes.upgrade(&url, &key, ticket).await?
+            routes
+                .upgrade(&url, &key, ticket, stream_id, generation)
+                .await?
         } else {
             let admission = serde_json::json!({
                 "ticket": ticket, "accessToken": http.access_token,
@@ -94,7 +105,7 @@ impl AppServerClient {
             .max_message_size(Some(FRAME_LIMIT))
             .max_frame_size(Some(FRAME_LIMIT));
         let mut socket = WebSocketStream::from_raw_socket(
-            response.upgrade().await.map_err(http_error)?,
+            fence.guard(response.upgrade()).await?.map_err(http_error)?,
             Role::Client,
             Some(config),
         )
@@ -103,6 +114,7 @@ impl AppServerClient {
             .guard(socket.send(Message::Text(admission.into())))
             .await?
             .map_err(http_error)?;
+        fence.admitted();
         Ok(DesktopStream(socket, fence))
     }
 }
