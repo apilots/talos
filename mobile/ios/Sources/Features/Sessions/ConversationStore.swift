@@ -212,7 +212,9 @@ final class ConversationStore {
             }
             guard !Task.isCancelled, scope.drafts.isCurrent, queueRead == operation, turn == snapshot?.activeTurnID else { return }
             followUpPolicy = policy
-            if canSteer { steerableIDs = Set(inputs.filter(\.canSteer).map { $0.input.id }) }
+            if canSteer, snapshot?.acceptsSteering == true {
+                steerableIDs = Set(inputs.filter(\.canSteer).map { $0.input.id })
+            }
         } catch {
             guard !Task.isCancelled, scope.drafts.isCurrent, queueRead == operation else { return }
             followUpPolicy = nil

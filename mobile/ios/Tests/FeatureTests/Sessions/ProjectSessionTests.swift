@@ -161,9 +161,7 @@ struct ProjectSessionTests {
 
     @Test func titleChangesOnlyAfterMatchingSessionAcknowledgement() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        var source = scope
-        source.management = service
-        let store = ConversationStore(scope: source, session: service.row, project: service.project)
+        let store = ConversationStore(scope: scope, session: service.row, project: service.project)
         await #expect(throws: ServiceError.invalidRequest) { try await store.renameSession("New", id: "other") }
         await service.setWriteFailure(true)
         await #expect(throws: ServiceError.network) { try await store.renameSession("New", id: "s") }
@@ -174,9 +172,7 @@ struct ProjectSessionTests {
     }
 
     @Test func forkUsesCompletedTurnAndRetainsRequestAcrossRetries() async throws {
-        var source = scope
-        source.management = service
-        let store = ConversationStore(scope: source, session: service.row, project: service.project)
+        let store = ConversationStore(scope: scope, session: service.row, project: service.project)
         await store.observe()
         await #expect(throws: ServiceError.invalidRequest) { try await store.fork(at: "done") }
         store.canFork = true
@@ -206,9 +202,7 @@ struct ProjectSessionTests {
     }
 
     @Test func listRenameRejectsStaleTitlesAndWaitsForServerReadback() async {
-        var source = scope
-        source.management = service
-        let home = SessionListStore(scope: source)
+        let home = SessionListStore(scope: scope)
         await home.loadProjects()
         await home.reload()
         let stale = SessionSummary(id: "s", title: "Old", lastActivity: .now,
@@ -228,9 +222,7 @@ struct ProjectSessionTests {
     }
 
     @Test func pinChangesSurviveFailedPinReadsUntilRecovery() async throws {
-        var source = scope
-        source.management = service
-        let home = SessionListStore(scope: source)
+        let home = SessionListStore(scope: scope)
         await home.loadProjects()
         await service.setIndexFailure(true)
         await home.reload()
@@ -267,9 +259,7 @@ struct ProjectSessionTests {
     }
 
     @Test func recentPageSuppliesConfirmedPinsWhenIndexFails() async {
-        var source = scope
-        source.management = service
-        let home = SessionListStore(scope: source)
+        let home = SessionListStore(scope: scope)
         await service.setIndexFailure(true)
         await service.setPagePin(true)
         await home.reload()
@@ -288,9 +278,7 @@ struct ProjectSessionTests {
     }
 
     @Test func failedPinWriteDoesNotAssumeSuccess() async throws {
-        var source = scope
-        source.management = service
-        let home = SessionListStore(scope: source)
+        let home = SessionListStore(scope: scope)
         await home.loadProjects()
         await service.setIndexFailure(true)
         await home.reload()
@@ -305,9 +293,7 @@ struct ProjectSessionTests {
     }
 
     @Test func pinUsesCurrentRowIdentity() async throws {
-        var source = scope
-        source.management = service
-        let home = SessionListStore(scope: source)
+        let home = SessionListStore(scope: scope)
         await home.loadProjects()
         await home.reload()
         let stale = SessionSummary(id: "s", title: "Old title", lastActivity: .distantPast,
@@ -327,15 +313,13 @@ struct ProjectSessionTests {
 
     @Test func pinAndDeleteUseComputerStateAcrossHomeAndProject() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        var source = scope
-        source.management = service
-        let home = SessionListStore(scope: source)
+        let home = SessionListStore(scope: scope)
         await home.loadProjects()
         await home.reload()
         await home.change(service.row, .pin(true))
         #expect(home.pinnedIDs == ["s"])
         #expect(home.results.map(\.id) == ["s", "o"])
-        let history = SessionListStore(scope: source, project: service.project)
+        let history = SessionListStore(scope: scope, project: service.project)
         await history.projectStore.load()
         await history.reload()
         #expect(history.pinnedIDs == ["s"])

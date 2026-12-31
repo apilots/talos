@@ -13,13 +13,11 @@ public struct HomeComputers {
     let select: (Computer) -> Void
     let settings: () -> Void
     let connection: () -> Void
-    let management: (Computer) -> (any SessionManaging)?
     let build: (Computer) -> (any SessionServing, SessionDraftStore)
 
     public init(current: Computer, entries: [Computer], refreshing: Bool, failed: Bool,
                 refresh: @escaping () -> Void, select: @escaping (Computer) -> Void,
                 settings: @escaping () -> Void, connection: @escaping () -> Void,
-                management: @escaping (Computer) -> (any SessionManaging)? = { _ in nil },
                 build: @escaping (Computer) -> (any SessionServing, SessionDraftStore)) {
         self.current = current
         self.entries = entries
@@ -29,7 +27,6 @@ public struct HomeComputers {
         self.select = select
         self.settings = settings
         self.connection = connection
-        self.management = management
         self.build = build
     }
 }
