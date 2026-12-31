@@ -193,6 +193,7 @@ class BrowserStreamAdapter implements StreamAdapter {
     onMessage: (data: string, event?: string) => void,
     onError?: (error: Error) => void,
   ): Promise<void> {
+    if (options.signal?.aborted) return;
     const session = new BrowserServerSession(this.options);
     try {
       await fetchEventSource(url, {
@@ -212,6 +213,7 @@ class BrowserStreamAdapter implements StreamAdapter {
           ...(options.headers ?? {}),
         },
         async onopen(response) {
+          if (options.signal?.aborted) return;
           const contentType = response.headers.get("content-type");
           if (response.ok && contentType?.startsWith(EventStreamContentType)) {
             options.onOpen?.();
@@ -227,6 +229,7 @@ class BrowserStreamAdapter implements StreamAdapter {
           });
         },
         onmessage(event) {
+          if (options.signal?.aborted) return;
           if (event.data) {
             onMessage(event.data, event.event);
           }

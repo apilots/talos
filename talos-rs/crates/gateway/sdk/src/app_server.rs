@@ -37,9 +37,11 @@ use crate::{
     TimelineStreamSubscription,
 };
 
+mod remote;
 mod request;
 mod response;
 mod stdout;
+pub use remote::{FilePreviewByteRange, FilePreviewResourceResponse};
 use stdout::spawn_stdout_reader;
 
 #[path = "app_server/credentials.rs"]

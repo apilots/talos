@@ -476,7 +476,9 @@ impl super::ComputerHttpTransport {
         Self::decode_transfer(response).await
     }
 
-    async fn decode_transfer<T: DeserializeOwned>(response: reqwest::Response) -> TalosResult<T> {
+    pub(super) async fn decode_transfer<T: DeserializeOwned>(
+        response: reqwest::Response,
+    ) -> TalosResult<T> {
         let status = response.status();
         let data = super::response::decode_api_response(
             response.json::<Value>().await.map_err(http_error)?,

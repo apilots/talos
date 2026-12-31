@@ -1,0 +1,77 @@
+# Talos Kotlin SDK
+
+The JVM 17 library exposes [Talos and Gateway](src/main/kotlin/love/talos/sdk/Talos.kt).
+The [Android build](../../mobile/android) includes this directory as `:sdk`.
+The library has no Android framework, storage or UI dependency.
+
+`Talos.production()` uses only `https://connections.talos.love`. Call
+`checkService()` for health and Relay discovery. Open the returned
+`LoginAttempt.loginUrl` in the system browser, poll according to the
+current interval until expiry and verify the authenticated credential
+before saving it. A restored credential also needs verification.
+A Computer client binds one credential and one node for its lifetime.
+Cancel its consumers on account or Computer changes.
+
+## Ordinary and project sessions
+
+- `recent(cursor)` returns one page of ordinary sessions for this Computer.
+  Use `allRecent` for the mixed list and `projectSessions` for one project.
+  Use `projects` and `directory` to check the project and its directory.
+  Treat a failed page as unavailable. Keep the previous page and cursor.
+- `observe(sessionId)` emits a full snapshot of the latest 20 completed
+  turns and the active turn, then updates while running. Each emission
+  replaces the previous snapshot. Messages include attachments, activity
+  and final-answer metrics when available. Only resolve a pending action
+  against its original session, turn, input and request contents.
+  During recovery, `reconnecting` keeps the previous activity visible.
+  `primaryCompletion` identifies a delivered Primary reply or a non-cancelled
+  failure on the last settled turn, including historical turns. Its timestamp
+  is in seconds. Only animate fresh transitions after loading the baseline.
+  On interruption, start a new collection to rebuild from server state.
+- Generate and persist the session ID, request ID and text and files before
+  `send`. New sessions bind the optional project and choose a supported Provider or inherit the kernel model and
+  permission defaults. Continuations omit the provider. A transport error
+  leaves admission uncertain. Reconcile against history before attempting
+  an explicit retry with identical arguments. Never treat admission as
+  completion.
+- `stop` targets the exact active turn. A cancelled observation only closes
+  the subscription. Check the returned outcome before reporting cleanup.
+
+## Session and computer capabilities
+
+Use the same authenticated Gateway for session management, providers,
+worktrees, skills, team members, usage, preferences and workspace data.
+Use `olderHistory` with the cursor from the current snapshot. Merge only
+contiguous pages in the same generation. A child session uses its own
+observer. Never send or approve on behalf of a read-only child.
+
+Read automation, queue and Swarm snapshots before changing them. Decisions
+must match the displayed task identity and revision. Acknowledged input
+does not imply a completed turn. The queue add endpoint has no client
+idempotency key. Reconcile an ambiguous response before resubmitting.
+
+For a verified member chat, collect `observePrimary(sessionId)` while the
+screen is visible, including idle periods. Use `sendAgentAdmission` to
+track the accepted turn separately from the text echoed in history.
+Only stop that foreground turn with `stop`. Use `interruptRequest` for
+an entire handoff or `cancelDelegation` for a single branch.
+
+After verifying the member and Primary binding, use `delegationSnapshot`
+to read both active branches and `completedIds`. Only an explicit completion
+of a previously observed branch indicates live success. An empty list may
+also follow cancellation. When editing a member, leave all avatar fields
+unset to preserve the original avatar. A shape selection carries its color
+and material, while an image uses a personal file ID.
+
+## Files
+
+Use `uploadAttachment` or `computerFiles` to stage files, then pass the
+same metadata to `send`. A failed preflight is distinguished from an
+uncertain admission via `TalosException.attachmentCheckFailed`.
+Use `sessionFiles` with separate cursors for uploads and saved artifacts.
+Resolve history references with `attachment`. `loadAttachment` validates
+the preview, bounds its size and closes its lease even on cancellation.
+
+See the [mobile contract](../../mobile/contracts/README.md) for lifecycle
+and identity rules. From `mobile/android`, run `./gradlew :sdk:test` for
+JVM tests using local HTTP fixtures and the [shared cases](../contracts/cases.json).

@@ -451,10 +451,11 @@ export class TalosClient {
             source: request.source.kind === "file" ? this.withComputer(request.source) : request.source,
           }),
         }),
-      read: (request: AppProtocol.FilePreviewReadRequest) =>
+      read: (request: AppProtocol.FilePreviewReadRequest, signal?: AbortSignal) =>
         this.http.request<AppProtocol.FilePreviewContent>(this.url("/v1/file-previews/read"), {
           method: "POST",
           body: JSON.stringify(request),
+          signal,
         }),
       close: (request: AppProtocol.FilePreviewCloseRequest, signal?: AbortSignal) =>
         this.http.request<AppProtocol.FilePreviewCloseResponse>(this.url("/v1/file-previews/close"), {

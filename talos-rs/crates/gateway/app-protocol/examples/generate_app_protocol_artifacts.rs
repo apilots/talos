@@ -6,11 +6,18 @@ fn main() {
     let schema_path = manifest_dir.join("schemas/app-protocol.schema.json");
     let ts_path = manifest_dir
         .join("../../../../talos-app/ts-sdk/packages/core/src/generated/app-protocol.ts");
+    let inventory_path = manifest_dir.join("../../../../sdk/contracts/inventory.json");
 
     fs::create_dir_all(schema_path.parent().expect("schema parent should exist"))
         .expect("schema directory should be created");
     fs::create_dir_all(ts_path.parent().expect("typescript parent should exist"))
         .expect("typescript directory should be created");
+    fs::create_dir_all(
+        inventory_path
+            .parent()
+            .expect("inventory parent should exist"),
+    )
+    .expect("inventory directory should be created");
 
     fs::write(
         schema_path,
@@ -74,4 +81,16 @@ fn main() {
     .expect("user-action typescript fixture should be written");
     fs::write(ts_path, talos_app_protocol::schema::generate_typescript())
         .expect("typescript fixture should be written");
+    let routes = talos_app_protocol::schema::gateway_http_route_specs();
+    let json = serde_json::to_string_pretty(&routes).expect("serialize SDK HTTP routes");
+    fs::write(
+        inventory_path.with_file_name("gateway-http.json"),
+        format!("{json}\n"),
+    )
+    .expect("SDK HTTP route fixture should be written");
+    fs::write(
+        inventory_path,
+        talos_app_protocol::schema::generate_inventory_json(),
+    )
+    .expect("contract inventory fixture should be written");
 }

@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use ts_rs::TS;
 
 /// Generated HTTP REST binding metadata derived from `gateway_api_manifest!`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct GatewayHttpRouteSpec {
     pub wire: &'static str,
     pub verb: &'static str,

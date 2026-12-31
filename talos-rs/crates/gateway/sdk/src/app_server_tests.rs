@@ -746,6 +746,7 @@ async fn product_http_streams_timeline_without_importing_remote_session_state() 
                 async move {
                     assert!(uri.query().unwrap().contains("close_on_terminal=false"));
                     assert_eq!(headers["x-talos-computer"], "computer-a");
+                    assert_eq!(headers["accept"], "text/event-stream");
                     ([("content-type", "text/event-stream")], body)
                 }
             },

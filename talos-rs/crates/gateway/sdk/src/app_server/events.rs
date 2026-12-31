@@ -195,7 +195,13 @@ impl AppServerClient {
             );
         }
         let response = http
-            .send_authorized(http.authorized(http.client.get(url)))
+            .send_authorized(
+                http.authorized(
+                    http.client
+                        .get(url)
+                        .header(reqwest::header::ACCEPT, "text/event-stream"),
+                ),
+            )
             .await?;
         if !response.status().is_success() {
             let body = response.json().await.map_err(super::request::http_error)?;

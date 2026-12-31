@@ -35,7 +35,10 @@ pub use talos_types::swarm::{
     SwarmListResponse, SwarmStartRequest,
 };
 
-pub use app_server::{AppServerClient, AppServerClientConfig, AppServerOwnership};
+pub use app_server::{
+    AppServerClient, AppServerClientConfig, AppServerOwnership, FilePreviewByteRange,
+    FilePreviewResourceResponse,
+};
 pub use contract::{
     AutomationChangeStream, GatewayClient, MessageQueueChangeStream, TimelineEventStream,
     TimelineReaders, TimelineStreamSubscription,
@@ -60,6 +63,7 @@ pub use talos_agent_api::{
     WithdrawTurnInputResponse,
 };
 pub use talos_app_protocol::events::timeline_event_method;
+pub use talos_app_protocol::requests::ServerCapabilities;
 pub use talos_auth::{
     AuthResponse, CloudLoginCancelRequest, CloudLoginClientKind, CloudLoginStartRequest,
     CloudLoginStartResponse, CloudLoginStatusRequest, CloudLoginStatusResponse, UserDto, UserRole,
@@ -146,6 +150,11 @@ pub use talos_types::{
 pub use talos_types::{
     ExternalPermissionOption, ExternalPermissionOptionKind, ExternalPermissionParams,
     ExternalPermissionResponse, ExternalPermissionSubject,
+};
+pub use talos_types::{
+    FilePreviewCloseRequest, FilePreviewCloseResponse, FilePreviewContent, FilePreviewDescriptor,
+    FilePreviewDocument, FilePreviewDocumentUnavailable, FilePreviewMetadata,
+    FilePreviewPrepareRequest, FilePreviewReadRequest, FilePreviewSource,
 };
 pub use talos_types::{
     SkillDocument, SkillLoadError, SkillMetadata, SkillScope, SkillSelector, SkillSuggestion,

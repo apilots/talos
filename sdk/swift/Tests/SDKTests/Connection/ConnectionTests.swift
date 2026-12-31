@@ -1,0 +1,234 @@
+import TalosModels
+import Foundation
+@testable import TalosSDK
+import Testing
+
+/// Keep responses local to this test session. Any unrecognized route fails closed.
+private final class ConnectionURLProtocol: URLProtocol, @unchecked Sendable {
+    static let user = #"{"user_id":"owner","username":"Mina","disabled":false}"#
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    private func respond(_ body: String, status: Int = 200, type: String = "application/json") {
+        let response = HTTPURLResponse(
+            url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": type]
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    private func success(_ payload: String) {
+        respond(#"{"status":"success","data":\#(payload)}"#)
+    }
+
+    private func fields() -> [String: String] {
+        if let body = request.httpBody {
+            return (try? JSONDecoder().decode([String: String].self, from: body)) ?? [:]
+        }
+        guard let stream = request.httpBodyStream else { return [:] }
+        stream.open()
+        defer { stream.close() }
+        return (try? JSONSerialization.jsonObject(with: stream) as? [String: String]) ?? [:]
+    }
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let authorized = request.value(forHTTPHeaderField: "Authorization") == "Bearer example"
+        let target = request.value(forHTTPHeaderField: "x-talos-computer")
+        let route = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+        let query = route.percentEncodedQuery
+        let verb = request.httpMethod ?? ""
+        let host = url.host
+        switch (verb, route.percentEncodedPath) {
+        case ("GET", "/health") where !authorized:
+            respond(#"{"status":"healthy","auth_enabled":true,"service":"talos-connections","cloud_auth_url":"https://cloud.talos.love"}"#)
+        case ("GET", "/v1/capabilities") where !authorized:
+            success(host == "missing.test" ? #"{"relay":false}"# : #"{"relay":true}"#)
+        case ("POST", "/v1/auth/login/start") where !authorized:
+            guard fields() == ["client_kind": "web", "client_name": "Talos Swift"] else {
+                return respond("Unexpected login request", status: 400)
+            }
+            let loginHost = host == "rogue.test" ? "cloud.talos.love.other.test" : "cloud.talos.love"
+            success(#"{"login_id":"a+b","login_url":"https://\#(loginHost)/login","interval_ms":1500,"user_code":"123","expires_at_ms":1900000000000}"#)
+        case ("GET", "/v1/auth/login/status") where !authorized:
+            switch query {
+            case "login_id=pending": success(#"{"status":"pending","interval_ms":2100}"#)
+            case "login_id=expired": success(#"{"status":"expired"}"#)
+            case "login_id=denied": success(#"{"status":"denied"}"#)
+            case "login_id=invalid":
+                success(#"{"status":"authenticated","access_token":"example","token_type":"other","user":\#(Self.user)}"#)
+            case "login_id=a%2Bb":
+                success(#"{"status":"authenticated","access_token":"example","token_type":"Bearer","user":\#(Self.user)}"#)
+            default: respond("Unexpected login ID", status: 400)
+            }
+        case ("POST", "/v1/auth/login/cancel") where !authorized && fields()["login_id"] == "a+b":
+            success(#"{"success":true}"#)
+        case ("GET", "/v1/user") where authorized && target == nil:
+            let user = host == "changed.test" ? Self.user.replacingOccurrences(of: "owner", with: "other") : Self.user
+            success(#"{"user":\#(user)}"#)
+        case ("GET", "/v1/computers") where authorized && target == nil:
+            if host == "wrong-owner.test" {
+                return success(#"{"data":[{"nodeId":"c1","displayName":"Mac","ownerUserId":"other","available":true}]}"#)
+            }
+            if query == "cursor=next%2B" && host != "cycle.test" {
+                success(#"{"data":[{"nodeId":"c2","displayName":"Studio","available":false}],"nextCursor":null,"total":2}"#)
+            } else {
+                success(#"{"data":[{"nodeId":"c1","displayName":"Mac","available":true}],"nextCursor":"next+","total":2}"#)
+            }
+        case ("POST", "/v1/auth/logout") where authorized && target == nil:
+            success(#"{"success":true}"#)
+        case ("GET", "/v1/sessions/a%2Fb/events") where authorized && target == "c1":
+            respond("event: change\r\ndata: ready\r\n\r\n", type: "text/event-stream")
+        case ("POST", "/v1/sessions/root%2F1/side-chat") where authorized && target == "c1":
+            success(#"{"sessionId":"side-1","turnId":"turn-1"}"#)
+        case ("GET", "/stale") where authorized:
+            respond(#"{"status":"error","error":{"code":"eventCursorExpired"}}"#, status: 410)
+        case ("GET", "/expired") where authorized:
+            respond("", status: 401)
+        case ("GET", "/offline"):
+            respond("unavailable", status: 503)
+        case ("GET", "/broken"):
+            respond("not a JSON envelope")
+        case ("GET", "/conflict"):
+            respond(#"{"status":"error","error":{"code":"conflict","message":"Never surface me"}}"#, status: 409)
+        default:
+            respond("", status: 403)
+        }
+    }
+}
+
+struct ConnectionTests {
+    private let credential = Credential(account: Account(id: "owner", username: "Mina"), token: "example")
+
+    private func http(_ host: String = "gateway.test") -> HTTPClient {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ConnectionURLProtocol.self]
+        return HTTPClient(origin: URL(string: "https://" + host)!, configuration: configuration)
+    }
+
+    @Test func browserHandoffAndDirectory() async throws {
+        let client = ConnectionClient(http: http())
+        try await client.checkService()
+        let attempt = try await client.startLogin()
+        #expect(attempt.id == "a+b")
+        #expect(attempt.interval == 1.5)
+        #expect(attempt.expiresAt.timeIntervalSince1970 == 1_900_000_000)
+        #expect(try await client.pollLogin(id: "pending") == .pending(interval: 2.1))
+        #expect(try await client.pollLogin(id: "denied") == .denied)
+        #expect(try await client.pollLogin(id: "expired") == .expired)
+        #expect(try await client.pollLogin(id: attempt.id) == .authenticated(credential))
+        #expect(try await client.verify(credential) == credential)
+        let computers = try await client.computers(credential)
+        #expect(computers == [
+            Computer(id: "c1", name: "Mac", available: true),
+            Computer(id: "c2", name: "Studio", available: false)
+        ])
+        try await client.cancelLogin(id: attempt.id)
+        try await client.logout(credential)
+    }
+
+    @Test func talosClientForComputerPreservesGatewayRoleAndIsolation() async throws {
+        let client = TalosClient(http: http())
+        let computers = try await client.computers(credential)
+        let first = try #require(computers.first)
+        let byID = try client.forComputer(first.id, credential: credential)
+        let byComputer = try client.forComputer(first, credential: credential)
+        let legacy = client.gateway(for: first, credential: credential)
+
+        for gateway in [byID, byComputer, legacy] {
+            let reply = try await gateway.api.sessionSideChat(.init(
+                clientRequestId: "side-req-1",
+                input: .init(content: [.text(text: "Check section two")]),
+                sessionId: "root/1"
+            ))
+            #expect(reply.sessionId == "side-1")
+            #expect(reply.turnId == "turn-1")
+            await #expect(throws: ServiceError.invalidRequest) {
+                try await gateway.api.agentRead(.init(agentRef: .init(agentId: "a", nodeId: "c2")))
+            }
+        }
+
+        #expect(throws: ServiceError.invalidRequest) {
+            _ = try client.forComputer("", credential: credential)
+        }
+        #expect(throws: ServiceError.invalidRequest) {
+            _ = try client.forComputer("bad id", credential: credential)
+        }
+        #expect(throws: ServiceError.invalidRequest) {
+            _ = try client.forComputer(String(repeating: "a", count: 129), credential: credential)
+        }
+        #expect(throws: ServiceError.invalidRequest) {
+            _ = try client.forComputer("c1", credential: Credential(account: Account(id: "", username: "Mina"), token: "example"))
+        }
+    }
+
+    @Test func rejectUnverifiedSourcesAndInvalidDirectory() async throws {
+        await #expect(throws: ServiceError.invalidResponse) {
+            try await ConnectionClient(http: http("rogue.test")).startLogin()
+        }
+        await #expect(throws: ServiceError.unavailable) {
+            try await ConnectionClient(http: http("missing.test")).checkService()
+        }
+        await #expect(throws: ServiceError.unauthorized) {
+            try await ConnectionClient(http: http("changed.test")).verify(credential)
+        }
+        await #expect(throws: ServiceError.invalidResponse) {
+            try await ConnectionClient(http: http("cycle.test")).computers(credential)
+        }
+    }
+
+    @Test func enforceCredentialAndStreamContracts() async throws {
+        let client = ConnectionClient(http: http("changed.test"))
+        #expect(try await client.pollLogin(id: "a+b") == .authenticated(credential))
+        await #expect(throws: ServiceError.unauthorized) { try await client.verify(credential) }
+        await #expect(throws: ServiceError.invalidResponse) { try await client.pollLogin(id: "invalid") }
+        await #expect(throws: ServiceError.forbidden) {
+            try await ConnectionClient(http: http("wrong-owner.test")).computers(credential)
+        }
+        let scoped = http().scoped(token: credential.token, userID: credential.account.id, nodeID: "c1")
+        await #expect(throws: ServiceError.server(code: "eventCursorExpired")) {
+            for try await _ in scoped.events("/stale") { Issue.record("Unexpected event") }
+        }
+    }
+
+    @Test func routeIsolationAndTransportFailures() async throws {
+        let scoped = http().scoped(token: credential.token, userID: credential.account.id, nodeID: "c1")
+        await #expect(throws: ServiceError.invalidRequest) {
+            try await scoped.request("GET", "//unexpected.test/path")
+        }
+        let plainHTTP = HTTPClient(origin: URL(string: "http://127.0.0.1:8080")!)
+        await #expect(throws: ServiceError.invalidRequest) {
+            try await plainHTTP.request("GET", "/v1/capabilities")
+        }
+        #expect(throws: ServiceError.invalidRequest) {
+            _ = try HTTPClient(loopbackHTTPOrigin: URL(string: "http://example.com:8080")!)
+        }
+        await #expect(throws: ServiceError.invalidRequest) {
+            try await scoped.request("GET", "/v1/sessions", query: [.init(name: "nodeId", value: "c2")])
+        }
+        await #expect(throws: ServiceError.invalidRequest) {
+            try await scoped.request("POST", "/v1/turns/start", body: Data(#"{"nodeId":"c2"}"#.utf8))
+        }
+        await #expect(throws: ServiceError.unauthorized) { try await scoped.request("GET", "/expired") }
+        await #expect(throws: ServiceError.unavailable) { try await scoped.request("GET", "/offline") }
+        await #expect(throws: ServiceError.invalidResponse) { try await scoped.request("GET", "/broken") }
+        await #expect(throws: ServiceError.server(code: "conflict")) { try await scoped.request("GET", "/conflict") }
+        var values = [ServerEvent]()
+        for try await event in scoped.events("/v1/sessions/a%2Fb/events") { values.append(event) }
+        #expect(values == [ServerEvent(event: "change", data: "ready")])
+    }
+
+    @Test func eventBoundaries() throws {
+        var parser = EventParser()
+        let input = "\u{FEFF}: keepalive\r\nid: 7\r\nevent: first\r\ndata: 你好\r\ndata: two\r\n\r\ndata: second\r\rdata: incomplete"
+        let events = try input.utf8.compactMap { try parser.consume($0) }
+        #expect(events == [
+            ServerEvent(event: "first", data: "你好\ntwo", id: "7"),
+            ServerEvent(data: "second", id: "7")
+        ])
+    }
+}

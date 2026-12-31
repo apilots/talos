@@ -1,0 +1,4680 @@
+{
+  "schemaVersion": 1,
+  "protocolVersion": {
+    "major": 0,
+    "minor": 6
+  },
+  "fixtureVersion": "1",
+  "digest": "sha256:60a0b1d6f8cd0c55bd47760957137d3543f284a1a95d9209c7bdfe89c359fcac",
+  "counts": {
+    "totalOperations": 151,
+    "rpcOperations": 142,
+    "generatedHttpRoutes": 106,
+    "manualHttpRoutes": 26,
+    "explicitNonRpcOperations": 9
+  },
+  "profiles": {
+    "remote_client": {
+      "description": "Remote HTTP/SSE/WebSocket SDK clients targeting a Gateway or selected Computer.",
+      "primaryTransports": [
+        "http_rest",
+        "http_rpc_dispatch",
+        "http_multipart",
+        "http_media",
+        "http_redirect",
+        "sse",
+        "web_socket"
+      ]
+    },
+    "local_ipc": {
+      "description": "Local App Server JSON-RPC stdio transport used by CLI, TUI and Desktop IPC.",
+      "primaryTransports": [
+        "json_rpc_stdio"
+      ]
+    },
+    "embedded": {
+      "description": "In-process embedded Rust GatewayClient implementation.",
+      "primaryTransports": [
+        "in_process"
+      ]
+    }
+  },
+  "operations": [
+    {
+      "id": "agent/create",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AgentCreate",
+        "rustMethod": "create_agent",
+        "requestType": "AgentCreateRequest",
+        "responseType": "AgentInfo",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "agent_ref_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/agents",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "agent/delete",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AgentDelete",
+        "rustMethod": "delete_agent",
+        "requestType": "AgentDeleteRequest",
+        "responseType": "AgentDeleteResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "agent_ref_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "DELETE",
+        "path": "/v1/agents/{agentRef.agentId}",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "agent/handoff",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AgentLeaderHandoff",
+        "rustMethod": "handoff_agent_leader",
+        "requestType": "AgentLeaderHandoffRequest",
+        "responseType": "AgentLeaderHandoffResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "agent_ref_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/agents/{agentRef.agentId}/handoff",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "agent/list",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AgentList",
+        "rustMethod": "list_agents",
+        "requestType": "AgentListRequest",
+        "responseType": "AgentListResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/agents",
+        "mode": "query",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "agent/merge",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AgentMerge",
+        "rustMethod": "merge_agent",
+        "requestType": "AgentMergeRequest",
+        "responseType": "AgentMergeResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "agent_ref_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/agents/{agentRef.agentId}/merge",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "agent/moveTeam",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AgentMoveTeam",
+        "rustMethod": "move_agent_team",
+        "requestType": "AgentMoveTeamRequest",
+        "responseType": "AgentMoveTeamResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "agent_ref_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/agents/{agentRef.agentId}/move-team",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "agent/read",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AgentRead",
+        "rustMethod": "read_agent",
+        "requestType": "AgentReadRequest",
+        "responseType": "AgentInfo",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "agent_ref_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/agents/{agentRef.agentId}",
+        "mode": "custom",
+        "scope": "none",
+        "source": "manual",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "agent/send",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AgentSend",
+        "rustMethod": "send_agent_message",
+        "requestType": "AgentSendRequest",
+        "responseType": "StartTurnResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "agent_ref_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/agents/{agentRef.agentId}/send",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "agent/update",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AgentUpdate",
+        "rustMethod": "update_agent",
+        "requestType": "AgentUpdateRequest",
+        "responseType": "AgentInfo",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "agent_ref_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "PUT",
+        "path": "/v1/agents/{agentRef.agentId}",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "agentProvider/list",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AgentProviderList",
+        "rustMethod": "list_agent_providers",
+        "requestType": "GetNodeRequest",
+        "responseType": "AgentProviderListResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "req_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/computers/{nodeId}/agent-providers",
+        "mode": "none",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "agentTeam/create",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AgentTeamCreate",
+        "rustMethod": "create_agent_team",
+        "requestType": "AgentTeamCreateRequest",
+        "responseType": "AgentTeam",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/agent-teams",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "agentTeam/list",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AgentTeamList",
+        "rustMethod": "list_agent_teams",
+        "requestType": "AgentTeamListRequest",
+        "responseType": "AgentTeamListResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/agent-teams",
+        "mode": "query",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "artifact/list",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "optional",
+        "local_ipc": "optional",
+        "embedded": "optional"
+      },
+      "capabilityFlag": "sessionArtifacts",
+      "rpc": {
+        "variant": "ArtifactList",
+        "rustMethod": "list_artifacts",
+        "requestType": "ArtifactListRequest",
+        "responseType": "ArtifactListResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/artifacts",
+        "mode": "query",
+        "scope": "none",
+        "source": "manual",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "artifact/publish",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_multipart"
+      ],
+      "profiles": {
+        "remote_client": "optional",
+        "local_ipc": "optional",
+        "embedded": "optional"
+      },
+      "capabilityFlag": "sessionArtifacts",
+      "rpc": {
+        "variant": "ArtifactPublish",
+        "rustMethod": "publish_artifact",
+        "requestType": "ArtifactPublishParams",
+        "responseType": "ArtifactPublishResponse",
+        "paramDefault": "obj",
+        "transferLane": "file",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/artifacts",
+        "mode": "multipart",
+        "scope": "none",
+        "source": "manual",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "auth/login/cancel",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AuthLoginCancel",
+        "rustMethod": "cancel_cloud_login",
+        "requestType": "CloudLoginCancelRequest",
+        "responseType": "CloudLoginCancelResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/auth/login/cancel",
+        "mode": "json",
+        "scope": "none",
+        "source": "manual",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "auth/login/start",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AuthLoginStart",
+        "rustMethod": "start_cloud_login",
+        "requestType": "CloudLoginStartRequest",
+        "responseType": "CloudLoginStartResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/auth/login/start",
+        "mode": "json",
+        "scope": "none",
+        "source": "manual",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "auth/login/status",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AuthLoginStatus",
+        "rustMethod": "cloud_login_status",
+        "requestType": "CloudLoginStatusRequest",
+        "responseType": "CloudLoginStatusResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/auth/login/status",
+        "mode": "query",
+        "scope": "none",
+        "source": "manual",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "auth/logout",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AuthLogout",
+        "rustMethod": "logout",
+        "requestType": "AuthLogoutRequest",
+        "responseType": "AuthLogoutResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/auth/logout",
+        "mode": "none",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "auth/mcpOauthCallback",
+      "kind": "auth",
+      "transports": [
+        "http_redirect"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "unsupported",
+        "embedded": "unsupported"
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/mcp/oauth/callback",
+        "mode": "query",
+        "scope": "none",
+        "source": "explicit_non_rpc",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "auth/session/clear",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio"
+      ],
+      "profiles": {
+        "remote_client": "unsupported",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AuthSessionClear",
+        "rustMethod": "clear_auth_session",
+        "requestType": "AuthSessionClearRequest",
+        "responseType": "AuthSessionClearResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      }
+    },
+    {
+      "id": "auth/session/read",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio"
+      ],
+      "profiles": {
+        "remote_client": "unsupported",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AuthSessionRead",
+        "rustMethod": "read_auth_session",
+        "requestType": "AuthSessionReadRequest",
+        "responseType": "AuthSessionReadResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      }
+    },
+    {
+      "id": "automation/commandCatalog",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AutomationCommandCatalog",
+        "rustMethod": "automation_command_catalog",
+        "requestType": "AutomationCommandCatalogRequest",
+        "responseType": "AutomationCommandCatalogResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/automation/command-catalog",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "automation/execute",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AutomationExecute",
+        "rustMethod": "execute_automation",
+        "requestType": "AutomationRequest",
+        "responseType": "AutomationControlResult",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/automation/execute",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "automation/list",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AutomationList",
+        "rustMethod": "list_automation",
+        "requestType": "AutomationListRequest",
+        "responseType": "AutomationListResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/automation/list",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "automation/read",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AutomationRead",
+        "rustMethod": "session_automation",
+        "requestType": "SessionAutomationReadRequest",
+        "responseType": "SessionAutomationSnapshot",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/automation/read",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "automation/resolveCommand",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AutomationResolveCommand",
+        "rustMethod": "resolve_automation_command",
+        "requestType": "AutomationCommandResolveRequest",
+        "responseType": "AutomationCommandResolveResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/automation/resolve-command",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "browser/operate",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "Browser",
+        "rustMethod": "browser",
+        "requestType": "BrowserRequest",
+        "responseType": "BrowserSnapshot",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/browser",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "builtinJob/control",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "BuiltinJobControl",
+        "rustMethod": "control_builtin_job",
+        "requestType": "BuiltinJobControlRequest",
+        "responseType": "BuiltinJobInfo",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "req_computer_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/builtin-job/control",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "builtinJob/list",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "BuiltinJobList",
+        "rustMethod": "list_builtin_jobs",
+        "requestType": "BuiltinJobListRequest",
+        "responseType": "BuiltinJobListResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "req_computer_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/builtin-job/list",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "computer/create",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "ComputerCreate",
+        "rustMethod": "create_computer",
+        "requestType": "CreateNodeRequest",
+        "responseType": "CreatedNode",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/computers",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "computer/delete",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "ComputerDelete",
+        "rustMethod": "delete_computer",
+        "requestType": "DeleteComputerRequest",
+        "responseType": "DeleteComputerResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "DELETE",
+        "path": "/v1/computers/{nodeId}",
+        "mode": "none",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "computer/list",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "ComputerList",
+        "rustMethod": "list_computers",
+        "requestType": "ComputerListRequest",
+        "responseType": "ComputerListResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/computers",
+        "mode": "query",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "computer/local",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "ComputerLocal",
+        "rustMethod": "local_computer",
+        "requestType": "null",
+        "responseType": "LocalComputerResponse",
+        "paramDefault": "null",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/computers/local",
+        "mode": "none",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "computer/read",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "ComputerRead",
+        "rustMethod": "read_computer",
+        "requestType": "GetNodeRequest",
+        "responseType": "NodeInfo",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/computers/{nodeId}",
+        "mode": "none",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "computer/rename",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "ComputerRename",
+        "rustMethod": "rename_computer",
+        "requestType": "RenameComputerRequest",
+        "responseType": "NodeInfo",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "PATCH",
+        "path": "/v1/computers/{nodeId}/name",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "computer/rotateCredential",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "ComputerRotateCredential",
+        "rustMethod": "rotate_computer_credential",
+        "requestType": "RotateCredentialRequest",
+        "responseType": "NodeCredential",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/computers/{nodeId}/credential",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "computer/setStatus",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "ComputerSetStatus",
+        "rustMethod": "set_computer_status",
+        "requestType": "SetComputerStatusRequest",
+        "responseType": "NodeInfo",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "PUT",
+        "path": "/v1/computers/{nodeId}/status",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "config/delete",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rpc_dispatch"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "ConfigDelete",
+        "rustMethod": "delete_config",
+        "requestType": "ConfigDeleteRequest",
+        "responseType": "ConfigDeleteResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/app/request",
+        "mode": "json",
+        "scope": "computer",
+        "source": "rpc_dispatch",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "config/get",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "ConfigGet",
+        "rustMethod": "get_config",
+        "requestType": "ConfigGetRequest",
+        "responseType": "ConfigResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/config/{path}",
+        "mode": "queryRest",
+        "scope": "computer",
+        "source": "manual",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "config/reload",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "ConfigReload",
+        "rustMethod": "reload_config",
+        "requestType": "ConfigReloadRequest",
+        "responseType": "ConfigReloadResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/config/reload",
+        "mode": "query",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "config/update",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "ConfigUpdate",
+        "rustMethod": "update_config",
+        "requestType": "ConfigUpdateRequest",
+        "responseType": "ConfigResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "PUT",
+        "path": "/v1/config",
+        "mode": "custom",
+        "scope": "computer",
+        "source": "manual",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "desktop/computerEnroll",
+      "kind": "rpc",
+      "transports": [
+        "json_rpc_stdio"
+      ],
+      "profiles": {
+        "remote_client": "unsupported",
+        "local_ipc": "required",
+        "embedded": "unsupported"
+      },
+      "rpc": {
+        "variant": "DesktopComputerEnroll",
+        "rustMethod": "desktop_computer_enroll",
+        "requestType": "DesktopComputerEnrollParams",
+        "responseType": "DesktopComputerIdentityResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": true
+      }
+    },
+    {
+      "id": "desktop/computerIdentity",
+      "kind": "rpc",
+      "transports": [
+        "json_rpc_stdio"
+      ],
+      "profiles": {
+        "remote_client": "unsupported",
+        "local_ipc": "required",
+        "embedded": "unsupported"
+      },
+      "rpc": {
+        "variant": "DesktopComputerIdentity",
+        "rustMethod": "desktop_computer_identity",
+        "requestType": "null",
+        "responseType": "DesktopComputerIdentityResponse",
+        "paramDefault": "null",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": true
+      }
+    },
+    {
+      "id": "desktop/open",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "DesktopOpen",
+        "rustMethod": "open_desktop",
+        "requestType": "DesktopOpenRequest",
+        "responseType": "DesktopViewGrant",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "req_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/desktop/open",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "desktop/streamClose",
+      "kind": "rpc",
+      "transports": [
+        "json_rpc_stdio"
+      ],
+      "profiles": {
+        "remote_client": "unsupported",
+        "local_ipc": "required",
+        "embedded": "unsupported"
+      },
+      "rpc": {
+        "variant": "DesktopStreamClose",
+        "rustMethod": "desktop_stream_close",
+        "requestType": "DesktopStreamClose",
+        "responseType": "null",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": true
+      }
+    },
+    {
+      "id": "desktop/streamOpen",
+      "kind": "rpc",
+      "transports": [
+        "json_rpc_stdio"
+      ],
+      "profiles": {
+        "remote_client": "unsupported",
+        "local_ipc": "required",
+        "embedded": "unsupported"
+      },
+      "rpc": {
+        "variant": "DesktopStreamOpen",
+        "rustMethod": "desktop_stream_open",
+        "requestType": "DesktopStreamOpen",
+        "responseType": "null",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": true
+      }
+    },
+    {
+      "id": "desktop/streamSend",
+      "kind": "rpc",
+      "transports": [
+        "json_rpc_stdio"
+      ],
+      "profiles": {
+        "remote_client": "unsupported",
+        "local_ipc": "required",
+        "embedded": "unsupported"
+      },
+      "rpc": {
+        "variant": "DesktopStreamSend",
+        "rustMethod": "desktop_stream_send",
+        "requestType": "DesktopStreamSend",
+        "responseType": "null",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": true
+      }
+    },
+    {
+      "id": "discovery/capabilities",
+      "kind": "discovery",
+      "transports": [
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "unsupported",
+        "embedded": "unsupported"
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/capabilities",
+        "mode": "none",
+        "scope": "none",
+        "source": "explicit_non_rpc",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "discovery/health",
+      "kind": "discovery",
+      "transports": [
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "unsupported",
+        "embedded": "unsupported"
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/health",
+        "mode": "none",
+        "scope": "none",
+        "source": "explicit_non_rpc",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "event/subscribe",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio"
+      ],
+      "profiles": {
+        "remote_client": "unsupported",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "EventSubscribe",
+        "rustMethod": "subscribe_timeline",
+        "requestType": "SubscribeTimelineRequest",
+        "responseType": "SubscribeTimelineResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      }
+    },
+    {
+      "id": "event/unsubscribe",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio"
+      ],
+      "profiles": {
+        "remote_client": "unsupported",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "EventUnsubscribe",
+        "rustMethod": "unsubscribe_timeline",
+        "requestType": "EventUnsubscribeRequest",
+        "responseType": "EventUnsubscribeResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      }
+    },
+    {
+      "id": "file/content",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "FileContent",
+        "rustMethod": "read_file_content",
+        "requestType": "FileReadRequest",
+        "responseType": "FileContentResponse",
+        "paramDefault": "obj",
+        "transferLane": "file",
+        "targetBinding": "none",
+        "transportOnly": true
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/files/{fileId}/content",
+        "mode": "none",
+        "scope": "none",
+        "source": "manual",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "file/delete",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "FileDelete",
+        "rustMethod": "delete_file",
+        "requestType": "FileDeleteRequest",
+        "responseType": "FileDeleteResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "DELETE",
+        "path": "/v1/files/{fileId}",
+        "mode": "none",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "file/list",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "FileList",
+        "rustMethod": "list_files",
+        "requestType": "FileListRequest",
+        "responseType": "FileListResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/files",
+        "mode": "query",
+        "scope": "none",
+        "source": "manual",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "file/preview/close",
+      "kind": "rpc",
+      "transports": [
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "unsupported"
+      },
+      "rpc": {
+        "variant": "FilePreviewClose",
+        "rustMethod": "close_file_preview",
+        "requestType": "FilePreviewCloseRequest",
+        "responseType": "FilePreviewCloseResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/file-previews/close",
+        "mode": "json",
+        "scope": "none",
+        "source": "manual",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "file/preview/prepare",
+      "kind": "rpc",
+      "transports": [
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "unsupported"
+      },
+      "rpc": {
+        "variant": "FilePreviewPrepare",
+        "rustMethod": "prepare_file_preview",
+        "requestType": "FilePreviewPrepareRequest",
+        "responseType": "FilePreviewDescriptor",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "preview_source",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/file-previews",
+        "mode": "json",
+        "scope": "none",
+        "source": "manual",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "file/preview/read",
+      "kind": "rpc",
+      "transports": [
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "unsupported"
+      },
+      "rpc": {
+        "variant": "FilePreviewRead",
+        "rustMethod": "read_file_preview",
+        "requestType": "FilePreviewReadRequest",
+        "responseType": "FilePreviewContent",
+        "paramDefault": "obj",
+        "transferLane": "file",
+        "targetBinding": "none",
+        "transportOnly": true
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/file-previews/read",
+        "mode": "json",
+        "scope": "none",
+        "source": "manual",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "file/read",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "FileRead",
+        "rustMethod": "read_file",
+        "requestType": "FileReadRequest",
+        "responseType": "FileReadResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/files/{fileId}",
+        "mode": "none",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "file/update",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "FileUpdate",
+        "rustMethod": "update_file",
+        "requestType": "FileUpdateRequest",
+        "responseType": "FileUpdateResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "PATCH",
+        "path": "/v1/files/{fileId}",
+        "mode": "jsonRest",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "file/upload",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_multipart"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "FileUpload",
+        "rustMethod": "upload_file",
+        "requestType": "FileUploadParams",
+        "responseType": "FileUploadResponse",
+        "paramDefault": "obj",
+        "transferLane": "file",
+        "targetBinding": "none",
+        "transportOnly": true
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/files",
+        "mode": "multipart",
+        "scope": "none",
+        "source": "manual",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "fs/directory/create",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "FsDirectoryCreate",
+        "rustMethod": "create_fs_directory",
+        "requestType": "FsDirectoryCreateRequest",
+        "responseType": "FsDirectoryCreateResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/fs/directory",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "fs/directory/read",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "FsDirectoryRead",
+        "rustMethod": "read_fs_directory",
+        "requestType": "FsDirectoryReadRequest",
+        "responseType": "FsDirectoryReadResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/fs/directory",
+        "mode": "query",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "git/checkout/read",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "GitCheckoutRead",
+        "rustMethod": "read_git_checkout",
+        "requestType": "GitCheckoutRequest",
+        "responseType": "GitCheckoutResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/git/checkout/read",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "git/worktree/inventory/list",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "GitWorktreeInventoryList",
+        "rustMethod": "list_git_worktree_inventory",
+        "requestType": "WorktreeInventoryListRequest",
+        "responseType": "WorktreeInventoryListResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/git/worktree/inventory/list",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "git/worktree/inventory/remove",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "GitWorktreeInventoryRemove",
+        "rustMethod": "remove_git_worktree_inventory",
+        "requestType": "WorktreeInventoryRemoveRequest",
+        "responseType": "WorktreeInventoryRemoveResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/git/worktree/inventory/remove",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "git/worktree/manage",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "GitWorktreeManage",
+        "rustMethod": "manage_git_worktree",
+        "requestType": "GitWorktreeRequest",
+        "responseType": "GitWorktreeResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/git/worktree/manage",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "initialize",
+      "kind": "rpc",
+      "transports": [
+        "json_rpc_stdio"
+      ],
+      "profiles": {
+        "remote_client": "unsupported",
+        "local_ipc": "required",
+        "embedded": "unsupported"
+      },
+      "rpc": {
+        "variant": "Initialize",
+        "rustMethod": "initialize",
+        "requestType": "InitializeParams",
+        "responseType": "InitializeResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": true
+      }
+    },
+    {
+      "id": "mcp/server/auth/read",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "McpAuthenticationRead",
+        "rustMethod": "read_mcp_authentication",
+        "requestType": "McpAuthenticationReadRequest",
+        "responseType": "McpAuthenticationResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/mcp/servers/auth/read",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "mcp/server/auth/start",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "McpAuthenticationStart",
+        "rustMethod": "start_mcp_authentication",
+        "requestType": "McpAuthenticationStartRequest",
+        "responseType": "McpAuthenticationStartResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/mcp/servers/auth/start",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "mcp/server/credentials/update",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "McpCredentialsUpdate",
+        "rustMethod": "update_mcp_credentials",
+        "requestType": "McpCredentialsUpdateRequest",
+        "responseType": "McpAuthenticationResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "PUT",
+        "path": "/v1/mcp/servers/credentials",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "mcp/server/import",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "McpServerImport",
+        "rustMethod": "import_mcp_server",
+        "requestType": "McpServerImportRequest",
+        "responseType": "PluginInstallResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/mcp/servers/import",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "mcp/server/list",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "McpServerList",
+        "rustMethod": "list_mcp_servers",
+        "requestType": "McpServerListRequest",
+        "responseType": "McpServerListResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/mcp/servers",
+        "mode": "query",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "memory/entry/list",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "MemoryEntryList",
+        "rustMethod": "list_memory_entries",
+        "requestType": "MemoryEntryListRequest",
+        "responseType": "MemoryEntryListResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/memory/entries",
+        "mode": "query",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "memory/file/list",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "MemoryFileList",
+        "rustMethod": "list_memory_files",
+        "requestType": "MemoryFileListRequest",
+        "responseType": "MemoryFileListResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/memory/files",
+        "mode": "query",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "memory/file/read",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "MemoryFileRead",
+        "rustMethod": "read_memory_file",
+        "requestType": "MemoryFileReadRequest",
+        "responseType": "MemoryFileReadResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/memory/files/{date}",
+        "mode": "queryRest",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "memory/file/write",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "MemoryFileWrite",
+        "rustMethod": "write_memory_file",
+        "requestType": "MemoryFileWriteRequest",
+        "responseType": "MemoryFileWriteResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "PUT",
+        "path": "/v1/memory/files/{date}",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "memory/get",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "MemoryGet",
+        "rustMethod": "get_memory",
+        "requestType": "MemoryGetRequest",
+        "responseType": "MemoryGetResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/memory/entries/{memoryId}",
+        "mode": "queryRest",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "memory/search",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "MemorySearch",
+        "rustMethod": "search_memory",
+        "requestType": "MemorySearchRequest",
+        "responseType": "MemorySearchResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/memory/search",
+        "mode": "query",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "messageQueue/add",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "MessageQueueAdd",
+        "rustMethod": "add_queued_message",
+        "requestType": "MessageQueueAddRequest",
+        "responseType": "MessageQueue",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/message-queue/add",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "messageQueue/delete",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "MessageQueueDelete",
+        "rustMethod": "delete_queued_message",
+        "requestType": "MessageQueueDeleteRequest",
+        "responseType": "MessageQueue",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/message-queue/delete",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "messageQueue/list",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "MessageQueueList",
+        "rustMethod": "list_message_queue",
+        "requestType": "MessageQueueListRequest",
+        "responseType": "MessageQueue",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/message-queue/list",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "messageQueue/reorder",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "MessageQueueReorder",
+        "rustMethod": "reorder_message_queue",
+        "requestType": "MessageQueueReorderRequest",
+        "responseType": "MessageQueue",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/message-queue/reorder",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "messageQueue/start",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "MessageQueueStart",
+        "rustMethod": "start_queued_message",
+        "requestType": "MessageQueueStartRequest",
+        "responseType": "StartTurnResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/message-queue/start",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "messageQueue/update",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "MessageQueueUpdate",
+        "rustMethod": "update_queued_message",
+        "requestType": "MessageQueueUpdateRequest",
+        "responseType": "MessageQueue",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/message-queue/update",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "model/list",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "ModelList",
+        "rustMethod": "list_models",
+        "requestType": "ModelListRequest",
+        "responseType": "ModelListResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/models",
+        "mode": "query",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "plugin/disable",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "PluginDisable",
+        "rustMethod": "disable_plugin",
+        "requestType": "PluginDisableRequest",
+        "responseType": "PluginDisableResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/plugin/disable",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "plugin/enable",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "PluginEnable",
+        "rustMethod": "enable_plugin",
+        "requestType": "PluginEnableRequest",
+        "responseType": "PluginEnableResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/plugin/enable",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "plugin/install",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "PluginInstall",
+        "rustMethod": "install_plugin",
+        "requestType": "PluginInstallRequest",
+        "responseType": "PluginInstallResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/plugin/install",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "plugin/list",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "PluginList",
+        "rustMethod": "list_plugins",
+        "requestType": "PluginListRequest",
+        "responseType": "PluginListResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/plugin/list",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "plugin/read",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "PluginRead",
+        "rustMethod": "read_plugin",
+        "requestType": "PluginReadRequest",
+        "responseType": "PluginReadResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/plugin/read",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "plugin/search",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "PluginSearch",
+        "rustMethod": "search_plugins",
+        "requestType": "PluginSearchRequest",
+        "responseType": "PluginSearchResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/plugin/search",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "plugin/source/add",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "PluginSourceAdd",
+        "rustMethod": "add_plugin_source",
+        "requestType": "PluginSourceAddRequest",
+        "responseType": "PluginSourceAddResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/plugin/sources",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "plugin/source/list",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "PluginSourceList",
+        "rustMethod": "list_plugin_sources",
+        "requestType": "PluginSourceListRequest",
+        "responseType": "PluginSourceListResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/plugin/sources",
+        "mode": "query",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "plugin/source/refresh",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "PluginSourceRefresh",
+        "rustMethod": "refresh_plugin_source",
+        "requestType": "PluginSourceRefreshRequest",
+        "responseType": "PluginSourceRefreshResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/plugin/sources/refresh",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "plugin/source/remove",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "PluginSourceRemove",
+        "rustMethod": "remove_plugin_source",
+        "requestType": "PluginSourceRemoveRequest",
+        "responseType": "PluginSourceRemoveResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/plugin/sources/remove",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "plugin/uninstall",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "PluginUninstall",
+        "rustMethod": "uninstall_plugin",
+        "requestType": "PluginUninstallRequest",
+        "responseType": "PluginUninstallResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/plugin/uninstall",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "plugin/update",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "PluginUpdate",
+        "rustMethod": "update_plugin",
+        "requestType": "PluginUpdateRequest",
+        "responseType": "PluginUpdateResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/plugin/update",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "profile/read",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "ProfileRead",
+        "rustMethod": "read_profile",
+        "requestType": "ProfileReadRequest",
+        "responseType": "ProfileReadResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/profile",
+        "mode": "query",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "project/create",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "ProjectCreate",
+        "rustMethod": "create_project",
+        "requestType": "ProjectCreateRequest",
+        "responseType": "ProjectCreateResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/projects",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "project/delete",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "ProjectDelete",
+        "rustMethod": "delete_project",
+        "requestType": "ProjectDeleteRequest",
+        "responseType": "ProjectDeleteResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "DELETE",
+        "path": "/v1/projects/{project_id}",
+        "mode": "none",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "project/list",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "ProjectList",
+        "rustMethod": "list_projects",
+        "requestType": "ProjectListRequest",
+        "responseType": "ProjectListResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/projects",
+        "mode": "query",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "project/patch",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "ProjectPatch",
+        "rustMethod": "patch_project",
+        "requestType": "ProjectPatchRequest",
+        "responseType": "ProjectPatchResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "PATCH",
+        "path": "/v1/projects/{project_id}",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "project/read",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "ProjectRead",
+        "rustMethod": "get_project",
+        "requestType": "ProjectReadRequest",
+        "responseType": "ProjectReadResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/projects/{project_id}",
+        "mode": "none",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "session/active_turn",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "SessionActiveTurn",
+        "rustMethod": "get_active_turn",
+        "requestType": "SessionActiveTurnRequest",
+        "responseType": "SessionActiveTurnResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/sessions/{sessionId}/active-turn",
+        "mode": "none",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "session/activity",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "SessionActivity",
+        "rustMethod": "session_activity",
+        "requestType": "SessionActivityParams",
+        "responseType": "SessionActivityResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/sessions/{sessionId}/activity",
+        "mode": "custom",
+        "scope": "none",
+        "source": "manual",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "session/clear",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "SessionClear",
+        "rustMethod": "clear_session",
+        "requestType": "SessionClearRequest",
+        "responseType": "SessionClearResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/sessions/{sessionId}/clear",
+        "mode": "none",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "session/close",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "SessionClose",
+        "rustMethod": "close_session",
+        "requestType": "SessionCloseRequest",
+        "responseType": "SessionCloseResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/sessions/{sessionId}/close",
+        "mode": "none",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "session/compact",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "SessionCompact",
+        "rustMethod": "compact_session",
+        "requestType": "SessionCompactRequest",
+        "responseType": "SessionCompactResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/sessions/{sessionId}/compact",
+        "mode": "none",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "session/count",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "SessionCount",
+        "rustMethod": "count_sessions",
+        "requestType": "SessionCountRequest",
+        "responseType": "SessionCountResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/session/count",
+        "mode": "query",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "session/delete",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "SessionDelete",
+        "rustMethod": "delete_session",
+        "requestType": "SessionDeleteRequest",
+        "responseType": "SessionDeleteResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "DELETE",
+        "path": "/v1/sessions/{sessionId}",
+        "mode": "none",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "session/fork",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "SessionFork",
+        "rustMethod": "fork_session",
+        "requestType": "SessionForkRequest",
+        "responseType": "SessionInfo",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/sessions/{sessionId}/fork",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "session/get",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "SessionGet",
+        "rustMethod": "get_session",
+        "requestType": "SessionGetRequest",
+        "responseType": "SessionGetResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/sessions/{sessionId}",
+        "mode": "queryRest",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "session/history",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "SessionHistory",
+        "rustMethod": "get_session_history",
+        "requestType": "SessionHistoryRequest",
+        "responseType": "SessionHistoryResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/sessions/{sessionId}/history",
+        "mode": "queryRest",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "session/list",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "SessionList",
+        "rustMethod": "list_sessions",
+        "requestType": "SessionListRequest",
+        "responseType": "SessionListResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/sessions",
+        "mode": "query",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "session/patch",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "SessionPatch",
+        "rustMethod": "patch_session",
+        "requestType": "SessionPatchRequest",
+        "responseType": "SessionUpdateResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "PATCH",
+        "path": "/v1/sessions/{sessionId}",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "session/rebuildView",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "SessionRebuildView",
+        "rustMethod": "rebuild_session_view",
+        "requestType": "SessionRebuildViewRequest",
+        "responseType": "SessionRebuildViewResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/sessions/{sessionId}/rebuild-view",
+        "mode": "none",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "session/send",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "SessionSend",
+        "rustMethod": "send_session_message",
+        "requestType": "SessionSendRequest",
+        "responseType": "SessionSendResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/sessions/{sessionId}/send",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "session/sideChat",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "SessionSideChat",
+        "rustMethod": "session_side_chat",
+        "requestType": "SessionSideChatRequest",
+        "responseType": "AgentTurnRef",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/sessions/{sessionId}/side-chat",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "session/subagents",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "SessionSubagents",
+        "rustMethod": "get_session_subagents",
+        "requestType": "SessionSubagentsRequest",
+        "responseType": "SessionSubagentsResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/sessions/{sessionId}/subagents",
+        "mode": "queryRest",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "skills/list",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "SkillsList",
+        "rustMethod": "list_skills",
+        "requestType": "SkillsListRequest",
+        "responseType": "SkillsListResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/skills",
+        "mode": "query",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "skills/read",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "SkillsRead",
+        "rustMethod": "read_skill",
+        "requestType": "SkillsReadRequest",
+        "responseType": "SkillsReadResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/skills/read",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "skills/refresh",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "SkillsRefresh",
+        "rustMethod": "refresh_skills",
+        "requestType": "SkillsRefreshRequest",
+        "responseType": "SkillsListResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/skills/refresh",
+        "mode": "query",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "skills/resolve",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "SkillsResolve",
+        "rustMethod": "resolve_skills",
+        "requestType": "SkillsResolveRequest",
+        "responseType": "SkillsResolveResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/skills/resolve",
+        "mode": "json",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "skills/suggest",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "SkillsSuggest",
+        "rustMethod": "suggest_skills",
+        "requestType": "SkillsSuggestRequest",
+        "responseType": "SkillsSuggestResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/skills/suggest",
+        "mode": "query",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "stream/desktop",
+      "kind": "stream",
+      "transports": [
+        "web_socket"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "unsupported",
+        "embedded": "unsupported"
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/desktop/stream",
+        "mode": "query",
+        "scope": "none",
+        "source": "explicit_non_rpc",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "stream/sessionEvents",
+      "kind": "stream",
+      "transports": [
+        "sse"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "unsupported",
+        "embedded": "unsupported"
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/sessions/{sessionId}/events",
+        "mode": "custom",
+        "scope": "none",
+        "source": "explicit_non_rpc",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "swarm/board/list",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rpc_dispatch"
+      ],
+      "profiles": {
+        "remote_client": "optional",
+        "local_ipc": "optional",
+        "embedded": "optional"
+      },
+      "capabilityFlag": "swarm",
+      "rpc": {
+        "variant": "SwarmBoardList",
+        "rustMethod": "list_swarm_board",
+        "requestType": "SwarmBoardListRequest",
+        "responseType": "SwarmBoardPage",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/app/request",
+        "mode": "json",
+        "scope": "none",
+        "source": "rpc_dispatch",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "swarm/decide",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rpc_dispatch"
+      ],
+      "profiles": {
+        "remote_client": "optional",
+        "local_ipc": "optional",
+        "embedded": "optional"
+      },
+      "capabilityFlag": "swarm",
+      "rpc": {
+        "variant": "SwarmDecide",
+        "rustMethod": "decide_swarm",
+        "requestType": "SwarmDecideRequest",
+        "responseType": "SwarmTaskSnapshot",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/app/request",
+        "mode": "json",
+        "scope": "none",
+        "source": "rpc_dispatch",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "swarm/get",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rpc_dispatch"
+      ],
+      "profiles": {
+        "remote_client": "optional",
+        "local_ipc": "optional",
+        "embedded": "optional"
+      },
+      "capabilityFlag": "swarm",
+      "rpc": {
+        "variant": "SwarmGet",
+        "rustMethod": "get_swarm",
+        "requestType": "SwarmGetRequest",
+        "responseType": "SwarmTaskSnapshot",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/app/request",
+        "mode": "json",
+        "scope": "none",
+        "source": "rpc_dispatch",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "swarm/list",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rpc_dispatch"
+      ],
+      "profiles": {
+        "remote_client": "optional",
+        "local_ipc": "optional",
+        "embedded": "optional"
+      },
+      "capabilityFlag": "swarm",
+      "rpc": {
+        "variant": "SwarmList",
+        "rustMethod": "list_swarms",
+        "requestType": "SwarmListRequest",
+        "responseType": "SwarmListResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/app/request",
+        "mode": "json",
+        "scope": "none",
+        "source": "rpc_dispatch",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "swarm/start",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rpc_dispatch"
+      ],
+      "profiles": {
+        "remote_client": "optional",
+        "local_ipc": "optional",
+        "embedded": "optional"
+      },
+      "capabilityFlag": "swarm",
+      "rpc": {
+        "variant": "SwarmStart",
+        "rustMethod": "start_swarm",
+        "requestType": "SwarmStartRequest",
+        "responseType": "SwarmTaskSnapshot",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/app/request",
+        "mode": "json",
+        "scope": "none",
+        "source": "rpc_dispatch",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "timeline/recover",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "TimelineRecover",
+        "rustMethod": "recover_timeline",
+        "requestType": "RecoverTimelineRequest",
+        "responseType": "RecoverTimelineResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/sessions/{sessionId}/timeline/recovery",
+        "mode": "custom",
+        "scope": "none",
+        "source": "manual",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "trajectory/capabilities",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "TrajectoryCapabilities",
+        "rustMethod": "trajectory_capabilities",
+        "requestType": "null",
+        "responseType": "TrajectoryCapabilitiesResponse",
+        "paramDefault": "null",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/trajectory/capabilities",
+        "mode": "none",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "trajectory/readPayload",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "TrajectoryReadPayload",
+        "rustMethod": "read_trajectory_payload",
+        "requestType": "TrajectoryReadPayloadRequest",
+        "responseType": "TrajectoryReadPayloadResponse",
+        "paramDefault": "obj",
+        "transferLane": "file",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/trajectory/payload/read",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "trajectory/readRequest",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "TrajectoryReadRequest",
+        "rustMethod": "read_request_trajectory",
+        "requestType": "TrajectoryReadModelRequestRequest",
+        "responseType": "TrajectoryReadModelRequestResponse",
+        "paramDefault": "obj",
+        "transferLane": "file",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/trajectory/request/read",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "trajectory/readTool",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "TrajectoryReadTool",
+        "rustMethod": "read_tool_trajectory",
+        "requestType": "TrajectoryReadToolRequest",
+        "responseType": "TrajectoryReadToolResponse",
+        "paramDefault": "obj",
+        "transferLane": "file",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/trajectory/tool/read",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "trajectory/readTurn",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "TrajectoryReadTurn",
+        "rustMethod": "read_turn_trajectory",
+        "requestType": "TrajectoryReadTurnRequest",
+        "responseType": "TrajectoryReadTurnResponse",
+        "paramDefault": "obj",
+        "transferLane": "file",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/trajectory/turn/read",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "transfer/appRequest",
+      "kind": "transfer",
+      "transports": [
+        "http_rpc_dispatch"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "unsupported",
+        "embedded": "unsupported"
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/app/request",
+        "mode": "json",
+        "scope": "none",
+        "source": "explicit_non_rpc",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "transfer/filePreviewResource",
+      "kind": "transfer",
+      "transports": [
+        "http_media"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "unsupported",
+        "embedded": "unsupported"
+      },
+      "http": {
+        "verb": "GET",
+        "additionalVerbs": [
+          "HEAD",
+          "OPTIONS"
+        ],
+        "path": "/v1/file-previews/resources/{previewId}/{resourcePath}",
+        "mode": "queryRest",
+        "scope": "none",
+        "source": "explicit_non_rpc",
+        "supportsRange": true
+      }
+    },
+    {
+      "id": "transfer/llmConfigRead",
+      "kind": "transfer",
+      "transports": [
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "unsupported",
+        "embedded": "unsupported"
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/llm",
+        "mode": "query",
+        "scope": "computer",
+        "source": "explicit_non_rpc",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "transfer/llmConfigWrite",
+      "kind": "transfer",
+      "transports": [
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "unsupported",
+        "embedded": "unsupported"
+      },
+      "http": {
+        "verb": "PUT",
+        "path": "/v1/llm",
+        "mode": "custom",
+        "scope": "computer",
+        "source": "explicit_non_rpc",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "turn/input",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "TurnInput",
+        "rustMethod": "submit_turn_input",
+        "requestType": "SubmitTurnInputRequest",
+        "responseType": "SubmitTurnInputResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/turns/input",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "turn/interrupt",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "TurnInterrupt",
+        "rustMethod": "interrupt_turn",
+        "requestType": "InterruptTurnRequest",
+        "responseType": "InterruptTurnResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/turns/interrupt",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "turn/retry",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "TurnRetry",
+        "rustMethod": "retry_turn",
+        "requestType": "RetryTurnRequest",
+        "responseType": "StartTurnResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/turns/retry",
+        "mode": "json",
+        "scope": "none",
+        "source": "manual",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "turn/start",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "TurnStart",
+        "rustMethod": "start_turn",
+        "requestType": "StartTurnRequest",
+        "responseType": "StartTurnResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/turns/start",
+        "mode": "json",
+        "scope": "computer",
+        "source": "manual",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "turn/withdrawInput",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "TurnWithdrawInput",
+        "rustMethod": "withdraw_turn_input",
+        "requestType": "WithdrawTurnInputRequest",
+        "responseType": "WithdrawTurnInputResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "POST",
+        "path": "/v1/turns/input/withdraw",
+        "mode": "json",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "user/current",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "UserCurrent",
+        "rustMethod": "current_user",
+        "requestType": "UserCurrentRequest",
+        "responseType": "UserCurrentResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "none",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/user",
+        "mode": "none",
+        "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "workspace/doc/list",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "WorkspaceDocList",
+        "rustMethod": "list_workspace_docs",
+        "requestType": "WorkspaceDocListRequest",
+        "responseType": "WorkspaceDocListResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/workspace/docs",
+        "mode": "query",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "workspace/doc/read",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "WorkspaceDocRead",
+        "rustMethod": "read_workspace_doc",
+        "requestType": "WorkspaceDocReadRequest",
+        "responseType": "WorkspaceDocReadResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/workspace/docs/{kind}",
+        "mode": "queryRest",
+        "scope": "computer",
+        "source": "manual",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "workspace/doc/write",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "WorkspaceDocWrite",
+        "rustMethod": "write_workspace_doc",
+        "requestType": "WorkspaceDocWriteRequest",
+        "responseType": "WorkspaceDocWriteResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "PUT",
+        "path": "/v1/workspace/docs/{kind}",
+        "mode": "custom",
+        "scope": "computer",
+        "source": "manual",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "workspace/info",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "WorkspaceInfo",
+        "rustMethod": "workspace_info",
+        "requestType": "WorkspaceInfoRequest",
+        "responseType": "WorkspaceInfoResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "opt_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/workspace/info",
+        "mode": "query",
+        "scope": "computer",
+        "source": "generated",
+        "supportsRange": false
+      }
+    }
+  ]
+}

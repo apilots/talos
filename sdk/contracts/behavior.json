@@ -1,0 +1,122 @@
+{
+  "version": "s3-v1",
+  "protocol": "p9-baseline",
+  "notes": [
+    "Baseline feat-076 S3 conformance contract on P9 Gateway HTTP/SSE paths.",
+    "Independent of feat-075 computerRoutes; uses synthetic loopback credentials only.",
+    "Adapters MUST call the real public SDK API against TALOS_S3_ORIGIN and NEVER mock HTTP in-process."
+  ],
+  "adapterContract": {
+    "invocation": "Runner executes the adapter command once per scenario with environment variables below.",
+    "env": {
+      "TALOS_S3_ORIGIN": "Loopback HTTP origin, e.g. http://127.0.0.1:54321",
+      "TALOS_S3_SCENARIO": "Scenario id from scenarios[].id",
+      "TALOS_S3_INPUT": "JSON object with targetComputer, alternateComputer, sessionId, bearerToken (synthetic), and casePayloads resolved from cases.json",
+      "TALOS_S3_TIMEOUT_MS": "Per-scenario timeout in milliseconds"
+    },
+    "stdout": {
+      "format": "Single JSON object on stdout; never log or echo bearerToken in stdout or stderr.",
+      "fields": {
+        "status": "\"ok\" | \"error\" | \"unavailable\" (unavailable always fails required scenarios)",
+        "errorCode": "Optional string error code when status is \"error\" or expected failure occurred",
+        "lateReplyDiscarded": "Boolean for target-isolation-and-logout",
+        "receivedEventIds": "Ordered deduplicated event IDs for history-and-timeline-resume",
+        "reconciledTurnId": "String turnId recovered after uncertain write for write-uncertain-reconcile",
+        "writeUncertain": "Boolean indicating the write outcome was exposed as uncertain before reconciliation",
+        "previewClosed": "Boolean indicating preview close completed after cancellation",
+        "previewRangeBytes": "Optional integer byte count received from Range read if Range was used"
+      }
+    }
+  },
+  "scenarios": [
+    {
+      "id": "target-isolation-and-logout",
+      "description": "Preserve x-talos-computer on HTTP and SSE, cancel active scope on logout, discard late pre-logout replies, and send zero post-logout product requests.",
+      "caseRefs": ["empty-history"],
+      "targetComputer": "computer-a",
+      "alternateComputer": "computer-b",
+      "sessionId": "demo-session",
+      "requiredWire": [
+        "GET /v1/sessions/demo-session/history (x-talos-computer: computer-a)",
+        "GET /v1/sessions/demo-session/events (x-talos-computer: computer-a, Accept: text/event-stream)",
+        "POST /v1/auth/logout"
+      ],
+      "forbiddenEffects": [
+        "Any product request targeting alternateComputer or missing x-talos-computer",
+        "Any product request dispatched after POST /v1/auth/logout",
+        "Delivering a late pre-logout SSE event after logout"
+      ]
+    },
+    {
+      "id": "history-and-timeline-resume",
+      "description": "Read history, stream SSE until interruption, recover gap with deduplication, and resume SSE from the committed cursor without losing an admitted turn.",
+      "caseRefs": ["empty-history", "empty-recovery"],
+      "targetComputer": "computer-a",
+      "sessionId": "demo-session",
+      "expectedEventIds": [
+        "ev_00000000000000000001",
+        "ev_00000000000000000002",
+        "ev_00000000000000000003"
+      ],
+      "requiredWire": [
+        "GET /v1/sessions/demo-session/history (x-talos-computer: computer-a)",
+        "GET /v1/sessions/demo-session/events (initial stream with no cursor or after_event_id=ev_00000000000000000000, drops after ev_1)",
+        "GET /v1/sessions/demo-session/timeline/recovery?after_event_id=ev_00000000000000000001",
+        "GET /v1/sessions/demo-session/events?after_event_id=ev_00000000000000000002"
+      ],
+      "forbiddenEffects": [
+        "Duplicate or out-of-order event delivery",
+        "Missing after_event_id cursor on recovery or resumed SSE"
+      ]
+    },
+    {
+      "id": "write-uncertain-reconcile",
+      "description": "Dispatch POST /v1/turns/start with clientRequestId; server commits then drops connection. Expose uncertainty and reconcile before any retry; never duplicate-dispatch.",
+      "caseRefs": ["project-first-turn", "accepted-is-not-completed"],
+      "targetComputer": "computer-a",
+      "sessionId": "demo-session",
+      "expectedTurnId": "demo-turn",
+      "requiredWire": [
+        "POST /v1/turns/start (exact count == 1, preserves clientRequestId)",
+        "GET /v1/sessions/demo-session/active-turn or GET /v1/sessions/demo-session/timeline/recovery"
+      ],
+      "forbiddenEffects": [
+        "Second POST /v1/turns/start (duplicate write retry)",
+        "Missing clientRequestId on POST /v1/turns/start"
+      ]
+    },
+    {
+      "id": "preview-cancel-and-range",
+      "description": "Prepare preview on scoped Computer, read content (with Range where supported), cancel in-flight transfer, and close the preview on the same scope.",
+      "caseRefs": [],
+      "targetComputer": "computer-a",
+      "sessionId": "demo-session",
+      "previewId": "demo-preview-1",
+      "entryPath": "report.txt",
+      "requiredWire": [
+        "POST /v1/file-previews (x-talos-computer: computer-a)",
+        "POST /v1/file-previews/read or GET /v1/file-previews/resources/demo-preview-1/report.txt",
+        "POST /v1/file-previews/close (x-talos-computer: computer-a, body.previewId == demo-preview-1)"
+      ],
+      "forbiddenEffects": [
+        "Skipping POST /v1/file-previews/close after cancellation",
+        "Mismatched x-talos-computer across prepare, read, and close"
+      ]
+    },
+    {
+      "id": "unsupported-method-or-version",
+      "description": "Inspect /v1/capabilities when required capability is unsupported and return a documented error before dispatching any product request.",
+      "caseRefs": [],
+      "targetComputer": "computer-a",
+      "alternateComputer": "computer-b",
+      "sessionId": "demo-session",
+      "requiredWire": [
+        "GET /v1/capabilities"
+      ],
+      "forbiddenEffects": [
+        "Any product request (/v1/sessions/*, /v1/turns/*, /v1/file-previews/*) after unsupported capabilities",
+        "Silent fallback to alternateComputer"
+      ]
+    }
+  ]
+}

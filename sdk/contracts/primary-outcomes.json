@@ -1,0 +1,16 @@
+[
+  {"name": "delivered", "status": "completed", "notice": {"kind": "reply", "text": "Done"}, "publicText": "Done", "expected": "completed"},
+  {"name": "files-only", "status": "completed", "notice": {"kind": "reply", "fileIds": ["f"]}, "expected": "completed"},
+  {"name": "blank", "status": "completed", "notice": {"kind": "reply", "text": "  \n"}, "expected": "quiet"},
+  {"name": "empty", "status": "completed", "notice": null, "expected": "quiet"},
+  {"name": "delegated", "status": "completed", "notice": {"kind": "handoff", "requestId": "r", "agentIds": ["a"]}, "expected": "quiet"},
+  {"name": "accepted", "status": "completed", "notice": {"kind": "handoff", "text": "Accepted", "requestId": "r"}, "publicText": "Accepted", "expected": "quiet"},
+  {"name": "updated", "status": "completed", "notice": {"kind": "activity", "text": "Accepted", "requestId": "r"}, "publicText": "Accepted", "expected": "quiet"},
+  {"name": "ack-after-stop", "status": "completed", "notice": {"kind": "stopped", "text": "Accepted", "requestId": "r"}, "publicText": "Accepted", "expected": "quiet"},
+  {"name": "progress", "status": "completed", "notice": {"kind": "activity"}, "expected": "quiet"},
+  {"name": "stopped", "status": "completed", "notice": {"kind": "stopped"}, "expected": "quiet"},
+  {"name": "interrupted", "status": "stopped", "notice": null, "expected": "quiet"},
+  {"name": "cancelled", "status": "failed", "notice": {"kind": "failed", "error": {"code": "cancelled"}}, "expected": "quiet"},
+  {"name": "failed-notice", "status": "completed", "notice": {"kind": "failed", "error": {"code": "timeout"}}, "expected": "failed"},
+  {"name": "failed-turn", "status": "failed", "notice": null, "expected": "failed"}
+]
