@@ -25,6 +25,17 @@ interface SessionManagement {
     suspend fun deleteSession(sessionId: String): Unit = fail(UNAVAILABLE)
 }
 
+/** Retry with the same request ID if the fork or its readback is interrupted. */
+suspend fun Gateway.forkSessionSummary(
+    sessionId: String, projectId: String?, turnId: String, requestId: String,
+): SessionSummary {
+    val child = forkSession(sessionId, projectId, turnId, requestId)
+    currentCoroutineContext().ensureActive()
+    val branch = workspaceSession(child)
+    if (branch.id != child || child == sessionId || branch.projectId != projectId) fail(FORBIDDEN)
+    return branch
+}
+
 internal class ComputerSessions(private val http: Transport) : SessionManagement {
     private val node get() = http.nodeId ?: fail(INVALID_REQUEST)
 
@@ -92,7 +103,6 @@ internal class ComputerSessions(private val http: Transport) : SessionManagement
         if (name.isEmpty() || name == "Untitled Session") fail(INVALID_REQUEST)
         sessionActions(sessionId, projectId)
         currentCoroutineContext().ensureActive()
-        if (!sessionId.validComponent()) fail(INVALID_REQUEST)
         val row = http.api.sessionPatch(buildJsonObject {
             put("sessionId", sessionId)
             put("title", name)

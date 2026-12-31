@@ -76,7 +76,6 @@ internal class ComputerWorkspace(private val http: Transport) : WorkspaceGateway
     }
 
     override suspend fun workspaceSession(id: String): SessionSummary {
-        if (!id.validComponent()) fail(INVALID_REQUEST)
         val params = sessionParams(id)
         val row = http.api.sessionGet(params).obj("session")
         if (row.required("id") != id) fail()
