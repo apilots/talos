@@ -19,6 +19,7 @@ private struct AdapterOutput: Encodable {
     var lateReplyDiscarded: Bool?
     var receivedEventIds: [String]?
     var reconciledTurnId: String?
+    var admittedTurnId: String?
     var writeUncertain: Bool?
     var previewClosed: Bool?
     var previewRangeBytes: Int?
@@ -89,12 +90,19 @@ struct TalosS3Adapter {
                 emit(try await runTargetIsolationAndLogout(talos: talos, input: input, credential: credential))
             case "history-and-timeline-resume":
                 emit(try await runHistoryAndTimelineResume(talos: talos, input: input, credential: credential))
+            case "retry-admission":
+                let gateway = try talos.forComputer(input.targetComputer, credential: credential)
+                guard let payload = input.casePayloads?["retry-user-message"] else { throw ServiceError.invalidRequest }
+                let ack = try await gateway.api.turnRetry(payload.decode(Wire.RetryTurnRequest.self))
+                guard ack.status == .accepted, ack.sessionId == input.sessionId else { throw ServiceError.invalidResponse }
+                emit(AdapterOutput(status: "ok", admittedTurnId: ack.turnId))
             case "write-uncertain-reconcile":
                 emit(try await runWriteUncertainReconcile(talos: talos, input: input, credential: credential))
             case "preview-cancel-and-range":
                 emit(try await runPreviewCancelAndRange(talos: talos, input: input, credential: credential))
-            case "unsupported-method-or-version":
-                emit(try await runUnsupportedMethodOrVersion(talos: talos))
+            case "supported-relay-discovery", "unsupported-method-or-version":
+                try await talos.checkService()
+                emit(AdapterOutput(status: "ok"))
             default:
                 emit(AdapterOutput(status: "error", errorCode: "unknown_scenario"))
             }
@@ -307,14 +315,5 @@ struct TalosS3Adapter {
             previewClosed: closed.closed,
             previewRangeBytes: chunk.data.count
         )
-    }
-
-    private static func runUnsupportedMethodOrVersion(talos: TalosClient) async throws -> AdapterOutput {
-        do {
-            try await talos.checkService()
-            return AdapterOutput(status: "ok")
-        } catch let error as ServiceError {
-            return AdapterOutput(status: "error", errorCode: safeErrorCode(error))
-        }
     }
 }

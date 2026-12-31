@@ -8,6 +8,8 @@ on:
       - sdk/**
       - talos-rs/crates/gateway/app-protocol/**
       - talos-rs/crates/gateway/sdk/**
+      - talos-rs/crates/gateway/http/**
+      - talos-rs/crates/gateway/relay-server/**
       - talos-app/ts-sdk/**
       - .github/workflows/sdk-parity.yml
   push:
@@ -18,6 +20,8 @@ on:
       - sdk/**
       - talos-rs/crates/gateway/app-protocol/**
       - talos-rs/crates/gateway/sdk/**
+      - talos-rs/crates/gateway/http/**
+      - talos-rs/crates/gateway/relay-server/**
       - talos-app/ts-sdk/**
       - .github/workflows/sdk-parity.yml
 
@@ -189,6 +193,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
       - name: Download S3 conformance reports
         uses: actions/download-artifact@v8
         with:
@@ -198,6 +204,7 @@ jobs:
       - name: Aggregate and validate S3 parity report
         env:
           GATE_MODE: developer
+          BASE_REV: ${{ github.event.pull_request.base.sha }}
           EXPECTED_REV: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -208,12 +215,19 @@ jobs:
             --max-age-seconds 3600
             --out output/s3-parity-report.json
           )
+          if [[ -n "$BASE_REV" ]]; then
+            if ! git cat-file -e "$BASE_REV^{commit}" 2>/dev/null; then
+              git fetch --no-tags --depth=1 origin "$BASE_REV"
+            fi
+            args+=(--base-rev "$BASE_REV")
+          fi
           shopt -s nullglob
           for report in output/s3-reports/*.json; do
             args+=(--report "$report")
           done
           python3 -B "${args[@]}"
       - name: Upload aggregated S3 parity report
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: s3-parity-report

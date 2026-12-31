@@ -61,9 +61,6 @@ struct HTTPGateway: GatewayTransport {
         guard access != .anonymous else { throw ServiceError.unauthorized }
         if let owner = http.nodeID { try Self.checkOwner(owner, params: params) }
         switch method {
-        case "swarm/start", "swarm/list", "swarm/get", "swarm/board/list", "swarm/decide":
-            let body = try JSONEncoder().encode(["method": GatewayValue.string(method), "params": params])
-            return try GatewayClient.decode(await http.request("POST", "/v1/app/request", body: body))
         case "session/activity", "timeline/recover", "turn/start", "turn/retry":
             return try await http.eventOperation(method, params: fields)
         case "artifact/list", "artifact/publish", "file/list", "file/content", "file/upload",

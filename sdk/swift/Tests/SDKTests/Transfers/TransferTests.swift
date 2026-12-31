@@ -41,6 +41,8 @@ private final class TransferProtocol: URLProtocol, @unchecked Sendable {
             payload = #"{"data":[],"nextCursor":"n"}"#
         case ("GET", "/v1/artifacts") where url.query == "projectId=p&withoutProject=false&limit=10":
             payload = #"{"data":[],"nextCursor":null}"#
+        case ("GET", "/v1/artifacts") where url.query == "fileId=x%2By&limit=1":
+            payload = #"{"data":[],"nextCursor":"filtered"}"#
         case ("GET", "/v1/files/x%2Fy/content") where url.query == nil:
             payload = #"{"file":\#(file),"dataBase64":"AP9h"}"#
         case ("GET", "/v1/files/wrong/content"):
@@ -121,6 +123,8 @@ struct TransferTests {
             limit: .value(10), projectId: .value("p"), sessionId: .null, withoutProject: false
         ))
         #expect(try GatewayValue.encode(artifacts)["nextCursor"] == .null)
+        let filtered = try await service.api.artifactList(.init(fileId: .value("x+y"), limit: .value(1)))
+        #expect(filtered.nextCursor.value == "filtered")
         await #expect(throws: ServiceError.invalidRequest) {
             try await service.http.transfer("file/list", params: ["scope": .object(["type": .string("project")])])
         }

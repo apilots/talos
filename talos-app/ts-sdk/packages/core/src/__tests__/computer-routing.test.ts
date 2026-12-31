@@ -56,15 +56,23 @@ describe("Computer routing through both client transports", () => {
     const value = { type: "agentProviders", value: { providerKind: "codex", defaults: null } } as const;
     await http.config.get("agentProviders", target);
     await http.config.update(value, target);
+    request.mockResolvedValueOnce({ success: true });
+    expect(await http.config.delete("agentProviders", target)).toEqual({ success: true });
     await rpc.configGet("agentProviders", target);
     await rpc.configUpdate(value, target);
+    await rpc.configDelete("agentProviders", target);
     expect(request.mock.calls).toEqual([
       ["http://localhost:8080/v1/config/agentProviders?nodeId=computer-b"],
       ["http://localhost:8080/v1/config?nodeId=computer-b", { method: "PUT", body: JSON.stringify(value) }],
+      ["http://localhost:8080/v1/app/request", {
+        method: "POST",
+        body: JSON.stringify({ method: "config/delete", params: { path: "agentProviders", ...target } }),
+      }],
     ]);
     expect(transport.requests).toEqual([
       { method: "config/get", params: { path: "agentProviders", ...target } },
       { method: "config/update", params: { value, ...target } },
+      { method: "config/delete", params: { path: "agentProviders", ...target } },
     ]);
   });
 

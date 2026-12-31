@@ -42,7 +42,7 @@ The final column describes Swift transport support in addition to JSON-RPC.
 | computer/rename | computerRename | RenameComputerRequest | NodeInfo | PATCH /v1/computers/{nodeId}/name |
 | computer/rotateCredential | computerRotateCredential | RotateCredentialRequest | NodeCredential | POST /v1/computers/{nodeId}/credential |
 | computer/setStatus | computerSetStatus | SetComputerStatusRequest | NodeInfo | PUT /v1/computers/{nodeId}/status |
-| config/delete | configDelete | ConfigDeleteRequest | ConfigDeleteResponse | App Server only |
+| config/delete | configDelete | ConfigDeleteRequest | ConfigDeleteResponse | POST /v1/app/request |
 | config/get | configGet | ConfigGetRequest | ConfigResponse | Dedicated HTTP |
 | config/reload | configReload | ConfigReloadRequest | ConfigReloadResponse | POST /v1/config/reload |
 | config/update | configUpdate | ConfigUpdateRequest | ConfigResponse | Dedicated HTTP |
@@ -127,11 +127,11 @@ The final column describes Swift transport support in addition to JSON-RPC.
 | skills/refresh | skillsRefresh | SkillsRefreshRequest | SkillsListResponse | POST /v1/skills/refresh |
 | skills/resolve | skillsResolve | SkillsResolveRequest | SkillsResolveResponse | POST /v1/skills/resolve |
 | skills/suggest | skillsSuggest | SkillsSuggestRequest | SkillsSuggestResponse | GET /v1/skills/suggest |
-| swarm/board/list | swarmBoardList | SwarmBoardListRequest | SwarmBoardPage | Dedicated HTTP |
-| swarm/decide | swarmDecide | SwarmDecideRequest | SwarmTaskSnapshot | Dedicated HTTP |
-| swarm/get | swarmGet | SwarmGetRequest | SwarmTaskSnapshot | Dedicated HTTP |
-| swarm/list | swarmList | SwarmListRequest | SwarmListResponse | Dedicated HTTP |
-| swarm/start | swarmStart | SwarmStartRequest | SwarmTaskSnapshot | Dedicated HTTP |
+| swarm/board/list | swarmBoardList | SwarmBoardListRequest | SwarmBoardPage | POST /v1/app/request |
+| swarm/decide | swarmDecide | SwarmDecideRequest | SwarmTaskSnapshot | POST /v1/app/request |
+| swarm/get | swarmGet | SwarmGetRequest | SwarmTaskSnapshot | POST /v1/app/request |
+| swarm/list | swarmList | SwarmListRequest | SwarmListResponse | POST /v1/app/request |
+| swarm/start | swarmStart | SwarmStartRequest | SwarmTaskSnapshot | POST /v1/app/request |
 | timeline/recover | timelineRecover | RecoverTimelineRequest | RecoverTimelineResponse | Dedicated HTTP |
 | trajectory/capabilities | trajectoryCapabilities | null | TrajectoryCapabilitiesResponse | GET /v1/trajectory/capabilities |
 | trajectory/readPayload | trajectoryReadPayload | TrajectoryReadPayloadRequest | TrajectoryReadPayloadResponse | POST /v1/trajectory/payload/read |

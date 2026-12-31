@@ -539,6 +539,9 @@ def start_fixture_server(state: FixtureState) -> tuple[ThreadingHTTPServer, str]
                     resp = make_active_turn(sess, state.start_count >= 1)
                 state.record("POST", path, query, dict(self.headers), body, 200, True)
                 return self._send(200, api_ok(resp))
+            if rpc_method == "turn/retry":
+                state.record("POST", path, query, dict(self.headers), body, 200, True)
+                return self._send(200, api_ok(CASES["accepted-is-not-completed"]))
             if rpc_method == "turn/start":
                 req_id = params.get("clientRequestId")
                 node_id = params.get("nodeId")
@@ -628,6 +631,10 @@ def start_fixture_server(state: FixtureState) -> tuple[ThreadingHTTPServer, str]
                 state.record(method, path, query, dict(self.headers), body, 200, True)
                 return self._send(200, api_ok(make_file_read(file_id, entry_path)))
 
+            if path == "/v1/turns/retry" and method == "POST":
+                state.record(method, path, query, dict(self.headers), body, 200, True)
+                return self._send(200, api_ok(CASES["accepted-is-not-completed"]))
+
             if path == "/v1/turns/start" and method == "POST":
                 with state.lock:
                     state.start_count += 1
@@ -706,13 +713,8 @@ def start_fixture_server(state: FixtureState) -> tuple[ThreadingHTTPServer, str]
     return server, f"http://{host}:{port}"
 
 
-CRASH_ERROR_CODES = {
-    "unhandled_error",
-    "timeout",
-    "invalid_adapter_env",
-    "missing_env",
-    "encode_failed",
-}
+# Native checkService APIs expose unavailable when the Gateway omits relay.
+UNSUPPORTED_CODES = {"unsupported_capability", "unavailable", "UNAVAILABLE"}
 
 
 def _is_rust_rpc(req: dict, rpc_method: str, allow_rust_rpc: bool) -> bool:
@@ -846,6 +848,20 @@ def evaluate(
                 f"!= {scenario['expectedEventIds']!r}"
             )
 
+    elif sid == "retry-admission":
+        expected = CASES["retry-user-message"]
+        retry_key = f"retry_{expected['clientMessageId']}_{expected['retryOfMessageId']}"
+        if len(product) != 1:
+            errs.append("Expected one retry dispatch")
+        elif _is_rust_rpc(product[0], "turn/retry", allow_rust_rpc):
+            if product[0]["body"]["params"] != expected:
+                errs.append("Unexpected retry parameters")
+        elif (product[0]["method"] != "POST" or product[0]["path"] != "/v1/turns/retry"
+              or product[0]["body"] != expected or product[0]["headers"].get("idempotency-key") != retry_key):
+            errs.append("Unexpected retry request or idempotency key")
+        if result.get("status") != "ok" or result.get("admittedTurnId") != CASES["accepted-is-not-completed"]["turnId"]:
+            errs.append("Expected accepted retry turn ID")
+
     elif sid == "write-uncertain-reconcile":
         if result.get("status") != "ok":
             errs.append(f"Expected status ok, got {result.get('status')!r}")
@@ -917,15 +933,18 @@ def evaluate(
         if result.get("previewClosed") is not True:
             errs.append("Adapter did not confirm previewClosed")
 
-    elif sid == "unsupported-method-or-version":
-        if not any(r["path"] == "/v1/capabilities" and r["method"] == "GET" for r in trace):
+    elif sid in ("supported-relay-discovery", "unsupported-method-or-version"):
+        if not any(r["path"] == "/v1/capabilities" and r["method"] == "GET" and r["status"] == 200 for r in trace):
             errs.append("Missing GET /v1/capabilities")
         if product:
             errs.append(
-                f"Forbidden product dispatch on unsupported server: {[r['path'] for r in product]}"
+                f"Unexpected product dispatch during capability discovery: {[r['path'] for r in product]}"
             )
         code = result.get("errorCode")
-        if result.get("status") != "error" or not code or code in CRASH_ERROR_CODES:
+        if sid == "supported-relay-discovery":
+            if result.get("status") != "ok":
+                errs.append("Expected successful relay discovery")
+        elif result.get("status") != "error" or code not in UNSUPPORTED_CODES:
             errs.append(
                 f"Adapter must return status='error' with documented errorCode before dispatch (got {code!r})"
             )
@@ -1159,6 +1178,14 @@ elif sid == "preview-cancel-and-range":
     elif mode != "no-close":
         req("POST", "/v1/file-previews/close", {"previewId": inp["previewId"]})
     print(json.dumps({"status": "ok", "previewClosed": mode != "no-close", "previewRangeBytes": len(raw)}))
+elif sid == "retry-admission":
+    payload = inp["casePayloads"]["retry-user-message"]
+    key = f"retry_{payload['clientMessageId']}_{payload['retryOfMessageId']}"
+    _, raw = req("POST", "/v1/turns/retry", payload, {"Idempotency-Key": key})
+    print(json.dumps({"status": "ok", "admittedTurnId": json.loads(raw)["data"]["turnId"]}))
+elif sid == "supported-relay-discovery":
+    req("GET", "/v1/capabilities")
+    print(json.dumps({"status": "ok"}))
 elif sid == "unsupported-method-or-version":
     req("GET", "/health")
     req("GET", "/v1/capabilities")

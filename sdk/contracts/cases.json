@@ -21,6 +21,16 @@
     }
   },
   {
+    "case": "retry-user-message",
+    "type": "RetryTurnRequest",
+    "value": {
+      "sessionId": "demo-session",
+      "clientMessageId": "retry-2",
+      "retryOfMessageId": "message-1",
+      "input": {"content": [{"type": "text", "text": "Continue."}]}
+    }
+  },
+  {
     "case": "accepted-is-not-completed",
     "type": "StartTurnResponse",
     "value": {

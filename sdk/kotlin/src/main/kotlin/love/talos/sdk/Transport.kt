@@ -110,8 +110,31 @@ internal class Transport(
         return unwrap(request("v1/files", method = "POST", form = form).single().data)
     }
 
-    fun events(path: String, after: String?): Flow<Frame> =
-        request(path, mapOf("after_event_id" to after), stream = true)
+    fun events(path: String, after: String?, turnId: String? = null, closeWhenIdle: Boolean? = null,
+               closeOnTerminal: Boolean? = null, limit: Int? = null): Flow<Frame> =
+        request(path, mapOf(
+            "after_event_id" to after, "turn_id" to turnId,
+            "close_when_idle" to closeWhenIdle?.toString(), "close_on_terminal" to closeOnTerminal?.toString(),
+            "limit" to limit?.toString(),
+        ), stream = true)
+
+    fun requireDesktopOrigin() {
+        if (!origin.isHttps && origin.host !in setOf("127.0.0.1", "::1", "localhost")) fail(INVALID_REQUEST)
+        if (origin.encodedPath != "/" || origin.username.isNotEmpty() || origin.password.isNotEmpty() ||
+            origin.query != null || origin.fragment != null) fail(INVALID_REQUEST)
+    }
+
+    fun desktop(grant: JsonObject, outgoing: Flow<ByteArray>): Flow<ByteArray> {
+        val url = origin.newBuilder().addPathSegments("v1/desktop/stream")
+            .addQueryParameter("streamId", grant.required("streamId")).build()
+        val site = origin.newBuilder().encodedPath("/").build().toString().removeSuffix("/")
+        val request = Request.Builder().url(url).header("Origin", site).build()
+        val admission = buildJsonObject {
+            put("ticket", grant.required("ticket"))
+            put("accessToken", credential?.token ?: fail(INVALID_REQUEST))
+        }
+        return client.desktopFrames(request, admission, outgoing)
+    }
 
     private fun request(
         path: String,
@@ -221,8 +244,9 @@ private suspend fun readEvents(source: BufferedSource, emit: suspend (Frame) -> 
         if (line.isEmpty()) {
             if (data.isNotEmpty()) {
                 val value = data.dropLast(1).toString()
-                if (value == "[DONE]" || event == "subscription/terminated") return
+                if (value == "[DONE]") return
                 emit(Frame(event, value))
+                if (event == "subscription/terminated") return
             }
             event = ""
             data.clear()

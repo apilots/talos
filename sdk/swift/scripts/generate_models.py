@@ -139,6 +139,16 @@ def model(name, spec):
     return record(name, spec)
 
 
+def http_routes():
+    contracts = ROOT.parent / "contracts"
+    routes = json.loads((contracts / "gateway-http.json").read_text())
+    inventory = json.loads((contracts / "inventory.json").read_text())
+    for op in inventory["operations"]:
+        if op["kind"] == "rpc" and "http_rpc_dispatch" in op["transports"]:
+            routes.append({**op["http"], "wire": op["id"], "mode": "rpcDispatch"})
+    return routes
+
+
 def generate_models():
     definitions = wire_definitions()
     requests = {x["properties"]["method"]["enum"][0]: x["properties"]["params"]
@@ -184,15 +194,14 @@ def generate_models():
         lines += [f"    public func {camel(method)}({arg}) async throws{signature} {{", "        " + body, "    }"]
     files[ROOT / "Sources/TalosSDK/Generated/GatewayMethods.swift"] = "\n".join(lines + ["}", ""])
     routes = {r["wire"]: r["verb"] + " " + r["path"]
-              for r in json.loads((ROOT.parent / "contracts/gateway-http.json").read_text())}
+              for r in http_routes()}
     custom = {
         "Dedicated HTTP": """agent/read artifact/list artifact/publish auth/login/cancel auth/login/start
             auth/login/status config/get config/update file/content file/list file/preview/close
             file/preview/prepare file/preview/read file/upload session/activity
-            swarm/start swarm/list swarm/get swarm/board/list swarm/decide timeline/recover turn/retry
-            turn/start workspace/doc/read workspace/doc/write""",
+            timeline/recover turn/retry turn/start workspace/doc/read workspace/doc/write""",
         "SSE lifecycle": "event/subscribe event/unsubscribe",
-        "App Server only": """auth/session/clear auth/session/read config/delete desktop/computerEnroll
+        "App Server only": """auth/session/clear auth/session/read desktop/computerEnroll
             desktop/computerIdentity desktop/streamClose desktop/streamOpen desktop/streamSend initialize""",
     }
     for mode, methods in custom.items():

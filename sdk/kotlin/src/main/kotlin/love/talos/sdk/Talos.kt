@@ -81,7 +81,7 @@ interface Gateway : ProjectGateway, AttachmentGateway, ModeGateway, WorkerGatewa
     suspend fun stop(sessionId: String, turnId: String): StopOutcome
 }
 
-interface GatewayClient : Gateway, GatewayHttpBindings
+interface GatewayClient : Gateway, GatewayHttpBindings, RemoteGateway
 
 data class SessionPage(val sessions: List<SessionSummary>, val nextCursor: String?)
 data class SessionSummary(

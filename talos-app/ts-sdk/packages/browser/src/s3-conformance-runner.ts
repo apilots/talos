@@ -21,6 +21,7 @@ export interface S3ScenarioResult {
   lateReplyDiscarded?: boolean;
   receivedEventIds?: string[];
   reconciledTurnId?: string | null;
+  admittedTurnId?: string;
   writeUncertain?: boolean;
   previewClosed?: boolean;
   previewRangeBytes?: number;
@@ -167,6 +168,13 @@ export async function runS3Scenario(
       }
     }
 
+    case "retry-admission": {
+      const ack = await scoped.turns.retry(input.casePayloads["retry-user-message"] as AppProtocol.RetryTurnRequest);
+      return ack.status === "accepted" && ack.sessionId === input.sessionId
+        ? { status: "ok", admittedTurnId: ack.turnId }
+        : { status: "error", errorCode: "invalid_admission" };
+    }
+
     case "write-uncertain-reconcile": {
       const startRequest = input.casePayloads["project-first-turn"] as AppProtocol.StartTurnRequest;
       let writeUncertain = false;
@@ -233,6 +241,7 @@ export async function runS3Scenario(
       };
     }
 
+    case "supported-relay-discovery":
     case "unsupported-method-or-version": {
       const capabilities = await client.capabilities.read();
       if (!capabilities.relay) {

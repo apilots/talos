@@ -62,7 +62,10 @@ extension HTTPClient {
                 return URLQueryItem(name: key, value: text)
             }
             return Binding(route: route, query: query, body: nil)
-        case .json, .jsonRest:
+        case .json, .jsonRest, .rpcDispatch:
+            if route.mode == .rpcDispatch {
+                fields = ["method": .string(method), "params": .object(fields)]
+            }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
             return Binding(route: route, query: [], body: try encoder.encode(fields))

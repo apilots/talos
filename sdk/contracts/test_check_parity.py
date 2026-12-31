@@ -28,6 +28,16 @@ def _make_report(
     **overrides: object,
 ) -> dict:
     sc_ids = scenarios if scenarios is not None else list(bundle["mandatoryScenarios"][profile])
+    history = ("GET", "/v1/sessions/demo/history")
+    events = ("GET", "/v1/sessions/demo/events")
+    requests = {
+        "target-isolation-and-logout": [history, events, ("POST", "/v1/auth/logout")],
+        "history-and-timeline-resume": [history, events, ("GET", "/v1/sessions/demo/timeline/recovery")],
+        "write-uncertain-reconcile": [("GET", "/v1/sessions/demo/active-turn")],
+        "preview-cancel-and-range": [("POST", "/v1/file-previews"), ("POST", "/v1/file-previews/close")],
+        "retry-admission": [("POST", "/v1/turns/retry")],
+        "supported-relay-discovery": [("GET", "/v1/capabilities")],
+    }
     report = {
         "contractVersion": bundle["contractVersion"],
         "protocol": bundle["protocol"],
@@ -43,7 +53,8 @@ def _make_report(
         "generatedAt": generated_at or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "passed": True,
         "results": [
-            {"scenario": sid, "passed": True, "errors": [], "traceCount": 2}
+            {"scenario": sid, "passed": True, "errors": [], "traceCount": len(requests.get(sid, [])),
+             "trace": [{"method": m, "path": p, "status": 200} for m, p in requests.get(sid, [])]}
             for sid in sc_ids
         ],
     }
@@ -64,7 +75,7 @@ class TestBundleAndRegen(unittest.TestCase):
         self.assertEqual(first["bundleDigest"], second["bundleDigest"])
         self.assertTrue(first["bundleDigest"].startswith("sha256:"))
         self.assertEqual(first["inventorySummary"]["classificationPercent"], 100.0)
-        self.assertEqual(len(first["mandatoryScenarios"]["remote_client"]), 5)
+        self.assertIn("supported-relay-discovery", first["mandatoryScenarios"]["remote_client"])
         self.assertEqual(len(first["mandatoryScenarios"]["embedded"]), 4)
 
     def test_check_regen_clean_and_rejects_modified_or_untracked_files(self) -> None:
@@ -151,6 +162,20 @@ class TestAggregateEvidence(unittest.TestCase):
             now=self.now,
         )
 
+    def test_current_contract_and_successful_special_transports(self) -> None:
+        errors = []
+        check_parity._compare_base(REPO_ROOT, "HEAD", self.bundle, errors)
+        self.assertEqual(errors, [])
+        trace = [
+            {"method": "POST", "path": "/v1/app/request", "status": 200,
+             "body": {"method": "config/delete", "params": {"nodeId": "mac", "path": "webSearch"}}},
+            {"method": "GET", "path": "/v1/desktop/stream", "status": 101},
+            {"method": "GET", "path": "/v1/file-previews/resources/demo/path/report.txt", "status": 206},
+        ]
+        for operation in ("config/delete", "transfer/appRequest", "stream/desktop", "transfer/filePreviewResource"):
+            spec = self.bundle["_remote"][operation]
+            self.assertTrue(check_parity._observed_transport(operation, spec, trace, "swift"), operation)
+
     def test_valid_full_matrix_and_compatible_older_minor_and_valid_exclusion(self) -> None:
         with TemporaryDirectory() as tmp_dir:
             tmp = Path(tmp_dir)
@@ -186,6 +211,9 @@ class TestAggregateEvidence(unittest.TestCase):
                 max_age_seconds=3600,
             )
             self.assertTrue(res["passed"], res["errors"])
+            for target in res["targets"].values():
+                self.assertEqual(target["positiveOperations"]["discovery/capabilities"],
+                                 {"supported-relay-discovery": "GET /v1/capabilities"})
             self.assertTrue(res["targets"]["typescript:web:remote_client"]["compatibleOlderClient"])
             self.assertEqual(len(res["exclusions"]), 1)
 

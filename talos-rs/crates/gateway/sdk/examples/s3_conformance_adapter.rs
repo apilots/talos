@@ -44,6 +44,8 @@ struct AdapterOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     reconciled_turn_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    admitted_turn_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     write_uncertain: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     preview_closed: Option<bool>,
@@ -60,6 +62,7 @@ impl AdapterOutput {
             late_reply_discarded: None,
             received_event_ids: None,
             reconciled_turn_id: None,
+            admitted_turn_id: None,
             write_uncertain: None,
             preview_closed: None,
             preview_range_bytes: None,
@@ -74,6 +77,7 @@ impl AdapterOutput {
             late_reply_discarded: None,
             received_event_ids: None,
             reconciled_turn_id: None,
+            admitted_turn_id: None,
             write_uncertain: None,
             preview_closed: None,
             preview_range_bytes: None,
@@ -137,10 +141,37 @@ async fn run() -> AdapterOutput {
             run_history_and_timeline_resume(&origin, &input, timeout_ms).await
         }
         "write-uncertain-reconcile" => run_write_uncertain_reconcile(&origin, &input).await,
+        "retry-admission" => {
+            let mut client = match connect_scoped(&origin, &input) {
+                Ok(client) => client,
+                Err(output) => return *output,
+            };
+            let Some(request) = input
+                .case_payloads
+                .get("retry-user-message")
+                .and_then(|value| serde_json::from_value(value.clone()).ok())
+            else {
+                return AdapterOutput::error("invalid_adapter_env", "Missing retry fixture");
+            };
+            match client.retry_turn(request).await {
+                Ok(ack)
+                    if ack.session_id == input.session_id
+                        && ack.status == talos_sdk::TurnCommandStatus::Accepted =>
+                {
+                    AdapterOutput {
+                        admitted_turn_id: Some(ack.turn_id),
+                        ..AdapterOutput::ok()
+                    }
+                }
+                _ => AdapterOutput::error("invalid_admission", "Expected an accepted retry"),
+            }
+        }
         "preview-cancel-and-range" => {
             run_preview_cancel_and_range(&origin, &input, timeout_ms).await
         }
-        "unsupported-method-or-version" => run_unsupported_method_or_version(&origin, &input).await,
+        "supported-relay-discovery" | "unsupported-method-or-version" => {
+            discover_relay(&origin, &input).await
+        }
         other => AdapterOutput::error("unknown_scenario", format!("Unknown S3 scenario: {other}")),
     }
 }
@@ -580,7 +611,7 @@ async fn run_preview_cancel_and_range(
     out
 }
 
-async fn run_unsupported_method_or_version(origin: &str, input: &AdapterInput) -> AdapterOutput {
+async fn discover_relay(origin: &str, input: &AdapterInput) -> AdapterOutput {
     let mut client = match connect_scoped(origin, input) {
         Ok(client) => client,
         Err(output) => return *output,
@@ -606,8 +637,5 @@ async fn run_unsupported_method_or_version(origin: &str, input: &AdapterInput) -
         );
     }
 
-    AdapterOutput::error(
-        "unexpected_capability_support",
-        "Expected server to report relay capability unsupported.",
-    )
+    AdapterOutput::ok()
 }

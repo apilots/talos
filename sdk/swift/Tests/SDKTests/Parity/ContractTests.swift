@@ -27,6 +27,7 @@ private func contract<T: Decodable>(_ name: String, as type: T.Type) throws -> T
         }
         switch fixture.type {
         case "StartTurnRequest": try verify(Wire.StartTurnRequest.self)
+        case "RetryTurnRequest": try verify(Wire.RetryTurnRequest.self)
         case "StartTurnResponse": try verify(Wire.StartTurnResponse.self)
         case "SessionPatchRequest": try verify(Wire.SessionPatchRequest.self)
         case "SubmitTurnInputRequest": try verify(Wire.SubmitTurnInputRequest.self)

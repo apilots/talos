@@ -28,6 +28,7 @@ internal class ComputerGateway(
     private val userId: String,
     private val nodeId: String,
 ) : GatewayClient, GatewayHttpBindings by GatewayHttpExecutor(http),
+    RemoteGateway by ComputerRemote(http),
     AttachmentGateway by ComputerAttachments(http, userId),
     ModeGateway by ComputerModes(http), WorkerGateway by ComputerWorkers(http), QueueGateway by ComputerQueue(http),
     PreferencesGateway by ComputerPreferences(http), WorkspaceGateway by ComputerWorkspace(http),
@@ -139,16 +140,7 @@ internal class ComputerGateway(
                 }
             }
         }
-        val ack = http.post("v1/turns/start", body, requestId)
-        if (ack.required("sessionId") != sessionId) fail()
-        val status = when (ack.required("status")) {
-            "pending" -> AdmissionStatus.PENDING
-            "accepted" -> AdmissionStatus.ACCEPTED
-            "failed" -> AdmissionStatus.FAILED
-            "failedNoFirstEvent" -> AdmissionStatus.FAILED_NO_FIRST_EVENT
-            else -> fail()
-        }
-        return Admission(ack.required("turnId"), status)
+        return http.post("v1/turns/start", body, requestId).turnAdmission(sessionId)
     }
 
     override suspend fun stop(sessionId: String, turnId: String): StopOutcome {

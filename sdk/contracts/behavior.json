@@ -22,6 +22,7 @@
         "lateReplyDiscarded": "Boolean for target-isolation-and-logout",
         "receivedEventIds": "Ordered deduplicated event IDs for history-and-timeline-resume",
         "reconciledTurnId": "String turnId recovered after uncertain write for write-uncertain-reconcile",
+        "admittedTurnId": "Accepted turn ID returned by retry-admission",
         "writeUncertain": "Boolean indicating the write outcome was exposed as uncertain before reconciliation",
         "previewClosed": "Boolean indicating preview close completed after cancellation",
         "previewRangeBytes": "Optional integer byte count received from Range read if Range was used"
@@ -31,6 +32,7 @@
   "scenarios": [
     {
       "id": "target-isolation-and-logout",
+      "positiveOperations": ["session/history", "stream/sessionEvents", "auth/logout"],
       "description": "Preserve x-talos-computer on HTTP and SSE, cancel active scope on logout, discard late pre-logout replies, and send zero post-logout product requests.",
       "caseRefs": ["empty-history"],
       "targetComputer": "computer-a",
@@ -49,6 +51,7 @@
     },
     {
       "id": "history-and-timeline-resume",
+      "positiveOperations": ["session/history", "stream/sessionEvents", "timeline/recover"],
       "description": "Read history, stream SSE until interruption, recover gap with deduplication, and resume SSE from the committed cursor without losing an admitted turn.",
       "caseRefs": ["empty-history", "empty-recovery"],
       "targetComputer": "computer-a",
@@ -71,6 +74,7 @@
     },
     {
       "id": "write-uncertain-reconcile",
+      "positiveOperations": ["session/active_turn"],
       "description": "Dispatch POST /v1/turns/start with clientRequestId; server commits then drops connection. Expose uncertainty and reconcile before any retry; never duplicate-dispatch.",
       "caseRefs": ["project-first-turn", "accepted-is-not-completed"],
       "targetComputer": "computer-a",
@@ -87,6 +91,7 @@
     },
     {
       "id": "preview-cancel-and-range",
+      "positiveOperations": ["file/preview/prepare", "file/preview/close"],
       "description": "Prepare preview on scoped Computer, read content (with Range where supported), cancel in-flight transfer, and close the preview on the same scope.",
       "caseRefs": [],
       "targetComputer": "computer-a",
@@ -102,6 +107,26 @@
         "Skipping POST /v1/file-previews/close after cancellation",
         "Mismatched x-talos-computer across prepare, read, and close"
       ]
+    },
+    {
+      "id": "retry-admission",
+      "profiles": ["remote_client"],
+      "positiveOperations": ["turn/retry"],
+      "description": "Retry an existing message on the selected Computer and decode the admission.",
+      "caseRefs": ["retry-user-message", "accepted-is-not-completed"],
+      "targetComputer": "computer-a",
+      "sessionId": "demo-session",
+      "requiredWire": ["POST /v1/turns/retry or Rust turn/retry over POST /v1/app/request"]
+    },
+    {
+      "id": "supported-relay-discovery",
+      "profiles": ["remote_client"],
+      "positiveOperations": ["discovery/capabilities"],
+      "description": "Use the public SDK to discover a Gateway advertising relay support before binding product traffic.",
+      "caseRefs": [],
+      "targetComputer": "computer-a",
+      "sessionId": "demo-session",
+      "requiredWire": ["GET /v1/capabilities"]
     },
     {
       "id": "unsupported-method-or-version",

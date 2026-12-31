@@ -247,6 +247,8 @@ export class TalosClient {
 
   config = {
     reload: (target: { nodeId?: string } = {}) => this.httpCall("config/reload", target),
+    delete: (path: AppProtocol.ConfigPath, target: { nodeId?: string } = {}): Promise<AppProtocol.ConfigDeleteResponse> =>
+      this.jsonRequest("POST", "/v1/app/request", { method: "config/delete", params: this.withComputer({ path, ...target }) }),
     get: (path: AppProtocol.ConfigPath = "llm", target: { nodeId?: string } = {}): Promise<AppProtocol.ConfigResponse> =>
       this.getQueryJson(`/v1/config/${path}`, this.withComputer(target)),
     update: (value: AppProtocol.ConfigValue, target: { nodeId?: string } = {}): Promise<AppProtocol.ConfigResponse> =>

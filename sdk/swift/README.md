@@ -48,7 +48,7 @@ the running state and pending decision without any private messages.
 
 ## Gateway API
 
-The [method matrix](METHODS.md) maps all 141 RPC methods to Swift, including
+The [method matrix](METHODS.md) maps all RPC methods to Swift, including
 their inputs and results. Both transports use the same `GatewayAPI`.
 Import `TalosWire` alongside `TalosSDK` when naming `Wire` types explicitly.
 Keep account discovery on `ConnectionClient.api(credential:)` and login on
@@ -67,12 +67,14 @@ func pin(_ sessionID: String, on gateway: GatewayClient) async throws -> Wire.Se
 }
 ```
 
-- The generated HTTP table covers 105 methods. Dedicated HTTP adapters handle
-  25 more, including browser login, workspace version preconditions, Turn
-  admission, recovery, file preview and artifact transfer. The two event
-  operations use `subscribeTimeline` and the returned handle's `unsubscribe()`
-  on SSE. Nine operations require App Server. Calling an RPC-only method
-  over HTTP throws `GatewayTransportError.unsupported`.
+- The generated HTTP table covers REST routes and RPC dispatch through
+  `POST /v1/app/request`. This includes `config/delete`, which the current
+  Gateway routes to a service that rejects deletion. Dedicated HTTP adapters
+  handle browser login, workspace version preconditions, Turn admission,
+  recovery, file preview and artifact transfer. The two event operations use
+  `subscribeTimeline` and the returned handle's `unsubscribe()` on SSE.
+  Calling an App Server-only method over HTTP throws
+  `GatewayTransportError.unsupported`.
 - For App Server, construct `JSONRPCTransport(input:token:computerID:responseTimeout:write:)`
   with an asynchronous byte stream and an atomic writer. The host owns the
   process or channel. Call `initialize(clientName:version:)` and pass the
@@ -105,7 +107,8 @@ func pin(_ sessionID: String, on gateway: GatewayClient) async throws -> Wire.Se
 
 ## Development
 
-From the repository root, follow the [shared contract workflow](../README.md).
+From the repository root, run `python3 sdk/swift/scripts/generate_routes.py`
+after updating the [shared contracts](../contracts/).
 Run `sdk/swift/scripts/test.sh` to check generated artifacts and run Swift
 Testing on macOS with synthetic transports. The generated call test invokes
 each Swift method against a local echo transport using schema-shaped data.

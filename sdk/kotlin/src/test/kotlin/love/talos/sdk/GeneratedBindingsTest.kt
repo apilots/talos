@@ -1,6 +1,10 @@
 package love.talos.sdk
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -19,7 +23,11 @@ import love.talos.sdk.generated.GatewayHttpBindings
 import love.talos.sdk.generated.GatewayHttpMode
 import love.talos.sdk.generated.GatewayHttpScope
 import love.talos.sdk.generated.GatewayOperation
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.MockResponse
+import okio.ByteString
+import okio.ByteString.Companion.encodeUtf8
 import okhttp3.mockwebserver.MockWebServer
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
@@ -45,6 +53,124 @@ class GeneratedBindingsTest {
     }
 
     private fun takeRequest() = checkNotNull(server.takeRequest(2, TimeUnit.SECONDS))
+
+    private fun scopedRequest(method: String, path: String) = takeRequest().apply {
+        assertEquals(method, this.method)
+        assertEquals(path, this.path)
+        assertEquals("Bearer token", getHeader("Authorization"))
+        assertEquals("demo-mac", getHeader("x-talos-computer"))
+    }
+
+    @Test
+    fun retryAndSubscribeToAdmittedTurn() = runBlocking {
+        val input = decode<JsonObject>("""{"content":[{"type":"text","text":"continue"}]}""")
+        enqueueSuccess("""{"requestId":"req-2","sessionId":"s","turnId":"t","messageId":"m","status":"accepted"}""")
+        val admission = gateway.turnRetry("s", "client-2", "prior", input)
+        assertEquals(Admission("t", AdmissionStatus.ACCEPTED, "m"), admission)
+        val retry = scopedRequest("POST", "/v1/turns/retry")
+        assertEquals("retry_client-2_prior", retry.getHeader("idempotency-key"))
+        assertEquals(buildJsonObject {
+            put("sessionId", "s")
+            put("clientMessageId", "client-2")
+            put("retryOfMessageId", "prior")
+            put("input", input)
+        }, decode<JsonObject>(retry.body.readUtf8()))
+
+        val record = decode<JsonObject>("""{
+            "eventId":"ev_00000000000000000002","eventSeq":2,"persistedAt":123,
+            "event":{"type":"agent","data":{"identity":{"sessionId":"s","turnId":"t"},
+                "sequence":1,"occurredAt":123,"payload":{"type":"turnStarted","data":{}}}}
+        }""")
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
+            .setBody("event: timeline/turn/started\ndata: $record\n\n" +
+                "event: subscription/terminated\ndata: {\"reason\":\"completed\",\"message\":\"Done\"}\n\n"))
+        val cursor = "ev_00000000000000000001"
+        val event = gateway.sessionEvents("s", cursor, admission.turnId, closeWhenIdle = false,
+            closeOnTerminal = true, limit = 20).single()
+        assertEquals(SessionEvent("timeline/turn/started", record), event)
+        val events = scopedRequest("GET", "/v1/sessions/s/events?after_event_id=$cursor&turn_id=t" +
+            "&close_when_idle=false&close_on_terminal=true&limit=20")
+        assertEquals("text/event-stream", events.getHeader("Accept"))
+    }
+
+    @Test
+    fun configBindingsSendComputerTargetAndDecodeFixtureResponses() = runBlocking {
+        val path = "sessionMessageSendPolicy"
+        enqueueSuccess("""{"type":"$path","policy":"queue"}""")
+        assertEquals("queue", gateway.configGet(path).required("policy"))
+        scopedRequest("GET", "/v1/config/$path?nodeId=demo-mac")
+        val value = decode<JsonObject>("""{"type":"$path","value":"steer"}""")
+        enqueueSuccess("""{"type":"$path","policy":"steer"}""")
+        assertEquals("steer", gateway.configUpdate(value).required("policy"))
+        val update = scopedRequest("PUT", "/v1/config?nodeId=demo-mac")
+        assertEquals(value, decode<JsonObject>(update.body.readUtf8()))
+
+        // Tests the HTTP dispatch contract only. The current service rejects config deletion.
+        enqueueSuccess("""{"success":true}""")
+        assertTrue(gateway.configDelete("webSearch"))
+        val delete = scopedRequest("POST", "/v1/app/request")
+        assertEquals(buildJsonObject {
+            put("method", "config/delete")
+            putJsonObject("params") {
+                put("nodeId", "demo-mac")
+                put("path", "webSearch")
+            }
+        }, decode<JsonObject>(delete.body.readUtf8()))
+    }
+
+    @Test
+    fun desktopRedeemsGrantInFirstFrameAndExchangesBinaryMedia() = runBlocking {
+        withTimeout(10_000) {
+            val streamId = "06ea22e7-5ff1-4cf0-bca0-e48e57257999"
+            val request = buildJsonObject {
+                put("targetId", "managed")
+                put("viewerId", "63ecabb9-b19b-4ef6-9b8b-cf48f9a73688")
+                put("generation", "2bb8d350-b48d-42e0-baf5-ce1d18091cab")
+                put("inputMode", "readOnly")
+                put("controllerId", JsonNull)
+                put("inputEpoch", JsonNull)
+            }
+            val grant = buildJsonObject {
+                request.filterKeys { it != "targetId" }.forEach { (key, value) -> put(key, value) }
+                put("streamId", streamId)
+                put("ticket", "one-use")
+                put("expiresAt", System.currentTimeMillis() / 1000 + 30)
+            }
+            enqueueSuccess(grant.toString())
+            val admission = CompletableDeferred<String>()
+            val response = CompletableDeferred<List<ByteString>>()
+            val chunks = mutableListOf<ByteString>()
+            val greeting = "RFB 003.008\n".encodeUtf8()
+            server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    admission.complete(text)
+                    webSocket.send(greeting)
+                }
+
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    chunks.add(bytes)
+                    if (chunks.size == 2) {
+                        response.complete(chunks.toList())
+                        webSocket.close(1000, null)
+                    }
+                }
+            }))
+            val packet = "x".repeat(64 * 1024).encodeUtf8()
+            val first = gateway.desktopStream(request, flowOf(packet.toByteArray() + greeting.toByteArray())).single()
+            assertEquals(greeting.utf8(), first.decodeToString())
+            assertEquals(listOf(packet, greeting), response.await())
+            assertEquals(buildJsonObject {
+                put("ticket", "one-use")
+                put("accessToken", "token")
+            }, decode<JsonObject>(admission.await()))
+            val open = scopedRequest("POST", "/v1/desktop/open")
+            assertEquals(request + ("nodeId" to JsonPrimitive("demo-mac")), decode<JsonObject>(open.body.readUtf8()))
+            val upgrade = takeRequest()
+            assertEquals("/v1/desktop/stream?streamId=$streamId", upgrade.path)
+            assertEquals(server.url("/").toString().removeSuffix("/"), upgrade.getHeader("Origin"))
+            assertEquals("websocket", upgrade.getHeader("Upgrade"))
+        }
+    }
 
     private fun contractRoutes(): List<JsonObject> {
         val text = checkNotNull(javaClass.getResource("/gateway-http.json")).readText()

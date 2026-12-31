@@ -70,7 +70,7 @@ public struct HTTPClient: Sendable {
         switch route.mode {
         case .none: guard body == nil, query.isEmpty else { throw ServiceError.invalidRequest }
         case .query, .queryRest: guard body == nil else { throw ServiceError.invalidRequest }
-        case .json, .jsonRest: guard body != nil, query.isEmpty else { throw ServiceError.invalidRequest }
+        case .json, .jsonRest, .rpcDispatch: guard body != nil, query.isEmpty else { throw ServiceError.invalidRequest }
         }
         return try await request(route.verb, route.path, query: query, body: body)
     }

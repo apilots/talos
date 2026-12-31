@@ -48,9 +48,22 @@ internal object S3ConformanceAdapter {
                 when (scenario) {
                     "target-isolation-and-logout" -> runTargetIsolationAndLogout(client, gateway, credential, sessionId)
                     "history-and-timeline-resume" -> runHistoryAndTimelineResume(gateway, sessionId)
+                    "retry-admission" -> {
+                        val retry = input.obj("casePayloads").obj("retry-user-message")
+                        val ack = gateway.turnRetry(sessionId, retry.required("clientMessageId"),
+                            retry.required("retryOfMessageId"), retry.obj("input"))
+                        if (ack.status != AdmissionStatus.ACCEPTED) fail()
+                        0 to buildJsonObject {
+                            put("status", "ok")
+                            put("admittedTurnId", ack.turnId)
+                        }
+                    }
                     "write-uncertain-reconcile" -> runWriteUncertainReconcile(gateway, sessionId, input)
                     "preview-cancel-and-range" -> runPreviewCancelAndRange(gateway, input, awaitPreviewRead)
-                    "unsupported-method-or-version" -> runUnsupportedMethodOrVersion(client)
+                    "supported-relay-discovery", "unsupported-method-or-version" -> {
+                        client.checkService()
+                        0 to buildJsonObject { put("status", "ok") }
+                    }
                     else -> 1 to errorOutput("unknown_scenario")
                 }
             }
@@ -211,17 +224,6 @@ internal object S3ConformanceAdapter {
             put("status", if (cancelledInFlight) "ok" else "error")
             if (!cancelledInFlight) put("errorCode", "preview_not_cancelled_in_flight")
             put("previewClosed", cancelledInFlight)
-        }
-    }
-
-    private suspend fun runUnsupportedMethodOrVersion(
-        client: TalosClient,
-    ): Pair<Int, JsonObject> {
-        return try {
-            client.checkService()
-            1 to errorOutput("expected_unsupported_error")
-        } catch (e: TalosException) {
-            0 to errorOutput(e.code ?: e.reason.name)
         }
     }
 

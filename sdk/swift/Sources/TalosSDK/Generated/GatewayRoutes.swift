@@ -175,6 +175,12 @@ extension GatewayRoute {
     static func memoryGet(_ id: String) throws -> GatewayRoute {
         GatewayRoute("GET", "/v1/memory/entries/\(try GatewayClient.component(id))", .queryRest, .computer)
     }
+    static let configDelete = GatewayRoute("POST", "/v1/app/request", .rpcDispatch, .computer)
+    static let swarmBoardList = GatewayRoute("POST", "/v1/app/request", .rpcDispatch, .none)
+    static let swarmDecide = GatewayRoute("POST", "/v1/app/request", .rpcDispatch, .none)
+    static let swarmGet = GatewayRoute("POST", "/v1/app/request", .rpcDispatch, .none)
+    static let swarmList = GatewayRoute("POST", "/v1/app/request", .rpcDispatch, .none)
+    static let swarmStart = GatewayRoute("POST", "/v1/app/request", .rpcDispatch, .none)
 
     static func resolve(_ method: String, using resolve: (String) throws -> String) throws -> GatewayRoute {
         switch method {
@@ -284,6 +290,12 @@ extension GatewayRoute {
         case "memory/entry/list": return .memoryEntryList
         case "memory/search": return .memorySearch
         case "memory/get": return try .memoryGet(try resolve("memoryId"))
+        case "config/delete": return .configDelete
+        case "swarm/board/list": return .swarmBoardList
+        case "swarm/decide": return .swarmDecide
+        case "swarm/get": return .swarmGet
+        case "swarm/list": return .swarmList
+        case "swarm/start": return .swarmStart
         default: throw GatewayTransportError.unsupported(method)
         }
     }

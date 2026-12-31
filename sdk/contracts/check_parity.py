@@ -204,6 +204,77 @@ def _mandatory_scenarios_by_profile(
     return contract_version, protocol, all_ids, by_profile
 
 
+def _remote_requirements(inventory: dict) -> dict[str, dict]:
+    return {
+        op["id"]: {key: value for key, value in op.items() if key not in ("profiles", "id")}
+        for op in inventory["operations"] if op["profiles"]["remote_client"] == "required"
+    }
+
+
+def _positive_cases(behavior: dict) -> dict[str, list[str]]:
+    return {sc["id"]: sc["positiveOperations"] for sc in behavior["scenarios"] if "positiveOperations" in sc}
+
+
+def _compare_base(repo: Path, rev: str, bundle: dict, errors: list[str]) -> None:
+    """Protect existing evidence and require shared cases for new or changed remote routes."""
+    def git(*args: str) -> str:
+        try:
+            return subprocess.check_output(["git", *args], cwd=repo, text=True, stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as exc:
+            raise ParityError(f"Cannot read base contract at {rev}: {exc.stderr.strip()}") from exc
+
+    base = git("rev-parse", "--verify", "--end-of-options", rev + "^{commit}").strip()
+    inventory = "sdk/contracts/inventory.json"
+    behavior = "sdk/contracts/behavior.json"
+    files = git("ls-tree", "--name-only", base, "--", inventory, behavior).splitlines()
+    if not files:
+        return  # First introduction of the contract bundle.
+    if len(files) != 2:
+        raise ParityError(f"Incomplete base contract at {rev}")
+    previous = _remote_requirements(json.loads(git("show", f"{base}:{inventory}")))
+    previous_cases = _positive_cases(json.loads(git("show", f"{base}:{behavior}")))
+    current = bundle["_remote"]
+    cases = bundle["_positive"]
+    covered = {op for ids in cases.values() for op in ids}
+    for op in sorted(previous.keys() - current.keys()):
+        errors.append(f"Removed or downgraded remote_client requirement: {op}")
+    for op, spec in current.items():
+        if previous.get(op) != spec and op not in covered:
+            errors.append(f"New or changed remote_client operation needs shared positive evidence: {op}")
+    for sid, ids in previous_cases.items():
+        for op in sorted(set(ids) - set(cases.get(sid, []))):
+            errors.append(f"Lost remote_client evidence for {op} in {sid}")
+
+
+def _observed_transport(op: str, spec: dict, trace: list, language: str) -> str | None:
+    route = spec["http"]
+    def segment(part: str) -> str:
+        if part == "{resourcePath}":
+            return "[^/]+(?:/[^/]+)*"
+        return "[^/]+" if part.startswith("{") else re.escape(part)
+
+    pattern = "/".join(segment(part) for part in route["path"].split("/"))
+    for req in trace:
+        if not isinstance(req, dict) or not isinstance(req.get("status"), int):
+            continue
+        status = req["status"]
+        success = status == 101 if "web_socket" in spec["transports"] else 200 <= status < 300
+        if not success:
+            continue
+        method, path = req.get("method"), req.get("path")
+        if path == "/v1/app/request":
+            body = req.get("body")
+            if method != "POST" or not isinstance(body, dict) or not isinstance(body.get("method"), str):
+                continue
+            if op == "transfer/appRequest":
+                return "http_rpc_dispatch"
+            if body["method"] == op and (route["source"] == "rpc_dispatch" or (language == "rust" and "rpc" in spec)):
+                return "http_rpc_dispatch"
+        elif method == route["verb"] and isinstance(path, str) and re.fullmatch(pattern, path):
+            return f"{method} {route['path']}"
+    return None
+
+
 def compute_bundle_info(repo_root: Path, source_rev: str | None = None) -> dict[str, Any]:
     """Compute canonical digest over inventory + schema + fixtures and validate metadata."""
     repo_root = repo_root.resolve()
@@ -225,6 +296,12 @@ def compute_bundle_info(repo_root: Path, source_rev: str | None = None) -> dict[
     contract_version, protocol, all_scenarios, mandatory_by_profile = _mandatory_scenarios_by_profile(
         parsed["sdk/contracts/behavior.json"], inv_info["profiles"]
     )
+    remote = _remote_requirements(parsed["sdk/contracts/inventory.json"])
+    positive = _positive_cases(parsed["sdk/contracts/behavior.json"])
+    for sid, ids in positive.items():
+        if (sid not in mandatory_by_profile["remote_client"] or not isinstance(ids, list) or not ids
+                or not all(isinstance(op, str) and op in remote for op in ids) or len(set(ids)) != len(ids)):
+            raise ParityError(f"Invalid remote_client positiveOperations for {sid}: {ids!r}")
     resolved_rev = source_rev if source_rev is not None else _resolve_git_head(repo_root)
     if not resolved_rev or resolved_rev == "unknown":
         raise ParityError(f"Invalid source revision: {resolved_rev!r}")
@@ -244,6 +321,8 @@ def compute_bundle_info(repo_root: Path, source_rev: str | None = None) -> dict[
         "mandatoryScenarios": mandatory_by_profile,
         "inventorySummary": inv_info["summary"],
         "_operations": inv_info["operations"],
+        "_remote": remote,
+        "_positive": positive,
     }
 
 
@@ -485,6 +564,7 @@ def aggregate_reports(
     max_age_seconds: int | None = None,
     now: datetime | None = None,
     gate_mode: str = "custom",
+    base_rev: str | None = None,
 ) -> dict[str, Any]:
     """Validate and aggregate S3 conformance reports into one fail-closed parity report."""
     if gate_mode not in GATE_MODE_TARGETS:
@@ -496,6 +576,8 @@ def aggregate_reports(
     now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
 
     errors: list[str] = []
+    if base_rev:
+        _compare_base(repo_root, base_rev, bundle, errors)
     parsed_required: list[str] = []
     for preset_spec in GATE_MODE_TARGETS[gate_mode]:
         lang, plat, prof = _parse_target(preset_spec, valid_profiles)
@@ -643,6 +725,7 @@ def aggregate_reports(
 
         seen_scenarios: set[str] = set()
         passed_scenarios: list[str] = []
+        evidence: dict[str, dict[str, str]] = {}
         for idx, res in enumerate(results):
             if not isinstance(res, dict):
                 errors.append(f"{label}: result[{idx}] must be an object")
@@ -667,6 +750,16 @@ def aggregate_reports(
                 errors.append(f"{label}: scenario {sid!r} failed: {res_errors}")
                 continue
             passed_scenarios.append(sid)
+            if prof == "remote_client":
+                trace = res.get("trace")
+                for op in bundle["_positive"].get(sid, []):
+                    transport = _observed_transport(
+                        op, bundle["_remote"][op], trace if isinstance(trace, list) else [], lang
+                    )
+                    if transport:
+                        evidence.setdefault(op, {})[sid] = transport
+                    else:
+                        errors.append(f"{target_key}: {sid} missing successful request for {op}")
 
         if data.get("passed") is not True:
             errors.append(f"{label}: report passed flag is not true")
@@ -689,6 +782,11 @@ def aggregate_reports(
             "passedScenarios": passed_scenarios,
             "reportPath": label,
         }
+        if prof == "remote_client":
+            targets_summary[target_key]["positiveOperations"] = evidence
+            targets_summary[target_key]["unverifiedRequiredOperations"] = sorted(
+                bundle["_remote"].keys() - evidence.keys()
+            )
 
     for req_target in parsed_required:
         if req_target not in targets_summary:
@@ -709,6 +807,8 @@ def aggregate_reports(
         "sourceRevision": bundle["sourceRevision"],
         "inventorySummary": bundle["inventorySummary"],
         "requiredTargets": parsed_required,
+        "remoteRequirements": bundle["_remote"],
+        "baseRevision": base_rev,
         "targets": targets_summary,
         "exclusions": validated_exclusions,
         "errors": errors,
@@ -769,6 +869,7 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help="Required target as language:platform:profile (repeatable)",
     )
+    p_agg.add_argument("--base-rev", help="Compare required remote operations and shared evidence with this ref")
     p_agg.add_argument("--expected-rev", help="Expected git source revision (defaults to git HEAD)")
     p_agg.add_argument("--exclusions", type=Path, help="Optional JSON file of explicit exclusions")
     p_agg.add_argument("--max-age-seconds", type=int, help="Optional maximum report age in seconds")
@@ -801,6 +902,7 @@ def main(argv: list[str] | None = None) -> int:
                 exclusions_path=args.exclusions,
                 max_age_seconds=args.max_age_seconds,
                 gate_mode=args.mode,
+                base_rev=args.base_rev,
             )
             rendered = json.dumps(out, indent=2) + "\n"
             if args.out:

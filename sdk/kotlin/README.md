@@ -37,6 +37,29 @@ Cancel its consumers on account or Computer changes.
 - `stop` targets the exact active turn. A cancelled observation only closes
   the subscription. Check the returned outcome before reporting cleanup.
 
+## Remote Gateway
+
+Use `TalosClient.production().forComputer(credential, nodeId)` to obtain a
+`GatewayClient`. Its [remote methods](src/main/kotlin/love/talos/sdk/RemoteGateway.kt)
+use the same account and Computer as the generated HTTP bindings.
+
+- Use `turnRetry` for a terminal turn. Pass its original message ID, a stable
+  client message ID and the full `AgentUserInput` JSON object. Reuse both IDs
+  for the same admission attempt.
+- Collect `sessionEvents` for raw SSE records, optionally filtered to a turn.
+  Store the last timeline event ID for resumption. A non-completed terminal
+  event raises a `TalosException` with the termination reason. Stream closure alone
+  does not establish turn completion.
+- `desktopStream` takes a `DesktopOpenRequest` and an outgoing flow of binary
+  media frames. Each collection requests a fresh grant and redeems it on
+  the same origin over WSS. The SDK splits outgoing bytes into 64 KiB frames
+  and accepts incoming frames up to the same limit.
+  Cancel the collector to stop the socket and the outgoing flow.
+- `configGet` takes a config path and `configUpdate` takes a tagged
+  `ConfigValue` JSON object. `configDelete` dispatches the protocol request
+  to the selected Computer. The current Rust service rejects deletion.
+  The loopback fixture verifies the request and success response format only.
+
 ## Session and computer capabilities
 
 Use the same authenticated Gateway for session management, providers,
