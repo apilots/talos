@@ -15,7 +15,28 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    name: Detect SDK and protocol changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.select.outputs.run_workflow }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: select
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BASE_SHA: ${{ github.event.before }}
+          PUSH_HEAD_SHA: ${{ github.sha }}
+        run: python3 .github/scripts/pr_change_scope.py sdk
+
   contracts-and-regen:
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
     name: Contracts · regeneration, Rust and TypeScript SDK
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -98,6 +119,8 @@ jobs:
         run: python3 -B sdk/contracts/check_parity.py bundle --source-rev "${{ github.sha }}"
 
   swift-sdk:
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
     name: Swift SDK · bindings, tests, and S3 scenarios
     runs-on: macos-26
     timeout-minutes: 20
@@ -127,6 +150,8 @@ jobs:
           retention-days: 3
 
   kotlin-sdk:
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
     name: Kotlin SDK · bindings, JVM tests, and S3 scenarios
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -166,13 +191,19 @@ jobs:
 
   s3-parity-report:
     name: S3 parity · aggregate report (developer)
+    # Only a successful, explicit no-change decision may skip the required check.
+    if: always() && (needs.scope.result != 'success' || needs.scope.outputs.run != 'false')
     needs:
+      - scope
       - contracts-and-regen
       - swift-sdk
       - kotlin-sdk
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - name: Require all selected SDK jobs
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: exit 1
       - uses: actions/checkout@v6
         with:
           fetch-depth: 2
@@ -217,7 +248,7 @@ jobs:
                       print(f"- {target} — {len(data['statefulScenarios'])} stateful scenarios passed", file=summary)
           PY
       - name: Upload aggregated S3 parity report
-        if: always()
+        if: always() && hashFiles('output/s3-parity-report.json') != ''
         uses: actions/upload-artifact@v7
         with:
           name: s3-parity-report
