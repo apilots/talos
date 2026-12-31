@@ -22,13 +22,34 @@ internal class ComputerConnectionManager(
     private val nativeTransport: Transport,
     private val nodeId: String,
     internal val tokenFingerprint: String,
-    private val config: ComputerRoutesConfig,
+    suppliedConfig: ComputerRoutesConfig?,
+    private val automaticDevice: (() -> ComputerRoutesConfig)?,
     private val modeProvider: suspend () -> NegotiatedRouteMode,
 ) {
     private val revoked = AtomicBoolean(false)
     private val scopeGeneration = AtomicLong(1L)
     private val networkGeneration = AtomicLong(1L)
-    private val alternate = AlternateRouteTransport(config::buildAlternateClient)
+    private val settings = lazy {
+        suppliedConfig ?: try {
+            requireNotNull(automaticDevice).invoke()
+        } catch (_: Exception) {
+            throw TalosRouteException(RouteFailureKind.PLATFORM_VERIFICATION_UNAVAILABLE)
+        }
+    }
+    private val config by settings
+    private val automaticSigner: RouteDevice?
+        get() = if (automaticDevice != null) config.nativeDeviceSigner as RouteDevice else null
+    private val alternate = AlternateRouteTransport { origin, kind -> config.buildAlternateClient(origin, kind) }
+
+    private suspend fun mode(gen: Long): NegotiatedRouteMode {
+        val result = modeProvider()
+        checkScope(gen)
+        if (result is NegotiatedRouteMode.RouteAware && automaticDevice != null && !settings.isInitialized()) {
+            withContext(kotlinx.coroutines.Dispatchers.IO) { settings.value }
+            checkScope(gen)
+        }
+        return result
+    }
 
     internal val isRevoked: Boolean get() = revoked.get()
 
@@ -62,6 +83,7 @@ internal class ComputerConnectionManager(
         val bindingRevision: Long,
         val hostIncarnation: String,
         val authorityEpoch: String,
+        val hostKeyRef: String,
         val networkGen: Long,
     )
 
@@ -150,9 +172,8 @@ internal class ComputerConnectionManager(
     ): ProductRequest {
         val gen = scopeGeneration.get()
         checkScope(gen)
-        val mode = modeProvider()
-        checkScope(gen)
-        val signer = config.nativeDeviceSigner
+        val mode = mode(gen)
+        val signer = if (mode is NegotiatedRouteMode.RouteAware) config.nativeDeviceSigner else null
         // Older injected adapters support session reads only on restricted ingress.
         if (mode is NegotiatedRouteMode.LegacyNative || signer == null) {
             if (ticket != null && mode is NegotiatedRouteMode.RouteAware) {
@@ -170,7 +191,7 @@ internal class ComputerConnectionManager(
         val operation = RouteOperation.COMPUTER_REQUEST
         val target = "@computer"
         val selected = pinned ?: if (request.header("x-talos-route-fallback") != null ||
-            (mode.publicForwarder == PublicForwarderKind.NATIVE && mode.lanDirectVersion == null)
+            (mode.publicForwarder == PublicForwarderKind.NATIVE && mode.lanDirectVersion == null && automaticDevice == null)
         ) {
             // Already selected by the session read path.
             SelectedRoute.Native(true)
@@ -327,6 +348,10 @@ internal class ComputerConnectionManager(
 
     fun onNetworkChanged() = resetLocalState(revoke = false)
 
+    fun revokeDevice(deviceKeyId: String) {
+        if (settings.isInitialized() && config.deviceKeyId == deviceKeyId) invalidate()
+    }
+
     fun invalidate() = resetLocalState(revoke = true)
 
     private fun resetLocalState(revoke: Boolean) {
@@ -474,15 +499,14 @@ internal class ComputerConnectionManager(
         gen: Long,
         skipDirect: Boolean,
     ): SelectedRoute {
-        val mode = modeProvider()
-        checkScope(gen)
+        val mode = mode(gen)
         if (mode is NegotiatedRouteMode.LegacyNative) return SelectedRoute.Native(negotiatedFallback = false)
         if (mode !is NegotiatedRouteMode.RouteAware) {
             throw TalosRouteException(RouteFailureKind.UPGRADE_REQUIRED)
         }
 
         val netGen = networkGeneration.get()
-        if (!skipDirect && mode.lanDirectVersion != null) {
+        if (!skipDirect && mode.lanDirectVersion != null && automaticDevice == null) {
             findWarmSession(sessionId, operation, RouteKind.DIRECT, gen, netGen)?.let {
                 return SelectedRoute.Alternate(it)
             }
@@ -531,7 +555,7 @@ internal class ComputerConnectionManager(
         val keyRef = direct.hostKeyRef ?: throw TalosRouteException(RouteFailureKind.MALFORMED_DISCOVERY, RouteKind.DIRECT)
         val sessionKey = SessionKey(
             config.deviceKeyId, sessionId, operation, direct.routeId, RouteKind.DIRECT, origin,
-            resolved.deploymentRevision, direct.revision, direct.hostIncarnation, resolved.authorityEpoch, netGen,
+            resolved.deploymentRevision, direct.revision, direct.hostIncarnation, resolved.authorityEpoch, keyRef, netGen,
         )
         findExactWarmSession(sessionKey, gen)?.let { return it }
         if (isSuppressed(direct.routeId, direct.revision, netGen)) return null
@@ -555,7 +579,7 @@ internal class ComputerConnectionManager(
         try {
             val challenge = try {
                 withTimeoutOrNull(config.coldProbeBudgetMs) {
-                    sendChallenge(direct, origin, keyRef, gen, netGen)
+                    sendChallenge(resolved, direct, origin, keyRef, gen, netGen)
                 }
             } catch (e: TalosRouteException) {
                 if (!e.failureKind.permitsPublicFallback) throw e
@@ -632,7 +656,7 @@ internal class ComputerConnectionManager(
 
                 val sessionKey = SessionKey(
                     config.deviceKeyId, sessionId, operation, descriptor.routeId, RouteKind.TUNNEL, origin,
-                    resolved.deploymentRevision, descriptor.revision, descriptor.hostIncarnation, resolved.authorityEpoch, netGen,
+                    resolved.deploymentRevision, descriptor.revision, descriptor.hostIncarnation, resolved.authorityEpoch, keyRef, netGen,
                 )
                 findExactWarmSession(sessionKey, gen)?.let { return SelectedRoute.Alternate(it) }
 
@@ -644,7 +668,7 @@ internal class ComputerConnectionManager(
                 }
                 val deferredSession = ownedSession!!
                 val session = try {
-                    val challenge = sendChallenge(descriptor, origin, keyRef, gen, netGen)
+                    val challenge = sendChallenge(resolved, descriptor, origin, keyRef, gen, netGen)
                     checkScope(gen)
                     val established = exchangeGrantAndCreateSession(
                         resolved, descriptor, challenge, sessionId, operation, sessionKey, gen, netGen,
@@ -835,24 +859,29 @@ internal class ComputerConnectionManager(
         val body = wire.parseToJsonElement(wire.encodeToString(req)) as JsonObject
         val response = try {
             controlTransport.account()
-                .post("v1/computers/${controlTransport.segment(nodeId)}/resolve", body)
+                .resolveComputer(nodeId, body, automaticSigner)
                 .read<ResolveComputerRouteResponse>()
         } catch (e: TalosException) {
             throw mapControlException(e, null)
         }
         checkScope(gen)
         response.validate(nodeId, config.allowLoopbackOriginForTesting)
+        if (automaticDevice != null && response.expiresAt <= config.clock.nowEpochSecs()) {
+            throw TalosRouteException(RouteFailureKind.MALFORMED_DISCOVERY)
+        }
         return response
     }
 
     private suspend fun sendChallenge(
+        resolved: ResolveComputerRouteResponse,
         descriptor: RouteEndpointDescriptor,
         origin: String,
         hostKeyRef: String,
         gen: Long,
         netGen: Long,
     ): RouteSessionChallengeResponse {
-        if (config.trustedOrigin?.invoke(nodeId, origin, hostKeyRef, descriptor.kind) == false) {
+        val verifier = automaticSigner?.resolveVerifier(resolved.hostVerificationKey, hostKeyRef, origin, descriptor.kind)
+        if (verifier == null && config.trustedOrigin?.invoke(nodeId, origin, hostKeyRef, descriptor.kind) == false) {
             throw TalosRouteException(RouteFailureKind.ORIGIN_OR_PEER_MISMATCH, descriptor.kind)
         }
         val nonce = config.nonceGenerator()
@@ -880,7 +909,7 @@ internal class ComputerConnectionManager(
             throw TalosRouteException(RouteFailureKind.HOST_PROOF_INVALID, descriptor.kind)
         }
         val verified = runCatching {
-            config.hostProofVerifier.verify(challenge, origin, hostKeyRef, descriptor.kind)
+            (verifier ?: config.hostProofVerifier).verify(challenge, origin, hostKeyRef, descriptor.kind)
         }.getOrDefault(false)
         if (!verified) throw TalosRouteException(RouteFailureKind.HOST_PROOF_INVALID, descriptor.kind)
         return challenge

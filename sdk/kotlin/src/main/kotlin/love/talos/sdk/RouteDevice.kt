@@ -7,11 +7,8 @@ import okio.blackholeSink
 import okio.buffer
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
-import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.MessageDigest
-import java.security.Signature
-import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
 import java.util.UUID
 
@@ -67,22 +64,23 @@ fun interface NativeDeviceSigner {
 }
 
 /** Requires an Ed25519 JCA provider. The private key stays in the caller's key store. */
-class RouteDevice(
-    private val keys: KeyPair,
-    approvedDeviceKeyId: String,
+class RouteDevice private constructor(
+    private val keys: DeviceSigningKey,
+    approvedDeviceKeyId: String?,
     hosts: List<RouteHostPin>,
+    private val automatic: Boolean,
 ) : DeviceProofSigner, RequestDeviceProofSigner, NativeDeviceSigner, HostProofVerifier {
+    constructor(keys: KeyPair, approvedDeviceKeyId: String, hosts: List<RouteHostPin>) :
+        this(DeviceSigningKey.fromKeyPair(keys), approvedDeviceKeyId, hosts, false)
+
     private val pins = hosts.toList()
-    private val publicBytes = keys.public.encoded.let {
-        require(it.size == prefix.size + 32 && it.copyOf(prefix.size).contentEquals(prefix))
-        it.copyOfRange(prefix.size, it.size)
-    }
-    val deviceKeyId = publicBytes.keyId()
+    private val publicBytes = keys.publicKey.copyOf().also { require(it.size == 32) }
+    val deviceKeyId = if (automatic) "ed25519-pub:" + publicBytes.url64() else publicBytes.keyId()
 
     init {
-        require(deviceKeyId == approvedDeviceKeyId)
+        require(automatic || deviceKeyId == approvedDeviceKeyId)
         val probe = UUID.randomUUID().toString().encodeToByteArray()
-        require(verify(publicBytes, probe, signature(probe)))
+        require(keys.verify(publicBytes, probe, keys.sign(probe)))
     }
 
     fun config(lanAccessChecker: LanAccessChecker? = null) = ComputerRoutesConfig(
@@ -98,23 +96,17 @@ class RouteDevice(
         .map { Base64.getUrlDecoder().decode(it.verificationKey) }
         .firstOrNull { it.size == 32 && it.keyId() == key }
 
-    private fun signature(bytes: ByteArray) = Signature.getInstance("Ed25519").run {
-        initSign(keys.private)
-        update(bytes)
-        sign()
-    }
-
-    private fun verify(raw: ByteArray, bytes: ByteArray, signature: ByteArray) =
-        Signature.getInstance("Ed25519").run {
-            initVerify(KeyFactory.getInstance("Ed25519").generatePublic(X509EncodedKeySpec(prefix + raw)))
-            update(bytes)
-            verify(signature)
-        }
-
     override suspend fun verify(
         challenge: RouteSessionChallengeResponse, expectedOrigin: String, expectedHostKeyRef: String, expectedRouteKind: RouteKind,
     ): Boolean = with(challenge) {
         val host = pin(computerId, expectedOrigin, expectedHostKeyRef, expectedRouteKind) ?: return false
+        verifyChallenge(challenge, expectedOrigin, expectedHostKeyRef, expectedRouteKind, host)
+    }
+
+    private fun verifyChallenge(
+        challenge: RouteSessionChallengeResponse, expectedOrigin: String, expectedHostKeyRef: String,
+        expectedRouteKind: RouteKind, host: ByteArray,
+    ): Boolean = with(challenge) {
         val transcript = Transcript("host-challenge").apply {
             text(challengeId, clientNonce, expectedOrigin, computerId, hostIncarnation, routeId, expectedRouteKind.name.lowercase())
             writeLong(bindingRevision)
@@ -124,7 +116,7 @@ class RouteDevice(
         runCatching {
             val proof = Base64.getUrlDecoder().decode(hostProof)
             proof.size == 64 && proof.url64() == hostProof && hostKeyRef == expectedHostKeyRef &&
-                verify(host, transcript.bytes(), proof)
+                keys.verify(host, transcript.bytes(), proof)
         }.getOrDefault(false)
     }
 
@@ -133,7 +125,7 @@ class RouteDevice(
         val time = RouteClock.SYSTEM.nowEpochSecs()
         val nonce = UUID.randomUUID().toString()
         val message = "talos-native-v2\n$computerId\n$deviceKeyId\n$time\n$nonce\n$binding"
-        return "v2.${publicBytes.url64()}.$time.$nonce.${signature(message.encodeToByteArray()).url64()}"
+        return "v2.${publicBytes.url64()}.$time.$nonce.${keys.sign(message.encodeToByteArray()).url64()}"
     }
 
     override suspend fun sign(context: SessionCreateProofContext): String = with(context) {
@@ -191,7 +183,7 @@ class RouteDevice(
         return buildJsonObject {
             put("version", 1)
             payload.forEach { (name, value) -> put(name, value) }
-            put("signature", signature(transcript.bytes()).url64())
+            put("signature", keys.sign(transcript.bytes()).url64())
         }.toString().encodeToByteArray().also { require(it.size <= 3072) }.url64()
     }
 
@@ -208,8 +200,24 @@ class RouteDevice(
         fun bytes() = data.toByteArray()
     }
 
-    private companion object {
-        // SubjectPublicKeyInfo prefix for Ed25519 (RFC 8410).
-        val prefix = byteArrayOf(0x30, 0x2a, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 3, 0x21, 0)
+    internal fun resolveVerifier(key: String?, ref: String, origin: String, kind: RouteKind): HostProofVerifier {
+        val raw = key?.let { runCatching { Base64.getUrlDecoder().decode(it) }.getOrNull() }
+        if (!automatic || raw == null || raw.size != 32 || raw.url64() != key || raw.keyId() != ref) {
+            throw TalosRouteException(RouteFailureKind.HOST_PROOF_INVALID, kind)
+        }
+        return HostProofVerifier { challenge, expectedOrigin, expectedRef, expectedKind ->
+            expectedOrigin == origin && expectedRef == ref && expectedKind == kind &&
+                verifyChallenge(challenge, origin, ref, kind, raw)
+        }
+    }
+
+    internal suspend fun accessProof(computerId: String, token: String): String {
+        check(automatic)
+        val digest = token.encodeToByteArray().sha256().url64()
+        return signNative(computerId, deviceKeyId, "talos.device-access.v1.$digest")
+    }
+
+    companion object {
+        internal fun automatic(keys: DeviceSigningKey) = RouteDevice(keys, null, emptyList(), true)
     }
 }

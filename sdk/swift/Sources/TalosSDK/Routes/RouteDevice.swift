@@ -90,9 +90,10 @@ public struct RouteHostPin: Sendable {
 
 /// The caller owns secure storage and supplies the approved device and Host keys.
 public struct RouteDevice: ComputerRequestPlatform {
-    private let key: Curve25519.Signing.PrivateKey
-    private let id: String
-    private let hosts: [RouteHostPin]
+    private let loadKey: @Sendable () throws -> Curve25519.Signing.PrivateKey
+    let automatic: Bool
+    let isCurrent: @Sendable () -> Bool
+    private var hosts: [RouteHostPin]
     private let permission: @Sendable () async -> LocalNetworkPermissionState
     private let generation: @Sendable () async -> UInt64
 
@@ -102,16 +103,51 @@ public struct RouteDevice: ComputerRequestPlatform {
         generation: @escaping @Sendable () async -> UInt64 = { 0 }
     ) throws {
         guard key.publicKey.rawRepresentation.keyID == approvedDeviceKeyID else { throw RouteError(.unauthenticated) }
-        self.key = key
-        self.id = approvedDeviceKeyID
+        self.loadKey = { key }
+        self.automatic = false
+        self.isCurrent = { true }
         self.hosts = hosts
         self.permission = permission
         self.generation = generation
     }
 
+    init(
+        loadKey: @escaping @Sendable () throws -> Curve25519.Signing.PrivateKey,
+        network: DeviceNetwork, isCurrent: @escaping @Sendable () -> Bool = { true }
+    ) {
+        self.loadKey = loadKey
+        self.automatic = true
+        self.isCurrent = isCurrent
+        self.hosts = []
+        self.permission = { network.permission }
+        self.generation = { network.generation }
+    }
+
+    func pinned(to descriptor: RouteEndpointDescriptor, resolve: ResolveComputerRouteResponse) throws -> RouteDevice {
+        guard automatic, let origin = descriptor.origin, let key = resolve.hostVerificationKey,
+              let pin = try? RouteHostPin(computerID: resolve.computerId, origin: origin, verificationKey: key),
+              pin.key.rawRepresentation.keyID == descriptor.hostKeyRef else {
+            throw RouteError(.hostProofInvalid, routeKind: descriptor.kind)
+        }
+        var verifier = self
+        verifier.hosts = [pin]
+        return verifier
+    }
+
+    private func identifier(_ key: Curve25519.Signing.PrivateKey) -> String {
+        let raw = key.publicKey.rawRepresentation
+        return automatic ? "ed25519-pub:" + raw.url64 : raw.keyID
+    }
+
+    func accessProof(computerID: String, deviceID: String, token: String) async throws -> String {
+        let digest = Data(SHA256.hash(data: Data(token.utf8))).url64
+        return try await signNative(computerID: computerID, deviceKeyID: deviceID,
+                                    binding: "talos.device-access.v1." + digest)
+    }
+
     public func localNetworkPermission() async -> LocalNetworkPermissionState { await permission() }
     public func networkGeneration() async -> UInt64 { await generation() }
-    public func deviceKeyID() async throws -> String { id }
+    public func deviceKeyID() async throws -> String { try identifier(loadKey()) }
 
     private func host(_ computerID: String, _ origin: String, _ keyRef: String, _ kind: RouteKind) -> Curve25519.Signing.PublicKey? {
         hosts.first {
@@ -140,6 +176,8 @@ public struct RouteDevice: ComputerRequestPlatform {
     }
 
     public func signNative(computerID: String, deviceKeyID: String, binding: String) async throws -> String {
+        let key = try loadKey()
+        let id = identifier(key)
         guard deviceKeyID == id else { throw RouteError(.accessRevoked) }
         let time = String(Int64(Date().timeIntervalSince1970))
         let nonce = generateNonce()
@@ -180,7 +218,8 @@ public struct RouteDevice: ComputerRequestPlatform {
 
     private func proof(_ transcript: Data, _ deviceID: String, _ issued: Int64, _ expires: Int64,
                        _ nonce: String, _ fields: [String: Any]) throws -> String {
-        guard deviceID == id else { throw RouteError(.accessRevoked) }
+        let key = try loadKey()
+        guard deviceID == identifier(key) else { throw RouteError(.accessRevoked) }
         var message = transcript
         message.integer(issued)
         message.integer(expires)

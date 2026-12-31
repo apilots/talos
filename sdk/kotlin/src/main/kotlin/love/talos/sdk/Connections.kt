@@ -55,6 +55,9 @@ private class Node(
 )
 
 @Serializable
+private class DeviceDirectory(val devices: List<ConnectionDevice>)
+
+@Serializable
 private class Directory(val data: List<Node>, val nextCursor: String? = null)
 
 internal fun mcpCallbackQuery(state: String, code: String?, error: String?, issuer: String?): Map<String, String?> {
@@ -63,23 +66,29 @@ internal fun mcpCallbackQuery(state: String, code: String?, error: String?, issu
 }
 
 internal class Connections(
-    origin: HttpUrl = "https://connections.talos.love".toHttpUrl(),
+    private val origin: HttpUrl = "https://connections.talos.love".toHttpUrl(),
     private val routesConfig: ComputerRoutesConfig? = null,
+    private val deviceKeys: DeviceKeyStore? = null,
+    private val lanAccess: LanAccessChecker? = null,
 ) : TalosClient {
     private val root = Transport(origin, owner = this)
+    private val policy = routesConfig?.negotiationPolicy() ?: deviceKeys?.let {
+        ClientNegotiationPolicy(supportedLanDirectVersions = if (lanAccess != null) listOf(LAN_DIRECT_PROTOCOL_V1) else emptyList())
+    }
     private val managers = ConcurrentHashMap<String, ComputerConnectionManager>()
+    private val retired = mutableSetOf<String>()
     @Volatile
     private var pinnedMode: NegotiatedRouteMode? = null
 
     internal suspend fun negotiatedMode(): NegotiatedRouteMode {
         pinnedMode?.let { return it }
-        val config = routesConfig ?: return NegotiatedRouteMode.LegacyNative
+        val config = policy ?: return NegotiatedRouteMode.LegacyNative
         val caps = capabilities()
         return negotiateAndPin(caps, config)
     }
 
     @Synchronized
-    private fun negotiateAndPin(caps: JsonObject, config: ComputerRoutesConfig): NegotiatedRouteMode {
+    private fun negotiateAndPin(caps: JsonObject, config: ClientNegotiationPolicy): NegotiatedRouteMode {
         val relayElem = caps["relay"] as? JsonPrimitive
         val relay = relayElem?.takeUnless { it.isString }?.booleanOrNull
             ?: throw TalosRouteException(RouteFailureKind.MALFORMED_DISCOVERY)
@@ -95,7 +104,7 @@ internal class Connections(
                 throw TalosRouteException(RouteFailureKind.MALFORMED_DISCOVERY)
             }
         }
-        val mode = negotiateComputerRoutes(relay, advertised, config.negotiationPolicy())
+        val mode = negotiateComputerRoutes(relay, advertised, config)
         val existing = pinnedMode
         if (existing != null && existing != mode) {
             throw TalosRouteException(RouteFailureKind.CONFLICTING_ROUTE_MODE)
@@ -120,7 +129,7 @@ internal class Connections(
         ) fail(UNAVAILABLE)
         health.required("cloud_auth_url").cloudUrl()
         val caps = capabilities()
-        val config = routesConfig
+        val config = policy
         if (config == null) {
             if (caps["relay"] != JsonPrimitive(true)) fail(UNAVAILABLE)
         } else {
@@ -158,7 +167,12 @@ internal class Connections(
         if (result["success"] != JsonPrimitive(true)) fail()
     }
 
-    override suspend fun verify(credential: Credential) = root.scoped(credential).verifyAccount(credential)
+    override suspend fun verify(credential: Credential): Credential = try {
+        root.scoped(credential).verifyAccount(credential)
+    } catch (e: TalosException) {
+        if (deviceKeys != null && e.reason == UNAUTHORIZED) invalidateAccount(credential)
+        throw e
+    }
 
     override suspend fun computers(credential: Credential): List<Computer> {
         val account = root.scoped(credential)
@@ -178,6 +192,17 @@ internal class Connections(
         return computers.values.toList()
     }
 
+    override suspend fun listDevices(credential: Credential): List<ConnectionDevice> =
+        root.scoped(credential).get("v1/connections/devices").read<DeviceDirectory>().devices
+
+    override suspend fun revokeDevice(credential: Credential, deviceKeyId: String) {
+        root.scoped(credential).revokeDevice(deviceKeyId)
+        val prefix = "${credential.userId}\u0000"
+        for ((id, manager) in managers) {
+            if (id.startsWith(prefix)) manager.revokeDevice(deviceKeyId)
+        }
+    }
+
     override suspend fun logout(credential: Credential) {
         if (root.scoped(credential).api.authLogout()["success"] != JsonPrimitive(true)) fail()
     }
@@ -187,21 +212,34 @@ internal class Connections(
         managers.values.forEach { it.onNetworkChanged() }
     }
 
+    @Synchronized
     internal fun invalidateAccount(credential: Credential) {
         val fp = tokenFingerprint(credential.token)
         val prefix = "${credential.userId}\u0000"
+        if (deviceKeys != null) retired.add(prefix + fp)
         val keys = managers.keys.filter { it.startsWith(prefix) }
         for (key in keys) {
             managers[key]?.let { if (it.tokenFingerprint == fp && managers.remove(key, it)) it.invalidate() }
         }
     }
 
+    @Synchronized
     override fun gateway(credential: Credential, nodeId: String): GatewayClient {
         val scoped = root.scoped(credential, nodeId)
         val accountTransport = root.scoped(credential)
-        val manager = routesConfig?.let { config ->
+        val manager = policy?.let {
             val key = "${credential.userId}\u0000$nodeId"
             val fp = tokenFingerprint(credential.token)
+            if (deviceKeys != null) {
+                val prefix = "${credential.userId}\u0000"
+                if (prefix + fp in retired) fail(UNAUTHORIZED)
+                for ((id, old) in managers) {
+                    if (id.startsWith(prefix) && old.tokenFingerprint != fp && managers.remove(id, old)) {
+                        retired.add(prefix + old.tokenFingerprint)
+                        old.invalidate()
+                    }
+                }
+            }
             var replaced: ComputerConnectionManager? = null
             val current = managers.compute(key) { _, existing ->
                 if (existing != null && !existing.isRevoked && existing.tokenFingerprint == fp) {
@@ -213,7 +251,14 @@ internal class Connections(
                         nativeTransport = scoped,
                         nodeId = nodeId,
                         tokenFingerprint = fp,
-                        config = config,
+                        suppliedConfig = routesConfig,
+                        automaticDevice = deviceKeys?.let { storage ->
+                            {
+                                if (!origin.isHttps) throw TalosRouteException(RouteFailureKind.UNAUTHENTICATED)
+                                val alias = deviceAlias(origin.toString(), credential.userId)
+                                RouteDevice.automatic(storage.loadOrCreate(alias)).config(lanAccess)
+                            }
+                        },
                         modeProvider = ::negotiatedMode,
                     )
                 }

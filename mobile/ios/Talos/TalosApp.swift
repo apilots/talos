@@ -14,11 +14,11 @@ struct TalosApp: App {
     @State private var account: AccountCoordinator
 
     init() {
-        let connections = TalosClient(profile: Self.loginProfile)
+        let connections = TalosClient(profile: Self.loginProfile, automaticDevice: true)
         self.connections = connections
         _account = State(initialValue: AccountCoordinator(
             service: connections,
-            vault: KeychainVault(origin: HTTPClient.production),
+            vault: KeychainVault(origin: HTTPClient.production, onChange: connections.updateSession),
             clearDrafts: SessionDraftStore.removeAll(userID:)
         ))
     }

@@ -36,6 +36,8 @@ public actor ComputerConnectionManager {
         let bindingRevision: UInt64
         let hostIncarnation: String
         let authorityEpoch: String
+        let hostKeyRef: String?
+        let routeID: String
         let networkGeneration: UInt64
     }
 
@@ -74,6 +76,11 @@ public actor ComputerConnectionManager {
     let controlOrigin: URL
     private let policy: ClientNegotiationPolicy
     private let platform: any RoutePlatformProvider
+    private var automaticDevice: RouteDevice? {
+        guard let device = platform as? RouteDevice, device.automatic else { return nil }
+        return device
+    }
+
     private let alternateTransport: any AlternateOriginTransport
     private let clock: any RouteClock
     private let coldProbeBudgetMs: UInt64
@@ -84,6 +91,7 @@ public actor ComputerConnectionManager {
     private var negotiatedMode: NegotiatedRouteMode?
     private var scopeGeneration: UInt64 = 1
     private var loggedOut = false
+    private var negotiatedDeviceID: String?
     private var knownNetworkGeneration: UInt64?
 
     private var cachedResolves: [ResolveKey: ResolveComputerRouteResponse] = [:]
@@ -182,6 +190,10 @@ public actor ComputerConnectionManager {
         }
     }
 
+    func revokeDevice(_ deviceKeyID: String) async {
+        if negotiatedDeviceID == deviceKeyID { await onLogout() }
+    }
+
     public func onLogout() async {
         let demands = activeDemands
         activeDemands.removeAll()
@@ -190,6 +202,11 @@ public actor ComputerConnectionManager {
         for (demandID, deviceKeyID) in demands {
             await releaseDemandBestEffort(demandID, deviceKeyID: deviceKeyID)
         }
+    }
+
+    func observedNetworkChange(_ generation: UInt64) {
+        guard generation > (knownNetworkGeneration ?? 0) else { return }
+        onNetworkChange(generation: generation)
     }
 
     public func onNetworkChange(generation: UInt64) {
@@ -559,7 +576,7 @@ public actor ComputerConnectionManager {
         let selected: SelectedPath
         if let pinned {
             selected = pinned
-        } else if nativeSelected || (forwarder == .native && lanVersion == nil) {
+        } else if nativeSelected || (forwarder == .native && lanVersion == nil && automaticDevice == nil) {
             guard forwarder == .native else { throw RouteError(.conflictingRouteMode) }
             selected = .nativeFallback(deviceKeyID: try await platform.deviceKeyID())
         } else {
@@ -726,6 +743,7 @@ public actor ComputerConnectionManager {
             let deviceKeyID = try await platform.deviceKeyID()
             try ensureSameScope(startGen)
 
+            negotiatedDeviceID = deviceKeyID
             let resolved = try await resolveCoalesced(
                 deviceKeyID: deviceKeyID,
                 sessionID: sessionID,
@@ -1045,7 +1063,15 @@ public actor ComputerConnectionManager {
             let body = try JSONEncoder().encode(request)
             let data: Data
             do {
-                data = try await self.controlHTTP.request("POST", path, body: body)
+                var headers: [String: String] = [:]
+                if let device = self.automaticDevice {
+                    guard self.controlOrigin.scheme == "https" else { throw RouteError(.unauthenticated) }
+                    headers["X-Talos-Device-Proof"] = try await device.accessProof(
+                        computerID: self.computerID, deviceID: deviceKeyID, token: self.credential.token
+                    )
+                    try self.ensureSameScope(startGen)
+                }
+                data = try await self.controlHTTP.request("POST", path, body: body, headers: headers)
             } catch let error as ServiceError {
                 throw self.mapControlError(error)
             }
@@ -1056,6 +1082,9 @@ public actor ComputerConnectionManager {
                 throw RouteError(.malformedDiscovery)
             }
             try decoded.validate(expectedComputerID: self.computerID)
+            if self.automaticDevice != nil, decoded.expiresAt <= self.clock.nowUnixSeconds {
+                throw RouteError(.malformedDiscovery)
+            }
             guard case .routeAware(_, let provider, _, _) = self.negotiatedMode,
                   decoded.publicForwarder.provider == provider else {
                 throw RouteError(.conflictingRouteMode)
@@ -1122,12 +1151,15 @@ public actor ComputerConnectionManager {
         let task = Task<CreateRouteSessionResponse, Error> {
             let challenge: RouteSessionChallengeResponse
             do {
+                let verifier: any RoutePlatformProvider = try self.automaticDevice?.pinned(
+                    to: descriptor, resolve: resolved
+                ) ?? self.platform
                 if useProbeBudget {
                     challenge = try await self.runDirectChallengeWithBudget(
-                        descriptor: descriptor, startGen: startGen
+                        descriptor: descriptor, verifier: verifier, startGen: startGen
                     )
                 } else {
-                    challenge = try await self.runChallenge(descriptor: descriptor, startGen: startGen)
+                    challenge = try await self.runChallenge(descriptor: descriptor, verifier: verifier, startGen: startGen)
                 }
             } catch let routeError as RouteError {
                 // Scope cancellation / revocation / network invalidation must NEVER fall back to public.
@@ -1199,14 +1231,14 @@ public actor ComputerConnectionManager {
     }
 
     private func runDirectChallengeWithBudget(
-        descriptor: RouteEndpointDescriptor,
+        descriptor: RouteEndpointDescriptor, verifier: any RoutePlatformProvider,
         startGen: UInt64
     ) async throws -> RouteSessionChallengeResponse {
         let budgetMs = coldProbeBudgetMs
         let clockRef = clock
         return try await withThrowingTaskGroup(of: RouteSessionChallengeResponse.self) { group in
             group.addTask {
-                try await self.runChallenge(descriptor: descriptor, startGen: startGen)
+                try await self.runChallenge(descriptor: descriptor, verifier: verifier, startGen: startGen)
             }
             group.addTask {
                 try await clockRef.sleep(milliseconds: budgetMs)
@@ -1221,13 +1253,13 @@ public actor ComputerConnectionManager {
     }
 
     private func runChallenge(
-        descriptor: RouteEndpointDescriptor, startGen: UInt64
+        descriptor: RouteEndpointDescriptor, verifier: any RoutePlatformProvider, startGen: UInt64
     ) async throws -> RouteSessionChallengeResponse {
         guard let origin = descriptor.origin, let hostKeyRef = descriptor.hostKeyRef else {
             throw RouteError(.malformedDiscovery, routeKind: descriptor.kind)
         }
         try RouteOriginValidator.validateHTTPSOrigin(origin, kind: descriptor.kind)
-        if let signer = platform as? any ComputerRequestPlatform,
+        if let signer = verifier as? any ComputerRequestPlatform,
            !signer.trustsHost(computerID: computerID, origin: origin, keyRef: hostKeyRef, kind: descriptor.kind) {
             throw RouteError(.originOrPeerMismatch, routeKind: descriptor.kind)
         }
@@ -1269,7 +1301,7 @@ public actor ComputerConnectionManager {
             throw RouteError(.hostProofInvalid, routeKind: descriptor.kind)
         }
 
-        let verified = try await platform.verifyHostProof(
+        let verified = try await verifier.verifyHostProof(
             challenge,
             routeKind: descriptor.kind,
             expectedOrigin: origin,
@@ -1573,6 +1605,7 @@ public actor ComputerConnectionManager {
             bindingRevision: descriptor.revision,
             hostIncarnation: descriptor.hostIncarnation,
             authorityEpoch: resolved.authorityEpoch,
+            hostKeyRef: descriptor.hostKeyRef, routeID: descriptor.routeId,
             networkGeneration: networkGeneration
         )
     }
@@ -1659,12 +1692,12 @@ public actor ComputerConnectionManager {
 
     @discardableResult
     private func ensureActiveScope() throws -> UInt64 {
-        guard !loggedOut else { throw RouteError(.accessRevoked) }
+        guard !loggedOut, automaticDevice?.isCurrent() != false else { throw RouteError(.accessRevoked) }
         return scopeGeneration
     }
 
     private func ensureSameScope(_ expected: UInt64) throws {
-        guard !loggedOut, scopeGeneration == expected else {
+        guard try ensureActiveScope() == expected else {
             throw RouteError(.accessRevoked)
         }
     }

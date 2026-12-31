@@ -126,6 +126,25 @@ internal class Transport(
             ).single().data,
         )
 
+    suspend fun revokeDevice(deviceKeyId: String) {
+        if (nodeId != null || credential == null || deviceKeyId.length > 80 ||
+            !deviceKeyId.matches(Regex("ed25519-pub:[A-Za-z0-9_-]+"))
+        ) {
+            fail(INVALID_REQUEST)
+        }
+        val path = "v1/connections/devices/${segment(deviceKeyId)}"
+        val result = unwrap(request(path, method = "DELETE").single().data)
+        if (result["revoked"] != JsonPrimitive(true)) fail()
+    }
+
+    suspend fun resolveComputer(computerId: String, body: JsonObject, device: RouteDevice?): JsonObject {
+        val headers = if (device != null) {
+            if (!origin.isHttps || nodeId != null || credential == null) fail(INVALID_REQUEST)
+            mapOf("X-Talos-Device-Proof" to device.accessProof(computerId, credential.token))
+        } else emptyMap()
+        return post("v1/computers/${segment(computerId)}/resolve", body, extraHeaders = headers)
+    }
+
     suspend fun demand(
         path: String,
         body: JsonObject?,

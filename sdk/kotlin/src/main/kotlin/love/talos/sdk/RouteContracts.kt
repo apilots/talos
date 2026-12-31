@@ -286,6 +286,7 @@ internal data class ResolveComputerRouteResponse(
     val direct: RouteEndpointDescriptor? = null,
     val resolvedAt: Long,
     val expiresAt: Long,
+    val hostVerificationKey: String? = null,
 ) {
     fun validate(expectedComputerId: String, allowLoopbackForTesting: Boolean = false) {
         if (computerId != expectedComputerId || authorityEpoch.isBlank() || deploymentRevision <= 0) {

@@ -250,7 +250,9 @@ public struct HTTPClient: Sendable {
         }
         for (field, value) in headers {
             let lower = field.lowercased()
-            guard (lower == "idempotency-key" || lower == "x-talos-route-fallback" || lower == "x-talos-device-key"),
+            guard (lower == "idempotency-key" || lower == "x-talos-route-fallback" || lower == "x-talos-device-key"
+                   || (lower == "x-talos-device-proof" && method == "POST" && actor != nil && nodeID == nil
+                       && path.hasPrefix("/v1/computers/") && path.hasSuffix("/resolve"))),
                   Self.safeHeader(value) else {
                 throw ServiceError.invalidRequest
             }

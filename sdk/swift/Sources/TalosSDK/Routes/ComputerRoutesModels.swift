@@ -334,6 +334,7 @@ public struct ResolveComputerRouteResponse: Codable, Sendable, Equatable {
     public let authorityEpoch: String
     public let deploymentRevision: UInt64
     public let publicForwarder: PublicRouteState
+    public let hostVerificationKey: String?
     public let direct: RouteEndpointDescriptor?
     public let resolvedAt: Int64
     public let expiresAt: Int64
@@ -341,12 +342,13 @@ public struct ResolveComputerRouteResponse: Codable, Sendable, Equatable {
     public init(
         computerId: String, authorityEpoch: String, deploymentRevision: UInt64,
         publicForwarder: PublicRouteState, direct: RouteEndpointDescriptor? = nil,
-        resolvedAt: Int64, expiresAt: Int64
+        resolvedAt: Int64, expiresAt: Int64, hostVerificationKey: String? = nil
     ) {
         self.computerId = computerId
         self.authorityEpoch = authorityEpoch
         self.deploymentRevision = deploymentRevision
         self.publicForwarder = publicForwarder
+        self.hostVerificationKey = hostVerificationKey
         self.direct = direct
         self.resolvedAt = resolvedAt
         self.expiresAt = expiresAt
