@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::sync::Arc;
 use talos_app_protocol::jsonrpc::{JsonRpcRequest, RequestId};
-use talos_app_protocol::requests::ActorCredentials;
+use talos_app_protocol::requests::{ActorCredentials, ClientRequestParams};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::oneshot;
@@ -222,27 +222,12 @@ impl AppServerClient {
                 "Invalid Gateway token.",
             ));
         }
-        let loopback = crate::connection::validate_origin(&origin)?;
-        let mut client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
-        if computer_id.is_none() {
-            client = client.connect_timeout(std::time::Duration::from_secs(5));
-            if loopback {
-                client = client.no_proxy();
-            }
-            if trusted_ca_pem.is_some() {
-                client = client.use_rustls_tls().tls_built_in_root_certs(false);
-            }
-        }
-        if let Some(pem) = trusted_ca_pem {
-            for certificate in reqwest::Certificate::from_pem_bundle(pem).map_err(http_error)? {
-                client = client.add_root_certificate(certificate);
-            }
-        }
+        let client = gateway_http_client(&origin, trusted_ca_pem, computer_id.is_none())?;
         let (_events_tx, events) = tokio::sync::mpsc::channel(1);
         let (_notifications_tx, notifications) = tokio::sync::mpsc::channel(1);
         Ok(Self {
             computer_http: Some(super::ComputerHttpTransport {
-                client: client.build().map_err(http_error)?,
+                client,
                 origin,
                 auth_mode,
                 computer_id,
@@ -262,6 +247,30 @@ impl AppServerClient {
             use_cloud_session_cache: false,
         })
     }
+}
+
+pub(super) fn gateway_http_client(
+    origin: &reqwest::Url,
+    trusted_ca_pem: Option<&[u8]>,
+    direct: bool,
+) -> TalosResult<reqwest::Client> {
+    let loopback = crate::connection::validate_origin(origin)?;
+    let mut client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+    if direct {
+        client = client.connect_timeout(std::time::Duration::from_secs(5));
+        if loopback {
+            client = client.no_proxy();
+        }
+        if trusted_ca_pem.is_some() {
+            client = client.use_rustls_tls().tls_built_in_root_certs(false);
+        }
+    }
+    if let Some(pem) = trusted_ca_pem {
+        for certificate in reqwest::Certificate::from_pem_bundle(pem).map_err(http_error)? {
+            client = client.add_root_certificate(certificate);
+        }
+    }
+    client.build().map_err(http_error)
 }
 
 impl super::ComputerHttpTransport {
@@ -284,20 +293,22 @@ impl super::ComputerHttpTransport {
     }
 
     /// Only the central account endpoint may establish a fresh Server's cached identity.
-    /// Retry the same replayable request once; Computer scope never enters bootstrap.
+    /// Retry GET once. A rejected mutation is always returned to its caller.
     pub(super) async fn send_authorized(
         &self,
         request: reqwest::RequestBuilder,
     ) -> TalosResult<reqwest::Response> {
-        let retry = request
-            .try_clone()
-            .ok_or_else(|| TalosError::internal("Product request body is not replayable."))?;
-        let response = request.send().await.map_err(http_error)?;
-        if self.auth_mode != super::HttpAuthMode::ExplicitUser
-            || response.status() != reqwest::StatusCode::UNAUTHORIZED
-        {
+        let request = request.build().map_err(http_error)?;
+        let retry = (self.auth_mode == super::HttpAuthMode::ExplicitUser
+            && request.method() == reqwest::Method::GET
+            && request.url().path() != "/v1/user")
+            .then(|| request.try_clone())
+            .flatten();
+        let response = self.client.execute(request).await.map_err(http_error)?;
+        let Some(retry) = retry.filter(|_| response.status() == reqwest::StatusCode::UNAUTHORIZED)
+        else {
             return Ok(response);
-        }
+        };
         drop(response);
         let bootstrap = self
             .client
@@ -324,37 +335,61 @@ impl super::ComputerHttpTransport {
                 "Talos Server requires an active signed-in account.",
             ));
         }
-        retry.send().await.map_err(http_error)
+        self.client.execute(retry).await.map_err(http_error)
     }
 
     async fn request<P: serde::Serialize>(&self, method: &str, params: P) -> TalosResult<Value> {
-        use talos_app_protocol::requests::ClientRequestParams;
-
         let system = self.auth_mode == super::HttpAuthMode::LocalSystem;
         let params = serde_json::to_value(params).map_err(http_error)?;
         let mut request = talos_app_protocol::requests::ClientRequest::decode(method, Some(params))
             .map_err(super::response::map_app_server_error)?;
+        if !system {
+            if let Some(login) =
+                super::login::login_request(&self.client, &self.origin, &request.params)?
+            {
+                return super::login::send_login(login).await;
+            }
+            if let Some(central) = self.central_request(&request.params)? {
+                let response = self
+                    .send_authorized(
+                        central
+                            .bearer_auth(&self.access_token)
+                            .timeout(APP_SERVER_REQUEST_TIMEOUT),
+                    )
+                    .await?;
+                return Self::decode_response(response).await;
+            }
+        }
         if let Some(id) = &self.computer_id {
             self.require_user_auth()?;
             request.params.bind_computer_target(id)?;
         }
-        let (path, body) = match &request.params {
-            ClientRequestParams::GitWorktreeManage(params) if system => (
-                "v1/git/worktree/manage",
-                serde_json::to_value(params).map_err(http_error)?,
-            ),
-            _ if system => return Err(TalosError::authorization_denied()),
-            ClientRequestParams::DesktopOpen(params) => (
-                "v1/desktop/open",
-                serde_json::to_value(params).map_err(http_error)?,
-            ),
-            params => (
-                "v1/app/request",
-                serde_json::to_value(params).map_err(http_error)?,
-            ),
+        let post = |path| {
+            self.origin
+                .join(path)
+                .map(|url| self.client.post(url))
+                .map_err(http_error)
         };
-        let url = self.origin.join(path).map_err(http_error)?;
-        let mut outgoing = self.authorized(self.client.post(url));
+        let outgoing = match &request.params {
+            ClientRequestParams::GitWorktreeManage(params) if system => {
+                post("v1/git/worktree/manage")?.json(params)
+            }
+            _ if system => return Err(TalosError::authorization_denied()),
+            ClientRequestParams::DesktopOpen(params) => post("v1/desktop/open")?.json(params),
+            params => post("v1/app/request")?.json(params),
+        };
+        let mut outgoing = self.authorized(outgoing);
+        let idempotency_key = match &request.params {
+            ClientRequestParams::TurnStart(start) => start.client_request_id.clone(),
+            ClientRequestParams::TurnRetry(retry) => Some(format!(
+                "retry_{}_{}",
+                retry.client_message_id, retry.retry_of_message_id
+            )),
+            _ => None,
+        };
+        if let Some(key) = idempotency_key {
+            outgoing = outgoing.header("Idempotency-Key", key);
+        }
         // Only an explicit typed target selects a Computer on a direct Gateway.
         // A Session-only operation keeps its persisted binding.
         let target = request
@@ -370,7 +405,7 @@ impl super::ComputerHttpTransport {
             outgoing = outgoing.header("x-talos-file-transfer", "true");
         }
         let response = self
-            .send_authorized(outgoing.json(&body).timeout(
+            .send_authorized(outgoing.timeout(
                 if method.starts_with("plugin/") || self.computer_id.is_some() || target.is_some() {
                     APP_SERVER_PLUGIN_REQUEST_TIMEOUT
                 } else {
@@ -378,17 +413,53 @@ impl super::ComputerHttpTransport {
                 },
             ))
             .await?;
-        let status = response.status();
-        let body = response.json::<Value>().await.map_err(http_error)?;
-        let result = super::response::decode_api_response(body);
-        if status.is_success() || result.is_err() {
-            result
-        } else {
-            Err(TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "Talos Server rejected the product request.",
-            ))
-        }
+        Self::decode_response(response).await
+    }
+
+    /// Account and computer registry operations always terminate at the Server.
+    fn central_request(
+        &self,
+        params: &ClientRequestParams,
+    ) -> TalosResult<Option<reqwest::RequestBuilder>> {
+        use ClientRequestParams as P;
+        let url = |path| self.origin.join(path).map_err(http_error);
+        let computer = |id: &str, suffix: Option<&str>| {
+            if id.trim().is_empty() || matches!(id, "." | "..") || id.contains(['/', '\\']) {
+                return Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "Invalid Computer ID.",
+                ));
+            }
+            let mut target = url("v1/computers")?;
+            target
+                .path_segments_mut()
+                .map_err(|_| {
+                    TalosError::new(ErrorCode::InvalidRequest, "Expected a Gateway origin.")
+                })?
+                .push(id)
+                .extend(suffix);
+            Ok(target)
+        };
+        let client = &self.client;
+        Ok(Some(match params {
+            P::AuthLogout(_) => client.post(url("v1/auth/logout")?),
+            P::UserCurrent(_) => client.get(url("v1/user")?),
+            P::ComputerLocal(_) => client.get(url("v1/computers/local")?),
+            P::ComputerList(req) => client.get(url("v1/computers")?).query(req),
+            P::ComputerCreate(req) => client.post(url("v1/computers")?).json(req),
+            P::ComputerRead(req) => client.get(computer(&req.node_id, None)?),
+            P::ComputerDelete(req) => client.delete(computer(&req.node_id, None)?),
+            P::ComputerRename(req) => client
+                .patch(computer(&req.node_id, Some("name"))?)
+                .json(req),
+            P::ComputerSetStatus(req) => client
+                .put(computer(&req.node_id, Some("status"))?)
+                .json(req),
+            P::ComputerRotateCredential(req) => client
+                .post(computer(&req.node_id, Some("credential"))?)
+                .json(req),
+            _ => return Ok(None),
+        }))
     }
 
     pub(super) async fn publish_artifact(
@@ -405,7 +476,7 @@ impl super::ComputerHttpTransport {
             .body(body)
             .timeout(APP_SERVER_PLUGIN_REQUEST_TIMEOUT);
         let response = self.send_authorized(outgoing).await?;
-        Self::decode_transfer(response).await
+        Self::decode_response(response).await
     }
 
     pub(super) async fn list_artifacts(
@@ -444,7 +515,7 @@ impl super::ComputerHttpTransport {
                     .timeout(APP_SERVER_REQUEST_TIMEOUT),
             )
             .await?;
-        Self::decode_transfer(response).await
+        Self::decode_response(response).await
     }
 
     pub(super) async fn read_file_content(
@@ -473,10 +544,12 @@ impl super::ComputerHttpTransport {
                     .timeout(APP_SERVER_PLUGIN_REQUEST_TIMEOUT),
             )
             .await?;
-        Self::decode_transfer(response).await
+        Self::decode_response(response).await
     }
 
-    async fn decode_transfer<T: DeserializeOwned>(response: reqwest::Response) -> TalosResult<T> {
+    pub(super) async fn decode_response<T: DeserializeOwned>(
+        response: reqwest::Response,
+    ) -> TalosResult<T> {
         let status = response.status();
         let data = super::response::decode_api_response(
             response.json::<Value>().await.map_err(http_error)?,
@@ -484,7 +557,7 @@ impl super::ComputerHttpTransport {
         if !status.is_success() {
             return Err(TalosError::new(
                 ErrorCode::ServiceUnavailable,
-                "File transfer unavailable.",
+                "Talos Server rejected the product request.",
             ));
         }
         serde_json::from_value(data).map_err(http_error)

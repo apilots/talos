@@ -67,7 +67,18 @@ export interface TalosClientOptions {
   capabilities?: AppProtocol.ServerCapabilities;
 }
 
+export interface GatewayHealth {
+  status: string;
+  service: string;
+  timestamp: string;
+  auth_enabled: boolean;
+  cloud_auth_url: string | null;
+}
+
+type DispatchMethod = Extract<keyof GatewayRpcMethodMap, "config/delete" | `swarm/${string}`>;
+
 export class TalosClient {
+  private streamLifetime = new AbortController();
   private cachedCapabilities?: AppProtocol.ServerCapabilities;
   private capabilitiesInFlight?: Promise<AppProtocol.ServerCapabilities | null>;
 
@@ -117,9 +128,19 @@ export class TalosClient {
     return `${this.baseUrl.replace(/\/$/, "")}${path}`;
   }
 
-  private withComputer<T extends object>(request: T): T & { nodeId?: string | null } {
+  private withComputer<T extends object>(request: T, injectNodeId = true): T {
     if (!this.computerId) return request;
-    return { ...request, nodeId: (request as { nodeId?: string | null }).nodeId ?? this.computerId };
+    const { nodeId, computerId, agentRef } = request as {
+      nodeId?: string | null;
+      computerId?: string;
+      agentRef?: AppProtocol.AgentRef;
+    };
+    for (const target of [nodeId, computerId, agentRef?.nodeId]) {
+      if (target != null && target !== this.computerId) {
+        throw new Error("Request target differs from the selected Computer.");
+      }
+    }
+    return injectNodeId ? { ...request, nodeId: this.computerId } : request;
   }
 
   private urlWithQuery<T extends object>(path: string, query?: T) {
@@ -173,9 +194,8 @@ export class TalosClient {
     signal?: AbortSignal,
   ): Promise<GatewayRpcMethodMap[M]["result"]> => {
     const [verb, template, mode, scope = "none"] = GATEWAY_HTTP_ROUTES[method];
-    const scopeKind = scope as "none" | "computer" | "root";
-    const client = scopeKind === "root" ? (this.routeRoot ?? this) : this;
-    const payload = (params ?? {}) as Record<string, unknown>;
+    const client = scope === "root" ? (this.routeRoot ?? this) : this;
+    const payload = client.withComputer((params ?? {}) as Record<string, unknown>, scope === "computer");
     const pathKeys = new Set<string>();
     const path = template.replace(/\{([^}]+)\}/g, (_match, expr: string) => {
       const parts = expr.split(".");
@@ -187,16 +207,14 @@ export class TalosClient {
     const stripPath = () => Object.fromEntries(
       Object.entries(payload).filter(([key]) => !pathKeys.has(key)),
     );
-    const scoped = <T extends object>(value: T) =>
-      scope === "computer" ? client.withComputer(value) : value;
 
     if (mode === "none") {
       return client.httpRequest(verb, client.url(path), signal);
     }
     if (mode === "query" || mode === "queryRest") {
-      return client.httpRequest(verb, client.urlWithQuery(path, scoped(mode === "queryRest" ? stripPath() : payload)), signal);
+      return client.httpRequest(verb, client.urlWithQuery(path, mode === "queryRest" ? stripPath() : payload), signal);
     }
-    const body = scoped(mode === "jsonRest" ? stripPath() : payload);
+    const body = mode === "jsonRest" ? stripPath() : payload;
     return client.jsonRequest(verb, path, body, signal);
   };
 
@@ -212,6 +230,9 @@ export class TalosClient {
       this.httpCall("trajectory/readPayload", request, signal),
   });
 
+  health = (): Promise<GatewayHealth> =>
+    (this.routeRoot ?? this).http.request(this.url("/health"), { responseType: "json" });
+
   capabilities = {
     read: async (): Promise<AppProtocol.ServerCapabilities> => {
       const root = this.routeRoot ?? this;
@@ -221,8 +242,28 @@ export class TalosClient {
     },
   };
 
+  private loginRequest<T>(method: "GET" | "POST", path: string, request: object): Promise<T> {
+    const url = method === "GET" ? this.urlWithQuery(path, request) : this.url(path);
+    return (this.routeRoot ?? this).http.request<T>(url, {
+      method, anonymous: true, body: method === "POST" ? JSON.stringify(request) : undefined,
+    });
+  }
+
   auth = {
+    login: {
+      start: (request: AppProtocol.CloudLoginStartRequest): Promise<AppProtocol.CloudLoginStartResponse> =>
+        this.loginRequest("POST", "/v1/auth/login/start", request),
+      status: (request: AppProtocol.CloudLoginStatusRequest): Promise<AppProtocol.CloudLoginStatusResponse> =>
+        this.loginRequest("GET", "/v1/auth/login/status", request),
+      cancel: (request: AppProtocol.CloudLoginCancelRequest): Promise<AppProtocol.CloudLoginCancelResponse> =>
+        this.loginRequest("POST", "/v1/auth/login/cancel", request),
+    },
+    mcpOauthCallbackUrl: (query: { state: string; iss?: string } & ({ code: string } | { error: string })) =>
+      this.urlWithQuery("/v1/mcp/oauth/callback", query),
     logout: async (): Promise<void> => {
+      const root = this.routeRoot ?? this;
+      root.streamLifetime.abort();
+      root.streamLifetime = new AbortController();
       await this.httpCall("auth/logout", {});
     },
   };
@@ -247,6 +288,8 @@ export class TalosClient {
 
   config = {
     reload: (target: { nodeId?: string } = {}) => this.httpCall("config/reload", target),
+    delete: (path: AppProtocol.ConfigPath, target: { nodeId?: string } = {}): Promise<AppProtocol.ConfigDeleteResponse> =>
+      this.appRequest("config/delete", { path, ...target }),
     get: (path: AppProtocol.ConfigPath = "llm", target: { nodeId?: string } = {}): Promise<AppProtocol.ConfigResponse> =>
       this.getQueryJson(`/v1/config/${path}`, this.withComputer(target)),
     update: (value: AppProtocol.ConfigValue, target: { nodeId?: string } = {}): Promise<AppProtocol.ConfigResponse> =>
@@ -401,9 +444,7 @@ export class TalosClient {
       }, options);
     },
     read: ({ agentRef }: AppProtocol.AgentReadRequest): Promise<AppProtocol.AgentInfo> =>
-      this.getQueryJson(`/v1/agents/${encodeURIComponent(agentRef.agentId)}`, {
-        nodeId: agentRef.nodeId,
-      }),
+      this.getQueryJson(`/v1/agents/${encodeURIComponent(agentRef.agentId)}`, this.withComputer({ nodeId: agentRef.nodeId })),
   };
 
   computers = {
@@ -442,27 +483,40 @@ export class TalosClient {
 
   files = {
     ...createFileHttpRpc(this.httpCall),
-    preview: createFilePreviewClient({
-      prepare: (request: AppProtocol.FilePreviewPrepareRequest) =>
-        this.http.request<AppProtocol.FilePreviewDescriptor>(this.url("/v1/file-previews"), {
-          method: "POST",
-          body: JSON.stringify({
-            ...request,
-            source: request.source.kind === "file" ? this.withComputer(request.source) : request.source,
+    preview: createFilePreviewClient(
+      {
+        prepare: (request: AppProtocol.FilePreviewPrepareRequest) =>
+          this.http.request<AppProtocol.FilePreviewDescriptor>(this.url("/v1/file-previews"), {
+            method: "POST",
+            body: JSON.stringify({
+              ...request,
+              source: request.source.kind === "file" ? this.withComputer(request.source) : request.source,
+            }),
           }),
-        }),
-      read: (request: AppProtocol.FilePreviewReadRequest) =>
-        this.http.request<AppProtocol.FilePreviewContent>(this.url("/v1/file-previews/read"), {
-          method: "POST",
-          body: JSON.stringify(request),
-        }),
-      close: (request: AppProtocol.FilePreviewCloseRequest, signal?: AbortSignal) =>
-        this.http.request<AppProtocol.FilePreviewCloseResponse>(this.url("/v1/file-previews/close"), {
-          method: "POST",
-          body: JSON.stringify(request),
+        read: (request: AppProtocol.FilePreviewReadRequest, signal?: AbortSignal) =>
+          this.http.request<AppProtocol.FilePreviewContent>(this.url("/v1/file-previews/read"), {
+            method: "POST",
+            body: JSON.stringify(request),
+            signal,
+          }),
+        close: (request: AppProtocol.FilePreviewCloseRequest, signal?: AbortSignal) =>
+          this.http.request<AppProtocol.FilePreviewCloseResponse>(this.url("/v1/file-previews/close"), {
+            method: "POST",
+            body: JSON.stringify(request),
+            signal,
+          }),
+      },
+      (preview, path) => `${preview.resourceBaseUrl ?? this.url(`/v1/file-previews/resources/${encodeURIComponent(preview.previewId)}/`)}${path.split("/").map(encodeURIComponent).join("/")}`,
+      (parts, offset, end, signal) => {
+        // Never forward Server credentials to a descriptor-provided media origin.
+        const path = parts.map(encodeURIComponent).join("/");
+        return this.http.request<Uint8Array>(this.url(`/v1/file-previews/resources/${path}`), {
+          headers: { Range: `bytes=${offset}-${end}` },
+          responseType: "partialBytes",
           signal,
-        }),
-    }, (preview, path) => `${preview.resourceBaseUrl ?? this.url(`/v1/file-previews/resources/${encodeURIComponent(preview.previewId)}/`)}${path.split("/").map(encodeURIComponent).join("/")}`),
+        });
+      },
+    ),
 
     upload: (
       request: AppProtocol.FileUploadRequest,
@@ -497,7 +551,15 @@ export class TalosClient {
       this.getJson<AppProtocol.FileContentResponse>(`/v1/files/${encodeURIComponent(request.fileId)}/content`).then(decodeFileContent),
   };
 
-  swarm = createSwarmClient((method, params) => this.jsonRequest("POST", "/v1/app/request", { method, params }));
+  appRequest = <M extends DispatchMethod>(
+    method: M,
+    params: GatewayRpcMethodMap[M]["params"],
+  ): Promise<GatewayRpcMethodMap[M]["result"]> =>
+    this.jsonRequest("POST", "/v1/app/request", {
+      method, params: method === "config/delete" ? this.withComputer(params) : params,
+    });
+
+  swarm = createSwarmClient(this.appRequest);
 
   artifacts = {
     publish: (
@@ -633,16 +695,18 @@ export class TalosClient {
         query.set("close_on_terminal", String(options.closeOnTerminal));
       }
       const serializedQuery = query.toString();
+      const lifetime = (this.routeRoot ?? this).streamLifetime.signal;
+      const streamSignal = signal ? AbortSignal.any([signal, lifetime]) : lifetime;
       return this.streamAdapter.stream(
         this.url(`/v1/sessions/${sessionId}/events${serializedQuery ? `?${serializedQuery}` : ""}`),
         {
           method: "GET",
           headers: { Accept: "text/event-stream" },
-          signal,
+          signal: streamSignal,
           onOpen: options?.onOpen,
         },
         (data, event) => {
-          if (data === "[DONE]") return;
+          if (streamSignal.aborted || data === "[DONE]") return;
           const payload = parseTalosJson(data);
           if (event === "session/activeTurnChanged") {
             options?.onActiveTurnChanged?.(payload as AppProtocol.SessionActiveTurnChangedNotification);

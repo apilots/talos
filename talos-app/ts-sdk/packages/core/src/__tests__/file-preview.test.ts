@@ -26,6 +26,10 @@ it("adapts identical DTOs to HTTP and app-server without reconstructing source s
   await http.files.preview.prepare(params); await rpc.files.preview.prepare(params);
   expect(request).toHaveBeenNthCalledWith(1, "https://talos.example/v1/file-previews", { method: "POST", body: JSON.stringify(params) });
   expect(request).toHaveBeenNthCalledWith(2, "file/preview/prepare", params);
+  const range = { previewId: "p", resourcePath: descriptor.entryPath, offset: 7, limit: 3 };
+  request.mockResolvedValueOnce({ metadata: descriptor.metadata, offset: 7, dataBase64: "QUJD" });
+  expect(await rpc.files.preview.readResource(range)).toEqual(new Uint8Array([65, 66, 67]));
+  expect(request).toHaveBeenLastCalledWith("file/preview/read", range);
   expect(http.files.preview.resourceUrl({ ...descriptor, resourceBaseUrl: "https://p.preview.example/" }, "assets/a b.png")).toBe("https://p.preview.example/assets/a%20b.png");
 });
 

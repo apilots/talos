@@ -4,26 +4,30 @@ import type { FilePreviewPrepareRequest, FilePreviewDescriptor, FilePreviewReadR
 
 export interface FilePreviewTransport {
   prepare(request: FilePreviewPrepareRequest): Promise<FilePreviewDescriptor>;
-  read(request: FilePreviewReadRequest): Promise<FilePreviewContent>;
+  read(request: FilePreviewReadRequest, signal?: AbortSignal): Promise<FilePreviewContent>;
   close(request: FilePreviewCloseRequest, signal?: AbortSignal): Promise<FilePreviewCloseResponse>;
 }
 
 /** A single-use byte stream with current source metadata. */
 export interface FilePreviewStream { metadata: FilePreviewMetadata; chunks: AsyncIterable<Uint8Array> }
 
-/** Shared resource operations; shells supply only their resource URL adapter. */
-export function createFilePreviewClient(transport: FilePreviewTransport, resourceUrl: (preview: FilePreviewDescriptor, path: string) => string) {
-  const readBytes = async (request: FilePreviewReadRequest) => {
-    const part = await transport.read(request);
+/** Native transports use preview RPC. HTTP can read the same range as binary data. */
+export function createFilePreviewClient(
+  transport: FilePreviewTransport,
+  resourceUrl: (preview: FilePreviewDescriptor, path: string) => string,
+  readRange?: (parts: string[], offset: number, end: number, signal?: AbortSignal) => Promise<Uint8Array>,
+) {
+  const readBytes = async (request: FilePreviewReadRequest, signal?: AbortSignal) => {
+    const part = await transport.read(request, signal);
     const data = decodeFileBytes(part.dataBase64);
     if (part.offset !== request.offset || data.byteLength > request.limit || (request.limit > 0 && request.offset < part.metadata.sizeBytes && data.byteLength === 0)) throw new Error("Preview content changed during the read.");
     return { metadata: part.metadata, offset: part.offset, data };
   };
-  const stream = async (preview: Pick<FilePreviewDescriptor, "previewId" | "entryPath">, path = preview.entryPath): Promise<FilePreviewStream> => {
-    const metadata = (await readBytes({ previewId: preview.previewId, resourcePath: path, offset: 0, limit: 0 })).metadata;
+  const stream = async (preview: Pick<FilePreviewDescriptor, "previewId" | "entryPath">, path = preview.entryPath, signal?: AbortSignal): Promise<FilePreviewStream> => {
+    const metadata = (await readBytes({ previewId: preview.previewId, resourcePath: path, offset: 0, limit: 0 }, signal)).metadata;
     async function* chunks() {
       for (let offset = 0; offset < metadata.sizeBytes;) {
-        const part = await readBytes({ previewId: preview.previewId, resourcePath: path, offset, limit: Math.min(1024 * 1024, metadata.sizeBytes - offset) });
+        const part = await readBytes({ previewId: preview.previewId, resourcePath: path, offset, limit: Math.min(1024 * 1024, metadata.sizeBytes - offset) }, signal);
         if (part.metadata.sizeBytes !== metadata.sizeBytes) throw new Error("Preview content changed during the read.");
         offset += part.data.byteLength;
         yield part.data;
@@ -34,11 +38,28 @@ export function createFilePreviewClient(transport: FilePreviewTransport, resourc
   return {
     ...transport,
     readBytes,
+    async readResource(request: FilePreviewReadRequest, signal?: AbortSignal) {
+      const { previewId, resourcePath, offset, limit } = request;
+      const parts = [previewId, ...resourcePath.split("/")];
+      if (parts.some(part => !part || part === "." || part === ".." || /[\\/]/.test(part))) {
+        throw new Error("Invalid preview resource path.");
+      }
+      const end = offset + limit - 1;
+      if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || !Number.isSafeInteger(end)) {
+        throw new Error("Invalid preview byte range.");
+      }
+      if (readRange) return readRange(parts, offset, end, signal);
+      const { data, metadata } = await readBytes(request, signal);
+      if (offset >= metadata.sizeBytes || data.byteLength !== Math.min(limit, metadata.sizeBytes - offset)) {
+        throw new Error("Incomplete preview response.");
+      }
+      return data;
+    },
     stream,
     resolvePath: resolvePreviewResourcePath,
     resourceUrl: (preview: FilePreviewDescriptor, path = preview.entryPath) => resourceUrl(preview, path),
-    async content(preview: Pick<FilePreviewDescriptor, "previewId" | "entryPath">, path = preview.entryPath): Promise<Uint8Array> {
-      const resource = await stream(preview, path);
+    async content(preview: Pick<FilePreviewDescriptor, "previewId" | "entryPath">, path = preview.entryPath, signal?: AbortSignal): Promise<Uint8Array> {
+      const resource = await stream(preview, path, signal);
       const bytes = new Uint8Array(resource.metadata.sizeBytes);
       let offset = 0;
       for await (const part of resource.chunks) { bytes.set(part, offset); offset += part.byteLength; }

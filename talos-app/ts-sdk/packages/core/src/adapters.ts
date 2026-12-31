@@ -20,6 +20,10 @@ export interface FileUploadOptions {
 }
 
 export interface HttpRequestOptions {
+  /** Omit account credentials and bypass signed-in session recovery. */
+  anonymous?: boolean;
+  /** Defaults to an enveloped Talos API response. */
+  responseType?: "json" | "partialBytes";
   method?: HttpMethod;
   body?: string | FormData;
   headers?: Record<string, string>;

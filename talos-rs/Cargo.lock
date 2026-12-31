@@ -6301,6 +6301,7 @@ dependencies = [
  "talos-types",
  "tempfile",
  "tokio",
+ "tokio-tungstenite 0.29.0",
  "uuid",
 ]
 

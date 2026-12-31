@@ -21,8 +21,7 @@ pub(super) fn artifact_publish_params(
     }
 }
 
-/// Encodes `POST /v1/artifacts` as a two-part `multipart/form-data` body (`metadata` + `file`)
-/// into a replayable `Bytes` buffer so explicit user requests can retry after 401 bootstrap.
+/// Encodes `POST /v1/artifacts` as a two-part `multipart/form-data` body (`metadata` + `file`).
 pub(super) fn encode_multipart_artifact(
     request: &ArtifactPublishRequest,
     data: &Bytes,

@@ -11,6 +11,7 @@ mod desktop;
 mod file_preview;
 mod gateway_client;
 mod git;
+mod inventory;
 mod subagents;
 mod swarm;
 mod user_action;
@@ -23,6 +24,7 @@ pub use gateway_client::{
     http_route_specs as gateway_http_route_specs, GatewayHttpRouteSpec,
 };
 pub use git::generate_typescript as generate_git_typescript;
+pub use inventory::generate_inventory_json;
 pub use subagents::generate_typescript as generate_subagents_typescript;
 pub use swarm::generate_typescript as generate_swarm_typescript;
 pub use user_action::generate_typescript as generate_user_action_typescript;

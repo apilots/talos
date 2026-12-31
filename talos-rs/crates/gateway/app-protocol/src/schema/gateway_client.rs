@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use ts_rs::TS;
 
 /// Generated HTTP REST binding metadata derived from `gateway_api_manifest!`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct GatewayHttpRouteSpec {
     pub wire: &'static str,
     pub verb: &'static str,
@@ -99,7 +99,9 @@ fn http_route_spec(
     wire: &str,
     target: &str,
 ) -> Option<(&'static str, String, &'static str, &'static str)> {
-    let scope = if matches!(target, "opt_node_id" | "req_node_id") {
+    let scope = if wire.starts_with("computer/") || matches!(wire, "auth/logout" | "user/current") {
+        "root"
+    } else if matches!(target, "opt_node_id" | "req_node_id") {
         "computer"
     } else {
         "none"
