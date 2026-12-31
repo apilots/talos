@@ -68,12 +68,36 @@ def plan(snapshot, date, sha, published):
     return version
 
 
-def eligible_version(snapshot, candidate=None):
+def releases():
+    rows = github("releases?per_page=100", "--paginate", "--jq",
+                  ".[] | {tag_name, target_commitish, prerelease, draft} | @json")
+    return [json.loads(line) for line in rows.splitlines()]
+
+
+def nightly_tags(published):
+    tags = (r["tag_name"] for r in published if not r["draft"] and r["prerelease"]
+            and NIGHTLY.fullmatch(r["tag_name"]))
+    return sorted(tags, key=version_key, reverse=True)
+
+
+def cleanup(published):
+    for tag in nightly_tags(published)[10:]:
+        subprocess.run(["gh", "release", "delete", tag, "--cleanup-tag", "--yes"], check=True)
+
+
+def release_notes(published, version, sha):
+    tags = nightly_tags(published)
+    if not tags:
+        return f"First Desktop Nightly from main at {sha}.\n"
+    return subprocess.check_output([
+        "bash", "scripts/generate-release-notes.sh", version, "--from", tags[0], "--to", sha,
+    ], text=True)
+
+
+def eligible_version(snapshot, candidate=None, published=None):
     sha = os.environ["GITHUB_SHA"]
     date = run_date(sha)
-    releases = github("releases?per_page=100", "--paginate",
-                      "--jq", ".[] | {tag_name, target_commitish, prerelease, draft} | @json")
-    version = plan(snapshot, date, sha, (json.loads(line) for line in releases.splitlines()))
+    version = plan(snapshot, date, sha, releases() if published is None else published)
     if candidate is not None and candidate != version:
         raise SystemExit("Nightly already published, superseded or inconsistent with the original plan")
     return version
@@ -114,10 +138,14 @@ if __name__ == "__main__":
     if sys.argv[1] == "plan":
         print(f"version={eligible_version(snapshot) or ''}")
     elif sys.argv[1] == "verify-publish":
-        eligible_version(snapshot, sys.argv[2])
+        published = releases()
+        eligible_version(snapshot, sys.argv[2], published)
+        Path("nightly-notes.md").write_text(release_notes(published, sys.argv[2], os.environ["GITHUB_SHA"]))
+    elif sys.argv[1] == "cleanup":
+        cleanup(releases())
     elif sys.argv[1] == "stamp":
         stamp(snapshot, sys.argv[2])
     elif sys.argv[1] == "manifest":
         manifest(Path("assets"), sys.argv[2], os.environ["GITHUB_SHA"])
     else:
-        raise SystemExit("Expected verify-publish, plan, stamp or manifest")
+        raise SystemExit("Expected verify-publish, cleanup, plan, stamp or manifest")
