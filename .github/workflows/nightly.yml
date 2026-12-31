@@ -134,4 +134,19 @@ jobs:
         run: |
           python3 .github/scripts/nightly.py verify-publish "$VERSION"
           gh release create "$VERSION" assets/* --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "Talos Desktop $VERSION" --notes "Experimental Desktop build from main at $GITHUB_SHA."
+            --title "Talos Desktop $VERSION" --notes-file nightly-notes.md
+
+  cleanup:
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Keep the latest 10 Nightly releases and tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/nightly.py cleanup

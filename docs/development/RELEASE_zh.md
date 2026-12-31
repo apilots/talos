@@ -38,6 +38,10 @@ chore(release): prepare v<version>
 不带 v 前缀。预发布包含 macOS ARM64、Linux amd64/arm64 桌面安装包和校验清单，
 不更新 GitHub Latest、Docker 和 R2。
 
+每次 Nightly 会按类别列出自上一版已发布 Nightly 以来的变更，并用提交 SHA
+链接到完整对比。每次发布成功后，独立任务按版本号保留最新的 10 个 Nightly，
+删除更早的 Nightly 预发布版及对应标签。Stable 和草稿不参与清理。
+
 ### 重试桌面端 Nightly
 
 在原运行中选择 **Re-run failed jobs** 或执行 `gh run rerun <run-id> --failed`。

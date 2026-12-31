@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import call, patch
 
-from nightly import SUFFIXES, eligible_version, manifest, plan, stamp
+from nightly import SUFFIXES, cleanup, eligible_version, manifest, plan, release_notes, stamp
 
 
 class NightlyTest(unittest.TestCase):
@@ -81,6 +81,10 @@ class NightlyTest(unittest.TestCase):
 
     def test_retry_downloads_all_platforms_from_the_same_run(self):
         workflow = Path(".github/workflows/nightly.yml").read_text()
+        workflow, cleanup_job = workflow.split("\n  cleanup:")
+        self.assertIn("needs: publish", cleanup_job)
+        self.assertIn("nightly.py cleanup", cleanup_job)
+        self.assertIn("--notes-file nightly-notes.md", workflow)
         build, publish = workflow.split("\n  publish:")
         self.assertIn("fail-fast: false", build)
         self.assertIn("name: nightly-${{ matrix.runner }}", build)
@@ -90,6 +94,51 @@ class NightlyTest(unittest.TestCase):
         self.assertIn("merge-multiple: true", publish)
         self.assertIn('nightly.py verify-publish "$VERSION"', publish)
         self.assertIn('--target "$GITHUB_SHA"', publish)
+
+    @patch.dict(os.environ, GITHUB_REPOSITORY="example/test")
+    @patch("nightly.github")
+    def test_notes_use_previous_nightly_and_permanent_compare_links(self, api):
+        old = dict(tag_name="0.1.9-nightly.20261219", draft=False, prerelease=True)
+        latest = dict(old, tag_name="0.1.10-nightly.20261220")
+        ignored = [dict(latest, tag_name="0.1.11-nightly.20261221", draft=True),
+                   dict(old, tag_name="v0.1.11", prerelease=False)]
+        self.assertIn("First Desktop Nightly", release_notes(ignored, "head"))
+        api.assert_not_called()
+        api.return_value = "\n".join(json.dumps(dict(base="base", commits=page)) for page in [
+            [dict(subject="feat(ui): add panel (#123)", sha="abc")],
+            [dict(subject="fix: repair panel", sha="def"), dict(subject="docs: explain", sha="ghi")]])
+        notes = release_notes([latest, old, *ignored], "head")
+        self.assertEqual(api.call_args.args[0], "compare/0.1.10-nightly.20261220...head?per_page=100")
+        self.assertIn("--paginate", api.call_args.args)
+        for text in ("## Features", "/pull/123", "## Bug Fixes", "/commit/def",
+                     "## Improvements", "/compare/base...head"):
+            self.assertIn(text, notes)
+
+        api.return_value = json.dumps(dict(base="base", commits=[
+            dict(subject="feat: small", sha="small"), dict(subject="界" * 30000, sha="huge")]))
+        notes = release_notes([latest], "head")
+        self.assertLess(len(notes.encode()), 61000)
+        self.assertIn("/commit/small", notes)
+        self.assertNotIn("界", notes)
+        self.assertNotIn("## Improvements", notes)
+        self.assertIn("/compare/base...head", notes)
+
+    @patch("nightly.subprocess.run")
+    def test_cleanup_keeps_ten_newest_nightlies_only(self, run):
+        def release(tag, **kwargs):
+            return dict(tag_name=tag, draft=kwargs.get("draft", False),
+                        prerelease=kwargs.get("prerelease", True))
+
+        published = [release(f"0.1.10-nightly.202612{day:02}") for day in range(1, 11)]
+        published.extend([release("v0.1.9", prerelease=False), release("v0.1.9-1"),
+                          release("0.1.9-nightly.20261130", draft=True),
+                          release("0.1.9-nightly.20261129", prerelease=False),
+                          release("0.1.9-beta.20261128")])
+        cleanup(published)
+        run.assert_not_called()
+        cleanup([*published, release("0.1.9-nightly.20261127")])
+        run.assert_called_once_with(["gh", "release", "delete", "0.1.9-nightly.20261127",
+                                     "--cleanup-tag", "--yes"], check=True)
 
     def test_manifest_requires_every_desktop_asset(self):
         version = "0.1.25-nightly.20261229"

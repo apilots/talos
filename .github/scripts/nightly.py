@@ -68,12 +68,74 @@ def plan(snapshot, date, sha, published):
     return version
 
 
-def eligible_version(snapshot, candidate=None):
+def releases():
+    rows = github("releases?per_page=100", "--paginate", "--jq",
+                  ".[] | {tag_name, target_commitish, prerelease, draft} | @json")
+    return [json.loads(line) for line in rows.splitlines()]
+
+
+def nightly_tags(published):
+    tags = (r["tag_name"] for r in published if not r["draft"] and r["prerelease"]
+            and NIGHTLY.fullmatch(r["tag_name"]))
+    return sorted(tags, key=version_key, reverse=True)
+
+
+def cleanup(published):
+    for tag in nightly_tags(published)[10:]:
+        subprocess.run(["gh", "release", "delete", tag, "--cleanup-tag", "--yes"], check=True)
+
+
+def release_notes(published, sha):
+    repo = "https://github.com/" + os.environ["GITHUB_REPOSITORY"]
+    lines = [f"Experimental Desktop build from main at [`{sha[:9]}`]({repo}/commit/{sha})."]
+    tags = nightly_tags(published)
+    if not tags:
+        return "\n".join(lines + ["", "First Desktop Nightly."])
+
+    previous = tags[0]
+    pages = github(f"compare/{previous}...{sha}?per_page=100", "--paginate", "--jq",
+                   "{base: .base_commit.sha, commits: [.commits[] | "
+                   "{sha, subject: (.commit.message | split(\"\\n\")[0])}]} | @json")
+    groups = {"Features": [], "Bug Fixes": [], "Improvements": []}
+    base = None
+    for page in pages.splitlines():
+        data = json.loads(page)
+        base = data["base"]
+        for commit in data["commits"]:
+            subject = commit["subject"]
+            if subject.startswith("Merge pull request "):
+                continue  # The comparison already includes the merged commits.
+            link = f"[`{commit['sha'][:9]}`]({repo}/commit/{commit['sha']})"
+            pr = re.search(r"\s+\(#([0-9]+)\)$", subject)
+            if pr:
+                link = f"[#{pr[1]}]({repo}/pull/{pr[1]})"
+                subject = subject[:pr.start()]
+            kind = re.match(r"([a-z]+)(?:\([^)]+\))?!?:\s*", subject)
+            section = {"feat": "Features", "fix": "Bug Fixes"}.get(
+                kind[1] if kind else None, "Improvements")
+            title = re.sub(r"([\\`*_\[\]<>])", r"\\\1", subject)
+            groups[section].append(f"- {title} ({link})")
+    if not base:
+        raise ValueError("Missing Nightly comparison base")
+    # SHA links survive removal of the older release and its tag.
+    footer = f"[Full changelog since {previous}]({repo}/compare/{base}...{sha})"
+    # Reserve space for the comparison and add only complete entries.
+    remaining = 59000
+    for section, entries in groups.items():
+        for index, entry in enumerate(entries):
+            remaining -= len(entry.encode()) + 1
+            if remaining < 0:
+                return "\n".join(lines + ["", "More changes are available in the full changelog.", "", footer])
+            if index == 0:
+                lines.extend(["", f"## {section}", ""])
+            lines.append(entry)
+    return "\n".join(lines + ["", footer])
+
+
+def eligible_version(snapshot, candidate=None, published=None):
     sha = os.environ["GITHUB_SHA"]
     date = run_date(sha)
-    releases = github("releases?per_page=100", "--paginate",
-                      "--jq", ".[] | {tag_name, target_commitish, prerelease, draft} | @json")
-    version = plan(snapshot, date, sha, (json.loads(line) for line in releases.splitlines()))
+    version = plan(snapshot, date, sha, releases() if published is None else published)
     if candidate is not None and candidate != version:
         raise SystemExit("Nightly already published, superseded or inconsistent with the original plan")
     return version
@@ -114,10 +176,14 @@ if __name__ == "__main__":
     if sys.argv[1] == "plan":
         print(f"version={eligible_version(snapshot) or ''}")
     elif sys.argv[1] == "verify-publish":
-        eligible_version(snapshot, sys.argv[2])
+        published = releases()
+        eligible_version(snapshot, sys.argv[2], published)
+        Path("nightly-notes.md").write_text(release_notes(published, os.environ["GITHUB_SHA"]) + "\n")
+    elif sys.argv[1] == "cleanup":
+        cleanup(releases())
     elif sys.argv[1] == "stamp":
         stamp(snapshot, sys.argv[2])
     elif sys.argv[1] == "manifest":
         manifest(Path("assets"), sys.argv[2], os.environ["GITHUB_SHA"])
     else:
-        raise SystemExit("Expected verify-publish, plan, stamp or manifest")
+        raise SystemExit("Expected verify-publish, cleanup, plan, stamp or manifest")
