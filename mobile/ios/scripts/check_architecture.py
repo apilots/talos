@@ -23,7 +23,11 @@ ALLOWED = {
         "ExecutionFeature", "ApprovalsFeature", "AutomationFeature", "SubagentsFeature",
     },
 }
-IMPORT = re.compile(r"^\s*(?:(?:public|internal|package|private|fileprivate|@\w+)\s+)*import\s+(\w+)", re.M)
+IMPORT = re.compile(
+    r"^\s*(?:(?:public|internal|package|private|fileprivate|@\w+)\s+)*import\s+"
+    r"(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?(\w+)",
+    re.M,
+)
 
 
 def violations(manifest):
@@ -37,7 +41,7 @@ def violations(manifest):
         path = ROOT / target.get("path", f"Sources/{name}")
         for source in path.rglob("*.swift"):
             imports = set(IMPORT.findall(source.read_text(encoding="utf-8")))
-            forbidden = (imports & (set(targets) | {"TalosModels", "TalosSDK"})) - dependencies
+            forbidden = (imports & (set(targets) | {"TalosModels", "TalosSDK", "TalosWire"})) - dependencies
             if name == "SessionStorage":
                 forbidden |= imports & {"UIKit", "SwiftUI", "AppKit"}
             if name.endswith("Feature") or name == "TalosUI":

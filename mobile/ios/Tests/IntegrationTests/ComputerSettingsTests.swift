@@ -3,22 +3,10 @@ import TalosModels
 import TalosSDK
 import Testing
 
-private final class SettingsTransport: URLProtocol, @unchecked Sendable {
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
-
+private final class SettingsTransport: GatewayFixture, @unchecked Sendable {
     override func startLoading() {
-        guard let url = request.url, let payload = response(url) else {
-            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
-            return
-        }
-        let body = #"{"status":"success","data":\#(payload)}"#
-        let result = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
-                                     headerFields: ["Content-Type": "application/json"])!
-        client?.urlProtocol(self, didReceive: result, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(body.utf8))
-        client?.urlProtocolDidFinishLoading(self)
+        guard let url = request.url, let payload = response(url) else { return reject() }
+        success(payload)
     }
 
     private func response(_ url: URL) -> String? {
@@ -34,10 +22,7 @@ private final class SettingsTransport: URLProtocol, @unchecked Sendable {
         case "/v1/config/sessionMessageSendPolicy":
             return #"{"type":"sessionMessageSendPolicy","policy":"queue"}"#
         case "/v1/config" where request.httpMethod == "PUT":
-            guard let stream = request.httpBody.map(InputStream.init(data:)) ?? request.httpBodyStream else { return nil }
-            stream.open()
-            defer { stream.close() }
-            guard let body = try? JSONSerialization.jsonObject(with: stream) as? [String: String],
+            guard let body = body() as? [String: String],
                   body == ["type": "sessionMessageSendPolicy", "value": "steer"] else { return nil }
             // The server acknowledges the write but the subsequent read still returns queue.
             return #"{"type":"sessionMessageSendPolicy","policy":"steer"}"#
@@ -60,10 +45,7 @@ private final class SettingsTransport: URLProtocol, @unchecked Sendable {
 
 struct ComputerSettingsTests {
     private func gateway(_ user: String) -> GatewayClient {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [SettingsTransport.self]
-        let http = HTTPClient(origin: URL(string: "https://settings.invalid")!, configuration: configuration)
-        return GatewayClient(http: http, token: "fixture", userID: user, nodeID: "mac")
+        GatewayClient(http: SettingsTransport.http("settings"), token: "fixture", userID: user, nodeID: "mac")
     }
 
     @Test func followUpUsesTheGatewayPolicyWithoutGrantingSettingsAccess() async throws {
