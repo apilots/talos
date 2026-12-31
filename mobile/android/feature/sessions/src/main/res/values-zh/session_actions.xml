@@ -1,0 +1,15 @@
+<resources>
+    <string name="session_rename">重命名</string>
+    <string name="session_title">会话标题</string>
+    <string name="session_pin">置顶</string>
+    <string name="session_unpin">取消置顶</string>
+    <string name="session_copy_id">复制会话 ID</string>
+    <string name="session_delete">删除</string>
+    <string name="session_confirm_delete">删除会话？</string>
+    <string name="session_warning">此操作会永久删除会话和历史记录，无法撤销。</string>
+    <string name="session_fork">从此回复创建分支</string>
+    <string name="session_fork_error">无法打开分支会话。重试会沿用同一请求。</string>
+    <string name="session_change_error">未能确认会话变更，请刷新后核对。</string>
+    <string name="session_preview_error">暂时无法预览会话。</string>
+    <string name="session_save">保存</string>
+</resources>

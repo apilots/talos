@@ -1,0 +1,34 @@
+<resources>
+    <string name="worker_report">Subagent report · Read only</string>
+    <string name="worker_close">Close</string>
+    <string name="worker_children">Subagents</string>
+    <string name="worker_waiting">Awaiting confirmation</string>
+    <string name="worker_completed">Completed</string>
+    <string name="worker_failed">Failed</string>
+    <string name="worker_interrupted">Interrupted</string>
+    <string name="worker_retry">Refresh failed. Tap to retry.</string>
+    <string name="worker_empty">No subagents yet</string>
+    <string name="worker_readonly">Read only · %1$s</string>
+    <string name="worker_swarm">Swarm</string>
+    <string name="worker_board">Swarm board</string>
+    <string name="worker_no_tasks">No Swarm tasks yet</string>
+    <string name="worker_switch">Switch Swarm task</string>
+    <string name="worker_edit">Edit plan</string>
+    <string name="worker_confirm">Confirm plan</string>
+    <string name="worker_cancel">Cancel execution</string>
+    <string name="worker_retry_cancel">Retry cancellation</string>
+    <string name="worker_criteria">Success criteria</string>
+    <string name="worker_save">Save</string>
+    <string name="worker_invalid">Each field must contain text and fit within 4096 bytes.</string>
+    <string name="worker_unconfirmed">Action unconfirmed. Check the task status before retrying.</string>
+    <string name="worker_earlier">Load earlier messages</string>
+    <string name="worker_pending">Awaiting plan confirmation</string>
+    <string name="worker_active">In progress</string>
+    <string name="worker_cancelling">Cancelling</string>
+    <string name="worker_cancelled">Cancelled</string>
+    <string name="worker_worker">Worker</string>
+    <string name="worker_verifier">Verifier</string>
+    <string name="worker_integrator">Integrator</string>
+    <string name="worker_queued">Pending</string>
+    <string name="worker_cost">Members run one at a time using the original provider and workspace. Model and tool charges may apply.</string>
+</resources>

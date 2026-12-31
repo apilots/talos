@@ -1,0 +1,24 @@
+<resources>
+    <string name="goal_label">Goal</string>
+    <string name="loop_label">Loop</string>
+    <string name="goal_hint">描述要达成的目标…</string>
+    <string name="loop_hint">例如，每 30 分钟检查一次 CI…</string>
+    <string name="goal_active">Goal · 进行中</string>
+    <string name="goal_paused">Goal · 已暂停</string>
+    <string name="loop_scheduled">Loop · 已安排</string>
+    <string name="loop_count">%1$d 个 Loop</string>
+    <string name="loop_tasks">循环任务</string>
+    <string name="loop_interval">每 %1$d 分钟</string>
+    <string name="loop_minute">每分钟</string>
+    <string name="loop_model">由模型安排</string>
+    <string name="loop_next">下次执行 %1$s</string>
+    <string name="goal_pause">暂停</string>
+    <string name="goal_resume">继续</string>
+    <string name="goal_clear">取消目标</string>
+    <string name="loop_stop">停止循环</string>
+    <string name="goal_confirm">取消目标？</string>
+    <string name="loop_confirm">停止循环？</string>
+    <string name="goal_warning">取消后无法继续此目标。当前轮次不会中断，已有对话会保留。</string>
+    <string name="loop_warning">停止后不再安排下一轮，当前执行不受影响。</string>
+    <string name="modes_wait">操作已提交，等待本轮结束后更新。</string>
+</resources>

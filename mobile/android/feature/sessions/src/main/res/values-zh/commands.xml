@@ -1,0 +1,27 @@
+<resources>
+    <string name="commands_compact">压缩上下文</string>
+    <string name="commands_clear">清空上下文</string>
+    <string name="commands_status">会话状态</string>
+    <string name="commands_goal">持续推进目标</string>
+    <string name="commands_loop">循环执行</string>
+    <string name="commands_model">切换模型</string>
+    <string name="commands_confirm">清除当前会话？</string>
+    <string name="commands_warning">此操作会清除当前上下文并重置 Token 计数，且无法撤销。未发送的草稿和附件会保留。</string>
+    <string name="commands_cancel">取消</string>
+    <string name="commands_empty">没有匹配的建议</string>
+    <string name="commands_close">收起建议</string>
+    <string name="commands_compact_done">上下文压缩完成</string>
+    <string name="commands_clear_done">会话上下文已清除</string>
+    <string name="commands_compacting">正在压缩上下文…</string>
+    <string name="commands_clearing">正在清除上下文…</string>
+    <string name="commands_failed">会话操作失败，请核对状态后重试。</string>
+    <string name="commands_error">无法加载技能</string>
+    <string name="commands_project">项目</string>
+    <string name="commands_personal">未关联项目</string>
+    <string name="commands_session">会话</string>
+    <string name="commands_context">上下文</string>
+    <string name="commands_total">会话累计</string>
+    <string name="commands_ready">就绪</string>
+    <string name="commands_plugins">插件技能</string>
+    <string name="commands_search">搜索插件技能</string>
+</resources>

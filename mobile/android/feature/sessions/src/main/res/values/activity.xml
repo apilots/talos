@@ -1,0 +1,7 @@
+<resources>
+    <string name="chat_children">Subagents</string>
+    <string name="chat_queued">Queued · %1$d</string>
+    <string name="chat_queue_hint">Queue another message…</string>
+    <string name="chat_steer_hint">Steer this conversation…</string>
+    <string name="activity_failed">Could not refresh the task. Check its status before trying again.</string>
+</resources>

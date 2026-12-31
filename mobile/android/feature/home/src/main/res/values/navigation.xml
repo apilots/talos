@@ -1,0 +1,6 @@
+<resources>
+    <string name="nav_home">Home</string>
+    <string name="nav_teams">Teams</string>
+    <string name="nav_workspace">Workspace</string>
+    <string name="nav_pinned">Pinned</string>
+</resources>

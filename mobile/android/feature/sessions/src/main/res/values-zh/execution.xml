@@ -1,0 +1,48 @@
+<resources>
+    <string name="execution_running">执行中</string>
+    <string name="execution_elapsed">已用时</string>
+    <string name="execution_done">已执行</string>
+    <string name="execution_failed">执行失败</string>
+    <string name="execution_interrupted">已中断</string>
+    <string name="execution_stopped">已停止</string>
+    <string name="execution_thinking">思考中</string>
+    <string name="execution_thought">已思考</string>
+    <string name="execution_summary">执行摘要</string>
+    <string name="execution_copy_code">复制代码</string>
+    <string name="execution_copy_reply">复制回答</string>
+    <string name="execution_copied">已复制</string>
+    <string name="execution_expanded">已展开</string>
+    <string name="execution_collapsed">已折叠</string>
+    <string name="execution_waiting">等待输入</string>
+    <string name="execution_queued">排队中</string>
+    <string name="execution_cancelled">已取消</string>
+    <string name="execution_unknown">状态未知</string>
+    <string name="execution_completed">已完成</string>
+    <string name="execution_tool">工具</string>
+    <string name="execution_input">工具输入</string>
+    <string name="execution_output">工具输出</string>
+    <string name="execution_exit">退出码 %1$d</string>
+    <plurals name="execution_tools">
+        <item quantity="other">%1$d 次工具调用</item>
+    </plurals>
+    <plurals name="execution_rounds">
+        <item quantity="other">%1$d 轮</item>
+    </plurals>
+    <plurals name="execution_errors">
+        <item quantity="other">%1$d 次错误</item>
+    </plurals>
+    <string name="execution_helpful">赞，暂不可用</string>
+    <string name="execution_unhelpful">踩，暂不可用</string>
+    <string name="execution_commands">运行了命令</string>
+    <string name="execution_read">读取了文件</string>
+    <string name="execution_edit">编辑了文件</string>
+    <string name="execution_search">搜索了文件</string>
+    <string name="execution_web">查阅了网页</string>
+    <string name="execution_lookup">查找了工具</string>
+    <string name="execution_other">其他工具</string>
+    <string name="execution_diff">文件变更</string>
+    <string name="execution_file">文件内容</string>
+    <string name="execution_links">网页结果</string>
+    <string name="execution_matches">搜索结果</string>
+    <string name="execution_guidance">工具指引</string>
+</resources>

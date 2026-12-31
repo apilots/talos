@@ -1,0 +1,10 @@
+<resources>
+    <string name="session_files_title">会话文件</string>
+    <string name="session_files_all">全部</string>
+    <string name="session_files_published">会话产物</string>
+    <string name="session_files_uploads">上传附件</string>
+    <string name="session_files_empty">暂无可用文件</string>
+    <string name="session_files_more">加载更多</string>
+    <string name="session_files_refresh">刷新文件</string>
+    <string name="session_files_error">暂时无法读取%1$s</string>
+</resources>

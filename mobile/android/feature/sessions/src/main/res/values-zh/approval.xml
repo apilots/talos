@@ -1,0 +1,23 @@
+<resources>
+    <string name="approval_unconfirmed">提交结果未确认，请核对请求后再试。</string>
+    <string name="approval_submitting">正在提交…</string>
+    <string name="approval_command">允许运行此命令吗？</string>
+    <string name="approval_bypass">允许在沙箱外执行吗？</string>
+    <string name="approval_risky">允许执行有风险的命令吗？</string>
+    <string name="approval_network">允许访问网络吗？</string>
+    <string name="approval_read">访问工作区以外的文件</string>
+    <string name="approval_write">写入工作区以外的文件</string>
+    <string name="approval_send">允许发送到其他会话吗？</string>
+    <string name="approval_forward">允许转发到其他会话吗？</string>
+    <string name="approval_yes">确认允许</string>
+    <string name="approval_no">确认拒绝</string>
+    <string name="approval_allow">允许一次</string>
+    <string name="approval_deny">拒绝</string>
+    <string name="approval_cancel">取消请求</string>
+    <string name="approval_confirm_cancel">确认取消</string>
+    <string name="approval_question">需要回答</string>
+    <string name="approval_always">始终允许</string>
+    <string name="approval_never">始终拒绝</string>
+    <string name="approval_answer">输入自己的回答</string>
+    <string name="approval_submit">确认提交</string>
+</resources>
