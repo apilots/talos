@@ -9,6 +9,8 @@ private actor RunningChat: SessionServing, SteeringServing, FollowUpServing, Ses
     var attempts = [FollowUpRoute]()
     var fail = false
     let state: SessionSnapshot
+    let events: AsyncThrowingStream<SessionSnapshot, Error>?
+    let optionsGate: AsyncStream<Void>?
 
     private(set) var withdrawals: [(String, String)] = []
 
@@ -20,7 +22,10 @@ private actor RunningChat: SessionServing, SteeringServing, FollowUpServing, Ses
         return messageID == "first" ? .withdrawn : .alreadyDelivered
     }
 
-    init(waiting: Bool, active: Bool = true, pending: [SessionMessage] = []) {
+    init(waiting: Bool, active: Bool = true, pending: [SessionMessage] = [],
+         events: AsyncThrowingStream<SessionSnapshot, Error>? = nil, optionsGate: AsyncStream<Void>? = nil) {
+        self.events = events
+        self.optionsGate = optionsGate
         state = SessionSnapshot(messages: [.init(id: "a", role: .user, text: "a", turnID: "a")] + pending,
                                 activeTurnID: active ? "active" : nil, waitingForInput: waiting, lastEventID: "latest",
                                 completedTurnIDs: ["a"], historyGeneration: 2, olderCursor: "previous",
@@ -32,7 +37,7 @@ private actor RunningChat: SessionServing, SteeringServing, FollowUpServing, Ses
     func snapshot(sessionID: String) async throws -> SessionSnapshot { state }
 
     nonisolated func updates(sessionID: String, after: String?) -> AsyncThrowingStream<SessionSnapshot, Error> {
-        AsyncThrowingStream { _ in }
+        events ?? AsyncThrowingStream { _ in }
     }
 
     func olderHistory(sessionID: String, cursor: String) async throws -> SessionSnapshot {
@@ -47,7 +52,8 @@ private actor RunningChat: SessionServing, SteeringServing, FollowUpServing, Ses
     func replaceQueue(_ inputs: [QueuedInput]) { queue = inputs }
     func queuedInputs(sessionID: String) async throws -> [QueuedInput] { queue }
     func followUpOptions(provider: String) async throws -> (route: FollowUpRoute, canSteer: Bool) {
-        (route, provider == "kernel")
+        if let optionsGate { for await _ in optionsGate { break } }
+        return (route, provider == "kernel")
     }
 
     func userQueuedInputs(sessionID: String) async throws -> [UserQueueItem] {
@@ -104,12 +110,16 @@ struct ChatFollowUpTests {
                      computerName: "Mac", onUnauthorized: {}, onUnavailable: {})
     }
 
+    private func waitForUpdate(_ condition: () -> Bool) async throws {
+        for _ in 0..<100 where !condition() { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(condition())
+    }
+
     private func open(_ service: RunningChat) async throws -> ConversationStore {
         let chat = ConversationStore(scope: scope(service), session: session)
         let observation = Task { await chat.observe() }
         defer { observation.cancel() }
-        for _ in 0..<100 where chat.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
-        try #require(chat.snapshot != nil)
+        try await waitForUpdate { chat.snapshot != nil }
         await chat.refreshFollowUps()
         return chat
     }
@@ -213,11 +223,38 @@ struct ChatFollowUpTests {
         let chat = ConversationStore(scope: scope(service), session: session, child: child)
         let observation = Task { await chat.observe() }
         defer { observation.cancel() }
-        for _ in 0..<100 where chat.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
-        try #require(chat.snapshot != nil)
+        try await waitForUpdate { chat.snapshot != nil }
         await chat.refreshFollowUps()
         #expect(chat.queueKey == nil)
         #expect(chat.queue.isEmpty && !chat.canRecall && !chat.canSend)
+    }
+
+    @Test func steeringRequiresFreshOptionsAfterSameTurnStopsAcceptingInput() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let events = AsyncThrowingStream<SessionSnapshot, Error>.makeStream()
+        let gate = AsyncStream<Void>.makeStream()
+        let service = RunningChat(waiting: false, events: events.stream, optionsGate: gate.stream)
+        let input = QueuedInput(id: "first", text: "next")
+        await service.replaceQueue([input])
+        let chat = ConversationStore(scope: scope(service), session: session)
+        let observer = Task { await chat.observe() }
+        defer { observer.cancel(); events.continuation.finish(); gate.continuation.finish() }
+        try await waitForUpdate { chat.snapshot?.acceptsSteering == true }
+
+        let refresh = Task { await chat.refreshFollowUps() }
+        // The store publishes the queue before awaiting the provider's steering options.
+        try await waitForUpdate { chat.queue == [input] }
+        events.continuation.yield(.init(messages: service.state.messages, activeTurnID: "active"))
+        try await waitForUpdate { chat.snapshot?.acceptsSteering == false }
+        gate.continuation.finish()
+        await refresh.value
+        #expect(chat.followUpPolicy == .steer)
+
+        events.continuation.yield(service.state)
+        try await waitForUpdate { chat.snapshot?.acceptsSteering == true }
+        #expect(chat.steerTurn(for: input) == nil)
+        await chat.refreshFollowUps()
+        #expect(chat.steerTurn(for: input) == "active")
     }
 
     @Test func queueActionsRespectTurnStateAndPreserveUnsentDraft() async throws {
