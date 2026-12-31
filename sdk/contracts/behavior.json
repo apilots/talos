@@ -1,6 +1,9 @@
 {
   "version": "s3-v1",
   "protocol": "p9-baseline",
+  "retiredOperations": {
+    "config/delete": "The service never supported deletion. Removed from the protocol and all clients."
+  },
   "notes": [
     "Baseline feat-076 S3 conformance contract on P9 Gateway HTTP/SSE paths.",
     "Independent of feat-075 computerRoutes; uses synthetic loopback credentials only.",

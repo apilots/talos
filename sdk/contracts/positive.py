@@ -50,7 +50,6 @@ VALUES = {
 FIELDS = {
     ("SubagentRef", "path"): "/root/reviewer",
     ("SubagentRef", "sessionId"): "child-a",
-    ("ConfigDeleteRequest", "path"): "llm",
 }
 OPTIONAL = {
     "nodeId",

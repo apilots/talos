@@ -284,7 +284,8 @@ def _compare_base(repo: Path, rev: str, bundle: dict, errors: list[str]) -> None
     current = bundle["_remote"]
     cases = bundle["_positive"]
     covered = {op for ids in cases.values() for op in ids}
-    for op in sorted(previous.keys() - current.keys()):
+    retired = bundle["_retired"].keys() - prior.get("retiredOperations", {}).keys()
+    for op in sorted(previous.keys() - current.keys() - retired):
         errors.append(f"Removed or downgraded remote_client requirement: {op}")
     for op, spec in current.items():
         if previous.get(op) != spec and op not in covered:
@@ -357,9 +358,20 @@ def compute_bundle_info(repo_root: Path, source_rev: str | None = None) -> dict[
     contract_version, protocol, all_scenarios, mandatory_by_profile = _mandatory_scenarios_by_profile(
         behavior, inv_info["profiles"]
     )
+    retired = behavior.get("retiredOperations", {})
+    for op, reason in retired.items():
+        if op in inv_info["operations"] or not isinstance(reason, str) or not reason.strip():
+            raise ParityError(f"Retired operation must be absent and documented: {op}")
     remote = _remote_requirements(parsed["sdk/contracts/inventory.json"], parsed[SCHEMA], parsed[ENUM_FIELDS])
     positive = _positive_cases(behavior)
     positive[generator.SCENARIO] = generator.remaining(parsed["sdk/contracts/inventory.json"], parsed["sdk/contracts/behavior.json"])
+    flow_routes = {op["id"]: op for op in parsed["sdk/contracts/inventory.json"]["operations"] if op["id"] in stateful.operations()}
+    # Verify the shared dispatch channel on the flows that use RPC-only routes.
+    positive[generator.SCENARIO].remove("transfer/appRequest")
+    for sid, waves in stateful.flows().items():
+        if any(flow_routes[op]["http"]["source"] == "rpc_dispatch"
+               for wave in waves for op, _, _ in wave):
+            positive.setdefault(sid, []).append("transfer/appRequest")
     for sid, ids in positive.items():
         if (sid not in mandatory_by_profile["remote_client"] or not isinstance(ids, list) or not ids
                 or not all(isinstance(op, str) and op in remote for op in ids) or len(set(ids)) != len(ids)):
@@ -386,8 +398,9 @@ def compute_bundle_info(repo_root: Path, source_rev: str | None = None) -> dict[
         "_operations": inv_info["operations"],
         "_recovery": {sc["id"]: sc for sc in behavior["scenarios"]
                       if "streams" in sc or sc["id"] == "write-uncertain-reconcile"},
-        "_flowRoutes": {op["id"]: op for op in parsed["sdk/contracts/inventory.json"]["operations"] if op["id"] in stateful.operations()},
+        "_flowRoutes": flow_routes,
         "_remote": remote,
+        "_retired": retired,
         "_positive": positive,
     }
 

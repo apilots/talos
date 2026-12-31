@@ -28,7 +28,6 @@ func positiveRPC(_ method: String, _ params: GatewayValue, _ api: GatewayAPI) as
     case "browser/operate": return try await invoke(api.browserOperate)
     case "builtinJob/control": return try await invoke(api.builtinJobControl)
     case "builtinJob/list": return try await invoke(api.builtinJobList)
-    case "config/delete": return try await invoke(api.configDelete)
     case "config/get": return try await invoke(api.configGet)
     case "config/reload": return try await invoke(api.configReload)
     case "config/update": return try await invoke(api.configUpdate)

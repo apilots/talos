@@ -146,12 +146,6 @@ pub(super) fn classify_rpc_without_generated_http(
             profile_map(req, req, req),
             None,
         ),
-        "config/delete" => rpc_http(
-            route("POST", "/v1/app/request", "json", scope, rpc_dispatch),
-            dispatch,
-            profile_map(req, req, req),
-            None,
-        ),
         "artifact/publish" => rpc_http(
             route("POST", "/v1/artifacts", "multipart", "none", manual),
             multipart,

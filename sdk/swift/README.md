@@ -72,8 +72,7 @@ func pin(_ sessionID: String, on gateway: GatewayClient) async throws -> Wire.Se
 ```
 
 - The generated HTTP table covers REST routes and RPC dispatch through
-  `POST /v1/app/request`. This includes `config/delete`, which the current
-  Gateway routes to a service that rejects deletion. Dedicated HTTP adapters
+  `POST /v1/app/request`. Dedicated HTTP adapters
   handle browser login, workspace version preconditions, Turn admission,
   recovery, file preview and artifact transfer. The two event operations use
   `subscribeTimeline` and the returned handle's `unsubscribe()` on SSE.

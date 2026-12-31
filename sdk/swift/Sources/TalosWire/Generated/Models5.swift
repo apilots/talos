@@ -309,12 +309,6 @@ extension GatewaySchema {
     public enum CloudLoginClientKind: String, Codable, Sendable {
         case web, desktop, tui, cli
     }
-    public struct ConfigDeleteResponse: Codable, Sendable {
-        public var success: Bool
-        public init(success: Bool) {
-            self.success = success
-        }
-    }
     public enum ContextCompactionOutcome: String, Codable, Sendable {
         case applied, no_changes, rejected_missing_summary, trimmed_fallback_applied, failed_context_still_too_large, failed_provider_error, failed_internal_error
     }

@@ -123,8 +123,6 @@ request ID. Preview compares Range and offset reads and checks cancellation.
   target. Any gap fails aggregation. Coverage establishes a successful path
   per required operation, not every argument variant or backend behavior.
 - The adapter suite exercises synthetic loopback credentials and server data.
-  In particular, the native configuration deletion tests verify request shape
-  and response decoding. The current configuration service rejects deletion.
 
 ### Extending coverage
 
@@ -183,7 +181,10 @@ Pull requests compare the aggregate with the target commit via `--base-rev`.
 Once the base has a contract, removing or downgrading a required operation,
 losing an existing operation/scenario pair, or adding or changing a required
 inventory entry without shared evidence fails the check. A protocol change
-that retires a requirement must explicitly revise the policy in review.
+that retires a requirement must remove the operation from the inventory
+and record its ID and rationale in `retiredOperations` in the same review.
+Only newly recorded retirements count against the base revision. Downgrades
+and loss of coverage for retained operations still fail the check.
 The RPC wire digest includes all reachable request and response definitions,
 including nested fields and enum spelling overrides. Documentation edits are
 ignored. A changed digest needs positive operation evidence. Reviewers must

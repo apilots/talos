@@ -74,7 +74,6 @@ enum class GatewayOperation(val route: GatewayHttpRoute) {
     COMPUTER_RENAME(GatewayHttpRoute("computer/rename", "computerRename", GatewayHttpVerb.PATCH, "/v1/computers/{nodeId}/name", GatewayHttpMode.JSON, GatewayHttpScope.ROOT, "RenameComputerRequest", "NodeInfo")),
     COMPUTER_ROTATE_CREDENTIAL(GatewayHttpRoute("computer/rotateCredential", "computerRotateCredential", GatewayHttpVerb.POST, "/v1/computers/{nodeId}/credential", GatewayHttpMode.JSON, GatewayHttpScope.ROOT, "RotateCredentialRequest", "NodeCredential")),
     COMPUTER_SET_STATUS(GatewayHttpRoute("computer/setStatus", "computerSetStatus", GatewayHttpVerb.PUT, "/v1/computers/{nodeId}/status", GatewayHttpMode.JSON, GatewayHttpScope.ROOT, "SetComputerStatusRequest", "NodeInfo")),
-    CONFIG_DELETE(GatewayHttpRoute("config/delete", "configDelete", GatewayHttpVerb.POST, "/v1/app/request", GatewayHttpMode.DISPATCH, GatewayHttpScope.COMPUTER, "ConfigDeleteRequest", "ConfigDeleteResponse")),
     CONFIG_GET(GatewayHttpRoute("config/get", "configGet", GatewayHttpVerb.GET, "/v1/config/{path}", GatewayHttpMode.QUERY_REST, GatewayHttpScope.COMPUTER, "ConfigGetRequest", "ConfigResponse")),
     CONFIG_RELOAD(GatewayHttpRoute("config/reload", "configReload", GatewayHttpVerb.POST, "/v1/config/reload", GatewayHttpMode.QUERY, GatewayHttpScope.COMPUTER, "ConfigReloadRequest", "ConfigReloadResponse")),
     CONFIG_UPDATE(GatewayHttpRoute("config/update", "configUpdate", GatewayHttpVerb.PUT, "/v1/config", GatewayHttpMode.CUSTOM, GatewayHttpScope.COMPUTER, "ConfigUpdateRequest", "ConfigResponse")),
@@ -176,7 +175,7 @@ enum class GatewayOperation(val route: GatewayHttpRoute) {
     companion object {
         const val PROTOCOL_MAJOR: Int = 0
         const val PROTOCOL_MINOR: Int = 6
-        const val INVENTORY_DIGEST: String = "0fee57d44e4a8dba1dcc6d3fd6003b949a997c3e9c24e3fa6f6a52e823b6b0ea"
+        const val INVENTORY_DIGEST: String = "918f8075a13a1ac27888f9fcaf24376e175d24a8c4a5059b61ea77822ef7852c"
         val byWire: Map<String, GatewayOperation> = entries.associateBy { it.route.wire }
         fun fromWire(wire: String): GatewayOperation? = byWire[wire]
     }
@@ -229,7 +228,6 @@ interface GatewayHttpBindings {
     suspend fun computerRename(params: JsonObject): JsonObject = call(GatewayOperation.COMPUTER_RENAME, params)
     suspend fun computerRotateCredential(params: JsonObject): JsonObject = call(GatewayOperation.COMPUTER_ROTATE_CREDENTIAL, params)
     suspend fun computerSetStatus(params: JsonObject): JsonObject = call(GatewayOperation.COMPUTER_SET_STATUS, params)
-    suspend fun configDelete(params: JsonObject): JsonObject = call(GatewayOperation.CONFIG_DELETE, params)
     suspend fun configGet(params: JsonObject): JsonObject = call(GatewayOperation.CONFIG_GET, params)
     suspend fun configReload(params: JsonObject = JsonObject(emptyMap())): JsonObject = call(GatewayOperation.CONFIG_RELOAD, params)
     suspend fun configUpdateRpc(params: JsonObject): JsonObject = call(GatewayOperation.CONFIG_UPDATE, params)
@@ -398,8 +396,6 @@ class TypedGateway internal constructor(private val api: GatewayHttpBindings) {
         api.call(GatewayOperation.COMPUTER_ROTATE_CREDENTIAL, wire.encodeToJsonElement(params).jsonObject).read()
     suspend fun computerSetStatus(params: SetComputerStatusRequest): NodeInfo =
         api.call(GatewayOperation.COMPUTER_SET_STATUS, wire.encodeToJsonElement(params).jsonObject).read()
-    suspend fun configDelete(params: ConfigDeleteRequest): ConfigDeleteResponse =
-        api.call(GatewayOperation.CONFIG_DELETE, wire.encodeToJsonElement(params).jsonObject).read()
     suspend fun configGet(params: ConfigGetRequest): ConfigResponse =
         api.call(GatewayOperation.CONFIG_GET, wire.encodeToJsonElement(params).jsonObject).read()
     suspend fun configReload(params: ConfigReloadRequest): ConfigReloadResponse =
@@ -2299,17 +2295,6 @@ class ComputerListResponse(
     val `data`: List<NodeInfo>,
     val `nextCursor`: String? = null,
     val `total`: Long,
-)
-
-@Serializable
-class ConfigDeleteRequest(
-    val `nodeId`: String? = null,
-    val `path`: String,
-)
-
-@Serializable
-class ConfigDeleteResponse(
-    val `success`: Boolean,
 )
 
 @Serializable

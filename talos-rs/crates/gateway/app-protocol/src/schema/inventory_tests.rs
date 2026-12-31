@@ -89,7 +89,6 @@ fn contract_inventory_covers_manifest_profiles_and_custom_modes() {
         "user/current",
         "auth/login/start",
         "computer/create",
-        "config/delete",
     ] {
         assert_eq!(
             find_op(&inventory, id).profiles[&SupportProfile::Embedded],
@@ -97,11 +96,6 @@ fn contract_inventory_covers_manifest_profiles_and_custom_modes() {
             "{id}"
         );
     }
-    assert_eq!(
-        find_op(&inventory, "config/delete").profiles[&SupportProfile::RemoteClient],
-        ProfileRequirement::Required
-    );
-
     // Custom-encoded manual routes never overload GATEWAY_HTTP_ROUTES encoding modes.
     for id in [
         "agent/read",

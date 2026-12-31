@@ -92,9 +92,7 @@ to verify generated sources without rewriting them.
   and accepts incoming frames up to the same limit.
   Cancel the collector to stop the socket and the outgoing flow.
 - `configGet` takes a config path and `configUpdate` takes a tagged
-  `ConfigValue` JSON object. `configDelete` dispatches the protocol request
-  to the selected Computer. The current Rust service rejects deletion.
-  The loopback fixture verifies the request and success response format only.
+  `ConfigValue` JSON object.
 
 ## Session and computer capabilities
 

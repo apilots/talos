@@ -44,20 +44,6 @@ pub struct ConfigUpdateRequest {
     pub value: ConfigValue,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-#[ts(rename_all = "camelCase")]
-pub struct ConfigDeleteRequest {
-    #[ts(optional = nullable)]
-    pub node_id: Option<String>,
-    pub path: String,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-pub struct ConfigDeleteResponse {
-    pub success: bool,
-}
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]

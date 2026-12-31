@@ -1,7 +1,6 @@
 package love.talos.sdk
 
 import love.talos.sdk.generated.GatewayPaths
-import love.talos.sdk.generated.ConfigDeleteResponse
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -23,7 +22,6 @@ interface RemoteGateway {
 
     suspend fun configGet(path: String): JsonObject
     suspend fun configUpdate(value: JsonObject): JsonObject
-    suspend fun configDelete(path: String): Boolean
 
     fun sessionEvents(sessionId: String, afterEventId: String? = null, turnId: String? = null,
                       closeWhenIdle: Boolean? = null, closeOnTerminal: Boolean? = null,
@@ -85,11 +83,6 @@ internal class ComputerRemote(private val http: Transport) : RemoteGateway {
         val type = value.string("type")?.takeIf { it.isNotBlank() } ?: fail(INVALID_REQUEST)
         return http.api.configUpdateRpc(buildJsonObject { put("value", value) })
             .also { if (it.required("type") != type) fail() }
-    }
-
-    override suspend fun configDelete(path: String): Boolean {
-        if (path.isBlank()) fail(INVALID_REQUEST)
-        return http.api.configDelete(buildJsonObject { put("path", path) }).read<ConfigDeleteResponse>().success
     }
 
     override fun sessionEvents(sessionId: String, afterEventId: String?, turnId: String?, closeWhenIdle: Boolean?,

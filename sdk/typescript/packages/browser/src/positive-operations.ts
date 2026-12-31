@@ -48,10 +48,9 @@ async function invoke(client: TalosClient, operation: string, params: object) {
       return client.llm.get(params);
     case "transfer/llmConfigWrite":
       return client.llm.update(params as AppProtocol.LlmConfig);
-    case "config/get":
-    case "config/delete": {
+    case "config/get": {
       const { path, nodeId } = params as AppProtocol.ConfigGetRequest;
-      return client.config[operation === "config/get" ? "get" : "delete"](path, { nodeId: nodeId ?? undefined });
+      return client.config.get(path, { nodeId: nodeId ?? undefined });
     }
     case "config/update": {
       const { value, nodeId } = params as AppProtocol.ConfigUpdateRequest;

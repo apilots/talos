@@ -171,11 +171,11 @@ class TestAggregateEvidence(unittest.TestCase):
         self.assertEqual(errors, [])
         trace = [
             {"method": "POST", "path": "/v1/app/request", "status": 200,
-             "body": {"method": "config/delete", "params": {"nodeId": "mac", "path": "webSearch"}}},
+             "body": {"method": "swarm/list", "params": {"sessionId": "demo"}}},
             {"method": "GET", "path": "/v1/desktop/stream", "status": 101},
             {"method": "GET", "path": "/v1/file-previews/resources/demo/path/report.txt", "status": 206},
         ]
-        for operation in ("config/delete", "transfer/appRequest", "stream/desktop", "transfer/filePreviewResource"):
+        for operation in ("transfer/appRequest", "stream/desktop", "transfer/filePreviewResource"):
             spec = self.bundle["_remote"][operation]
             self.assertTrue(check_parity._observed_transport(operation, spec, trace, "swift"), operation)
 

@@ -76,7 +76,7 @@ export interface GatewayHealth {
   cloud_auth_url: string | null;
 }
 
-type DispatchMethod = Extract<keyof GatewayRpcMethodMap, "config/delete" | `swarm/${string}`>;
+type DispatchMethod = Extract<keyof GatewayRpcMethodMap, `swarm/${string}`>;
 
 export class TalosClient {
   private streamLifetime = new AbortController();
@@ -291,8 +291,6 @@ export class TalosClient {
 
   config = {
     reload: (target: { nodeId?: string } = {}) => this.httpCall("config/reload", target),
-    delete: (path: AppProtocol.ConfigPath, target: { nodeId?: string } = {}): Promise<AppProtocol.ConfigDeleteResponse> =>
-      this.appRequest("config/delete", { path, ...target }),
     get: (path: AppProtocol.ConfigPath = "llm", target: { nodeId?: string } = {}): Promise<AppProtocol.ConfigResponse> =>
       this.getQueryJson(`/v1/config/${path}`, this.withComputer(target)),
     update: (value: AppProtocol.ConfigValue, target: { nodeId?: string } = {}): Promise<AppProtocol.ConfigResponse> =>
@@ -559,7 +557,7 @@ export class TalosClient {
     params: GatewayRpcMethodMap[M]["params"],
   ): Promise<GatewayRpcMethodMap[M]["result"]> =>
     this.jsonRequest("POST", "/v1/app/request", {
-      method, params: method === "config/delete" ? this.withComputer(params) : params,
+      method, params,
     });
 
   swarm = createSwarmClient(this.appRequest);

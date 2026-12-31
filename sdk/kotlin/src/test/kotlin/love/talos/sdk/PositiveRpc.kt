@@ -28,7 +28,6 @@ internal suspend fun positiveRpc(method: String, params: JsonElement, api: Typed
         "browser/operate" -> wire.encodeToJsonElement(api.browserOperate(params.jsonObject.read()))
         "builtinJob/control" -> wire.encodeToJsonElement(api.builtinJobControl(params.jsonObject.read()))
         "builtinJob/list" -> wire.encodeToJsonElement(api.builtinJobList(params.jsonObject.read()))
-        "config/delete" -> wire.encodeToJsonElement(api.configDelete(params.jsonObject.read()))
         "config/get" -> wire.encodeToJsonElement(api.configGet(params.jsonObject.read()))
         "config/reload" -> wire.encodeToJsonElement(api.configReload(params.jsonObject.read()))
         "config/update" -> wire.encodeToJsonElement(api.configUpdate(params.jsonObject.read()))
