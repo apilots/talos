@@ -1,14 +1,9 @@
 # Mobile client contract
 
-This guide specifies the native SDK behavior against `335b35578`. Keep all
-routes behind the SDK. Follow the [Gateway manifest](../../talos-rs/crates/gateway/app-protocol/src/manifest.rs),
-[generated routes](../../sdk/typescript/packages/core/src/generated/gateway-client.ts),
-[SDK special transports](../../sdk/typescript/packages/core/src/client.ts)
-and [browser adapter](../../sdk/typescript/packages/browser/src/index.ts).
-Use exact field names and preserve omitted, null, false and empty values.
-
-The [cross-language workflow](../../sdk/README.md) owns wire examples and
-[generated routes](../../sdk/contracts/gateway-http.json). The [Swift SDK](../../sdk/swift/README.md) is a separate package.
+Use the [Swift](../../sdk/swift/README.md) and [Kotlin](../../sdk/kotlin/README.md)
+clients for Gateway access. The [shared SDK contract](../../sdk/README.md)
+owns routes, generated types, transport rules and cross-language checks.
+This guide covers mobile state and interaction across those calls.
 
 ## Identity and routing
 
@@ -82,8 +77,8 @@ usable catalog for non-kernel submission. An inherited choice stays unset
 even when previewing the current default.
 
 Agent creation needs a stable Agent ID, name, enabled flag, description,
-avatar and the selected defaults. The Team branch adds `teamId`. Main does
-not accept that field. Gate the Team action until that contract is present.
+avatar and the selected defaults. Pass the selected Team as `teamId` to the
+generated create operation. Preserve the server-confirmed membership.
 When creating the identity document after a successful create, retain the
 confirmed Agent reference on failure. Retry only that document write using
 its version precondition. See [AgentEditorDialog](../../talos-app/web/src/features/agents/AgentEditorDialog.tsx)
@@ -130,50 +125,15 @@ and [Gateway replay](../../talos-rs/crates/orchestration/service/src/timeline/re
    input. Preserve draft revisions and pending admission records across process
    death. Never persist a cursor without the state it covers.
 
-## Other SDK surfaces
-
-- `project/list`, `project/create`, `project/patch` and `fs/directory/read`
-  operate on host directories. Use `file/list`, `file/read` and scoped previews.
-- `session/subagents` supplies child identities. Use authorized child data
-  for execution details. Keep Agent deliveries and Session children distinct.
-- `automation/commandCatalog` and `automation/resolveCommand` prepare supported
-  actions. Refresh `automation/read` and `automation/list` after mutations.
-  Use `builtinJob/list` and `builtinJob/control` for maintenance.
-- `plugin/list`, `plugin/read` and supported enable/disable operations apply
-  to installed plugins. `skills/list` and `mcp/server/list` are read-only here.
-  Use `memory/search`, `memory/get` and `memory/file/read` for memory.
-- `profile/read`, workspace document reads and scoped config access back
-  [settings](../STANDARD.md#settings-boundaries). Match Web's
-  [policy update](../../talos-app/web/src/shared/api/session-message-send-policy.ts).
-  Do not write unrelated configuration fields.
-
 ## Shared checks
 
-Run `python3.12 sdk/contracts/validate.py` from the repository root with
-`jsonschema` 4.x. To prepare a local environment without modifying system Python, run
-
-```sh
-python3.12 -m venv output/mobile-check
-output/mobile-check/bin/python -m pip install 'jsonschema>=4.18,<5'
-output/mobile-check/bin/python sdk/contracts/validate.py
-```
-
-[Cases](../../sdk/contracts/cases.json) contain unwrapped synthetic
-values. The checker reads the upstream schema. Native SDK tests must also check
-transport headers, success/error envelopes, streams and behavior under failure.
+Use the [positive contract](../../sdk/README.md#positive-contract) for wire
+coverage. Keep mobile tests focused on account changes, Computer selection,
+foreground recovery, draft retention and visible results. Verify live delivery
+through Connections before release.
 
 ### Tagged Turn inputs
 
-The Gateway schema, Rust Serde, TypeScript and Swift use the same tagged
-field names. Use only the spelling for the selected variant. Both examples
-are included in [the shared cases](../../sdk/contracts/cases.json). The
-Gateway HTTP test 'submit_turn_input_handler_resumes_a_waiting_user_action'
-exercises the approval flow. Verify both through Connections before release.
-
-```json
-{"type":"userActionResponse","actionId":"demo-action","response":{"type":"sandboxApproval","response":"deny"}}
-```
-
-```json
-{"type":"queuedMessage","messageId":"demo-message"}
-```
+Pass the original action ID for a user response and the original message ID
+for a queued message. Use the corresponding generated variant. See the
+[shared examples](../../sdk/contracts/cases.json) for both payloads.

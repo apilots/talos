@@ -36,7 +36,8 @@ phones are independent and never connect to a Computer.
   Reference them directly. Do not fork the protocol for each platform.
 - `mobile/ios/`, `mobile/android/` and `mobile/harmony/` own platform projects,
   native presentation, storage and platform tests. Use the independent
-  [Swift SDK](../sdk/swift/README.md) or equivalent language package for transport.
+  [Swift SDK](../sdk/swift/README.md) on iOS and the
+  [Kotlin SDK](../sdk/kotlin/README.md) on Android.
   Use **Talos** for the visible app name on all platforms.
 - The [Web SDK](../sdk/typescript/packages/core/src/client.ts) and
   [Web chat](../talos-app/web/src/features/chat) provide parity references.
