@@ -165,6 +165,19 @@ class TestAggregateEvidence(unittest.TestCase):
             now=self.now,
         )
 
+    def test_explicit_retirement_preserves_remaining_scenario_evidence(self) -> None:
+        prior = {"scenarios": [{"id": "read", "positiveOperations": ["legacy/read", "item/read"]}]}
+        current = {"item/read": {}}
+        bundle = {
+            "_remote": current,
+            "_positive": {"read": ["item/read"]},
+            "_retired": check_parity._retired_operations({"retiredOperations": {"legacy/read": "Replaced by item/read"}}),
+            "statefulScenarios": [],
+        }
+        errors = []
+        check_parity._compare_requirements(current | {"legacy/read": {}}, prior, bundle, errors)
+        self.assertEqual(errors, [])
+
     def test_current_contract_and_successful_special_transports(self) -> None:
         errors = []
         check_parity._compare_base(REPO_ROOT, "HEAD", self.bundle, errors)
@@ -218,6 +231,8 @@ class TestAggregateEvidence(unittest.TestCase):
                 self.assertEqual(target["statefulScenarios"], sorted(self.bundle["statefulScenarios"]))
                 self.assertEqual(target["positiveOperations"]["discovery/capabilities"],
                                  {"supported-relay-discovery": "GET /v1/capabilities"})
+                self.assertEqual(target["positiveOperations"]["transfer/appRequest"],
+                                 {"swarm-confirm-plan": "http_rpc_dispatch"})
             self.assertTrue(res["targets"]["typescript:web:remote_client"]["compatibleOlderClient"])
             self.assertEqual(len(res["exclusions"]), 1)
 

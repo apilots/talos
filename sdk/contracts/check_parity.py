@@ -257,6 +257,16 @@ def _positive_cases(behavior: dict) -> dict[str, list[str]]:
     }
 
 
+def _retired_operations(behavior: dict) -> set[str]:
+    retired = behavior.get("retiredOperations", {})
+    if not isinstance(retired, dict):
+        raise ParityError("retiredOperations must be a JSON object")
+    for op, reason in retired.items():
+        if not op.strip() or not isinstance(reason, str) or not reason.strip():
+            raise ParityError("Each retired operation needs an ID and a reason")
+    return set(retired)
+
+
 def _compare_base(repo: Path, rev: str, bundle: dict, errors: list[str]) -> None:
     """Protect existing evidence and require shared cases for new or changed remote routes."""
     def git(*args: str) -> str:
@@ -277,21 +287,24 @@ def _compare_base(repo: Path, rev: str, bundle: dict, errors: list[str]) -> None
         return json.loads(git("show", f"{base}:{path}"))
 
     previous = _remote_requirements(previous_file(inventory), previous_file(SCHEMA), previous_file(ENUM_FIELDS))
-    prior = previous_file(behavior)
+    _compare_requirements(previous, previous_file(behavior), bundle, errors)
+
+
+def _compare_requirements(previous: dict, prior: dict, bundle: dict, errors: list[str]) -> None:
     previous_cases = _positive_cases(prior)
     for sid in sorted(set(prior.get("statefulScenarios", [])) - set(bundle["statefulScenarios"])):
         errors.append(f"Removed stateful scenario: {sid}")
     current = bundle["_remote"]
     cases = bundle["_positive"]
     covered = {op for ids in cases.values() for op in ids}
-    retired = bundle["_retired"].keys() - prior.get("retiredOperations", {}).keys()
+    retired = bundle["_retired"] - _retired_operations(prior)
     for op in sorted(previous.keys() - current.keys() - retired):
         errors.append(f"Removed or downgraded remote_client requirement: {op}")
     for op, spec in current.items():
         if previous.get(op) != spec and op not in covered:
             errors.append(f"New or changed remote_client operation needs shared positive evidence: {op}")
     for sid, ids in previous_cases.items():
-        for op in sorted(set(ids) - set(cases.get(sid, []))):
+        for op in sorted(set(ids) - set(cases.get(sid, [])) - retired):
             errors.append(f"Lost remote_client evidence for {op} in {sid}")
 
 
@@ -358,10 +371,9 @@ def compute_bundle_info(repo_root: Path, source_rev: str | None = None) -> dict[
     contract_version, protocol, all_scenarios, mandatory_by_profile = _mandatory_scenarios_by_profile(
         behavior, inv_info["profiles"]
     )
-    retired = behavior.get("retiredOperations", {})
-    for op, reason in retired.items():
-        if op in inv_info["operations"] or not isinstance(reason, str) or not reason.strip():
-            raise ParityError(f"Retired operation must be absent and documented: {op}")
+    retired = _retired_operations(behavior)
+    if active := retired.intersection(inv_info["operations"]):
+        raise ParityError(f"Retired operations still in inventory: {sorted(active)}")
     remote = _remote_requirements(parsed["sdk/contracts/inventory.json"], parsed[SCHEMA], parsed[ENUM_FIELDS])
     positive = _positive_cases(behavior)
     positive[generator.SCENARIO] = generator.remaining(parsed["sdk/contracts/inventory.json"], parsed["sdk/contracts/behavior.json"])
