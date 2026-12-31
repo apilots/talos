@@ -272,7 +272,7 @@ flowchart LR
 | [消息队列](../../talos-rs/crates/orchestration/service/src/message_queue/service.rs)、[命令转发](../../talos-rs/crates/orchestration/service/src/service/message_queue.rs)、[空闲派发](../../talos-rs/crates/orchestration/service/src/turn/service/message_queue.rs) | 保留 process-local 生命周期与原 reserve / commit / release、转发和准入；仅新增类型化来源、User 优先、人工组内调序 / Loop 只读策略。User 与 Loop 共享唯一队列，不改造全量人工队列持久化 |
 | [完成效果](../../talos-rs/crates/orchestration/service/src/turn/service/completion.rs) | 回调也会收到等待用户的 settlement；waiting 不触发新 Turn，已提交 terminal fact 可驱动 Goal 检查 / Loop 结算。Automation 结算出错沿原 warning 报告，不阻断原 Turn 后续用量清理与 User 队列派发。Goal 也在已确认 Session 可用空闲时检查；注册 Turn 不作为业务首轮结算或完成，已知同一执行身份的重复结果沿原准入防重 |
 | [执行指标](../../talos-rs/crates/orchestration/agent-api/src/event.rs)、Timeline / History | 复用真实指标、过程、失败与取消；添加来源投影，不复制一份 transcript 或独立 Run 结果 |
-| [Client architecture](../../docs/architecture/CLIENT_ARCHITECTURE.md) | HTTP / App RPC / Rust 与 TS SDK 使用同一业务类型；Web / Desktop 共享 UI，TUI / CLI 复用 SDK，不在客户端自行运行调度；时间展示复用客户端原刷新机制 |
+| [SDK architecture](../../sdk/README.md) | HTTP / App RPC / Rust 与 TS SDK 使用同一业务类型；Web / Desktop 共享 UI，TUI / CLI 复用 SDK，不在客户端自行运行调度；时间展示复用客户端原刷新机制 |
 
 Job 暂停控制由 `orchestration/store` 所属 automation 模块持久保存，Service 读取后交给 infra 调度器；infra 不直接依赖业务数据库。Job ID / 回调 / cron 仍来自原应用代码和配置，只新增暂停控制，不建 JobRun 历史表或通用注册中心。每个实际执行实例仍保留一个原生 Job owner，管理命令路由到该 owner，不实例化第二份回调或建设跨 Server 租约平台。
 

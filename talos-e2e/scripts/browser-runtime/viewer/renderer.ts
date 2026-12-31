@@ -1,6 +1,6 @@
 import RFB from '@novnc/novnc/lib/rfb';
 import type {BrowserSnapshot,DesktopViewGrant} from '@talos/sdk-core';
-import {createElectronAppServerClient} from '../../../../talos-app/ts-sdk/packages/app-server/src/desktop';
+import {createElectronAppServerClient} from '../../../../sdk/typescript/packages/app-server/src/desktop';
 const bridge=(window as unknown as {talos:import('@talos/sdk-app-server/desktop').DesktopRendererBridge}).talos;
 const options={actorCredentials:{credential:{type:'existing_session_token' as const,token:'browser-contract-alice'}}};
 const nodeId=new URL(location.href).searchParams.get('node')!;

@@ -59,7 +59,7 @@ def scenario_task(category: str, target: str, root: Path = ROOT) -> dict:
 
 def family(path: str) -> str:
     for prefix, name in (('talos-rs/apps/sdk', 'sdk'),
-                         ('talos-rs/crates/gateway/sdk', 'sdk'),
+                         ('sdk/rust', 'sdk'),
                          ('talos-rs/crates/action/skills', 'skills'),
                          ('talos-rs/crates/action/mcp', 'mcp'),
                          ('talos-rs/crates/action/tools', 'tools'),
@@ -128,12 +128,12 @@ def task_roots(task: dict, root: Path = ROOT) -> set[str]:
         roots.update(path + '/Cargo.toml' for path in rust.roots.values())
     if frontend_names:
         roots.update({'talos-app/package.json', 'talos-app/pnpm-lock.yaml', 'talos-app/pnpm-workspace.yaml',
-                      'talos-app/scripts', 'talos-app/shared'})
+                      'talos-app/scripts', 'talos-app/shared', 'sdk/typescript'})
         roots.update(p.relative_to(root).as_posix() for p in (root / 'talos-app').glob('*') if p.is_file())
     if task.get('tests'):
-        roots.add('talos-rs')  # Test fixtures may reference other workspace members.
+        roots.update({'talos-rs', 'sdk/rust'})  # Test fixtures may reference other workspace members.
     if task['kind'] == 'harness':
-        roots.update({'talos-e2e', 'talos-rs', 'talos-app', 'talos-bench/runtime', 'deploy/install'})
+        roots.update({'talos-e2e', 'talos-rs', 'sdk/rust', 'talos-app', 'sdk/typescript', 'talos-bench/runtime', 'deploy/install'})
     if task['kind'] == 'e2e':
         roots.update({'talos-e2e/run_e2e.sh', 'talos-e2e/scripts', 'talos-e2e/fixtures', 'talos-e2e/docker'})
         roots.update('talos-e2e/scenarios/' + case for case in task['cases'])
@@ -141,6 +141,6 @@ def task_roots(task: dict, root: Path = ROOT) -> set[str]:
         if task.get('docker') and 'mockllm' in task.get('binaries', []):
             roots.add('talos-bench/runtime/build.Dockerfile')
     if task['kind'] == 'mcp':
-        roots.update({'talos-rs', '.cargo', 'rust-toolchain.toml', 'rust-toolchain',
+        roots.update({'talos-rs', 'sdk/rust', '.cargo', 'rust-toolchain.toml', 'rust-toolchain',
                       'talos-e2e', 'deploy/install'})
     return roots

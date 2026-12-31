@@ -28,7 +28,7 @@ def violations(path, text):
         text,
     ):
         errors.append("Do not reintroduce duplicate or visibility-based product errors.")
-    if any(owner in path for owner in ["gateway/", "agent-kernel/", "agent-provider-kernel/", "action/mcp/"]):
+    if any(owner in path for owner in ["gateway/", "sdk/rust/", "agent-kernel/", "agent-provider-kernel/", "action/mcp/"]):
         if re.search(r"(?:message|content)\s*:\s*(?:error|err)\.to_string\(\)", text):
             errors.append("Project ApiError.message, not diagnostic Display, into public/model output.")
     return errors
@@ -52,7 +52,7 @@ def workspace_lint_errors(directory: Path, base: Path | None = None) -> list[str
 
 def main():
     errors = []
-    for directory in ["talos-rs/crates", "talos-rs/apps", "talos-rs/bin"]:
+    for directory in ["talos-rs/crates", "talos-rs/apps", "talos-rs/bin", "sdk/rust"]:
         errors.extend(workspace_lint_errors(ROOT / directory, base=ROOT))
         for file in (ROOT / directory).rglob("*.rs"):
             if "tests" in file.parts or file.stem.endswith("tests"):
@@ -60,7 +60,7 @@ def main():
             relative = file.relative_to(ROOT).as_posix()
             errors.extend(f"{relative}: {message}" for message in violations(relative, file.read_text()))
     for directory, pattern in [
-        ("talos-app/ts-sdk/packages", "*.ts"),
+        ("sdk/typescript/packages", "*.ts"),
         ("talos-app/desktop/scripts", "*.mjs"),
     ]:
         for file in (ROOT / directory).rglob(pattern):

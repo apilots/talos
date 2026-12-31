@@ -24,6 +24,7 @@ export interface HttpRequestOptions {
   signNativeRequest?: (binding: string) => Promise<string>;
   /** Omit account credentials and bypass signed-in session recovery. */
   anonymous?: boolean;
+  cache?: "no-store";
   /** Defaults to an enveloped Talos API response. */
   responseType?: "json" | "partialBytes" | "resource";
   method?: HttpMethod;

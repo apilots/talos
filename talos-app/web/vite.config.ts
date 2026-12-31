@@ -114,6 +114,7 @@ export default defineConfig({
     },
   },
   server: {
+    fs: { allow: [path.resolve(__dirname, ".."), path.resolve(__dirname, "../../sdk/typescript/packages")] },
     port: 5173,
     host: "127.0.0.1",
     proxy: {

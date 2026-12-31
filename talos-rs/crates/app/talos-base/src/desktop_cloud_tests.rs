@@ -15,9 +15,9 @@ async fn serve_cloud(router: Router) -> (DesktopCloud, tokio::task::JoinHandle<(
 }
 
 #[tokio::test]
-async fn remote_job_retries_after_server_account_bootstrap() {
+async fn remote_job_succeeds_on_explicit_resubmission_after_server_account_bootstrap() {
     use axum::{
-        http::{StatusCode, Uri},
+        http::{HeaderMap, Method, StatusCode, Uri},
         Json,
     };
     use serde_json::json;
@@ -27,11 +27,17 @@ async fn remote_job_retries_after_server_account_bootstrap() {
     };
 
     let step = Arc::new(AtomicUsize::new(0));
-    let router = Router::new().fallback(move |method: Method, uri: Uri| {
+    let router = Router::new().fallback(move |method: Method, uri: Uri, headers: HeaderMap| {
         let step = step.fetch_add(1, Ordering::SeqCst);
         async move {
+            assert_eq!(headers["authorization"], "Bearer token");
+            if method == Method::POST {
+                assert_eq!(headers["x-talos-computer"], "remote-computer");
+            } else {
+                assert!(!headers.contains_key("x-talos-computer"));
+            }
             match (step, method, uri.path()) {
-                (0, Method::POST, "/v1/builtin-job/list") => (
+                (0, Method::POST, "/v1/app/request") => (
                     StatusCode::UNAUTHORIZED,
                     Json(ApiResponse::error(talos_error::ApiError::new(ErrorCode::Unauthenticated))),
                 ),
@@ -39,22 +45,25 @@ async fn remote_job_retries_after_server_account_bootstrap() {
                     "user": {"user_id":"owner", "username":"owner", "role":"user", "type":"free",
                              "disabled":false, "created_at":0, "updated_at":0}
                 })))),
-                (2, Method::POST, "/v1/builtin-job/list") => (StatusCode::OK, Json(ApiResponse::success(json!({"data":[]})))),
+                (2, Method::POST, "/v1/app/request") => (StatusCode::OK, Json(ApiResponse::success(json!({"data":[]})))),
                 _ => panic!("unexpected bootstrap request {step}"),
             }
         }
     });
     let (cloud, server) = serve_cloud(router).await;
     let actor = Actor::regular("owner").with_access_token("token");
-    let call = CloudCall {
-        params: None,
-        file_transfer: false,
-        computer_id: None,
-        method: Method::POST,
-        path: "/v1/builtin-job/list",
-        body: Some(json!({"computerId": "remote-computer"})),
+    let call = || CloudCall {
+        computer_id: "remote-computer".into(),
+        params: ClientRequestParams::BuiltinJobList(talos_types::BuiltinJobListRequest {
+            computer_id: "remote-computer".into(),
+        }),
     };
-    assert_eq!(cloud.send(&actor, call).await.unwrap(), json!({"data":[]}));
+    let first = cloud.send(&actor, call()).await.unwrap_err();
+    assert!(first.is_code(ErrorCode::Unauthenticated));
+    assert_eq!(
+        cloud.send(&actor, call()).await.unwrap(),
+        json!({"data":[]})
+    );
     server.abort();
 }
 

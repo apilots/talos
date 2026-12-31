@@ -25,6 +25,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY talos-rs ./talos/talos-rs
+COPY sdk/rust ./talos/sdk/rust
 COPY conf/migrations ./talos/conf/migrations
 COPY deploy/docker/talos-server/chromium-seccomp.json ./talos/deploy/docker/talos-server/chromium-seccomp.json
 
@@ -42,6 +43,7 @@ ARG TARGETPLATFORM
 WORKDIR /workspace
 
 COPY talos-rs ./talos/talos-rs
+COPY sdk/rust ./talos/sdk/rust
 
 RUN --mount=type=cache,id=talos-server-target-${TARGETPLATFORM},target=/workspace/talos/talos-rs/target,sharing=locked \
     --mount=type=cache,id=talos-server-cargo-registry,target=/usr/local/cargo/registry \

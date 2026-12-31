@@ -33,6 +33,15 @@ export default tseslint.config(
     },
   },
   {
+    files: ["web/src/features/**/*.{ts,tsx}", "web/src/pages/**/*.{ts,tsx}"],
+    ignores: ["**/*.test.{ts,tsx}", "**/__tests__/**"],
+    rules: {
+      "no-restricted-globals": ["error", ...["fetch", "XMLHttpRequest", "EventSource", "WebSocket"].map(
+        name => ({ name, message: "Use the shared SDK client for Gateway calls." }),
+      )],
+    },
+  },
+  {
     files: ["web/src/**/*.{ts,tsx}"],
     plugins: { "react-hooks": reactHooks, "jsx-a11y": jsxA11y, "@tanstack/query": query },
     rules: {

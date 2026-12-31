@@ -72,7 +72,7 @@ Use the [FEAT-069 public write operation](../feat-069-session-artifacts/design.m
 RPC `artifact/publish` and HTTP `POST /v1/artifacts`. Add the method to
 the [manifest](../../talos-rs/crates/gateway/app-protocol/src/manifest.rs)
 with Rust, embedded and both TypeScript SDK implementations. Use the
-[same byte-oriented SDK pattern as Files](../../talos-app/ts-sdk/packages/core/src/client.ts#L463).
+[same byte-oriented SDK pattern as Files](../../sdk/typescript/packages/core/src/client.ts#L463).
 Use multipart `metadata` and `file` over HTTP, `request` and `dataBase64`
 over JSON-RPC, and bytes through the embedded adapter. No separate upload
 followed by a client-side association step.

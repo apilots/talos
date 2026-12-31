@@ -63,12 +63,10 @@ jobs:
           python3 -B -m unittest sdk/kotlin/scripts/test_generate_gateway_bindings.py
       - name: Test Rust protocol and SDK crates
         run: just test -p talos-app-protocol -p talos-sdk
-      - name: Typecheck and test TypeScript core and browser SDKs
+      - name: Typecheck and test TypeScript SDK packages
         run: |
-          pnpm --dir talos-app --filter @talos/sdk-core typecheck
-          pnpm --dir talos-app --filter @talos/sdk-core test
-          pnpm --dir talos-app --filter @talos/sdk-browser typecheck
-          pnpm --dir talos-app --filter @talos/sdk-browser test
+          pnpm --dir talos-app --filter '@talos/sdk-*' typecheck
+          pnpm --dir talos-app --filter '@talos/sdk-*' test
       - name: Run Rust remote SDK behavior checks
         run: |
           mkdir -p output/s3-reports
@@ -82,7 +80,7 @@ jobs:
         run: |
           mkdir -p output/s3-reports
           python3 -B sdk/contracts/conformance.py \
-            --adapter "node --experimental-transform-types --no-warnings talos-app/ts-sdk/packages/browser/src/s3-conformance-runner.ts" \
+            --adapter "node --experimental-transform-types --no-warnings sdk/typescript/packages/browser/src/s3-conformance-runner.ts" \
             --language typescript \
             --platform node-browser \
             --profile remote_client \

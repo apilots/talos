@@ -25,7 +25,7 @@ let other = talos_sdk::connect_gateway(GatewayClientConfig {
 }).await?;
 ```
 
-Both clients implement the existing [`talos_sdk::GatewayClient`](../../talos-rs/crates/gateway/sdk/src/contract.rs#L183).
+Both clients implement the existing [`talos_sdk::GatewayClient`](../../sdk/rust/src/contract.rs#L183).
 The CLI passes `--gateway URL` and an explicitly supplied user token
 as a pair. Reject partial pairs. It never
 constructs HTTP requests, selects a transport or resolves a Session.
@@ -39,7 +39,7 @@ constructs HTTP requests, selects a transport or resolves a Session.
 | Invalid address | Reject before connecting or reading an upload. An empty supplied value is invalid. |
 | Unavailable, incompatible or unauthorized host | Return the SDK error for the selected destination. Never try another origin, start a host or redirect a write. |
 
-Validate explicit origins with the [existing SDK rules](../../talos-rs/crates/gateway/sdk/src/app_server/request.rs#L198).
+Validate explicit origins with the [existing SDK rules](../../sdk/rust/src/app_server/request.rs#L198).
 Require HTTPS except for loopback HTTP. Reject userinfo, non-root paths,
 query strings and fragments. Keep redirects disabled. An explicit URL
 does not authorize sending a cached credential. Pin the destination for
@@ -50,13 +50,13 @@ environment override.
 
 ## Reuse the SDK and host
 
-The [SDK facade](../../talos-rs/crates/gateway/sdk/src/lib.rs#L28) already
-exports a common contract. Both [AppServerClient](../../talos-rs/crates/gateway/sdk/src/app_server/gateway.rs#L7)
+The [SDK facade](../../sdk/rust/src/lib.rs#L28) already
+exports a common contract. Both [AppServerClient](../../sdk/rust/src/app_server/gateway.rs#L7)
 and [EmbeddedServerClient](../../talos-rs/apps/sdk-embedded/src/gateway.rs#L23)
 implement it. Keep the existing constructors for other clients.
 
-- Reuse [typed request dispatch](../../talos-rs/crates/gateway/sdk/src/app_server/request.rs#L53),
-  [HTTP serialization](../../talos-rs/crates/gateway/sdk/src/app_server/request.rs#L297),
+- Reuse [typed request dispatch](../../sdk/rust/src/app_server/request.rs#L53),
+  [HTTP serialization](../../sdk/rust/src/app_server/request.rs#L297),
   file transfer and error handling. Factor the HTTP path so a direct
   Gateway address needs no caller-supplied Computer ID. Keep
   `connect_computer_http` for callers explicitly selecting a Computer.
@@ -71,7 +71,7 @@ implement it. Keep the existing constructors for other clients.
   TUI and Exec use [in-process access](../../talos-rs/apps/tui/src/main.rs#L96).
   The optional [relay router](../../talos-rs/crates/app/talos-base/src/application_runtime.rs#L225)
   is an in-memory router. A separate CLI process still needs a reachable
-  endpoint. [Spawning another app-server](../../talos-rs/crates/gateway/sdk/src/app_server.rs#L134)
+  endpoint. [Spawning another app-server](../../sdk/rust/src/app_server.rs#L134)
   would create a different runtime.
 
 ## Local default
@@ -115,7 +115,7 @@ disables proxies and redirects for this connection, and trusts only that
 certificate. The signing key stays in memory. The [private listener](../../talos-rs/crates/gateway/http/src/server/app_request.rs#L21)
 currently accepts `POST /v1/app/request`. It matches the current cached
 token and Cloud origin and verifies the user through the host's AuthService.
-The [SDK](../../talos-rs/crates/gateway/sdk/src/connection.rs) currently
+The [SDK](../../sdk/rust/src/connection.rs) currently
 rejects system credentials on this path.
 
 Stage 4 adds only `POST /v1/artifacts`, `GET /v1/artifacts` and the

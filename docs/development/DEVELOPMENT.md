@@ -129,7 +129,7 @@ for the exception covering explicit provider error fields.
 - Preserve source-owned error codes through adapters and replay. Failed Turns
   carry `ApiError` and Turn-owned retryability. Publish notices on the [durable Timeline](../architecture/RUNTIME_ARCHITECTURE.md#product-notices-share-the-durable-timeline).
 - Decode untrusted errors once at ingress and keep parser causes
-  private. Electron passes plain IPC envelopes to the [renderer SDK](../architecture/CLIENT_ARCHITECTURE.md#client-ownership)
+  private. Electron passes plain IPC envelopes to the [renderer SDK](../../sdk/README.md#client-ownership)
   for typed reconstruction. Keep UI state and history structured. Render typed
   descriptors with backend English as fallback. Show failed Turns even without
   assistant text. CLI and TUI display `to_api_error().message`.

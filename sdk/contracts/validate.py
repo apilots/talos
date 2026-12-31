@@ -18,7 +18,7 @@ def check_methods(definitions: dict) -> None:
     req, res = rpc_signatures(definitions)
     requests = {k: type_name(v) for k, v in req.items()}
     results = {k: type_name(v) for k, v in res.items()}
-    generated = HERE.parents[1] / "talos-app/ts-sdk/packages/core/src/generated"
+    generated = HERE.parents[1] / "sdk/typescript/packages/core/src/generated"
     source = (generated / "app-protocol.ts").read_text()
     version = json.loads(re.search(r"export const PROTOCOL_VERSION = (.*?) as const", source)[1])
     if version != read_rust_protocol_version(HERE.parents[1]):
@@ -45,7 +45,7 @@ def check_routes(definitions: dict) -> None:
         if row["scope"] != "none":
             route.append(row["scope"])
         expected[name] = route
-    ts = HERE.parents[1] / "talos-app/ts-sdk/packages/core/src/generated/gateway-client.ts"
+    ts = HERE.parents[1] / "sdk/typescript/packages/core/src/generated/gateway-client.ts"
     table = ts.read_text().split("export const GATEWAY_HTTP_ROUTES = {", 1)[1].split("} as const", 1)[0]
     actual = json.loads("{" + re.sub(r",\s*$", "", table) + "}")
     if not expected or actual != expected:
@@ -57,7 +57,7 @@ def check_routes(definitions: dict) -> None:
 def typecheck(cases: list, definitions: dict) -> None:
     """Compile the same fixtures as TS callers, without widening literals to string."""
     root = HERE.parents[1]
-    path = root / "talos-app/ts-sdk/packages/core/src/generated/gateway-client"
+    path = root / "sdk/typescript/packages/core/src/generated/gateway-client"
     req, res = rpc_signatures(definitions)
     requests = {type_name(v): k for k, v in req.items() if "$ref" in v}
     results = {type_name(v): k for k, v in res.items() if "$ref" in v}

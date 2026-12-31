@@ -171,7 +171,7 @@ change. Preserve interleaved notices without feeding them to the Agent reducer.
 
 A command acknowledgement and a Timeline subscription have different
 lifetimes. Keep the request identity stable across retries and retain the
-last consumed cursor separately. Follow the [SDK contract](../../docs/architecture/CLIENT_ARCHITECTURE.md#client-ownership).
+last consumed cursor separately. Follow the [SDK contract](../../../../sdk/README.md#client-ownership).
 
 - [TUI](../../talos-rs/apps/tui/src/stream.rs) can retry Start when the
   following subscription fails. Retain the original request and key until

@@ -354,7 +354,7 @@ Interactive clients retain Session subscriptions; Turn-limited subscriptions
 end at the terminal fact. Durable publication resolves order across writers.
 If notice persistence fails, report that failure separately without inventing a
 replay cursor. See [Error handling](../development/DEVELOPMENT.md#error-handling) for report ownership and
-[Client architecture](CLIENT_ARCHITECTURE.md) for replay/presentation rules.
+[SDK architecture](../../sdk/README.md) for replay/presentation rules.
 
 ## Subagent execution
 

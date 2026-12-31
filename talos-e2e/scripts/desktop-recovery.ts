@@ -9,8 +9,8 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { AppProtocol, TalosApiError } from "../../talos-app/ts-sdk/packages/core/src/index";
-import { createDesktopMainAppServerBridge, type DesktopMainAppServerBridge } from "../../talos-app/ts-sdk/packages/app-server/src/desktop-main";
+import { AppProtocol, TalosApiError } from "../../sdk/typescript/packages/core/src/index";
+import { createDesktopMainAppServerBridge, type DesktopMainAppServerBridge } from "../../sdk/typescript/packages/app-server/src/desktop-main";
 import { DesktopAppServerController } from "../../talos-app/desktop/src/app-server-controller";
 
 const home = process.env.TALOS_HOME!;

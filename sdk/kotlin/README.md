@@ -1,7 +1,7 @@
 # Talos Kotlin SDK
 
 The JVM 17 library exposes [Talos and Gateway](src/main/kotlin/love/talos/sdk/Talos.kt).
-The [Android build](../../mobile/android) includes this directory as `:sdk`.
+The Android build in `mobile/android` includes this directory as `:sdk`.
 The library has no Android framework, storage or UI dependency.
 
 `Talos.production()` uses only `https://connections.talos.love`. Call
@@ -119,6 +119,5 @@ Use `sessionFiles` with separate cursors for uploads and saved artifacts.
 Resolve history references with `attachment`. `loadAttachment` validates
 the preview, bounds its size and closes its lease even on cancellation.
 
-See the [mobile contract](../../mobile/contracts/README.md) for lifecycle
-and identity rules. From `mobile/android`, run `./gradlew :sdk:test` for
+Run `gradle -p sdk/kotlin test` from the repository root for
 JVM tests using local HTTP fixtures and the [shared cases](../contracts/cases.json).

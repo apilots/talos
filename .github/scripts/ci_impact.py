@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import importlib.util
 import json
+import os
 from pathlib import Path
 import tomllib
 
@@ -178,7 +179,7 @@ def rust_graph(root: Path = ROOT) -> PackageGraph:
         # A deleted/moved member must fail planning until its manifest is consistent.
         data = tomllib.loads(path.read_text())
         name = data['package']['name']
-        roots[name] = f'talos-rs/{member}'
+        roots[name] = Path(os.path.normpath(path.parent)).relative_to(root).as_posix()
         deps = set()
         for table in [data, *data.get('target', {}).values()]:
             for key in ('dependencies', 'dev-dependencies', 'build-dependencies'):
@@ -193,7 +194,7 @@ def rust_graph(root: Path = ROOT) -> PackageGraph:
 
 def frontend_graph(root: Path = ROOT) -> PackageGraph:
     manifests = [root / 'talos-app/web/package.json', root / 'talos-app/desktop/package.json',
-                 *sorted((root / 'talos-app/ts-sdk/packages').glob('*/package.json'))]
+                 *sorted((root / 'sdk/typescript/packages').glob('*/package.json'))]
     roots, dependencies = {}, {}
     for path in manifests:
         data = json.loads(path.read_text())
@@ -243,7 +244,7 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
     for path in paths:
         if is_document(path):
             continue
-        if path.startswith('talos-rs/'):
+        if path.startswith(('talos-rs/', 'sdk/rust/')):
             owner = rust.owner(path)
             if owner:
                 direct_rust.add(owner)
@@ -260,8 +261,9 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                     add_migrated(groups={'06_tools'}, categories={'tui'})
                 if owner == 'talos-cli' or path.startswith((
                         'talos-rs/apps/tui/src/main.rs',
-                        'talos-rs/crates/gateway/sdk/src/connection',
-                        'talos-rs/crates/gateway/sdk/src/app_server/request.rs',
+                        'sdk/rust/src/connection',
+                        'sdk/rust/src/app_server/request.rs',
+                        'sdk/rust/src/app_server/product.rs',
                         'talos-rs/crates/gateway/http/src/server/app_request.rs',
                         'talos-rs/crates/gateway/http/src/server/auth.rs',
                         'talos-rs/crates/app/talos-base/src/local_gateway.rs',
@@ -290,7 +292,7 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
 
             else:
                 result.full(rust, frontend, frontend_checks=False)
-        elif path.startswith('talos-app/'):
+        elif path.startswith(('talos-app/', 'sdk/typescript/')):
             owner = frontend.owner(path)
             if owner:
                 direct_frontend.add(owner)
@@ -600,7 +602,7 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
             add_migrated(groups={'08_tui'})
             add_migrated(groups={'13_interaction'}, categories={'tui'})
         focused = rust.roots[owner].startswith((
-            'talos-rs/crates/action/', 'talos-rs/apps/sdk', 'talos-rs/crates/gateway/sdk'))
+            'talos-rs/crates/action/', 'talos-rs/apps/sdk', 'sdk/rust'))
         if focused:
             result.targets['server'].update({SERVER_TARGETS['app-server'], AUTOMATION_TARGET})
             add_migrated(groups={'09_app_server'})

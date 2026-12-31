@@ -12,7 +12,16 @@ export function bindComputerTarget(
   nodeId: string,
   resolve?: (nodeId: string) => Promise<TalosWebClient>,
 ): TalosWebClient {
-  client = nodeId === "local" ? client : client.forComputer?.(nodeId) ?? client;
+  const scoped = nodeId === "local" ? client : client.forComputer?.(nodeId) ?? client;
+  return bindComputerRequests(scoped, nodeId, resolve);
+}
+
+/** Adapt request defaults and local aliases on an already scoped transport. */
+export function bindComputerRequests(
+  client: TalosWebClient,
+  nodeId: string,
+  resolve?: (nodeId: string) => Promise<TalosWebClient>,
+): TalosWebClient {
   const target = { nodeId };
   const owner = (request?: { nodeId?: string | null }) =>
     resolve ? resolve(request?.nodeId ?? nodeId).then(owner => owner.forComputer?.(request?.nodeId ?? nodeId) ?? owner) : client;

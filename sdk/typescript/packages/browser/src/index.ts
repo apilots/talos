@@ -118,9 +118,11 @@ class BrowserHttpAdapter implements HttpAdapter {
     }
     const response = await session.fetch(url, {
       method, signal: options?.signal,
+      ...(options?.cache ? { cache: options.cache } : {}),
       ...(options?.anonymous ? { credentials: "omit" } : {}),
       headers: {
-        ...(!isMultipart ? { "Content-Type": "application/json" } : {}),
+        ...(options?.anonymous ? { Accept: "application/json" } : {}),
+        ...(!isMultipart && !(options?.anonymous && method === "GET") ? { "Content-Type": "application/json" } : {}),
         ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}),
         ...(options?.headers ?? {}),
       },

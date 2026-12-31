@@ -1,6 +1,7 @@
 //! SDK request serialization and response correlation; transport policy stays private.
 
 use super::credentials::actor_credentials_for_method;
+use super::product::{authorize, bootstrap_account, product_request};
 use super::{
     AppServerClient, PendingResponse, PendingResponses, SubscriptionStream,
     APP_SERVER_PLUGIN_REQUEST_TIMEOUT, APP_SERVER_REQUEST_TIMEOUT,
@@ -302,11 +303,7 @@ impl super::ComputerHttpTransport {
     }
 
     pub(super) fn authorized(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
-        let request = request.bearer_auth(&self.access_token);
-        match &self.computer_id {
-            Some(id) => request.header("x-talos-computer", id),
-            None => request,
-        }
+        authorize(request, &self.access_token, self.computer_id.as_deref())
     }
 
     pub(super) async fn send_authorized(
@@ -337,31 +334,13 @@ impl super::ComputerHttpTransport {
             return Ok(response);
         };
         drop(response);
-        let bootstrap = self
-            .client
-            .get(self.origin.join("v1/user").map_err(http_error)?)
-            .bearer_auth(&self.access_token)
-            .timeout(APP_SERVER_REQUEST_TIMEOUT)
-            .send()
-            .await
-            .map_err(http_error)?;
-        let status = bootstrap.status();
-        let data =
-            super::response::decode_api_response(bootstrap.json().await.map_err(http_error)?)?;
-        if !status.is_success() {
-            return Err(TalosError::new(
-                ErrorCode::Unauthenticated,
-                "Talos Server account bootstrap was rejected.",
-            ));
-        }
-        let account: talos_types::UserCurrentResponse =
-            serde_json::from_value(data).map_err(http_error)?;
-        if account.user.user_id.trim().is_empty() || account.user.disabled {
-            return Err(TalosError::new(
-                ErrorCode::Unauthenticated,
-                "Talos Server requires an active signed-in account.",
-            ));
-        }
+        bootstrap_account(
+            &self.client,
+            &self.origin,
+            &self.access_token,
+            APP_SERVER_REQUEST_TIMEOUT,
+        )
+        .await?;
         self.client.execute(retry).await.map_err(http_error)
     }
 
@@ -430,54 +409,33 @@ impl super::ComputerHttpTransport {
                 _ => {}
             }
         }
-        let post = |path| {
-            self.origin
-                .join(path)
-                .map(|url| self.client.post(url))
-                .map_err(http_error)
-        };
-        let outgoing = match &params {
-            ClientRequestParams::GitWorktreeManage(params) if system => {
-                post("v1/git/worktree/manage")?.json(params)
-            }
-            _ if system => return Err(TalosError::authorization_denied()),
-            ClientRequestParams::ComputerLocal(_) if self.routes.is_some() => self
-                .client
-                .get(self.origin.join("v1/computers/local").map_err(http_error)?),
-            ClientRequestParams::DesktopOpen(params) => post("v1/desktop/open")?.json(params),
-            params => post("v1/app/request")?.json(params),
-        };
-        let mut outgoing = self.authorized(outgoing);
-        let idempotency_key = match &params {
-            ClientRequestParams::TurnStart(start) => start.client_request_id.clone(),
-            ClientRequestParams::TurnRetry(retry) => Some(format!(
-                "retry_{}_{}",
-                retry.client_message_id, retry.retry_of_message_id
-            )),
-            _ => None,
-        };
-        if let Some(key) = idempotency_key {
-            outgoing = outgoing.header("Idempotency-Key", key);
-        }
         // Only an explicit typed target selects a Computer on a direct Gateway.
         // A Session-only operation keeps its persisted binding.
-        let target = params
-            .computer_target()
-            .filter(|id| *id != talos_types::LOCAL_COMPUTER_ID);
-        if self.computer_id.is_none() {
-            if let Some(id) = target {
-                outgoing = outgoing.header("x-talos-computer", id);
-            }
-        }
-        if params.is_file_transfer() {
-            outgoing = outgoing.header("x-talos-file-transfer", "true");
-        }
+        let target = self.computer_id.as_deref().or_else(|| {
+            params
+                .computer_target()
+                .filter(|id| *id != talos_types::LOCAL_COMPUTER_ID)
+        });
+        let outgoing = if system {
+            let ClientRequestParams::GitWorktreeManage(params) = &params else {
+                return Err(TalosError::authorization_denied());
+            };
+            let url = self
+                .origin
+                .join("v1/git/worktree/manage")
+                .map_err(http_error)?;
+            self.client.post(url).json(params)
+        } else if self.routes.is_some() && matches!(&params, ClientRequestParams::ComputerLocal(_))
+        {
+            self.client
+                .get(self.origin.join("v1/computers/local").map_err(http_error)?)
+        } else {
+            product_request(&self.client, &self.origin, &params)?
+        };
+        let outgoing = authorize(outgoing, &self.access_token, target);
         let response = self
             .send_authorized(outgoing.timeout(
-                if method.as_str().starts_with("plugin/")
-                    || self.computer_id.is_some()
-                    || target.is_some()
-                {
+                if method.as_str().starts_with("plugin/") || target.is_some() {
                     APP_SERVER_PLUGIN_REQUEST_TIMEOUT
                 } else {
                     APP_SERVER_REQUEST_TIMEOUT

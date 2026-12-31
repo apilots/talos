@@ -1,5 +1,6 @@
 [package]
 name = "talos-sdk"
+workspace = "../../talos-rs"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

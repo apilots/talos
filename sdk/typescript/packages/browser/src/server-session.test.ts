@@ -24,7 +24,9 @@ describe("authenticated Server recovery", () => {
       .mockResolvedValueOnce(success({ data: [], nextCursor: null }))
       .mockResolvedValueOnce(success({ success: true }));
     const scoped = createBrowserTalosClient({ baseUrl, getToken, getUserId, fetch: request }).forComputer("computer-a");
-    await expect(scoped.health()).resolves.toEqual(health);
+    const { signal } = new AbortController();
+    await expect(scoped.health(signal)).resolves.toEqual(health);
+    expect(request.mock.calls[0][1]).toMatchObject({ signal, cache: "no-store" });
     const start = { client_name: "test", client_kind: "web" as const };
     await expect(scoped.auth.login.start(start)).resolves.toEqual(login);
     const id = { login_id: login.login_id };
@@ -43,7 +45,7 @@ describe("authenticated Server recovery", () => {
       ["POST", "/v1/auth/logout", undefined],
     ]);
     for (const [, init] of request.mock.calls) expect(new Headers(init?.headers).get("x-talos-computer")).toBeNull();
-    for (const [, init] of request.mock.calls.slice(1, 4)) {
+    for (const [, init] of request.mock.calls.slice(0, 4)) {
       expect(init?.credentials).toBe("omit");
       expect(new Headers(init?.headers).get("Authorization")).toBeNull();
     }

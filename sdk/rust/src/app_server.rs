@@ -42,6 +42,8 @@ mod routes;
 pub use desktop::DesktopStream;
 mod login;
 pub use login::GatewayLoginClient;
+mod product;
+pub use product::forward_computer_request;
 mod remote;
 mod request;
 mod response;

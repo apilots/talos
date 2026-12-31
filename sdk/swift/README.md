@@ -119,4 +119,4 @@ each Swift method against a local echo transport using schema-shaped data.
 The shared examples check business cases separately. Run `mobile/ios/scripts/test.sh`
 for application tests. These checks do not authenticate to a live service.
 Verify the application flow through Connections on a test Computer before
-release. UI coverage is tracked [separately](../../mobile/ios/README.md).
+release. UI coverage is tracked in the iOS application suite.

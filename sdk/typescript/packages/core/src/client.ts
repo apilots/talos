@@ -353,8 +353,10 @@ export class TalosClient {
       this.httpCall("trajectory/readPayload", request, signal),
   });
 
-  health = (): Promise<GatewayHealth> =>
-    (this.routeRoot ?? this).http.request(this.url("/health"), { responseType: "json" });
+  health = (signal?: AbortSignal): Promise<GatewayHealth> =>
+    (this.routeRoot ?? this).http.request(this.url("/health"), {
+      responseType: "json", anonymous: true, cache: "no-store", signal,
+    });
 
   capabilities = {
     read: async (): Promise<AppProtocol.ServerCapabilities> => {
