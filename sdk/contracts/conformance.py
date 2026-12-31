@@ -175,13 +175,13 @@ def make_recovery(
     if after_event_id:
         rec["replay"]["cursorStatus"] = "current"
     if scenario_id == "history-and-timeline-resume" and page is not None:
-        _, events, high, more = page
+        _, events, high, next_cursor = page
         rec["activeTurn"] = make_timeline_active_turn(session_id, stateful.event_id(high), BASE_TS + high)
         replay = rec["replay"]
         replay.update(events=[make_timeline_event(seq, session_id) for seq in events],
                       highWaterMarkEventId=stateful.event_id(high), lastEventSeq=high)
-        if more:
-            replay["nextCursor"] = stateful.event_id(events[-1])
+        if next_cursor:
+            replay["nextCursor"] = next_cursor
     elif scenario_id == "write-uncertain-reconcile" and admitted:
         rec["activeTurn"] = make_timeline_active_turn(
             session_id, "ev_00000000000000000001", BASE_TS + 1
@@ -785,7 +785,7 @@ def evaluate(
         or r["path"] == "/v1/app/request"
     ]
     if "streams" in scenario or sid == "write-uncertain-reconcile":
-        issue = stateful.check_reads(scenario, product, allow_rust_rpc)
+        issue = stateful.check_reads(scenario, trace, allow_rust_rpc)
         if issue:
             errs.append(issue)
     for req in product:
@@ -1049,7 +1049,7 @@ def validate_fixture_schemas() -> None:
         ("AuthLogoutResponse", {"success": True}),
         ("SessionHistoryResponse", make_history("target-isolation-and-logout")),
         ("SessionHistoryResponse", make_history("history-and-timeline-resume")),
-        *(("RecoverTimelineResponse", make_recovery(stateful.RESUME, "demo-session", stateful.event_id(page[0]), False, page))
+        *(("RecoverTimelineResponse", make_recovery(stateful.RESUME, "demo-session", page[0], False, page))
           for scenario in BEHAVIOR["scenarios"] for page in scenario.get("pages", [])),
         ("RecoverTimelineResponse", make_recovery("write-uncertain-reconcile", "demo-session", None, True)),
         ("SessionActiveTurnResponse", make_active_turn("demo-session", True)),

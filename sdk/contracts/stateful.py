@@ -26,13 +26,13 @@ def timeline(first, breaks):
     streams = [first]
     pages = []
     for batch, live in breaks:
-        cursor = streams[-1][-1]
-        high = max([cursor, *batch[-1]])
+        cursor = event_id(streams[-1][-1])
+        high = max([streams[-1][-1], *batch[-1]])
         for i, page in enumerate(batch):
-            more = i + 1 < len(batch)
-            pages.append((cursor, page, high, more))
-            if more:
-                cursor = page[-1]
+            # A page token must never become the live stream cursor.
+            next_cursor = f"page-{len(pages)}" if i + 1 < len(batch) else None
+            pages.append((cursor, page, high, next_cursor))
+            cursor = next_cursor
         streams.append(live)
     return dict(
         streams=streams, pages=pages, expectedEventIds=[event_id(i) for i in range(1, streams[-1][-1] + 1)]
@@ -135,7 +135,7 @@ def expected_reads(sid):
         return [("turn/start", 0, None), ("session/active_turn", 200, None)]
     expected = [("session/history", 200, None), ("stream/sessionEvents", 200, event_id(0))]
     for cursor, _, high, more in timeline(*schedules()[sid])["pages"]:
-        expected.append(("timeline/recover", 200, event_id(cursor)))
+        expected.append(("timeline/recover", 200, cursor))
         if not more:
             expected.append(("stream/sessionEvents", 200, event_id(high)))
     return expected

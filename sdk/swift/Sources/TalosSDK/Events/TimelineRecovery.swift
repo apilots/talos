@@ -11,12 +11,15 @@ extension GatewayClient {
     ) async throws {
         guard maxRecoveries >= 0 else { throw ServiceError.invalidRequest }
         var cursor = afterEventID
+        var completed: Int64?
         if cursor == nil {
             let history = try await api.sessionHistory(.init(sessionId: sessionID, sort: .value(.desc)))
             cursor = history.lastStableEventId.value
+            completed = history.data.map(\.completedEventSeq).max()
         }
         // Seed the boundary even if the first stream closes before delivering a record.
-        var sequence = cursor.flatMap { $0.hasPrefix("ev_") ? Int64($0.dropFirst(3)) : nil }
+        let boundary = cursor.flatMap { $0.hasPrefix("ev_") ? Int64($0.dropFirst(3)) : nil }
+        var sequence = [boundary, completed].compactMap { $0 }.max()
         func apply(_ record: Wire.TimelineEvent) async throws -> Bool {
             try Task.checkCancellation()
             try record.validateSession(sessionID)

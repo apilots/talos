@@ -114,8 +114,8 @@ impl AppServerClient {
 
 enum Stage {
     Live(BoxStream<'static, Message>),
-    Recover,
-    Reopen,
+    Recover(Option<String>),
+    Reopen(Option<String>),
     Ended,
 }
 
@@ -142,18 +142,23 @@ impl ResumableTimeline<'_> {
             }
             match &mut self.stage {
                 Stage::Ended => return Ok(None),
-                Stage::Reopen => {
+                Stage::Reopen(high_water_mark) => {
+                    if let Some(id) = high_water_mark.take() {
+                        self.request.since_event_id = Some(id);
+                    }
                     let (_, messages) = self
                         .client
                         .open_remote_timeline_messages(self.request.clone())
                         .await?;
                     self.stage = Stage::Live(messages.boxed());
                 }
-                Stage::Recover => self.recover_page().await?,
+                Stage::Recover(cursor) => {
+                    let after = cursor.clone();
+                    self.recover_page(after).await?;
+                }
                 Stage::Live(messages) => match messages.next().await {
                     Some(Message::Event(event)) => {
                         if self.advance(&event) {
-                            self.request.since_event_id = Some(event.event_id.clone());
                             return Ok(Some(*event));
                         }
                     }
@@ -172,11 +177,11 @@ impl ResumableTimeline<'_> {
     fn advance(&mut self, event: &TimelineEvent) -> bool {
         if self.last_seq.is_some_and(|seq| event.event_seq <= seq)
             || self.request.since_event_id.as_ref() == Some(&event.event_id)
-                && matches!(self.stage, Stage::Live(_))
         {
             return false;
         }
         self.last_seq = Some(event.event_seq);
+        self.request.since_event_id = Some(event.event_id.clone());
         true
     }
 
@@ -193,7 +198,7 @@ impl ResumableTimeline<'_> {
             {
                 self.remaining -= 1;
                 self.cursors.extend(self.request.since_event_id.clone());
-                self.stage = Stage::Recover;
+                self.stage = Stage::Recover(self.request.since_event_id.clone());
                 Ok(())
             }
             _ => Err(end
@@ -203,12 +208,12 @@ impl ResumableTimeline<'_> {
         }
     }
 
-    async fn recover_page(&mut self) -> TalosResult<()> {
+    async fn recover_page(&mut self, after_event_id: Option<String>) -> TalosResult<()> {
         let page = self
             .client
             .recover_timeline(RecoverTimelineRequest {
                 session_id: self.request.session_id.clone(),
-                after_event_id: self.request.since_event_id.clone(),
+                after_event_id,
                 replay_limit: self.request.replay_limit,
             })
             .await?
@@ -220,14 +225,10 @@ impl ResumableTimeline<'_> {
                     "Timeline recovery cursor did not advance.",
                 ));
             }
-            self.request.since_event_id = Some(next);
+            self.stage = Stage::Recover(Some(next));
         } else {
-            self.request.since_event_id = page
-                .high_water_mark_event_id
-                .or_else(|| page.events.last().map(|event| event.event_id.clone()))
-                .or_else(|| self.request.since_event_id.take());
             self.cursors.clear();
-            self.stage = Stage::Reopen;
+            self.stage = Stage::Reopen(page.high_water_mark_event_id);
         }
         self.replay = page.events.into_iter();
         Ok(())
