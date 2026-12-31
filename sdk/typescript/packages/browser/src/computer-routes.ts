@@ -1,6 +1,6 @@
 import { prepareDesktopSocket } from "./desktop-route";
 import { readProductResponse } from "./response";
-import { computerRequestBinding, signedRequest } from "./signed-request";
+import { computerRequestBinding, deviceAccessBinding, signedRequest } from "./signed-request";
 import { EventStreamContentType, fetchEventSource } from "@microsoft/fetch-event-source";
 import {
   ComputerConnectionRegistry,
@@ -33,6 +33,7 @@ import {
   type ResolveComputerRouteRequest,
   type ResolveComputerRouteResponse,
   type RouteControlTransport,
+  type RouteEndpointDescriptor,
   type RouteSessionChallengeRequest,
   type RouteSessionChallengeResponse,
   type RouteSessionTransport,
@@ -177,7 +178,17 @@ async function fetchNoRedirect(
   return response;
 }
 
-function createBrowserRouteControlTransport(source: TransportAuthSource, device: DeviceProofProvider): RouteControlTransport {
+// Keep provenance out of wire objects. The manager validates each resolve before
+// passing these exact descriptor objects to the platform for a challenge.
+const resolvedKeys = new WeakMap<RouteEndpointDescriptor, { computerId: string; origin: string; key: string }>();
+
+export function resolvedHostKey(descriptor: RouteEndpointDescriptor, computerId: string, origin: string) {
+  const trust = resolvedKeys.get(descriptor);
+  return trust?.computerId === computerId && trust.origin === origin ? trust.key : undefined;
+}
+
+function createBrowserRouteControlTransport(source: TransportAuthSource, options: BrowserComputerRoutesOptions): RouteControlTransport {
+  const device = options.deviceProof;
   const base = source.baseUrl.replace(/\/$/, "");
   const fetchImpl = source.fetch ?? globalThis.fetch.bind(globalThis);
 
@@ -188,7 +199,7 @@ function createBrowserRouteControlTransport(source: TransportAuthSource, device:
     signal?: AbortSignal,
     includeAuth = true,
     extraHeaders?: Record<string, string>,
-    demand?: { computerId: string; deviceKeyId: string },
+    proof?: { computerId: string; deviceKeyId: string; resolve?: boolean },
   ): Promise<T> => {
     const url = `${base}${path}`;
     const token = includeAuth ? source.getToken?.() : null;
@@ -196,14 +207,22 @@ function createBrowserRouteControlTransport(source: TransportAuthSource, device:
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (token) headers.Authorization = `Bearer ${token}`;
     const serialized = body !== undefined ? JSON.stringify(body) : undefined;
-    if (demand && device.signNativeRequest) {
+    if (proof?.resolve) {
+      const endpoint = base === "talos-cloud://server" && source.fetch ? options.issuer : base;
+      if (!token || !endpoint || new URL(endpoint).protocol !== "https:" || !device.signNativeRequest) {
+        throw new RouteSelectionError("unauthenticated", "Automatic device access requires authenticated HTTPS.");
+      }
+      headers[HEADER_ROUTE_DEVICE_PROOF] = await device.signNativeRequest(proof.computerId, await deviceAccessBinding(token));
+    } else if (proof && device.signNativeRequest) {
       const target = new URL(url);
       const binding = await computerRequestBinding(method, target.pathname + target.search,
         new TextEncoder().encode(serialized), new Headers(headers));
-      headers[HEADER_ROUTE_DEVICE_PROOF] = await device.signNativeRequest(demand.computerId, binding);
+      headers[HEADER_ROUTE_DEVICE_PROOF] = await device.signNativeRequest(proof.computerId, binding);
+    }
+    if (proof) {
       signal?.throwIfAborted();
-      if (source.getToken?.() !== token || device.getDeviceKeyId() !== demand.deviceKeyId) {
-        throw new RouteSelectionError("accessRevoked", "Demand credentials changed.");
+      if (source.getToken?.() !== token || device.getDeviceKeyId() !== proof.deviceKeyId) {
+        throw new RouteSelectionError("accessRevoked", "Device credentials changed.");
       }
     }
     const response = await fetchNoRedirect(fetchImpl, url, {
@@ -217,13 +236,26 @@ function createBrowserRouteControlTransport(source: TransportAuthSource, device:
 
   return {
     readCapabilities: (signal) => send<ExtendedServerCapabilities>("GET", "/v1/capabilities", undefined, signal, false),
-    resolveComputer: (computerId, request: ResolveComputerRouteRequest, signal) =>
-      send<ResolveComputerRouteResponse>(
+    async resolveComputer(computerId, request: ResolveComputerRouteRequest, signal) {
+      const automatic = request.deviceKeyId.startsWith("ed25519-pub:");
+      const response = await send<ResolveComputerRouteResponse>(
         "POST",
         `/v1/computers/${encodeURIComponent(computerId)}/resolve`,
         request,
         signal,
-      ),
+        true,
+        undefined,
+        automatic ? { computerId, deviceKeyId: request.deviceKeyId, resolve: true } : undefined,
+      );
+      if (automatic && typeof response.hostVerificationKey === "string") {
+        for (const descriptor of [response.direct, response.publicForwarder?.descriptor]) {
+          if (descriptor?.origin && descriptor.kind !== "native") {
+            resolvedKeys.set(descriptor, { computerId: response.computerId, origin: descriptor.origin, key: response.hostVerificationKey });
+          }
+        }
+      }
+      return response;
+    },
     acquireDemand: (computerId, request: AcquireRouteDemandRequest, signal) =>
       send<AcquireRouteDemandResponse>(
         "POST",
@@ -401,7 +433,7 @@ export function createBrowserComputerConnectionRegistry(
   source: TransportAuthSource,
   options: BrowserComputerRoutesOptions,
 ): ComputerConnectionRegistry {
-  const control = createBrowserRouteControlTransport(source, options.deviceProof);
+  const control = createBrowserRouteControlTransport(source, options);
   // Never default alternateFetch to source.fetch (which may carry Control auth/bindings).
   const altFetch = options.alternateFetch ?? globalThis.fetch.bind(globalThis);
   const alternateTransport = createBrowserAlternateTransport(altFetch);

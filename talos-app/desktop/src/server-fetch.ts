@@ -22,6 +22,7 @@ export function trustedServerUrl(value: string): URL {
 export interface ServerFetchOptions {
   /** Only the trusted main-process route manager may forward negotiated Native fallback headers. */
   allowNegotiatedRouteHeaders?: boolean;
+  expectedOrigin?: string;
 }
 
 /** The shared SDK supplies the API path, body and credentials. The host supplies the destination and TLS trust. */
@@ -35,6 +36,9 @@ export function serverFetch(
       .then(identity => {
         if (!identity.connectionsEndpoint) throw new Error("The Desktop Server is unavailable.");
         const origin = trustedServerUrl(identity.connectionsEndpoint);
+        if (fetchOptions.expectedOrigin && origin.origin !== fetchOptions.expectedOrigin) {
+          throw new Error("The Desktop Server changed.");
+        }
         const ca = identity.connectionsTrustedCaPem;
         // Deployments may trust their self-signed server certificate directly.
         const dispatcher = ca ? new Agent({ connect: { ca: [...getCACertificates("default"), ca], allowPartialTrustChain: true } }) : undefined;

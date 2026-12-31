@@ -2,6 +2,14 @@ import { HEADER_ROUTE_DEVICE_PROOF } from "@talos/sdk-core";
 
 const encoder = new TextEncoder();
 
+function base64url(bytes: ArrayBuffer) {
+  return btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+export async function deviceAccessBinding(token: string) {
+  return "talos.device-access.v1." + base64url(await crypto.subtle.digest("SHA-256", encoder.encode(token)));
+}
+
 /** Length framing matches Gateway and Connections. Never hash a second serialization. */
 export async function computerRequestBinding(
   method: string, path: string, body: Uint8Array, headers: Headers,
@@ -19,8 +27,7 @@ export async function computerRequestBinding(
     framed.set(bytes, offset + 8);
     offset += bytes.length + 8;
   }
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", framed));
-  return "v2:" + btoa(String.fromCharCode(...digest)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  return "v2:" + base64url(await crypto.subtle.digest("SHA-256", framed));
 }
 
 export async function signedRequest(

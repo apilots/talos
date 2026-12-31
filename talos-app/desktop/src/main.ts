@@ -27,6 +27,7 @@ import { handleDesktopServerRequest } from "./desktop-server-requests";
 import { trustedServerUrl } from "./server-fetch";
 import { resolveRendererEntryPath } from "./renderer-entry";
 import { resolveAppServerEnvironment } from "./shell-environment";
+import { unixRouteHome } from "./unix-route-device";
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 const appIcons = new DesktopAppIcons(dirname);
@@ -47,6 +48,7 @@ function createController(): DesktopAppServerController {
     baseEnv: process.env,
     packagedResourcesPath: app.isPackaged ? process.resourcesPath : null,
   });
+  if (process.platform !== "win32") env.TALOS_HOME ??= unixRouteHome();
   return new DesktopAppServerController({
     command: resolveAppServerCommand({
       env,

@@ -57,10 +57,6 @@ export function registerDesktopIpcHandlers(
   const cloudFetch = serverFetch(runtime);
   const media = new RouteMedia();
   const device = desktopRouteDevice(runtime, cloudFetch, media);
-  ipcMain.handle(TALOS_IPC.routeDevice, (event, importHosts: unknown) => ipcResponse(async () => {
-    assertProductRenderer(event);
-    return device.registration(importHosts === true);
-  }));
   const routes = computerRoutes
     ? createDesktopCloudRouteFetch(runtime, cloudFetch, { ...computerRoutes, media })
     : undefined;

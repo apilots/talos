@@ -1,4 +1,4 @@
-import { createBrowserTalosClient, createWebCryptoComputerRoutes, deferredWebCryptoRoutes, TalosApiError, type TrustedComputerRoutes } from "@talos/sdk-browser";
+import { createBrowserTalosClient, deferredWebCryptoRoutes, TalosApiError } from "@talos/sdk-browser";
 
 import { DESKTOP_CLOUD_ORIGIN } from "@talos/sdk-app-server/desktop";
 import { connectionScope } from "@/shared/store/connection-scope";
@@ -85,18 +85,7 @@ let clientFactory: TalosClientFactory | undefined;
 
 let webRoutes: { client: BrowserTalosClient; dispose: () => void } | undefined;
 
-/** Install already provisioned keys for this Web login only. Desktop keeps its credentials in main. */
-export async function configureWebComputerRoutes(keys: TrustedComputerRoutes) {
-  const connection = getConnectionSettings();
-  const previous = webRoutes;
-  await createWebCryptoComputerRoutes(keys);
-  const current = getConnectionSettings();
-  if (previous !== webRoutes || connectionScope(connection) !== connectionScope(current) ||
-      connection.authToken !== current.authToken) throw new DOMException("The account changed.", "AbortError");
-  return installWebComputerRoutes(keys).dispose;
-}
-
-function installWebComputerRoutes(keys?: TrustedComputerRoutes) {
+function installWebComputerRoutes() {
   const connection = getConnectionSettings();
   const baseUrl = resolveServerBaseUrl();
   if (getDesktopBridge() || connection.authStatus !== "authenticated" || !connection.authToken ||
@@ -109,7 +98,8 @@ function installWebComputerRoutes(keys?: TrustedComputerRoutes) {
     return current.authStatus === "authenticated" && current.authToken === connection.authToken &&
       connectionScope(current) === scope && resolveServerBaseUrl() === baseUrl && !getDesktopBridge();
   };
-  const computerRoutes = deferredWebCryptoRoutes(scope, () => keys ? Promise.resolve(keys) : routeDevice(scope));
+  const deviceScope = JSON.stringify([new URL(baseUrl).origin, connection.userId]);
+  const computerRoutes = deferredWebCryptoRoutes(deviceScope, () => routeDevice(deviceScope));
   webRoutes?.dispose();
   const client: BrowserTalosClient = createBrowserTalosClient({
     baseUrl,

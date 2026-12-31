@@ -1,8 +1,4 @@
-import { createWebCryptoComputerRoutes, type TrustedComputerRoutes } from "@talos/sdk-browser";
-
-function base64(bytes: Uint8Array) {
-  return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-}
+import type { TrustedComputerRoutes } from "@talos/sdk-browser";
 
 function openStore() {
   return new Promise<IDBDatabase>((resolve, reject) => {
@@ -36,27 +32,14 @@ async function access(scope: string, update?: (value?: TrustedComputerRoutes) =>
   }
 }
 
-/** The operator approves only the exported public identity. IndexedDB keeps the private CryptoKey opaque. */
+/** Keep the same opaque private key across logins, including pre-automatic devices. */
 export async function routeDevice(scope: string) {
-  const current = await access(scope);
-  if (current) return current;
-  const deviceKeys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
-  const raw = await crypto.subtle.exportKey("raw", deviceKeys.publicKey);
-  const digest = await crypto.subtle.digest("SHA-256", raw);
-  const approvedDeviceKeyId = "ed25519:" + base64(new Uint8Array(digest, 0, 16));
-  // A concurrent tab may already have installed a key while we were generating one.
-  return (await access(scope, existing => existing ?? { deviceKeys, approvedDeviceKeyId, hosts: [] }))!;
-}
-
-export async function registration(scope: string, ownerUserId: string) {
-  const device = await routeDevice(scope);
-  const publicKey = base64(new Uint8Array(await crypto.subtle.exportKey("raw", device.deviceKeys.publicKey)));
-  return { approval: { ownerUserId, deviceKeyId: device.approvedDeviceKeyId, publicKey }, hosts: device.hosts };
-}
-
-export async function saveRouteHosts(scope: string, input: string) {
-  const hosts = JSON.parse(input) as TrustedComputerRoutes["hosts"];
-  const updated = { ...await routeDevice(scope), hosts };
-  await createWebCryptoComputerRoutes(updated);
-  return (await access(scope, () => updated))!;
+  let saved = await access(scope);
+  if (saved === undefined) {
+    const deviceKeys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+    // Another tab may have committed its key while we were generating ours.
+    saved = await access(scope, existing => existing === undefined ? { deviceKeys, hosts: [] } : existing);
+  }
+  if (!saved) throw new Error("Invalid device storage.");
+  return { deviceKeys: saved.deviceKeys, hosts: saved.hosts };
 }

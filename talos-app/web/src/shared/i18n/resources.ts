@@ -261,13 +261,6 @@ export const resources = {
       },
       navigation: { personal: "Personal", extensions: "Extensions", coding: "Coding", advanced: "Advanced", about: "About" },
       contributors: contributorsResources.en,
-      routeDevice: {
-        title: "Computer access on this device",
-        approval: "Give this public registration to your server administrator for approval. It contains no private key.",
-        hosts: "Trusted Tunnel hosts (JSON array). Use only administrator-verified computerId, verificationKey and tunnelZone or origin. Leave [] for Native.",
-        import: "Import trusted hosts from JSON", save: "Save trusted hosts", saving: "Saving…", saved: "Trusted hosts saved.",
-        error: "Check the host list and browser support for secure device storage.",
-      },
       profile: {
         edit: "Edit",
         sessions: "Sessions", tokens: "Tokens", messages: "Messages", projects: "Projects", role: "Role",
@@ -737,13 +730,6 @@ export const resources = {
       },
       navigation: { personal: "个人", extensions: "扩展", coding: "编码", advanced: "高级", about: "关于" },
       contributors: contributorsResources.zh,
-      routeDevice: {
-        title: "此设备的电脑访问权限",
-        approval: "将以下公开注册信息交给服务器管理员批准。其中不含私钥。",
-        hosts: "以 JSON 数组填写可信 Tunnel 主机。仅使用管理员核实的 computerId、verificationKey 以及 tunnelZone 或 origin。使用 Native 时保留 []。",
-        import: "从 JSON 导入可信主机", save: "保存可信主机", saving: "正在保存…", saved: "已保存可信主机。",
-        error: "请检查主机列表及浏览器是否支持安全存储设备密钥。",
-      },
       profile: {
         edit: "Edit",
         sessions: "会话", tokens: "Tokens", messages: "消息", projects: "项目", role: "角色",

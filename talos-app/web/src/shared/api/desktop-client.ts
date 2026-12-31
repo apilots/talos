@@ -11,7 +11,7 @@ import type { AppIconDesktopBridge } from "@/shared/app-icons/catalog";
 
 import type { DesktopUpdateBridge } from "../../../../shared/desktop-updates";
 
-type ProductDesktopBridge = DesktopRendererBridge & { routeDevice?: (importHosts: boolean) => Promise<string | null> } & Partial<AppIconDesktopBridge & DesktopUpdateBridge>;
+type ProductDesktopBridge = DesktopRendererBridge & Partial<AppIconDesktopBridge & DesktopUpdateBridge>;
 
 interface DesktopWindow {
   talos?: ProductDesktopBridge;

@@ -117,7 +117,7 @@ function createDesktopAlternateFetch(
  * Keeps all privileged routing, secrets, and redirects out of the renderer.
  */
 function createDesktopComputerRoutesClient(options: DesktopComputerRoutesOptions) {
-  const controlFetch = serverFetch(options.runtime, { allowNegotiatedRouteHeaders: true });
+  const controlFetch = serverFetch(options.runtime, { allowNegotiatedRouteHeaders: true, expectedOrigin: options.computerRoutes.issuer });
   const alternateFetch = createDesktopAlternateFetch(
     options.alternateTransportFetch ?? globalThis.fetch.bind(globalThis),
   );
@@ -164,7 +164,7 @@ export function createDesktopCloudRouteFetch(
   fallbackCloudFetch: typeof fetch,
   options: DesktopIpcComputerRoutesOptions,
 ) {
-  const controlFetch = serverFetch(runtime, { allowNegotiatedRouteHeaders: true });
+  const controlFetch = serverFetch(runtime, { allowNegotiatedRouteHeaders: true, expectedOrigin: options.computerRoutes.issuer });
   const alternateFetch = createDesktopAlternateFetch(
     options.alternateTransportFetch ?? globalThis.fetch.bind(globalThis),
   );

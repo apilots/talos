@@ -79,6 +79,14 @@ export interface TalosClientOptions {
   computerRoutes?: ComputerConnectionRegistry;
 }
 
+export interface ConnectionDevice {
+  deviceKeyId: string;
+  current: boolean;
+  /** Unix timestamps in seconds. */
+  createdAt: number;
+  revokedAt: number | null;
+}
+
 export interface GatewayHealth {
   status: string;
   service: string;
@@ -363,6 +371,26 @@ export class TalosClient {
       const caps = await root.getJson<AppProtocol.ServerCapabilities>("/v1/capabilities");
       root.cachedCapabilities = caps;
       return caps;
+    },
+  };
+
+  /** Account management always uses Control, including calls from a scoped client. */
+  connections = {
+    listDevices: (signal?: AbortSignal) => {
+      const root = this.routeRoot ?? this;
+      return root.http.request<{ devices: ConnectionDevice[] }>(root.url("/v1/connections/devices"), {
+        method: "GET", cache: "no-store", signal,
+      });
+    },
+    revokeDevice: async (deviceKeyId: string, signal?: AbortSignal) => {
+      if (!/^ed25519-pub:[A-Za-z0-9_-]{43}$/.test(deviceKeyId)) throw new Error("Invalid device key ID.");
+      const root = this.routeRoot ?? this;
+      const url = root.url(`/v1/connections/devices/${encodeURIComponent(deviceKeyId)}`);
+      const result = await root.http.request<{ revoked: true }>(url, { method: "DELETE", signal });
+      if (result.revoked && root.computerRoutes?.config.deviceProof.getDeviceKeyId() === deviceKeyId) {
+        root.computerRoutes.invalidateAuth();
+      }
+      return result;
     },
   };
 

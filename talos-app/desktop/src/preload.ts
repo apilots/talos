@@ -9,7 +9,6 @@ import type { AppProtocol } from "@talos/sdk-core";
 import type { DesktopUpdate, UpdateSettings } from "../../shared/desktop-updates";
 
 const bridge: TalosDesktopBridge = {
-  routeDevice: async importHosts => unwrapTalosApiResponse<string | null>(await ipcRenderer.invoke(TALOS_IPC.routeDevice, importHosts)),
   updates: {
     settings: async channel => unwrapTalosApiResponse<UpdateSettings | null>(
       await ipcRenderer.invoke(TALOS_IPC.updateSettings, channel)),

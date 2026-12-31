@@ -361,6 +361,8 @@ export class ComputerConnectionManager {
       kind,
       descriptor.routeId,
       descriptor.origin ?? "",
+      descriptor.hostKeyRef ?? "",
+      resolved.hostVerificationKey ?? "",
       resolved.deploymentRevision,
       descriptor.revision,
       descriptor.hostIncarnation,
@@ -518,7 +520,7 @@ export class ComputerConnectionManager {
 
     try {
       try {
-        await this.config.platform.verifyOriginTrust?.(origin, kind, this.computerId);
+        await this.config.platform.verifyOriginTrust?.(origin, kind, this.computerId, descriptor);
       } catch (trustError) {
         if (trustError instanceof RouteSelectionError) throw trustError;
         throw new RouteSelectionError("tlsVerificationFailed", "Origin trust verification failed.", kind);

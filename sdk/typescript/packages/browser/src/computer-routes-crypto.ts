@@ -1,5 +1,5 @@
-import { RouteSelectionError, validateHttpsOrigin, type DeviceProofProvider, type HostProofVerificationInput } from "@talos/sdk-core";
-import type { BrowserComputerRoutesOptions } from "./computer-routes";
+import { RouteSelectionError, validateHttpsOrigin, type DeviceProofProvider, type HostProofVerificationInput, type RouteEndpointDescriptor } from "@talos/sdk-core";
+import { resolvedHostKey, type BrowserComputerRoutesOptions } from "./computer-routes";
 
 type TrustedHost = { computerId: string; verificationKey: string } & (
   | { origin: string; tunnelZone?: never; certificatePem?: string }
@@ -7,8 +7,8 @@ type TrustedHost = { computerId: string; verificationKey: string } & (
 );
 
 export interface TrustedComputerRoutes {
-  /** Registration is external. Never accept a device key or Host pin from a renderer request. */
-  approvedDeviceKeyId: string;
+  /** Only for statically provisioned SDK clients. Omit for automatic account access. */
+  approvedDeviceKeyId?: string;
   deviceKeys: CryptoKeyPair;
   /** Provisioned by the trusted account authority, independently of route discovery. */
   hosts: readonly TrustedHost[];
@@ -151,13 +151,29 @@ export async function createWebCryptoComputerRoutes(
   const pins = hosts.map(validatePin);
   const raw = new Uint8Array(await crypto.subtle.exportKey("raw", publicKey));
   if (privateKey.extractable || privateKey.algorithm.name !== "Ed25519" || publicKey.algorithm.name !== "Ed25519" ||
-      await keyId(raw) !== approvedDeviceKeyId) {
-    throw new RouteSelectionError("unauthenticated", "An approved, non-exportable Ed25519 device key is required.");
+      (approvedDeviceKeyId !== undefined && await keyId(raw) !== approvedDeviceKeyId)) {
+    throw new RouteSelectionError("unauthenticated", "A non-exportable Ed25519 device key is required.");
   }
   const probe = crypto.getRandomValues(new Uint8Array(32));
   const signature = await crypto.subtle.sign("Ed25519", privateKey, probe);
   if (!await crypto.subtle.verify("Ed25519", publicKey, signature, probe)) {
     throw new RouteSelectionError("unauthenticated", "Mismatched device key pair.");
+  }
+  async function trustedKey(computerId: string, origin: string, kind: "direct" | "tunnel", descriptor: RouteEndpointDescriptor) {
+    if (descriptor.kind !== kind || descriptor.origin !== origin) return;
+    const fixed = pins.filter(pin => pin.computerId === computerId);
+    if (approvedDeviceKeyId !== undefined || fixed.length) {
+      for (const pin of fixed) {
+        if ((kind === "direct") !== (pin.certificatePem !== undefined) || !matchesPin(pin, computerId, origin)) continue;
+        const bytes = decode(pin.verificationKey, 32);
+        if (await keyId(bytes) === descriptor.hostKeyRef) return bytes;
+      }
+      return;
+    }
+    const resolved = resolvedHostKey(descriptor, computerId, origin);
+    if (!resolved) return;
+    const bytes = decode(resolved, 32);
+    if (await keyId(bytes) === descriptor.hostKeyRef) return bytes;
   }
   async function verifyHostProof({
     computerId, origin, routeKind, descriptor, challengeRequest: q, challengeResponse: r,
@@ -170,38 +186,33 @@ export async function createWebCryptoComputerRoutes(
         q.hostIncarnation !== descriptor.hostIncarnation || r.hostIncarnation !== descriptor.hostIncarnation ||
         r.expiresAt <= Math.floor(Date.now() / 1000)) return false;
     try {
-      for (const pin of pins) {
-        if ((routeKind === "direct") !== (pin.certificatePem !== undefined) || !matchesPin(pin, computerId, origin)) continue;
-        const bytes = decode(pin.verificationKey, 32);
-        if (await keyId(bytes) !== r.hostKeyRef || r.hostKeyRef !== descriptor.hostKeyRef) continue;
-        const host = await crypto.subtle.importKey("raw", bytes, "Ed25519", false, ["verify"]);
-        return crypto.subtle.verify("Ed25519", host, decode(r.hostProof, 64),
-          transcript("host-challenge", r.challengeId, r.clientNonce, origin, computerId, r.hostIncarnation,
-            r.routeId, routeKind, r.bindingRevision, r.hostKeyRef, r.expiresAt));
-      }
+      const bytes = await trustedKey(computerId, origin, routeKind, descriptor);
+      if (!bytes || r.hostKeyRef !== descriptor.hostKeyRef) return false;
+      const host = await crypto.subtle.importKey("raw", bytes, "Ed25519", false, ["verify"]);
+      return crypto.subtle.verify("Ed25519", host, decode(r.hostProof, 64),
+        transcript("host-challenge", r.challengeId, r.clientNonce, origin, computerId, r.hostIncarnation,
+          r.routeId, routeKind, r.bindingRevision, r.hostKeyRef, r.expiresAt));
     } catch {
       return false;
     }
-    return false;
   }
   return {
     policy: { supportedLanDirectVersions: [] },
-    deviceProof: createDeviceProof(privateKey, approvedDeviceKeyId, base64url(raw)),
+    deviceProof: createDeviceProof(privateKey, approvedDeviceKeyId ?? "ed25519-pub:" + base64url(raw), base64url(raw)),
     platform: {
       // WebCrypto does not establish an interface-bound LAN peer.
       checkDirectEligibility: () => Promise.resolve({ eligible: false, reason: "platformVerificationUnavailable" }),
-      verifyOriginTrust(origin, kind, computerId) {
-        if (!pins.some(pin => (kind === "direct") === (pin.certificatePem !== undefined) && matchesPin(pin, computerId, origin))) {
-          return Promise.reject(new RouteSelectionError("originOrPeerMismatch", "No trusted Host for this Computer and origin.", kind));
+      async verifyOriginTrust(origin, kind, computerId, descriptor) {
+        if (!await trustedKey(computerId, origin, kind, descriptor)) {
+          throw new RouteSelectionError("originOrPeerMismatch", "No trusted Host for this Computer and origin.", kind);
         }
-        return Promise.resolve();
       },
       verifyHostProof,
     },
   };
 }
 
-// Remember support across client recreation (e.g. a login refresh or a pin edit)
+// Remember support across client recreation (e.g. a login refresh)
 // without storing access tokens or device credentials in the discovery cache.
 const advertised = new Set<string>();
 
@@ -238,7 +249,7 @@ export function deferredWebCryptoRoutes(
     },
     platform: {
       checkDirectEligibility: () => current().platform.checkDirectEligibility(),
-      verifyOriginTrust: (origin, kind, id) => current().platform.verifyOriginTrust!(origin, kind, id),
+      verifyOriginTrust: (...args) => current().platform.verifyOriginTrust!(...args),
       verifyHostProof: input => current().platform.verifyHostProof(input),
     },
   };

@@ -86,6 +86,7 @@ export interface ResolveComputerRouteRequest {
 }
 
 export interface ResolveComputerRouteResponse {
+  hostVerificationKey?: string | null;
   computerId: string;
   authorityEpoch: string;
   deploymentRevision: number;
@@ -367,7 +368,7 @@ export interface LanPlatformAdapter {
     | { eligible: false; reason: "osLocalNetworkPermissionDenied" | "platformVerificationUnavailable" }
   >;
   /** Verify TLS/peer constraints for the resolved alternate origin before accepting a probe. */
-  verifyOriginTrust?(origin: string, routeKind: Exclude<RouteKind, "native">, computerId: string): Promise<void>;
+  verifyOriginTrust?(origin: string, routeKind: Exclude<RouteKind, "native">, computerId: string, descriptor: RouteEndpointDescriptor): Promise<void>;
   /** Verify the Host's nonce-bound challenge proof against the trusted Host key reference. */
   verifyHostProof(input: HostProofVerificationInput): Promise<boolean>;
 }

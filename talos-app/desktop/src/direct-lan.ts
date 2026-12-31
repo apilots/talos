@@ -2,7 +2,7 @@ import { X509Certificate } from "node:crypto";
 import { getServers } from "node:dns";
 import { isIPv4 } from "node:net";
 import { networkInterfaces } from "node:os";
-import { connect } from "node:tls";
+import { connect, getCACertificates } from "node:tls";
 import { Agent, WebSocket as DirectSocket } from "undici";
 import { RouteSelectionError, validateHttpsOrigin, type TrustedComputerRoutes } from "@talos/sdk-browser";
 
@@ -33,7 +33,7 @@ function directSource(ip: string, interfaces = networkInterfaces()) {
   return matches[0].address;
 }
 
-export function directPins(hosts: Hosts) {
+function directPins(hosts: Hosts) {
   const pins = new Map<string, X509Certificate>();
   for (const pin of hosts) {
     if (pin.certificatePem === undefined) continue;
@@ -49,7 +49,7 @@ export function directPins(hosts: Hosts) {
   return pins;
 }
 
-function directAgent(target: URL, cert: X509Certificate, localAddress: string, signal: AbortSignal) {
+function directAgent(target: URL, cert: X509Certificate | undefined, localAddress: string, signal: AbortSignal) {
   const host = target.hostname;
   const port = Number(target.port || 443);
   return new Agent({
@@ -65,8 +65,8 @@ function directAgent(target: URL, cert: X509Certificate, localAddress: string, s
       // Open a TCP/TLS socket ourselves. Neither system proxies nor the
       // process-wide fetch dispatcher may select an alternative destination.
       const tlsOptions = {
-        host, port, localAddress, family: 4, ca: cert.toString(),
-        rejectUnauthorized: true, allowPartialTrustChain: true, ALPNProtocols: ["http/1.1"],
+        host, port, localAddress, family: 4, ca: cert?.toString() ?? getCACertificates("default"),
+        rejectUnauthorized: true, allowPartialTrustChain: !!cert, ALPNProtocols: ["http/1.1"],
       };
       const socket = connect(tlsOptions);
       const cancel = () => socket.destroy(new Error("Direct connection cancelled."));
@@ -91,7 +91,7 @@ function directAgent(target: URL, cert: X509Certificate, localAddress: string, s
         try {
           if (!socket.authorized || socket.remoteAddress !== host || socket.remotePort !== port ||
               socket.localAddress !== localAddress || directSource(host) !== localAddress ||
-              !cert.raw.equals(socket.getPeerCertificate().raw)) throw mismatch();
+              (cert && !cert.raw.equals(socket.getPeerCertificate().raw))) throw mismatch();
         } catch {
           socket.destroy();
           callback(mismatch(), null);
@@ -105,6 +105,7 @@ function directAgent(target: URL, cert: X509Certificate, localAddress: string, s
 
 export class DesktopLan {
   private hosts: Hosts = [];
+  private approved = new Map<string, string>();
   private pins = new Map<string, X509Certificate>();
   private agents = new Map<string, { source: string; agent: Agent }>();
   private generation = new AbortController();
@@ -114,10 +115,18 @@ export class DesktopLan {
 
   configure(hosts: Hosts) {
     clearInterval(this.timer);
+    this.timer = undefined;
     this.invalidate();
     this.pins = directPins(hosts);
     this.hosts = hosts;
-    if (!this.pins.size) return;
+  }
+
+  // Called only after the SDK authenticated this exact Computer and origin.
+  approve(computerId: string, origin: string) {
+    validateHttpsOrigin(origin, "direct");
+    directSource(new URL(origin).hostname);
+    this.approved.set(computerId, origin);
+    if (this.timer) return;
     this.snapshot = this.network();
     this.timer = setInterval(() => this.checkNetwork(), 1000);
     this.timer.unref();
@@ -137,6 +146,7 @@ export class DesktopLan {
   }
 
   invalidate() {
+    this.approved.clear();
     this.generation.abort();
     this.generation = new AbortController();
     for (const { agent } of this.agents.values()) void agent.destroy();
@@ -151,7 +161,8 @@ export class DesktopLan {
   }
 
   permitted(computerId: string) {
-    return this.hosts.some(host => host.computerId === computerId && host.certificatePem !== undefined);
+    const fixed = this.hosts.filter(host => host.computerId === computerId);
+    return !fixed.length || fixed.some(host => host.certificatePem !== undefined);
   }
 
   private dispatcher(url: URL, probe?: AbortSignal) {
@@ -159,7 +170,7 @@ export class DesktopLan {
     this.checkNetwork();
     signal.throwIfAborted();
     const cert = this.pins.get(url.origin);
-    if (!cert || !this.snapshot) throw mismatch();
+    if (!this.snapshot || ![...this.approved.values()].includes(url.origin)) throw mismatch();
     const source = directSource(url.hostname);
     // A timed-out probe must also cancel its pending TCP/TLS handshake.
     if (probe) return directAgent(url, cert, source, AbortSignal.any([signal, probe]));
