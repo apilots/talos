@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
 import love.talos.sdk.Gateway
 import love.talos.sdk.SessionActionState
 import love.talos.sdk.SessionSummary
-import love.talos.sdk.SessionManagement
+import love.talos.sdk.forkSessionSummary
 import love.talos.sdk.TalosException
 import java.util.UUID
 
@@ -47,23 +47,15 @@ internal fun rememberSessionActions(
 }
 
 internal class SessionForks(
-    private val gateway: SessionManagement,
-    private val id: String,
-    private val projectId: String?,
-    private val load: suspend (String) -> SessionSummary,
+    private val fork: suspend (turnId: String, requestId: String) -> SessionSummary,
 ) {
     private val requests = mutableMapOf<String, String>()
 
     suspend fun create(turnId: String): SessionSummary {
         // A lost write response or child read must not create duplicate forks.
         val request = requests.getOrPut(turnId) { UUID.randomUUID().toString() }
-        val child = gateway.forkSession(id, projectId, turnId, request)
+        val branch = fork(turnId, request)
         currentCoroutineContext().ensureActive()
-        val branch = load(child)
-        currentCoroutineContext().ensureActive()
-        if (branch.id != child || child == id || branch.projectId != projectId) {
-            throw TalosException(TalosException.Reason.FORBIDDEN)
-        }
         requests.remove(turnId)
         return branch
     }
@@ -86,7 +78,7 @@ internal class SessionActions(
     private var deleting by mutableStateOf(false)
     private var editing by mutableStateOf(false)
     private var error by mutableIntStateOf(0)
-    private val forks = SessionForks(gateway, id, projectId, gateway::workspaceSession)
+    private val forks = SessionForks { turn, request -> gateway.forkSessionSummary(id, projectId, turn, request) }
     private val available get() = enabled.value && !working
     val showingDialog get() = editing || deleting || error != 0
     val modelId get() = metadata?.modelId

@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.*
 import love.talos.account.*
 import love.talos.sdk.*
+import love.talos.sdk.generated.CloudLoginClientKind
+import love.talos.sdk.generated.CloudLoginStartRequest
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -281,7 +283,9 @@ class AccountModelTest {
             if (networkLost) throw java.net.UnknownHostException()
             if (stalled) kotlinx.coroutines.awaitCancellation()
         }
-        override suspend fun startLogin(): LoginAttempt {
+        override suspend fun startLogin(request: CloudLoginStartRequest): LoginAttempt {
+            assertEquals(CloudLoginClientKind.web, request.client_kind)
+            assertEquals("Talos Android", request.client_name)
             starts++
             return LoginAttempt("login", "https://example.test", "CODE", Long.MAX_VALUE, 10)
         }
