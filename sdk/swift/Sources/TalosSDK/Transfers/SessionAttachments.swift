@@ -84,7 +84,7 @@ extension GatewayClient: AttachmentPreviewServing {
         try Task.checkCancellation()
     }
 
-    private func projectAttachment(_ file: Wire.FileInfo) throws -> SessionAttachment {
+    func projectAttachment(_ file: Wire.FileInfo) throws -> SessionAttachment {
         let projectID: String?
         switch file.scope {
         case .personal: projectID = nil

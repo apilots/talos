@@ -1,11 +1,13 @@
 # Talos Kotlin SDK
 
-The JVM 17 library exposes [Talos and Gateway](src/main/kotlin/love/talos/sdk/Talos.kt).
+The JVM 17 library exposes [TalosClient and GatewayClient](src/main/kotlin/love/talos/sdk/Talos.kt).
 The Android build in `mobile/android` includes this directory as `:sdk`.
 The library has no Android framework, storage or UI dependency.
 
-`Talos.production()` uses only `https://connections.talos.love`. Call
-`checkService()` for health and Relay discovery. Open the returned
+`TalosClient.production()` uses only `https://connections.talos.love`. Call
+`checkService()` for health and Relay discovery. Pass your app identity to
+`startLogin(CloudLoginStartRequest(CloudLoginClientKind.web, "My App"))`.
+The no-argument overload identifies itself as Talos Kotlin. Open the returned
 `LoginAttempt.loginUrl` in the system browser, poll according to the
 current interval until expiry and verify the authenticated credential
 before saving it. A restored credential also needs verification.
