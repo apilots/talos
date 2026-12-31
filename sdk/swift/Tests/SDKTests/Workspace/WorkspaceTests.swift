@@ -59,6 +59,13 @@ private final class WorkspaceProtocol: URLProtocol, @unchecked Sendable {
         "source":{"date":"2026-07-16"}
         """#
         switch url.path {
+        case "/v1/skills/suggest" where query.contains(.init(name: "query", value: "Li"))
+            && query.contains(.init(name: "limit", value: "8")):
+            return #"{"data":[\#(skill)]}"#
+        case "/v1/skills" where query.contains(.init(name: "include_disabled", value: "false")):
+            let pluginSkill = skill.replacingOccurrences(of: "external", with: "plugin")
+            let disabled = pluginSkill.replacingOccurrences(of: "true", with: "false")
+            return #"{"data":[\#(skill),\#(disabled),\#(pluginSkill)]}"#
         case "/v1/skills":
             return #"{"data":[\#(skill)]}"#
         case "/v1/memory/entries" where query.contains(.init(name: "kinds", value: "task,decision")):
@@ -108,6 +115,14 @@ struct WorkspaceTests {
         await #expect(throws: ServiceError.forbidden) { try await gateway(user: "other").setPluginEnabled(false, for: row) }
         // The simulated write acknowledges success, but the installation still reads as enabled.
         await #expect(throws: ServiceError.invalidResponse) { try await client.setPluginEnabled(false, for: row) }
+    }
+
+    @Test func composerUsesSuggestionsAndAllEnabledPluginSkills() async throws {
+        let client = gateway()
+        let matches = try await client.suggestSkills(query: "Li")
+        #expect(matches == [ComposerSkill(name: "Lint", displayName: nil, summary: "Style checks", scope: "external")])
+        let plugins = try await client.pluginSkills()
+        #expect(plugins == [ComposerSkill(name: "Lint", displayName: nil, summary: "Style checks", scope: "plugin")])
     }
 
     @Test func skillDocumentsAreReadOnlyAndSelectedByPath() async throws {

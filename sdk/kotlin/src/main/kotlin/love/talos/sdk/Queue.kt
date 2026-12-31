@@ -4,8 +4,18 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
 import love.talos.sdk.TalosException.Reason.*
+import love.talos.sdk.generated.ConfigGetRequest
+import love.talos.sdk.generated.ConfigPath
+import love.talos.sdk.generated.ConfigResponse
+import love.talos.sdk.generated.ConfigUpdateRequest
+import love.talos.sdk.generated.ConfigValue
+import love.talos.sdk.generated.SessionMessageSendPolicy
+import love.talos.sdk.generated.TypedGateway
 
-enum class FollowUpRoute { QUEUE, STEER }
+enum class FollowUpRoute(internal val policy: SessionMessageSendPolicy) {
+    QUEUE(SessionMessageSendPolicy.queue),
+    STEER(SessionMessageSendPolicy.steer),
+}
 
 data class FollowUpPolicy(val route: FollowUpRoute, val supportsSteering: Boolean)
 
@@ -117,26 +127,29 @@ internal class ComputerQueue(private val http: Transport) : QueueGateway {
                     for (part in parts) if (part.jsonObject.required("type") != "text") add(part)
                 }
                 if (content.isEmpty()) fail(INVALID_REQUEST)
-                http.api.messageQueueUpdate(buildJsonObject {
+                val updated = http.api.messageQueueUpdate(buildJsonObject {
                     put("sessionId", sessionId)
                     put("messageId", input.id)
                     putJsonObject("input") { put("content", content) }
                 }).entriesInQueue()
+                if (updated.none { it.user?.id == input.id && it.user.text == action.text.trim() }) fail()
             }
             is QueueAction.Swap -> {
                 val other = users.indexOf(action.neighbor)
                 if (other < 0 || kotlin.math.abs(index - other) != 1) fail(INVALID_REQUEST)
                 // Keep scheduled occurrences in their original slots.
-                http.api.messageQueueReorder(buildJsonObject {
-                    put("sessionId", sessionId)
-                    putJsonArray("messageIds") {
-                        for (row in rows) add(when (row.user) {
-                            input -> action.neighbor.id
-                            action.neighbor -> input.id
-                            else -> row.id
-                        })
+                val order = rows.map { row ->
+                    when (row.user) {
+                        input -> action.neighbor.id
+                        action.neighbor -> input.id
+                        else -> row.id
                     }
+                }
+                val updated = http.api.messageQueueReorder(buildJsonObject {
+                    put("sessionId", sessionId)
+                    putJsonArray("messageIds") { order.forEach { add(it) } }
                 }).entriesInQueue()
+                if (updated.map { it.id } != order) fail()
             }
         }
     }
@@ -235,7 +248,10 @@ internal class ComputerQueue(private val http: Transport) : QueueGateway {
         if (input.string("type") == "queuedMessage" && id != input.required("messageId")) fail()
     }
 
-    private suspend fun readPolicy() = http.api.configGet(queryParams("path" to "sessionMessageSendPolicy")).policy()
+    private val typed = TypedGateway(http.api)
+
+    private suspend fun readPolicy() =
+        typed.configGet(ConfigGetRequest(path = ConfigPath.sessionMessageSendPolicy)).policy()
 
     override suspend fun sessionMessageSendPolicy(): FollowUpRoute {
         // Only the account directory can establish ownership of the selected computer.
@@ -250,10 +266,8 @@ internal class ComputerQueue(private val http: Transport) : QueueGateway {
         val current = sessionMessageSendPolicy()
         if (previous != null && current != previous) fail(INVALID_REQUEST)
         if (current == route) return
-        val response = ComputerRemote(http).configUpdate(buildJsonObject {
-            put("type", "sessionMessageSendPolicy")
-            put("value", route.name.lowercase())
-        })
+        val value = ConfigValue.SessionMessageSendPolicyVariant(route.policy)
+        val response = typed.configUpdate(ConfigUpdateRequest(value = value))
         if (response.policy() != route || sessionMessageSendPolicy() != route) fail()
     }
 
@@ -279,13 +293,9 @@ internal class ComputerQueue(private val http: Transport) : QueueGateway {
     }
 }
 
-private fun JsonObject.policy(): FollowUpRoute {
-    if (required("type") != "sessionMessageSendPolicy") fail()
-    return when (required("policy")) {
-        "steer" -> FollowUpRoute.STEER
-        "queue" -> FollowUpRoute.QUEUE
-        else -> fail()
-    }
+private fun ConfigResponse.policy(): FollowUpRoute {
+    val value = (this as? ConfigResponse.SessionMessageSendPolicyVariant)?.policy ?: fail()
+    return FollowUpRoute.entries.firstOrNull { it.policy == value } ?: fail()
 }
 
 private fun JsonArrayBuilder.addText(text: String) = addJsonObject {

@@ -213,8 +213,6 @@ export type {
   McpToolDescriptor,
   McpTransportDefinition,
   McpTransportKind,
-  ConfigDeleteRequest,
-  ConfigDeleteResponse,
   ConfigGetRequest,
   ConfigReloadRequest,
   ConfigUpdateRequest,

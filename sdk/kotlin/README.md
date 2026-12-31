@@ -1,11 +1,13 @@
 # Talos Kotlin SDK
 
-The JVM 17 library exposes [Talos and Gateway](src/main/kotlin/love/talos/sdk/Talos.kt).
+The JVM 17 library exposes [TalosClient and GatewayClient](src/main/kotlin/love/talos/sdk/Talos.kt).
 The Android build in `mobile/android` includes this directory as `:sdk`.
 The library has no Android framework, storage or UI dependency.
 
-`Talos.production()` uses only `https://connections.talos.love`. Call
-`checkService()` for health and Relay discovery. Open the returned
+`TalosClient.production()` uses only `https://connections.talos.love`. Call
+`checkService()` for health and Relay discovery. Pass your app identity to
+`startLogin(CloudLoginStartRequest(CloudLoginClientKind.web, "My App"))`.
+The no-argument overload identifies itself as Talos Kotlin. Open the returned
 `LoginAttempt.loginUrl` in the system browser, poll according to the
 current interval until expiry and verify the authenticated credential
 before saving it. A restored credential also needs verification.
@@ -30,12 +32,21 @@ this client, including streams on other Computers.
   failure on the last settled turn, including historical turns. Its timestamp
   is in seconds. Only animate fresh transitions after loading the baseline.
   On interruption, start a new collection to rebuild from server state.
+  Use `observeTimelineCursors(sessionId)` for IDs of newly applied records
+  after the stable history boundary, including replayed records. An active
+  snapshot never advances this subscription. Cancel collection when done.
+  Explicit completion or session deletion ends the stream.
 - Generate and persist the session ID, request ID and text and files before
   `send`. New sessions bind the optional project and choose a supported Provider or inherit the kernel model and
   permission defaults. Continuations omit the provider. A transport error
   leaves admission uncertain. Reconcile against history before attempting
   an explicit retry with identical arguments. Never treat admission as
   completion.
+  For typed requests, `startTurnWithReconciliation(request)` submits once.
+  If the reply is lost in transit, it reads the session's active turn.
+  Explicit HTTP and API errors propagate without a follow-up request.
+  `TurnStartResult.Uncertain` carries the original error and a possible
+  matching turn. Verify the match against history before retrying.
 - `stop` targets the exact active turn. A cancelled observation only closes
   the subscription. Check the returned outcome before reporting cleanup.
 
@@ -71,8 +82,9 @@ to verify generated sources without rewriting them.
   client message ID and the full `AgentUserInput` JSON object. Reuse both IDs
   for the same admission attempt.
 - Collect `sessionEvents` for raw SSE records, optionally filtered to a turn.
-  Store the last timeline event ID for resumption. A non-completed terminal
-  event raises a `TalosException` with the termination reason. Stream closure alone
+  Store the last timeline event ID for resumption. Completion and session deletion
+  end the stream cleanly unless the server reports an error. Other
+  terminations raise a `TalosException`. Stream closure alone
   does not establish turn completion.
 - `desktopStream` takes a `DesktopOpenRequest` and an outgoing flow of binary
   media frames. Each collection requests a fresh grant and redeems it on
@@ -80,9 +92,7 @@ to verify generated sources without rewriting them.
   and accepts incoming frames up to the same limit.
   Cancel the collector to stop the socket and the outgoing flow.
 - `configGet` takes a config path and `configUpdate` takes a tagged
-  `ConfigValue` JSON object. `configDelete` dispatches the protocol request
-  to the selected Computer. The current Rust service rejects deletion.
-  The loopback fixture verifies the request and success response format only.
+  `ConfigValue` JSON object.
 
 ## Session and computer capabilities
 

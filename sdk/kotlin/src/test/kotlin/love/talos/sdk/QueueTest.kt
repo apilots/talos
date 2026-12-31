@@ -47,6 +47,15 @@ class QueueTest {
             request("config/sessionMessageSendPolicy?nodeId=mac")
             request("models?nodeId=mac&providerKind=kernel")
         }
+        respond(owner, queue, steer, owner, steer)
+        gateway.setFollowUpPolicy(FollowUpRoute.STEER, FollowUpRoute.QUEUE)
+        request("computers/mac")
+        request("config/sessionMessageSendPolicy?nodeId=mac")
+        val saved = body("config?nodeId=mac")
+        assertEquals("sessionMessageSendPolicy", saved.required("type"))
+        assertEquals("steer", saved.required("value"))
+        request("computers/mac")
+        request("config/sessionMessageSendPolicy?nodeId=mac")
         respond(owner.replace("\"owner\"", "\"other\""))
         assertEquals(FORBIDDEN, assertFailsWith<TalosException> { gateway.setFollowUpPolicy(FollowUpRoute.STEER) }.reason)
         request("computers/mac")
@@ -104,7 +113,9 @@ class QueueTest {
 
     @Test
     fun editsPreserveFilesAndReorderingKeepsScheduledSlots() = runBlocking {
-        respond(messages, messages, messages, messages, messages)
+        val rows = Json.parseToJsonElement(messages).jsonObject["messages"]!!.jsonArray
+        val swapped = buildJsonObject { put("messages", JsonArray(rows.reversed())) }
+        respond(messages, messages, messages.replace("first", "updated"), messages, swapped.toString())
         assertEquals(listOf(first, second), gateway.queuedInputs("s"))
         request("message-queue/list")
         gateway.changeQueuedInput("s", first, QueueAction.Edit(" updated "))

@@ -200,9 +200,6 @@ describe("desktop IPC guard", () => {
     expect(() => assertDesktopRendererInvoke("config/update", {
       value: { type: "sessionMessageSendPolicy", value: "steer" }, nodeId: "computer-1",
     })).not.toThrow();
-    expect(() => assertDesktopRendererInvoke("config/delete", {
-      path: "llm",
-    })).not.toThrow();
   });
 
   it("allows shared user methods with real session credentials", () => {

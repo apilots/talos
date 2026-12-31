@@ -224,17 +224,28 @@ impl AppServerClient {
             ));
         }
         let client = gateway_http_client(&origin, trusted_ca_pem, computer_id.is_none())?;
+        Ok(Self::from_http(super::ComputerHttpTransport {
+            client,
+            origin,
+            auth_mode,
+            computer_id,
+            access_token,
+            tasks: Default::default(),
+        }))
+    }
+
+    /// Create a handle for concurrent Gateway calls on the same HTTP connection pool.
+    /// Handles share the selected Computer, credentials and timeline readers. Drop a
+    /// finished handle; shutdown or logout closes the readers for all handles.
+    pub fn try_clone_http(&self) -> TalosResult<Self> {
+        Ok(Self::from_http(self.remote_http()?.clone()))
+    }
+
+    fn from_http(http: super::ComputerHttpTransport) -> Self {
         let (_events_tx, events) = tokio::sync::mpsc::channel(1);
         let (_notifications_tx, notifications) = tokio::sync::mpsc::channel(1);
-        Ok(Self {
-            computer_http: Some(super::ComputerHttpTransport {
-                client,
-                origin,
-                auth_mode,
-                computer_id,
-                access_token,
-                tasks: Default::default(),
-            }),
+        Self {
+            computer_http: Some(http),
             computer_id: None,
             ownership: super::AppServerOwnership::ExternalTransport,
             child: None,
@@ -246,7 +257,7 @@ impl AppServerClient {
             notifications,
             actor_credentials: None,
             use_cloud_session_cache: false,
-        })
+        }
     }
 }
 

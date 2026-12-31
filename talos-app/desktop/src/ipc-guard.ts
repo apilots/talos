@@ -283,7 +283,6 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
   "auth/session/read": emptyParams,
   "config/get": configGetParams,
   "config/update": configWriteParams,
-  "config/delete": (params) => hasString(params, "path"),
   "config/reload": emptyParams,
   "event/subscribe": sessionParams,
   "event/unsubscribe": (params) => hasString(params, "subscriptionId"),

@@ -173,10 +173,6 @@ export class AppServerClient extends GeneratedGatewayClient {
     return super.updateConfig({ value, ...target });
   }
 
-  configDelete(path: AppProtocol.ConfigPath, target: { nodeId?: string | null } = {}): Promise<AppProtocol.ConfigDeleteResponse> {
-    return super.deleteConfig({ path, ...target });
-  }
-
   getLlmConfig(): Promise<AppProtocol.ConfigResponse> {
     return this.configGet("llm");
   }
