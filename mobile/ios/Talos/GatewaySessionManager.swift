@@ -14,7 +14,7 @@ struct GatewaySessionManager: SessionManaging {
         var ids = Set<String>()
         var cursors = Set<String>()
         var cursor: String?
-        do {
+        return try await api.serviceCall {
             repeat {
                 try Task.checkCancellation()
                 let page = try await api.sessionList(.init(
@@ -39,14 +39,12 @@ struct GatewaySessionManager: SessionManaging {
                 }
             } while cursor != nil
             return rows
-        } catch let error as GatewayAPIError {
-            throw error.serviceError
         }
     }
 
     func actions(sessionID: String, projectID: String?) async throws -> SessionActionState {
         guard !sessionID.isEmpty else { throw ServiceError.invalidRequest }
-        do {
+        return try await api.serviceCall {
             let row = try await api.sessionGet(.init(passive: true, sessionId: sessionID)).session
             guard row.userId == userID, row.nodeId == nodeID, row.boundAgentId.value == nil,
                   row.projectId.value == projectID else { throw ServiceError.forbidden }
@@ -59,21 +57,17 @@ struct GatewaySessionManager: SessionManaging {
                 contextUsedTokens: context.map { Int($0.usedTokens) },
                 sessionTotalTokens: row.usage.map { Int($0.tokens.total_tokens) }
             )
-        } catch let error as GatewayAPIError {
-            throw error.serviceError
         }
     }
 
     func fork(sessionID: String, projectID: String?, turnID: String, requestID: String) async throws -> String {
         guard !sessionID.isEmpty, !turnID.isEmpty, !requestID.isEmpty else { throw ServiceError.invalidRequest }
-        do {
+        return try await api.serviceCall {
             let child = try await api.sessionFork(.init(atTurnId: turnID, requestId: requestID, sessionId: sessionID))
             guard child.userId == userID, child.nodeId == nodeID, child.projectId.value == projectID,
                   child.boundAgentId.value == nil, child.sessionKind == .standard else { throw ServiceError.forbidden }
             guard !child.id.isEmpty, child.id != sessionID else { throw ServiceError.invalidResponse }
             return child.id
-        } catch let error as GatewayAPIError {
-            throw error.serviceError
         }
     }
 
@@ -82,38 +76,32 @@ struct GatewaySessionManager: SessionManaging {
         guard !name.isEmpty, name != "Untitled Session" else { throw ServiceError.invalidRequest }
         _ = try await actions(sessionID: sessionID, projectID: projectID)
         try Task.checkCancellation()
-        do {
+        return try await api.serviceCall {
             let row = try await api.sessionPatch(.init(sessionId: sessionID, title: .value(name))).session
             guard row.userId == userID, row.nodeId == nodeID, row.projectId.value == projectID,
                   row.boundAgentId.value == nil else { throw ServiceError.forbidden }
             guard row.id == sessionID, row.title == name else { throw ServiceError.invalidResponse }
             return row.title
-        } catch let error as GatewayAPIError {
-            throw error.serviceError
         }
     }
 
     func setPinned(_ pinned: Bool, sessionID: String) async throws {
         guard !sessionID.isEmpty else { throw ServiceError.invalidRequest }
-        do {
+        try await api.serviceCall {
             let row = try await api.sessionPatch(.init(pinned: .value(pinned), sessionId: sessionID)).session
             guard row.userId == userID, row.nodeId == nodeID, row.boundAgentId.value == nil else {
                 throw ServiceError.forbidden
             }
             guard row.id == sessionID, row.pinned == pinned else { throw ServiceError.invalidResponse }
-        } catch let error as GatewayAPIError {
-            throw error.serviceError
         }
     }
 
     func deleteSession(sessionID: String) async throws {
         guard !sessionID.isEmpty else { throw ServiceError.invalidRequest }
-        do {
+        try await api.serviceCall {
             guard try await api.sessionDelete(.init(sessionId: sessionID)).success else {
                 throw ServiceError.invalidResponse
             }
-        } catch let error as GatewayAPIError {
-            throw error.serviceError
         }
     }
 }
@@ -124,7 +112,7 @@ extension GatewaySessionManager: SessionArtifactsServing {
         guard !sessionID.isEmpty, projectID?.isEmpty != true, cursor?.isEmpty != true else {
             throw ServiceError.invalidRequest
         }
-        do {
+        return try await api.serviceCall {
             if cursor == nil {
                 let row = try await api.sessionGet(.init(passive: true, sessionId: sessionID)).session
                 guard row.id == sessionID, row.nodeId == nodeID, row.userId == userID,
@@ -148,8 +136,6 @@ extension GatewaySessionManager: SessionArtifactsServing {
                                     date: Date(timeIntervalSince1970: Double(row.createdAt)))
                 }, nextCursor: page.nextCursor.value)
             }
-        } catch let error as GatewayAPIError {
-            throw error.serviceError
         }
     }
 
@@ -173,7 +159,7 @@ extension GatewaySessionManager: SessionContextManaging {
     func changeContext(_ action: SessionContextAction, sessionID: String, projectID: String?) async throws {
         // Verify ownership before mutating a session, including when the active computer changed.
         _ = try await actions(sessionID: sessionID, projectID: projectID)
-        do {
+        try await api.serviceCall {
             let row: Wire.SessionInfo
             switch action {
             case .clear: row = try await api.sessionClear(.init(sessionId: sessionID)).session
@@ -183,8 +169,14 @@ extension GatewaySessionManager: SessionContextManaging {
                   row.projectId.value == projectID, row.boundAgentId.value == nil else {
                 throw ServiceError.invalidResponse
             }
-        } catch let error as GatewayAPIError {
-            throw error.serviceError
         }
+    }
+}
+
+extension GatewayAPI {
+    /// Expose SDK service errors to feature protocols while preserving cancellation.
+    func serviceCall<Value>(_ operation: () async throws -> Value) async throws -> Value {
+        do { return try await operation() }
+        catch let error as GatewayAPIError { throw error.serviceError }
     }
 }
