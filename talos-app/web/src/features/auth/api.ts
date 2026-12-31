@@ -1,6 +1,6 @@
 import type { AppProtocol } from "@talos/sdk-core";
-import { unwrapTalosApiResponse, parseTalosApiErrorBody, parseTalosJson, TalosApiError } from "@talos/sdk-core";
-import type { UserDto } from "@talos/sdk-browser";
+import { unwrapTalosApiResponse } from "@talos/sdk-core";
+import { createBrowserTalosClient, type GatewayHealth, type UserDto } from "@talos/sdk-browser";
 import { createElectronAppServerClient, getDesktopServerInfo } from "@talos/sdk-app-server/desktop";
 
 import { getTalosClient } from "@/shared/api/client";
@@ -8,13 +8,16 @@ import { resolveServerBaseUrl } from "@/shared/api/server-base-url";
 import { getDesktopBridge, isDesktopRuntime } from "@/shared/api/desktop-client";
 import { clearWebAuthToken } from "./web-auth-session";
 
-export interface HealthResponse {
+export interface HealthResponse extends Omit<GatewayHealth, "cloud_auth_url"> {
   desktopComputer?: AppProtocol.DesktopComputerIdentityResponse;
-  status: string;
-  service: string;
-  timestamp: string;
-  auth_enabled: boolean;
   cloud_auth_url?: string | null;
+}
+
+function webAuthClient({ token, baseUrl = resolveServerBaseUrl() }: { token?: string; baseUrl?: string } = {}) {
+  return createBrowserTalosClient({
+    baseUrl: new URL("/", baseUrl).toString(),
+    getToken: () => token,
+  });
 }
 
 const envCloudAuthUrl = import.meta.env.VITE_TALOS_CLOUD_AUTH_URL;
@@ -37,7 +40,6 @@ export async function getCurrentUser(): Promise<UserDto> {
 }
 
 export async function getCurrentUserWithToken(accessToken: string): Promise<UserDto> {
-  const baseUrl = resolveServerBaseUrl();
   const bridge = getDesktopBridge();
   if (bridge) {
     const response = await bridge.invoke<AppProtocol.UserCurrentResponse>("user/current", {}, {
@@ -45,11 +47,7 @@ export async function getCurrentUserWithToken(accessToken: string): Promise<User
     });
     return unwrapTalosApiResponse<AppProtocol.UserCurrentResponse>(response).user;
   }
-  const response = await fetch(new URL("/v1/user", baseUrl).toString(), {
-    headers: { Accept: "application/json", Authorization: `Bearer ${accessToken}` },
-  });
-  await assertAuthResponse(response);
-  return unwrapTalosApiResponse<AppProtocol.UserCurrentResponse>(parseTalosJson(await response.text())).user;
+  return (await webAuthClient({ token: accessToken }).user.current()).user;
 }
 
 export async function getGatewayHealth(): Promise<HealthResponse> {
@@ -74,16 +72,7 @@ export async function getGatewayHealth(): Promise<HealthResponse> {
 }
 
 export async function readGatewayHealth(baseUrl: string, signal?: AbortSignal): Promise<HealthResponse> {
-  const response = await fetch(new URL("/health", baseUrl).toString(), {
-    signal,
-    cache: "no-store",
-    credentials: "omit",
-    headers: {
-      Accept: "application/json",
-    },
-  });
-  await assertAuthResponse(response);
-  return parseTalosJson(await response.text()) as HealthResponse;
+  return webAuthClient({ baseUrl }).health(signal);
 }
 
 export async function getCloudAuthUrl(): Promise<string> {
@@ -95,24 +84,8 @@ export async function getCloudAuthUrl(): Promise<string> {
   return configured;
 }
 
-export interface CloudLoginStartResponse {
-  login_id: string;
-  login_url: string;
-  user_code: string;
-  expires_at_ms: number;
-  interval_ms: number;
-}
-
-export type CloudLoginStatusResponse =
-  | { status: "pending"; interval_ms: number }
-  | {
-      status: "authenticated";
-      user: UserDto;
-      access_token: string;
-      token_type: string;
-    }
-  | { status: "denied" }
-  | { status: "expired" };
+export type CloudLoginStartResponse = AppProtocol.CloudLoginStartResponse;
+export type CloudLoginStatusResponse = AppProtocol.CloudLoginStatusResponse;
 
 export async function startCloudLogin(): Promise<CloudLoginStartResponse> {
   if (isDesktopRuntime()) {
@@ -126,19 +99,7 @@ export async function startCloudLogin(): Promise<CloudLoginStartResponse> {
     }));
   }
 
-  const response = await fetch(new URL("/v1/auth/login/start", resolveServerBaseUrl()).toString(), {
-    method: "POST",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      client_name: "Talos Web",
-      client_kind: "web",
-    }),
-  });
-  await assertAuthResponse(response);
-  return unwrapTalosApiResponse<CloudLoginStartResponse>(parseTalosJson(await response.text()));
+  return webAuthClient().auth.login.start({ client_name: "Talos Web", client_kind: "web" });
 }
 
 export async function getCloudLoginStatus(loginId: string): Promise<CloudLoginStatusResponse> {
@@ -152,15 +113,7 @@ export async function getCloudLoginStatus(loginId: string): Promise<CloudLoginSt
     }));
   }
 
-  const url = new URL("/v1/auth/login/status", resolveServerBaseUrl());
-  url.searchParams.set("login_id", loginId);
-  const response = await fetch(url.toString(), {
-    headers: {
-      Accept: "application/json",
-    },
-  });
-  await assertAuthResponse(response);
-  return unwrapTalosApiResponse<CloudLoginStatusResponse>(parseTalosJson(await response.text()));
+  return webAuthClient().auth.login.status({ login_id: loginId });
 }
 
 export async function readDesktopCloudSession(): Promise<AppProtocol.AuthSessionSnapshot | null> {
@@ -187,11 +140,4 @@ export async function clearDesktopCloudSession(): Promise<void> {
     return;
   }
   unwrapTalosApiResponse(await bridge.invoke("auth/session/clear", {}));
-}
-
-async function assertAuthResponse(response: Response): Promise<void> {
-  if (response.ok) return;
-  const error = parseTalosApiErrorBody(await response.text());
-  if (error) throw new TalosApiError(error);
-  throw new Error(`Authentication request failed: HTTP ${response.status} ${response.statusText}`);
 }

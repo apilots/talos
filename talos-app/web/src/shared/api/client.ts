@@ -2,11 +2,10 @@ import { createBrowserTalosClient, TalosApiError } from "@talos/sdk-browser";
 
 import { DESKTOP_CLOUD_ORIGIN } from "@talos/sdk-app-server/desktop";
 import { connectionScope } from "@/shared/store/connection-scope";
-import { bindComputerTarget, deferProductClient } from "./computer-target";
+import { bindComputerRequests, bindComputerTarget, deferProductClient } from "./computer-target";
 import { actorCredentialsFromToken, createDesktopTalosClient, getDesktopBridge } from "./desktop-client";
 import { desktopProductOwner, withManagementTimeout, type ProductTarget } from "./desktop-owner";
-import { productQueries, sessionComputer, type SessionDetail } from "./computer-queries";
-import { sessionRouteComputer } from "./session-route";
+import { productComputer, productQueries, type SessionDetail } from "./computer-queries";
 import { resolveServerBaseUrl } from "./server-base-url";
 import { useAppStore, getConnectionSettings } from "@/shared/store/app-store";
 
@@ -132,17 +131,13 @@ export function getTalosClient(target?: string | ClientTarget): TalosWebClient |
   const scope = connectionScope(state.connection);
   const selected = state.selectedComputers[scope];
   const request = typeof target === "object" ? target : undefined;
-  const nodeId = typeof target === "object"
-    ? ("sessionId" in target && target.sessionId ? sessionRouteComputer(target.sessionId) : undefined)
-      ?? ("nodeId" in target ? target.nodeId : undefined)
-      ?? ("sessionId" in target && target.sessionId ? sessionComputer(productQueries, scope, target.sessionId) : undefined)
-      ?? selected
-    : target ?? selected;
-  const bind = (client: TalosWebClient) => nodeId ? bindComputerTarget(client, nodeId) : client;
+  const nodeId = typeof target === "string" ? target : selected;
   const bridge = getDesktopBridge();
   if (clientFactory || !bridge) {
     const server = clientFactory ? clientFactory() : getServerTalosClient();
-    const client = request?.service === "server" ? server : bind(server);
+    if (request?.service === "server") return Promise.resolve(server);
+    const computer = request ? productComputer(productQueries, scope, request, selected) : nodeId;
+    const client = computer ? bindComputerTarget(server, computer) : server;
     return request ? Promise.resolve(client) : !clientFactory && target === undefined ? {
       ...client,
       sessions: { ...client.sessions, get: async request =>
@@ -188,10 +183,12 @@ export function getTalosClient(target?: string | ClientTarget): TalosWebClient |
       if (response.status === "error") throw new TalosApiError(response.error);
       return response.data.nodeId;
     },
-    nodeId ?? undefined,
+    selected,
   );
-  if (request) return routing.resolve({ ...request, nodeId }).then(bind);
-  const host = { ...local, sessions: { ...local.sessions, get: (request: Parameters<TalosWebClient["sessions"]["get"]>[0]) => routing.readSession(request.sessionId, request.passive) } };
-  const client = nodeId ? bindComputerTarget(deferProductClient(host, () => routing.resolve({ nodeId })), nodeId) : host;
+  if (request) return routing.resolve(request).then(({ client, computer }) =>
+    computer ? bindComputerRequests(client, computer) : client);
+  const client = nodeId
+    ? bindComputerRequests(deferProductClient(local, async () => (await routing.resolve({ nodeId })).client), nodeId)
+    : local;
   return target === undefined ? { ...client, sessions: { ...client.sessions, get: request => routing.readSession(request.sessionId, request.passive) } } : client;
 }
