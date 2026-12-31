@@ -1,5 +1,6 @@
-//! Explicit, single-slot Cloudflare sandbox for the standalone service.
+//! Cloudflare deployment settings for the standalone Connections service.
 use std::{env, sync::Arc};
+use talos_config::connections_service::CloudflareTunnelQuota;
 use talos_connections::{
     provisioning::{
         CloudflareConfig, CloudflareProvider, ConnectorManager, SystemLifecycleClock,
@@ -65,6 +66,7 @@ impl Pilot {
     pub(super) fn into_manager(
         self,
         store: ConnectionsStore,
+        quota: CloudflareTunnelQuota,
     ) -> TalosResult<Arc<ConnectorManager>> {
         let provider =
             CloudflareProvider::new(store.clone(), self.config, self.token).map_err(|_| {
@@ -73,12 +75,12 @@ impl Pilot {
                     "Invalid Cloudflare pilot configuration or credential.",
                 )
             })?;
-        // Stopping only the connector process keeps the Tunnel in the single pilot slot.
+        // Retaining a stopped Tunnel keeps its slot occupied.
         let provider = provider.with_retained_stop(self.retain_stopped);
         let limits = TunnelLifecycleConfig {
-            deployment_max_slots: 1,
-            deployment_headroom_slots: 0,
-            per_owner_max_slots: 1,
+            deployment_max_slots: quota.deployment_max_slots,
+            deployment_headroom_slots: quota.deployment_headroom_slots,
+            per_owner_max_slots: quota.per_owner_max_slots,
             cleanup_enabled: true,
             cleanup_dry_run: false,
             online_idle_retirement_secs: self.online_idle_secs,

@@ -115,9 +115,9 @@ impl ConnectorManager {
     async fn resume_retained(&self, b: &crate::store::StoredRouteBinding) -> TalosResult<()> {
         let gate = self.provider_gate(&b.node_id);
         let _provider = gate.lock().await;
-        if self.check_inventory(&b.owner_user_id).await.is_err()
-            || self.live_demand_count(&b.node_id) == 0
-        {
+        // The retained Tunnel already occupies a slot. Credential recovery verifies
+        // ownership and cannot create resources, even after the deployment lowers its cap.
+        if self.live_demand_count(&b.node_id) == 0 {
             return Ok(());
         }
         let query = super::InspectTunnelQuery::for_binding(b);

@@ -66,7 +66,7 @@ async fn run() -> TalosResult<()> {
     let storage = SqliteStorage::new(db_str).await?;
     let store = ConnectionsStore::new(storage.pool().clone());
     let manager = if let Some(pilot) = pilot {
-        let manager = pilot.into_manager(store.clone())?;
+        let manager = pilot.into_manager(store.clone(), connections.cloudflare_tunnel_quota)?;
         run_route_migrations(storage.pool()).await?;
         Some(manager)
     } else {

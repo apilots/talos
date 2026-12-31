@@ -22,3 +22,10 @@ connections:
   preview_base_url: https://preview.talos.love
   allowed_origins: []
   trust_forwarded_proto: false
+  # Cloudflare only. Defaults shown. Usable slots = maximum minus reserved headroom.
+  # Untracked account Tunnels consume capacity. Retained Tunnels count and may
+  # resume after a limit reduction. Lowering limits does not delete resources.
+  # cloudflare_tunnel_quota:
+  #   deployment_max_slots: 1
+  #   deployment_headroom_slots: 0
+  #   per_owner_max_slots: 1
