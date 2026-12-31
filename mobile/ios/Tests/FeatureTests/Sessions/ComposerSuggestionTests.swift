@@ -1,4 +1,5 @@
 import Foundation
+import TalosModels
 import Testing
 @testable import SessionsFeature
 

@@ -31,6 +31,11 @@ IMPORT = re.compile(
 
 
 def violations(manifest):
+    # The Xcode composition root injects scoped clients. Gateway wire calls belong in the SDK.
+    for source in (ROOT / "Talos").rglob("*.swift"):
+        text = source.read_text(encoding="utf-8")
+        if "TalosWire" in IMPORT.findall(text) or re.search(r"\b(?:GatewayAPI|Wire)\b|\.api\b", text):
+            yield f"{source.relative_to(ROOT)} must use SDK services for Gateway operations"
     targets = {t["name"]: t for t in manifest["targets"] if t["type"] != "test"}
     for name in sorted(set(targets) ^ set(ALLOWED)):
         yield f"Review module boundary for {name}"
