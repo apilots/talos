@@ -93,6 +93,47 @@ impl TestRelayAuthority {
 
 #[async_trait::async_trait]
 impl RelayAuthority for TestRelayAuthority {
+    async fn revalidate_connection(
+        &self,
+        auth: &ConnectionAuth,
+    ) -> TalosResult<RelayLeasePrincipal> {
+        let principal = self.authenticate_lease(auth).await?;
+        self.authorize_target(
+            &Actor::regular(principal.owner_user_id.clone()),
+            &auth.node_id,
+        )
+        .await?;
+        Ok(principal)
+    }
+
+    fn admit_delivery(
+        &self,
+        actor: &Actor,
+        computer_id: &str,
+        principal: &RelayLeasePrincipal,
+    ) -> TalosResult<talos_app_protocol::relay::RelayRequestIdentity> {
+        principal.check_live(computer_id)?;
+        if principal.owner_user_id != actor.user_id {
+            return Err(TalosError::new(
+                ErrorCode::PermissionDenied,
+                "Wrong lease owner.",
+            ));
+        }
+        let mut actor = actor.clone();
+        actor.access_token = None;
+        actor.auth_disabled = false;
+        Ok(talos_app_protocol::relay::RelayRequestIdentity(actor))
+    }
+
+    fn capability_actor(
+        &self,
+        computer_id: &str,
+        principal: RelayLeasePrincipal,
+    ) -> TalosResult<Actor> {
+        principal.check_live(computer_id)?;
+        Ok(Actor::regular(principal.owner_user_id))
+    }
+
     async fn authenticate_lease(&self, auth: &ConnectionAuth) -> TalosResult<RelayLeasePrincipal> {
         let nodes = self.nodes.read().await;
         let node = nodes.get(&auth.node_id).ok_or_else(|| {
@@ -472,38 +513,33 @@ async fn silent_product_socket_expires_while_node_lease_heartbeats_remain_valid(
 }
 
 #[tokio::test]
-async fn generic_file_hint_uses_file_lane_without_forwarding_account_credentials() {
+async fn trusted_lane_extension_controls_delivery_without_forwarding_account_credentials() {
+    use talos_app_protocol::relay::RelayLane;
     let fixture = Fixture::new(RuntimePolicy::PersonalDesktop).await;
     let mut host = fixture.host().await;
-    for (hint, expected) in [
-        ("true", talos_app_protocol::relay::RelayLane::File),
-        ("control", talos_app_protocol::relay::RelayLane::Interactive),
-    ] {
+    for lane in [Some(RelayLane::File), None] {
         let relay = fixture.relay.clone();
         let owner = fixture.owner.clone();
         let computer = fixture.auth.node_id.clone();
         let pending = tokio::spawn(async move {
-            relay
-                .forward(
-                    &owner,
-                    &computer,
-                    Request::builder()
-                        .method("POST")
-                        .uri("/v1/app/request")
-                        .header("authorization", "Bearer test-private-token")
-                        .header("cookie", "test-private-cookie")
-                        .header(talos_app_protocol::relay::RELAY_FILE_TRANSFER_HEADER, hint)
-                        .body(Body::from("typed body"))
-                        .unwrap(),
-                )
-                .await
+            let mut request = Request::builder()
+                .method("POST")
+                .uri("/v1/files")
+                .header("authorization", "Bearer test-private-token")
+                .header("cookie", "test-private-cookie")
+                .body(Body::from("typed body"))
+                .unwrap();
+            if let Some(lane) = lane {
+                request.extensions_mut().insert(lane);
+            }
+            relay.forward(&owner, &computer, request).await
         });
         let head = loop {
             if let RelayToHost::RequestHead { head } = next(&mut host).await {
                 break head;
             }
         };
-        assert_eq!(head.lane, expected);
+        assert_eq!(head.lane, lane.unwrap_or(RelayLane::Interactive));
         assert!(head.headers.iter().all(|header| !matches!(
             header.name.as_str(),
             "authorization" | "cookie" | "x-talos-file-transfer"

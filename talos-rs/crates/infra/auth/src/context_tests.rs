@@ -58,7 +58,7 @@ async fn full_cache_reclaims_idle_contexts_but_preserves_retained_and_recent_use
         ErrorCode::ServiceUnavailable
     );
     let old_task = {
-        let contexts = service.sessions.lock().unwrap();
+        let contexts = service.sessions[0].lock().unwrap();
         for context in contexts.values() {
             *context.last_used.lock().unwrap() = Instant::now() - VALIDITY;
         }
@@ -126,8 +126,7 @@ async fn local_context_is_network_free_during_shared_refresh_and_rejects_revocat
     assert_eq!(issuer.calls.load(Ordering::SeqCst), 2);
     issuer.revoked.store(true, Ordering::SeqCst);
     issuer.blocked.store(false, Ordering::SeqCst);
-    let context = service
-        .sessions
+    let context = service.sessions[0]
         .lock()
         .unwrap()
         .get(&fingerprint("token"))
@@ -190,8 +189,7 @@ async fn logout_invalidates_inflight_admission_and_cancellation_allows_retry() {
 async fn hard_deadline_and_token_expiry_fail_locally_without_network_fallback() {
     let (service, client, issuer, server) = issuer().await;
     service.verify(&client, "token").await.unwrap();
-    let context = service
-        .sessions
+    let context = service.sessions[0]
         .lock()
         .unwrap()
         .get(&fingerprint("token"))
@@ -215,7 +213,7 @@ async fn hard_deadline_and_token_expiry_fail_locally_without_network_fallback() 
     // Pruning must stop maintenance even while an external owner retains Context.
     service.verify(&client, "other-token").await.unwrap();
     assert!(context.task.lock().unwrap().is_none());
-    let other = service.sessions.lock().unwrap()[&fingerprint("other-token")].clone();
+    let other = service.sessions[0].lock().unwrap()[&fingerprint("other-token")].clone();
     service.invalidate("other-token");
     assert!(other.task.lock().unwrap().is_none());
     server.abort();
@@ -249,8 +247,7 @@ async fn transient_outage_preserves_classification_and_recovers_after_the_proof_
     let (service, client, issuer, server) = issuer().await;
     let token = "test-token-a";
     service.verify(&client, token).await.unwrap();
-    let context = service
-        .sessions
+    let context = service.sessions[0]
         .lock()
         .unwrap()
         .get(&fingerprint(token))
@@ -323,7 +320,7 @@ async fn admin_access_uses_cloud_role_and_expires_with_its_proof() {
         assert_eq!((identity.role, identity.user_type), (role, user_type));
         let _ = expected;
         if expected {
-            let context = contexts.sessions.lock().unwrap()[&fingerprint("token")].clone();
+            let context = contexts.sessions[0].lock().unwrap()[&fingerprint("token")].clone();
             context.state.send_modify(|state| {
                 state.as_mut().unwrap().verified_at = Instant::now() - VALIDITY;
             });
@@ -342,7 +339,7 @@ async fn cloud_refresh_removes_admin_access_after_account_downgrade() {
     let (contexts, client, issuer, server) = issuer().await;
     *issuer.claims.lock().unwrap() = (UserRole::Admin, UserType::Free);
     contexts.verify(&client, "token").await.unwrap();
-    let context = contexts.sessions.lock().unwrap()[&fingerprint("token")].clone();
+    let context = contexts.sessions[0].lock().unwrap()[&fingerprint("token")].clone();
     let mut changes = context.state.subscribe();
     *issuer.claims.lock().unwrap() = (UserRole::User, UserType::Free);
     tokio::time::pause();

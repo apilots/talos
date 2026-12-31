@@ -461,7 +461,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         .await
         .is_err());
     assert!(relay
-        .forward_preview(
+        .forward_capability(
             &credential.node_id,
             Request::builder()
                 .method("POST")

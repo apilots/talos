@@ -20,6 +20,27 @@ impl Default for RouteRecordingAuthority {
 
 #[async_trait::async_trait]
 impl RelayAuthority for RouteRecordingAuthority {
+    fn admit_delivery(
+        &self,
+        actor: &Actor,
+        computer_id: &str,
+        principal: &RelayLeasePrincipal,
+    ) -> TalosResult<talos_app_protocol::relay::RelayRequestIdentity> {
+        self.inner.admit_delivery(actor, computer_id, principal)
+    }
+    fn capability_actor(
+        &self,
+        computer_id: &str,
+        principal: RelayLeasePrincipal,
+    ) -> TalosResult<Actor> {
+        self.inner.capability_actor(computer_id, principal)
+    }
+    async fn revalidate_connection(
+        &self,
+        auth: &ConnectionAuth,
+    ) -> TalosResult<RelayLeasePrincipal> {
+        self.inner.revalidate_connection(auth).await
+    }
     async fn authenticate_lease(&self, auth: &ConnectionAuth) -> TalosResult<RelayLeasePrincipal> {
         self.inner.authenticate_lease(auth).await
     }
@@ -30,6 +51,31 @@ impl RelayAuthority for RouteRecordingAuthority {
 
     async fn authorize_target(&self, actor: &Actor, computer_id: &str) -> TalosResult<()> {
         self.inner.authorize_target(actor, computer_id).await
+    }
+
+    fn validate_response_route(
+        &self,
+        request_path: &str,
+        has_callback_origin: bool,
+        registration: Option<&RelayRouteRegistration>,
+    ) -> TalosResult<()> {
+        match request_path {
+            "/v1/desktop/open" => match registration {
+                Some(RelayRouteRegistration::DesktopMedia { .. }) => Ok(()),
+                _ => Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "Response requires route registration.",
+                )),
+            },
+            "/v1/mcp/servers/auth/start" if has_callback_origin => match registration {
+                Some(RelayRouteRegistration::McpOAuthCallback { .. }) => Ok(()),
+                _ => Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "Response requires callback route registration.",
+                )),
+            },
+            _ => Ok(()),
+        }
     }
 
     async fn register_response_route(

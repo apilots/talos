@@ -68,7 +68,7 @@ async fn idle_100_wss_connections_periodic_sqlite_reads_stay_within_budget() {
         .await;
     assert_eq!(hb_status, StatusCode::OK);
     let heartbeat_reads = default_store.read_count();
-    assert_eq!(heartbeat_reads, 1);
+    assert_eq!(heartbeat_reads, 0, "heartbeat must validate in the update");
 
     default_store.reset_read_count();
     let (rn_status, _) = default_h
@@ -95,7 +95,10 @@ async fn idle_100_wss_connections_periodic_sqlite_reads_stay_within_budget() {
         .await;
     assert_eq!(req_status, StatusCode::OK);
     let request_reads = default_store.read_count();
-    assert_eq!(request_reads, 2);
+    assert_eq!(
+        request_reads, 0,
+        "warm HTTP admission must use the live lease"
+    );
 
     h0.disconnect.cancel();
     let _ = h0.task.await;
