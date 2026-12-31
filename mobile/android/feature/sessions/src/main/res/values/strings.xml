@@ -1,0 +1,26 @@
+<resources>
+    <string name="chat_back">Back</string>
+    <string name="chat_new">New chat</string>
+    <string name="chat_welcome">How can I help?</string>
+    <string name="chat_empty">No messages yet</string>
+    <string name="chat_latest">Jump to latest message</string>
+    <string name="chat_loading">Loading conversation…</string>
+    <string name="chat_offline">%1$s is offline. Check the connection and try again.</string>
+    <string name="chat_retry">Retry</string>
+    <string name="chat_stop">Stop running</string>
+    <string name="chat_stopping">Stopping</string>
+    <string name="chat_running">Running</string>
+    <string name="chat_waiting">Handle this request on your computer</string>
+    <string name="chat_message">Message Talos…</string>
+    <string name="chat_send">Send</string>
+    <string name="chat_sending">Sending…</string>
+    <string name="chat_pending">Delivery unconfirmed</string>
+    <string name="chat_provider">Agent Provider, %1$s</string>
+    <string name="chat_user">You</string>
+    <string name="attach_model_unsupported">This model does not support this attachment.</string>
+    <string name="chat_thinking">Thinking…</string>
+    <string name="chat_awaiting_reply">Waiting for reply…</string>
+    <string name="chat_recipient">Message %1$s…</string>
+    <string name="chat_stop_task">Stop this task?</string>
+    <string name="chat_cancel">Cancel</string>
+</resources>

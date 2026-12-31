@@ -1,0 +1,34 @@
+<resources>
+    <string name="worker_report">子代理报告 · 只读</string>
+    <string name="worker_close">关闭</string>
+    <string name="worker_children">子代理</string>
+    <string name="worker_waiting">等待确认</string>
+    <string name="worker_completed">已完成</string>
+    <string name="worker_failed">失败</string>
+    <string name="worker_interrupted">已中断</string>
+    <string name="worker_retry">状态刷新失败，点击重试。</string>
+    <string name="worker_empty">暂无子代理</string>
+    <string name="worker_readonly">只读 · %1$s</string>
+    <string name="worker_swarm">Swarm</string>
+    <string name="worker_board">Swarm 看板</string>
+    <string name="worker_no_tasks">暂无 Swarm 任务</string>
+    <string name="worker_switch">切换 Swarm 任务</string>
+    <string name="worker_edit">修改方案</string>
+    <string name="worker_confirm">确认方案</string>
+    <string name="worker_cancel">取消执行</string>
+    <string name="worker_retry_cancel">重试取消</string>
+    <string name="worker_criteria">完成标准</string>
+    <string name="worker_save">保存</string>
+    <string name="worker_invalid">每项内容不能为空，且不能超过 4096 字节。</string>
+    <string name="worker_unconfirmed">操作未确认，请检查任务状态后重试。</string>
+    <string name="worker_earlier">加载更早的消息</string>
+    <string name="worker_pending">等待确认方案</string>
+    <string name="worker_active">进行中</string>
+    <string name="worker_cancelling">正在取消</string>
+    <string name="worker_cancelled">已取消</string>
+    <string name="worker_worker">执行</string>
+    <string name="worker_verifier">验证</string>
+    <string name="worker_integrator">整合</string>
+    <string name="worker_queued">等待中</string>
+    <string name="worker_cost">成员依次执行，各自使用原会话的服务商和工作区，可能产生模型和工具费用。</string>
+</resources>

@@ -1,0 +1,22 @@
+<resources>
+    <string name="attach_add">Add attachment</string>
+    <string name="attach_photos">Photos</string>
+    <string name="attach_camera">Take photo</string>
+    <string name="attach_files">Files</string>
+    <string name="attach_uploading">Uploading…</string>
+    <string name="attach_failed">Could not upload %1$s</string>
+    <string name="attach_limit">This file exceeds the 20 MB limit.</string>
+    <string name="attach_picker_failed">Could not open the picker.</string>
+    <string name="attach_remove">Remove %1$s</string>
+    <string name="attach_preview">Preview %1$s</string>
+    <string name="attach_error">Preview unavailable</string>
+    <string name="attach_large">File too large to preview</string>
+    <string name="attach_close">Close</string>
+    <string name="attach_open">Open in another app</string>
+    <string name="attach_no_viewer">No compatible viewer found.</string>
+    <string name="attach_page">%1$d / %2$d</string>
+    <string name="chat_more">More options</string>
+    <string name="attach_computer">Computer files</string>
+    <string name="attach_unsupported">This computer does not accept %1$s.</string>
+    <string name="attach_unknown">Attachment</string>
+</resources>

@@ -1,0 +1,30 @@
+<resources>
+    <string name="queue_panel_title">Queued messages</string>
+    <string name="queue_panel_close">Close</string>
+    <string name="queue_panel_file">[File]</string>
+    <string name="queue_panel_edit">Edit message</string>
+    <string name="queue_panel_steer">Steer now</string>
+    <string name="queue_panel_start">Start now</string>
+    <string name="queue_panel_up">Move up</string>
+    <string name="queue_panel_down">Move down</string>
+    <string name="queue_panel_recall">Recall message</string>
+    <string name="queue_panel_cancel">Cancel</string>
+    <string name="queue_panel_save">Save</string>
+    <string name="queue_panel_changed">The queue changed. Check the latest message.</string>
+    <string name="queue_action_steer">Steer</string>
+    <string name="queue_action_start">Start</string>
+    <string name="queue_action_edit">Edit</string>
+    <string name="queue_action_up">Up</string>
+    <string name="queue_action_down">Down</string>
+    <string name="queue_action_recall">Recall</string>
+    <string name="queue_panel_show">Show message actions</string>
+    <string name="queue_panel_hide">Hide message actions</string>
+    <string name="steer_indicator">Steering conversation</string>
+    <string name="steer_cancel">Withdraw message</string>
+    <string name="steer_actions">Steering actions for %1$s</string>
+    <string name="steer_withdrawing">Withdrawing…</string>
+    <string name="steer_withdrawn">Message withdrawn.</string>
+    <string name="steer_delivered">Already delivered. This message can no longer be withdrawn.</string>
+    <string name="steer_ended">Not delivered. Turn ended.</string>
+    <string name="steer_failed">Withdrawal unconfirmed. Check the latest message status.</string>
+</resources>

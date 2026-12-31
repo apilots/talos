@@ -1,0 +1,34 @@
+<resources>
+    <string name="provider_title">Model and permissions</string>
+    <string name="provider_model_title">Model and reasoning</string>
+    <string name="provider_model">Model</string>
+    <string name="provider_locked">Agent Provider cannot be changed after creation.</string>
+    <string name="provider_running">Model and permissions are read-only until this task ends.</string>
+    <string name="provider_unavailable">The selected provider is unavailable on this computer.</string>
+    <string name="provider_failed">Could not load model and permission settings.</string>
+    <string name="provider_save_failed">Could not confirm this change. Reload before trying again.</string>
+    <string name="provider_auth">Sign in to this provider on your computer and try again.</string>
+    <string name="provider_search">Search models</string>
+    <string name="provider_empty">No matching models</string>
+    <string name="provider_default">Default</string>
+    <string name="provider_effort">Reasoning effort</string>
+    <string name="provider_off">Off</string>
+    <string name="provider_on">On</string>
+    <string name="provider_low">Low</string>
+    <string name="provider_medium">Medium</string>
+    <string name="provider_high">High</string>
+    <string name="provider_xhigh">Extra high</string>
+    <string name="provider_max">Maximum</string>
+    <string name="provider_access">Permissions</string>
+    <string name="provider_ask">Ask for approval</string>
+    <string name="provider_auto">Approve for me</string>
+    <string name="provider_full">Full access</string>
+    <string name="provider_warning">Full access is on. The session has no sandbox restrictions.</string>
+    <string name="provider_confirm">Change permissions?</string>
+    <string name="provider_change">Confirm change</string>
+    <string name="provider_auto_desc">Approve safe operations automatically in “%1$s” on “%2$s”? Risky commands still require confirmation.</string>
+    <string name="provider_full_desc">Grant “%1$s” full access on “%2$s”? This removes sandbox restrictions for this session.</string>
+    <string name="provider_new">New session · %1$s</string>
+    <string name="provider_recheck">Check model options</string>
+    <string name="provider_input">Select a model that supports these attachments</string>
+</resources>

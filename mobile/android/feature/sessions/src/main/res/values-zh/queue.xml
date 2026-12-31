@@ -1,0 +1,30 @@
+<resources>
+    <string name="queue_panel_title">排队消息</string>
+    <string name="queue_panel_close">关闭</string>
+    <string name="queue_panel_file">［文件］</string>
+    <string name="queue_panel_edit">编辑消息</string>
+    <string name="queue_panel_steer">立即引导</string>
+    <string name="queue_panel_start">立即开始</string>
+    <string name="queue_panel_up">上移</string>
+    <string name="queue_panel_down">下移</string>
+    <string name="queue_panel_recall">撤回消息</string>
+    <string name="queue_panel_cancel">取消</string>
+    <string name="queue_panel_save">保存</string>
+    <string name="queue_panel_changed">队列已变更，请核对最新消息。</string>
+    <string name="queue_action_steer">引导</string>
+    <string name="queue_action_start">开始</string>
+    <string name="queue_action_edit">编辑</string>
+    <string name="queue_action_up">上移</string>
+    <string name="queue_action_down">下移</string>
+    <string name="queue_action_recall">撤回</string>
+    <string name="queue_panel_show">展开消息操作</string>
+    <string name="queue_panel_hide">收起消息操作</string>
+    <string name="steer_indicator">等待下一轮模型调用</string>
+    <string name="steer_cancel">撤回此消息</string>
+    <string name="steer_actions">引导消息操作，%1$s</string>
+    <string name="steer_withdrawing">正在撤回…</string>
+    <string name="steer_withdrawn">消息已撤回</string>
+    <string name="steer_delivered">消息已送达，无法撤回</string>
+    <string name="steer_ended">未送达，本轮已结束</string>
+    <string name="steer_failed">未能确认撤回结果，请查看最新消息状态。</string>
+</resources>
