@@ -369,7 +369,9 @@ impl ConnectionsServer {
                     "Negotiated Native fallback cannot enforce device policy.",
                 )
             })?;
-            control.enforce_native_fallback_policy(self, headers, &identity)?;
+            control
+                .enforce_native_fallback_policy(self, headers, &identity)
+                .await?;
         }
         Ok(actor_from_identity(identity))
     }

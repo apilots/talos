@@ -1,4 +1,5 @@
 mod connector_commands;
+pub(crate) mod devices;
 mod route_bindings;
 mod route_cleanup;
 mod route_schema;
@@ -188,6 +189,17 @@ pub async fn run_migrations(pool: &sqlx::SqlitePool) -> TalosResult<()> {
         return Err(storage_error("commit connections schema")(err));
     }
     Ok(())
+}
+
+/// Add the shared Control tables for signed routes only. Legacy deployments
+/// retain the original directory schema and Native needs no tunnel journal.
+pub async fn run_device_migrations(pool: &sqlx::SqlitePool) -> TalosResult<()> {
+    run_migrations(pool).await?;
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(storage_error("acquire device database connection"))?;
+    devices::migrate(&mut conn).await
 }
 
 #[derive(Debug, Clone)]

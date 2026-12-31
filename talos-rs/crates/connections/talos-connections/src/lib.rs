@@ -15,10 +15,10 @@ pub use directory::{
 pub use http::{ConnectionsConfig, ConnectionsServer};
 pub use http_routes::{RouteControl, HEADER_DEVICE_KEY_ID, HEADER_NEGOTIATED_NATIVE_FALLBACK};
 pub use store::{
-    inspect_database_read_only, inspect_route_database_read_only, run_migrations,
-    run_route_migrations, ClaimCleanupResult, CleanupJobState, CleanupReason, ConnectionsStore,
-    QuotaUsage, ReserveBindingInput, ReserveBindingResult, RouteBindingState, StoredCleanupJob,
-    StoredNode, StoredRouteBinding, CONNECTIONS_INIT_SQL, ROUTE_SCHEMA_VERSION,
+    inspect_database_read_only, inspect_route_database_read_only, run_device_migrations,
+    run_migrations, run_route_migrations, ClaimCleanupResult, CleanupJobState, CleanupReason,
+    ConnectionsStore, QuotaUsage, ReserveBindingInput, ReserveBindingResult, RouteBindingState,
+    StoredCleanupJob, StoredNode, StoredRouteBinding, CONNECTIONS_INIT_SQL, ROUTE_SCHEMA_VERSION,
 };
 pub use tickets::{
     DesktopTicketRoute, DesktopTicketRouter, OAuthCallbackRoute, OAuthCallbackRouter,

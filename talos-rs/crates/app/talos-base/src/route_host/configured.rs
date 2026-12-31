@@ -34,6 +34,7 @@ struct Settings {
     computer_id: String,
     owner_user_id: String,
     host_signing_key_file: PathBuf,
+    #[serde(default)]
     devices: Vec<Device>,
     allowed_origins: Vec<String>,
     direct: Option<Direct>,
@@ -96,9 +97,6 @@ impl Identity {
 }
 
 fn approved_devices(devices: Vec<Device>) -> TalosResult<Arc<InMemoryDeviceKeyStore>> {
-    if devices.is_empty() {
-        return Err(invalid());
-    }
     let store = Arc::new(InMemoryDeviceKeyStore::new());
     for device in devices {
         let id = device.device_key_id;

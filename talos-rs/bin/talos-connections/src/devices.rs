@@ -1,4 +1,4 @@
-//! Operator-approved device keys. Clients may never self-enroll via route requests.
+//! Optional static key import for existing deployments.
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -79,7 +79,6 @@ fn reconcile(
 
 pub(super) fn approval_path(
     configured: Option<std::ffi::OsString>,
-    requires_approval: bool,
 ) -> TalosResult<Option<PathBuf>> {
     match configured {
         Some(path) => {
@@ -88,10 +87,6 @@ pub(super) fn approval_path(
             load(&path)?;
             Ok(Some(path))
         }
-        None if requires_approval => Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            "Explicit routes require TALOS_CONNECTIONS_ROUTE_DEVICES_FILE.",
-        )),
         None => Ok(None),
     }
 }

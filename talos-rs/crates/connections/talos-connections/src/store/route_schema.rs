@@ -5,7 +5,7 @@ use sqlx::{Connection, SqliteConnection};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::{sqlite_str_enum, storage_error, SqliteRowExt};
 
-use super::{inspect_database_read_only, run_migrations};
+use super::{inspect_database_read_only, run_device_migrations};
 
 pub const ROUTE_SCHEMA_VERSION: i64 = 1;
 
@@ -171,7 +171,7 @@ pub async fn inspect_route_database_read_only(db_path: &Path) -> TalosResult<()>
 /// Explicit opt-in additive migration for Computer route bindings and cleanup journal.
 /// Preserves `PRAGMA user_version = 1` and `agent_nodes` unchanged for P9 compatibility.
 pub async fn run_route_migrations(pool: &sqlx::SqlitePool) -> TalosResult<()> {
-    run_migrations(pool).await?;
+    run_device_migrations(pool).await?;
 
     let mut conn = pool
         .acquire()

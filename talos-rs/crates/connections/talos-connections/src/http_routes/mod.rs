@@ -4,6 +4,7 @@
 //! Preserves P9 Native defaults when unset.
 
 mod client;
+pub(crate) mod devices;
 mod host;
 pub(crate) mod response;
 
@@ -55,6 +56,7 @@ pub(crate) struct PublishedHostState {
 /// Control-plane route authority, host route-state registry, pilot device enrollment,
 /// and optional Tunnel lifecycle integration.
 pub struct RouteControl {
+    access: Arc<devices::AccessCache>,
     pub(crate) device_proofs: Arc<crate::control::device_proof::DeviceProofs>,
     public_forwarder: PublicForwarderKind,
     issuer: String,
@@ -78,6 +80,7 @@ impl RouteControl {
             audience: audience.into(),
             authority,
             device_proofs: Default::default(),
+            access: Default::default(),
             commands: Default::default(),
             tunnel_lifecycle: None,
             host_states: RwLock::new(HashMap::new()),
@@ -131,8 +134,7 @@ impl RouteControl {
         self.tunnel_lifecycle.as_ref()
     }
 
-    /// Explicitly enroll and approve a device for pilot/local demo operation.
-    /// Unapproved devices are denied by default; HTTP handlers never auto-approve callers.
+    /// Activate a device after authenticated enrollment or a legacy operator import.
     pub fn approve_device(
         &self,
         account_id: &str,
@@ -202,7 +204,7 @@ impl RouteControl {
 
     /// Enforce current account, proof, and device policy for negotiated Native fallback
     /// after a LAN Direct reachability miss.
-    pub(crate) fn enforce_native_fallback_policy(
+    pub(crate) async fn enforce_native_fallback_policy(
         &self,
         server: &ConnectionsServer,
         headers: &HeaderMap,
@@ -229,8 +231,9 @@ impl RouteControl {
                     "Negotiated Native fallback requires an approved device key.",
                 )
             })?;
-        let (_proof, _expires_at) =
-            self.verify_user_proof_and_device(server, headers, identity, device_key_id)?;
+        let (_proof, _expires_at) = self
+            .verify_user_proof_and_device(server, headers, identity, device_key_id)
+            .await?;
         Ok(())
     }
 
@@ -315,7 +318,7 @@ impl RouteControl {
         Ok((proof_ref, proof_expires_at))
     }
 
-    pub(crate) fn verify_user_proof_and_device(
+    pub(crate) async fn verify_user_proof_and_device(
         &self,
         server: &ConnectionsServer,
         headers: &HeaderMap,
@@ -323,6 +326,8 @@ impl RouteControl {
         device_key_id: &str,
     ) -> TalosResult<(CurrentProofRef, i64)> {
         let proof = self.verify_live_proof(server, headers, identity)?;
+        self.verify_device_binding(server, &identity.user_id, device_key_id, &proof.0)
+            .await?;
         self.check_device_approved(&identity.user_id, device_key_id)?;
         Ok(proof)
     }
@@ -494,6 +499,7 @@ impl ConnectionsServer {
                 audience: current.audience.clone(),
                 authority: current.authority.clone(),
                 device_proofs: current.device_proofs.clone(),
+                access: current.access.clone(),
                 commands: current.commands.clone(),
                 tunnel_lifecycle: Some(manager),
                 host_states: RwLock::new(
@@ -528,6 +534,11 @@ pub(crate) fn mount_routes(
     router: Router<Arc<ConnectionsServer>>,
 ) -> Router<Arc<ConnectionsServer>> {
     router
+        .route("/v1/connections/devices", axum::routing::get(devices::list))
+        .route(
+            "/v1/connections/devices/:device_key_id",
+            delete(devices::revoke),
+        )
         .route(PATH_HOST_ROUTE_STATE, post(host::route_state_handler))
         .route(
             PATH_HOST_AUTHORIZATION_SYNC,

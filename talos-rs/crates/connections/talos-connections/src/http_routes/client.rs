@@ -162,12 +162,27 @@ pub(super) async fn resolve_route_handler(
 ) -> Result<Response, ApiError> {
     let control = require_route_control(&server)?;
     req.validate().map_err(TalosError::from)?;
-    let (_proof, proof_expires_at) =
-        control.verify_user_proof_and_device(&server, &headers, &identity, &req.device_key_id)?;
-    let actor = actor_from_identity(identity);
+    let (proof, _) = control.verify_live_proof(&server, &headers, &identity)?;
+    let actor = actor_from_identity(identity.clone());
     server
         .directory()
         .authorize_target(&actor, &node_id)
+        .await?;
+    let automatic = req.device_key_id.starts_with(super::devices::AUTO_PREFIX);
+    if automatic {
+        control
+            .register_device(
+                &server,
+                &headers,
+                &actor.user_id,
+                &node_id,
+                &req.device_key_id,
+                &proof,
+            )
+            .await?;
+    }
+    let (_, proof_expires_at) = control
+        .verify_user_proof_and_device(&server, &headers, &identity, &req.device_key_id)
         .await?;
     let healthy_and_recent = server
         .directory()
@@ -344,6 +359,21 @@ pub(super) async fn resolve_route_handler(
         expires_at,
     };
     response.validate().map_err(TalosError::from)?;
+    if automatic {
+        #[derive(serde::Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct VerifiedResolve {
+            #[serde(flatten)]
+            route: ResolveComputerRouteResponse,
+            host_verification_key: Option<String>,
+        }
+        let key =
+            live_lease_expires.and_then(|_| host_state.map(|host| host.host_verification_key));
+        return Ok(no_store_success(VerifiedResolve {
+            route: response,
+            host_verification_key: key,
+        }));
+    }
     Ok(no_store_success(response))
 }
 
@@ -372,8 +402,9 @@ pub(super) async fn acquire_demand_handler(
             "Tunnel lifecycle manager is not configured.",
         )
     })?;
-    let (proof, _) =
-        control.verify_user_proof_and_device(&server, &headers, &identity, &req.device_key_id)?;
+    let (proof, _) = control
+        .verify_user_proof_and_device(&server, &headers, &identity, &req.device_key_id)
+        .await?;
     let actor = actor_from_identity(identity);
 
     control.verify_demand_proof(&node_id, &req.device_key_id, &headers, &uri, Some(&body))?;
@@ -483,8 +514,9 @@ pub(super) async fn release_demand_handler(
                 "Releasing a demand handle requires x-talos-device-key or deviceKeyId.",
             )
         })?;
-    let (proof, _) =
-        control.verify_user_proof_and_device(&server, &headers, &identity, &device_key_id)?;
+    let (proof, _) = control
+        .verify_user_proof_and_device(&server, &headers, &identity, &device_key_id)
+        .await?;
     let actor = actor_from_identity(identity);
 
     if !body.is_empty() {
@@ -524,8 +556,9 @@ pub(super) async fn issue_grant_handler(
 ) -> Result<Response, ApiError> {
     let control = require_route_control(&server)?;
     req.validate().map_err(TalosError::from)?;
-    let (proof, _proof_expires_at) =
-        control.verify_user_proof_and_device(&server, &headers, &identity, &req.device_key_id)?;
+    let (proof, _proof_expires_at) = control
+        .verify_user_proof_and_device(&server, &headers, &identity, &req.device_key_id)
+        .await?;
     let actor = actor_from_identity(identity.clone());
 
     // Serialize grant issuance with node lifecycle mutations and (for Tunnel) Tunnel node_lock
@@ -604,7 +637,9 @@ pub(super) async fn issue_grant_handler(
                         .is_some_and(|v| req.origin == format!("https://{v}"))
             })
     {
-        control.verify_user_proof_and_device(&server, &headers, &identity, &req.device_key_id)?;
+        control
+            .verify_user_proof_and_device(&server, &headers, &identity, &req.device_key_id)
+            .await?;
         let mut conflict = ApiError(TalosError::new(
             ErrorCode::ServiceUnavailable,
             "Tunnel is draining.",

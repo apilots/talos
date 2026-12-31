@@ -296,6 +296,14 @@ impl CurrentProofRef {
         &self.fingerprint
     }
 
+    pub(crate) fn token_expiration(&self) -> talos_error::TalosResult<Option<i64>> {
+        let ProofSource::AccessTokenLease(lease) = &self.source;
+        Ok(lease
+            .validity()?
+            .expires_at_ms
+            .map(|ms| ms.div_euclid(1000)))
+    }
+
     pub(crate) fn verify_current(
         &self,
         now_secs: i64,

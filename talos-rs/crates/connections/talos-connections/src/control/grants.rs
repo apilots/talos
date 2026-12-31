@@ -181,6 +181,16 @@ impl GrantAuthority {
             .entry((issuer.into(), account_id.into()))
             .or_insert(1);
         let key = dev_key(issuer, account_id, device_key_id);
+        if device_key_id.starts_with(crate::http_routes::devices::AUTO_PREFIX) {
+            if let Some(device) = s.devices.get(&key) {
+                ensure(
+                    device.approved,
+                    K::AccessRevoked,
+                    "Device key has been revoked.",
+                )?;
+                return Ok(device.generation.max(acc_gen));
+            }
+        }
         let next = s
             .devices
             .get(&key)

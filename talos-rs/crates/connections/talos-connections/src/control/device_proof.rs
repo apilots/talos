@@ -207,6 +207,9 @@ impl RouteControl {
             .verify_device_approved(control.issuer(), &identity.user_id, &key)
             .map_err(|_| denied())?;
         let (proof, _) = control.verify_live_proof(server, headers, &identity)?;
+        control
+            .verify_device_binding(server, &identity.user_id, &key, &proof)
+            .await?;
         let admission = Admission {
             epoch: control.authority_epoch(),
             deployment: control.deployment_revision(),
@@ -343,7 +346,13 @@ impl DeviceProofs {
         Ok((Bytes::from(data), permit))
     }
 
-    fn verify(&self, computer: &str, key: &str, proof: &str, binding: &str) -> TalosResult<()> {
+    pub(crate) fn verify(
+        &self,
+        computer: &str,
+        key: &str,
+        proof: &str,
+        binding: &str,
+    ) -> TalosResult<()> {
         if proof.len() > 256 {
             return Err(denied());
         }
@@ -362,13 +371,19 @@ impl DeviceProofs {
         let nonce = Uuid::parse_str(nonce).map_err(|_| denied())?;
         let public = URL_SAFE_NO_PAD.decode(public).map_err(|_| denied())?;
         let signature = URL_SAFE_NO_PAD.decode(signature).map_err(|_| denied())?;
-        if public.len() != 32
-            || key
-                != format!(
-                    "ed25519:{}",
-                    URL_SAFE_NO_PAD.encode(&Sha256::digest(&public)[..16])
-                )
-        {
+        let expected = if key.starts_with(crate::http_routes::devices::AUTO_PREFIX) {
+            format!(
+                "{}{}",
+                crate::http_routes::devices::AUTO_PREFIX,
+                URL_SAFE_NO_PAD.encode(&public)
+            )
+        } else {
+            format!(
+                "ed25519:{}",
+                URL_SAFE_NO_PAD.encode(&Sha256::digest(&public)[..16])
+            )
+        };
+        if public.len() != 32 || key != expected {
             return Err(denied());
         }
 

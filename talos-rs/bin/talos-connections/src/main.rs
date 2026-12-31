@@ -13,8 +13,8 @@ use talos_config::{
     TalosPaths,
 };
 use talos_connections::{
-    inspect_database_read_only, inspect_route_database_read_only, run_migrations,
-    run_route_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore,
+    inspect_database_read_only, inspect_route_database_read_only, run_device_migrations,
+    run_migrations, run_route_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore,
     PublicForwarderKind,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -52,10 +52,8 @@ async fn run() -> TalosResult<()> {
     let public_forwarder =
         resolve_public_forwarder(connections.public_forwarder, routes_pilot_enabled)?;
     let pilot = cloudflare::Pilot::load(public_forwarder)?;
-    let approval_path = devices::approval_path(
-        std::env::var_os("TALOS_CONNECTIONS_ROUTE_DEVICES_FILE"),
-        public_forwarder.is_some(),
-    )?;
+    let approval_path =
+        devices::approval_path(std::env::var_os("TALOS_CONNECTIONS_ROUTE_DEVICES_FILE"))?;
     let db_path = talos_paths.data_dir.join("talos-connections.db");
     if pilot.is_some() {
         inspect_route_database_read_only(&db_path).await?;
@@ -72,7 +70,11 @@ async fn run() -> TalosResult<()> {
         run_route_migrations(storage.pool()).await?;
         Some(manager)
     } else {
-        run_migrations(storage.pool()).await?;
+        if public_forwarder.is_some() {
+            run_device_migrations(storage.pool()).await?;
+        } else {
+            run_migrations(storage.pool()).await?;
+        }
         None
     };
     let cloud_auth = Arc::new(

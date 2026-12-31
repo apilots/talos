@@ -295,15 +295,20 @@ impl DeviceProofVerifier for Ed25519DeviceProofVerifier {
                 "Device key ID is required.",
             ));
         }
-        let public_key = self
-            .key_store
-            .public_key_for_device(device_key_id)
-            .ok_or_else(|| {
-                TalosError::new(
-                    ErrorCode::Unauthenticated,
-                    "Unknown or revoked device verification key.",
-                )
-            })?;
+        // Automatic device IDs carry their verification key. This proof
+        // establishes possession only. Session admission still requires an
+        // exact Control grant, live authorization coverage and revocation.
+        let key = if let Some(raw) = device_key_id.strip_prefix("ed25519-pub:") {
+            decode_fixed_base64url::<ED25519_PUBLIC_KEY_LEN>(raw, "Invalid device public key.").ok()
+        } else {
+            self.key_store.public_key_for_device(device_key_id)
+        };
+        let public_key = key.ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::Unauthenticated,
+                "Unknown or revoked device verification key.",
+            )
+        })?;
         if signature.len() != ED25519_SIGNATURE_LEN {
             return Err(TalosError::new(
                 ErrorCode::Unauthenticated,
