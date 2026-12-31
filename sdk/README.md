@@ -124,6 +124,13 @@ and responses from the wire schema. Run `python3 sdk/contracts/generate_native_p
 to refresh typed Swift and Kotlin calls. Rust expands the protocol manifest
 and TypeScript resolves the public client groups at runtime.
 
+Add an `examples` map to a remote scenario in `behavior.json` to exercise
+specific values through the generated drivers. Each RPC key can supply
+complete `params`, a complete `response`, or both. Omitted halves come from
+the schema. These cases add evidence alongside the baseline probes. Use
+distinct scenario IDs for variants of one RPC. Each call is independent,
+so use a dedicated stateful scenario when order matters.
+
 The runner sends only parameters to adapters. Each adapter calls the public
 SDK and returns decoded values. The loopback fixture checks the actual route,
 target, credentials, payload and results. An RPC dispatch also exercises
@@ -155,3 +162,13 @@ profile, an adapter using public APIs, shared positive evidence, deterministic
 regeneration and a required target in CI. Mark optional and unsupported
 operations explicitly. Test actual platform transports independently where the
 loopback fixture cannot establish their behavior.
+
+
+### Mobile integration
+
+The mobile workflow checks app sources for direct network clients and raw
+Gateway methods. Keep transport and wire mapping in the SDK, and presentation
+and platform identity in the app. SDK changes select every native app present
+in the checkout. iOS runs SwiftPM tests and an iPhone Simulator smoke test.
+Android runs build, lint, unit tests and an API 35 instrumentation test that
+exercises the Gateway on Android's runtime.

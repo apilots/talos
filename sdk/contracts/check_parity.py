@@ -250,7 +250,10 @@ def _remote_requirements(inventory: dict, schema: dict, enum_fields: dict) -> di
 
 
 def _positive_cases(behavior: dict) -> dict[str, list[str]]:
-    return {sc["id"]: sc["positiveOperations"] for sc in behavior["scenarios"] if "positiveOperations" in sc}
+    return {
+        sc["id"]: sorted(sc["examples"]) if "examples" in sc else sc["positiveOperations"]
+        for sc in behavior["scenarios"] if "positiveOperations" in sc or "examples" in sc
+    }
 
 
 def _compare_base(repo: Path, rev: str, bundle: dict, errors: list[str]) -> None:

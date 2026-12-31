@@ -7,7 +7,7 @@ import re
 from email.parser import BytesParser
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
-from positive import pairs, probes
+from positive import examples, pairs, probes
 from wire_schema import rpc_signatures, wire_definitions
 
 
@@ -19,7 +19,13 @@ def matches(expected, actual, spec=None, defs=None):
             return matches(expected, actual, defs[spec["$ref"].split("/")[-1]], defs)
         for group in ("oneOf", "anyOf", "allOf"):
             if group in spec:
-                return matches(expected, actual, spec[group][0], defs)
+                branches = spec[group]
+                if isinstance(expected, dict) and "type" in expected:
+                    for branch in branches:
+                        tag = branch.get("properties", {}).get("type", {})
+                        if expected["type"] in tag.get("enum", []):
+                            return matches(expected, actual, branch, defs)
+                return matches(expected, actual, branches[0], defs)
     if isinstance(expected, dict):
         if not isinstance(actual, dict):
             return False
@@ -154,8 +160,8 @@ def route_key(method, path):
 
 
 class ProbeServer:
-    def __init__(self, inventory):
-        self.cases = probes()
+    def __init__(self, inventory, scenario):
+        self.cases = examples(scenario) if "examples" in scenario else probes()
         self.defs = wire_definitions()
         self.requests, _ = rpc_signatures(self.defs)
         self.requests["transfer/llmConfigWrite"] = {"$ref": "#/definitions/LlmConfig"}
